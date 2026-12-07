@@ -281,7 +281,7 @@ func TestMove(t *testing.T) {
 	open(t, s, branch(gh, "ticket/qits-3"))
 	_, err = s.Move(ctx, repo, "ci-rr-1", "ticket/qits-3", "x", agent)
 	refusal(t, err, http.StatusForbidden, "git_refs")
-	desk := requests.Caller{Roles: []string{"qits:desk-admin"}, Project: "p2"}
+	desk := requests.Caller{Roles: []string{"qits:desk-admin", "qits:desk", "qits:agent"}, Project: "p2"}
 	_, err = s.Move(ctx, repo, "ci-rr-1", "ticket/qits-3", "x", desk)
 	refusal(t, err, http.StatusForbidden, "own project")
 	desk.Project = "p1"

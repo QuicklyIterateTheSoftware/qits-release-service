@@ -63,7 +63,7 @@ func (s *Service) repository(ctx context.Context, repoID string) (githost.Reposi
 // that request. main is a source of every request, so naming main asks for
 // a main-only request.
 func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller) (Asked, error) {
-	if err := c.refuseDesk("open a release request"); err != nil {
+	if err := c.early(ruleOpen); err != nil {
 		return Asked{}, err
 	}
 	branch, err := branchName(rawBranch)
@@ -78,10 +78,7 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 	if err != nil {
 		return Asked{}, err
 	}
-	if err := c.requireProject(repo.ProjectID); err != nil {
-		return Asked{}, err
-	}
-	if err := c.requireBranch(branch); err != nil {
+	if err := c.admit(ruleOpen, repo.ProjectID, branch); err != nil {
 		return Asked{}, err
 	}
 	if repo.ShortSlug == nil || *repo.ShortSlug == "" {
@@ -180,7 +177,7 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 // Join puts a branch on the named request. A frozen request takes it all the
 // same: naming the request is the way past the freeze.
 func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority string, c Caller) (Asked, error) {
-	if err := c.refuseDesk("add a branch to a release request"); err != nil {
+	if err := c.early(ruleJoin); err != nil {
 		return Asked{}, err
 	}
 	branch, err := branchName(rawBranch)
@@ -195,10 +192,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 	if err != nil {
 		return Asked{}, err
 	}
-	if err := c.requireProject(r.ProjectID); err != nil {
-		return Asked{}, err
-	}
-	if err := c.requireBranch(branch); err != nil {
+	if err := c.admit(ruleJoin, r.ProjectID, branch); err != nil {
 		return Asked{}, err
 	}
 	freeze := s.freezeOf(ctx, repositoryOf(r))
@@ -276,7 +270,7 @@ func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPr
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.requireProject(r.ProjectID); err != nil {
+	if err := c.admit(rulePriority, r.ProjectID, branch); err != nil {
 		return View{}, err
 	}
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
@@ -316,20 +310,8 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	if err != nil {
 		return Moved{}, err
 	}
-	switch {
-	case c.has(roleAdmin) || c.has(roleAdminAgent) || c.has(roleSystem):
-	case c.has(roleDeskAdmin):
-		if c.Project != r.ProjectID {
-			return Moved{}, refuse(http.StatusForbidden, "The delivery desk moves sources of its own project's requests only.")
-		}
-	default:
-		if err := c.requireProject(r.ProjectID); err != nil {
-			return Moved{}, err
-		}
-		if c.boundAgent() && !c.coversBranch(branch) {
-			return Moved{}, refuse(http.StatusForbidden,
-				"An agent may move only a branch in its git_refs, its own work's; %s is not. The branch's own agent or the delivery desk moves it.", branch)
-		}
+	if err := c.admit(ruleMove, r.ProjectID, branch); err != nil {
+		return Moved{}, err
 	}
 	repo := repositoryOf(r)
 	var to string
@@ -431,7 +413,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.requireProject(r.ProjectID); err != nil {
+	if err := c.admit(ruleWithdraw, r.ProjectID, ""); err != nil {
 		return View{}, err
 	}
 	detail := strings.TrimSpace(reason)

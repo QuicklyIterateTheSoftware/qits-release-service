@@ -109,9 +109,10 @@ Where the served APIs differ from Java:
   admit a CI step's `qits:ci-run`.
 - **`qits:system` may use every API** (owner ruling, qits-3092), so the guard admits it everywhere.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
-  project of its `project` claim, and opens, joins or moves only branches its `git_refs` cover. The
-  delivery desk (`qits:desk` alone) never opens or joins; `qits:desk-admin` moves sources only in
-  its own project.
+  project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
+  `git_refs` cover. The delivery desk (`qits:desk` without a wider role) never opens or joins;
+  `qits:desk-admin` moves any source of its own project. Priority and withdraw check the project
+  only. `internal/requests/rules.go` holds one rule per write, each naming its Java method.
 
 ## Configuration
 

@@ -144,69 +144,6 @@ func CallerFrom(ctx context.Context) Caller {
 	return out
 }
 
-// The roles the bindings read.
-const (
-	roleAdmin      = "qits:admin"
-	roleAdminAgent = "qits:admin-agent"
-	roleSystem     = "qits:system"
-	roleDeskAdmin  = "qits:desk-admin"
-	roleDesk       = "qits:desk"
-	roleAgent      = "qits:agent"
-)
-
-func (c Caller) has(role string) bool { return slices.Contains(c.Roles, role) }
-
-// boundAgent: an agent with no wider role works only on its own project and
-// its own branches, as in the Java flow.
-func (c Caller) boundAgent() bool {
-	return c.has(roleAgent) && !c.has(roleAdmin) && !c.has(roleAdminAgent) && !c.has(roleSystem)
-}
-
-// desk: the delivery desk never opens or joins a request.
-func (c Caller) desk() bool { return c.has(roleDesk) && !c.has(roleAdmin) && !c.has(roleSystem) }
-
-// coversBranch: an exact refs/heads/<branch>, or a pattern whose only star
-// is last and matches at least one character.
-func (c Caller) coversBranch(branch string) bool {
-	if strings.TrimSpace(branch) == "" {
-		return false
-	}
-	ref := "refs/heads/" + branch
-	for _, g := range c.GitRefs {
-		if g == ref {
-			return true
-		}
-		if strings.Count(g, "*") == 1 && strings.HasSuffix(g, "*") {
-			prefix := strings.TrimSuffix(g, "*")
-			if strings.HasPrefix(ref, prefix) && len(ref) > len(prefix) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (c Caller) requireProject(projectID string) error {
-	if c.boundAgent() && c.Project != projectID {
-		return refuse(http.StatusForbidden, "An agent may act only in its own project.")
-	}
-	return nil
-}
-
-func (c Caller) requireBranch(branch string) error {
-	if c.boundAgent() && !c.coversBranch(branch) {
-		return refuse(http.StatusForbidden, "An agent may ask to release only a branch in its git_refs; %s is not.", branch)
-	}
-	return nil
-}
-
-func (c Caller) refuseDesk(what string) error {
-	if c.desk() {
-		return refuse(http.StatusForbidden, "The delivery desk does not %s; the work's own agent does.", what)
-	}
-	return nil
-}
-
 func (c Caller) principal() *string {
 	if c.Principal == "" {
 		return nil
