@@ -94,8 +94,25 @@ The request's volume is mounted at `/workspace` in every step:
 
 Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
 step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,
-`npm_config_store_dir`, `GOMODCACHE` and `GOCACHE`, so every tool uses the shared stores. git
-authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes.
+`npm_config_store_dir`, `GOMODCACHE` and `GOCACHE`, so every tool uses the shared stores.
+
+## The git credential
+
+git authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes
+(`dsl.GitCredential`). It answers for one host only: the githost of `QITS_CI_REPOSITORY_URL`, the
+address the checkout clones from.
+
+- The config key names that host (`credential.https://<githost>.helper`), so git asks the helper
+  for it alone. The helper also reads the `protocol=` and `host=` git gives it and says nothing
+  unless they are `https` and exactly that host. Another host, a longer name that holds it, or
+  another port gets no token.
+- The address must be `https://host[:port]/…`. Missing, not https, or with a user, a query or other
+  bytes in the host, the step stops before its script.
+- Only the steps whose git reaches the githost get the helper: every checkout step (the platform's
+  checkout, java-service's `submodules`, a repository's own checkout steps) and the platform's
+  publish steps (`checkout the tag`, and `check migration versions`, which fetches main). Dependency
+  and build steps, and the archetypes' publish steps, get none: they fetch from GOPROXY and the
+  registries, and their only git calls are local (the Go SBOM's `file://` clone).
 
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 

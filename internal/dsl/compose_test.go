@@ -294,13 +294,19 @@ func TestRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	bi := Render(step(t, p, Build, "build image"))
-	for _, want := range []string{"set -eu\n", "BUILDKIT_HOST:?", "/tmp/qits-client-secret", "cd \"$QITS_WORKTREE\"", "export GOMODCACHE=\"/workspace/cache/go/mod\"", "credential.helper", "buildctl build\n"} {
+	for _, want := range []string{"set -eu\n", "BUILDKIT_HOST:?", "/tmp/qits-client-secret", "cd \"$QITS_WORKTREE\"", "export GOMODCACHE=\"/workspace/cache/go/mod\"", "buildctl build\n"} {
 		if !strings.Contains(bi, want) {
 			t.Errorf("build image render lacks %q", want)
 		}
 	}
 	if strings.Contains(bi, "qits-release: stores") || strings.Contains(bi, "/workspace/tools/qits") {
 		t.Error("a build step prints the stores or puts the CLI on PATH")
+	}
+	if strings.Contains(bi, GitCredentialHelper) {
+		t.Error("a build step gets the git credential helper")
+	}
+	if !strings.Contains(Render(step(t, p, Checkout, "submodules")), "credential.https://$qits_githost.helper") {
+		t.Error("a checkout step lacks the githost's git credential helper")
 	}
 	bt := Render(step(t, p, Build, "build and test"))
 	if !strings.Contains(bt, "export PATH=\"/workspace/tools/qits/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"") || strings.Contains(bt, "BUILDKIT_HOST") {
@@ -327,7 +333,9 @@ func TestRenderRuns(t *testing.T) {
 	text := strings.ReplaceAll(Render(s), "/workspace", t.TempDir())
 	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
 	cmd := exec.Command("bash", "-c", text)
-	cmd.Env = []string{"QITS_DOMAIN=example.org", "QITS_WORKTREE=" + wt, "QITS_TOKEN=tok", "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"QITS_DOMAIN=example.org", "QITS_WORKTREE=" + wt, "QITS_TOKEN=tok", "PATH=/usr/bin:/bin",
+		"QITS_CI_REPOSITORY_URL=https://githost.example.org/git/p/r.git"}
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=githost.example.org\n\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)

@@ -214,10 +214,9 @@ func Render(s PlanStep) string {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}
 	b.WriteString("mkdir -p \"$HOME\" " + CacheDir + "/m2/repository " + CacheDir + "/npm " + CacheDir + "/pnpm " + CacheDir + "/go/mod " + CacheDir + "/go/build " + StateDir + "\n")
-	// git authenticates with the step's own bearer, for every git call of
-	// the step: the checkout, a submodule, a tag fetch.
-	b.WriteString("(\n  umask 077\n  printf '%s\\n' '#!/bin/sh' '[ \"$1\" = get ] || exit 0' 'echo \"username=${QITS_TOKEN_SUBJECT:-qits-release}\"' 'echo \"password=${QITS_TOKEN:-}\"' > /tmp/qits-git-credential\n  chmod 700 /tmp/qits-git-credential\n)\n")
-	b.WriteString("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=/tmp/qits-git-credential\n")
+	if GitCredential(s) {
+		b.WriteString(gitCredentialPrologue)
+	}
 	if s.Phase == Dependencies {
 		b.WriteString("stores=\n")
 		b.WriteString("for store in m2 pnpm npm go/mod; do\n")
@@ -247,5 +246,78 @@ func Render(s PlanStep) string {
 	}
 	return b.String()
 }
+
+// GitCredential says whether a step gets the git credential helper. Only
+// the steps whose git calls reach the githost get it: every checkout step
+// (the platform's checkout, the archetype's submodules, a repository's own
+// checkout steps) and the platform's steps of publish (the tag checkout,
+// and the migration check that fetches main). Dependency and build steps
+// fetch from GOPROXY and the registries, never with git from the githost.
+func GitCredential(s PlanStep) bool {
+	return s.Phase == Checkout || (s.Phase == Publish && s.Owner == OwnerPlatform)
+}
+
+// GitCredentialHelper is where the prologue writes the helper.
+const GitCredentialHelper = "/tmp/qits-git-credential"
+
+// gitCredentialPrologue writes a git credential helper that answers with
+// the step's bearer for one host only: the githost of
+// QITS_CI_REPOSITORY_URL, the address the checkout clones from. git asks it
+// only for that host (the config key names it), and the helper itself also
+// checks the protocol and host git hands it and says nothing for any other.
+// So a script or a package that makes git reach another host never gets the
+// token. The address must be https; else the step stops.
+const gitCredentialPrologue = `# git authenticates with the step's bearer, at the githost only.
+case "${QITS_CI_REPOSITORY_URL:-}" in
+  https://*) ;;
+  '')
+    echo "qits-release: this step was told no QITS_CI_REPOSITORY_URL, so git has no githost to authenticate to" >&2
+    exit 1 ;;
+  *)
+    echo "qits-release: QITS_CI_REPOSITORY_URL is not an https:// address; git sends the step's token over https only" >&2
+    exit 1 ;;
+esac
+qits_githost=${QITS_CI_REPOSITORY_URL#https://}
+qits_githost=${qits_githost%%/*}
+qits_githost_name=${qits_githost%%:*}
+qits_githost_port=
+case "$qits_githost" in
+  *:*) qits_githost_port=${qits_githost#*:} ;;
+esac
+case "$qits_githost_name" in
+  '' | *[!A-Za-z0-9.-]*) qits_githost_bad=1 ;;
+  *) qits_githost_bad= ;;
+esac
+case "$qits_githost" in
+  *:*)
+    case "$qits_githost_port" in
+      '' | *[!0-9]*) qits_githost_bad=1 ;;
+    esac ;;
+esac
+if [ -n "$qits_githost_bad" ]; then
+  echo "qits-release: QITS_CI_REPOSITORY_URL names no plain host[:port] ($qits_githost); git gets no credential for it" >&2
+  exit 1
+fi
+(
+  umask 077
+  printf '%s\n' '#!/bin/sh' \
+    '# The step bearer for the githost only; nothing for any other protocol or host.' \
+    '[ "$1" = get ] || exit 0' \
+    'protocol= host=' \
+    'while IFS= read -r line; do' \
+    '  case "$line" in' \
+    '    protocol=*) protocol=${line#protocol=} ;;' \
+    '    host=*) host=${line#host=} ;;' \
+    "    '') break ;;" \
+    '  esac' \
+    'done' \
+    '[ "$protocol" = https ] || exit 0' \
+    "[ \"\$host\" = '$qits_githost' ] || exit 0" \
+    'echo "username=${QITS_TOKEN_SUBJECT:-qits-release}"' \
+    'echo "password=${QITS_TOKEN:-}"' > ` + GitCredentialHelper + `
+  chmod 700 ` + GitCredentialHelper + `
+)
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.https://$qits_githost.helper" GIT_CONFIG_VALUE_0=` + GitCredentialHelper + `
+`
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
