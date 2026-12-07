@@ -95,8 +95,26 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests?state=all", ""); code != http.StatusOK || len(field(body, "requests").([]any)) != 2 {
 		t.Fatalf("project list: %d %v", code, body)
 	}
-	if code, body = sys.do("GET", base+"/ci-rr-1/commits", ""); code != http.StatusOK || len(field(body, "commits").([]any)) != 1 {
+	if code, body = sys.do("GET", base+"/ci-rr-1/commits", ""); code != http.StatusOK || len(field(body, "commits").([]any)) != 2 {
 		t.Fatalf("commits: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes", ""); code != http.StatusOK || field(body, "total") != 1.0 || field(body, "base") == nil {
+		t.Fatalf("changes: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/diff?path=ticket-qits-1.txt", ""); code != http.StatusOK || field(body, "path") != "ticket-qits-1.txt" {
+		t.Fatalf("diff: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/diff", ""); code != http.StatusBadRequest {
+		t.Fatalf("a diff without a path: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/submodule?path=c/s", ""); code != http.StatusOK || field(body, "path") != "c/s" || field(body, "detail") == nil {
+		t.Fatalf("submodule: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/submodule/diff?path=c/s&file=f", ""); code != http.StatusOK || field(body, "path") != "f" {
+		t.Fatalf("submodule diff: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/submodule/diff?path=c/s", ""); code != http.StatusBadRequest {
+		t.Fatalf("a submodule diff without a file: %d %v", code, body)
 	}
 	if code, body = sys.do("POST", base+"/ci-rr-1/withdraw", ""); code != http.StatusOK || field(body, "request", "detail") != "Withdrawn by alice" {
 		t.Fatalf("withdraw: %d %v", code, body)

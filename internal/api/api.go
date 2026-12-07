@@ -38,9 +38,6 @@ type Route struct {
 	Roles []string
 	// Task is the work item that implements the route.
 	Task string
-	// Note says what the route still waits for, where that is not only its
-	// task.
-	Note string
 }
 
 // Pattern is the route's ServeMux pattern.
@@ -60,7 +57,7 @@ func Register(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, ta
 		for _, r := range t.Routes {
 			h, ok := handlers[r.Pattern()]
 			if !ok {
-				h = notImplemented(r.Task, r.Note)
+				h = notImplemented(r.Task)
 			}
 			mux.Handle(r.Pattern(), guard.Middleware(r.Roles...)(h))
 		}
@@ -68,12 +65,8 @@ func Register(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, ta
 }
 
 // notImplemented answers 501, naming the task that brings the route.
-func notImplemented(task, note string) http.Handler {
-	msg := fmt.Sprintf("Not implemented yet: %s brings this route.", task)
-	if note != "" {
-		msg = fmt.Sprintf("Not implemented yet: %s brings this route %s.", task, note)
-	}
-	body := app.Problem{Message: msg, Code: "NOT_IMPLEMENTED"}
+func notImplemented(task string) http.Handler {
+	body := app.Problem{Message: fmt.Sprintf("Not implemented yet: %s brings this route.", task), Code: "NOT_IMPLEMENTED"}
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		app.JSON(w, http.StatusNotImplemented, body)
 	})
@@ -86,9 +79,6 @@ const (
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
 )
-
-// noDiff: the changes of a fold need a diff, and the githost serves none yet.
-const noDiff = "once the githost serves a diff of two commits"
 
 // Prefix is where the REST API is served.
 const Prefix = "/release/api"
@@ -126,10 +116,10 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "POST", Path: request + "/{requestId}/sources/move", Roles: callers, Task: taskRequests},
 	{Method: "POST", Path: request + "/{requestId}/withdraw", Roles: callers, Task: taskRequests},
 	{Method: "GET", Path: request + "/{requestId}/commits", Roles: callersAndCI, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/changes", Roles: callers, Task: taskRequests, Note: noDiff},
-	{Method: "GET", Path: request + "/{requestId}/changes/diff", Roles: callers, Task: taskRequests, Note: noDiff},
-	{Method: "GET", Path: request + "/{requestId}/changes/submodule", Roles: callers, Task: taskRequests, Note: noDiff},
-	{Method: "GET", Path: request + "/{requestId}/changes/submodule/diff", Roles: callers, Task: taskRequests, Note: noDiff},
+	{Method: "GET", Path: request + "/{requestId}/changes", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/diff", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/submodule", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/submodule/diff", Roles: callers, Task: taskRequests},
 	// The bumps a fold carries are the dependency-bump automation's.
 	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},

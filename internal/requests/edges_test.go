@@ -123,8 +123,8 @@ func TestAMainOnlyRequest(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 	c, err := s.CommitsOf(ctx, repo, "ci-rr-1")
-	if err != nil || len(c.Commits) != 1 || c.Commits[0].Fold || len(c.FoldParents) != 0 || c.Commits[0].ShortHash != (*r.MergedSha)[:7] {
-		t.Fatalf("a fast-forward is no fold commit: %v %+v", err, c)
+	if err != nil || len(c.Commits) != 0 || len(c.FoldParents) != 0 || !strings.Contains(*c.Detail, "brought nothing in") {
+		t.Fatalf("main alone brings nothing over main: %v %+v", err, c)
 	}
 	again := open(t, s, "main")
 	if again.Placement.Outcome != requests.Present || again.Request.ID != r.ID {
@@ -391,24 +391,29 @@ func TestWithdrawAQueuedRequest(t *testing.T) {
 	}
 }
 
-// What the commits read says when the fold branch is gone, has moved on,
-// or cannot be read.
-func TestCommitsOfAFoldThatMoved(t *testing.T) {
-	env, s, gh := setup(t)
+// Where the fold names no commit for main (another source contains it),
+// the reads take main's head now; where main is gone too, the fold cannot
+// be read.
+func TestABaseFromMainsHead(t *testing.T) {
+	env, _, gh := setup(t)
+	s, f := withFaults(env)
 	open(t, s, branch(gh, "ticket/qits-1"))
-	gh.Push(repo, "rel/ci-rr-1/fold")
-	c, err := s.CommitsOf(ctx, repo, "ci-rr-1")
-	if err != nil || len(c.Commits) != 0 || !strings.Contains(*c.Detail, "moved past") || len(c.Sources) != 2 {
+	tip := gh.Push(repo, "ticket/qits-1")
+	f.merge = func(m githost.Merge) (githost.MergeResult, error) {
+		return githost.MergeResult{Outcome: githost.FastForward, SHA: tip, Skipped: []string{"refs/heads/main"}}, nil
+	}
+	_ = s.BranchMoved(ctx, repo, "ticket/qits-1")
+	s.FoldOwed(ctx)
+	c, err := s.ChangesOf(ctx, repo, "ci-rr-1")
+	if err != nil || *c.MergedSha != tip || *c.Base != gh.Head(repo, "main") || len(c.Files) != 1 {
 		t.Fatalf("%v %+v", err, c)
 	}
-	gh.Delete(repo, "rel/ci-rr-1/fold")
-	c, err = s.CommitsOf(ctx, repo, "ci-rr-1")
-	if err != nil || len(c.Commits) != 0 || !strings.Contains(*c.Detail, "not in the githost any more") {
+	f.head = githost.ErrNotFound
+	if c, err := s.CommitsOf(ctx, repo, "ci-rr-1"); err != nil || *c.Detail != "The fold is no longer in the repository's history" {
 		t.Fatalf("%v %+v", err, c)
 	}
-	faults, f := withFaults(env)
 	f.head = errDown
-	if _, err := faults.CommitsOf(ctx, repo, "ci-rr-1"); !errors.Is(err, requests.ErrGithost) {
+	if _, err := s.CommitsOf(ctx, repo, "ci-rr-1"); !errors.Is(err, requests.ErrGithost) {
 		t.Fatalf("%v", err)
 	}
 }

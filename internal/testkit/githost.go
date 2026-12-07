@@ -16,29 +16,57 @@ import (
 )
 
 // Githost is a fake githost on the wire: repository rows, branches, text
-// files and the merge API, as qits-githost-goservice answers them. Its
-// merge folds by name: the fold of some heads is a sha made from them.
+// files, the merge API and the reads of a commit against a base, as
+// qits-githost-goservice answers them. It keeps a commit graph: a push adds
+// a commit on the branch (a new branch starts from main), and a merge of
+// several heads adds a merge commit whose parents are the heads.
 type Githost struct {
 	URL string
 
-	mu       sync.Mutex
-	repos    map[string]githost.Repository
-	branches map[string]map[string]string         // repo → branch → sha
-	files    map[string]map[string]string         // repo → path → content
-	conflict map[string]map[string]bool           // repo → branch that conflicts
-	down     bool                                 // every merge answers 503
-	merges   []githost.Merge                      // the merges asked, in order
-	bearers  []string                             // the bearer of each call
-	fold     map[string]map[string]githost.Branch // repo → fold branch → its commit
+	mu        sync.Mutex
+	repos     map[string]githost.Repository
+	branches  map[string]map[string]string // repo → branch → sha
+	commits   map[string]map[string]commit // repo → sha → commit
+	files     map[string]map[string]string // repo → path → content
+	conflict  map[string]map[string]bool   // repo → branch that conflicts
+	down      bool                         // every merge answers 503
+	merges    []githost.Merge              // the merges asked, in order
+	bearers   []string                     // the bearer of each call
+	overrides map[string]override          // read → its fixed answer
 }
+
+// commit is one commit of the fake's graph.
+type commit struct {
+	parents []string
+	message string
+	files   []string
+}
+
+// override is a fixed answer to one read.
+type override struct {
+	status int
+	body   any
+}
+
+// The reads Answer can fix.
+const (
+	ReadLog           = "commits"
+	ReadChanges       = "changes"
+	ReadDiff          = "diff"
+	ReadSubmodule     = "submodule"
+	ReadSubmoduleDiff = "submodule/diff"
+	ReadFile          = "file"
+	ReadRepositories  = "repositories"
+	ReadBranch        = "branch"
+)
 
 // NewGithost starts a fake githost for the test.
 func NewGithost(t testing.TB) *Githost {
 	t.Helper()
 	g := &Githost{
 		repos: map[string]githost.Repository{}, branches: map[string]map[string]string{},
-		files: map[string]map[string]string{}, conflict: map[string]map[string]bool{},
-		fold: map[string]map[string]githost.Branch{},
+		commits: map[string]map[string]commit{}, files: map[string]map[string]string{},
+		conflict: map[string]map[string]bool{}, overrides: map[string]override{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /githost/api/repository-records/{id}", g.repository)
@@ -46,6 +74,11 @@ func NewGithost(t testing.TB) *Githost {
 	mux.HandleFunc("GET /githost/api/repositories/{id}/file", g.file)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/branches/{name...}", g.branch)
 	mux.HandleFunc("POST /githost/api/repositories/{id}/merges", g.merge)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/commits", g.log)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/changes", g.changes)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/diff", g.diff)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/submodule", g.submodule)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/submodule/diff", g.submoduleDiff)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.bearers = append(g.bearers, r.Header.Get("Authorization"))
@@ -75,17 +108,25 @@ func (g *Githost) AddRepository(r Repo) {
 		row.Archetype = ptr(r.Archetype)
 	}
 	g.repos[r.ID] = row
-	g.branches[r.ID] = map[string]string{"main": sha(r.ID, "main", "1")}
+	root := sha(r.ID, "main", "1")
+	g.branches[r.ID] = map[string]string{"main": root}
+	g.commits[r.ID] = map[string]commit{root: {parents: []string{}, message: "the first commit", files: []string{"README.md"}}}
 	g.files[r.ID] = map[string]string{}
 	g.conflict[r.ID] = map[string]bool{}
-	g.fold[r.ID] = map[string]githost.Branch{}
 }
 
-// Push moves a branch to a new commit, making it when it is not there.
+// Push adds a commit on a branch, making the branch off main when it is
+// not there. The commit changes <branch>.txt.
 func (g *Githost) Push(repo, branch string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s := sha(repo, branch, g.branches[repo][branch])
+	parent, ok := g.branches[repo][branch]
+	if !ok {
+		parent = g.branches[repo]["main"]
+	}
+	s := sha(repo, branch, parent, g.branches[repo][branch])
+	g.commits[repo][s] = commit{parents: []string{parent}, message: "a commit on " + branch,
+		files: []string{strings.ReplaceAll(branch, "/", "-") + ".txt"}}
 	g.branches[repo][branch] = s
 	return s
 }
@@ -102,6 +143,13 @@ func (g *Githost) Head(repo, branch string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.branches[repo][branch]
+}
+
+// Forget drops a commit from the graph, as a githost that pruned it would.
+func (g *Githost) Forget(repo, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.commits[repo], sha)
 }
 
 // SetFile puts a text file on main.
@@ -125,6 +173,18 @@ func (g *Githost) Down(on bool) {
 	g.down = on
 }
 
+// Answer fixes what every call of one read (ReadLog, ReadChanges, …)
+// answers: status, and body as JSON. A status of 0 drops the fixed answer.
+func (g *Githost) Answer(read string, status int, body any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if status == 0 {
+		delete(g.overrides, read)
+		return
+	}
+	g.overrides[read] = override{status, body}
+}
+
 // Merges are the merges asked so far.
 func (g *Githost) Merges() []githost.Merge {
 	g.mu.Lock()
@@ -137,6 +197,15 @@ func (g *Githost) Bearers() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.bearers)
+}
+
+// fixed answers a read's fixed answer, if it has one. The lock is held.
+func (g *Githost) fixed(w http.ResponseWriter, read string) bool {
+	o, ok := g.overrides[read]
+	if ok {
+		answer(w, o.status, o.body)
+	}
+	return ok
 }
 
 func (g *Githost) repository(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +222,9 @@ func (g *Githost) repository(w http.ResponseWriter, r *http.Request) {
 func (g *Githost) project(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.fixed(w, ReadRepositories) {
+		return
+	}
 	p := r.PathValue("project")
 	out := []githost.Repository{}
 	for _, row := range g.repos {
@@ -166,6 +238,9 @@ func (g *Githost) project(w http.ResponseWriter, r *http.Request) {
 func (g *Githost) file(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.fixed(w, ReadFile) {
+		return
+	}
 	content, ok := g.files[r.PathValue("id")][r.URL.Query().Get("path")]
 	if !ok {
 		answer(w, http.StatusNotFound, map[string]string{"error": "not-found"})
@@ -177,17 +252,17 @@ func (g *Githost) file(w http.ResponseWriter, r *http.Request) {
 func (g *Githost) branch(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	repo, name := r.PathValue("id"), r.PathValue("name")
-	if b, ok := g.fold[repo][name]; ok && g.branches[repo][name] == b.SHA {
-		answer(w, http.StatusOK, b)
+	if g.fixed(w, ReadBranch) {
 		return
 	}
+	repo, name := r.PathValue("id"), r.PathValue("name")
 	s, ok := g.branches[repo][name]
 	if !ok {
 		answer(w, http.StatusNotFound, map[string]string{"error": "not-found"})
 		return
 	}
-	answer(w, http.StatusOK, githost.Branch{Ref: "refs/heads/" + name, SHA: s, Parents: []string{}, Message: "a commit on " + name})
+	c := g.commits[repo][s]
+	answer(w, http.StatusOK, githost.Branch{Ref: "refs/heads/" + name, SHA: s, Parents: c.parents, Message: c.message})
 }
 
 func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
@@ -231,18 +306,166 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 	parents := []string{}
 	if len(heads) > 1 {
 		tip, outcome, parents = sha(append([]string{repo}, heads...)...), githost.Merged, heads
+		g.commits[repo][tip] = commit{parents: heads, message: m.Message, files: []string{}}
 	}
 	if g.branches[repo][target] == tip {
 		outcome = githost.Unchanged
 	}
 	g.branches[repo][target] = tip
-	if len(heads) > 1 {
-		g.fold[repo][target] = githost.Branch{Ref: m.Target, SHA: tip, Parents: parents, Message: m.Message}
-	}
 	answer(w, http.StatusOK, map[string]any{
 		"target": m.Target, "sha": tip, "outcome": outcome, "parents": parents, "skipped": []string{},
 		"resolved": []string{}, "resolvedVersions": []string{}, "resolvedGitlinks": []string{},
 	})
+}
+
+// rev resolves a commit or a branch of repo; "" when it is neither.
+func (g *Githost) rev(repo, rev string) string {
+	if _, ok := g.commits[repo][rev]; ok {
+		return rev
+	}
+	if s, ok := g.branches[repo][rev]; ok {
+		if _, held := g.commits[repo][s]; held {
+			return s
+		}
+	}
+	return ""
+}
+
+// rangeOf is base..tip, newest first in the order the walk meets them.
+func (g *Githost) rangeOf(repo, tip, base string) []string {
+	shipped := map[string]bool{}
+	g.walk(repo, base, func(s string) bool { shipped[s] = true; return true })
+	var out []string
+	g.walk(repo, tip, func(s string) bool {
+		if shipped[s] {
+			return false
+		}
+		out = append(out, s)
+		return true
+	})
+	return out
+}
+
+// walk visits from and its ancestors once each; visit says whether to go on
+// past a commit.
+func (g *Githost) walk(repo, from string, visit func(string) bool) {
+	seen := map[string]bool{}
+	queue := []string{from}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		c, ok := g.commits[repo][s]
+		if seen[s] || !ok {
+			continue
+		}
+		seen[s] = true
+		if visit(s) {
+			queue = append(queue, c.parents...)
+		}
+	}
+}
+
+// opened reads the repository, the commit and the base of a read of a
+// commit; it answers 404 and returns false when one is not there.
+func (g *Githost) opened(w http.ResponseWriter, r *http.Request, commitParam string) (repo, tip, base string, ok bool) {
+	repo = r.PathValue("id")
+	if _, held := g.repos[repo]; !held {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-repository"})
+		return "", "", "", false
+	}
+	tip = g.rev(repo, commitParam)
+	base = r.URL.Query().Get("parent")
+	if base != githost.EmptyTree {
+		base = g.rev(repo, base)
+	}
+	if tip == "" || base == "" {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-rev"})
+		return "", "", "", false
+	}
+	return repo, tip, base, true
+}
+
+func (g *Githost) log(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadLog) {
+		return
+	}
+	repo, tip, base, ok := g.opened(w, r, r.URL.Query().Get("branch"))
+	if !ok {
+		return
+	}
+	out := []githost.Commit{}
+	for _, s := range g.rangeOf(repo, tip, base) {
+		c := g.commits[repo][s]
+		out = append(out, githost.Commit{Hash: s, ShortHash: s[:7], Author: "qits test", Email: "test@qits.test",
+			Date: "2026-01-01T00:00:00Z", Message: c.message, Files: c.files, Parents: c.parents})
+	}
+	answer(w, http.StatusOK, map[string]any{"branch": r.URL.Query().Get("branch"), "parent": r.URL.Query().Get("parent"),
+		"commits": out, "truncated": false})
+}
+
+func (g *Githost) changes(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadChanges) {
+		return
+	}
+	repo, tip, base, ok := g.opened(w, r, r.PathValue("sha"))
+	if !ok {
+		return
+	}
+	files := []githost.FileChange{}
+	seen := map[string]bool{}
+	for _, s := range g.rangeOf(repo, tip, base) {
+		for _, f := range g.commits[repo][s].files {
+			if !seen[f] {
+				seen[f] = true
+				files = append(files, githost.FileChange{Path: f, ChangeType: "ADDED", NewMode: ptr("100644"), NewSha: ptr(sha(f))})
+			}
+		}
+	}
+	slices.SortFunc(files, func(a, b githost.FileChange) int { return strings.Compare(a.Path, b.Path) })
+	answer(w, http.StatusOK, map[string]any{"commit": r.PathValue("sha"), "parent": r.URL.Query().Get("parent"),
+		"files": files, "truncated": false, "total": len(files)})
+}
+
+func (g *Githost) diff(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadDiff) {
+		return
+	}
+	if _, _, _, ok := g.opened(w, r, r.PathValue("sha")); !ok {
+		return
+	}
+	p := r.URL.Query().Get("path")
+	answer(w, http.StatusOK, githost.FileDiff{Path: p, ChangeType: "ADDED", Diff: "diff --git a/" + p + " b/" + p + "\n"})
+}
+
+func (g *Githost) submodule(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadSubmodule) {
+		return
+	}
+	if _, _, _, ok := g.opened(w, r, r.PathValue("sha")); !ok {
+		return
+	}
+	answer(w, http.StatusOK, githost.Submodule{Path: r.URL.Query().Get("path"), Commits: []githost.Commit{},
+		Files: []githost.FileChange{}, Detail: ptr("This release does not change this path")})
+}
+
+func (g *Githost) submoduleDiff(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadSubmoduleDiff) {
+		return
+	}
+	if _, _, _, ok := g.opened(w, r, r.PathValue("sha")); !ok {
+		return
+	}
+	answer(w, http.StatusOK, githost.FileDiff{Path: r.URL.Query().Get("file"), ChangeType: "MODIFIED"})
 }
 
 // Tokens is a token source with one fixed bearer.

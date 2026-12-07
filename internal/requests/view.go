@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
-	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -306,104 +305,4 @@ func ordered(sources []store.ReleaseRequestSource, main string) []store.ReleaseR
 		}
 	}
 	return out
-}
-
-// Commits is what the request's fold holds: the Java
-// ReleaseRequestCommitsDto's names.
-type Commits struct {
-	MergedSha   *string      `json:"mergedSha"`
-	Commits     []Commit     `json:"commits"`
-	Detail      *string      `json:"detail"`
-	FoldParents []FoldParent `json:"foldParents"`
-	Sources     []FoldSource `json:"sources"`
-}
-
-// Commit is one commit of the fold.
-type Commit struct {
-	Hash      string   `json:"hash"`
-	ShortHash string   `json:"shortHash"`
-	Author    *string  `json:"author"`
-	Email     *string  `json:"email"`
-	Date      *string  `json:"date"`
-	Message   string   `json:"message"`
-	Files     []string `json:"files"`
-	Parents   []string `json:"parents"`
-	Fold      bool     `json:"fold"`
-}
-
-// FoldParent is one parent of the fold commit and the source it stands for.
-type FoldParent struct {
-	SHA    string  `json:"sha"`
-	Role   string  `json:"role"`
-	Source *string `json:"source"`
-	Ref    *string `json:"ref"`
-}
-
-// FoldSource is one source of the fold and its commit in it.
-type FoldSource struct {
-	Name   string  `json:"name"`
-	Kind   string  `json:"kind"`
-	Ref    string  `json:"ref"`
-	TipSha *string `json:"tipSha"`
-}
-
-// noLog says why only the fold commit is listed.
-const noLog = "The githost serves no commit log yet, so only the fold's own commit is listed."
-
-// CommitsOf reads what the request's fold holds. The githost has no log
-// API, so the list is the fold commit alone, read from the fold branch,
-// with its parents named after their sources.
-func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, error) {
-	q := s.queries()
-	r, err := resolve(ctx, q, repoID, ref)
-	if err != nil {
-		return Commits{}, err
-	}
-	out := Commits{MergedSha: r.MergedSha, Commits: []Commit{}, FoldParents: []FoldParent{}, Sources: []FoldSource{}}
-	if r.MergedSha == nil {
-		out.Detail = ptr("Nothing is folded yet.")
-		return out, nil
-	}
-	fold, err := q.LatestLandedFold(ctx, r.ID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Commits{}, err
-	}
-	var heads []head
-	_ = json.Unmarshal(fold.Heads, &heads)
-	for _, h := range heads {
-		out.Sources = append(out.Sources, FoldSource{Name: h.Branch, Kind: "BRANCH", Ref: "refs/heads/" + h.Branch, TipSha: h.SHA})
-	}
-	b, err := s.Githost.Branch(ctx, r.RepoID, r.FoldBranch)
-	switch {
-	case errors.Is(err, githost.ErrNotFound):
-		out.Detail = ptr("The fold branch " + r.FoldBranch + " is not in the githost any more.")
-		return out, nil
-	case err != nil:
-		return Commits{}, errors.Join(ErrGithost, err)
-	case b.SHA != *r.MergedSha:
-		out.Detail = ptr("The fold branch has moved past the request's fold; read again once it has folded.")
-		return out, nil
-	}
-	merge := len(b.Parents) > 1
-	out.Commits = append(out.Commits, Commit{
-		Hash: b.SHA, ShortHash: b.SHA[:min(7, len(b.SHA))], Message: b.Message, Files: []string{},
-		Parents: nonNil(b.Parents), Fold: merge,
-	})
-	if merge {
-		for _, p := range b.Parents {
-			fp := FoldParent{SHA: p, Role: "SOURCE"}
-			for _, h := range heads {
-				if h.SHA != nil && *h.SHA == p {
-					fp.Source, fp.Ref = ptr(h.Branch), ptr("refs/heads/"+h.Branch)
-					if h.Branch == r.MainBranch {
-						fp.Role = "MAIN"
-					}
-					break
-				}
-			}
-			out.FoldParents = append(out.FoldParents, fp)
-		}
-	}
-	out.Detail = ptr(noLog)
-	return out, nil
 }

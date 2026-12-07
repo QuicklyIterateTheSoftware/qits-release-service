@@ -96,15 +96,14 @@ func stubs() map[string]http.Handler {
 	return out
 }
 
-// The implemented routes are exactly qits-3375's, less those that still
-// wait for something else.
+// The implemented routes are exactly qits-3375's.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	handlers := api.Handlers(nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375" && r.Note == ""; ok != want {
+			if want := r.Task == "qits-3375"; ok != want {
 				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
 			}
 			if ok {

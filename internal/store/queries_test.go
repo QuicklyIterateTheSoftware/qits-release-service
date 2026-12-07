@@ -340,12 +340,12 @@ func TestMoves(t *testing.T) {
 	}
 }
 
-// Folds are recorded in order; the latest landed one is the newest that
-// holds a sha.
+// Folds are recorded in order; the landed fold of a sha is the newest
+// that folded or kept that sha.
 func TestFolds(t *testing.T) {
 	q := store.New(testkit.Database(t))
 	put(t, q, row("1", "a", 1, "PENDING", at(0)))
-	if _, err := q.LatestLandedFold(ctx, "1"); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: "1", Sha: ptr("UNCHANGED-sha")}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("no fold yet: %v", err)
 	}
 	var last int64
@@ -363,7 +363,13 @@ func TestFolds(t *testing.T) {
 		}
 		last = id
 	}
-	f, err := q.LatestLandedFold(ctx, "1")
+	if _, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: "1", Sha: ptr("other-sha")}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("no fold landed on other-sha: %v", err)
+	}
+	if f, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: "1", Sha: ptr("FOLDED-sha")}); err != nil || f.Outcome != "FOLDED" {
+		t.Fatalf("the FOLDED fold: %v %+v", err, f)
+	}
+	f, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: "1", Sha: ptr("UNCHANGED-sha")})
 	var heads []map[string]any
 	if err != nil || f.Outcome != "UNCHANGED" || *f.Sha != "UNCHANGED-sha" || !slices.Equal(f.Parents, []string{"p1", "p2"}) ||
 		json.Unmarshal(f.Heads, &heads) != nil || heads[0]["branch"] != "main" || !f.StartedAt.Equal(at(1)) {
@@ -523,7 +529,7 @@ func TestADatabaseThatDoesNotAnswer(t *testing.T) {
 		"ListMovesOf":          func() error { _, err := q.ListMovesOf(gone, nil); return err },
 		"QualifiedIDsOf":       func() error { _, err := q.QualifiedIDsOf(gone, nil); return err },
 		"InsertFold":           func() error { _, err := q.InsertFold(gone, store.InsertFoldParams{}); return err },
-		"LatestLandedFold":     func() error { _, err := q.LatestLandedFold(gone, "1"); return err },
+		"LandedFold":           func() error { _, err := q.LandedFold(gone, store.LandedFoldParams{RequestID: "1"}); return err },
 		"SetFreeze":            func() error { return q.SetFreeze(gone, store.SetFreezeParams{}) },
 		"CountersOf":           func() error { _, err := q.CountersOf(gone, nil); return err },
 		"QueuedNextOf":         func() error { _, err := q.QueuedNextOf(gone, nil); return err },

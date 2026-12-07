@@ -72,6 +72,11 @@ type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
 	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 	Merge(ctx context.Context, repoID string, m githost.Merge) (githost.MergeResult, error)
+	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
+	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+	Diff(ctx context.Context, repoID, commit, base, path string) (githost.FileDiff, error)
+	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
+	SubmoduleDiff(ctx context.Context, repoID, commit, base, path, file string) (githost.FileDiff, error)
 }
 
 // Service runs the release requests.

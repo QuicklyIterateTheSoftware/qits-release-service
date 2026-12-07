@@ -15,13 +15,15 @@ artifacts:
 #   docs/planned/openapi.yml until the routes have golden masters.
 #
 # - application: qits-release, the application this repository deploys as.
-# - pacts: this service's own calls made by the platform libraries (the idp; the eventstream publish
-#   and the release-branch-moves listener's catch-up reads), packed as
-#   eu.wohlben.qits:qits-release-service-pacts-<provider>: TestOwnPacts and the call guard
-#   TestEveryCallHasAPact (internal/contracts). The githost calls have no pact: the githost publishes
-#   no Go golden masters yet, so the call guard excludes them with that reason.
+# - pacts: this service's own calls, packed as eu.wohlben.qits:qits-release-service-pacts-<provider>:
+#   TestOwnPacts and the call guard TestEveryCallHasAPact (internal/contracts). The calls the
+#   platform libraries make (the idp; the eventstream publish and the release-branch-moves
+#   listener's catch-up reads), and the githost calls (internal/githost), built from the
+#   githost's Go golden masters. The githost's file diff is not pacted: it is recorded only
+#   without a parent, and this service always sends one.
 contracts:
   application: qits-release
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
+    qits-githost-goservice: { packages: [maven] }

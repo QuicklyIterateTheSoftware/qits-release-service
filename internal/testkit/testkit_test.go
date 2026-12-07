@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,6 +107,94 @@ func TestAgainstTheFakeGithost(t *testing.T) {
 	res2.Body.Close()
 	if res2.StatusCode != http.StatusBadRequest {
 		t.Errorf("bad body: %d", res2.StatusCode)
+	}
+}
+
+// The fake's reads of a commit walk its commit graph: base..commit, the
+// files those commits changed, and the answers a test fixes.
+func TestTheFakeGithostsReads(t *testing.T) {
+	gh := NewGithost(t)
+	gh.AddRepository(Repo{ID: "r1", ProjectID: "p1", Name: "svc", ShortSlug: "svc"})
+	c := githost.New(gh.URL, Tokens("b"))
+	main := gh.Head("r1", "main")
+	first := gh.Push("r1", "ticket/a")
+	second := gh.Push("r1", "ticket/a")
+	gh.Push("r1", "main")
+	res, err := c.Merge(ctx, "r1", githost.Merge{Target: "refs/heads/fold", Sources: []string{"refs/heads/main", "refs/heads/ticket/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	log, err := c.Log(ctx, "r1", res.SHA, main)
+	var hashes []string
+	for _, cm := range log.Commits {
+		hashes = append(hashes, cm.Hash)
+	}
+	if err != nil || len(hashes) != 4 || hashes[0] != res.SHA || !slices.Contains(hashes, first) || !slices.Contains(hashes, second) || slices.Contains(hashes, main) {
+		t.Fatalf("log %v %v", hashes, err)
+	}
+	if log, err := c.Log(ctx, "r1", "fold", "ticket/a"); err != nil || len(log.Commits) != 2 {
+		t.Errorf("a log by branch names: %+v %v", log, err)
+	}
+	ch, err := c.Changes(ctx, "r1", res.SHA, main)
+	if err != nil || ch.Total != 2 || ch.Files[0].Path != "main.txt" || ch.Files[1].Path != "ticket-a.txt" {
+		t.Errorf("changes %+v %v", ch, err)
+	}
+	if ch, err := c.Changes(ctx, "r1", res.SHA, githost.EmptyTree); err != nil || ch.Total != 3 {
+		t.Errorf("against the empty tree %+v %v", ch, err)
+	}
+	if d, err := c.Diff(ctx, "r1", res.SHA, main, "x.go"); err != nil || d.Path != "x.go" || !strings.Contains(d.Diff, "a/x.go") {
+		t.Errorf("diff %+v %v", d, err)
+	}
+	if s, err := c.Submodule(ctx, "r1", res.SHA, main, "c/s"); err != nil || s.Path != "c/s" || *s.Detail == "" {
+		t.Errorf("submodule %+v %v", s, err)
+	}
+	if d, err := c.SubmoduleDiff(ctx, "r1", res.SHA, main, "c/s", "f"); err != nil || d.Path != "f" {
+		t.Errorf("submodule diff %+v %v", d, err)
+	}
+
+	// A commit or base it does not hold, and a repository it does not have.
+	gh.Forget("r1", second)
+	for name, call := range map[string]func() error{
+		"log":            func() error { _, err := c.Log(ctx, "r1", second, main); return err },
+		"changes":        func() error { _, err := c.Changes(ctx, "r1", res.SHA, "nope"); return err },
+		"diff":           func() error { _, err := c.Diff(ctx, "r1", "nope", main, "a"); return err },
+		"submodule":      func() error { _, err := c.Submodule(ctx, "r1", "nope", main, "a"); return err },
+		"submodule diff": func() error { _, err := c.SubmoduleDiff(ctx, "r1", "nope", main, "a", "f"); return err },
+	} {
+		if err := call(); !errors.Is(err, githost.ErrNoSuchRev) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := c.Log(ctx, "nope", res.SHA, main); !errors.Is(err, githost.ErrNotFound) || errors.Is(err, githost.ErrNoSuchRev) {
+		t.Errorf("no repository: %v", err)
+	}
+	gh.Delete("r1", "ticket/a")
+	if _, err := c.Branch(ctx, "r1", "ticket/a"); !errors.Is(err, githost.ErrNotFound) {
+		t.Errorf("a deleted branch: %v", err)
+	}
+
+	// A fixed answer holds for every call of its read until it is dropped.
+	for _, read := range []string{ReadLog, ReadChanges, ReadDiff, ReadSubmodule, ReadSubmoduleDiff, ReadFile, ReadRepositories, ReadBranch} {
+		gh.Answer(read, http.StatusServiceUnavailable, nil)
+	}
+	for name, call := range map[string]func() error{
+		"log":            func() error { _, err := c.Log(ctx, "r1", res.SHA, main); return err },
+		"changes":        func() error { _, err := c.Changes(ctx, "r1", res.SHA, main); return err },
+		"diff":           func() error { _, err := c.Diff(ctx, "r1", res.SHA, main, "a"); return err },
+		"submodule":      func() error { _, err := c.Submodule(ctx, "r1", res.SHA, main, "a"); return err },
+		"submodule diff": func() error { _, err := c.SubmoduleDiff(ctx, "r1", res.SHA, main, "a", "f"); return err },
+		"file":           func() error { _, err := c.File(ctx, "r1", "main", "a"); return err },
+		"repositories":   func() error { _, err := c.ProjectRepositories(ctx, "p1"); return err },
+		"branch":         func() error { _, err := c.Branch(ctx, "r1", "main"); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "503") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	gh.Answer(ReadLog, 0, nil)
+	if _, err := c.Log(ctx, "r1", res.SHA, main); err != nil {
+		t.Errorf("a dropped answer: %v", err)
 	}
 }
 

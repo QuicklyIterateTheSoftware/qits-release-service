@@ -1,6 +1,8 @@
 // Package githost is this service's client of the githost: the repository
-// row (with its short slug), files at a revision, a branch's head, and the
-// merge API that makes a request's fold.
+// row (with its short slug), files at a revision, a branch's head, the
+// merge API that makes a request's fold, and the reads of a commit against
+// a base (its log, its changed files, one file's diff, and a submodule it
+// moves).
 package githost
 
 import (
@@ -95,6 +97,14 @@ type MergeResult struct {
 
 // ErrNotFound means the githost answered that the thing asked for is not there.
 var ErrNotFound = errors.New("githost: not found")
+
+// ErrNoSuchRev means the githost does not hold a commit a read names: the
+// commit or its base.
+var ErrNoSuchRev = errors.New("githost: no such commit")
+
+// ErrRefused means the githost refused the read as asked (400): a path or
+// a revision it does not take.
+var ErrRefused = errors.New("githost: refused")
 
 // Client calls the githost. Every call carries the service's own bearer.
 type Client struct {
@@ -269,4 +279,142 @@ func answered(status int, body []byte) error {
 		text = text[:300] + "…"
 	}
 	return fmt.Errorf("githost answered %d: %s", status, text)
+}
+
+// EmptyTree is git's empty tree: a base that reads a whole tree as added.
+const EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// Commit is one commit of a log, as the githost answers it.
+type Commit struct {
+	Hash      string   `json:"hash"`
+	ShortHash string   `json:"shortHash"`
+	Author    string   `json:"author"`
+	Email     string   `json:"email"`
+	Date      string   `json:"date"`
+	Message   string   `json:"message"`
+	Files     []string `json:"files"`
+	Parents   []string `json:"parents"`
+}
+
+// Log is the commits of base..tip, newest first. Truncated says the
+// githost cut the list at its cap (1000).
+type Log struct {
+	Commits   []Commit `json:"commits"`
+	Truncated bool     `json:"truncated"`
+}
+
+// FileChange is one changed path between a base and a commit.
+type FileChange struct {
+	Path       string  `json:"path"`
+	OldPath    *string `json:"oldPath"`
+	ChangeType string  `json:"changeType"`
+	OldMode    *string `json:"oldMode"`
+	NewMode    *string `json:"newMode"`
+	OldSha     *string `json:"oldSha"`
+	NewSha     *string `json:"newSha"`
+}
+
+// Gitlink reports whether either side of the change is a submodule pin.
+func (f FileChange) Gitlink() bool {
+	return f.OldMode != nil && *f.OldMode == "160000" || f.NewMode != nil && *f.NewMode == "160000"
+}
+
+// Changes is the files a commit changed against a base. Truncated says the
+// githost cut the list at its cap (2000); Total counts every file.
+type Changes struct {
+	Files     []FileChange `json:"files"`
+	Truncated bool         `json:"truncated"`
+	Total     int          `json:"total"`
+}
+
+// FileDiff is the patch of one file. Truncated says the patch was over the
+// githost's cap (1 MiB) and Diff is empty.
+type FileDiff struct {
+	Path       string `json:"path"`
+	ChangeType string `json:"changeType"`
+	Diff       string `json:"diff"`
+	Truncated  bool   `json:"truncated"`
+}
+
+// Submodule is one gitlink a commit moves against a base, expanded into
+// the submodule's own commits and files. Detail says where the githost's
+// chain stopped, if it did.
+type Submodule struct {
+	Path         string       `json:"path"`
+	RepositoryID *string      `json:"repositoryId"`
+	Name         *string      `json:"name"`
+	OldSha       *string      `json:"oldSha"`
+	NewSha       *string      `json:"newSha"`
+	Commits      []Commit     `json:"commits"`
+	Files        []FileChange `json:"files"`
+	Truncated    bool         `json:"truncated"`
+	Detail       *string      `json:"detail"`
+}
+
+// Log reads the commits of base..tip; base is a commit. ErrNoSuchRev when
+// the githost holds neither, ErrNotFound when it has no such repository.
+func (c *Client) Log(ctx context.Context, repoID, tip, base string) (Log, error) {
+	var out Log
+	q := url.Values{"branch": {tip}, "parent": {base}}
+	return out, c.read(ctx, "/githost/api/repositories/"+url.PathEscape(repoID)+"/commits?"+q.Encode(), &out)
+}
+
+// Changes reads the files commit changed against base (a commit or
+// EmptyTree).
+func (c *Client) Changes(ctx context.Context, repoID, commit, base string) (Changes, error) {
+	var out Changes
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/changes", url.Values{"parent": {base}}), &out)
+}
+
+// Diff reads the patch of path in commit against base.
+func (c *Client) Diff(ctx context.Context, repoID, commit, base, path string) (FileDiff, error) {
+	var out FileDiff
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/diff", url.Values{"parent": {base}, "path": {path}}), &out)
+}
+
+// Submodule reads the gitlink at path that commit moves against base.
+func (c *Client) Submodule(ctx context.Context, repoID, commit, base, path string) (Submodule, error) {
+	var out Submodule
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/submodule", url.Values{"parent": {base}, "path": {path}}), &out)
+}
+
+// SubmoduleDiff reads the patch of file inside the submodule at path,
+// between the two pins commit moves it between against base.
+func (c *Client) SubmoduleDiff(ctx context.Context, repoID, commit, base, path, file string) (FileDiff, error) {
+	var out FileDiff
+	q := url.Values{"parent": {base}, "path": {path}, "file": {file}}
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/submodule/diff", q), &out)
+}
+
+func (c *Client) commitPath(repoID, commit, read string, q url.Values) string {
+	return "/githost/api/repositories/" + url.PathEscape(repoID) + "/commits/" + url.PathEscape(commit) + read + "?" + q.Encode()
+}
+
+// read GETs path into out. A 404 is ErrNoSuchRev or ErrNotFound, by the
+// githost's error; a 400 is ErrRefused; any other answer but 200 is an
+// error that decides nothing.
+func (c *Client) read(ctx context.Context, path string, out any) error {
+	status, body, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &e) == nil && e.Error == "no-such-rev" {
+			return ErrNoSuchRev
+		}
+		return ErrNotFound
+	case http.StatusBadRequest:
+		return fmt.Errorf("%w: %w", ErrRefused, answered(status, body))
+	default:
+		return answered(status, body)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("githost: an answer to %s that is no JSON: %w", path, err)
+	}
+	return nil
 }

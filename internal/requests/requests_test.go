@@ -422,15 +422,21 @@ func TestReads(t *testing.T) {
 	}
 }
 
-// The commits read names the fold commit and its parents by source.
+// The commits read lists what the fold brings over main, the fold commit
+// first and marked, its parents named after their sources.
 func TestCommits(t *testing.T) {
 	_, s, gh := setup(t)
 	r := open(t, s, branch(gh, "ticket/qits-1")).Request
 	c, err := s.CommitsOf(ctx, repo, "ci-rr-1")
-	if err != nil || len(c.Commits) != 1 || c.Commits[0].Hash != *r.MergedSha || !c.Commits[0].Fold || len(c.FoldParents) != 2 {
+	if err != nil || len(c.Commits) != 2 || c.Commits[0].Hash != *r.MergedSha || !c.Commits[0].Fold || c.Detail != nil {
 		t.Fatalf("%v %+v", err, c)
 	}
-	if c.FoldParents[0].Role != "MAIN" || *c.FoldParents[1].Source != "ticket/qits-1" || len(c.Sources) != 2 || *c.Sources[1].TipSha != gh.Head(repo, "ticket/qits-1") {
+	branchTip := gh.Head(repo, "ticket/qits-1")
+	if c.Commits[1].Hash != branchTip || c.Commits[1].Fold || c.Commits[1].Files[0] != "ticket-qits-1.txt" || *c.Commits[1].Author != "qits test" {
+		t.Fatalf("%+v", c.Commits[1])
+	}
+	if len(c.FoldParents) != 2 || c.FoldParents[0].Role != "SOURCE" || *c.FoldParents[0].Source != "main" ||
+		*c.FoldParents[1].Ref != "refs/heads/ticket/qits-1" || len(c.Sources) != 2 || *c.Sources[1].TipSha != branchTip {
 		t.Fatalf("%+v", c)
 	}
 	gh.Down(true)
@@ -438,7 +444,7 @@ func TestCommits(t *testing.T) {
 	if _, err := s.Open(ctx, "r3", "ticket/qits-1", "", system); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := s.CommitsOf(ctx, "r3", "x-rr-1"); err != nil || c.MergedSha != nil || len(c.Commits) != 0 || c.Detail == nil {
+	if c, err := s.CommitsOf(ctx, "r3", "x-rr-1"); err != nil || c.MergedSha != nil || len(c.Commits) != 0 || *c.Detail != "Nothing has been folded yet" {
 		t.Fatalf("%v %+v", err, c)
 	}
 }

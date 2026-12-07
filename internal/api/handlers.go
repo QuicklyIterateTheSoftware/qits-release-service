@@ -24,6 +24,10 @@ func Handlers(s *requests.Service, log *slog.Logger) map[string]http.Handler {
 		"POST " + request + "/{requestId}/sources/move":                  h.serve(h.move),
 		"POST " + request + "/{requestId}/withdraw":                      h.serve(h.withdraw),
 		"GET " + request + "/{requestId}/commits":                        h.serve(h.commits),
+		"GET " + request + "/{requestId}/changes":                        h.serve(h.changes),
+		"GET " + request + "/{requestId}/changes/diff":                   h.serve(h.diff),
+		"GET " + request + "/{requestId}/changes/submodule":              h.serve(h.submodule),
+		"GET " + request + "/{requestId}/changes/submodule/diff":         h.serve(h.submoduleDiff),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
 	}
@@ -122,6 +126,28 @@ func (h handlers) get(r *http.Request) (int, any, error) {
 func (h handlers) commits(r *http.Request) (int, any, error) {
 	c, err := h.s.CommitsOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
 	return http.StatusOK, c, err
+}
+
+func (h handlers) changes(r *http.Request) (int, any, error) {
+	c, err := h.s.ChangesOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, c, err
+}
+
+func (h handlers) diff(r *http.Request) (int, any, error) {
+	d, err := h.s.DiffOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.URL.Query().Get("path"))
+	return http.StatusOK, d, err
+}
+
+func (h handlers) submodule(r *http.Request) (int, any, error) {
+	q := r.URL.Query()
+	c, err := h.s.SubmoduleOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), q.Get("path"))
+	return http.StatusOK, c, err
+}
+
+func (h handlers) submoduleDiff(r *http.Request) (int, any, error) {
+	q := r.URL.Query()
+	d, err := h.s.SubmoduleDiffOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), q.Get("path"), q.Get("file"))
+	return http.StatusOK, d, err
 }
 
 func (h handlers) projectList(r *http.Request) (int, any, error) {

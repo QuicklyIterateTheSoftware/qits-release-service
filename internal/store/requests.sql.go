@@ -381,15 +381,20 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) erro
 	return err
 }
 
-const latestLandedFold = `-- name: LatestLandedFold :one
+const landedFold = `-- name: LandedFold :one
 select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold
-where request_id = $1 and outcome in ('FOLDED', 'UNCHANGED')
+where request_id = $1 and sha = $2 and outcome in ('FOLDED', 'UNCHANGED')
 order by id desc limit 1
 `
 
-// The newest fold that holds a sha.
-func (q *Queries) LatestLandedFold(ctx context.Context, requestID string) (ReleaseRequestFold, error) {
-	row := q.db.QueryRow(ctx, latestLandedFold, requestID)
+type LandedFoldParams struct {
+	RequestID string
+	Sha       *string
+}
+
+// The newest fold of the request that landed on sha.
+func (q *Queries) LandedFold(ctx context.Context, arg LandedFoldParams) (ReleaseRequestFold, error) {
+	row := q.db.QueryRow(ctx, landedFold, arg.RequestID, arg.Sha)
 	var i ReleaseRequestFold
 	err := row.Scan(
 		&i.ID,

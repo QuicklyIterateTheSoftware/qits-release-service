@@ -83,8 +83,7 @@ feature that implements it.
 
 | Routes | Count | Feature |
 |---|---|---|
-| `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits), `…/projects/{projectId}/release-requests…` | 10 | qits-3375, served |
-| `…/{requestId}/changes`, `/changes/diff`, `/changes/submodule`, `/changes/submodule/diff` | 4 | qits-3375, once the githost serves a diff |
+| `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun`, `/upstream-overrides` | 6 | qits-3377 |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers` | 3 | qits-3378 |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
@@ -96,8 +95,21 @@ roles 403, and the idp out of reach 503. A route not served yet then answers 501
 
 Where the served APIs differ from Java:
 
-- `commits` lists the fold commit only, with its parents named by source: the githost has no commit
-  log API yet. `detail` says so.
+- **The fold's base.** `commits`, `changes` and the diffs read the fold against a base. Java takes
+  the merge base with the newest earlier release, or the empty tree. This service has no releases
+  yet (qits-3379), so the base is main as the fold took it: main's commit on the fold, or main's
+  head where another source contains main. `baseTag` is null. One function,
+  `baseOf` in `internal/requests/changes.go`, decides it; qits-3379 changes it.
+- `commits`: `sources` are the fold's sources with the commit the fold took for each, not each
+  ref's head now. A fold parent is `SOURCE` or `UNMATCHED`: every fold is rebuilt from the
+  sources, so there is no `PREVIOUS_FOLD`. Past the githost's cap (1000) `detail` says the list is
+  cut.
+- `changes` also carries `total`, and the diffs `truncated`, as the githost answers them.
+- The submodule reads pass the githost's answer through: the githost follows the chain from the
+  path to the submodule, with Java's sentences.
+- The sentences say "what it was folded onto" where Java says "the previous release".
+- A githost that does not have the repository is 404, one that refuses the read (a bad path) 400,
+  and one out of reach 503.
 - The list's `state` filter takes this service's states, or `all`; an unknown word is 400. Without
   it the list holds the open requests.
 - A project's list for an unknown project is an empty list, not 404.
@@ -166,8 +178,9 @@ it takes).
 - `run_test.go` starts the whole service and checks that each missing setting stops the start.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
   `qits:system` reach the route. It also drives the served APIs end to end.
-- `internal/requests` tests the operations, the fold and the listener against a fake githost
-  (`testkit.Githost`), which speaks the githost's wire. `internal/store` tests the queries.
+- `internal/requests` tests the operations, the fold, the fold's reads and the listener against a
+  fake githost (`testkit.Githost`), which speaks the githost's wire and keeps a commit graph;
+  `Answer` fixes what one read answers. `internal/store` tests the queries.
 - The queries are `internal/store/queries/*.sql`; run `sqlc generate` and commit the result.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
@@ -177,12 +190,12 @@ it takes).
 Declared in `.config/qits/release.yml` and checked by qits-integrations-golib's `contracts` package
 from `internal/contracts`:
 
-- **This service's own pacts.** The idp calls of `auth`, and the publish and the listener's
-  catch-up reads of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on
-  a call no pact covers.
-- **The githost calls are excluded** from the call guard, with the reason: the githost publishes
-  its golden masters for maven and npm only, so no Go pact can be built yet. Once it adds `go` to
-  its `golden-masters.packages`, a pact replaces the exclusion.
+- **This service's own pacts.** The idp calls of `auth`, the publish and the listener's catch-up
+  reads of `eventstream`, and the githost calls of `internal/githost`, built from the githost's Go
+  golden masters (`qits.<QITS_DOMAIN>/qits-githost-golden-masters`). `TestOwnPacts` writes
+  `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers. The githost's file diff
+  (`…/commits/{sha}/diff`) has no row: the githost recorded it only without a parent, and this
+  service always sends one.
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`. Served at `/release/q/openapi`. `TestOpenAPI` holds it to the
   routes. It is not `docs/openapi.yml` yet, because qits-ci's golden-master coverage gate

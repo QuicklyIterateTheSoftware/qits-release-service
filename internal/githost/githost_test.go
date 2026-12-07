@@ -246,7 +246,9 @@ func TestUnreachable(t *testing.T) {
 	t.Cleanup(func() { close(release); slow.Close() })
 	c = githost.New(slow.URL, testkit.Tokens("b"))
 	c.HTTP.Timeout = 50 * time.Millisecond
-	if _, err := c.Branch(ctx, "r1", "main"); err == nil || !strings.Contains(err.Error(), "Timeout") {
+	// The client's timeout reads "Timeout exceeded" or, when it fires
+	// before the connection is made, as a passed deadline.
+	if _, err := c.Branch(ctx, "r1", "main"); err == nil || !strings.Contains(err.Error(), "Timeout") && !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("timeout: %v", err)
 	}
 	c.HTTP.Timeout = time.Minute
@@ -272,5 +274,93 @@ func TestTruncatedBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 	if _, err := githost.New(srv.URL, testkit.Tokens("b")).Repository(ctx, "r1"); err == nil || !strings.Contains(err.Error(), "githost: GET") {
 		t.Errorf("truncated: %v", err)
+	}
+}
+
+// The reads of a commit against a base: each asks its path and query, and
+// reads the githost's answer, its caps included.
+func TestTheReadsOfACommit(t *testing.T) {
+	f := &fake{status: 200}
+	c := f.client(t)
+	for _, r := range []struct {
+		name, body, path string
+		query            map[string]string
+		call             func() (any, error)
+		want             string
+	}{
+		{"log", `{"commits":[{"hash":"c","files":["a"],"parents":["p"]}],"truncated":true}`,
+			"/githost/api/repositories/r1/commits", map[string]string{"branch": "tip", "parent": "base"},
+			func() (any, error) { return c.Log(ctx, "r1", "tip", "base") },
+			`{"commits":[{"hash":"c","shortHash":"","author":"","email":"","date":"","message":"","files":["a"],"parents":["p"]}],"truncated":true}`},
+		{"changes", `{"files":[{"path":"m","oldMode":"160000","newMode":"160000"}],"truncated":true,"total":2001}`,
+			"/githost/api/repositories/r1/commits/fold/changes", map[string]string{"parent": githost.EmptyTree},
+			func() (any, error) { return c.Changes(ctx, "r1", "fold", githost.EmptyTree) },
+			`{"files":[{"path":"m","oldPath":null,"changeType":"","oldMode":"160000","newMode":"160000","oldSha":null,"newSha":null}],"truncated":true,"total":2001}`},
+		{"diff", `{"path":"a b","changeType":"MODIFIED","diff":"","truncated":true}`,
+			"/githost/api/repositories/r1/commits/fold/diff", map[string]string{"parent": "base", "path": "a b"},
+			func() (any, error) { return c.Diff(ctx, "r1", "fold", "base", "a b") },
+			`{"path":"a b","changeType":"MODIFIED","diff":"","truncated":true}`},
+		{"submodule", `{"path":"c/s","repositoryId":"r2","commits":[],"files":[],"detail":"Could not read s"}`,
+			"/githost/api/repositories/r1/commits/fold/submodule", map[string]string{"parent": "base", "path": "c/s"},
+			func() (any, error) { return c.Submodule(ctx, "r1", "fold", "base", "c/s") },
+			`{"path":"c/s","repositoryId":"r2","name":null,"oldSha":null,"newSha":null,"commits":[],"files":[],"truncated":false,"detail":"Could not read s"}`},
+		{"submodule diff", `{"path":"f","changeType":"ADDED","diff":"+x"}`,
+			"/githost/api/repositories/r1/commits/fold/submodule/diff", map[string]string{"parent": "base", "path": "c/s", "file": "f"},
+			func() (any, error) { return c.SubmoduleDiff(ctx, "r1", "fold", "base", "c/s", "f") },
+			`{"path":"f","changeType":"ADDED","diff":"+x","truncated":false}`},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			f.status, f.body = 200, r.body
+			got, err := r.call()
+			raw, _ := json.Marshal(got)
+			if err != nil || string(raw) != r.want {
+				t.Fatalf("%v\n got %s\nwant %s", err, raw, r.want)
+			}
+			if f.seen.URL.Path != r.path || f.seen.Method != http.MethodGet {
+				t.Errorf("%s %s", f.seen.Method, f.seen.URL.Path)
+			}
+			for k, v := range r.query {
+				if f.seen.URL.Query().Get(k) != v {
+					t.Errorf("%s = %q, want %q", k, f.seen.URL.Query().Get(k), v)
+				}
+			}
+			for _, e := range []struct {
+				status int
+				body   string
+				is     error
+				words  string
+			}{
+				{404, `{"error":"no-such-rev"}`, githost.ErrNoSuchRev, ""},
+				{404, `{"error":"no-such-repository"}`, githost.ErrNotFound, ""},
+				{404, ``, githost.ErrNotFound, ""},
+				{400, `{"error":"path must be a repository-relative file path"}`, githost.ErrRefused, "repository-relative"},
+				{500, ``, nil, "githost answered 500"},
+				{200, `[`, nil, "that is no JSON"},
+			} {
+				f.status, f.body = e.status, e.body
+				_, err := r.call()
+				if err == nil || e.is != nil && !errors.Is(err, e.is) || !strings.Contains(err.Error(), e.words) ||
+					e.is == nil && (errors.Is(err, githost.ErrNotFound) || errors.Is(err, githost.ErrNoSuchRev)) {
+					t.Errorf("%d %s: %v", e.status, e.body, err)
+				}
+			}
+		})
+	}
+	// Out of reach is an error that decides nothing.
+	closed := githost.New("http://127.0.0.1:9", testkit.Tokens("b"))
+	if _, err := closed.Log(ctx, "r1", "a", "b"); err == nil || errors.Is(err, githost.ErrNoSuchRev) {
+		t.Errorf("closed: %v", err)
+	}
+}
+
+func TestGitlink(t *testing.T) {
+	link, file := "160000", "100644"
+	for _, c := range []struct {
+		old, new *string
+		want     bool
+	}{{&link, &link, true}, {nil, &link, true}, {&link, nil, true}, {&file, &file, false}, {nil, &file, false}} {
+		if got := (githost.FileChange{OldMode: c.old, NewMode: c.new}).Gitlink(); got != c.want {
+			t.Errorf("%v %v: %v", c.old, c.new, got)
+		}
 	}
 }
