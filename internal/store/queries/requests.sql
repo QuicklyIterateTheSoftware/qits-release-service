@@ -142,9 +142,6 @@ insert into release_request_fold (request_id, started_at, finished_at, outcome, 
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 returning id;
 
--- name: LatestFold :one
-select * from release_request_fold where request_id = $1 order by id desc limit 1;
-
 -- name: LatestLandedFold :one
 -- The newest fold that holds a sha.
 select * from release_request_fold

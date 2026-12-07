@@ -193,6 +193,21 @@ func TestRunWithoutTelemetry(t *testing.T) {
 	}
 }
 
+// With the name prefix set but empty (the cutover), the service starts and
+// publishes under the real names.
+func TestRunWithoutAPrefix(t *testing.T) {
+	environment(t)
+	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
+	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "")
+	url, stop := serve(t)
+	if code, _ := call(t, "GET", url+"/release/q/health/ready", ""); code != http.StatusOK {
+		t.Fatalf("ready: %d", code)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each thing run needs and cannot have stops it at start with an error
 // that names it. There is no setting that lets it start without them.
 func TestRunRefusesToStart(t *testing.T) {
