@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +17,17 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_DB_RETRY_DEADLINE", "")
 	t.Setenv("QITS_RELEASE_FOLD_INTERVAL", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
-	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "")
+	unset(t, "QITS_EVENTSTREAM_NAME_PREFIX")
 	t.Setenv("QITS_DOMAIN", "example.test")
+}
+
+// unset removes name for the test; t.Setenv puts the old value back after.
+func unset(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -27,7 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
-		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != "" {
+		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != ShadowPrefix {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -45,6 +55,25 @@ func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// Unset, the prefix is shadow.; set but empty (or blank), there is none.
+func TestLoadTellsAnUnsetPrefixFromAnEmptyOne(t *testing.T) {
+	for _, c := range []struct {
+		value *string
+		want  string
+	}{{nil, "shadow."}, {ptr(""), ""}, {ptr("  "), ""}, {ptr("trial."), "trial."}} {
+		set(t)
+		if c.value != nil {
+			t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", *c.value)
+		}
+		got, err := Load()
+		if err != nil || got.EventPrefix != c.want {
+			t.Errorf("%v: got %q, %v; want %q", c.value, got.EventPrefix, err, c.want)
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }
 
 // No githost address, a bad one and a bad prefix each stop the start.
 func TestLoadRefusesABadGithostOrPrefix(t *testing.T) {

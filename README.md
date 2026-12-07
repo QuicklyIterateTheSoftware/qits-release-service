@@ -65,7 +65,7 @@ cannot be reached.
 
 `ReleaseRequestStateChanged` (each state move), `ReleaseRequestChanged` (a new fold commit, with
 `preRun: PENDING`) and `ReleaseRequestSourceMoved`: the Java names and fields, with the new ids. All
-go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name.
+go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
 ## Routes
 
@@ -125,7 +125,7 @@ Where the served APIs differ from Java:
 | `QITS_RELEASE_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
-| `QITS_EVENTSTREAM_NAME_PREFIX` | Optional. Goes before every event name this service publishes (the shadow run sets `shadow.`). |
+| `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so, later driven by a toggle (feature qits-3380). The start logs which names it publishes under. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that

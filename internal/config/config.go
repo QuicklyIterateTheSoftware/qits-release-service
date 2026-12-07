@@ -37,9 +37,15 @@ type Config struct {
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
 	// EventPrefix goes before the name of every event the service publishes
-	// (QITS_EVENTSTREAM_NAME_PREFIX, default none). The shadow run sets it.
+	// (QITS_EVENTSTREAM_NAME_PREFIX). Unset means ShadowPrefix, so listeners
+	// of the Java flow do not act on these events; set but empty means no
+	// prefix. The cutover (qits-3381) sets it empty.
 	EventPrefix string
 }
+
+// ShadowPrefix is the event name prefix when QITS_EVENTSTREAM_NAME_PREFIX
+// is not set: the service runs in shadow unless told otherwise.
+const ShadowPrefix = "shadow."
 
 // Load reads the configuration from the environment. It refuses when a
 // required setting is missing, naming every missing one.
@@ -64,7 +70,10 @@ func Load() (Config, error) {
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
 		return Config{}, err
 	}
-	c.EventPrefix = get("QITS_EVENTSTREAM_NAME_PREFIX", "")
+	c.EventPrefix = ShadowPrefix
+	if v, set := os.LookupEnv("QITS_EVENTSTREAM_NAME_PREFIX"); set {
+		c.EventPrefix = strings.TrimSpace(v)
+	}
 	if err := events.CheckPrefix(c.EventPrefix); err != nil {
 		return Config{}, fmt.Errorf("QITS_EVENTSTREAM_NAME_PREFIX: %w", err)
 	}

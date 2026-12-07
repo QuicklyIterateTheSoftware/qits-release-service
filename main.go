@@ -110,6 +110,11 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	rr.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
+	if cfg.EventPrefix == "" {
+		log.Info("events are published under their real names (QITS_EVENTSTREAM_NAME_PREFIX is empty)")
+	} else {
+		log.Info("events are published under the prefix "+cfg.EventPrefix+", in shadow", "prefix", cfg.EventPrefix)
+	}
 	go bus.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
 
