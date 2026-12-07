@@ -1,9 +1,7 @@
 package dsl
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -185,128 +183,5 @@ func TestGitCredentialOnlyWhereGitReachesTheGithost(t *testing.T) {
 	cmd.Env = []string{"QITS_DOMAIN=example.org", "QITS_WORKTREE=" + tmp + "/wt", "PATH=/usr/bin:/bin"}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "ran") {
 		t.Errorf("build step: %v\n%s", err, out)
-	}
-}
-
-// lockfileCheck runs the lockfile origin check in a tree of the given files.
-func lockfileCheck(t *testing.T, files map[string]string) (string, error) {
-	t.Helper()
-	dir := t.TempDir()
-	for name, content := range files {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if target, ok := strings.CutPrefix(content, "->"); ok {
-			if err := os.Symlink(target, path); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := exec.Command("sh", "-c", platformScript("lockfile-origins.sh"))
-	cmd.Dir = dir
-	cmd.Env = []string{"QITS_DOMAIN=example.org", "PATH=/usr/bin:/bin"}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-const (
-	npmClean = `{"packages": {
-  "": {"name": "x"},
-  "node_modules/a": {"version": "1.0.0", "resolved": "https://mirror.qits.example.org/npm/npmjs/a/-/a-1.0.0.tgz"},
-  "node_modules/@qits/b": {"version": "1.0.0", "resolved": "https://registry.qits.example.org/artifacts/npm/npm/@qits/b/-/b-1.0.0.tgz"},
-  "node_modules/c": {"resolved": "packages/c", "link": true}
-}}`
-	npmBad = `{"packages": {"node_modules/a": {"resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}}`
-	// The estate's pnpm lockfiles carry integrity only; a deprecation text
-	// with an address and a package named repo are no origins.
-	pnpmClean = `lockfileVersion: '9.0'
-importers:
-  .:
-    dependencies:
-      repo:
-        specifier: ^1.0.0
-        version: 1.0.0
-packages:
-  a@1.0.0:
-    resolution: {integrity: sha512-abc}
-    deprecated: 'Use b instead. See https://example.com/why.'
-  b@1.0.0:
-    resolution: {integrity: sha512-def, tarball: https://mirror.qits.example.org/npm/npmjs/b/-/b-1.0.0.tgz}
-  c@file:c.tgz:
-    resolution: {integrity: sha512-ghi, tarball: file:c.tgz}
-  d@1.0.0:
-    resolution:
-      tarball: 'https://registry.qits.example.org/artifacts/npm/npm/d/-/d-1.0.0.tgz'
-snapshots:
-  repo@1.0.0: {}
-  x@1.0.0:
-    dependencies:
-      repo: 1.0.0
-`
-)
-
-// The lockfile origin check reads npm and pnpm lockfiles, refuses any it
-// cannot read, and leaves the pruned directories alone.
-func TestLockfileOrigins(t *testing.T) {
-	cases := []struct {
-		name  string
-		files map[string]string
-		want  []string // empty: the check passes
-	}{
-		{"no lockfiles", map[string]string{"README": "x"}, nil},
-		{"clean npm", map[string]string{"package-lock.json": npmClean}, nil},
-		{"bad npm origin", map[string]string{"package-lock.json": npmBad},
-			[]string{"./package-lock.json resolves 1 package(s)", "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}},
-		{"npm origin that holds the registry as a prefix", map[string]string{"package-lock.json": `{"resolved": "https://registry.qits.example.org.evil.net/a.tgz"}`},
-			[]string{"registry.qits.example.org.evil.net"}},
-		{"npm git dependency", map[string]string{"package-lock.json": `{"resolved": "git+ssh://git@github.com/x/y.git#abc"}`},
-			[]string{"git+ssh://git@github.com/x/y.git#abc"}},
-		{"bad npm-shrinkwrap origin", map[string]string{"npm-shrinkwrap.json": npmBad},
-			[]string{"./npm-shrinkwrap.json resolves 1 package(s)"}},
-		{"clean pnpm", map[string]string{"pnpm-lock.yaml": pnpmClean}, nil},
-		{"bad pnpm tarball", map[string]string{"pnpm-lock.yaml": "packages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x, tarball: https://registry.npmjs.org/a/-/a-1.0.0.tgz}\n"},
-			[]string{"./pnpm-lock.yaml resolves 1 package(s)", "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}},
-		{"bad pnpm tarball, block style and quoted", map[string]string{"pnpm-lock.yaml": "packages:\n  a@1.0.0:\n    resolution:\n      tarball: \"https://evil.example.com/a.tgz\"\n"},
-			[]string{"https://evil.example.com/a.tgz"}},
-		{"pnpm git dependency over https", map[string]string{"pnpm-lock.yaml": "packages:\n  y@git+https://github.com/x/y.git#abc:\n    resolution: {commit: abc, repo: https://github.com/x/y.git, type: git}\n"},
-			[]string{"https://github.com/x/y.git"}},
-		{"pnpm git dependency over ssh", map[string]string{"pnpm-lock.yaml": "packages:\n  y@1.0.0:\n    resolution: {commit: abc, repo: git@github.com:x/y.git, type: git}\n"},
-			[]string{"git@github.com:x/y.git"}},
-		{"yarn.lock present", map[string]string{"package-lock.json": npmClean, "yarn.lock": "a@^1:\n  resolved \"https://registry.yarnpkg.com/a\"\n"},
-			[]string{"./yarn.lock is a lockfile this check cannot read"}},
-		{"bun.lock present", map[string]string{"web/bun.lock": "{}"}, []string{"./web/bun.lock is a lockfile this check cannot read"}},
-		{"bun.lockb present", map[string]string{"bun.lockb": "\x00"}, []string{"./bun.lockb is a lockfile this check cannot read"}},
-		{"nested lockfiles", map[string]string{"package-lock.json": npmClean, "service/src/main/webui/package-lock.json": npmBad, "libs/ui/pnpm-lock.yaml": "resolution: {tarball: http://evil.example.com/u.tgz}\n"},
-			[]string{"./service/src/main/webui/package-lock.json resolves", "./libs/ui/pnpm-lock.yaml resolves", "http://evil.example.com/u.tgz"}},
-		{"pruned directories", map[string]string{"package-lock.json": npmClean, "node_modules/a/package-lock.json": npmBad, "target/test/yarn.lock": "x", ".git/pnpm-lock.yaml": "resolution: {tarball: https://evil.example.com/a.tgz}\n", "web/node_modules/b/bun.lock": "{}"}, nil},
-		{"a linked lockfile is read", map[string]string{"elsewhere/lock.json": npmBad, "package-lock.json": "->elsewhere/lock.json"},
-			[]string{"./package-lock.json resolves 1 package(s)"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			out, err := lockfileCheck(t, c.files)
-			if len(c.want) == 0 {
-				if err != nil {
-					t.Fatalf("refused: %v\n%s", err, out)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatalf("passed, want a refusal\n%s", out)
-			}
-			for _, w := range c.want {
-				if !strings.Contains(out, w) {
-					t.Errorf("output lacks %q\n%s", w, out)
-				}
-			}
-			if !strings.Contains(out, "no lockfile is rewritten on this platform") {
-				t.Errorf("output lacks the advice\n%s", out)
-			}
-		})
 	}
 }

@@ -13,12 +13,7 @@ script: platform/checkout.sh
 
 ### checkout 2: check lockfile origins
 owner: platform
-runs on: each
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/lockfile-origins.sh
+builtin: check-lockfile-origins, brought by qits-3376
 
 ### checkout 3: check migration versions
 owner: platform
@@ -136,12 +131,7 @@ script: platform/checkout-tag.sh
 
 ### publish 2: check lockfile origins
 owner: platform
-runs on: fold
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/lockfile-origins.sh
+builtin: check-lockfile-origins, brought by qits-3379
 
 ### publish 3: check migration versions
 owner: platform

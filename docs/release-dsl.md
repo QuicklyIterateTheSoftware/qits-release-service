@@ -132,26 +132,44 @@ itself, with no container; it names the feature that brings it.
 | Phase | Platform step | Kind |
 |---|---|---|
 | checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree | script |
-| checkout | `check lockfile origins`, `check migration versions`, `check go module origins` (after the archetype's checkout steps, so submodules are checked too) | scripts |
+| checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
+| checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script |
 | build | `check application consistency`, `check pact parity` (first) | builtins, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
 | build | `submit reports` (last, always) | builtin, qits-3377 |
-| publish | `checkout the tag`, then the three origin checks again | scripts |
-
-**`check lockfile origins`** (qits-731) holds every JavaScript lockfile to the platform's two
-registries, `https://registry.qits.<domain>/` and `https://mirror.qits.<domain>/`, because a package
-manager fetches from what the lockfile names, not from the configured registry:
-
-- `package-lock.json` and `npm-shrinkwrap.json`: every `resolved` address.
-- `pnpm-lock.yaml`: every `tarball:` address and every git `repo:`. A package with integrity only is
-  fetched from the configured registry, which the archetypes set.
-- `yarn.lock`, `bun.lock` and `bun.lockb` fail the step: the check cannot read them, so it does not
-  let them pass unread.
-- A value without `://` (a workspace, a `file:` tarball) is local. `node_modules`, `target` and
-  `.git` are not searched.
+| publish | `checkout the tag`, then the three origin checks again | scripts; the lockfile check a builtin, qits-3379 |
 | publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
+
+### The lockfile origin check
+
+`check lockfile origins` (qits-731, `internal/origins`) holds every JavaScript lockfile to the
+platform's two registries, `https://registry.qits.<domain>/` and `https://mirror.qits.<domain>/`,
+because a package manager fetches from what the lockfile names, not from the configured registry.
+
+- **It parses, it does not grep.** JSON and YAML are read with real parsers, so an escape
+  (`https:\/\/…`), quoting, a block scalar or a flow mapping hides nothing.
+- `package-lock.json` and `npm-shrinkwrap.json` (lockfileVersion 1 to 3): the `resolved`, `version`
+  and `from` of every entry in `packages` and in the nested `dependencies`.
+- `pnpm-lock.yaml`, every document: every `resolution` (`integrity`, `tarball`, `directory`, or a
+  git `repo`, which is never a registry) and every `version`. A package with integrity only comes
+  from the configured registry, which the archetypes set.
+- **An address** is a value with `://`, or a git form (`git+…`, `github:…`, `user@host.name:path`).
+  A plain version, an `npm:` alias, a `link:` or a `file:` path is local.
+- **It fails closed.** These fail the step: `yarn.lock`, `bun.lock` and `bun.lockb` (it cannot read
+  them); a lockfile or directory it cannot read; a lockfile that does not parse, is cut off, is
+  over 64 MB, or has a shape it does not know (an unknown `lockfileVersion` or resolution key, a
+  non-string `resolved`); YAML anchors, aliases, merge keys, tags or a key twice; a link it cannot
+  follow inside the worktree; links more than four directories deep.
+- `node_modules`, `target` and `.git` are not searched. A linked lockfile or directory is read
+  through the link.
+
+It runs inside qits-release, not in a step container: the step images carry `jq` and `node` but no
+YAML parser. The runner of the plan (qits-3376 for checkout, qits-3379 for publish) calls
+`origins.Check` with the worktree as an `fs.FS` after the checkout steps, through an `os.Root` so
+that no link reaches out of it, and fails the phase on its error, which it shows as the step's log. A runner never skips it, as it
+may skip a builtin whose feature has not landed: one that cannot run it fails the phase.
 
 ## Example
 

@@ -26,6 +26,14 @@ func platformScript(name string) string {
 // The builtins: duties qits-release does itself. Each names the feature
 // that brings it; until then a runner of the plan skips it and says so.
 const (
+	// BuiltinLockfileOrigins refuses a worktree whose JavaScript lockfiles
+	// name an origin outside the platform's registries, or that holds a
+	// lockfile it cannot read (qits-731). It is internal/origins, run
+	// inside qits-release on the worktree's files: the step images carry no
+	// YAML parser, and a check by grep can be passed. Unlike the other
+	// builtins, a runner never skips it: a runner that cannot run it fails
+	// the phase.
+	BuiltinLockfileOrigins = "check-lockfile-origins"
 	// BuiltinConsistency refuses a fold whose release.yml and
 	// deployments.yml name another application (qits-1400).
 	BuiltinConsistency = "check-consistency"
@@ -63,10 +71,14 @@ const (
 )
 
 const (
-	featureBuild   = "qits-3377"
-	featureAuto    = "qits-3378"
-	featureRelease = "qits-3379"
+	featureCheckout = "qits-3376"
+	featureBuild    = "qits-3377"
+	featureAuto     = "qits-3378"
+	featureRelease  = "qits-3379"
 )
+
+// phaseFeature is the feature that runs a phase's builtins.
+var phaseFeature = map[Phase]string{Checkout: featureCheckout, Publish: featureRelease}
 
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940).
@@ -96,13 +108,13 @@ func builtin(phase Phase, name, kind, feature string) PlanStep {
 }
 
 // originChecks are qits-ci's prelude checks, as steps: npm and pnpm lockfiles name
-// only the platform's registries (qits-731), migration versions are unique
+// only the platform's registries (qits-731, a builtin), migration versions are unique
 // and, at a tag, newer than main's (qits-1669), Go modules build from
 // GOPROXY with checksums (qits-3101). They run after the checkout steps,
 // so they see the submodules too.
 func originChecks(phase Phase) []PlanStep {
 	return []PlanStep{
-		platformFileStep(phase, "check lockfile origins", "lockfile-origins.sh", checkTimeout),
+		builtin(phase, "check lockfile origins", BuiltinLockfileOrigins, phaseFeature[phase]),
 		platformFileStep(phase, "check migration versions", "migration-versions.sh", checkTimeout),
 		platformFileStep(phase, "check go module origins", "go-origins.sh", checkTimeout),
 	}
