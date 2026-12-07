@@ -1,0 +1,143 @@
+// Package api is the service's route table: the release APIs of the Java
+// qits-projects-service, under /release/api in place of /projects/api, with
+// the same sub-paths and the same roles. A consumer only swaps the base.
+// Each table below is one Java controller; the roles are its @RolesAllowed
+// (a method's own list replaces the class's). qits:system is admitted
+// everywhere by the guard, as on every platform API (qits-3092).
+//
+// Until the task a route names implements it, the route answers 501 after
+// the role check, so 401 and 403 are already the real answers.
+package api
+
+import (
+	"fmt"
+	"net/http"
+
+	"qits.wohlben.eu/qits-release-service/internal/app"
+)
+
+// The roles the Java controllers name.
+const (
+	Admin      = "qits:admin"
+	AdminAgent = "qits:admin-agent"
+	DeskAdmin  = "qits:desk-admin"
+	Desk       = "qits:desk"
+	Agent      = "qits:agent"
+	System     = "qits:system"
+	CIRun      = "qits:ci-run"
+)
+
+// Route is one route of the service.
+type Route struct {
+	// Method is the HTTP method.
+	Method string
+	// Path is the ServeMux path, the Java path with its parameters.
+	Path string
+	// Roles admit a caller holding one of them.
+	Roles []string
+	// Task is the work item that implements the route.
+	Task string
+}
+
+// Pattern is the route's ServeMux pattern.
+func (r Route) Pattern() string { return r.Method + " " + r.Path }
+
+// Table is the routes of one Java controller.
+type Table struct {
+	Name   string
+	Routes []Route
+}
+
+// Register registers every route of tables on mux, each behind its role
+// check.
+func Register(mux app.Mux, guard app.Guard, tables ...Table) {
+	for _, t := range tables {
+		for _, r := range t.Routes {
+			mux.Handle(r.Pattern(), guard.Middleware(r.Roles...)(notImplemented(r.Task)))
+		}
+	}
+}
+
+// notImplemented answers 501, naming the task that brings the route.
+func notImplemented(task string) http.Handler {
+	body := app.Problem{
+		Message: fmt.Sprintf("Not implemented yet: %s brings this route.", task),
+		Code:    "NOT_IMPLEMENTED",
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		app.JSON(w, http.StatusNotImplemented, body)
+	})
+}
+
+// The features of epic qits-3367 that implement the routes.
+const (
+	taskRequests   = "qits-3375" // open, join, move, withdraw and fold
+	taskGates      = "qits-3377" // build, gates and approval
+	taskAutomation = "qits-3378" // automations as steps of the request
+	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
+)
+
+// Prefix is where the REST API is served.
+const Prefix = "/release/api"
+
+// Tables are every route of the service, one table per Java controller.
+var Tables = []Table{
+	releaseRequestController,
+	projectReleaseRequestsController,
+	branchDeliveriesController,
+}
+
+// Role lists the Java controllers name.
+var (
+	// The class roles of all three controllers.
+	callers = []string{Admin, AdminAgent, DeskAdmin, System, Agent}
+	// The class roles and a CI step's run token: two reads only.
+	callersAndCI = []string{Admin, AdminAgent, DeskAdmin, System, Agent, CIRun}
+	// Approve and decline: people and agents, no machine.
+	approvers = []string{Admin, AdminAgent, DeskAdmin, Agent}
+	// Lifting a gate: a person or the delivery desk.
+	gateKeepers = []string{Admin, AdminAgent, DeskAdmin, Desk}
+	// The deploy hold: every person and every agent.
+	holders = []string{Admin, AdminAgent, DeskAdmin, Desk, Agent}
+)
+
+const request = Prefix + "/repositories/{repoId}/release-requests"
+
+// ReleaseRequestController: /repositories/{repoId}/release-requests.
+var releaseRequestController = Table{"ReleaseRequestController", []Route{
+	{Method: "POST", Path: request, Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request, Roles: callersAndCI, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}", Roles: callers, Task: taskRequests},
+	{Method: "POST", Path: request + "/{requestId}/sources", Roles: callers, Task: taskRequests},
+	{Method: "POST", Path: request + "/{requestId}/sources/priority", Roles: callers, Task: taskRequests},
+	{Method: "POST", Path: request + "/{requestId}/sources/move", Roles: callers, Task: taskRequests},
+	{Method: "POST", Path: request + "/{requestId}/withdraw", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/commits", Roles: callersAndCI, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/diff", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/submodule", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/changes/submodule/diff", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskRequests},
+	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},
+	{Method: "POST", Path: request + "/{requestId}/decline", Roles: approvers, Task: taskGates},
+	{Method: "GET", Path: request + "/{requestId}/approval-eligibility", Roles: callers, Task: taskGates},
+	{Method: "GET", Path: request + "/{requestId}/approvals", Roles: callers, Task: taskGates},
+	{Method: "POST", Path: request + "/{requestId}/pipeline/{phase}/rerun", Roles: callers, Task: taskGates},
+	{Method: "POST", Path: request + "/{requestId}/upstream-overrides", Roles: gateKeepers, Task: taskGates},
+	{Method: "POST", Path: request + "/{requestId}/automations/{kind}/runs", Roles: callers, Task: taskAutomation},
+	{Method: "POST", Path: request + "/{requestId}/automations/waivers", Roles: gateKeepers, Task: taskAutomation},
+	{Method: "PUT", Path: request + "/{requestId}/deploy-hold", Roles: holders, Task: taskRelease},
+	{Method: "GET", Path: request + "/{requestId}/artifacts", Roles: callers, Task: taskRelease},
+}}
+
+// ProjectReleaseRequestsController: a project's release requests, across
+// its repositories.
+var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController", []Route{
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests", Roles: callers, Task: taskRequests},
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests/{ref}", Roles: callers, Task: taskRequests},
+}}
+
+// BranchDeliveriesController: where a branch stands in each repository.
+var branchDeliveriesController = Table{"BranchDeliveriesController", []Route{
+	{Method: "GET", Path: Prefix + "/branch-deliveries", Roles: callers, Task: taskRequests},
+}}

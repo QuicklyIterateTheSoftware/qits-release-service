@@ -1,0 +1,29 @@
+# How qits-deployments deploys this repository. It reads this file from the git host at the built
+# sha, so the answer travels with the commit.
+#
+# THE DEPLOYED IDENTITY: the application qits-release. Its image qits/qits-release, its databases
+# qits_release and qits_release_eventstream, and its idp client <env>-qits-release all carry this
+# name. Nothing of the Java release flow's data is reused (owner ruling 2026-12-07).
+application: qits-release
+
+# https://release.qits.<domain>/release: the API at /release/api and health and the OpenAPI document
+# at /release/q.
+host: release
+routes: /release
+
+# PRIVATE, as qits-projects, whose release APIs it takes over: served by the private edges only.
+exposure: private
+
+health_path: /release/q/health/ready
+
+# START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
+# so two processes during a deploy are safe.
+update_order: start-first
+
+# THE MEMORY CEILING. One Go process that serves 501s, as the other Go services started. Raise it from
+# measured use (container.memory.anon) as the features of epic qits-3367 add work.
+memory: 256m
+
+# The service's own database (empty until qits-3375), the eventstream outbox's database, and its own
+# idp service client.
+resources: postgresql:db, postgresql:eventstream:qits_release_eventstream, idp:client

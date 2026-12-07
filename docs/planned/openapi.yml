@@ -1,0 +1,1940 @@
+# The planned API of qits-release-service: the release APIs of the Java qits-projects-service's
+# document (its release requests, a project's release requests and branch deliveries), moved from
+# /projects/api to /release/api. Paths, operations, roles and schemas are Java's, so a consumer only
+# swaps the base. contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+openapi: 3.1.0
+components:
+  schemas:
+    AddReleaseRequestSource:
+      type: object
+      required:
+        - branch
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        priority:
+          type: string
+    ApprovalEligibilityDto:
+      type: object
+      properties:
+        viewer:
+          type: string
+        heldRoles:
+          type: array
+          items:
+            type: string
+        eligibleRequirementIds:
+          type: array
+          items:
+            type: string
+    ApprovalRequirementDto:
+      type: object
+      properties:
+        id:
+          type: string
+        reason:
+          type: string
+        admits:
+          type: array
+          items:
+            type: string
+        excludesAuthors:
+          type: boolean
+        detail:
+          type: string
+        satisfied:
+          type: boolean
+        satisfiedBy:
+          $ref: "#/components/schemas/SatisfiedBy"
+    ApproveReleaseRequest:
+      type: object
+      required:
+        - mergedSha
+      properties:
+        mergedSha:
+          type: string
+          pattern: \S
+        note:
+          type: string
+    BranchDeliveries:
+      description: Where one branch stands in each repository of its project.
+      type: object
+      properties:
+        branch:
+          type: string
+          description: The branch asked about
+        everywhere:
+          type:
+            - string
+            - "null"
+          description: "The branch's least advanced step across the repositories of its project it still ships to — PUSHED, JOINED, RELEASED or LIVE — leaving out the agent configuration and withdrawn rows, however `repository` narrowed the deliveries; null when no row counts"
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/BranchDelivery"
+          description: One row per repository the branch was pushed to or delivered in
+    BranchDelivery:
+      type: object
+      description: The last delivery step one branch reached in one repository.
+      properties:
+        projectId:
+          type: string
+        repoId:
+          type: string
+        repository:
+          type: string
+          description: The repository's name
+        step:
+          type: string
+          description: "PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE"
+        requestId:
+          type:
+            - string
+            - "null"
+          description: The request carrying the branch; null on PUSHED
+        qualifiedId:
+          type:
+            - string
+            - "null"
+          description: That request's qualified id
+        foldSha:
+          type:
+            - string
+            - "null"
+          description: The request's fold at the step; null before its first fold
+        runId:
+          type:
+            - string
+            - "null"
+          description: "FAILED only: the red CI run or the newest automation run"
+        version:
+          type:
+            - string
+            - "null"
+          description: "RELEASED and LIVE: the tag"
+        changedAt:
+          $ref: "#/components/schemas/Instant"
+          description: When the step was written
+          type: string
+    CommitDto:
+      type: object
+      properties:
+        hash:
+          type: string
+        shortHash:
+          type: string
+        author:
+          type: string
+        email:
+          type: string
+        date:
+          type: string
+        message:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        parents:
+          type: array
+          items:
+            type: string
+        fold:
+          type: boolean
+    CommitFileChangeDto:
+      type: object
+      properties:
+        path:
+          type: string
+        oldPath:
+          type: string
+        changeType:
+          type: string
+        oldMode:
+          type: string
+        newMode:
+          type: string
+        oldSha:
+          type: string
+        newSha:
+          type: string
+        submodule:
+          $ref: "#/components/schemas/SubmoduleRefDto"
+    CommitFileDiffDto:
+      type: object
+      properties:
+        path:
+          type: string
+        changeType:
+          type: string
+        diff:
+          type: string
+    ConflictedPath:
+      type: object
+      properties:
+        path:
+          type: string
+        head:
+          type: string
+        headSha:
+          type: string
+        reason:
+          type: string
+        kind:
+          type: string
+        base:
+          type: string
+        ours:
+          type: string
+        theirs:
+          type: string
+    CreateReleaseRequest:
+      type: object
+      required:
+        - branch
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        priority:
+          type: string
+    DeclineReleaseRequest:
+      type: object
+      required:
+        - mergedSha
+      properties:
+        mergedSha:
+          type: string
+          pattern: \S
+        note:
+          type: string
+    FeatureFreezeDto:
+      type: object
+      properties:
+        features:
+          type: integer
+          format: int32
+        threshold:
+          type: integer
+          format: int32
+        frozen:
+          type: boolean
+        source:
+          type: string
+    FoldParentDto:
+      type: object
+      properties:
+        sha:
+          type: string
+        role:
+          type: string
+        source:
+          type: string
+        ref:
+          type: string
+    FoldSourceDto:
+      type: object
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+        ref:
+          type: string
+        tipSha:
+          type: string
+    Instant:
+      type: string
+      format: date-time
+      examples:
+        - 2022-03-10T16:15:50Z
+    MergeConflictDto:
+      type: object
+      properties:
+        target:
+          type: string
+        conflicts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConflictedPath"
+    MoveReleaseRequestSource:
+      type: object
+      required:
+        - branch
+        - reason
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        reason:
+          type: string
+          pattern: \S
+    MoveReleaseRequestSourceResponse:
+      type: object
+      properties:
+        from:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+        to:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    OverrideReleaseRequestUpstream:
+      type: object
+      required:
+        - upstreamRequestId
+      properties:
+        upstreamRequestId:
+          type: string
+          pattern: \S
+        note:
+          type: string
+    PlacementDto:
+      type: object
+      properties:
+        outcome:
+          type: string
+        queued:
+          type: boolean
+        detail:
+          type: string
+    ProjectReleaseRequest:
+      description: "One release request, as getReleaseRequest answers it."
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    ReleaseArtifactDto:
+      type: object
+      properties:
+        type:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+    ReleaseArtifactsDto:
+      type: object
+      properties:
+        version:
+          type: string
+        releasedSha:
+          type: string
+        deployable:
+          type: boolean
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseArtifactDto"
+        detail:
+          type: string
+    ReleaseAutomationDto:
+      type: object
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        state:
+          type: string
+        foldSha:
+          type: string
+        runId:
+          type: string
+        branch:
+          type: string
+        detail:
+          type: string
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
+        failure:
+          $ref: "#/components/schemas/ReleaseAutomationFailureDto"
+    ReleaseAutomationFailureDto:
+      type: object
+      properties:
+        stepIndex:
+          type: integer
+          format: int32
+        image:
+          type: string
+        exitCode:
+          type: integer
+          format: int32
+        excerpt:
+          type: string
+    ReleaseDependencyChangeDto:
+      type: object
+      properties:
+        commitSha:
+          type: string
+        ecosystem:
+          type: string
+        manifestPath:
+          type: string
+        name:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        upstreamRepository:
+          type: string
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseDependencyVersionDto"
+    ReleaseDependencyTicketDto:
+      type: object
+      properties:
+        qualifiedId:
+          type: string
+        title:
+          type: string
+        projectSlug:
+          type: string
+    ReleaseDependencyVersionDto:
+      type: object
+      properties:
+        version:
+          type: string
+        releaseRequestQualifiedId:
+          type: string
+        releaseRequestProjectSlug:
+          type: string
+        ticketsRead:
+          type: boolean
+        tickets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseDependencyTicketDto"
+    ReleaseGateCheckDto:
+      type: object
+      properties:
+        name:
+          type: string
+        state:
+          type: string
+        detail:
+          type: string
+        runId:
+          type: string
+    ReleaseGateDto:
+      type: object
+      properties:
+        kind:
+          type: string
+        state:
+          type: string
+        detail:
+          type: string
+    ReleasePhaseDto:
+      type: object
+      properties:
+        phase:
+          type: string
+        state:
+          type: string
+        runId:
+          type: string
+        startedAt:
+          $ref: "#/components/schemas/Instant"
+        finishedAt:
+          $ref: "#/components/schemas/Instant"
+        detail:
+          type: string
+    ReleasePipelineDto:
+      type: object
+      properties:
+        phases:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleasePhaseDto"
+        gates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleasePipelineGateDto"
+          deprecated: true
+    ReleasePipelineGateDto:
+      type: object
+      properties:
+        between:
+          type: string
+        kind:
+          type: string
+        state:
+          type: string
+        detail:
+          type: string
+    ReleasePreRunDto:
+      type: object
+      properties:
+        state:
+          type: string
+    ReleaseQualityGateDto:
+      type: object
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        position:
+          type: string
+        state:
+          type: string
+        detail:
+          type: string
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseGateCheckDto"
+        runId:
+          type: string
+        link:
+          type: string
+    ReleaseRequestApprovalDto:
+      type: object
+      properties:
+        id:
+          type: string
+        mergedSha:
+          type: string
+        decision:
+          type: string
+        actor:
+          type: string
+        note:
+          type: string
+        decidedAt:
+          $ref: "#/components/schemas/Instant"
+        roles:
+          type: array
+          items:
+            type: string
+    ReleaseRequestChangesDto:
+      type: object
+      properties:
+        mergedSha:
+          type: string
+        base:
+          type: string
+        baseTag:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommitFileChangeDto"
+        truncated:
+          type: boolean
+        detail:
+          type: string
+    ReleaseRequestCommitsDto:
+      type: object
+      properties:
+        mergedSha:
+          type: string
+        commits:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommitDto"
+        detail:
+          type: string
+        foldParents:
+          type: array
+          items:
+            $ref: "#/components/schemas/FoldParentDto"
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/FoldSourceDto"
+    ReleaseRequestDependencyChangesDto:
+      type: object
+      properties:
+        mergedSha:
+          type: string
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseDependencyChangeDto"
+        detail:
+          type: string
+    ReleaseRequestDto:
+      type: object
+      properties:
+        id:
+          type: string
+        qualifiedId:
+          type: string
+        repoId:
+          type: string
+        repoName:
+          type: string
+        backingBranch:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestSourceDto"
+        priority:
+          type: string
+        mergedSha:
+          type: string
+        state:
+          type: string
+        unattended:
+          type: boolean
+        gateTicketId:
+          type: string
+        detail:
+          type: string
+        approvalRequired:
+          type: boolean
+        approvalState:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          $ref: "#/components/schemas/Instant"
+        approvalNote:
+          type: string
+        approvalRequirements:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApprovalRequirementDto"
+        gates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseGateDto"
+          deprecated: true
+        automations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseAutomationDto"
+        conflict:
+          $ref: "#/components/schemas/MergeConflictDto"
+        version:
+          type: string
+        supersededBy:
+          type: string
+        supersededByQualifiedId:
+          type: string
+        releasedSha:
+          type: string
+        mergedToMainAt:
+          $ref: "#/components/schemas/Instant"
+        retryable:
+          type: boolean
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
+        pipeline:
+          $ref: "#/components/schemas/ReleasePipelineDto"
+        qualityGates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseQualityGateDto"
+        preRun:
+          $ref: "#/components/schemas/ReleasePreRunDto"
+        queuedBehind:
+          type: string
+        queuedBehindQualifiedId:
+          type: string
+        queuedNext:
+          type: string
+        queuedNextQualifiedId:
+          type: string
+        featureFreeze:
+          $ref: "#/components/schemas/FeatureFreezeDto"
+        participants:
+          type: array
+          items:
+            type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestItemDto"
+        sourceMoves:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestSourceMoveDto"
+        deployHold:
+          type: boolean
+        deployHoldBy:
+          type: string
+        deployHoldAt:
+          $ref: "#/components/schemas/Instant"
+        deployHoldReason:
+          type: string
+    ReleaseRequestItemDto:
+      type: object
+      properties:
+        source:
+          type: string
+        label:
+          type: string
+        workItem:
+          $ref: "#/components/schemas/ReleaseRequestWorkItemDto"
+    ReleaseRequestSourceDto:
+      type: object
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        ref:
+          type: string
+        implicit:
+          type: boolean
+        priority:
+          type: string
+        addedBy:
+          type: string
+        feature:
+          type: boolean
+        explicitJoin:
+          type: boolean
+    ReleaseRequestSourceMoveDto:
+      type: object
+      properties:
+        branch:
+          type: string
+        fromQualifiedId:
+          type: string
+        toQualifiedId:
+          type: string
+        movedBy:
+          type: string
+        reason:
+          type: string
+        movedAt:
+          $ref: "#/components/schemas/Instant"
+    ReleaseRequestWorkItemDto:
+      type: object
+      properties:
+        qualifiedId:
+          type: string
+        title:
+          type: string
+    Response12:
+      type: object
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestDto"
+    Response13:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response14:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response15:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response16:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response17:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response18:
+      type: object
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestDto"
+    Response19:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response20:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response21:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+        placement:
+          $ref: "#/components/schemas/PlacementDto"
+          description: "Where the branch landed (epic qits-1580, the soft feature freeze). Once the repository's active request holds as many counted sources as the threshold in force, it is frozen. Counted are branches naming a work item (epics, tasks, tickets of any type); main, maintenance/* and release/* never count. The threshold is the repository's own feature_freeze in .config/qits/release-requests.yml, else the project's release_requests.feature_freeze, else 3, and 0 turns it off. While it is frozen, every branch new to the repository's requests (a feature, a bug fix or a maintenance bump) lands in the one request queued behind it, minted if absent, which folds nothing and runs no gate until the active request has released or been withdrawn. A branch already a source of an unreleased request answers PRESENT where it is. outcome is CREATED, JOINED or PRESENT, queued says the answering request is queued, and detail is one sentence saying where the branch went. When the git host answers that a branch this ask added is not in the repository (qits-2365), detail ends by saying so and what the request does about it: it folds the branch on its push, or rejects it once the missing-source grace is over. The branch is placed all the same."
+          type: object
+    Response22:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    Response23:
+      type: object
+      properties:
+        approvals:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestApprovalDto"
+    Response24:
+      type: object
+      properties:
+        eligibility:
+          $ref: "#/components/schemas/ApprovalEligibilityDto"
+    Response25:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+        placement:
+          $ref: "#/components/schemas/PlacementDto"
+          description: "Where the branch landed (epic qits-1580). An explicit join overrides the soft feature freeze: a request frozen at its threshold admits any branch named onto it here (a feature, a bug fix or a maintenance branch), and the new source carries explicitJoin true, with a detail saying it joined a frozen request explicitly. From RELEASED on no join is accepted: the 409 says the request is released and names the repository's next unreleased request by qualified id, if there is one. When the git host answers that a branch this ask added is not in the repository (qits-2365), detail ends by saying so and what the request does about it: it folds the branch on its push, or rejects it once the missing-source grace is over. The branch is placed all the same."
+          type: object
+    SatisfiedBy:
+      type: object
+      properties:
+        approver:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        at:
+          $ref: "#/components/schemas/Instant"
+    SetReleaseRequestDeployHold:
+      type: object
+      properties:
+        hold:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 120
+          description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy."
+    SetReleaseRequestDeployHoldResponse:
+      type: object
+      properties:
+        request:
+          $ref: "#/components/schemas/ReleaseRequestDto"
+    SetReleaseSourcePriority:
+      type: object
+      required:
+        - branch
+        - priority
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        priority:
+          type: string
+          pattern: \S
+    SubmoduleChangesDto:
+      type: object
+      properties:
+        path:
+          type: string
+        repositoryId:
+          type: string
+        name:
+          type: string
+        oldSha:
+          type: string
+        newSha:
+          type: string
+        commits:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommitDto"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommitFileChangeDto"
+        truncated:
+          type: boolean
+        detail:
+          type: string
+    SubmoduleRefDto:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        name:
+          type: string
+        oldSha:
+          type: string
+        newSha:
+          type: string
+        detail:
+          type: string
+    WaiveReleaseRequestAutomations:
+      type: object
+      required:
+        - foldSha
+        - reason
+      properties:
+        foldSha:
+          type: string
+          pattern: \S
+        reason:
+          type: string
+          pattern: \S
+    WithdrawReleaseRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+  securitySchemes:
+    SecurityScheme:
+      type: openIdConnect
+      openIdConnectUrl: http://dev-qits-idp:8080/idp/.well-known/openid-configuration
+      description: Authentication
+paths:
+  /release/api/branch-deliveries:
+    get:
+      summary: "Where a branch stands on its way to production, in each repository"
+      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `everywhere` is the least advanced step over the repositories of the project the branch still ships to, leaving out the agent configuration and withdrawn rows. An unknown branch answers 200 with no deliveries and `everywhere` null; a branch in several projects needs `project`, else 400."
+      operationId: getBranchDeliveries
+      parameters:
+        - name: branch
+          in: query
+          schema:
+            type: string
+        - name: project
+          in: query
+          schema:
+            type: string
+        - name: repository
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BranchDeliveries"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Branch Deliveries Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/projects/{projectId}/release-requests:
+    get:
+      summary: "The project's release requests, across all of its repositories"
+      description: "Most recently moved first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
+      operationId: listProjectReleaseRequests
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response12"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/projects/{projectId}/release-requests/{ref}:
+    get:
+      summary: "One of the project's release requests, by its id or qualified id"
+      description: "The same answer as the repository's own single read, addressed through the project: {ref} is the request's uuid or its qualified id (e.g. qits-qits-rr-131). A request that does not exist, or belongs to another project, is a 404."
+      operationId: getProjectReleaseRequest
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectReleaseRequest"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests:
+    get:
+      summary: This repository's release requests
+      description: "Newest first. With no state the answer is the open requests — everything that can still move — plus the last 10 released, so that a release does not vanish off the page the moment it lands. Pass state=all for the whole history (WITHDRAWN included), or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
+      operationId: listRepositoryReleaseRequests
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response18"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+            - qits:ci-run
+    post:
+      summary: Ask for a branch to be released once its builds are green
+      description: "Creates (or converges on) the repository's one open release request. A fresh request's sources are main plus the named branch, plus every released tag of the repository not yet merged to main; they are folded onto release/<id> and it is that MERGE the gates evaluate — mergedSha on the answer. Every refold rebuilds release/<id> from the sources alone (never onto the previous fold), so main..release/<id> is the sources' own commits plus one merge, whose parents are the sources in source order: main, the branches as they were added, then the released tags oldest first, leaving out any source another one contains. A refold therefore need not descend from the fold before it. A repository has at most one unreleased request, whatever its archetype: a branch that already participates answers that request, and a branch nothing has asked about JOINS it as a further source, so the answer may carry an id you did not create, sources you did not name and other participants. The request is attributed to the authenticated caller: it becomes a participant (participants on the answer) and the new source's addedBy; a stated requester is ignored, and so is a stated summary: what a request is about is derived from its sources (items on the answer). Poll until RELEASED, REJECTED, CONFLICTED or FAILED; detail says why, and conflict says what to resolve. A branch of main makes a main-only request: its only source is main, which is how qits-maintenance (qits:system) opens a dependency bump whose pre-run writes the bump itself. A fold is announced on the bus as ReleaseRequestChanged with preRun=PENDING while its release-request automations (the pre-run) settle, and with preRun=DONE once per fold when they are fresh or waived; QA builds on DONE only, and preRun.state on the answer says where the pre-run stands. The project's delivery desk (qits:desk) answers 403: it never opens or joins a release request."
+      operationId: createReleaseRequest
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReleaseRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response21"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}:
+    get:
+      summary: One release request
+      operationId: getReleaseRequest
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response19"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility:
+    get:
+      summary: What the caller may approve or decline on this request's current fold
+      description: "The per-viewer read behind the Approve and Decline buttons (epic qits-1038), from the same proof the doors check. viewer is the name the caller would decide under (its principal where it holds no approval role); heldRoles the approval roles this service proved it holds, relative to the request (agent for an agent of the request's own project); eligibleRequirementIds every requirement of the current fold it may satisfy, open or already satisfied. Approve is meaningful where an id names an open requirement, Decline where there is any. Asserted headers prove nothing and answer empty roles, never a 403."
+      operationId: getReleaseRequestApprovalEligibility
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response24"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/approvals:
+    get:
+      summary: "Every decision made about this request, newest first"
+      description: "The trail across every fold the request has ever had, superseded ones included — what was refused, what was changed in answer to it and what was accepted in the end. Each entry names the mergedSha it judged, which is what says which fold it was about; compare it against the request's current mergedSha to see which entry still counts (at most one does, the newest at that sha). Rows are never edited and never deleted, so a change of mind is a further entry rather than a correction. An empty list is the ordinary answer for a request nobody has decided on and for one whose repository is not approval-gated; only an unknown request is a 404."
+      operationId: listReleaseRequestApprovals
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response23"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/approve:
+    post:
+      summary: "Approve this request's current fold, satisfying what the caller may satisfy"
+      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person, agent (an agent of the request's own project) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. The gate is re-asked immediately, so a fold whose build is already green releases on the click. 409 also for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, and for one whose requirements are all satisfied already. 403 when the caller holds no role an open requirement admits, or is one of the request's authors where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an agent is its own workspace token carrying its project. Asserted identity headers, service clients and qits:system answer 403."
+      operationId: approveReleaseRequest
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveReleaseRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response22"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/artifacts:
+    get:
+      summary: "What this release published, and whether anything deploys it"
+      description: "Read out of the released tag's own tree: deployable is whether it declares .config/qits/deployments.yml, and artifacts is what its release recipe declares plus the userflow bundle its QA pipeline publishes (at the fold's sha, not at the version). A request that has not released answers 200 with version null and a detail saying so; a git host that cannot be asked and a recipe that will not parse do the same. A repository that declares no recipe published nothing, and says so with an empty list and no detail at all."
+      operationId: getReleaseRequestArtifacts
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseArtifactsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers:
+    post:
+      summary: Waive the automations gate for this request's current fold
+      description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). 403 for asserted identity headers alone, agents, service clients, and another project's desk. qits:admin-agent admitted too (qits-628 follow-up)."
+      operationId: waiveReleaseRequestAutomations
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WaiveReleaseRequestAutomations"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response14"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:desk
+  /release/api/repositories/{repoId}/release-requests/{requestId}/automations/{kind}/runs:
+    post:
+      summary: Run one release-request automation again on this request's current fold
+      description: "kind is the automation's wire name — estate-pins, screenshot-baselines, … — and the ask is forwarded to qits-maintenance, which runs it on the request's current fold now, skipping carry-over and applicability (so a repository's first screenshot references come from here). 202 with the run's id; its outcome shows on the request's automations as every outcome does. A REJECTED request takes it too: this is how a stale output that failed QA is regenerated — the run commits to maintenance/automations/<kind>/<request>, that branch joins or moves, and the request re-folds and is PENDING again. qits-maintenance's refusals pass through with their status and sentence: 409 when one is already active for this request and kind, the request is RELEASED, FINALIZED, OBSOLETE or WITHDRAWN, the request has no fold, or bumping is off; 404 for an unknown kind. 404 also for an unknown request or one that is not this repository's, and 503 where qits-maintenance is not configured or cannot be reached — nothing ran. 504 where the ask was sent and qits-maintenance did not answer in time: whether the run was opened is unknown, the sentence names where to look, and a second press answers 409 if it was."
+      operationId: rerunReleaseRequestAutomation
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {}
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/changes:
+    get:
+      summary: The files this request's fold changed
+      description: "Diffed against the newest release tag that does not contain the fold, resolved to one commit with merge-base — never mergedSha^1 (a re-fold's first parent is the previous fold, and a fast-forwarded fold is no merge commit at all) and never merge-base(mergedSha, main), which reports nothing once the release reaches main. base and baseTag name what was used; a repository that has never released is diffed against the empty tree. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. Over 2000 paths the answer is the first 2000 with truncated set and the total in detail."
+      operationId: listReleaseRequestChanges
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestChangesDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff:
+    get:
+      summary: The patch of one file in this request's fold
+      description: "The unified diff of path, against the same base …/changes lists: the newest release tag that does not contain the fold, resolved with merge-base, or the empty tree for a repository that has never released. An empty diff is never an error — a binary file, a pure rename, a fold that is not there any more and a patch over ~1 MiB all answer their change type with no text."
+      operationId: getReleaseRequestChangeDiff
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          schema:
+            type: string
+            pattern: \S
+          required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitFileDiffDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule:
+    get:
+      summary: "One submodule this request's fold moves, expanded into its own history"
+      description: "A wrapper's release is almost entirely 160000 gitlinks, and the fold's own patch for one is a pair of opaque Subproject commit lines. This answers what the release actually does: the sibling repository the path resolves to through the fold's own .gitmodules, the two pins, and that repository's commits and changed files between them. path addresses a gitlink of THIS fold and there is no repository parameter — the fold is re-diffed at that one path and must report a 160000-to-160000 modification, so the only repositories reachable here are the ones the request under review pins. Nothing is ever an error: nothing folded yet, a fold the repository no longer holds, a path the fold does not move, a path the manifest does not declare, a name no repository of this project answers to, a pin the sibling does not contain and a sibling that could not be read all answer 200 with the reason in detail. An added or removed gitlink names its one pin and is not expandable. Over 2000 paths the file list is capped with truncated set."
+      operationId: getReleaseRequestSubmoduleChanges
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          schema:
+            type: string
+            pattern: \S
+          required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmoduleChangesDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule/diff:
+    get:
+      summary: The patch of one file inside a submodule this request's fold moves
+      description: "The unified diff of file within the submodule at path, taken in the SIBLING repository between the two pins this fold moves between — the patch …/changes/submodule lists as a changed file. Same resolution and same authorisation as that read: path selects a gitlink of this fold and file selects a path inside it, so the pair cannot reach a repository the fold does not pin. An empty diff is never an error — a binary file, a pure rename, a chain that stopped for any of the reasons …/changes/submodule reports in detail, and a patch over ~1 MiB all answer their change type with no text."
+      operationId: getReleaseRequestSubmoduleChangeDiff
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: file
+          in: query
+          schema:
+            type: string
+            pattern: \S
+          required: true
+        - name: path
+          in: query
+          schema:
+            type: string
+            pattern: \S
+          required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitFileDiffDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/commits:
+    get:
+      summary: The commits this request's fold brought in
+      description: "The fold minus every release tag that does not contain it — main only ever advances by merging released tags, so what is left is exactly what the request's sources contributed over what was already shipped. It stays the same answer after the release reaches main, which neither mergedSha^1 nor a live read of main does. The version bump is not in the list: the release commits the rewritten manifests ON TOP of the fold. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold genuinely added nothing."
+      operationId: listReleaseRequestCommits
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestCommitsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+            - qits:ci-run
+  /release/api/repositories/{repoId}/release-requests/{requestId}/decline:
+    post:
+      summary: "Refuse this request's current fold, answerably"
+      description: "The request is REJECTED carrying the decider's own sentence as its detail. This is NOT a withdrawal and the two must not be read as degrees of the same thing: a decline judges CONTENT and is answerable by a new fold — push a fix onto a participating branch, the request re-folds, the decision no longer names the fold it is on, and it is pending both gates again — while withdraw judges the ASK, is terminal, frees the branches and makes the next release ask mint a fresh request. Same body and same refusals as approve, mergedSha included, except that a decline needs no open requirement: 409 only where the fold has none, and 403 where the caller qualifies for none of them. A decline holds the fold only when its approver qualified for a requirement, until a re-fold or the same approver approves. No unattended-gate ticket is filed: somebody just said no, so somebody is watching by definition. Verified exactly as approve verifies its caller."
+      operationId: declineReleaseRequest
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeclineReleaseRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response20"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes:
+    get:
+      summary: What the dependency bumps in this request's fold moved
+      description: "The fold's own commits whose subject reads bump(…): N dependencies (also behind a chore(…): prefix), at most 50, as qits-maintenance recorded each: one entry per moved pin, in commit order and then the bump's own, with the upstream releases it pulled in — each with its release request, that request's project slug (null where no repository of the upstream's name is known) and the tickets its changelog names, each with its title and project slug (null where unknown). An empty list is never an error, and neither is qits-maintenance not answering — detail says whether nothing has been folded yet, the fold carries no dependency bump, or qits-maintenance did not answer and why."
+      operationId: listReleaseRequestDependencyChanges
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestDependencyChangesDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold:
+    put:
+      summary: "Hold this request's deploy for a person's approval, or release the hold"
+      description: "With hold true, the release is tagged and published as ever and its deployment request at qits-deployments waits until somebody approves it there (qits deployments requests approve --request <id>); hold false releases the hold. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
+      operationId: setReleaseRequestDeployHold
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetReleaseRequestDeployHold"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetReleaseRequestDeployHoldResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:desk
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/{phase}/rerun:
+    post:
+      summary: Run one phase of this release again
+      description: "phase is QA, PUBLISH or DEPLOY — the three phases of a release pipeline. QA and PUBLISH ask qits-ci to re-fire that phase's run; DEPLOY re-posts the release onto qits-deployments, which is the door a redeploy has always gone through. Nothing about the request changes: no state moves, no gate is re-decided and no event is published here — the new run reports on the bus exactly as the first one did, so the answer is the request as it stands and the result arrives later. 409 carries qits-ci's OWN sentence where it refuses, because that sentence is the fact worth having: that the phase's newest run succeeded and its verdict is spent, that the phase has never run, or that it is running right now. DEPLOY is a 409 for a request that has not released (no version, so nothing to deploy) and for a repository that declares no deployment at all. 404 for an unknown request or one that is not this repository's, 400 for a word naming no phase, 503 where the sibling service is not configured."
+      operationId: rerunReleasePipelinePhase
+      parameters:
+        - name: phase
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response16"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/sources:
+    post:
+      summary: Add a branch to an open release request
+      description: "The request is re-folded with the new source and, if the fold produces a new commit, the gates are re-armed onto it. Idempotent: a branch already on the request answers the request unchanged. A RELEASED or WITHDRAWN request answers 409. Implicit tag sources are not addable — they are derived from what the repository has in flight. The project's delivery desk (qits:desk) answers 403: it never joins a branch to a request."
+      operationId: addReleaseRequestSource
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddReleaseRequestSource"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response25"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/sources/move:
+    post:
+      summary: Move one source of an open release request to the request queued after it
+      description: "For a source that alone holds a shared request back (it conflicts, its check is red, or it is not ready): it leaves this request, which is folded again without it and goes back to PENDING, and joins the request queued after this one (queuedNext), minted queued behind it if there is none, keeping its priority, author and feature stamp. The queued request folds nothing until this one has released or been withdrawn; the branch releases from there. The branch's delivery ledger takes MOVED, its owning agent is told, and both requests list the move in sourceMoves with who moved it and why. The answer is both requests: from (this one, refolded) and to (the queued one). A blank reason is a 400. A request or source that does not exist is a 404. 409 when the request is not PENDING, READY, FAILED, REJECTED or CONFLICTED; when it is itself queued; for the default branch and a released tag, which every request carries; and for the request's only branch besides the default one, which is withdraw's job. qits:admin, qits:admin-agent, qits:system and the project's delivery desk (qits:desk-admin) may move any source; another agent (qits:agent) only a branch in its git_refs, in its own project, and 403 otherwise."
+      operationId: moveReleaseRequestSource
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveReleaseRequestSource"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MoveReleaseRequestSourceResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/sources/priority:
+    post:
+      summary: Re-state how urgently one of a request's branches wants to be released
+      description: "Priority is per participating branch and the request answers with the max over them, so raising one branch raises the request. Nothing is re-folded and no event is published: the same branches are folded onto the same backing branch, so the sha the gates are evaluating has not moved. The value reaches the platform with the release itself, which reads the sources live. A branch the request does not name is a 404, a word naming no priority is a 400, and a RELEASED or WITHDRAWN request is a 409. Implicit tag sources carry no priority and cannot be addressed here."
+      operationId: setReleaseSourcePriority
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetReleaseSourcePriority"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response15"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides:
+    post:
+      summary: Let this request start QA although one upstream request is still building
+      description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository upstream of it is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and upstream of this one. Only a person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). Asserted identity headers, service clients, agents, qits:system and another project's desk answer 403."
+      operationId: overrideReleaseRequestUpstream
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OverrideReleaseRequestUpstream"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response17"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:desk
+  /release/api/repositories/{repoId}/release-requests/{requestId}/withdraw:
+    post:
+      summary: Withdraw an open release request
+      description: "The ask is moot — nothing should land this branch. WITHDRAWN is terminal and frees the branch: the next release ask mints a fresh request. A request already RELEASED or WITHDRAWN answers 409. A deleted branch withdraws its open request automatically; this route is the operator's spelling for every other reason — and qits-maintenance's (qits:system), for a main-only bump request whose pre-run found nothing to bump."
+      operationId: withdrawReleaseRequest
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WithdrawReleaseRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response13"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+info:
+  title: qits-release API
+  version: planned

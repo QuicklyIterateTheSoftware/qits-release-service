@@ -1,0 +1,187 @@
+package api_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/api"
+	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// The number of routes per Java controller. A route added or lost in a
+// table fails here first.
+var wantCounts = map[string]int{
+	"ReleaseRequestController":         23,
+	"ProjectReleaseRequestsController": 2,
+	"BranchDeliveriesController":       1,
+}
+
+// known are every role the Java controllers name; other is one they never
+// admit.
+var (
+	known = []string{api.Admin, api.AdminAgent, api.DeskAdmin, api.Desk, api.Agent, api.System, api.CIRun}
+	other = "qits:runner"
+)
+
+func TestTablesHoldEveryJavaRoute(t *testing.T) {
+	total := 0
+	for _, table := range api.Tables {
+		want, ok := wantCounts[table.Name]
+		if !ok {
+			t.Errorf("table %q is not expected", table.Name)
+		}
+		if len(table.Routes) != want {
+			t.Errorf("%s: %d routes, want %d", table.Name, len(table.Routes), want)
+		}
+		total += len(table.Routes)
+	}
+	if len(api.Tables) != len(wantCounts) || total != 26 {
+		t.Errorf("%d tables and %d routes, want %d and 26", len(api.Tables), total, len(wantCounts))
+	}
+}
+
+var task = regexp.MustCompile(`^qits-33(7[5-9]|8[0-2])$`)
+
+// Every route has a feature of the epic, roles the Java controllers know, a
+// pattern no other route has, and a path under /release/api.
+func TestRoutesAreWellFormed(t *testing.T) {
+	seen := map[string]bool{}
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			if !task.MatchString(r.Task) {
+				t.Errorf("%s: task %q", r.Pattern(), r.Task)
+			}
+			if r.Method == "" || len(r.Roles) == 0 {
+				t.Errorf("%s: a method and roles are required", r.Pattern())
+			}
+			for _, role := range r.Roles {
+				if !slices.Contains(known, role) {
+					t.Errorf("%s: unknown role %q", r.Pattern(), role)
+				}
+			}
+			if seen[r.Pattern()] {
+				t.Errorf("%s twice", r.Pattern())
+			}
+			seen[r.Pattern()] = true
+			if !strings.HasPrefix(r.Path, api.Prefix+"/") {
+				t.Errorf("%s: outside %s", r.Pattern(), api.Prefix)
+			}
+		}
+	}
+}
+
+// path fills a route's parameters.
+func path(r api.Route) string {
+	return regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(r.Path, "1")
+}
+
+func serve(t *testing.T) (*testkit.Idp, *httptest.Server) {
+	t.Helper()
+	idp := testkit.NewIdp(t)
+	mux := http.NewServeMux()
+	api.Register(mux, idp.Validator(), api.Tables...)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return idp, srv
+}
+
+// Every route checks the caller as its Java controller does: no bearer 401,
+// a role it does not name 403, each role it names and qits:system 501 with
+// a body naming its task.
+func TestEveryRouteChecksItsRoles(t *testing.T) {
+	idp, srv := serve(t)
+	bearers := map[string]string{other: idp.Mint(t, other)}
+	for _, role := range known {
+		bearers[role] = idp.Mint(t, role)
+	}
+	do := func(t *testing.T, r api.Route, bearer string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(r.Method, srv.URL+path(r), nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, body
+	}
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			t.Run(r.Pattern(), func(t *testing.T) {
+				if code, _ := do(t, r, ""); code != http.StatusUnauthorized {
+					t.Errorf("no bearer: %d", code)
+				}
+				if code, _ := do(t, r, "not-a-jwt"); code != http.StatusUnauthorized {
+					t.Errorf("a bad bearer: %d", code)
+				}
+				for _, role := range append([]string{other}, known...) {
+					code, body := do(t, r, bearers[role])
+					if role != api.System && !slices.Contains(r.Roles, role) {
+						if code != http.StatusForbidden {
+							t.Errorf("%s: %d, want 403", role, code)
+						}
+						continue
+					}
+					var p app.Problem
+					if code != http.StatusNotImplemented || json.Unmarshal(body, &p) != nil ||
+						p.Code != "NOT_IMPLEMENTED" || !strings.Contains(p.Message, r.Task) {
+						t.Errorf("%s: %d %s", role, code, body)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Some routes name fewer roles than the class: approve leaves out the desk,
+// the gate overrides leave out agents.
+func TestNarrowRoutes(t *testing.T) {
+	idp, srv := serve(t)
+	for _, c := range []struct {
+		method, path, role string
+		want               int
+	}{
+		{"POST", "/release/api/repositories/r/release-requests/1/approve", api.Desk, http.StatusForbidden},
+		{"POST", "/release/api/repositories/r/release-requests/1/approve", api.Agent, http.StatusNotImplemented},
+		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Agent, http.StatusForbidden},
+		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, http.StatusNotImplemented},
+		{"PUT", "/release/api/repositories/r/release-requests/1/deploy-hold", api.Desk, http.StatusNotImplemented},
+		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, http.StatusNotImplemented},
+		{"GET", "/release/api/repositories/r/release-requests/1", api.CIRun, http.StatusForbidden},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
+		req.Header.Set("Authorization", "Bearer "+idp.Mint(t, c.role))
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("%s %s as %s: %d, want %d", c.method, c.path, c.role, res.StatusCode, c.want)
+		}
+	}
+}
+
+// A route refuses the methods it does not have, as JAX-RS does.
+func TestOtherMethodsAreRefused(t *testing.T) {
+	_, srv := serve(t)
+	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/release/api/branch-deliveries", nil)
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /branch-deliveries: %d", res.StatusCode)
+	}
+}

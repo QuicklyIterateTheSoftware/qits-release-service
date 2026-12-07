@@ -1,0 +1,25 @@
+# How this repository releases: the packaged go-service recipe (qits-ci-service
+# ci/src/main/resources/release-archetypes/go-service.yml). QA vets and tests every module and builds
+# the image; a release pushes the image with its SBOM.
+archetype: go-service
+
+artifacts:
+  - { type: docker, name: qits/qits-release, sbom: .sbom/sbom.json }
+
+# THE CONTRACTS, only what the skeleton keeps (qits-3374). Every route answers 501 until its feature
+# lands, so nothing is claimed for the routes yet:
+# - no provider: no consumer has a pact with this service yet. It is a new provider under its own
+#   name, not a stand-in for the Java service.
+# - no golden masters, and no OpenAPI artifact and no docs/openapi.yml: qits-ci's golden-master
+#   coverage gate (qits-1940) needs a golden master for every operation there. The document is
+#   docs/planned/openapi.yml until the routes have golden masters.
+#
+# - application: qits-release, the application this repository deploys as.
+# - pacts: this service's own calls, all made by the platform libraries, packed as
+#   eu.wohlben.qits:qits-release-service-pacts-<provider>: TestOwnPacts and the call guard
+#   TestEveryCallHasAPact (internal/contracts).
+contracts:
+  application: qits-release
+  pacts:
+    qits-idp-service: { packages: [maven] }
+    qits-events-service: { packages: [maven] }
