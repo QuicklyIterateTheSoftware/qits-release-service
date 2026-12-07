@@ -259,6 +259,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		srcs := ordered(bySource[r.ID], r.MainBranch)
+		v.Sources = make([]SourceView, 0, len(srcs))
 		features := 0
 		for _, src := range srcs {
 			v.Sources = append(v.Sources, SourceView{
@@ -268,9 +269,6 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			if src.Feature {
 				features++
 			}
-		}
-		if v.Sources == nil {
-			v.Sources = []SourceView{}
 		}
 		v.Priority = priorityOfSources(srcs)
 		f, ok := freeze[r.RepoID]

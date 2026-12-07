@@ -1,0 +1,225 @@
+# plan of archetype "cli"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: maven dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/cli.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/pom.xml, .mvn/wrapper/maven-wrapper.properties
+script:
+  # Fills the shared Maven repository on the volume, so the build resolves
+  # nothing it did not need before. Reactor siblings are not fetched: the
+  # build makes them. Whatever this misses, the build still fetches.
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+  ./mvnw -B -ntp $settings \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+    -Dquarkus.quinoa=false \
+    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
+    -DexcludeReactor=true
+
+## phase build (6 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/cli.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+
+  qits_reactor_poms() {
+    qits_reactor_level=./pom.xml
+    qits_reactor_seen=" "
+    qits_reactor_depth=0
+    while [ -n "$qits_reactor_level" ] && [ "$qits_reactor_depth" -lt 16 ]; do
+      qits_reactor_next=""
+      for qits_reactor_pom in $qits_reactor_level; do
+        case "$qits_reactor_seen" in *" $qits_reactor_pom "*) continue ;; esac
+        case "$qits_reactor_pom" in ./../*) continue ;; esac
+        [ -f "$qits_reactor_pom" ] || continue
+        qits_reactor_seen="$qits_reactor_seen$qits_reactor_pom "
+        printf '%s\n' "$qits_reactor_pom"
+        qits_reactor_dir=${qits_reactor_pom%/*}
+        qits_reactor_next="$qits_reactor_next $(
+          for qits_reactor_module in $(sed -n -e ':j' -e '$!N' -e '$!bj' \
+            -e 's/<!--[^-]*\(-[^-][^-]*\)*-->//g' \
+            -e ':m' -e '/<module>[^<]*<\/module>/!d' -e 'h' \
+            -e 's/<module>\([^<]*\)<\/module>.*/<module>\1/' -e 's/.*<module>//p' \
+            -e 'g' -e 's/<module>[^<]*<\/module>//' -e 'bm' "$qits_reactor_pom"); do
+            case "$qits_reactor_module" in
+              *.xml) printf '%s\n' "$qits_reactor_dir/$qits_reactor_module" ;;
+              *) printf '%s\n' "$qits_reactor_dir/$qits_reactor_module/pom.xml" ;;
+            esac
+          done | sed -e 's|//*|/|g' -e ':n' -e 's|/\./|/|' -e 's|/[^/.][^/]*/\.\./|/|' \
+            -e 's|/\.[^/.][^/]*/\.\./|/|' -e 's|/\.\.[^/][^/]*/\.\./|/|' -e 'tn'
+        )"
+      done
+      qits_reactor_level=$qits_reactor_next
+      qits_reactor_depth=$((qits_reactor_depth + 1))
+    done
+  }
+
+  maven_repository_property=""
+  reactor_poms=$(qits_reactor_poms)
+  if [ -n "$reactor_poms" ] && grep -qs 'qits.maven.repository.url' $reactor_poms; then
+    maven_repository_property="-Dqits.maven.repository.url=$QITS_MAVEN_REPOSITORY_URL"
+  fi
+
+  jacoco_version=0.8.14
+  jacoco_agent=/tmp/qits-jacoco/org.jacoco.agent-$jacoco_version-runtime.jar
+  jacoco_url="$QITS_MAVEN_CENTRAL_URL/org/jacoco/org.jacoco.agent/$jacoco_version/org.jacoco.agent-$jacoco_version-runtime.jar"
+  set --
+  if [ -n "${QITS_TOKEN:-}" ]; then
+    set -- "Authorization: Bearer $QITS_TOKEN"
+  fi
+  jacoco_options=""
+  mkdir -p /tmp/qits-jacoco .qits-reports/pact-verification
+  if curl -fsSL --retry 2 ${1:+-H} "$@" -o "$jacoco_agent" "$jacoco_url" 2>/dev/null \
+    || wget -q ${1:+--header} "$@" -O "$jacoco_agent" "$jacoco_url" 2>/dev/null; then
+    jacoco_options="-javaagent:$jacoco_agent=destfile=$PWD/.qits-reports/jacoco.exec,append=true,includes=eu.wohlben.*,inclnolocationclasses=true,classdumpdir=$PWD/.qits-reports/jacoco-classes"
+  else
+    echo "coverage: could not fetch the JaCoCo $jacoco_version agent; this verify runs without coverage"
+  fi
+
+  pact_options="-Dpact.verification.reports=json -Dpact.verification.reportDir=$PWD/.qits-reports/pact-verification"
+
+  env "JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }${jacoco_options:+$jacoco_options }$pact_options" \
+    ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+    ${maven_repository_property:+"$maven_repository_property"}
+
+### build 4: check tapes
+owner: archetype (qits-release-service/internal/archetypes/files/cli.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+buildkit: true
+script:
+  echo "checking the VHS tapes: tapes/*.tape against tapes/golden/ and tapes/recordings/"
+
+### build 5: check cli-tapes
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: cli-tapes
+
+### build 6: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (11 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3379
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 6: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 7: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 8: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 9: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 10: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 11: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

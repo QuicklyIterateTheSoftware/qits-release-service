@@ -1,0 +1,149 @@
+# daemon — a native daemon binary, built in BuildKit.
+#
+# The qits-release form of qits-ci's release-archetypes/daemon.yml (feature qits-3373). The
+# scripts are qits-ci's, minus the clone and the cleanup, with fetching dependencies moved into
+# the dependencies phase. The reasons behind each line are in the qits-ci file's comments.
+# docs/release-dsl.md describes the format. Memory figures and their evidence are in the comment
+# above each build and publish step.
+archetype: daemon
+
+build:
+  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  - name: build daemon
+    memory: 1000
+    timeout: 3600
+    buildkit: true
+    script: |
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25"
+
+      if [ -f docker/Dockerfile.musl-builder ]; then
+        maven_root="https://registry.qits.$qits_domain/artifacts/maven/maven"
+        musl_url=$(sed -n 's/^ARG MUSL_URL=//p' docker/Dockerfile.musl-builder)
+        zlib_url=$(sed -n 's/^ARG ZLIB_URL=//p' docker/Dockerfile.musl-builder)
+        : "${musl_url:?docker/Dockerfile.musl-builder declares no ARG MUSL_URL}"
+        : "${zlib_url:?docker/Dockerfile.musl-builder declares no ARG ZLIB_URL}"
+        musl_url="$maven_root${musl_url#*/artifacts/maven/maven}"
+        zlib_url="$maven_root${zlib_url#*/artifacts/maven/maven}"
+        builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
+        builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+        tarball_auth=
+        if [ -n "${QITS_TOKEN:-}" ]; then
+          tarball_host=$(printf '%s\n' "$maven_root" | sed -E 's|^[A-Za-z]+://||; s|[/:?].*$||')
+          tarball_auth="--secret id=HTTP_AUTH_TOKEN_$tarball_host,env=QITS_TOKEN"
+        fi
+        buildctl build --frontend dockerfile.v0 \
+          --local context=docker --local dockerfile=docker \
+          --opt filename=Dockerfile.musl-builder \
+          --opt build-arg:MUSL_URL="$musl_url" \
+          --opt build-arg:ZLIB_URL="$zlib_url" \
+          --opt build-arg:QITS_DOMAIN="$qits_domain" \
+          $tarball_auth \
+          --output "type=image,name=$builder,push=true"
+      fi
+
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=binary \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output type=local,dest=out
+
+      binary=$(find out -maxdepth 1 -type f ! -name 'sbom.json')
+      count=$(printf '%s' "$binary" | grep -c . || true)
+      if [ "$count" != 1 ]; then
+        echo "the binary export left $count files in out/ besides sbom.json" >&2
+        exit 1
+      fi
+      chmod +x "$binary"
+      echo "built $binary: $(sha256sum "$binary" | cut -d' ' -f1)"
+
+publish:
+  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  - name: publish daemon
+    memory: 1000
+    timeout: 3600
+    buildkit: true
+    qits-cli: true
+    script: |
+      declared=$(sed -n \
+        's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*daemon[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
+        .config/qits/release.yml)
+      count=$(printf '%s' "$declared" | grep -c . || true)
+      if [ "$count" != 1 ]; then
+        echo "release.yml declares $count daemon artifacts and this archetype publishes exactly one." >&2
+        echo "Spell it as one flow line — '- { type: daemon, name: qits-ci-daemon, sbom: out/sbom.json }'" >&2
+        exit 1
+      fi
+      echo "releasing $declared $QITS_VERSION"
+
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25"
+
+      if [ -f docker/Dockerfile.musl-builder ]; then
+        maven_root="https://registry.qits.$qits_domain/artifacts/maven/maven"
+        musl_url=$(sed -n 's/^ARG MUSL_URL=//p' docker/Dockerfile.musl-builder)
+        zlib_url=$(sed -n 's/^ARG ZLIB_URL=//p' docker/Dockerfile.musl-builder)
+        : "${musl_url:?docker/Dockerfile.musl-builder declares no ARG MUSL_URL}"
+        : "${zlib_url:?docker/Dockerfile.musl-builder declares no ARG ZLIB_URL}"
+        musl_url="$maven_root${musl_url#*/artifacts/maven/maven}"
+        zlib_url="$maven_root${zlib_url#*/artifacts/maven/maven}"
+        builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
+        builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+        tarball_auth=
+        if [ -n "${QITS_TOKEN:-}" ]; then
+          tarball_host=$(printf '%s\n' "$maven_root" | sed -E 's|^[A-Za-z]+://||; s|[/:?].*$||')
+          tarball_auth="--secret id=HTTP_AUTH_TOKEN_$tarball_host,env=QITS_TOKEN"
+        fi
+        buildctl build --frontend dockerfile.v0 \
+          --local context=docker --local dockerfile=docker \
+          --opt filename=Dockerfile.musl-builder \
+          --opt build-arg:MUSL_URL="$musl_url" \
+          --opt build-arg:ZLIB_URL="$zlib_url" \
+          --opt build-arg:QITS_DOMAIN="$qits_domain" \
+          $tarball_auth \
+          --output "type=image,name=$builder,push=true"
+      fi
+
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=binary \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output type=local,dest=out
+
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=sbom \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+        --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+        --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output type=local,dest=out
+
+      binary=$(find out -maxdepth 1 -type f ! -name 'sbom.json')
+      count=$(printf '%s' "$binary" | grep -c . || true)
+      if [ "$count" != 1 ]; then
+        echo "the binary export left $count files in out/ besides sbom.json" >&2
+        exit 1
+      fi
+      chmod +x "$binary"
+
+      qits-publish daemon submit \
+        --name "$declared" --version "$QITS_VERSION" --file "$binary"

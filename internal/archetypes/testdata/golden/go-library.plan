@@ -1,0 +1,230 @@
+# plan of archetype "go-library"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: go modules
+owner: archetype (qits-release-service/internal/archetypes/files/go-library.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/go.mod, **/go.sum
+script:
+  # Fills the shared Go module cache on the volume for every module here.
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+  for dir in $modules; do
+    echo "go mod download in $dir"
+    (cd "$dir" && go mod download)
+  done
+
+## phase build (4 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/go-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  export CGO_ENABLED=1
+  reports="$PWD/.qits-reports"
+  mkdir -p "$reports/pact-verification"
+  export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+  status=0
+  for dir in $modules; do
+    if [ "$dir" = . ]; then
+      tag=root
+      cover=go-cover.out
+    else
+      tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+      cover=go-cover-$tag.out
+    fi
+    echo "go vet and go test in $dir"
+    (cd "$dir" && go vet ./...) || status=1
+    (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+      -coverprofile="$reports/$cover" ./...) || status=1
+  done
+  exit "$status"
+
+### build 4: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (12 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3379
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish modules
+owner: archetype (qits-release-service/internal/archetypes/files/go-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export CGO_ENABLED=1
+  declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared_go" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared_go" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
+    exit 1
+  fi
+  if [ "$count" = 0 ]; then
+    echo "release.yml declares no go artifact, so this go-library release publishes no module"
+    exit 0
+  fi
+  year=${QITS_VERSION%%.*}
+  month_day=${QITS_VERSION#*.}
+  time=${month_day#*.}
+  month_day=${month_day%%.*}
+  case "$month_day" in ???) month_day=0$month_day ;; esac
+  go_version=v0.$year$month_day.$time
+  case "$go_version" in
+    v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
+    *)
+      echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
+      exit 1 ;;
+  esac
+  tree=$(pwd -P)
+  sbom_tree=$(mktemp -d)/tree
+  git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
+    --branch "$QITS_VERSION" "file://$tree" "$sbom_tree"
+  git -C "$sbom_tree" tag "$go_version"
+  printf '%s\n' "$flow" | while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
+    path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    path=${path:-.}
+    for value in "$path" "$module_sbom"; do
+      case "$value" in
+        '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+          echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
+          exit 1 ;;
+      esac
+    done
+    module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
+    if [ "$module" != "qits.$qits_domain/$name" ]; then
+      echo "release.yml's go artifact $name is published as qits.$qits_domain/$name, and" \
+        "$path/go.mod names module '$module'" >&2
+      exit 1
+    fi
+    (cd "$path" && go build ./...)
+    mkdir -p "$(dirname "$module_sbom")"
+    cyclonedx-gomod mod -json -output "$tree/$module_sbom" "$sbom_tree/$path"
+    echo "wrote $module_sbom for $module at $go_version"
+  done
+
+### publish 6: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 7: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 8: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 9: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 10: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 11: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 12: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

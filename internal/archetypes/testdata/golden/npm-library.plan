@@ -1,0 +1,323 @@
+# plan of archetype "npm-library"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (2 steps)
+
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+### dependencies 2: pnpm packages
+owner: archetype (qits-release-service/internal/archetypes/files/npm-library.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: pnpm-lock.yaml
+script:
+  mint_publish_token() {
+    [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] || return 0
+    command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1 || return 0
+    _minted=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || return 0
+    printf '%s' "$_minted"
+  }
+
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
+  npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+  npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
+  npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
+  write_npmrc() {
+    _npmrc_token=$(mint_publish_token)
+    ( umask 077
+      printf 'registry=%s\n@qits:registry=%s\n' \
+        "$npm_read_proxy_url" "$npm_read_hosted_url" > ~/.npmrc
+      if [ -n "$_npmrc_token" ]; then
+        printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
+          "${npm_hosted_url#*:}" "$_npmrc_token" \
+          "${npm_proxy_url#*:}" "$_npmrc_token" >> ~/.npmrc
+      fi )
+  }
+
+  pnpm_install() {
+    _attempt=1
+    while :; do
+      _status=0
+      pnpm install --frozen-lockfile > /tmp/pnpm-install.log 2>&1 || _status=$?
+      cat /tmp/pnpm-install.log
+      [ "$_status" = 0 ] && return 0
+      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN /tmp/pnpm-install.log; then
+        return "$_status"
+      fi
+      echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) — retrying in 10s" >&2
+      sleep 10
+      _attempt=$((_attempt + 1))
+    done
+  }
+  write_npmrc
+
+  pnpm_install
+
+  install_coverage_provider() {
+    _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
+      || return 2
+    [ -n "$_vitest" ] || return 2
+    [ ! -f node_modules/@vitest/coverage-v8/package.json ] || return 0
+    _scratch=$(mktemp -d) || return 1
+    _status=0
+    (
+      cd "$_scratch" || exit 1
+      npm init -y > /dev/null 2>&1 || exit 1
+      "$@" npm install --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+        "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
+    ) && (
+      provider=node_modules/@vitest/coverage-v8
+      mkdir -p "$provider/node_modules/@vitest" || exit 1
+      cp -a "$_scratch/node_modules/@vitest/coverage-v8/." "$provider/" || exit 1
+      for dep in "$_scratch"/node_modules/*; do
+        [ "${dep##*/}" = @vitest ] || cp -a "$dep" "$provider/node_modules/" || exit 1
+      done
+      for dep in "$_scratch"/node_modules/@vitest/*; do
+        [ "${dep##*/}" = coverage-v8 ] || cp -a "$dep" "$provider/node_modules/@vitest/" || exit 1
+      done
+    ) || _status=1
+    rm -rf "$_scratch"
+    return "$_status"
+  }
+
+  install_coverage_provider || true
+
+## phase build (4 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/npm-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  mint_publish_token() {
+    [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] || return 0
+    command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1 || return 0
+    _minted=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || return 0
+    printf '%s' "$_minted"
+  }
+
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
+  npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+  npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
+  npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
+  write_npmrc() {
+    _npmrc_token=$(mint_publish_token)
+    ( umask 077
+      printf 'registry=%s\n@qits:registry=%s\n' \
+        "$npm_read_proxy_url" "$npm_read_hosted_url" > ~/.npmrc
+      if [ -n "$_npmrc_token" ]; then
+        printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
+          "${npm_hosted_url#*:}" "$_npmrc_token" \
+          "${npm_proxy_url#*:}" "$_npmrc_token" >> ~/.npmrc
+      fi )
+  }
+
+  write_npmrc
+  pnpm lint
+
+  # The coverage provider was put into node_modules by the dependencies phase.
+  coverage_flags=""
+  if [ -f node_modules/@vitest/coverage-v8/package.json ]; then
+    coverage_flags="--coverage --coverage-reporters=json"
+  elif [ -f node_modules/vitest/package.json ]; then
+    echo "coverage: could not supply @vitest/coverage-v8 for this vitest; the tests run without coverage"
+  else
+    echo "coverage: no vitest in node_modules, so there is nothing to measure"
+  fi
+
+  mkdir -p .qits-reports
+  pnpm test --reporters=junit --reporters=default \
+    --output-file=.qits-reports/vitest-unit.xml $coverage_flags
+
+  if node -e "process.exit((require('./package.json').scripts||{})['test:browser']?0:1)"; then
+    pnpm test:browser
+  fi
+
+  pnpm build
+  if node -e "process.exit((require('./package.json').scripts||{})['build-storybook']?0:1)"; then
+    pnpm build-storybook
+  fi
+
+### build 4: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (12 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3379
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish package
+owner: archetype (qits-release-service/internal/archetypes/files/npm-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+qits-cli: true
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
+  npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+  npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
+  npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
+  mint_publish_token() {
+    [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] || return 0
+    command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1 || return 0
+    _minted=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || return 0
+    printf '%s' "$_minted"
+  }
+  write_npmrc() {
+    _npmrc_token=$(mint_publish_token)
+    ( umask 077
+      printf 'registry=%s\n@qits:registry=%s\n' \
+        "$npm_read_proxy_url" "$npm_read_hosted_url" > ~/.npmrc
+      if [ -n "$_npmrc_token" ]; then
+        printf '%s:_authToken=%s\n%s:_authToken=%s\n' \
+          "${npm_hosted_url#*:}" "$_npmrc_token" \
+          "${npm_proxy_url#*:}" "$_npmrc_token" >> ~/.npmrc
+      fi )
+  }
+  write_npmrc
+
+  pnpm build
+
+  manifests=$(find dist -mindepth 2 -maxdepth 2 -name package.json | sort)
+  count=$(printf '%s' "$manifests" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "expected exactly one dist/*/package.json after the build, found $count" >&2
+    exit 1
+  fi
+  dist=${manifests%/package.json}
+  package=$(node -p "require('./$dist/package.json').name")
+  built=$(node -p "require('./$dist/package.json').version")
+
+  if [ "$built" != "$QITS_VERSION" ]; then
+    echo "the release is $QITS_VERSION and the built manifest says $built" >&2
+    exit 1
+  fi
+  echo "releasing $package@$QITS_VERSION from $dist"
+
+  npm exec --yes --registry "$npm_read_proxy_url" -- \
+    @cyclonedx/cdxgen@11.2.7 -t pnpm --spec-version 1.6 -o sbom.json .
+
+  if node -e "process.exit((require('./package.json').scripts||{})['build-storybook']?0:1)"; then
+    pnpm build-storybook
+    tar -czf /tmp/storybook.tgz -C storybook-static .
+    qits-publish docs submit \
+      --site "$package" --version "$QITS_VERSION" --archive /tmp/storybook.tgz \
+      --meta git.commit.hash="$QITS_CI_SHA" \
+      --meta git.repository.name="$QITS_CI_REPO_NAME"
+  fi
+
+### publish 6: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 7: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 8: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 9: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 10: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 11: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 12: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

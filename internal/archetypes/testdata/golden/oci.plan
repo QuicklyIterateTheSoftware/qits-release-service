@@ -1,0 +1,180 @@
+# plan of archetype "oci"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+## phase build (4 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build image
+owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 1000 MB, limit 1000 MB
+buildkit: true
+script:
+  dockerfile_dir=.
+  if [ ! -f Dockerfile ] && [ -f docker/Dockerfile ]; then
+    dockerfile_dir=docker
+  fi
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile="$dockerfile_dir"
+
+### build 4: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (12 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3379
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish image
+owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 1000 MB, limit 1000 MB
+buildkit: true
+qits-cli: true
+script:
+  declared=$(sed -n \
+    's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
+    .config/qits/release.yml)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "release.yml declares $count docker artifacts and the oci archetype pushes exactly one." >&2
+    echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+    echo "— or declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  case "$declared" in
+    *[!A-Za-z0-9._:/@+-]*)
+      echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+      exit 1 ;;
+  esac
+  image=${declared#*/}
+  ref="registry.qits.${QITS_DOMAIN:?this step was told no QITS_DOMAIN}/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+  echo "releasing $ref"
+
+  dockerfile_dir=.
+  if [ ! -f Dockerfile ] && [ -f docker/Dockerfile ]; then
+    dockerfile_dir=docker
+  fi
+
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile="$dockerfile_dir" \
+    --output "type=image,name=$ref,push=true"
+
+  qits-publish sbom from-dockerfile \
+    --root-name "$declared" --root-version "$QITS_VERSION" \
+    --dockerfile "$dockerfile_dir/Dockerfile" \
+    -o .sbom/sbom.json
+
+### publish 6: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 7: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 8: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 9: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 10: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 11: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 12: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

@@ -1,0 +1,542 @@
+# plan of archetype "java-service"
+
+## phase checkout (5 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: submodules
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+script:
+  origin_parent="${QITS_CI_REPOSITORY_URL%/*}"
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      name=${key#submodule.}
+      name=${name%.path}
+      path=$(git config -f .gitmodules --get "$key")
+      git -c "submodule.$name.url=$origin_parent/$name" submodule update --init "$path"
+    done
+  fi
+
+### checkout 3: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 4: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 5: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (3 steps)
+
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+### dependencies 2: frontend packages
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/package-lock.json
+script:
+  # The frontend submodules: every .gitmodules path that holds a package.json.
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_origin="https://registry.qits.$qits_domain"
+  npm_proxy_origin="https://mirror.qits.$qits_domain"
+  npm_hosted_path=/artifacts/npm/npm/
+  case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+    "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+    *) npm_replace_host=always ;;
+  esac
+  for dir in $webui_dirs; do
+    (
+      cd "$dir"
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+          npm_config_replace_registry_host="$npm_replace_host" \
+          npm ci --no-audit --no-fund
+    )
+  done
+
+### dependencies 3: maven dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/pom.xml, .mvn/wrapper/maven-wrapper.properties
+script:
+  # Fills the shared Maven repository on the volume, so the build resolves
+  # nothing it did not need before. Reactor siblings are not fetched: the
+  # build makes them. Whatever this misses, the build still fetches.
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+  ./mvnw -B -ntp $settings \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+    -Dquarkus.quinoa=false \
+    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
+    -DexcludeReactor=true
+
+## phase build (7 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build image
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 2500 MB, limit 2500 MB
+buildkit: true
+script:
+  echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  # The frontend submodules: every .gitmodules path that holds a package.json.
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret
+
+### build 4: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 2400s
+lease: 6000 MB, limit 6000 MB
+qits-cli: true
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+
+  it_selection=""
+  if [ -f .config/qits/userflow-stories ]; then
+    stories=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .config/qits/userflow-stories \
+      | grep -v '^$' | tr '\n' ',')
+    stories=${stories%,}
+    : "${stories:?.config/qits/userflow-stories is present and names no story class}"
+    it_selection="-Dit.test=$stories"
+  fi
+
+  jacoco_version=0.8.14
+  jacoco_agent=/tmp/qits-jacoco/org.jacoco.agent-$jacoco_version-runtime.jar
+  jacoco_url="$QITS_MAVEN_CENTRAL_URL/org/jacoco/org.jacoco.agent/$jacoco_version/org.jacoco.agent-$jacoco_version-runtime.jar"
+  set --
+  if [ -n "${QITS_TOKEN:-}" ]; then
+    set -- "Authorization: Bearer $QITS_TOKEN"
+  fi
+  jacoco_options=""
+  mkdir -p /tmp/qits-jacoco .qits-reports/pact-verification
+  if curl -fsSL --retry 2 ${1:+-H} "$@" -o "$jacoco_agent" "$jacoco_url" 2>/dev/null \
+    || wget -q ${1:+--header} "$@" -O "$jacoco_agent" "$jacoco_url" 2>/dev/null; then
+    jacoco_options="-javaagent:$jacoco_agent=destfile=$PWD/.qits-reports/jacoco.exec,append=true,includes=eu.wohlben.*,inclnolocationclasses=true,classdumpdir=$PWD/.qits-reports/jacoco-classes"
+  else
+    echo "coverage: could not fetch the JaCoCo $jacoco_version agent; this verify runs without coverage"
+  fi
+
+  pact_options="-Dpact.verification.reports=json -Dpact.verification.reportDir=$PWD/.qits-reports/pact-verification"
+
+  qits_reactor_poms() {
+    qits_reactor_level=./pom.xml
+    qits_reactor_seen=" "
+    qits_reactor_depth=0
+    while [ -n "$qits_reactor_level" ] && [ "$qits_reactor_depth" -lt 16 ]; do
+      qits_reactor_next=""
+      for qits_reactor_pom in $qits_reactor_level; do
+        case "$qits_reactor_seen" in *" $qits_reactor_pom "*) continue ;; esac
+        case "$qits_reactor_pom" in ./../*) continue ;; esac
+        [ -f "$qits_reactor_pom" ] || continue
+        qits_reactor_seen="$qits_reactor_seen$qits_reactor_pom "
+        printf '%s\n' "$qits_reactor_pom"
+        qits_reactor_dir=${qits_reactor_pom%/*}
+        qits_reactor_next="$qits_reactor_next $(
+          for qits_reactor_module in $(sed -n -e ':j' -e '$!N' -e '$!bj' \
+            -e 's/<!--[^-]*\(-[^-][^-]*\)*-->//g' \
+            -e ':m' -e '/<module>[^<]*<\/module>/!d' -e 'h' \
+            -e 's/<module>\([^<]*\)<\/module>.*/<module>\1/' -e 's/.*<module>//p' \
+            -e 'g' -e 's/<module>[^<]*<\/module>//' -e 'bm' "$qits_reactor_pom"); do
+            case "$qits_reactor_module" in
+              *.xml) printf '%s\n' "$qits_reactor_dir/$qits_reactor_module" ;;
+              *) printf '%s\n' "$qits_reactor_dir/$qits_reactor_module/pom.xml" ;;
+            esac
+          done | sed -e 's|//*|/|g' -e ':n' -e 's|/\./|/|' -e 's|/[^/.][^/]*/\.\./|/|' \
+            -e 's|/\.[^/.][^/]*/\.\./|/|' -e 's|/\.\.[^/][^/]*/\.\./|/|' -e 'tn'
+        )"
+      done
+      qits_reactor_level=$qits_reactor_next
+      qits_reactor_depth=$((qits_reactor_depth + 1))
+    done
+  }
+  repo=${QITS_CI_REPO_NAME:?this step was told no QITS_CI_REPO_NAME}
+  deployed_pacts_dir=""
+  declared_consumers=""
+  poms=$(qits_reactor_poms)
+  for pom in $poms; do
+    found=$(sed -n "s|.*<artifactId>\([A-Za-z0-9._-]*\)-pacts-$repo</artifactId>.*|\1|p" "$pom") || {
+      echo "deployed pacts: could not read $pom to tell whether $repo is a pact provider" >&2
+      exit 1
+    }
+    declared_consumers="$declared_consumers $found"
+  done
+  declared_consumers=" $(printf '%s' "$declared_consumers" | tr '\n' ' ') "
+  case "$declared_consumers" in
+    *[!\ ]*) deployed_pacts_dir="$PWD/target/deployed-pacts" ;;
+  esac
+  if [ -n "$deployed_pacts_dir" ]; then
+    rm -rf "$deployed_pacts_dir"
+    mkdir -p "$deployed_pacts_dir"
+    echo "deployed pacts: $repo is a pact provider; fetching every deployed consumer's pact"
+    qits artifacts fetch deployed-pacts --provider "$repo" --out "$deployed_pacts_dir" || {
+      echo "deployed pacts: could not fetch the deployed consumers' pacts for $repo, so this" \
+        "gate cannot verify them" >&2
+      exit 1
+    }
+    for consumer_dir in "$deployed_pacts_dir"/*/; do
+      [ -d "$consumer_dir" ] || continue
+      consumer=$(basename "$consumer_dir")
+      case "$declared_consumers" in
+        *" $consumer "*) ;;
+        *)
+          rm -rf "$consumer_dir"
+          echo "deployed pacts: $consumer is not a consumer this repository pins; not verified" ;;
+      esac
+    done
+  fi
+
+  verify_status=0
+  env "JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }${jacoco_options:+$jacoco_options }$pact_options" \
+    ${deployed_pacts_dir:+"QITS_DEPLOYED_PACTS_DIR=$deployed_pacts_dir"} \
+    ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+    -Dquarkus.quinoa=false \
+    -DskipITs=false \
+    ${it_selection:+"$it_selection"} || verify_status=$?
+
+  echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
+  [ "$verify_status" -eq 0 ] || exit "$verify_status"
+
+  stories_dir=$(find . -maxdepth 3 -type d -path '*/target/userstories' | head -1)
+  : "${stories_dir:?the verify produced no */target/userstories — this repository declares userflows and generated none}"
+  tar -czf /tmp/userstories.tgz -C "$stories_dir" .
+
+  site=$(sed -n 's/^userflows:[[:space:]]*//p' .config/qits/release.yml | head -1)
+  site=${site%%#*}
+  site=$(printf '%s' "$site" | tr -d '[:space:]')
+  case "$site" in
+    ''|true) site="$QITS_CI_REPO_NAME" ;;
+  esac
+
+  publish_token=""
+  if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
+    && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
+    publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || publish_token=""
+  fi
+  set --
+  if [ -n "$publish_token" ]; then
+    set -- -H "Authorization: Bearer $publish_token"
+  fi
+
+  status=$(curl -sS -o /tmp/docs-publish.out -w '%{http_code}' \
+    -X PUT --data-binary @/tmp/userstories.tgz "$@" \
+    -H "X-Artifacts-Meta-git.branch.name: $QITS_CI_BRANCH" \
+    -H "X-Artifacts-Meta-git.commit.hash: $QITS_CI_SHA" \
+    -H "X-Artifacts-Meta-git.repository.name: $QITS_CI_REPO_NAME" \
+    "https://registry.qits.$qits_domain/artifacts/docs/docs/@userflows/$site/-/$QITS_CI_SHA")
+  case "$status" in
+    201) echo "published userflows for $site@$QITS_CI_SHA ($QITS_CI_BRANCH)" ;;
+    409) echo "userflows for $site@$QITS_CI_SHA are already published — skipping" ;;
+    *)   echo "docs publish failed: HTTP $status"; cat /tmp/docs-publish.out; exit 1 ;;
+  esac
+
+### build 5: check entity-diagram
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: entity-diagram
+
+### build 6: check golden-master coverage
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+qits-cli: true
+script:
+  # qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).
+  uncovered=.qits-reports/uncovered-operations.tsv
+  mkdir -p .qits-reports
+  rm -f "$uncovered"
+  if [ ! -f docs/openapi.yml ]; then
+    echo "qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml" >&2
+    exit 0
+  fi
+  echo "qits-release: checking golden-master coverage" >&2
+  coverage_exit=0
+  qits contracts coverage --out "$uncovered" --no-golden-masters || coverage_exit=$?
+  case "$coverage_exit" in
+    0) exit 0 ;;
+    3) why="some operations have no golden master (the uncovered: lines above)" ;;
+    1) why="the exported OpenAPI or the golden-master index is missing or malformed" ;;
+    2) why="the pinned qits CLI lacks 'qits contracts coverage'" ;;
+    *) why="the check could not run (exit $coverage_exit)" ;;
+  esac
+  echo "qits-release: golden-master coverage failed: $why" >&2
+  exit 1
+
+### build 7: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (13 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3379
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish image
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 2500 MB, limit 2500 MB
+buildkit: true
+script:
+  declared=$(sed -n \
+    's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
+    .config/qits/release.yml)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "release.yml declares $count docker artifacts and java-service pushes exactly one." >&2
+    echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+    echo "— or declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  case "$declared" in
+    *[!A-Za-z0-9._:/@+-]*)
+      echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+      exit 1 ;;
+  esac
+  image=${declared#*/}
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+  echo "releasing $ref"
+  # The frontend submodules: every .gitmodules path that holds a package.json.
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+    --output "type=image,name=$ref,push=true"
+
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt target=sbom \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+    --output type=local,dest=.sbom
+
+### publish 6: publish jars
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  declared=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*maven[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count maven artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: maven, name: \"g:a\", path: <module>, sbom: <module>/target/sbom.json }'." >&2
+    exit 1
+  fi
+  if [ "$count" = 0 ]; then
+    echo "release.yml declares no maven artifact, so this java-service release builds no jar"
+    exit 0
+  fi
+
+  modules=$(printf '%s\n' "$flow" | while IFS= read -r entry; do
+    path=$(printf '%s' "$entry" \
+      | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    printf '%s\n' "${path:-.}"
+  done)
+  for module in $modules; do
+    case "$module" in
+      /*|*..*|*[!A-Za-z0-9._/-]*)
+        echo "release.yml's maven artifact path is not a module under the reactor root: $module" >&2
+        exit 1 ;;
+    esac
+  done
+  projects=$(printf '%s\n' $modules | tr '\n' ',')
+  projects=${projects%,}
+
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+
+  echo "building the declared maven module(s): $projects"
+  ./mvnw -B -ntp $settings -pl "$projects" -am -DskipTests \
+    package \
+    org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
+    -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+
+### publish 7: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 8: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 9: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 10: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 11: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 12: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 13: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

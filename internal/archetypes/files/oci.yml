@@ -1,0 +1,63 @@
+# oci — a container image built from docker/Dockerfile.
+#
+# The qits-release form of qits-ci's release-archetypes/oci.yml (feature qits-3373). The
+# scripts are qits-ci's, minus the clone and the cleanup, with fetching dependencies moved into
+# the dependencies phase. The reasons behind each line are in the qits-ci file's comments.
+# docs/release-dsl.md describes the format. Memory figures and their evidence are in the comment
+# above each build and publish step.
+archetype: oci
+
+build:
+  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  - name: build image
+    memory: 1000
+    timeout: 3600
+    buildkit: true
+    script: |
+      dockerfile_dir=.
+      if [ ! -f Dockerfile ] && [ -f docker/Dockerfile ]; then
+        dockerfile_dir=docker
+      fi
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile="$dockerfile_dir"
+
+publish:
+  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  - name: publish image
+    memory: 1000
+    timeout: 3600
+    buildkit: true
+    qits-cli: true
+    script: |
+      declared=$(sed -n \
+        's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
+        .config/qits/release.yml)
+      count=$(printf '%s' "$declared" | grep -c . || true)
+      if [ "$count" != 1 ]; then
+        echo "release.yml declares $count docker artifacts and the oci archetype pushes exactly one." >&2
+        echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+        echo "— or declare this repository's own 'release:' steps." >&2
+        exit 1
+      fi
+      case "$declared" in
+        *[!A-Za-z0-9._:/@+-]*)
+          echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+          exit 1 ;;
+      esac
+      image=${declared#*/}
+      ref="registry.qits.${QITS_DOMAIN:?this step was told no QITS_DOMAIN}/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+      echo "releasing $ref"
+
+      dockerfile_dir=.
+      if [ ! -f Dockerfile ] && [ -f docker/Dockerfile ]; then
+        dockerfile_dir=docker
+      fi
+
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile="$dockerfile_dir" \
+        --output "type=image,name=$ref,push=true"
+
+      qits-publish sbom from-dockerfile \
+        --root-name "$declared" --root-version "$QITS_VERSION" \
+        --dockerfile "$dockerfile_dir/Dockerfile" \
+        -o .sbom/sbom.json

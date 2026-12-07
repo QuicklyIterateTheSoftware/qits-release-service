@@ -67,6 +67,13 @@ cannot be reached.
 `preRun: PENDING`) and `ReleaseRequestSourceMoved`: the Java names and fields, with the new ids. All
 go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
+## The release DSL
+
+`internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
+each, and the memory each build step leases, with the ten archetypes rewritten in that form. A
+repository's own changes go in `.config/qits/release-steps.yml`. Nothing runs a plan yet
+(qits-3376, qits-3377, qits-3379). `docs/release-dsl.md` describes the format.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under

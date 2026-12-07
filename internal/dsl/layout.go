@@ -1,0 +1,100 @@
+package dsl
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"regexp"
+	"strings"
+)
+
+// The volume of a release request. It lives as long as the request and is
+// mounted at /workspace in every step (the runner's RELEASE lease):
+//
+//	/workspace/git              the one object store, a bare repository
+//	/workspace/fold             the fold's worktree; build and publish run here
+//	/workspace/src/<branch>     one worktree per source branch
+//	/workspace/auto/<kind>      one worktree per automation
+//	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
+//	/workspace/cache/pnpm       pnpm's content store
+//	/workspace/cache/npm        npm's cache
+//	/workspace/cache/go/mod     Go's module cache
+//	/workspace/cache/go/build   Go's build cache
+//	/workspace/tools/qits/<v>   the pinned qits CLI
+//	/workspace/state            what the runner keeps: the last dependency key per worktree and step
+const (
+	VolumeRoot     = "/workspace"
+	GitDir         = VolumeRoot + "/git"
+	FoldWorktree   = VolumeRoot + "/fold"
+	SourcesDir     = VolumeRoot + "/src"
+	AutomationsDir = VolumeRoot + "/auto"
+	CacheDir       = VolumeRoot + "/cache"
+	ToolsDir       = VolumeRoot + "/tools"
+	StateDir       = VolumeRoot + "/state"
+	// CliDir holds one directory per qits CLI version.
+	CliDir = ToolsDir + "/qits"
+	// StepHome is HOME in a step: in the container, never on the volume, so
+	// a token a step writes there (~/.npmrc) ends with the step.
+	StepHome = "/tmp/qits-home"
+)
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// SourceWorktree is the worktree of a source branch. The branch name is
+// made safe for a path and a hash keeps two names apart that come out the
+// same (ticket/a-b and ticket-a/b).
+func SourceWorktree(branch string) string {
+	return SourcesDir + "/" + safeName(branch)
+}
+
+// AutomationWorktree is the worktree of an automation kind.
+func AutomationWorktree(kind string) string {
+	return AutomationsDir + "/" + safeName(kind)
+}
+
+func safeName(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	clean := strings.Trim(unsafeName.ReplaceAllString(name, "-"), "-.")
+	if len(clean) > 60 {
+		clean = clean[:60]
+	}
+	return clean + "-" + hex.EncodeToString(sum[:4])
+}
+
+// StoreEnv is the environment that points every tool at the volume's
+// shared stores, in the order Render exports it.
+var StoreEnv = []EnvVar{
+	{"HOME", StepHome},
+	{"MAVEN_USER_HOME", CacheDir + "/m2"},
+	{"MAVEN_OPTS", "-Dmaven.repo.local=" + CacheDir + "/m2/repository${MAVEN_OPTS:+ $MAVEN_OPTS}"},
+	{"npm_config_cache", CacheDir + "/npm"},
+	{"npm_config_store_dir", CacheDir + "/pnpm"},
+	{"GOMODCACHE", CacheDir + "/go/mod"},
+	{"GOCACHE", CacheDir + "/go/build"},
+}
+
+// EnvVar is one exported variable. Value is shell text inside double
+// quotes.
+type EnvVar struct {
+	Name, Value string
+}
+
+// The environment a step container gets from the runner of a plan
+// (features qits-3376, qits-3377, qits-3379). The archetype scripts read
+// the same names the qits-ci steps read, so they did not change.
+var StepEnv = []string{
+	"QITS_WORKTREE",                                                                                      // the worktree the step runs in
+	"QITS_DOMAIN",                                                                                        // the platform's public domain
+	"QITS_TOKEN",                                                                                         // the step's bearer
+	"QITS_TOKEN_SUBJECT",                                                                                 // its subject
+	"QITS_PUBLISH_TOKEN_COMMAND",                                                                         // prints a fresh token
+	"QITS_CI_REPO_NAME",                                                                                  // the repository's name
+	"QITS_CI_REPOSITORY_URL",                                                                             // its git URL on the githost
+	"QITS_CI_BRANCH",                                                                                     // the branch of the worktree: the source, or rel/<request>/fold
+	"QITS_CI_SHA",                                                                                        // the commit it is at
+	"QITS_VERSION",                                                                                       // publish only: the release version, also the tag
+	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
+	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
+	"GOPROXY", "GONOSUMDB", "GOAUTH",
+	"QITS_ARTIFACTS_CLI_PACKAGE", "QITS_ARTIFACTS_CLI_VERSION", // the pinned qits CLI
+	"BUILDKIT_HOST", // buildkit steps only
+}

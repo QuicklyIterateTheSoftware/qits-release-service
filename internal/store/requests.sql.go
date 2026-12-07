@@ -381,29 +381,6 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) erro
 	return err
 }
 
-const latestFold = `-- name: LatestFold :one
-select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold where request_id = $1 order by id desc limit 1
-`
-
-func (q *Queries) LatestFold(ctx context.Context, requestID string) (ReleaseRequestFold, error) {
-	row := q.db.QueryRow(ctx, latestFold, requestID)
-	var i ReleaseRequestFold
-	err := row.Scan(
-		&i.ID,
-		&i.RequestID,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.Outcome,
-		&i.Sha,
-		&i.Parents,
-		&i.Heads,
-		&i.Conflict,
-		&i.MissingSource,
-		&i.Detail,
-	)
-	return i, err
-}
-
 const latestLandedFold = `-- name: LatestLandedFold :one
 select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold
 where request_id = $1 and outcome in ('FOLDED', 'UNCHANGED')
