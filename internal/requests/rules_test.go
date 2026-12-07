@@ -130,3 +130,33 @@ func TestRuleCorners(t *testing.T) {
 		}
 	}
 }
+
+// The project claim "*" covers every project for any caller kind, as in
+// Java: MachineIdentity.claimMatches (qits-integrations-quarkus-javalib
+// qits-auth-core, MachineIdentity.java 91-98, at 02bb5b2) reads QitsClaims.ANY
+// (QitsClaims.java 63) with no role check. The wildcard is token-side only: a
+// target named "*" is matched like any other name (MachineIdentity.java
+// 85-89). The idp mints "*" only for service clients (qits-idp-service
+// ClientRegistry.java 69, at bf3211e), and a commission (agent, desk,
+// admin-agent tokens) may never state it (CommissionedClaims.java 103-110).
+func TestTheProjectWildcard(t *testing.T) {
+	for _, roles := range [][]string{
+		{roleAgent},
+		{roleDesk, roleAgent},
+		{roleDeskAdmin, roleDesk, roleAgent},
+		{roleAdminAgent, roleAgent},
+		{roleSystem},
+	} {
+		c := Caller{Roles: roles, Project: "*"}
+		if !c.coversProject("p1") {
+			t.Errorf("%v: project * does not cover p1", roles)
+		}
+		c.Project = "p1"
+		if c.coversProject("*") {
+			t.Errorf("%v: project p1 covers a target named *", roles)
+		}
+		if c.coversProject("") {
+			t.Errorf("%v: a claim covers no project", roles)
+		}
+	}
+}

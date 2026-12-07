@@ -113,7 +113,9 @@ func (c Caller) boundAgent() bool { return c.has(roleAgent) && !c.wider() }
 func (c Caller) desk() bool { return c.has(roleDesk) && !c.wider() }
 
 // coversProject: the token's project claim is this project or "*" (Java
-// AgentAccess.coversProject).
+// AgentAccess.coversProject, through MachineIdentity.claimMatches). As in
+// Java, "*" counts for any caller kind; only the idp's service clients
+// (qits:system) are minted it, and a commission may never state it.
 func (c Caller) coversProject(projectID string) bool {
 	return projectID != "" && (c.Project == anyProject || c.Project == projectID)
 }
