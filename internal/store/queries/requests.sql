@@ -1,0 +1,163 @@
+-- name: EnsureCounter :exec
+insert into repository_counter (repo_id) values ($1) on conflict do nothing;
+
+-- name: LockRepository :one
+-- Locks the repository's counter row until the transaction ends.
+select last_number from repository_counter where repo_id = $1 for update;
+
+-- name: NextNumber :one
+update repository_counter set last_number = last_number + 1 where repo_id = $1 returning last_number;
+
+-- name: Clock :one
+select clock_timestamp()::timestamptz as now;
+
+-- name: InsertRequest :exec
+insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number,
+                             qualified_id, fold_branch, main_branch, state, queued_behind,
+                             fold_owed_at, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14);
+
+-- name: GetRequest :one
+select * from release_request where id = $1;
+
+-- name: GetRequestByQualifiedID :one
+select * from release_request where repo_id = $1 and lower(qualified_id) = lower(@qualified_id::text);
+
+-- name: GetProjectRequest :one
+-- A request of the project (its id or slug), by its id or qualified id.
+select * from release_request
+where (project_id = @project::text or project_slug = @project::text)
+  and (id = @ref::text or lower(qualified_id) = lower(@ref::text))
+order by created_at desc
+limit 1;
+
+-- name: ListRepositoryRequests :many
+-- Newest first.
+select * from release_request where repo_id = $1 order by created_at desc, number desc;
+
+-- name: ListProjectRequests :many
+-- Most recently changed first.
+select * from release_request
+where project_id = @project::text or project_slug = @project::text
+order by updated_at desc, id;
+
+-- name: ListRequestsInStates :many
+-- A repository's requests in the given states, oldest first.
+select * from release_request
+where repo_id = $1 and state = any(@states::text[])
+order by created_at, number;
+
+-- name: ListRequestsQueuedBehind :many
+select * from release_request where queued_behind = $1 and state = any(@states::text[]) order by created_at;
+
+-- name: UpdateRequest :exec
+update release_request
+set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7
+where id = $1;
+
+-- name: OweFold :exec
+update release_request set fold_owed_at = clock_timestamp() where id = $1;
+
+-- name: OweFoldsOfBranch :many
+-- Owes a fold to every request in the given states that has the branch as a
+-- source, and answers their ids.
+update release_request r set fold_owed_at = clock_timestamp()
+where r.repo_id = $1 and r.state = any(@states::text[])
+  and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = @branch::text)
+returning r.id;
+
+-- name: ListOwedFolds :many
+select id from release_request
+where fold_owed_at is not null and state = any(@states::text[])
+order by fold_owed_at
+limit 100;
+
+-- name: ClearOwedFold :exec
+-- Clears the owed fold, unless a newer cause came in after the fold began.
+update release_request set fold_owed_at = null where id = $1 and fold_owed_at <= @started::timestamptz;
+
+-- name: RequestOfFoldBranch :one
+select * from release_request where repo_id = $1 and fold_branch = $2;
+
+-- name: InsertSource :exec
+insert into release_request_source (request_id, branch, priority, added_by, added_at, feature, explicit_join)
+values ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: GetSource :one
+select * from release_request_source where request_id = $1 and branch = $2;
+
+-- name: DeleteSource :exec
+delete from release_request_source where request_id = $1 and branch = $2;
+
+-- name: ListSources :many
+-- In the order they were added, then by name.
+select * from release_request_source where request_id = $1 order by added_at, branch;
+
+-- name: ListSourcesOf :many
+select * from release_request_source where request_id = any(@ids::text[]) order by request_id, added_at, branch;
+
+-- name: SetSourcePriority :exec
+update release_request_source set priority = $3 where request_id = $1 and branch = $2;
+
+-- name: SetSourceHead :exec
+update release_request_source set head_sha = $3 where request_id = $1 and branch = $2;
+
+-- name: OpenRequestsOfBranch :many
+-- The requests in the given states that have the branch as a source.
+select r.* from release_request r
+join release_request_source s on s.request_id = r.id
+where r.repo_id = $1 and s.branch = @branch::text and r.state = any(@states::text[])
+order by r.created_at;
+
+-- name: CountFeatures :one
+select count(*) from release_request_source where request_id = $1 and feature;
+
+-- name: AddParticipant :exec
+insert into release_request_participant (request_id, principal) values ($1, $2) on conflict do nothing;
+
+-- name: ListParticipantsOf :many
+select * from release_request_participant where request_id = any(@ids::text[]) order by request_id, principal;
+
+-- name: InsertMove :exec
+insert into release_request_source_move (branch, from_request, to_request, minted, moved_by, reason, moved_at)
+values ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: ListMovesOf :many
+-- The moves into or out of the given requests, oldest first, with both
+-- requests' qualified ids.
+select m.id, m.branch, m.from_request, f.qualified_id as from_qualified_id, m.to_request,
+       t.qualified_id as to_qualified_id, m.moved_by, m.reason, m.moved_at
+from release_request_source_move m
+join release_request f on f.id = m.from_request
+join release_request t on t.id = m.to_request
+where m.from_request = any(@ids::text[]) or m.to_request = any(@ids::text[])
+order by m.moved_at, m.id;
+
+-- name: QualifiedIDsOf :many
+select id, qualified_id from release_request where id = any(@ids::text[]);
+
+-- name: InsertFold :one
+insert into release_request_fold (request_id, started_at, finished_at, outcome, sha, parents, heads, conflict,
+                                  missing_source, detail)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+returning id;
+
+-- name: LatestFold :one
+select * from release_request_fold where request_id = $1 order by id desc limit 1;
+
+-- name: LatestLandedFold :one
+-- The newest fold that holds a sha.
+select * from release_request_fold
+where request_id = $1 and outcome in ('FOLDED', 'UNCHANGED')
+order by id desc limit 1;
+
+-- name: SetFreeze :exec
+update repository_counter set freeze_threshold = $2, freeze_source = $3 where repo_id = $1;
+
+-- name: CountersOf :many
+select * from repository_counter where repo_id = any(@ids::text[]);
+
+-- name: QueuedNextOf :many
+-- The queued requests behind the given ones.
+select id, qualified_id, queued_behind from release_request
+where queued_behind = any(@ids::text[]) and state = 'QUEUED';
