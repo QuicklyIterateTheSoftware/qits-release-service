@@ -95,7 +95,7 @@ func builtin(phase Phase, name, kind, feature string) PlanStep {
 	return PlanStep{Phase: phase, Name: name, Owner: OwnerPlatform, Builtin: kind, Feature: feature}
 }
 
-// originChecks are qits-ci's prelude checks, as steps: npm lockfiles name
+// originChecks are qits-ci's prelude checks, as steps: npm and pnpm lockfiles name
 // only the platform's registries (qits-731), migration versions are unique
 // and, at a tag, newer than main's (qits-1669), Go modules build from
 // GOPROXY with checksums (qits-3101). They run after the checkout steps,

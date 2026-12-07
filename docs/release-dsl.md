@@ -139,6 +139,18 @@ itself, with no container; it names the feature that brings it.
 | build | `check golden-master coverage` (java-service, go-service) | script |
 | build | `submit reports` (last, always) | builtin, qits-3377 |
 | publish | `checkout the tag`, then the three origin checks again | scripts |
+
+**`check lockfile origins`** (qits-731) holds every JavaScript lockfile to the platform's two
+registries, `https://registry.qits.<domain>/` and `https://mirror.qits.<domain>/`, because a package
+manager fetches from what the lockfile names, not from the configured registry:
+
+- `package-lock.json` and `npm-shrinkwrap.json`: every `resolved` address.
+- `pnpm-lock.yaml`: every `tarball:` address and every git `repo:`. A package with integrity only is
+  fetched from the configured registry, which the archetypes set.
+- `yarn.lock`, `bun.lock` and `bun.lockb` fail the step: the check cannot read them, so it does not
+  let them pass unread.
+- A value without `://` (a workspace, a `file:` tarball) is local. `node_modules`, `target` and
+  `.git` are not searched.
 | publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
 
 ## Example
