@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -82,19 +83,53 @@ func path(r api.Route) string {
 	return regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(r.Path, "1")
 }
 
+// implemented answers in place of each implemented route, so the role
+// checks are tested apart from what the routes do.
+const implemented = http.StatusTeapot
+
+// stubs are the implemented routes, each answering implemented.
+func stubs() map[string]http.Handler {
+	out := map[string]http.Handler{}
+	for pattern := range api.Handlers(nil, slog.Default()) {
+		out[pattern] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(implemented) })
+	}
+	return out
+}
+
+// The implemented routes are exactly qits-3375's, less those that still
+// wait for something else.
+func TestHandlersAreTheTasksRoutes(t *testing.T) {
+	handlers := api.Handlers(nil, slog.Default())
+	n := 0
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			_, ok := handlers[r.Pattern()]
+			if want := r.Task == "qits-3375" && r.Note == ""; ok != want {
+				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
+			}
+			if ok {
+				n++
+			}
+		}
+	}
+	if n != len(handlers) {
+		t.Errorf("%d handlers match no route", len(handlers)-n)
+	}
+}
+
 func serve(t *testing.T) (*testkit.Idp, *httptest.Server) {
 	t.Helper()
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), api.Tables...)
+	api.Register(mux, idp.Validator(), stubs(), api.Tables...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return idp, srv
 }
 
 // Every route checks the caller as its Java controller does: no bearer 401,
-// a role it does not name 403, each role it names and qits:system 501 with
-// a body naming its task.
+// a role it does not name 403, each role it names and qits:system reach the
+// route: an implemented one's handler, or 501 with a body naming its task.
 func TestEveryRouteChecksItsRoles(t *testing.T) {
 	idp, srv := serve(t)
 	bearers := map[string]string{other: idp.Mint(t, other)}
@@ -115,8 +150,10 @@ func TestEveryRouteChecksItsRoles(t *testing.T) {
 		body, _ := io.ReadAll(res.Body)
 		return res.StatusCode, body
 	}
+	handlers := stubs()
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
+			_, done := handlers[r.Pattern()]
 			t.Run(r.Pattern(), func(t *testing.T) {
 				if code, _ := do(t, r, ""); code != http.StatusUnauthorized {
 					t.Errorf("no bearer: %d", code)
@@ -129,6 +166,12 @@ func TestEveryRouteChecksItsRoles(t *testing.T) {
 					if role != api.System && !slices.Contains(r.Roles, role) {
 						if code != http.StatusForbidden {
 							t.Errorf("%s: %d, want 403", role, code)
+						}
+						continue
+					}
+					if done {
+						if code != implemented {
+							t.Errorf("%s: %d, want the handler", role, code)
 						}
 						continue
 					}
@@ -156,7 +199,9 @@ func TestNarrowRoutes(t *testing.T) {
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Agent, http.StatusForbidden},
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, http.StatusNotImplemented},
 		{"PUT", "/release/api/repositories/r/release-requests/1/deploy-hold", api.Desk, http.StatusNotImplemented},
-		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, http.StatusNotImplemented},
+		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, implemented},
+		{"GET", "/release/api/repositories/r/release-requests/1/commits", api.CIRun, implemented},
+		{"POST", "/release/api/repositories/r/release-requests", api.Desk, http.StatusForbidden},
 		{"GET", "/release/api/repositories/r/release-requests/1", api.CIRun, http.StatusForbidden},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)

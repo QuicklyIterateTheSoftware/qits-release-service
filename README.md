@@ -4,9 +4,9 @@ The qits-release service (epic qits-3367). It owns release requests and runs the
 release code of the Java qits-projects, the release automations of qits-maintenance, and qits-ci.
 The goal: a new push builds at once, because the checkout and the dependencies are already there.
 
-**This is the skeleton (qits-3374).** The service starts, migrates its databases, checks every
-caller's roles as the Java release APIs do, and answers each route with 501 until the feature that
-implements the route lands. Its database is still empty (qits-3375 adds the request model).
+**What runs today:** the skeleton (qits-3374) and release requests (qits-3375). A request can be
+opened, joined, moved and withdrawn, and the githost folds its sources. Builds, gates, automations
+and the release itself come with qits-3376 to qits-3380; until then their routes answer 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -27,6 +27,46 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
   carry a prefix. Turning the toggle on makes it the real flow.
 
+## Release requests
+
+- **A request** is `<short slug>-rr-<n>`, numbered from 1 per repository. The short slug is the
+  githost's repository row field (`GET /githost/api/repository-records/{id}`). A repository with no
+  short slug yet cannot open a request: 409 `NO_SHORT_SLUG`.
+- **Its sources** are main and the branches put on it. A branch is on at most one open request.
+- **The fold** is `rel/<qualified id>/fold`. The githost makes it with its merge API
+  (`POST /githost/api/repositories/{id}/merges`, `rebuild: true`): main first, then the branches in
+  the order they joined.
+- **The feature freeze.** A branch that names a work item (`ticket/qits-12`) counts. Once the
+  active request holds as many counted branches as the threshold, it is frozen, and a new branch
+  goes into the one request queued behind it. The threshold is `feature_freeze` in the repository's
+  `.config/qits/release-requests.yml`, else `release_requests.feature_freeze` in the project
+  wrapper's `.config/qits/project.yml`, else 3. 0 turns the freeze off. A join that names a frozen
+  request is admitted.
+
+### States
+
+| State | Meaning |
+|---|---|
+| `QUEUED` | Waits behind a frozen request. It folds nothing. |
+| `PENDING` | Open; its sources changed and no fold has landed since. |
+| `FOLDED` | The fold landed; `mergedSha` is its commit. |
+| `CONFLICTED` | The sources do not fold; `detail` and `conflict` name the source and paths. |
+| `SOURCE_MISSING` | A source is not in the githost; `detail` names it. Its push folds again. |
+| `WITHDRAWN` | Ended. The request queued behind it becomes active. |
+
+Open, join, move and withdraw change the sources and owe the request a fold. So does a push to a
+source (main included) or its deletion: the listener `release-branch-moves` hears the githost's
+`SCMPublishCommit` and `SCMDeleteBranch`. A deleted source leaves its requests; a request left with
+main alone is withdrawn. Pushes to `rel/…` and to the Java flow's `release/…` are ignored. The
+folder folds what is owed at once, and again every `QITS_RELEASE_FOLD_INTERVAL` while the githost
+cannot be reached.
+
+### Events
+
+`ReleaseRequestStateChanged` (each state move), `ReleaseRequestChanged` (a new fold commit, with
+`preRun: PENDING`) and `ReleaseRequestSourceMoved`: the Java names and fields, with the new ids. All
+go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
@@ -36,15 +76,25 @@ feature that implements it.
 
 | Routes | Count | Feature |
 |---|---|---|
-| `…/repositories/{repoId}/release-requests` (create, list, get, sources, move, withdraw, commits, changes, diffs, dependency changes), `…/projects/{projectId}/release-requests…`, `…/branch-deliveries` | 16 | qits-3375 |
+| `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits), `…/projects/{projectId}/release-requests…` | 10 | qits-3375, served |
+| `…/{requestId}/changes`, `/changes/diff`, `/changes/submodule`, `/changes/submodule/diff` | 4 | qits-3375, once the githost serves a diff |
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun`, `/upstream-overrides` | 6 | qits-3377 |
-| `…/{requestId}/automations/{kind}/runs`, `…/automations/waivers` | 2 | qits-3378 |
-| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` | 2 | qits-3379 |
+| `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers` | 3 | qits-3378 |
+| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
-roles 403, and the idp out of reach 503. Then it answers 501:
-`{"message": "Not implemented yet: qits-3375 brings this route.", "code": "NOT_IMPLEMENTED"}`.
+roles 403, and the idp out of reach 503. A route not served yet then answers 501:
+`{"message": "Not implemented yet: qits-3377 brings this route.", "code": "NOT_IMPLEMENTED"}`.
+
+Where the served APIs differ from Java:
+
+- `commits` lists the fold commit only, with its parents named by source: the githost has no commit
+  log API yet. `detail` says so.
+- The list's `state` filter takes this service's states, or `all`; an unknown word is 400. Without
+  it the list holds the open requests.
+- A project's list for an unknown project is an empty list, not 404.
+- A request carries no gate, approval, automation or release fields yet.
 
 ## Who may do what
 
@@ -58,8 +108,10 @@ roles 403, and the idp out of reach 503. Then it answers 501:
   deploy hold admits people, `qits:desk` and `qits:agent`; the repository's list and `commits` also
   admit a CI step's `qits:ci-run`.
 - **`qits:system` may use every API** (owner ruling, qits-3092), so the guard admits it everywhere.
-- What a role alone cannot say (a person check, a desk bound to its project) comes with each route's
-  feature.
+- **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
+  project of its `project` claim, and opens, joins or moves only branches its `git_refs` cover. The
+  delivery desk (`qits:desk` alone) never opens or joins; `qits:desk-admin` moves sources only in
+  its own project.
 
 ## Configuration
 
@@ -70,6 +122,9 @@ roles 403, and the idp out of reach 503. Then it answers 501:
 | `QITS_RESOURCE_IDP_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` | Required (the URL, or `QITS_DOMAIN`). The service's idp client; it gets its own bearer with them. |
 | `QITS_HTTP_ADDR` | Where it listens. Default `:8080`. |
 | `QITS_RELEASE_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
+| `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
+| `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
+| `QITS_EVENTSTREAM_NAME_PREFIX` | Optional. Goes before every event name this service publishes (the shadow run sets `shadow.`). |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
@@ -102,24 +157,30 @@ it takes).
   qits-integrations-golib's README.
 - `run_test.go` starts the whole service and checks that each missing setting stops the start.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
-  `qits:system` 501.
+  `qits:system` reach the route. It also drives the served APIs end to end.
+- `internal/requests` tests the operations, the fold and the listener against a fake githost
+  (`testkit.Githost`), which speaks the githost's wire. `internal/store` tests the queries.
+- The queries are `internal/store/queries/*.sql`; run `sqlc generate` and commit the result.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 
 ## Contracts
 
 Declared in `.config/qits/release.yml` and checked by qits-integrations-golib's `contracts` package
-from `internal/contracts`. While every route answers 501 only this is declared:
+from `internal/contracts`:
 
-- **This service's own pacts.** Every outbound call is a library's: the idp calls of `auth` and the
-  publish of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a
-  call no pact covers.
+- **This service's own pacts.** The idp calls of `auth`, and the publish and the listener's
+  catch-up reads of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on
+  a call no pact covers.
+- **The githost calls are excluded** from the call guard, with the reason: the githost publishes
+  its golden masters for maven and npm only, so no Go pact can be built yet. Once it adds `go` to
+  its `golden-masters.packages`, a pact replaces the exclusion.
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`. Served at `/release/q/openapi`. `TestOpenAPI` holds it to the
   routes. It is not `docs/openapi.yml` yet, because qits-ci's golden-master coverage gate
   (qits-1940) refuses a release whose `docs/openapi.yml` has an operation with no golden master.
 
 Golden masters, a provider name for the consumers' pacts, `docs/openapi.yml` and its `@apidocs`
-artifact come with the routes.
+artifact come once no route answers 501.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.

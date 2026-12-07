@@ -6,8 +6,8 @@ archetype: go-service
 artifacts:
   - { type: docker, name: qits/qits-release, sbom: .sbom/sbom.json }
 
-# THE CONTRACTS, only what the skeleton keeps (qits-3374). Every route answers 501 until its feature
-# lands, so nothing is claimed for the routes yet:
+# THE CONTRACTS. The release request routes are served (qits-3375), but others still answer 501, so
+# nothing is claimed for the routes yet:
 # - no provider: no consumer has a pact with this service yet. It is a new provider under its own
 #   name, not a stand-in for the Java service.
 # - no golden masters, and no OpenAPI artifact and no docs/openapi.yml: qits-ci's golden-master
@@ -15,9 +15,11 @@ artifacts:
 #   docs/planned/openapi.yml until the routes have golden masters.
 #
 # - application: qits-release, the application this repository deploys as.
-# - pacts: this service's own calls, all made by the platform libraries, packed as
+# - pacts: this service's own calls made by the platform libraries (the idp; the eventstream publish
+#   and the release-branch-moves listener's catch-up reads), packed as
 #   eu.wohlben.qits:qits-release-service-pacts-<provider>: TestOwnPacts and the call guard
-#   TestEveryCallHasAPact (internal/contracts).
+#   TestEveryCallHasAPact (internal/contracts). The githost calls have no pact: the githost publishes
+#   no Go golden masters yet, so the call guard excludes them with that reason.
 contracts:
   application: qits-release
   pacts:

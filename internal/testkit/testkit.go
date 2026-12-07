@@ -30,6 +30,9 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/migrations"
 )
@@ -75,11 +78,22 @@ func (i *Idp) Validator() *auth.Validator { return &auth.Validator{IdpURL: i.URL
 // Mint returns a bearer with roles.
 func (i *Idp) Mint(t testing.TB, roles ...string) string {
 	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+	return i.MintWith(t, nil, roles...)
+}
+
+// MintWith returns a bearer with roles and further claims: an agent's
+// project and git_refs, a preferred_username.
+func (i *Idp) MintWith(t testing.TB, claims map[string]any, roles ...string) string {
+	t.Helper()
+	c := jwt.MapClaims{
 		"iss": i.URL, "aud": auth.Audience, "sub": "test-subject",
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 		"groups": roles,
-	})
+	}
+	for k, v := range claims {
+		c[k] = v
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
 	tok.Header["kid"] = "k1"
 	s, err := tok.SignedString(i.key)
 	if err != nil {
@@ -139,12 +153,44 @@ func (b *Bus) Publish(_ context.Context, e eventstream.Event) (string, error) {
 	return e.ID, nil
 }
 
+// Names are the names of the events published so far.
+func (b *Bus) Names() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, len(b.Events))
+	for i, e := range b.Events {
+		out[i] = e.Name
+	}
+	return out
+}
+
+// Of are the events published so far under name.
+func (b *Bus) Of(name string) []eventstream.Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []eventstream.Event
+	for _, e := range b.Events {
+		if e.Name == name {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Reset forgets the events published so far.
+func (b *Bus) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Events = nil
+}
+
 // Env is a running service.
 type Env struct {
-	URL  string
-	Deps *app.Deps
-	Idp  *Idp
-	Bus  *Bus
+	URL     string
+	Deps    *app.Deps
+	Idp     *Idp
+	Bus     *Bus
+	Githost *Githost
 	// Register registers the service's routes, as the running server has
 	// them, on another mux: the OpenAPI check's recorder.
 	Register func(mux app.Mux)
@@ -159,19 +205,25 @@ func Start(t testing.TB) *Env {
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
+	gh := NewGithost(t)
+	pool := Database(t)
 	d := &app.Deps{
-		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second},
-		DB:     Database(t),
+		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second, GithostURL: gh.URL, FoldInterval: time.Hour},
+		DB:     pool,
 		Auth:   idp.Validator(),
 		Bus:    bus,
 		Log:    log,
+		Requests: &requests.Service{
+			DB: pool, Githost: githost.New(gh.URL, Tokens("service-bearer")), Log: log,
+			Events: &events.Publisher{Bus: bus, Log: log},
+		},
 	}
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)
 	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
 	t.Cleanup(srv.Close)
 	return &Env{
-		URL: srv.URL, Deps: d, Idp: idp, Bus: bus,
+		URL: srv.URL, Deps: d, Idp: idp, Bus: bus, Githost: gh,
 		Register: func(mux app.Mux) { server.Register(mux, d, &probes, api.Tables...) },
 	}
 }

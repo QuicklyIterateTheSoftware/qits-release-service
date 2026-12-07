@@ -14,6 +14,10 @@ func set(t *testing.T) {
 	}
 	t.Setenv("QITS_HTTP_ADDR", "")
 	t.Setenv("QITS_RELEASE_DB_RETRY_DEADLINE", "")
+	t.Setenv("QITS_RELEASE_FOLD_INTERVAL", "")
+	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
+	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "")
+	t.Setenv("QITS_DOMAIN", "example.test")
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -22,8 +26,41 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second {
+	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
+		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != "" {
 		t.Fatalf("defaults: %+v", c)
+	}
+}
+
+func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
+	set(t)
+	t.Setenv("QITS_RELEASE_GITHOST_URL", "http://dev-qits-githost:8080/")
+	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "shadow.")
+	t.Setenv("QITS_RELEASE_FOLD_INTERVAL", "5s")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GithostURL != "http://dev-qits-githost:8080" || c.EventPrefix != "shadow." || c.FoldInterval != 5*time.Second {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// No githost address, a bad one and a bad prefix each stop the start.
+func TestLoadRefusesABadGithostOrPrefix(t *testing.T) {
+	for _, c := range []struct{ name, value, want string }{
+		{"QITS_DOMAIN", "", "QITS_RELEASE_GITHOST_URL"},
+		{"QITS_RELEASE_GITHOST_URL", "githost:8080", "QITS_RELEASE_GITHOST_URL"},
+		{"QITS_RELEASE_GITHOST_URL", "https://githost/?x=1", "QITS_RELEASE_GITHOST_URL"},
+		{"QITS_EVENTSTREAM_NAME_PREFIX", "1shadow", "QITS_EVENTSTREAM_NAME_PREFIX"},
+		{"QITS_EVENTSTREAM_NAME_PREFIX", "sha dow", "QITS_EVENTSTREAM_NAME_PREFIX"},
+		{"QITS_RELEASE_FOLD_INTERVAL", "never", "QITS_RELEASE_FOLD_INTERVAL"},
+	} {
+		set(t)
+		t.Setenv(c.name, c.value)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s=%q: %v", c.name, c.value, err)
+		}
 	}
 }
 

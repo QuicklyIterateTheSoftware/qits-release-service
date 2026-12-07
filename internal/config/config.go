@@ -3,9 +3,12 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/events"
 )
 
 // Required are the settings the service cannot start without. The deployer
@@ -27,6 +30,15 @@ type Config struct {
 	// is not there yet (QITS_RELEASE_DB_RETRY_DEADLINE, default 15s;
 	// "15S" and "PT15S" too).
 	DBRetryDeadline time.Duration
+	// GithostURL is the githost's origin (QITS_RELEASE_GITHOST_URL, else
+	// https://githost.qits.<QITS_DOMAIN>). Without either the start stops.
+	GithostURL string
+	// FoldInterval is how often the folder retries the folds still owed
+	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
+	FoldInterval time.Duration
+	// EventPrefix goes before the name of every event the service publishes
+	// (QITS_EVENTSTREAM_NAME_PREFIX, default none). The shadow run sets it.
+	EventPrefix string
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -46,7 +58,33 @@ func Load() (Config, error) {
 	if c.DBRetryDeadline, err = duration("QITS_RELEASE_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
 		return Config{}, err
 	}
+	if c.FoldInterval, err = duration("QITS_RELEASE_FOLD_INTERVAL", 30*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
+		return Config{}, err
+	}
+	c.EventPrefix = get("QITS_EVENTSTREAM_NAME_PREFIX", "")
+	if err := events.CheckPrefix(c.EventPrefix); err != nil {
+		return Config{}, fmt.Errorf("QITS_EVENTSTREAM_NAME_PREFIX: %w", err)
+	}
 	return c, nil
+}
+
+// origin is the setting's value, else https://<app>.qits.<QITS_DOMAIN>.
+func origin(name, app string) (string, error) {
+	if v := get(name, ""); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.User != nil {
+			return "", fmt.Errorf("%s: %q is not an http(s) origin", name, v)
+		}
+		return strings.TrimRight(v, "/"), nil
+	}
+	domain := get("QITS_DOMAIN", "")
+	if domain == "" {
+		return "", fmt.Errorf("%s: no address, and no QITS_DOMAIN to derive one from", name)
+	}
+	return "https://" + app + ".qits." + domain, nil
 }
 
 func get(name, def string) string {

@@ -1,0 +1,124 @@
+package api_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+const base = "/release/api/repositories/r1/release-requests"
+
+type client struct {
+	t      *testing.T
+	env    *testkit.Env
+	bearer string
+}
+
+func (c client) do(method, path, body string) (int, map[string]any) {
+	c.t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, c.env.URL+path, reader)
+	req.Header.Set("Authorization", "Bearer "+c.bearer)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	return res.StatusCode, out
+}
+
+func field(m map[string]any, path ...string) any {
+	var v any = m
+	for _, p := range path {
+		obj, _ := v.(map[string]any)
+		v = obj[p]
+	}
+	return v
+}
+
+// The APIs answer in the Java envelopes, and read the caller off its bearer.
+func TestTheAPIs(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	env.Githost.Push("r1", "ticket/qits-2")
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:system")}
+
+	code, body := sys.do("POST", base, `{"branch":"refs/heads/ticket/qits-1","priority":"HIGH"}`)
+	if code != http.StatusOK || field(body, "request", "qualifiedId") != "ci-rr-1" || field(body, "placement", "outcome") != "CREATED" ||
+		field(body, "request", "state") != "FOLDED" || field(body, "request", "priority") != "HIGH" {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	if p, _ := field(body, "request", "participants").([]any); len(p) != 1 || p[0] != "alice" {
+		t.Fatalf("participants: %v", p)
+	}
+
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1", "git_refs": []string{"refs/heads/ticket/qits-1"}}, "qits:agent")}
+	if code, body = agent.do("POST", base+"/ci-rr-1/sources", `{"branch":"ticket/qits-2"}`); code != http.StatusForbidden {
+		t.Fatalf("an agent's foreign branch: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base+"/ci-rr-1/sources", `{"branch":"ticket/qits-2"}`); code != http.StatusOK || field(body, "placement", "outcome") != "JOINED" {
+		t.Fatalf("join: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base+"/ci-rr-1/sources/priority", `{"branch":"ticket/qits-2","priority":"LOW"}`); code != http.StatusOK || field(body, "request", "id") == nil {
+		t.Fatalf("priority: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base+"/ci-rr-1/sources/move", `{"branch":"ticket/qits-2","reason":"later"}`); code != http.StatusOK ||
+		field(body, "from", "qualifiedId") != "ci-rr-1" || field(body, "to", "qualifiedId") != "ci-rr-2" {
+		t.Fatalf("move: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base, ""); code != http.StatusOK || len(field(body, "requests").([]any)) != 2 {
+		t.Fatalf("list: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"?state=bogus", ""); code != http.StatusBadRequest || body["message"] == nil {
+		t.Fatalf("a bad state: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/CI-RR-2", ""); code != http.StatusOK || field(body, "request", "state") != "QUEUED" {
+		t.Fatalf("get: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", "/release/api/projects/qits/release-requests/ci-rr-1", ""); code != http.StatusOK || field(body, "request", "qualifiedId") != "ci-rr-1" {
+		t.Fatalf("project get: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests?state=all", ""); code != http.StatusOK || len(field(body, "requests").([]any)) != 2 {
+		t.Fatalf("project list: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/commits", ""); code != http.StatusOK || len(field(body, "commits").([]any)) != 1 {
+		t.Fatalf("commits: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base+"/ci-rr-1/withdraw", ""); code != http.StatusOK || field(body, "request", "detail") != "Withdrawn by alice" {
+		t.Fatalf("withdraw: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base, `{"branch":`); code != http.StatusBadRequest {
+		t.Fatalf("a bad body: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-9", ""); code != http.StatusNotFound || !strings.Contains(body["message"].(string), "ci-rr-9") {
+		t.Fatalf("an unknown request: %d %v", code, body)
+	}
+	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "no-slug"})
+	if code, body = sys.do("POST", "/release/api/repositories/r2/release-requests", `{"branch":"ticket/qits-1"}`); code != http.StatusConflict || body["code"] != "NO_SHORT_SLUG" {
+		t.Fatalf("no short slug: %d %v", code, body)
+	}
+}
+
+// A githost that cannot be read is a 503, not a 500.
+func TestAnUnreadableGithostIs503(t *testing.T) {
+	env := testkit.Start(t)
+	env.Deps.Requests.Githost.(*githost.Client).BaseURL = "http://127.0.0.1:9"
+	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+	if code, body := sys.do("POST", base, `{"branch":"ticket/qits-1"}`); code != http.StatusServiceUnavailable || body["code"] != "GITHOST_UNAVAILABLE" {
+		t.Fatalf("%d %v", code, body)
+	}
+}

@@ -25,6 +25,12 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   outbound call needs a pact row or a library kit (`TestEveryCallHasAPact`); a new route needs its
   operation in the OpenAPI document (`TestOpenAPI`).
 - A Postgres query is SQL compiled by sqlc on pgx; commit the generated code.
+- **One request write, one lock.** Every write on a repository's requests runs in `requests.Service.tx`,
+  which locks that repository's `repository_counter` row first.
+- **Events go out through `internal/events` only**, so the name prefix reaches every one.
+- **A listener's consumer id is storage** (`release-branch-moves`): never rename it.
+- **A fold is owed, then folded.** A change sets `fold_owed_at` by the database clock; a fold clears
+  only what was owed before it began. Never fold inside a write's transaction.
 - Never edit an applied migration; add `V<next>__<name>.sql`.
 - The module path is `qits.<QITS_DOMAIN>/qits-release-service`; the domain is never built into
   addresses, which come from the environment.

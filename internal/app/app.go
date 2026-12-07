@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -40,6 +41,9 @@ type Deps struct {
 	Auth   Guard
 	Bus    Bus
 	Log    *slog.Logger
+	// Requests runs the release requests. Without it every route answers
+	// 501, as the OpenAPI check needs nothing more.
+	Requests *requests.Service
 }
 
 // Problem is the error body, the Java services' ApiError: a message, and a

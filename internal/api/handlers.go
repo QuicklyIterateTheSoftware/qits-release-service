@@ -1,0 +1,169 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+)
+
+// Handlers are the implemented routes of qits-3375, by pattern. The bodies
+// and answers are the Java API's.
+func Handlers(s *requests.Service, log *slog.Logger) map[string]http.Handler {
+	h := handlers{s, log}
+	return map[string]http.Handler{
+		"POST " + request:                                                h.serve(h.open),
+		"GET " + request:                                                 h.serve(h.list),
+		"GET " + request + "/{requestId}":                                h.serve(h.get),
+		"POST " + request + "/{requestId}/sources":                       h.serve(h.join),
+		"POST " + request + "/{requestId}/sources/priority":              h.serve(h.priority),
+		"POST " + request + "/{requestId}/sources/move":                  h.serve(h.move),
+		"POST " + request + "/{requestId}/withdraw":                      h.serve(h.withdraw),
+		"GET " + request + "/{requestId}/commits":                        h.serve(h.commits),
+		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
+		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
+	}
+}
+
+type handlers struct {
+	s   *requests.Service
+	log *slog.Logger
+}
+
+// One answer each, in the Java envelopes.
+type (
+	one struct {
+		Request requests.View `json:"request"`
+	}
+	many struct {
+		Requests []requests.View `json:"requests"`
+	}
+	asked struct {
+		Request   requests.View      `json:"request"`
+		Placement requests.Placement `json:"placement"`
+	}
+)
+
+// branchBody is the body of open and join: the branch and an optional
+// priority. Priority's body names it too.
+type branchBody struct {
+	Branch   string `json:"branch"`
+	Priority string `json:"priority"`
+}
+
+type moveBody struct {
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
+}
+
+type withdrawBody struct {
+	Reason string `json:"reason"`
+}
+
+func (h handlers) open(r *http.Request) (int, any, error) {
+	var b branchBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	a, err := h.s.Open(r.Context(), r.PathValue("repoId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
+	return http.StatusOK, asked{a.Request, a.Placement}, err
+}
+
+func (h handlers) join(r *http.Request) (int, any, error) {
+	var b branchBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	a, err := h.s.Join(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
+	return http.StatusOK, asked{a.Request, a.Placement}, err
+}
+
+func (h handlers) priority(r *http.Request) (int, any, error) {
+	var b branchBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.SetPriority(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
+	return http.StatusOK, one{v}, err
+}
+
+func (h handlers) move(r *http.Request) (int, any, error) {
+	var b moveBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	m, err := h.s.Move(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Reason, requests.CallerFrom(r.Context()))
+	return http.StatusOK, m, err
+}
+
+func (h handlers) withdraw(r *http.Request) (int, any, error) {
+	var b withdrawBody
+	if err := decode(r, &b, false); err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.Withdraw(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Reason, requests.CallerFrom(r.Context()))
+	return http.StatusOK, one{v}, err
+}
+
+func (h handlers) list(r *http.Request) (int, any, error) {
+	v, err := h.s.List(r.Context(), r.PathValue("repoId"), r.URL.Query().Get("state"))
+	return http.StatusOK, many{v}, err
+}
+
+func (h handlers) get(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, one{v}, err
+}
+
+func (h handlers) commits(r *http.Request) (int, any, error) {
+	c, err := h.s.CommitsOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, c, err
+}
+
+func (h handlers) projectList(r *http.Request) (int, any, error) {
+	v, err := h.s.ListProject(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("state"))
+	return http.StatusOK, many{v}, err
+}
+
+func (h handlers) projectGet(r *http.Request) (int, any, error) {
+	v, err := h.s.GetInProject(r.Context(), r.PathValue("projectId"), r.PathValue("ref"))
+	return http.StatusOK, one{v}, err
+}
+
+// serve writes what fn answers: its body, or its refusal as a Problem.
+func (h handlers) serve(fn func(*http.Request) (int, any, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, body, err := fn(r)
+		if err == nil {
+			app.JSON(w, status, body)
+			return
+		}
+		var p *requests.Problem
+		switch {
+		case errors.As(err, &p):
+			app.JSON(w, p.Status, app.Problem{Message: p.Message, Code: p.Code})
+		case errors.Is(err, requests.ErrGithost):
+			h.log.Warn("the githost could not be read", "path", r.URL.Path, "error", err)
+			app.JSON(w, http.StatusServiceUnavailable, app.Problem{Message: "The githost could not be read; ask again shortly.", Code: "GITHOST_UNAVAILABLE"})
+		default:
+			h.log.Error("a release request API failed", "path", r.URL.Path, "error", err)
+			app.JSON(w, http.StatusInternalServerError, app.Problem{Message: "The request failed; see the service's log."})
+		}
+	})
+}
+
+// decode reads a JSON body into v. A required body may not be empty.
+func decode(r *http.Request, v any, required bool) error {
+	err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
+	if errors.Is(err, io.EOF) && !required {
+		return nil
+	}
+	if err != nil {
+		return &requests.Problem{Status: http.StatusBadRequest, Message: "The body is not the JSON this API reads: " + err.Error()}
+	}
+	return nil
+}

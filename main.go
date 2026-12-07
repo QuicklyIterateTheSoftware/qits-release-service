@@ -1,9 +1,10 @@
 // Command qits-release-service owns release requests and runs them on a
 // standing checkout (epic qits-3367).
 //
-// This is the skeleton (qits-3374): it starts, migrates its databases,
-// checks every caller's roles as the Java release APIs do, and answers 501
-// on each route until the route's feature lands.
+// It starts, migrates its databases and checks every caller's roles as the
+// Java release APIs do. It opens, joins, moves, withdraws and folds release
+// requests (qits-3375); every other route answers 501 until its feature
+// lands.
 package main
 
 import (
@@ -26,6 +27,9 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/migrations"
 )
@@ -89,6 +93,8 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
+	gh := githost.New(cfg.GithostURL, tokens)
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -98,18 +104,22 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
+		Listeners:     []eventstream.Listener{rr.Listener()},
 	})
 	if err != nil {
 		return err
 	}
+	rr.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
 	go bus.Run(ctx)
+	go rr.Run(ctx, cfg.FoldInterval)
 
 	d := &app.Deps{
-		Config: cfg,
-		DB:     pool,
-		Auth:   auth.NewValidator(),
-		Bus:    bus,
-		Log:    log,
+		Config:   cfg,
+		DB:       pool,
+		Auth:     auth.NewValidator(),
+		Bus:      bus,
+		Log:      log,
+		Requests: rr,
 	}
 
 	var probes health.Registry

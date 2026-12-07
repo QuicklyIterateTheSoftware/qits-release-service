@@ -3,9 +3,9 @@
 // service's own consumer pacts and the call guard. The service declares;
 // the library does the work.
 //
-// Not here yet, because every route answers 501: the verification of the
-// consumers' pacts and the replay of golden masters. They come with the
-// routes.
+// Not here yet: the verification of the consumers' pacts and the replay of
+// golden masters. No consumer has a pact with this service yet, and the
+// OpenAPI document stays in docs/planned while routes still answer 501.
 package contracts_test
 
 import (
@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-release-service/docs"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -38,7 +39,13 @@ func TestOpenAPI(t *testing.T) {
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	return []contracts.ConsumerPact{
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint}),
-		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{Publish: eventstream.PactPublish, Body: eventstream.PactEventBody}),
+		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
+			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody,
+			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
+			Listeners: []contracts.CatchUpListener{
+				{ConsumerID: requests.ListenerID, Names: []string{requests.NamePublishCommit, requests.NameDeleteBranch}},
+			},
+		}),
 	}
 }
 
@@ -50,5 +57,9 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
+		"internal/githost.Client.do": "the calls to the githost (its repository row, a project's repositories, a file, " +
+			"a branch, the fold's merge; qits-3375): qits-githost-goservice publishes its golden masters for maven and " +
+			"npm only, so no Go pact can be built from them; adding go to its golden-masters.packages lets a pact replace this",
+	}})
 }

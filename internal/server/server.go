@@ -32,5 +32,9 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/release/q/", http.StripPrefix("/release", q))
-	api.Register(mux, d.Auth, tables...)
+	var handlers map[string]http.Handler
+	if d.Requests != nil {
+		handlers = api.Handlers(d.Requests, d.Log)
+	}
+	api.Register(mux, d.Auth, handlers, tables...)
 }
