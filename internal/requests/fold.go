@@ -1,0 +1,300 @@
+package requests
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The outcomes a fold attempt records.
+const (
+	FoldFolded        = "FOLDED"
+	FoldUnchanged     = "UNCHANGED"
+	FoldConflicted    = "CONFLICTED"
+	FoldSourceMissing = "SOURCE_MISSING"
+	FoldUnreachable   = "UNREACHABLE"
+)
+
+// head is one source of a fold and the commit the githost folded for it;
+// SHA is empty where another source contains it.
+type head struct {
+	Branch string  `json:"branch"`
+	SHA    *string `json:"sha"`
+}
+
+// Fold folds one request that owes a fold: its sources, main first, rebuilt onto
+// rel/<qualified id>/fold by the githost. The outcome is the request's
+// state: FOLDED with the sha, CONFLICTED naming the source, or
+// SOURCE_MISSING naming the missing one. When the githost gives no answer
+// that decides anything the request keeps its state and still owes the
+// fold; retry is then true.
+//
+// A source that changed while the githost folded makes the answer stale:
+// it is recorded and not applied, and the fold stays owed.
+func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
+	mu, _ := s.folding.LoadOrStore(id, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
+	q := s.queries()
+	started, err := q.Clock(ctx)
+	if err != nil {
+		return false, err
+	}
+	r, err := q.GetRequest(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !foldable(r.State) || r.FoldOwedAt == nil {
+		return false, nil
+	}
+	sources, err := q.ListSources(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	branches := branchesOf(sources, r.MainBranch)
+	refs := make([]string, len(branches))
+	for i, b := range branches {
+		refs[i] = "refs/heads/" + b
+	}
+	m := githost.Merge{
+		Target: "refs/heads/" + r.FoldBranch, Sources: refs, Message: foldMessage(r, branches), Author: foldAuthor,
+		ProjectID: r.ProjectID, VersionPins: true, GitlinkPins: true, Rebuild: true,
+	}
+	if r.RepoName != nil {
+		m.RepoName = *r.RepoName
+	}
+	res, mergeErr := s.Githost.Merge(ctx, r.RepoID, m)
+	finished := now()
+
+	var box outbox
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, id)
+		if err != nil {
+			return err
+		}
+		current, err := q.ListSources(ctx, id)
+		if err != nil {
+			return err
+		}
+		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
+		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
+		heads := headsOf(branches, res)
+		after := cur
+		switch {
+		case mergeErr != nil:
+			fold.Outcome, fold.Detail = FoldUnreachable, ptr(clip(mergeErr.Error()))
+			retry = true
+		case res.Outcome == githost.Conflicted:
+			fold.Outcome, fold.Conflict = FoldConflicted, res.Conflict
+			after.State, after.Conflict, after.Detail = Conflicted, res.Conflict, ptr(conflictSentence(res.Conflict))
+		case res.Outcome == githost.MissingSource:
+			missing := strings.TrimPrefix(res.Source, "refs/heads/")
+			fold.Outcome, fold.MissingSource = FoldSourceMissing, &missing
+			after.State, after.Conflict = SourceMissing, nil
+			after.Detail = ptr(fmt.Sprintf("The sources could not be folded: %s is not in the githost. A push of it folds again.", missing))
+		default:
+			fold.Outcome, fold.Sha, fold.Parents = FoldFolded, &res.SHA, nonNil(res.Parents)
+			if res.Outcome == githost.Unchanged {
+				fold.Outcome = FoldUnchanged
+			}
+			after.State, after.MergedSha, after.Conflict, after.Detail = Folded, &res.SHA, nil, nil
+		}
+		raw, _ := json.Marshal(heads)
+		fold.Heads = raw
+		if _, err := q.InsertFold(ctx, fold); err != nil {
+			return err
+		}
+		if stale || retry {
+			return nil
+		}
+		for _, h := range heads {
+			if h.SHA != nil {
+				if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: h.Branch, HeadSha: h.SHA}); err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.save(ctx, q, cur, after, &box); err != nil {
+			return err
+		}
+		if after.MergedSha != nil && (cur.MergedSha == nil || *cur.MergedSha != *after.MergedSha) {
+			e := events.Changed{
+				ProjectID: after.ProjectID, RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestID: after.ID,
+				ReleaseRequestQualifiedID: after.QualifiedID, BackingBranch: after.FoldBranch, MergedSha: *after.MergedSha,
+				ChangedAt: events.Instant(finished), Priority: priorityOfSources(current), PreRun: "PENDING",
+			}
+			box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameChanged, finished, e) })
+		}
+		return q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
+	})
+	if err != nil {
+		return false, err
+	}
+	box.send(ctx)
+	if mergeErr != nil {
+		s.log().Warn("a fold got no answer from the githost; it is folded again later", "request", r.QualifiedID, "error", mergeErr)
+	}
+	return retry, nil
+}
+
+// foldUntilSettled folds id until it owes no fold, at most a few times. A
+// githost that gives no answer leaves it to the folder's next round.
+func (s *Service) foldUntilSettled(ctx context.Context, id string) {
+	for range 5 {
+		retry, err := s.Fold(ctx, id)
+		if err != nil {
+			s.log().Error("a fold failed", "request", id, "error", err)
+			return
+		}
+		if retry {
+			return
+		}
+		r, err := s.queries().GetRequest(ctx, id)
+		if err != nil || r.FoldOwedAt == nil || !foldable(r.State) {
+			return
+		}
+	}
+}
+
+// FoldOwed folds every request that owes a fold.
+func (s *Service) FoldOwed(ctx context.Context) {
+	owed, err := s.queries().ListOwedFolds(ctx, FoldStates)
+	if err != nil {
+		s.log().Error("the owed folds could not be read", "error", err)
+		return
+	}
+	for _, id := range owed {
+		if ctx.Err() != nil {
+			return
+		}
+		s.foldUntilSettled(ctx, id)
+	}
+}
+
+// Run folds what is owed every interval, and at once when Kick is called,
+// until ctx ends.
+func (s *Service) Run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		s.FoldOwed(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.kicks():
+		}
+	}
+}
+
+// Kick asks Run to fold what is owed now.
+func (s *Service) Kick() {
+	select {
+	case s.kicks() <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) kicks() chan struct{} {
+	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
+	return s.kick
+}
+
+// headsOf pairs each branch with the commit the githost folded for it. A
+// merged fold's parents are its effective heads in order; one effective
+// head is the fold's own sha.
+func headsOf(branches []string, res githost.MergeResult) []head {
+	out := make([]head, len(branches))
+	var effective []int
+	for i, b := range branches {
+		out[i].Branch = b
+		if !slices.Contains(res.Skipped, "refs/heads/"+b) {
+			effective = append(effective, i)
+		}
+	}
+	switch {
+	case res.SHA == "":
+	case len(effective) == 1:
+		out[effective[0]].SHA = ptr(res.SHA)
+	case len(effective) == len(res.Parents):
+		for k, i := range effective {
+			out[i].SHA = ptr(res.Parents[k])
+		}
+	}
+	return out
+}
+
+func foldMessage(r store.ReleaseRequest, branches []string) string {
+	var named []string
+	for _, b := range branches {
+		if b != r.MainBranch {
+			named = append(named, b)
+		}
+	}
+	if len(named) == 0 {
+		named = []string{r.MainBranch}
+	}
+	return fmt.Sprintf("Release request %s: %s", r.QualifiedID, strings.Join(named, ", "))
+}
+
+// conflictSentence names the source that broke the fold and its paths.
+func conflictSentence(raw []byte) string {
+	var c conflictView
+	_ = json.Unmarshal(raw, &c)
+	if len(c.Conflicts) == 0 {
+		return "The sources do not fold: the githost answered a merge conflict."
+	}
+	source := strings.TrimPrefix(c.Conflicts[0].Head, "refs/heads/")
+	var paths []string
+	for _, p := range c.Conflicts {
+		if len(paths) == 5 {
+			paths = append(paths, "…")
+			break
+		}
+		paths = append(paths, p.Path)
+	}
+	return fmt.Sprintf("The sources do not fold: %s conflicts with the sources before it in %s.", source, strings.Join(paths, ", "))
+}
+
+// priorityOfSources is the highest priority of the sources.
+func priorityOfSources(sources []store.ReleaseRequestSource) string {
+	best := 0
+	found := false
+	for _, src := range sources {
+		if i := slices.Index(Priorities, src.Priority); i >= 0 && (!found || i > best) {
+			best, found = i, true
+		}
+	}
+	if !found {
+		return DefaultPriority
+	}
+	return Priorities[best]
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func clip(s string) string {
+	if len(s) > 1000 {
+		return s[:1000] + "…"
+	}
+	return s
+}

@@ -1,0 +1,667 @@
+package requests
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/ids"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The outcomes of putting a branch on a request.
+const (
+	Created = "CREATED"
+	Joined  = "JOINED"
+	Present = "PRESENT"
+)
+
+// Placement says where a branch landed and why.
+type Placement struct {
+	Outcome string `json:"outcome"`
+	Queued  bool   `json:"queued"`
+	Detail  string `json:"detail"`
+}
+
+// Asked is a request and where the branch landed in it.
+type Asked struct {
+	Request   View      `json:"request"`
+	Placement Placement `json:"placement"`
+}
+
+// Moved is the request a source left and the one it joined.
+type Moved struct {
+	From View `json:"from"`
+	To   View `json:"to"`
+}
+
+// NoShortSlug is the code of the 409 for a repository with no short slug.
+const NoShortSlug = "NO_SHORT_SLUG"
+
+// repository reads the githost row of repoID: 404 when there is none, 503
+// when the githost cannot be read.
+func (s *Service) repository(ctx context.Context, repoID string) (githost.Repository, error) {
+	repo, err := s.Githost.Repository(ctx, repoID)
+	if errors.Is(err, githost.ErrNotFound) {
+		return repo, refuse(http.StatusNotFound, "Repository not found: %s", repoID)
+	}
+	if err != nil {
+		return repo, fmt.Errorf("%w: %v", ErrGithost, err)
+	}
+	return repo, nil
+}
+
+// Open puts a branch on the repository's active request, opening one when
+// there is none. Past the feature freeze the branch goes into the request
+// queued behind the active one. A branch already on an open request answers
+// that request. main is a source of every request, so naming main asks for
+// a main-only request.
+func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller) (Asked, error) {
+	if err := c.refuseDesk("open a release request"); err != nil {
+		return Asked{}, err
+	}
+	branch, err := branchName(rawBranch)
+	if err != nil {
+		return Asked{}, err
+	}
+	priority, err := priorityOf(rawPriority)
+	if err != nil {
+		return Asked{}, err
+	}
+	repo, err := s.repository(ctx, repoID)
+	if err != nil {
+		return Asked{}, err
+	}
+	if err := c.requireProject(repo.ProjectID); err != nil {
+		return Asked{}, err
+	}
+	if err := c.requireBranch(branch); err != nil {
+		return Asked{}, err
+	}
+	if repo.ShortSlug == nil || *repo.ShortSlug == "" {
+		return Asked{}, &Problem{Status: http.StatusConflict, Code: NoShortSlug, Message: fmt.Sprintf(
+			"Repository %s has no short slug yet, so its requests have no name. Set one in the githost "+
+				"(PUT /githost/api/repository-records/%s/short-slug), then ask again.", nameOf(repo), repo.ID)}
+	}
+	freeze := s.freezeOf(ctx, repo)
+	main := repo.Main()
+	feature := counts(branch, main)
+
+	var target string
+	var placement Placement
+	var box outbox
+	err = s.tx(ctx, repo.ID, func(q *store.Queries) error {
+		if err := q.SetFreeze(ctx, store.SetFreezeParams{RepoID: repo.ID, FreezeThreshold: int32(freeze.Threshold), FreezeSource: freeze.Source}); err != nil {
+			return err
+		}
+		present, err := q.OpenRequestsOfBranch(ctx, store.OpenRequestsOfBranchParams{RepoID: repo.ID, Branch: branch, States: OpenStates})
+		if err != nil {
+			return err
+		}
+		if len(present) > 0 {
+			r := present[0]
+			target = r.ID
+			if priority != "" {
+				if err := q.SetSourcePriority(ctx, store.SetSourcePriorityParams{RequestID: r.ID, Branch: branch, Priority: priority}); err != nil {
+					return err
+				}
+			}
+			placement = Placement{Present, r.QueuedBehind != nil, fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
+			return s.participate(ctx, q, r.ID, c.principal())
+		}
+		rows, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: repo.ID, States: OpenStates})
+		if err != nil {
+			return err
+		}
+		active := activeOf(rows)
+		if active == nil {
+			r, err := s.mint(ctx, q, repo, nil, c.principal(), &box)
+			if err != nil {
+				return err
+			}
+			target = r.ID
+			placement = Placement{Created, false, fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
+			return s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box)
+		}
+		counted, err := q.CountFeatures(ctx, active.ID)
+		if err != nil {
+			return err
+		}
+		if !freeze.freezes(int(counted)) {
+			target = active.ID
+			plus := int(counted)
+			if feature {
+				plus++
+			}
+			state := "the feature freeze is off"
+			if freeze.Threshold > 0 {
+				state = fmt.Sprintf("%d of %d counted branches", plus, freeze.Threshold)
+			}
+			placement = Placement{Joined, false, fmt.Sprintf("%s joined %s, the active release request (%s)", branch, active.QualifiedID, state)}
+			if err := s.addSource(ctx, q, *active, branch, priority, c.principal(), feature, false, &box); err != nil {
+				return err
+			}
+			return s.participate(ctx, q, active.ID, c.principal())
+		}
+		frozen := fmt.Sprintf("%s is frozen at %d of %d counted branches", active.QualifiedID, counted, freeze.Threshold)
+		for _, r := range rows {
+			if r.QueuedBehind != nil && *r.QueuedBehind == active.ID {
+				target = r.ID
+				placement = Placement{Joined, true, fmt.Sprintf("%s; %s joined %s, queued behind it", frozen, branch, r.QualifiedID)}
+				if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+					return err
+				}
+				return s.participate(ctx, q, r.ID, c.principal())
+			}
+		}
+		r, err := s.mint(ctx, q, repo, &active.ID, c.principal(), &box)
+		if err != nil {
+			return err
+		}
+		target = r.ID
+		placement = Placement{Created, true, fmt.Sprintf("%s; %s opened %s, queued behind it", frozen, branch, r.QualifiedID)}
+		return s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box)
+	})
+	if err != nil {
+		return Asked{}, err
+	}
+	box.send(ctx)
+	s.foldUntilSettled(ctx, target)
+	view, err := s.view(ctx, target)
+	return Asked{view, placement}, err
+}
+
+// Join puts a branch on the named request. A frozen request takes it all the
+// same: naming the request is the way past the freeze.
+func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority string, c Caller) (Asked, error) {
+	if err := c.refuseDesk("add a branch to a release request"); err != nil {
+		return Asked{}, err
+	}
+	branch, err := branchName(rawBranch)
+	if err != nil {
+		return Asked{}, err
+	}
+	priority, err := priorityOf(rawPriority)
+	if err != nil {
+		return Asked{}, err
+	}
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return Asked{}, err
+	}
+	if err := c.requireProject(r.ProjectID); err != nil {
+		return Asked{}, err
+	}
+	if err := c.requireBranch(branch); err != nil {
+		return Asked{}, err
+	}
+	freeze := s.freezeOf(ctx, repositoryOf(r))
+	feature := counts(branch, r.MainBranch)
+	var placement Placement
+	var box outbox
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		if err := q.SetFreeze(ctx, store.SetFreezeParams{RepoID: r.RepoID, FreezeThreshold: int32(freeze.Threshold), FreezeSource: freeze.Source}); err != nil {
+			return err
+		}
+		r, err = q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !open(r.State) {
+			return s.closed(ctx, q, r, "nothing joins it")
+		}
+		if _, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: branch}); err == nil {
+			if priority != "" {
+				if err := q.SetSourcePriority(ctx, store.SetSourcePriorityParams{RequestID: r.ID, Branch: branch, Priority: priority}); err != nil {
+					return err
+				}
+			}
+			placement = Placement{Present, r.QueuedBehind != nil, fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
+			return s.participate(ctx, q, r.ID, c.principal())
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		elsewhere, err := q.OpenRequestsOfBranch(ctx, store.OpenRequestsOfBranchParams{RepoID: r.RepoID, Branch: branch, States: OpenStates})
+		if err != nil {
+			return err
+		}
+		if len(elsewhere) > 0 {
+			return refuse(http.StatusConflict, "%s is already a source of %s; move it from there with …/sources/move.", branch, elsewhere[0].QualifiedID)
+		}
+		counted, err := q.CountFeatures(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		explicit := r.QueuedBehind == nil && freeze.freezes(int(counted))
+		placement = Placement{Joined, r.QueuedBehind != nil, fmt.Sprintf("%s joined %s", branch, r.QualifiedID)}
+		if explicit {
+			placement.Detail = fmt.Sprintf("%s joined %s explicitly, past its feature freeze: it is frozen at %d of %d counted branches, and a join that names a frozen request is admitted",
+				branch, r.QualifiedID, counted, freeze.Threshold)
+		}
+		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, explicit, &box); err != nil {
+			return err
+		}
+		return s.participate(ctx, q, r.ID, c.principal())
+	})
+	if err != nil {
+		return Asked{}, err
+	}
+	box.send(ctx)
+	s.foldUntilSettled(ctx, r.ID)
+	view, err := s.view(ctx, r.ID)
+	return Asked{view, placement}, err
+}
+
+// SetPriority restates how urgently one source wants to be released. It
+// folds nothing and publishes nothing: the fold has not moved.
+func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPriority string, c Caller) (View, error) {
+	branch := strings.TrimPrefix(strings.TrimSpace(rawBranch), "refs/heads/")
+	if branch == "" {
+		return View{}, refuse(http.StatusBadRequest, "branch is required.")
+	}
+	if strings.TrimSpace(rawPriority) == "" {
+		return View{}, refuse(http.StatusBadRequest, "priority is required.")
+	}
+	priority, err := priorityOf(rawPriority)
+	if err != nil {
+		return View{}, err
+	}
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.requireProject(r.ProjectID); err != nil {
+		return View{}, err
+	}
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, err = q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !open(r.State) {
+			return s.closed(ctx, q, r, "its sources do not change any more")
+		}
+		if _, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: branch}); errors.Is(err, pgx.ErrNoRows) {
+			return refuse(http.StatusNotFound, "%s has no source %s.", r.QualifiedID, branch)
+		} else if err != nil {
+			return err
+		}
+		return q.SetSourcePriority(ctx, store.SetSourcePriorityParams{RequestID: r.ID, Branch: branch, Priority: priority})
+	})
+	if err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
+
+// Move takes one source off an open request and puts it on the request
+// queued behind it, opening that one when there is none. The request it
+// left folds again without it.
+func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason string, c Caller) (Moved, error) {
+	reason := strings.TrimSpace(rawReason)
+	if reason == "" {
+		return Moved{}, refuse(http.StatusBadRequest, "reason is required: say why the source moves.")
+	}
+	branch := strings.TrimPrefix(strings.TrimSpace(rawBranch), "refs/heads/")
+	if branch == "" {
+		return Moved{}, refuse(http.StatusBadRequest, "branch is required.")
+	}
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return Moved{}, err
+	}
+	switch {
+	case c.has(roleAdmin) || c.has(roleAdminAgent) || c.has(roleSystem):
+	case c.has(roleDeskAdmin):
+		if c.Project != r.ProjectID {
+			return Moved{}, refuse(http.StatusForbidden, "The delivery desk moves sources of its own project's requests only.")
+		}
+	default:
+		if err := c.requireProject(r.ProjectID); err != nil {
+			return Moved{}, err
+		}
+		if c.boundAgent() && !c.coversBranch(branch) {
+			return Moved{}, refuse(http.StatusForbidden,
+				"An agent may move only a branch in its git_refs, its own work's; %s is not. The branch's own agent or the delivery desk moves it.", branch)
+		}
+	}
+	repo := repositoryOf(r)
+	var to string
+	var box outbox
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, err = q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !open(r.State) {
+			return s.closed(ctx, q, r, "its sources do not move any more")
+		}
+		if r.State == Queued {
+			return refuse(http.StatusConflict, "%s is queued; a source moves only from the active request.", r.QualifiedID)
+		}
+		src, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: branch})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse(http.StatusNotFound, "%s has no source %s.", r.QualifiedID, branch)
+		} else if err != nil {
+			return err
+		}
+		if branch == r.MainBranch {
+			return refuse(http.StatusConflict, "%s is a source of every request; it does not move.", branch)
+		}
+		sources, err := q.ListSources(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		others := 0
+		for _, other := range sources {
+			if other.Branch != branch && other.Branch != r.MainBranch {
+				others++
+			}
+		}
+		if others == 0 {
+			return refuse(http.StatusConflict, "%s is the only branch of %s besides %s; withdraw the request instead.", branch, r.QualifiedID, r.MainBranch)
+		}
+		queued, err := q.ListRequestsQueuedBehind(ctx, store.ListRequestsQueuedBehindParams{QueuedBehind: &r.ID, States: []string{Queued}})
+		if err != nil {
+			return err
+		}
+		minted := len(queued) == 0
+		var next store.ReleaseRequest
+		if minted {
+			repo.ShortSlug = &r.ShortSlug
+			if next, err = s.mint(ctx, q, repo, &r.ID, src.AddedBy, &box); err != nil {
+				return err
+			}
+		} else {
+			next = queued[0]
+		}
+		to = next.ID
+		if err := q.InsertSource(ctx, store.InsertSourceParams{
+			RequestID: next.ID, Branch: branch, Priority: src.Priority, AddedBy: src.AddedBy,
+			AddedAt: src.AddedAt, Feature: src.Feature, ExplicitJoin: false,
+		}); err != nil {
+			return err
+		}
+		if err := q.DeleteSource(ctx, store.DeleteSourceParams{RequestID: r.ID, Branch: branch}); err != nil {
+			return err
+		}
+		if err := s.participate(ctx, q, next.ID, src.AddedBy); err != nil {
+			return err
+		}
+		at := now()
+		if err := q.InsertMove(ctx, store.InsertMoveParams{
+			Branch: branch, FromRequest: r.ID, ToRequest: next.ID, Minted: minted, MovedBy: c.principal(), Reason: reason, MovedAt: at,
+		}); err != nil {
+			return err
+		}
+		if err := s.sourcesChanged(ctx, q, r, &box); err != nil {
+			return err
+		}
+		moved := events.SourceMoved{
+			ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
+			FromRequestID: r.ID, FromQualifiedID: r.QualifiedID, ToRequestID: next.ID, ToQualifiedID: next.QualifiedID,
+			Minted: minted, MovedBy: c.Principal, Reason: reason, MovedAt: events.Instant(at),
+		}
+		box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameSourceMoved, at, moved) })
+		return nil
+	})
+	if err != nil {
+		return Moved{}, err
+	}
+	box.send(ctx)
+	s.foldUntilSettled(ctx, r.ID)
+	from, err := s.view(ctx, r.ID)
+	if err != nil {
+		return Moved{}, err
+	}
+	next, err := s.view(ctx, to)
+	return Moved{from, next}, err
+}
+
+// Withdraw ends an open request. The request queued behind it, if any,
+// becomes the active one and folds.
+func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Caller) (View, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.requireProject(r.ProjectID); err != nil {
+		return View{}, err
+	}
+	detail := strings.TrimSpace(reason)
+	if detail == "" {
+		detail = "Withdrawn"
+		if c.Principal != "" {
+			detail = "Withdrawn by " + c.Principal
+		}
+	}
+	var activated []string
+	var box outbox
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, err = q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !open(r.State) {
+			return s.closed(ctx, q, r, "only an open request can be withdrawn")
+		}
+		activated, err = s.end(ctx, q, r, detail, &box)
+		return err
+	})
+	if err != nil {
+		return View{}, err
+	}
+	box.send(ctx)
+	for _, id := range activated {
+		s.foldUntilSettled(ctx, id)
+	}
+	return s.view(ctx, r.ID)
+}
+
+// end withdraws r and activates the requests queued behind it. It answers
+// the ids of the activated ones, which owe a fold.
+func (s *Service) end(ctx context.Context, q *store.Queries, r store.ReleaseRequest, detail string, box *outbox) ([]string, error) {
+	after := r
+	after.State, after.Detail = Withdrawn, &detail
+	if err := s.save(ctx, q, r, after, box); err != nil {
+		return nil, err
+	}
+	queued, err := q.ListRequestsQueuedBehind(ctx, store.ListRequestsQueuedBehindParams{QueuedBehind: &r.ID, States: []string{Queued}})
+	if err != nil {
+		return nil, err
+	}
+	var activated []string
+	for _, next := range queued {
+		active := next
+		active.State, active.QueuedBehind, active.Detail = Pending, nil, nil
+		if err := s.save(ctx, q, next, active, box); err != nil {
+			return nil, err
+		}
+		if err := q.OweFold(ctx, next.ID); err != nil {
+			return nil, err
+		}
+		activated = append(activated, next.ID)
+	}
+	return activated, nil
+}
+
+// closed is the 409 for a request that is no longer open, naming the
+// repository's next open request.
+func (s *Service) closed(ctx context.Context, q *store.Queries, r store.ReleaseRequest, why string) error {
+	msg := fmt.Sprintf("%s is %s; %s.", r.QualifiedID, r.State, why)
+	rows, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: r.RepoID, States: OpenStates})
+	if err == nil {
+		if active := activeOf(rows); active != nil {
+			msg += fmt.Sprintf(" The repository's open request is %s.", active.QualifiedID)
+		}
+	}
+	return refuse(http.StatusConflict, "%s", msg)
+}
+
+// mint opens a request with main as its one source. queuedBehind makes it
+// a queued one; else it is pending and owes its first fold.
+func (s *Service) mint(ctx context.Context, q *store.Queries, repo githost.Repository, queuedBehind *string, by *string, box *outbox) (store.ReleaseRequest, error) {
+	n, err := q.NextNumber(ctx, repo.ID)
+	if err != nil {
+		return store.ReleaseRequest{}, err
+	}
+	qid := fmt.Sprintf("%s-rr-%d", *repo.ShortSlug, n)
+	at := now()
+	state := Pending
+	if queuedBehind != nil {
+		state = Queued
+	}
+	var slug *string
+	if repo.ProjectSlug != "" {
+		slug = &repo.ProjectSlug
+	}
+	p := store.InsertRequestParams{
+		ID: ids.New().String(), RepoID: repo.ID, ProjectID: repo.ProjectID, ProjectSlug: slug, RepoName: repo.Name,
+		ShortSlug: *repo.ShortSlug, Number: n, QualifiedID: qid, FoldBranch: "rel/" + qid + "/fold",
+		MainBranch: repo.Main(), State: state, QueuedBehind: queuedBehind, CreatedAt: at,
+	}
+	if err := q.InsertRequest(ctx, p); err != nil {
+		return store.ReleaseRequest{}, err
+	}
+	// The database's clock, as every owed fold: a fold clears only what was
+	// owed before it began, by that same clock.
+	if state == Pending {
+		if err := q.OweFold(ctx, p.ID); err != nil {
+			return store.ReleaseRequest{}, err
+		}
+	}
+	if err := q.InsertSource(ctx, store.InsertSourceParams{
+		RequestID: p.ID, Branch: p.MainBranch, Priority: DefaultPriority, AddedBy: by, AddedAt: at,
+	}); err != nil {
+		return store.ReleaseRequest{}, err
+	}
+	if err := s.participate(ctx, q, p.ID, by); err != nil {
+		return store.ReleaseRequest{}, err
+	}
+	r, err := q.GetRequest(ctx, p.ID)
+	if err != nil {
+		return r, err
+	}
+	return r, s.announceState(ctx, q, r, "", box)
+}
+
+// addSource puts branch on r. main is already there, so naming it adds
+// nothing.
+func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.ReleaseRequest, branch, priority string, by *string, feature, explicit bool, box *outbox) error {
+	if priority == "" {
+		priority = DefaultPriority
+	}
+	if branch == r.MainBranch {
+		if priority != DefaultPriority {
+			return q.SetSourcePriority(ctx, store.SetSourcePriorityParams{RequestID: r.ID, Branch: branch, Priority: priority})
+		}
+		return nil
+	}
+	if err := q.InsertSource(ctx, store.InsertSourceParams{
+		RequestID: r.ID, Branch: branch, Priority: priority, AddedBy: by, AddedAt: now(), Feature: feature, ExplicitJoin: explicit,
+	}); err != nil {
+		return err
+	}
+	return s.sourcesChanged(ctx, q, r, box)
+}
+
+// sourcesChanged: a request that folds is pending again until its next
+// fold lands, and owes that fold. A queued one waits.
+func (s *Service) sourcesChanged(ctx context.Context, q *store.Queries, r store.ReleaseRequest, box *outbox) error {
+	if !foldable(r.State) {
+		return nil
+	}
+	after := r
+	after.State, after.Detail, after.Conflict = Pending, nil, nil
+	if err := s.save(ctx, q, r, after, box); err != nil {
+		return err
+	}
+	return q.OweFold(ctx, r.ID)
+}
+
+func (s *Service) participate(ctx context.Context, q *store.Queries, id string, principal *string) error {
+	if principal == nil || *principal == "" {
+		return nil
+	}
+	return q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *principal})
+}
+
+// save writes after over before, and announces a state that moved.
+func (s *Service) save(ctx context.Context, q *store.Queries, before, after store.ReleaseRequest, box *outbox) error {
+	after.UpdatedAt = now()
+	if err := q.UpdateRequest(ctx, store.UpdateRequestParams{
+		ID: after.ID, State: after.State, Detail: after.Detail, Conflict: after.Conflict,
+		MergedSha: after.MergedSha, QueuedBehind: after.QueuedBehind, UpdatedAt: after.UpdatedAt,
+	}); err != nil {
+		return err
+	}
+	if before.State == after.State {
+		return nil
+	}
+	return s.announceState(ctx, q, after, before.State, box)
+}
+
+// announceState queues ReleaseRequestStateChanged for r.
+func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.ReleaseRequest, previous string, box *outbox) error {
+	sources, err := q.ListSources(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	at := r.UpdatedAt
+	e := events.StateChanged{
+		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
+		RepoID: r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
+		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
+		Branches: branchesOf(sources, r.MainBranch),
+	}
+	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameStateChanged, at, e) })
+	return nil
+}
+
+// activeOf is the repository's active request: the oldest open one that is
+// not queued.
+func activeOf(rows []store.ReleaseRequest) *store.ReleaseRequest {
+	for i := range rows {
+		if rows[i].QueuedBehind == nil && rows[i].State != Queued {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+// repositoryOf is the githost row as the request copied it.
+func repositoryOf(r store.ReleaseRequest) githost.Repository {
+	repo := githost.Repository{ID: r.RepoID, ProjectID: r.ProjectID, Name: r.RepoName, MainBranch: &r.MainBranch, ShortSlug: &r.ShortSlug}
+	if r.ProjectSlug != nil {
+		repo.ProjectSlug = *r.ProjectSlug
+	}
+	return repo
+}
+
+// branchesOf are the source branches in fold order: main first, then in
+// the order they were added.
+func branchesOf(sources []store.ReleaseRequestSource, main string) []string {
+	out := []string{}
+	if slices.ContainsFunc(sources, func(s store.ReleaseRequestSource) bool { return s.Branch == main }) {
+		out = append(out, main)
+	}
+	for _, src := range sources {
+		if src.Branch != main {
+			out = append(out, src.Branch)
+		}
+	}
+	return out
+}
+
+func nameOf(repo githost.Repository) string {
+	if repo.Name != nil && *repo.Name != "" {
+		return *repo.Name
+	}
+	return repo.ID
+}

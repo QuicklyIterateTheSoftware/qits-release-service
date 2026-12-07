@@ -1,0 +1,149 @@
+// Package events is the one place this service publishes events. Every name
+// goes out with the prefix Prefix gives, so a shadow run (qits-3380) can
+// publish under "shadow." and no listener of the Java flow acts on it.
+//
+// The eventstream library gains the same seam as Options.NamePrefix
+// (qits-3370). Until a release of it with that option is pinned here, the
+// prefix is applied in this package; then Prefix moves to the bus options.
+package events
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"time"
+
+	"qits.wohlben.eu/qits-eventstream-golib"
+)
+
+// The event names, the Java flow's, so its consumers read them unchanged.
+const (
+	NameChanged      = "ReleaseRequestChanged"
+	NameStateChanged = "ReleaseRequestStateChanged"
+	NameSourceMoved  = "ReleaseRequestSourceMoved"
+)
+
+// Bus publishes an event. *eventstream.Bus is one.
+type Bus interface {
+	Publish(ctx context.Context, e eventstream.Event) (string, error)
+}
+
+// Publisher sends this service's events.
+type Publisher struct {
+	Bus Bus
+	// Prefix gives the name prefix for one publish; nil or "" is none.
+	Prefix func(ctx context.Context) string
+	Log    *slog.Logger
+}
+
+// prefixRule is the event-name rule of the Java event selections.
+var prefixRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
+
+// CheckPrefix says what is wrong with prefix, or nil.
+func CheckPrefix(prefix string) error {
+	if prefix != "" && !prefixRule.MatchString(prefix) {
+		return fmt.Errorf("a name prefix is a letter, then letters, digits, '_', '-' or '.': %q", prefix)
+	}
+	return nil
+}
+
+// Fixed is a Prefix that always gives p.
+func Fixed(p string) func(context.Context) string {
+	return func(context.Context) string { return p }
+}
+
+// Publish sends one event. A failure is logged and returned: the work it
+// reports has already been stored.
+func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
+	if p == nil || p.Bus == nil {
+		return nil
+	}
+	if p.Prefix != nil {
+		prefix := p.Prefix(ctx)
+		if err := CheckPrefix(prefix); err != nil {
+			p.log().Error("an event was not published", "event", name, "error", err)
+			return err
+		}
+		name = prefix + name
+	}
+	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
+		p.log().Error("an event was neither delivered nor stored", "event", name, "error", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Publisher) log() *slog.Logger {
+	if p.Log != nil {
+		return p.Log
+	}
+	return slog.Default()
+}
+
+// Changed is ReleaseRequestChanged: the request's fold has a new tip.
+// Fields and names are the Java record's; a nil field is left out.
+type Changed struct {
+	ProjectID                 string  `json:"projectId"`
+	RepoID                    string  `json:"repoId"`
+	RepoName                  *string `json:"repoName,omitempty"`
+	ReleaseRequestID          string  `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
+	BackingBranch             string  `json:"backingBranch"`
+	MergedSha                 string  `json:"mergedSha"`
+	ChangedAt                 string  `json:"changedAt"`
+	Priority                  string  `json:"priority"`
+	// PreRun is PENDING: the automations of qits-3378 have not settled the
+	// fold, so nothing may build it yet (qits-ci builds on DONE only).
+	PreRun string `json:"preRun"`
+}
+
+// StateChanged is ReleaseRequestStateChanged: the request's state moved.
+type StateChanged struct {
+	ReleaseRequestID          string   `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
+	ProjectID                 string   `json:"projectId"`
+	RepoID                    string   `json:"repoId"`
+	RepoName                  *string  `json:"repoName,omitempty"`
+	BackingBranch             string   `json:"backingBranch"`
+	State                     string   `json:"state"`
+	PreviousState             string   `json:"previousState,omitempty"`
+	ChangedAt                 string   `json:"changedAt"`
+	MergedSha                 *string  `json:"mergedSha,omitempty"`
+	Detail                    *string  `json:"detail,omitempty"`
+	Branches                  []string `json:"branches"`
+}
+
+// SourceMoved is ReleaseRequestSourceMoved: a source moved to the request
+// queued behind its own.
+type SourceMoved struct {
+	ProjectID       string  `json:"projectId"`
+	RepoID          string  `json:"repoId"`
+	RepoName        *string `json:"repoName,omitempty"`
+	Branch          string  `json:"branch"`
+	FromRequestID   string  `json:"fromRequestId"`
+	FromQualifiedID string  `json:"fromQualifiedId"`
+	ToRequestID     string  `json:"toRequestId"`
+	ToQualifiedID   string  `json:"toQualifiedId"`
+	Minted          bool    `json:"minted"`
+	MovedBy         string  `json:"movedBy,omitempty"`
+	Reason          string  `json:"reason"`
+	MovedAt         string  `json:"movedAt"`
+}
+
+// Instant writes t as Java's Instant.toString does: UTC, and the fraction
+// in groups of three digits, none when it is zero.
+func Instant(t time.Time) string {
+	t = t.UTC()
+	base := t.Format("2006-01-02T15:04:05")
+	ns := t.Nanosecond()
+	switch {
+	case ns == 0:
+		return base + "Z"
+	case ns%1_000_000 == 0:
+		return fmt.Sprintf("%s.%03dZ", base, ns/1_000_000)
+	case ns%1_000 == 0:
+		return fmt.Sprintf("%s.%06dZ", base, ns/1_000)
+	}
+	return fmt.Sprintf("%s.%09dZ", base, ns)
+}
