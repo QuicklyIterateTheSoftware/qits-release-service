@@ -1,0 +1,84 @@
+# spa-frontend — an Angular frontend served by its service. It publishes nothing of its own.
+#
+# The qits-release form of qits-ci's release-archetypes/spa-frontend.yml (feature qits-3373). The
+# scripts are qits-ci's, minus the clone and the cleanup, with fetching dependencies moved into
+# the dependencies phase. The reasons behind each line are in the qits-ci file's comments.
+# docs/release-dsl.md describes the format. Memory figures and their evidence are in the comment
+# above each build and publish step.
+archetype: spa-frontend
+
+dependencies:
+  - name: npm packages
+    key: ["package-lock.json"]
+    script: |
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      npm_hosted_origin="https://registry.qits.$qits_domain"
+      npm_proxy_origin="https://mirror.qits.$qits_domain"
+      npm_hosted_path=/artifacts/npm/npm/
+      case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+        "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+        *) npm_replace_host=always ;;
+      esac
+
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+          npm_config_replace_registry_host="$npm_replace_host" \
+          npm ci --no-audit --no-fund
+
+      install_coverage_provider() {
+        _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
+          || return 2
+        [ -n "$_vitest" ] || return 2
+        [ ! -f node_modules/@vitest/coverage-v8/package.json ] || return 0
+        _scratch=$(mktemp -d) || return 1
+        _status=0
+        (
+          cd "$_scratch" || exit 1
+          npm init -y > /dev/null 2>&1 || exit 1
+          "$@" npm install --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+            "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
+        ) && (
+          provider=node_modules/@vitest/coverage-v8
+          mkdir -p "$provider/node_modules/@vitest" || exit 1
+          cp -a "$_scratch/node_modules/@vitest/coverage-v8/." "$provider/" || exit 1
+          for dep in "$_scratch"/node_modules/*; do
+            [ "${dep##*/}" = @vitest ] || cp -a "$dep" "$provider/node_modules/" || exit 1
+          done
+          for dep in "$_scratch"/node_modules/@vitest/*; do
+            [ "${dep##*/}" = coverage-v8 ] || cp -a "$dep" "$provider/node_modules/@vitest/" || exit 1
+          done
+        ) || _status=1
+        rm -rf "$_scratch"
+        return "$_status"
+      }
+
+      install_coverage_provider env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+        "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" || coverage_status=$?
+
+build:
+  # 2500 MB. Evidence: memory.peak of this step was 1146-1846 MB over 6 runs (qits-idp-frontend,
+  # 2026-12).
+  - name: build and test
+    memory: 2500
+    timeout: 1800
+    script: |
+      # The coverage provider was put into node_modules by the dependencies phase.
+      coverage_flags=""
+      if [ -f node_modules/@vitest/coverage-v8/package.json ]; then
+        coverage_flags="--coverage --coverage-reporters=json"
+      elif [ -f node_modules/vitest/package.json ]; then
+        echo "coverage: could not supply @vitest/coverage-v8 for this vitest; the tests run without coverage"
+      else
+        echo "coverage: no vitest in node_modules, so there is nothing to measure"
+      fi
+
+      npm run --if-present lint
+
+      mkdir -p .qits-reports
+      npm run --if-present test -- --reporters=junit --reporters=default \
+        --output-file=.qits-reports/vitest-unit.xml $coverage_flags
+
+      build_status=0
+      npm run build || build_status=$?
+      echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
+      [ "$build_status" -eq 0 ] || exit "$build_status"

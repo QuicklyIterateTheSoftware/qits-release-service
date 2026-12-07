@@ -1,0 +1,290 @@
+# plan of archetype "app"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/lockfile-origins.sh
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: npm packages
+owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: package-lock.json
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_origin="https://registry.qits.$qits_domain"
+  npm_proxy_origin="https://mirror.qits.$qits_domain"
+  npm_hosted_path=/artifacts/npm/npm/
+  case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+    "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+    *) npm_replace_host=always ;;
+  esac
+
+  env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+      "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+      npm_config_replace_registry_host="$npm_replace_host" \
+      npm ci --no-audit --no-fund
+
+  install_coverage_provider() {
+    _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
+      || return 2
+    [ -n "$_vitest" ] || return 2
+    [ ! -f node_modules/@vitest/coverage-v8/package.json ] || return 0
+    _scratch=$(mktemp -d) || return 1
+    _status=0
+    (
+      cd "$_scratch" || exit 1
+      npm init -y > /dev/null 2>&1 || exit 1
+      "$@" npm install --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+        "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
+    ) && (
+      provider=node_modules/@vitest/coverage-v8
+      mkdir -p "$provider/node_modules/@vitest" || exit 1
+      cp -a "$_scratch/node_modules/@vitest/coverage-v8/." "$provider/" || exit 1
+      for dep in "$_scratch"/node_modules/*; do
+        [ "${dep##*/}" = @vitest ] || cp -a "$dep" "$provider/node_modules/" || exit 1
+      done
+      for dep in "$_scratch"/node_modules/@vitest/*; do
+        [ "${dep##*/}" = coverage-v8 ] || cp -a "$dep" "$provider/node_modules/@vitest/" || exit 1
+      done
+    ) || _status=1
+    rm -rf "$_scratch"
+    return "$_status"
+  }
+
+  install_coverage_provider env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+    "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" || coverage_status=$?
+
+## phase build (5 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  # The coverage provider was put into node_modules by the dependencies phase.
+  coverage_flags=""
+  if [ -f node_modules/@vitest/coverage-v8/package.json ]; then
+    coverage_flags="--coverage --coverage-reporters=json"
+  elif [ -f node_modules/vitest/package.json ]; then
+    echo "coverage: could not supply @vitest/coverage-v8 for this vitest; the tests run without coverage"
+  else
+    echo "coverage: no vitest in node_modules, so there is nothing to measure"
+  fi
+
+  npm run --if-present lint
+
+  mkdir -p .qits-reports
+  npm run --if-present test -- --reporters=junit --reporters=default \
+    --output-file=.qits-reports/vitest-unit.xml $coverage_flags
+
+  build_status=0
+  npm run build || build_status=$?
+  echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
+  [ "$build_status" -eq 0 ] || exit "$build_status"
+
+### build 4: check screenshot-baselines
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: screenshot-baselines
+
+### build 5: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (12 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/lockfile-origins.sh
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish image
+owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+buildkit: true
+script:
+  declared=$(sed -n \
+    's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
+    .config/qits/release.yml)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "release.yml declares $count docker artifacts and app pushes exactly one." >&2
+    echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+    echo "— or declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  case "$declared" in
+    *[!A-Za-z0-9._:/@+-]*)
+      echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+      exit 1 ;;
+  esac
+  image=${declared#*/}
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+  echo "releasing $ref"
+
+  npm_publish_token=""
+  if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
+    && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
+    npm_publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || npm_publish_token=""
+  fi
+  ( umask 077
+    printf '%s' "$npm_publish_token" > /tmp/qits-npm-token )
+
+  case "${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/}" in
+    "https://mirror.qits.$qits_domain"/*) npm_replace_host=npmjs ;;
+    *) npm_replace_host=always ;;
+  esac
+
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
+    --secret id=qits-npm-token,src=/tmp/qits-npm-token \
+    --output "type=image,name=$ref,push=true"
+
+  mkdir -p .sbom
+  npm exec --yes --registry "${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" -- \
+    @cyclonedx/cdxgen@11.2.7 --spec-version 1.6 -o .sbom/sbom.json .
+
+  sourcemaps=$(sed -n \
+    's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docs[[:space:]]*,[[:space:]]*name:[[:space:]]*["'"'"']\{0,1\}\(@sourcemaps\/[^,}"'"'"'[:space:]]*\).*/\1/p' \
+    .config/qits/release.yml)
+  if [ -n "$sourcemaps" ]; then
+    echo "exporting the sourcemaps stage for $sourcemaps"
+    rm -rf .qits-sourcemaps
+    buildctl build --frontend dockerfile.v0 \
+      --local context=. --local dockerfile=docker \
+      --opt target=sourcemaps \
+      --opt build-arg:QITS_DOMAIN="$qits_domain" \
+      --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
+      --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+      --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
+      --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+      --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
+      --secret id=qits-npm-token,src=/tmp/qits-npm-token \
+      --output type=local,dest=.qits-sourcemaps
+    if ! find .qits-sourcemaps -type f -name '*.map' | grep -q .; then
+      echo "release.yml declares $sourcemaps, but the Dockerfile's sourcemaps stage holds no .map file." >&2
+      echo "Build hidden source maps and copy them into a 'FROM scratch AS sourcemaps' stage." >&2
+      exit 1
+    fi
+  fi
+
+### publish 6: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 7: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 8: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 9: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 10: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 11: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 12: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

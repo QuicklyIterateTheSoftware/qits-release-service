@@ -1,0 +1,404 @@
+# plan of archetype "go-service"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/lockfile-origins.sh
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (2 steps)
+
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+### dependencies 2: go modules
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/go.mod, **/go.sum
+script:
+  # Fills the shared Go module cache on the volume for every module here.
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+  for dir in $modules; do
+    echo "go mod download in $dir"
+    (cd "$dir" && go mod download)
+  done
+
+## phase build (6 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build image
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 1000 MB, limit 1000 MB
+buildkit: true
+script:
+  echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:GOPROXY="${GOPROXY:-}" \
+    --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret
+
+### build 4: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 2400s
+lease: 6000 MB, limit 6000 MB
+qits-cli: true
+script:
+  export CGO_ENABLED=1
+  reports="$PWD/.qits-reports"
+  mkdir -p "$reports/pact-verification"
+  export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+  repo=${QITS_CI_REPO_NAME:?this step was told no QITS_CI_REPO_NAME}
+  declared_consumers=""
+  for dir in $modules; do
+    found=$(sed -n "s|.*qits\.[^/[:space:]]*/\([A-Za-z0-9._-]*\)-pacts-$repo[[:space:]].*|\1|p" \
+      "$dir/go.mod") || {
+      echo "deployed pacts: could not read $dir/go.mod to tell whether $repo is a pact provider" >&2
+      exit 1
+    }
+    declared_consumers="$declared_consumers $found"
+  done
+  declared_consumers=" $(printf '%s' "$declared_consumers" | tr '\n' ' ') "
+  case "$declared_consumers" in
+    *[!\ ]*)
+      deployed_pacts_dir=/tmp/qits-deployed-pacts
+      rm -rf "$deployed_pacts_dir"
+      mkdir -p "$deployed_pacts_dir"
+      echo "deployed pacts: $repo is a pact provider; fetching every deployed consumer's pact"
+      qits artifacts fetch deployed-pacts --provider "$repo" --out "$deployed_pacts_dir" || {
+        echo "deployed pacts: could not fetch the deployed consumers' pacts for $repo, so this" \
+          "gate cannot verify them" >&2
+        exit 1
+      }
+      for consumer_dir in "$deployed_pacts_dir"/*/; do
+        [ -d "$consumer_dir" ] || continue
+        consumer=$(basename "$consumer_dir")
+        case "$declared_consumers" in
+          *" $consumer "*) ;;
+          *)
+            rm -rf "$consumer_dir"
+            echo "deployed pacts: $consumer is not a consumer this repository pins; not verified" ;;
+        esac
+      done
+      export QITS_DEPLOYED_PACTS_DIR="$deployed_pacts_dir" ;;
+  esac
+
+  status=0
+
+  sqlc_configs=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f \( -name sqlc.yaml -o -name sqlc.yml \
+    -o -name sqlc.json \) -print | sort)
+  if [ -n "$sqlc_configs" ] && ! command -v sqlc >/dev/null 2>&1; then
+    echo "sqlc: this repository has sqlc configs and this step has no sqlc (the ci-slot image" \
+      "carries it from qits-3131 on)" >&2
+    status=1
+    sqlc_configs=
+  fi
+  for config in $sqlc_configs; do
+    echo "sqlc diff and sqlc vet for $config"
+    if ! (cd "${config%/*}" && sqlc diff -f "${config##*/}"); then
+      echo "sqlc: the code generated from $config is stale — run sqlc generate and commit" \
+        "the result" >&2
+      status=1
+    fi
+    if ! (cd "${config%/*}" && sqlc vet -f "${config##*/}"); then
+      echo "sqlc: sqlc vet refused $config" >&2
+      status=1
+    fi
+  done
+
+  for dir in $modules; do
+    if [ "$dir" = . ]; then
+      tag=root
+      cover=go-cover.out
+    else
+      tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+      cover=go-cover-$tag.out
+    fi
+    echo "go vet and go test in $dir"
+    (cd "$dir" && go vet ./...) || status=1
+    (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+      -coverprofile="$reports/$cover" ./...) || status=1
+  done
+  exit "$status"
+
+### build 5: check golden-master coverage
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+qits-cli: true
+script:
+  # qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).
+  uncovered=.qits-reports/uncovered-operations.tsv
+  mkdir -p .qits-reports
+  rm -f "$uncovered"
+  if [ ! -f docs/openapi.yml ]; then
+    echo "qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml" >&2
+    exit 0
+  fi
+  echo "qits-release: checking golden-master coverage" >&2
+  coverage_exit=0
+  qits contracts coverage --out "$uncovered" --no-golden-masters || coverage_exit=$?
+  case "$coverage_exit" in
+    0) exit 0 ;;
+    3) why="some operations have no golden master (the uncovered: lines above)" ;;
+    1) why="the exported OpenAPI or the golden-master index is missing or malformed" ;;
+    2) why="the pinned qits CLI lacks 'qits contracts coverage'" ;;
+    *) why="the check could not run (exit $coverage_exit)" ;;
+  esac
+  echo "qits-release: golden-master coverage failed: $why" >&2
+  exit 1
+
+### build 6: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (12 steps)
+
+### publish 1: checkout the tag
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout-tag.sh
+
+### publish 2: check lockfile origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/lockfile-origins.sh
+
+### publish 3: check migration versions
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### publish 4: check go module origins
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+### publish 5: publish image
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+buildkit: true
+script:
+  line=$(sed -n \
+    '/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,/p' \
+    .config/qits/release.yml)
+  count=$(printf '%s' "$line" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "release.yml declares $count docker artifacts and go-service pushes exactly one." >&2
+    echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+    echo "— or declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  declared=$(printf '%s' "$line" \
+    | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+  sbom=$(printf '%s' "$line" \
+    | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+  case "$declared" in
+    '' | *[!A-Za-z0-9._:/@+-]*)
+      echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+      exit 1 ;;
+  esac
+  case "$sbom" in
+    '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+      echo "release.yml's docker artifact sbom is not a path in this tree: $sbom" >&2
+      exit 1 ;;
+  esac
+  image=${declared#*/}
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+  echo "releasing $ref"
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:GOPROXY="${GOPROXY:-}" \
+    --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+    --output "type=image,name=$ref,push=true"
+
+  year=${QITS_VERSION%%.*}
+  month_day=${QITS_VERSION#*.}
+  time=${month_day#*.}
+  month_day=${month_day%%.*}
+  case "$month_day" in ???) month_day=0$month_day ;; esac
+  go_version=v0.$year$month_day.$time
+  case "$go_version" in
+    v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
+    *)
+      echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
+      exit 1 ;;
+  esac
+  tree=$(pwd -P)
+  sbom_tree=$(mktemp -d)/tree
+  git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
+    --branch "$QITS_VERSION" "file://$tree" "$sbom_tree"
+  git -C "$sbom_tree" tag "$go_version"
+
+  root=$(pwd -P)
+  mains=""
+  for dir in $(go list -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./...); do
+    mains="$mains .${dir#"$root"}"
+  done
+  set -- $mains
+  if [ "$#" != 1 ]; then
+    echo "go-service writes the image's SBOM from the root module's one main package, and" \
+      "this module has $#:$mains — declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$sbom")"
+  cyclonedx-gomod app -json -output "$tree/$sbom" -main "$1" "$sbom_tree"
+  echo "wrote $sbom for $1 at $go_version"
+
+  declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared_go" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared_go" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
+    exit 1
+  fi
+  printf '%s\n' "$flow" | while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
+    path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    path=${path:-.}
+    for value in "$path" "$module_sbom"; do
+      case "$value" in
+        '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+          echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
+          exit 1 ;;
+      esac
+    done
+    module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
+    if [ "$module" != "qits.$qits_domain/$name" ]; then
+      echo "release.yml's go artifact $name is published as qits.$qits_domain/$name, and" \
+        "$path/go.mod names module '$module'" >&2
+      exit 1
+    fi
+    mkdir -p "$(dirname "$module_sbom")"
+    cyclonedx-gomod mod -json -output "$tree/$module_sbom" "$sbom_tree/$path"
+    echo "wrote $module_sbom for $module at $go_version"
+  done
+
+### publish 6: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379
+
+### publish 7: publish contracts
+owner: platform
+builtin: publish-contracts, brought by qits-3379
+
+### publish 8: publish docs
+owner: platform
+builtin: publish-docs, brought by qits-3379
+
+### publish 9: publish changelog
+owner: platform
+builtin: publish-changelog, brought by qits-3379
+
+### publish 10: submit SBOMs
+owner: platform
+builtin: submit-sboms, brought by qits-3379
+
+### publish 11: check SBOMs
+owner: platform
+builtin: check-sboms, brought by qits-3379
+
+### publish 12: announce the release
+owner: platform
+builtin: announce-release, brought by qits-3379

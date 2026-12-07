@@ -1,0 +1,221 @@
+package dsl
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+const minimal = `archetype: x
+build:
+  - name: b
+    memory: 100
+    script: make
+`
+
+func TestParseArchetypeMinimal(t *testing.T) {
+	a, err := ParseArchetype("x.yml", "x", []byte(minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name != "x" || len(a.Steps[Build]) != 1 || a.Steps[Build][0].MemoryMB != 100 {
+		t.Fatalf("got %+v", a)
+	}
+}
+
+func TestParseArchetypeFull(t *testing.T) {
+	src := `archetype: x
+defaults:
+  image: qits/build-images/maven-base:latest
+  user: builder
+  timeout: 600
+checkout:
+  - name: c
+    script: git submodule update
+dependencies:
+  - name: d
+    key: ["**/pom.xml", "package-lock.json", "src/*/go.sum"]
+    timeout: 300
+    script: mvn go-offline
+build:
+  - name: b
+    image: qits/build-images/ci-slot@sha256:` + strings.Repeat("a", 64) + `
+    user: other
+    memory: 4000
+    buildkit: true
+    qits-cli: true
+    check-outputs: [entity-diagram, cli-tapes]
+    script: |
+      make
+      make test
+publish:
+  - name: p
+    memory: 1000
+    buildkit: false
+    script: make publish
+`
+	a, err := ParseArchetype("x.yml", "x", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := a.Steps[Build][0]
+	if a.Defaults.Image != "qits/build-images/maven-base:latest" || a.Defaults.User != "builder" || a.Defaults.TimeoutSeconds != 600 {
+		t.Errorf("defaults = %+v", a.Defaults)
+	}
+	if !b.Buildkit || !b.QitsCli || len(b.CheckOutputs) != 2 || b.User != "other" || b.Script != "make\nmake test\n" {
+		t.Errorf("build step = %+v", b)
+	}
+	if d := a.Steps[Dependencies][0]; len(d.Key) != 3 || d.TimeoutSeconds != 300 {
+		t.Errorf("dependency step = %+v", d)
+	}
+	if a.Steps[Publish][0].Buildkit {
+		t.Error("buildkit: false parsed as true")
+	}
+}
+
+func TestParseArchetypeErrors(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"not yaml":             {"build: [", "not YAML"},
+		"empty":                {"", "the file is empty"},
+		"not a mapping":        {"- a\n", "the file is a mapping of keys"},
+		"unknown key":          {"archetype: x\nrelease-request: []\n", `unknown key "release-request"`},
+		"twice":                {"archetype: x\narchetype: x\n", "archetype: is declared twice"},
+		"wrong name":           {"archetype: y\n", `archetype: is "y", and the file is "x"`},
+		"no name":              {"build:\n  - name: b\n    memory: 1\n    script: s\n", "archetype: is missing"},
+		"empty name":           {"archetype: \"\"\n", "archetype: is a text and cannot be empty"},
+		"no build":             {"archetype: x\ncheckout:\n  - name: c\n    script: s\n", "at least one build step"},
+		"empty phase":          {"archetype: x\nbuild: []\n", "build: is a list of steps"},
+		"step not mapping":     {"archetype: x\nbuild:\n  - make\n", "a step is a mapping"},
+		"no step name":         {"archetype: x\nbuild:\n  - memory: 1\n    script: s\n", "a step needs a name"},
+		"slash in name":        {"archetype: x\nbuild:\n  - name: a/b\n    memory: 1\n    script: s\n", "has a /"},
+		"no script":            {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n", `build step "b" needs a script`},
+		"blank script":         {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    script: \"  \"\n", "script: is a text"},
+		"duplicate step":       {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    script: s\n  - name: b\n    memory: 1\n    script: s\n", `two steps are named "b"`},
+		"build without memory": {"archetype: x\nbuild:\n  - name: b\n    script: s\n", `build step "b" needs memory: in MB`},
+		"memory on checkout":   {"archetype: x\ncheckout:\n  - name: c\n    memory: 10\n    script: s\n", "memory: is for build and publish steps"},
+		"memory on deps":       {"archetype: x\ndependencies:\n  - name: d\n    key: [a]\n    memory: 10\n    script: s\n", "a dependencies step leases no memory"},
+		"memory zero":          {"archetype: x\nbuild:\n  - name: b\n    memory: 0\n    script: s\n", "0 MB is out of range"},
+		"memory too big":       {"archetype: x\nbuild:\n  - name: b\n    memory: 64001\n    script: s\n", "out of range"},
+		"memory text":          {"archetype: x\nbuild:\n  - name: b\n    memory: 4g\n    script: s\n", `memory in MB, a whole number (4 GB is 4000), got "4g"`},
+		"deps without key":     {"archetype: x\ndependencies:\n  - name: d\n    script: s\n", "needs key:"},
+		"key on build":         {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    key: [a]\n    script: s\n", "key: is for dependency steps only"},
+		"key on checkout":      {"archetype: x\ncheckout:\n  - name: c\n    key: [a]\n    script: s\n", "key: is for dependency steps only"},
+		"key empty":            {"archetype: x\ndependencies:\n  - name: d\n    key: []\n    script: s\n", "key: is a list of lockfile globs"},
+		"key not text":         {"archetype: x\ndependencies:\n  - name: d\n    key: [[a]]\n    script: s\n", "each entry is a glob"},
+		"key absolute":         {"archetype: x\ndependencies:\n  - name: d\n    key: [/etc/passwd]\n    script: s\n", "is not a relative path"},
+		"key climbs":           {"archetype: x\ndependencies:\n  - name: d\n    key: [../a]\n    script: s\n", "empty, . or .. segment"},
+		"key half star":        {"archetype: x\ndependencies:\n  - name: d\n    key: [a**/b]\n    script: s\n", "** is a whole segment"},
+		"key bad pattern":      {"archetype: x\ndependencies:\n  - name: d\n    key: [\"a[\"]\n    script: s\n", "syntax error"},
+		"buildkit on checkout": {"archetype: x\ncheckout:\n  - name: c\n    buildkit: true\n    script: s\n", "buildkit: is for build and publish steps"},
+		"buildkit not bool":    {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    buildkit: yes please\n    script: s\n", "buildkit: is true or false"},
+		"check on publish":     {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    script: s\npublish:\n  - name: p\n    memory: 1\n    check-outputs: [cli-tapes]\n    script: s\n", "check-outputs: is for build steps only"},
+		"check unknown":        {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    check-outputs: [lint]\n    script: s\n", `"lint" is not a kind`},
+		"check twice":          {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    check-outputs: [cli-tapes, cli-tapes]\n    script: s\n", "names \"cli-tapes\" twice"},
+		"check not list":       {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    check-outputs: cli-tapes\n    script: s\n", "check-outputs: is a list"},
+		"root user":            {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    user: root\n    script: s\n", "never runs as root"},
+		"uid 0":                {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    user: \"0:0\"\n    script: s\n", "never runs as root"},
+		"bad user":             {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    user: \"a b\"\n    script: s\n", "is not a user name"},
+		"user not text":        {"archetype: x\ndefaults:\n  user: [a]\nbuild:\n  - name: b\n    memory: 1\n    script: s\n", "user: is a text"},
+		"foreign image":        {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    image: docker:28-dind\n    script: s\n", "is not an image under qits/build-images/"},
+		"untagged image":       {"archetype: x\ndefaults:\n  image: qits/build-images/ci-slot\nbuild:\n  - name: b\n    memory: 1\n    script: s\n", "with a tag or digest"},
+		"image not text":       {"archetype: x\ndefaults:\n  image: [a]\nbuild:\n  - name: b\n    memory: 1\n    script: s\n", "image: is a text"},
+		"timeout zero":         {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    timeout: 0\n    script: s\n", "0 seconds is out of range"},
+		"timeout text":         {"archetype: x\ndefaults:\n  timeout: 1h\nbuild:\n  - name: b\n    memory: 1\n    script: s\n", "timeout: is in seconds"},
+		"defaults not mapping": {"archetype: x\ndefaults: [a]\n", "defaults: is a mapping"},
+		"defaults unknown":     {"archetype: x\ndefaults:\n  memory: 1\n", `unknown key "memory"`},
+		"before in archetype":  {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    before: c\n    script: s\n", `unknown key "before"`},
+		"step unknown key":     {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    docker: true\n    script: s\n", `unknown key "docker"`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseArchetype("x.yml", "x", []byte(c.src))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want one containing %q", err, c.want)
+			}
+			var de *Error
+			if !errors.As(err, &de) || !strings.HasPrefix(err.Error(), "x.yml") {
+				t.Fatalf("err %v does not name the file", err)
+			}
+		})
+	}
+}
+
+func TestErrorNamesTheLine(t *testing.T) {
+	_, err := ParseArchetype("x.yml", "x", []byte("archetype: x\nbuild:\n  - name: b\n    memory: 4g\n    script: s\n"))
+	if err == nil || !strings.HasPrefix(err.Error(), "x.yml:4: ") {
+		t.Fatalf("err = %v, want it at x.yml:4", err)
+	}
+	if got := (&Error{Source: "f", Msg: "m"}).Error(); got != "f: m" {
+		t.Fatalf("Error() = %q", got)
+	}
+}
+
+func TestParseOverrides(t *testing.T) {
+	src := `memory:
+  build/build and test: 8000
+  publish/publish image: 2000
+build:
+  - name: lint
+    memory: 1000
+    before: build and test
+    script: make lint
+  - name: build and test
+    script: make test
+dependencies:
+  - name: extra
+    key: [extra.lock]
+    script: fetch
+`
+	o, err := ParseOverrides(OverridesPath, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Memory[StepRef{Build, "build and test"}] != 8000 || o.Memory[StepRef{Publish, "publish image"}] != 2000 {
+		t.Errorf("memory = %v", o.Memory)
+	}
+	if len(o.Steps[Build]) != 2 || o.Steps[Build][0].Before != "build and test" || o.Steps[Build][1].MemoryMB != 0 {
+		t.Errorf("build steps = %+v", o.Steps[Build])
+	}
+}
+
+func TestParseOverridesErrors(t *testing.T) {
+	cases := map[string]struct{ src, want string }{
+		"unknown key":       {"archetype: x\n", `unknown key "archetype"`},
+		"memory list":       {"memory: [1]\n", "memory: is a mapping"},
+		"memory bad ref":    {"memory:\n  build and test: 1\n", "does not name a step"},
+		"memory bad phase":  {"memory:\n  test/x: 1\n", "does not name a step"},
+		"memory empty name": {"memory:\n  build/: 1\n", "does not name a step"},
+		"memory checkout":   {"memory:\n  checkout/c: 1\n", "a checkout step leases no memory"},
+		"memory bad value":  {"memory:\n  build/b: lots\n", "memory in MB"},
+		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "names build/b twice"},
+		"both anchors":      {"build:\n  - name: b\n    before: x\n    after: y\n    script: s\n", "names both before: and after:"},
+		"bad step":          {"build:\n  - name: b\n", "needs a script"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseOverrides(OverridesPath, []byte(c.src))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want one containing %q", err, c.want)
+			}
+		})
+	}
+	if _, err := ParseOverrides(OverridesPath, []byte("")); err == nil {
+		t.Error("an empty overrides file parsed")
+	}
+}
+
+func TestReadRelease(t *testing.T) {
+	f, err := ReadRelease([]byte("archetype: java-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\ncontracts:\n  application: x\n  golden-masters: { from: gm/ }\nrelease-request:\n  - script: echo\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f != (ReleaseFacts{"java-service", true, "gm/"}) {
+		t.Errorf("facts = %+v", f)
+	}
+	if f, _ := ReadRelease([]byte("archetype: oci\n")); f.GoldenMasters {
+		t.Error("golden masters read where none are declared")
+	}
+	if _, err := ReadRelease([]byte("archetype: [")); err == nil {
+		t.Error("a broken release.yml was read")
+	}
+}

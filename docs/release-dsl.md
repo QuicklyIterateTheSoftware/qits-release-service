@@ -1,0 +1,145 @@
+# The release DSL
+
+How qits-release describes a release: its phases, the steps in each, and the memory of each step
+(feature qits-3373, epic qits-3367). The code is `internal/dsl`; the archetypes are
+`internal/archetypes/files/`.
+
+## Two files
+
+- **An archetype** says how a kind of repository releases (`java-service`, `go-library`, …). The
+  ten archetypes ship inside qits-release. A repository names one in `.config/qits/release.yml`
+  with `archetype: <name>`, the same key qits-ci reads.
+- **`.config/qits/release-steps.yml`** is the repository's own changes: memory per step, and steps
+  that replace or add to the archetype's. It is optional.
+
+The overrides are not in `release.yml` because qits-ci refuses an unknown top-level key there
+(`CiReleaseSlotParser`: no run, and the release request hangs). qits-ci never reads
+`release-steps.yml`, and qits-release reads only `archetype:` and `contracts.golden-masters` from
+`release.yml`. So both flows read the same `release.yml` until qits-ci is removed.
+
+A repository with its own `release-request:` or `release:` slots in `release.yml` must repeat
+them as steps in `release-steps.yml`: qits-release does not read the slots.
+
+## Phases
+
+| Phase | Runs on | Memory | What it does |
+|---|---|---|---|
+| `checkout` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
+| `dependencies` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | fetches packages into the volume's shared stores |
+| `build` | the fold | the step's `memory:` | QA: compile, test, reports, image build without push |
+| `publish` | the fold at the release tag | the step's `memory:` | builds and pushes what the release ships |
+
+Checkout and dependencies run as soon as a source branch moves, before any memory is free. Build
+runs when its memory is leased. Publish runs after the tag, on the same worktree, so nothing is set
+up again.
+
+The steps of a phase run one after another, in order. A failed step stops its phase; only a step
+marked `always` (the platform's report step) still runs.
+
+## Steps
+
+```yaml
+archetype: go-service          # an archetype only: its own name
+defaults:                      # optional
+  image: qits/build-images/ci-slot:latest
+  user: build
+  timeout: 1800                # seconds
+checkout:     [ <step>, … ]
+dependencies: [ <step>, … ]
+build:        [ <step>, … ]
+publish:      [ <step>, … ]
+```
+
+| Key | Where | Meaning |
+|---|---|---|
+| `name` | every step, required | Unique within its phase. Overrides name a step as `<phase>/<name>`. |
+| `script` | every step, required | A shell script, run in the worktree. Its exit code is the verdict. |
+| `image` | optional | An image under `qits/build-images/` with a tag or digest. Default: `ci-slot:latest`, which has every tool the archetypes use. |
+| `user` | optional | Never root. Default: `build`, the image's non-root user. |
+| `timeout` | optional | Seconds, 1 to 7200. Default 1800. |
+| `memory` | build and publish: required | The step's memory lease in MB (4 GB is 4000), 1 to 64000. Refused on checkout and dependency steps. |
+| `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
+| `buildkit` | build and publish | The step builds images through BuildKit: it needs `BUILDKIT_HOST` and gets the step's credential as `/tmp/qits-client-id` and `/tmp/qits-client-secret`. |
+| `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
+| `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`. |
+| `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
+
+Every parse error names the file, the line and what to write instead.
+
+## The dependency key
+
+A dependency step runs again only when its key changes. The key is the SHA-256 of the step's
+image, user and script, and of the path and content of every file its `key:` globs match. A glob is
+a path in the worktree: `*`, `?` and `[…]` match within a segment, `**` matches any number of
+segments. `.git`, `node_modules` and `target` are never searched.
+
+The runner keeps the last good key per worktree and step under `/workspace/state` and skips the step
+when it is the same (`dsl.DependencyKey`).
+
+## The volume
+
+The request's volume is mounted at `/workspace` in every step:
+
+| Path | Holds |
+|---|---|
+| `/workspace/git` | the one object store (a bare repository) |
+| `/workspace/fold` | the fold's worktree; build and publish run here |
+| `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
+| `/workspace/auto/<kind>-<hash>` | one worktree per automation |
+| `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
+| `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
+| `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
+| `/workspace/tools/qits/<version>` | the pinned qits CLI |
+| `/workspace/state` | the runner's dependency keys |
+
+Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
+step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,
+`npm_config_store_dir`, `GOMODCACHE` and `GOCACHE`, so every tool uses the shared stores. git
+authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes.
+
+`dsl.Render` gives the text a container runs: the prologue, then the script.
+
+## Memory
+
+- A checkout or dependency step leases nothing and runs under a 1000 MB limit.
+- A build or publish step leases its `memory:`. Its container limit is the same figure.
+- A repository changes a figure in `release-steps.yml` (`memory: { build/build and test: 8000 }`)
+  or by replacing the step. A replacing step without `memory:` keeps the archetype's figure.
+- Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
+
+## The platform's steps
+
+The composer adds these around the declared steps. A **builtin** is a duty qits-release does
+itself, with no container; it names the feature that brings it.
+
+| Phase | Platform step | Kind |
+|---|---|---|
+| checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree | script |
+| checkout | `check lockfile origins`, `check migration versions`, `check go module origins` (after the archetype's checkout steps, so submodules are checked too) | scripts |
+| dependencies | `fetch the qits CLI` (when a step needs it) | script |
+| build | `check application consistency`, `check pact parity` (first) | builtins, qits-3377 |
+| build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
+| build | `check golden-master coverage` (java-service, go-service) | script |
+| build | `submit reports` (last, always) | builtin, qits-3377 |
+| publish | `checkout the tag`, then the three origin checks again | scripts |
+| publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
+
+## Example
+
+`release.yml` names `archetype: java-service`. The repository's suite needs more memory and a smoke
+test after the image build. Its `release-steps.yml`:
+
+```yaml
+memory:
+  build/build and test: 8000
+build:
+  - name: smoke test
+    after: build image
+    memory: 1500
+    script: ./smoke.sh
+```
+
+Its build phase is then: check application consistency, check pact parity, build image (2500 MB),
+smoke test (1500 MB), build and test (8000 MB), check entity-diagram, check golden-master
+coverage, submit reports. The golden files in `internal/archetypes/testdata/golden/` show every
+archetype's whole plan.

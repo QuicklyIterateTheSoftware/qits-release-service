@@ -1,0 +1,75 @@
+// Package archetypes holds the release archetypes qits-release ships: the
+// qits-ci archetypes, rewritten in the release DSL (package dsl) with
+// phases and memory (feature qits-3373).
+package archetypes
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+)
+
+//go:embed files/*.yml
+var files embed.FS
+
+// Names lists the archetypes, sorted.
+func Names() []string {
+	entries, err := fs.ReadDir(files, "files")
+	if err != nil {
+		panic("archetypes: the embedded files cannot be listed: " + err.Error())
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, strings.TrimSuffix(e.Name(), ".yml"))
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Source is where an archetype is shipped, for messages.
+func Source(name string) string {
+	return "qits-release-service/internal/archetypes/files/" + name + ".yml"
+}
+
+// Load parses one archetype. An unknown name is an error that lists the
+// known ones.
+func Load(name string) (dsl.Archetype, error) {
+	b, err := files.ReadFile("files/" + name + ".yml")
+	if err != nil || strings.ContainsAny(name, "/.") {
+		return dsl.Archetype{}, fmt.Errorf("no archetype %q; the archetypes are %s", name, strings.Join(Names(), ", "))
+	}
+	return dsl.ParseArchetype(Source(name), name, b)
+}
+
+// Plan composes a repository's plan from its release.yml and its
+// release-steps.yml (nil when it has none). coverageGate says whether the
+// golden-master coverage check fails the build or only reports.
+func Plan(release, overrides []byte, coverageGate bool) (dsl.Plan, error) {
+	facts, err := dsl.ReadRelease(release)
+	if err != nil {
+		return dsl.Plan{}, err
+	}
+	var arch *dsl.Archetype
+	if facts.Archetype != "" {
+		a, err := Load(facts.Archetype)
+		if err != nil {
+			return dsl.Plan{}, err
+		}
+		arch = &a
+	}
+	var over *dsl.Overrides
+	if overrides != nil {
+		o, err := dsl.ParseOverrides(dsl.OverridesPath, overrides)
+		if err != nil {
+			return dsl.Plan{}, err
+		}
+		over = &o
+	}
+	return dsl.Compose(arch, over, dsl.Inputs{
+		GoldenMasters: facts.GoldenMasters, GoldenMastersFrom: facts.GoldenMastersFrom, CoverageGate: coverageGate,
+	})
+}

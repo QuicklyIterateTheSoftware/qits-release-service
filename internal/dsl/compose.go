@@ -1,0 +1,287 @@
+package dsl
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Owner says who declared a step.
+type Owner string
+
+// The owners.
+const (
+	OwnerPlatform   Owner = "platform"
+	OwnerArchetype  Owner = "archetype"
+	OwnerRepository Owner = "repository"
+)
+
+// Plan is a release, composed: every step of every phase, in order.
+type Plan struct {
+	// Archetype is the archetype composed, "" for none.
+	Archetype string
+	// Phases in the order of Phases; each holds at least the platform's
+	// steps.
+	Phases []PlanPhase
+}
+
+// PlanPhase is one phase of a plan.
+type PlanPhase struct {
+	Phase Phase
+	Steps []PlanStep
+}
+
+// PlanStep is one step of a plan, with everything resolved.
+type PlanStep struct {
+	Phase Phase
+	Name  string
+	Owner Owner
+	// Source is the file that declared the step; "" for the platform's.
+	Source string
+	// Builtin, when set, is a duty qits-release does itself: no container,
+	// no script. Feature names the feature that brings it.
+	Builtin string
+	Feature string
+	// Kind is the output kind of a check-outputs builtin.
+	Kind string
+	// Always: the step runs even when an earlier step of its phase failed.
+	Always bool
+
+	Image          string
+	User           string
+	TimeoutSeconds int
+	// MemoryMB is the memory the step leases; 0 is a 0-MB lease.
+	MemoryMB int
+	// LimitMB is the container's memory limit: MemoryMB, or FixedLimitMB.
+	LimitMB int
+	// Key: the lockfile globs of a dependency step.
+	Key          []string
+	Buildkit     bool
+	QitsCli      bool
+	CheckOutputs []string
+	Script       string
+	// ScriptFile names the embedded file of a platform script.
+	ScriptFile string
+}
+
+// Ref names the step.
+func (s PlanStep) Ref() StepRef { return StepRef{s.Phase, s.Name} }
+
+// Worktrees says where a step runs: "each" (every source and the fold:
+// checkout and dependencies), or "fold" (build and publish).
+func (s PlanStep) Worktrees() string {
+	if s.Phase.Leased() {
+		return "fold"
+	}
+	return "each"
+}
+
+// Inputs are what the composition needs beyond the two files.
+type Inputs struct {
+	// GoldenMasters: release.yml's contracts: declares golden masters,
+	// from GoldenMastersFrom.
+	GoldenMasters     bool
+	GoldenMastersFrom string
+	// CoverageGate: the coverage check fails the build (true) or only
+	// reports.
+	CoverageGate bool
+}
+
+// Compose makes the plan of a repository: its archetype (nil for none) and
+// its overrides (nil for none). It is a pure function.
+func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
+	plan := Plan{}
+	defaults := Defaults{}
+	if arch != nil {
+		plan.Archetype = arch.Name
+		defaults = arch.Defaults
+	}
+	declared := map[Phase][]PlanStep{}
+	for _, phase := range Phases {
+		var steps []PlanStep
+		if arch != nil {
+			for _, s := range arch.Steps[phase] {
+				steps = append(steps, resolve(phase, s, defaults, OwnerArchetype, arch.Source))
+			}
+		}
+		if over != nil {
+			var err error
+			if steps, err = override(phase, steps, over, defaults); err != nil {
+				return Plan{}, err
+			}
+		}
+		declared[phase] = steps
+	}
+	if over != nil {
+		for _, ref := range sortedRefs(over.Memory) {
+			i := slices.IndexFunc(declared[ref.Phase], func(s PlanStep) bool { return s.Name == ref.Name })
+			if i < 0 {
+				return Plan{}, &Error{Source: over.Source, Msg: fmt.Sprintf("memory: names %s, and the plan has no such step; its %s steps are %s", ref, ref.Phase, names(declared[ref.Phase]))}
+			}
+			declared[ref.Phase][i].MemoryMB = over.Memory[ref]
+			declared[ref.Phase][i].LimitMB = over.Memory[ref]
+		}
+	}
+	if len(declared[Build]) == 0 {
+		source := OverridesPath
+		if over != nil {
+			source = over.Source
+		}
+		return Plan{}, &Error{Source: source, Msg: "the plan has no build step; name an archetype in release.yml or declare build: steps here"}
+	}
+	needCli := in.needsCli(plan.Archetype)
+	for _, phase := range Phases {
+		for _, s := range declared[phase] {
+			needCli = needCli || s.QitsCli
+		}
+	}
+	for _, phase := range Phases {
+		plan.Phases = append(plan.Phases, PlanPhase{phase, wrap(phase, declared[phase], plan.Archetype, in, needCli)})
+	}
+	return plan, nil
+}
+
+func (in Inputs) needsCli(archetype string) bool {
+	return slices.Contains(CoverageArchetypes, archetype)
+}
+
+func resolve(phase Phase, s Step, d Defaults, owner Owner, source string) PlanStep {
+	p := PlanStep{
+		Phase: phase, Name: s.Name, Owner: owner, Source: source,
+		Image: first(s.Image, d.Image, DefaultImage), User: first(s.User, d.User, DefaultUser),
+		TimeoutSeconds: firstInt(s.TimeoutSeconds, d.TimeoutSeconds, DefaultTimeoutSeconds),
+		Key:            s.Key, Buildkit: s.Buildkit, QitsCli: s.QitsCli, CheckOutputs: s.CheckOutputs, Script: s.Script,
+	}
+	if phase.Leased() {
+		p.MemoryMB, p.LimitMB = s.MemoryMB, s.MemoryMB
+	} else {
+		p.LimitMB = FixedLimitMB
+	}
+	return p
+}
+
+// override applies a repository's steps of one phase: a step named like
+// one of the archetype's replaces it in place (and keeps its memory when it
+// declares none); any other is added, at before:/after: or at the end.
+func override(phase Phase, steps []PlanStep, over *Overrides, d Defaults) ([]PlanStep, error) {
+	for _, s := range over.Steps[phase] {
+		p := resolve(phase, s, d, OwnerRepository, over.Source)
+		where := fmt.Sprintf("%s step %q", phase, s.Name)
+		if i := slices.IndexFunc(steps, func(x PlanStep) bool { return x.Name == s.Name }); i >= 0 {
+			if s.Before != "" || s.After != "" {
+				return nil, &Error{Source: over.Source, Msg: where + " replaces the archetype's step of that name, which keeps its place; drop before:/after:"}
+			}
+			if phase.Leased() && s.MemoryMB == 0 {
+				p.MemoryMB, p.LimitMB = steps[i].MemoryMB, steps[i].LimitMB
+			}
+			steps[i] = p
+			continue
+		}
+		if phase.Leased() && s.MemoryMB == 0 {
+			return nil, &Error{Source: over.Source, Msg: where + " is a new step and needs memory: in MB (4 GB is 4000)"}
+		}
+		at := len(steps)
+		if anchor := first(s.Before, s.After); anchor != "" {
+			i := slices.IndexFunc(steps, func(x PlanStep) bool { return x.Name == anchor })
+			if i < 0 {
+				return nil, &Error{Source: over.Source, Msg: fmt.Sprintf("%s is placed next to %q, and the %s phase has no such step; its steps are %s", where, anchor, phase, names(steps))}
+			}
+			at = i
+			if s.After != "" {
+				at = i + 1
+			}
+		}
+		steps = slices.Insert(steps, at, p)
+	}
+	return steps, nil
+}
+
+func names(steps []PlanStep) string {
+	if len(steps) == 0 {
+		return "none"
+	}
+	var n []string
+	for _, s := range steps {
+		n = append(n, fmt.Sprintf("%q", s.Name))
+	}
+	return strings.Join(n, ", ")
+}
+
+func sortedRefs(m map[StepRef]int) []StepRef {
+	var refs []StepRef
+	for r := range m {
+		refs = append(refs, r)
+	}
+	slices.SortFunc(refs, func(a, b StepRef) int { return strings.Compare(a.String(), b.String()) })
+	return refs
+}
+
+func first(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func firstInt(v ...int) int {
+	for _, i := range v {
+		if i != 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// Text writes the plan as text: one block per step, its rendered script
+// included. The golden files are this text.
+func (p Plan) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# plan of archetype %q\n", p.Archetype)
+	for _, ph := range p.Phases {
+		fmt.Fprintf(&b, "\n## phase %s (%d steps)\n", ph.Phase, len(ph.Steps))
+		for i, s := range ph.Steps {
+			fmt.Fprintf(&b, "\n### %s %d: %s\n", ph.Phase, i+1, s.Name)
+			fmt.Fprintf(&b, "owner: %s", s.Owner)
+			if s.Source != "" {
+				fmt.Fprintf(&b, " (%s)", s.Source)
+			}
+			b.WriteString("\n")
+			if s.Builtin != "" {
+				fmt.Fprintf(&b, "builtin: %s, brought by %s\n", s.Builtin, s.Feature)
+				if s.Kind != "" {
+					fmt.Fprintf(&b, "kind: %s\n", s.Kind)
+				}
+				if s.Always {
+					b.WriteString("always: true\n")
+				}
+				continue
+			}
+			fmt.Fprintf(&b, "runs on: %s\nimage: %s\nuser: %s\ntimeout: %ds\n", s.Worktrees(), s.Image, s.User, s.TimeoutSeconds)
+			fmt.Fprintf(&b, "lease: %d MB, limit %d MB\n", s.MemoryMB, s.LimitMB)
+			if len(s.Key) > 0 {
+				fmt.Fprintf(&b, "key: %s\n", strings.Join(s.Key, ", "))
+			}
+			if s.Buildkit {
+				b.WriteString("buildkit: true\n")
+			}
+			if s.QitsCli {
+				b.WriteString("qits-cli: true\n")
+			}
+			if s.ScriptFile != "" {
+				fmt.Fprintf(&b, "script: %s\n", s.ScriptFile)
+				continue
+			}
+			b.WriteString("script:\n")
+			for _, line := range strings.Split(strings.TrimSuffix(s.Script, "\n"), "\n") {
+				if line == "" {
+					b.WriteString("\n")
+				} else {
+					b.WriteString("  " + line + "\n")
+				}
+			}
+		}
+	}
+	return b.String()
+}
