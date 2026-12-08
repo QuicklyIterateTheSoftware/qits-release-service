@@ -65,9 +65,10 @@ type Config struct {
 	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
 	CLIPackage, CLIVersion string
 	// ToolsImage is the step image that carries this service's binary, for
-	// the lockfile origin check (QITS_RELEASE_TOOLS_IMAGE): under
-	// qits/build-images/, with a tag or a digest. Empty: the check cannot
-	// run, and no build starts.
+	// the checks that read a worktree (QITS_RELEASE_TOOLS_IMAGE, default
+	// DefaultToolsImage): under qits/build-images/, with a tag or a digest.
+	// Each request resolves it to a digest once (internal/imagepins), as
+	// qits-ci does with its step images, so a moving tag is safe.
 	ToolsImage string
 	// ShadowTrigger turns on the shadow listener (qits-3380), which mirrors
 	// every release request of the Java flow (QITS_RELEASE_SHADOW_TRIGGER:
@@ -96,6 +97,12 @@ type Ingress struct {
 }
 
 // toolsImageRule is an image under qits/build-images/ with a tag or digest.
+// DefaultToolsImage is the tools image when no setting names one: the
+// name qits-build-images-oci moves on each release, like every
+// qits/build-images/<x>:latest the steps name. A fixed version tag in the
+// setting breaks once the registry collects it.
+const DefaultToolsImage = "qits/build-images/release-tools:latest"
+
 var toolsImageRule = regexp.MustCompile(`^qits/build-images/[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$`)
 
 // ShadowPrefix is the event name prefix when QITS_EVENTSTREAM_NAME_PREFIX
@@ -142,7 +149,7 @@ func Load() (Config, error) {
 	}
 	c.Domain = get("QITS_DOMAIN", "")
 	c.CLIPackage, c.CLIVersion = get("QITS_ARTIFACTS_CLI_PACKAGE", ""), get("QITS_ARTIFACTS_CLI_VERSION", "")
-	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", ""); c.ToolsImage != "" && !toolsImageRule.MatchString(c.ToolsImage) {
+	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", DefaultToolsImage); !toolsImageRule.MatchString(c.ToolsImage) {
 		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
 	}
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
