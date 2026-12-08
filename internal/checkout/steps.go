@@ -180,7 +180,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, nil
 	}
 	if !found {
-		return false, s.lost(ctx, w, run, "qits-system holds its lease no more")
+		return s.lost(ctx, w, run, "qits-system holds its lease no more")
 	}
 	switch l.State {
 	case system.Queued, system.Granted:
@@ -204,7 +204,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	if l.Detail != "" {
 		why += ": " + l.Detail
 	}
-	return false, s.lost(ctx, w, run, why)
+	return s.lost(ctx, w, run, why)
 }
 
 // ending follows a superseded step until its lease is gone.
@@ -277,14 +277,16 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 }
 
 // lost runs a step again whose lease ended without a verdict, at most
-// MaxAttempts times in all; then the step fails with the reason.
-func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) error {
+// MaxAttempts times in all; then the step fails with the reason. requeued
+// says it runs again: its worktree starts nothing else before it, so the
+// steps keep their order.
+func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) (requeued bool, err error) {
 	if run.Attempt >= s.maxAttempts() {
-		return s.fail(ctx, w, run, fmt.Sprintf("the runner lost the step %d times; the last time %s", run.Attempt, why))
+		return false, s.fail(ctx, w, run, fmt.Sprintf("the runner lost the step %d times; the last time %s", run.Attempt, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
 	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt = StepQueued, run.Attempt+1, nil, nil, nil
-	return s.saveStep(ctx, run)
+	return true, s.saveStep(ctx, run)
 }
 
 // fail fails a step. When it belongs to the worktree's newest move, the

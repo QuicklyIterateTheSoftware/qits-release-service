@@ -1,0 +1,756 @@
+package checkout_test
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+)
+
+// clock is a test's time, moved by hand.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func (f *fixture) clock() *clock {
+	// A second ahead: the rows the database stamps are due at once.
+	c := &clock{t: time.Now().UTC().Add(time.Second)}
+	f.s.Now = c.now
+	return c
+}
+
+// step is the newest run of a step in the worktree of kind.
+func (f *fixture) step(id, kind, name string) checkout.StepView {
+	f.t.Helper()
+	w := f.worktree(id, kind)
+	for _, s := range f.steps(id) {
+		if s.WorktreeID == w.ID && s.Step == name {
+			return s
+		}
+	}
+	f.t.Fatalf("no step %s in %s:%s", name, kind, f.describe())
+	return checkout.StepView{}
+}
+
+func detail(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func code(n int) *int { return &n }
+
+// leaseOf answers the lease a step holds.
+func (f *fixture) leaseOf(s checkout.StepView) string {
+	f.t.Helper()
+	if s.LeaseID == nil {
+		f.t.Fatalf("%s holds no lease (%s): %s", s.Step, s.State, detail(s.Detail))
+	}
+	return *s.LeaseID
+}
+
+// exit lets a step's lease exit with code.
+func (f *fixture) exit(id, kind, name string, c int, oom bool) {
+	f.t.Helper()
+	f.sys.set(f.leaseOf(f.step(id, kind, name)), system.Exited, code(c), oom)
+	f.pass()
+}
+
+// folded opens a request with no sources and folds it once.
+func (f *fixture) folded() (store.ReleaseRequest, string) {
+	r := f.open(requests.Pending)
+	sha := f.fold(r, requests.Folded, nil)
+	return f.request(r.ID), sha
+}
+
+// A volume qits-system does not hold is asked for again, later each time;
+// a held one is lined up with the fold.
+func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.sys.holdErr = system.Unreachable("holdWorkVolume")
+	r, _ := f.folded()
+	f.pass()
+	v := f.view(r.ID).Volume
+	if v.State != checkout.VolumeCommissioning || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "asked again") {
+		t.Fatalf("%+v", v)
+	}
+	if len(f.view(r.ID).Worktrees) != 0 {
+		t.Fatal("worktrees without a volume")
+	}
+	f.pass()
+	if len(f.sys.holds) != 1 {
+		t.Fatalf("asked again before it was due: %v", f.sys.holds)
+	}
+	c.add(11 * time.Second)
+	f.pass()
+	if v := f.view(r.ID).Volume; v.Attempts != 2 {
+		t.Fatalf("%+v", v)
+	}
+	f.sys.holdErr = nil
+	c.add(time.Hour)
+	f.pass()
+	v = f.view(r.ID).Volume
+	if v.State != checkout.VolumeHeld || v.Attempts != 0 || v.Detail != nil || *v.TargetID != "target-1" {
+		t.Fatalf("%+v", v)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Path != "/workspace/fold" {
+		t.Fatalf("%+v", w)
+	}
+	if !strings.Contains(strings.Join(f.bus.names(), ","), "shadow."+events.NameCheckoutChanged) {
+		t.Fatalf("events: %v", f.bus.names())
+	}
+}
+
+// A work key qits-system would refuse is never asked for.
+func TestAWorkKeyQitsSystemWouldRefuseIsNotAskedFor(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	if _, err := f.s.DB.Exec(f.ctx, "update release_request set qualified_id = 'qx_rr_1' where id = $1", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "not one qits-system takes") || len(f.sys.holds) != 0 {
+		t.Fatalf("%+v %v", v, f.sys.holds)
+	}
+}
+
+// When the request ends its live steps end, and then the volume goes; a
+// volume still in use or a qits-system that does not answer is asked again.
+func TestTheVolumeGoesWhenTheRequestEnds(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	checkoutStep := f.step(r.ID, checkout.KindFold, "checkout")
+	lease := f.leaseOf(checkoutStep)
+
+	f.setState(r.ID, requests.Withdrawn, nil)
+	f.sys.releaseErr = system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "steps to end") {
+		t.Fatalf("%+v", v)
+	}
+	if f.sys.ended[lease] != checkout.ReasonSuperseded {
+		t.Fatalf("the running step's lease was not ended: %v", f.sys.ended)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Left {
+		t.Fatalf("%+v", w)
+	}
+	// The lease ends; the step is superseded; the volume is asked to go.
+	f.sys.set(lease, system.Ended, nil, false)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSuperseded {
+		t.Fatalf("%+v", s)
+	}
+	c.add(11 * time.Second)
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "WORK_VOLUME_IN_USE") {
+		t.Fatalf("%+v", v)
+	}
+	f.sys.releaseErr = nil
+	c.add(time.Hour)
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased || len(f.sys.releases) != 2 {
+		t.Fatalf("%+v %v", v, f.sys.releases)
+	}
+	for _, s := range f.steps(r.ID) {
+		if s.State == checkout.StepQueued || s.State == checkout.StepLeased {
+			t.Fatalf("a step lives on: %+v", s)
+		}
+	}
+}
+
+// A request that ends before its volume was held lets it go at once.
+func TestARequestThatEndsBeforeItsVolumeLetsItGo(t *testing.T) {
+	f := newFixture(t)
+	f.sys.holdErr = system.Unreachable("holdWorkVolume")
+	r := f.open(requests.Pending)
+	f.pass()
+	f.setState(r.ID, requests.Withdrawn, nil)
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A step runs through its lease's states to its verdict; the checkout's
+// verdict records the commit the worktree reached. Steps of one worktree
+// run one at a time.
+func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
+	f := newFixture(t)
+	r, sha := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepLeased || s.Attempt != 1 {
+		t.Fatalf("%+v", s)
+	}
+	l := f.sys.leaseList()
+	if len(l) != 1 {
+		t.Fatalf("%d leases at once in one worktree", len(l))
+	}
+	spec := l[0]
+	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.Env["QITS_TOKEN_SUBJECT"] != checkout.TokenSubject || spec.Env["QITS_CI_SHA"] != sha ||
+		spec.Env["QITS_WORKTREE"] != "/workspace/fold" || spec.Env["QITS_CI_BRANCH"] != r.FoldBranch || spec.WorkKey != "rel-qx-rr-1" ||
+		spec.Image != "registry.qits.example.org/qits/build-images/ci-slot:latest" || spec.User != "build" ||
+		spec.Env["GOPROXY"] != "https://registry.qits.example.org/artifacts/go/go,https://mirror.qits.example.org/mirror/go/golang,off" ||
+		spec.OwnerRef != "step-"+itoa(s.ID)+"-1" || strings.Contains(spec.Env["QITS_RELEASE_STEP"], gitserver.Token) {
+		t.Fatalf("%+v", spec)
+	}
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning || s.StartedAt == nil {
+		t.Fatalf("%+v", s)
+	}
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepSucceeded || *s.ExitCode != 0 || *s.OOMKilled || s.FinishedAt == nil || f.sys.ended[*s.LeaseID] != checkout.ReasonExited {
+		t.Fatalf("%+v", s)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.Sha == nil || *w.Sha != sha {
+		t.Fatalf("%+v", w)
+	}
+	// The lockfile check is owed; the next step asks for its lease.
+	if o := f.step(r.ID, checkout.KindFold, "check lockfile origins"); o.State != checkout.StepOwed || !strings.Contains(detail(o.Detail), "no build may start") {
+		t.Fatalf("%+v", o)
+	}
+	m := f.step(r.ID, checkout.KindFold, "check migration versions")
+	if m.State != checkout.StepLeased {
+		t.Fatalf("%+v", m)
+	}
+	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InDependencies {
+		t.Fatalf("%+v", w)
+	}
+	dep := f.sys.leaseList()[3]
+	if _, ok := dep.Env["QITS_TOKEN"]; ok || dep.MemoryMB != 0 {
+		t.Fatalf("a dependency step got the token or memory: %+v", dep)
+	}
+	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
+		t.Fatalf("%+v", w)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func eventOf(name string) eventstream.Event { return eventstream.Event{Name: name} }
+
+// A step that fails fails its worktree with the end of its log, a bearer
+// in it redacted, and skips the rest of its move. One the kernel killed
+// for its memory says so.
+func TestAFailedStepFailsItsWorktree(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		exit   int
+		oom    bool
+		logErr error
+		want   string
+	}{
+		{"exit 1", 1, false, nil, "fatal: no\n<redacted>"},
+		{"oom-killed", 137, true, nil, "the kernel killed it for its memory"},
+		{"no log", 2, false, system.ErrLogNotConnected, "its log cannot be read here"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.folded()
+			f.pass()
+			f.pass()
+			s := f.step(r.ID, checkout.KindFold, "checkout")
+			f.sys.logs[*s.LeaseID] = "fetching\nfatal: no\n" + gitserver.Token + "\n"
+			f.sys.logErr = c.logErr
+			f.exit(r.ID, checkout.KindFold, "checkout", c.exit, c.oom)
+			s = f.step(r.ID, checkout.KindFold, "checkout")
+			if s.State != checkout.StepFailed || *s.ExitCode != int32(c.exit) || *s.OOMKilled != c.oom || !strings.Contains(detail(s.Detail), c.want) ||
+				strings.Contains(detail(s.Detail), gitserver.Token) {
+				t.Fatalf("%+v %s", s, detail(s.Detail))
+			}
+			w := f.worktree(r.ID, checkout.KindFold)
+			if w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "checkout/checkout failed") {
+				t.Fatalf("%+v", w)
+			}
+			if d := f.step(r.ID, checkout.KindFold, "fetch"); d.State != checkout.StepSkipped {
+				t.Fatalf("%+v", d)
+			}
+			// A new fold moves the failed worktree on.
+			f.fold(f.request(r.ID), requests.Folded, nil)
+			f.pass()
+			if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Generation != 2 {
+				t.Fatalf("%+v", w)
+			}
+		})
+	}
+}
+
+// A lease qits-system refuses for good fails the step; one it did not
+// answer is asked again under the same owner ref; one whose answer was
+// lost is found, not made twice.
+func TestALeaseRefusedOrUnanswered(t *testing.T) {
+	f := newFixture(t)
+	f.sys.startErr = system.Unreachable("createLease")
+	r, _ := f.folded()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") {
+		t.Fatalf("%+v", s)
+	}
+	f.sys.startErr = nil
+	f.sys.existing = true
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepLeased || len(f.sys.leaseList()) != 1 || f.sys.get(*s.LeaseID).OwnerRef != "step-"+itoa(s.ID)+"-1" {
+		t.Fatalf("%+v %v", s, f.sys.leaseList())
+	}
+
+	g := newFixture(t)
+	g.sys.startErr = system.Refusal("createLease", 400, "INVALID_SPEC")
+	r, _ = g.folded()
+	g.pass()
+	s = g.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "refused the step's lease") {
+		t.Fatalf("%+v", s)
+	}
+	if w := g.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+		t.Fatalf("%+v", w)
+	}
+
+	// LEASE_EXISTS with no lease listed: asked again.
+	h := newFixture(t)
+	h.sys.existing, h.sys.hide = true, true
+	r, _ = h.folded()
+	h.pass()
+	if s := h.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepStarting || !strings.Contains(detail(s.Detail), "lists none") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A lease that ends without a verdict (the runner went) runs its step
+// again, at most three times; then the step fails with the reason.
+func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	for attempt := 1; attempt <= checkout.DefaultMaxAttempts; attempt++ {
+		s := f.step(r.ID, checkout.KindFold, "checkout")
+		if s.Attempt != int32(attempt) || s.State != checkout.StepLeased {
+			t.Log(detail(s.Detail))
+			t.Fatalf("attempt %d: %+v", attempt, s)
+		}
+		if attempt == 1 {
+			f.sys.set(*s.LeaseID, system.Failed, nil, false)
+		} else {
+			f.sys.set(*s.LeaseID, system.Ended, nil, false)
+		}
+		f.pass()
+		f.pass()
+	}
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 3 times") {
+		t.Log(f.describe())
+		t.Fatalf("%+v", s)
+	}
+	if len(f.sys.leaseList()) != 3 {
+		t.Fatalf("%d leases", len(f.sys.leaseList()))
+	}
+
+	// A lease qits-system no longer knows is lost too.
+	g := newFixture(t)
+	g.s.MaxAttempts = 1
+	r, _ = g.folded()
+	g.pass()
+	g.pass()
+	g.sys.hide = true
+	g.pass()
+	if s := g.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "holds its lease no more") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A lease that cannot be read is read again; nothing changes meanwhile.
+func TestALeaseThatCannotBeReadIsReadAgain(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.sys.stepErr = system.Unreachable("getLease")
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+	f.sys.stepErr = nil
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A newer move of a source supersedes its queued steps at once and ends its
+// running dependency step; a running checkout step finishes first.
+func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.fold(r, requests.Folded, nil)
+	f.pass()
+	f.pass()
+	// The checkout runs when the source moves: it finishes, the queued ones go.
+	old := f.step(r.ID, checkout.KindSource, "checkout")
+	f.repo.Commit("ticket/qits-1", "a.go", "2\n")
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	if s := f.steps(r.ID); !hasState(s, old.WorktreeID, 1, "fetch", checkout.StepSuperseded) {
+		t.Fatalf("the queued fetch was not superseded:%s", f.describe())
+	}
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State != checkout.StepQueued {
+		t.Fatalf("the new checkout started beside the old: %+v", s)
+	}
+	f.sys.set(*old.LeaseID, system.Exited, code(0), false)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+	// Through the move's checks to its dependency step.
+	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+		f.exit(r.ID, checkout.KindSource, name, 0, false)
+	}
+	dep := f.step(r.ID, checkout.KindSource, "fetch")
+	if dep.State != checkout.StepLeased || dep.Generation != 2 {
+		t.Fatalf("%+v", dep)
+	}
+	f.sys.set(*dep.LeaseID, system.Running, nil, false)
+	f.pass()
+	f.sys.endErr = system.Unreachable("endLease")
+	f.repo.Commit("ticket/qits-1", "a.go", "3\n")
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepEnding {
+		t.Fatalf("%+v", s)
+	}
+	f.sys.endErr = nil
+	f.pass()
+	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
+		t.Fatalf("the running dependency step's lease was not ended: %v", f.sys.ended)
+	}
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State != checkout.StepQueued {
+		t.Fatalf("the newer move started before the old lease ended: %+v", s)
+	}
+	f.sys.set(*dep.LeaseID, system.Ended, nil, false)
+	f.pass()
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepSuperseded {
+		t.Fatalf("%+v", s)
+	}
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func hasState(steps []checkout.StepView, worktree, generation int64, name, state string) bool {
+	for _, s := range steps {
+		if s.WorktreeID == worktree && s.Generation == generation && s.Step == name && s.State == state {
+			return true
+		}
+	}
+	return false
+}
+
+func stepAt(steps []checkout.StepView, id int64) checkout.StepView {
+	for _, s := range steps {
+		if s.ID == id {
+			return s
+		}
+	}
+	return checkout.StepView{}
+}
+
+// A source that leaves the request leaves its worktree; its steps end.
+func TestASourceThatLeavesEndsItsSteps(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	f.repo.Commit("ticket/qits-2", "b.go", "1\n")
+	r := f.open(requests.Pending, "ticket/qits-1", "ticket/qits-2")
+	f.fold(r, requests.Folded, nil)
+	f.pass()
+	f.pass()
+	if _, err := f.s.DB.Exec(f.ctx, "delete from release_request_source where request_id = $1 and branch = 'ticket/qits-2'", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	var left checkout.WorktreeView
+	for _, w := range f.view(r.ID).Worktrees {
+		if w.Name == "ticket/qits-2" {
+			left = w
+		}
+	}
+	if left.State != checkout.Left || !strings.Contains(detail(left.Detail), "left the request") {
+		t.Fatalf("%+v", left)
+	}
+	for _, s := range f.steps(r.ID) {
+		if s.WorktreeID == left.ID && s.State != checkout.StepSuperseded && s.State != checkout.StepEnding {
+			t.Fatalf("%+v", s)
+		}
+	}
+}
+
+// A branch the githost takes but a step does not folds; only its own
+// worktree is not checked out, and says why.
+func TestAnUnsafeBranchIsNotCheckedOut(t *testing.T) {
+	f := newFixture(t)
+	head := f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	r := f.open(requests.Pending, "ticket/$(touch x)")
+	f.fold(r, requests.Folded, nil)
+	if err := f.q.SetSourceHead(f.ctx, store.SetSourceHeadParams{RequestID: r.ID, Branch: "ticket/$(touch x)", HeadSha: &head}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindSource)
+	if w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "characters a step does not take") || !strings.HasPrefix(w.Path, "/workspace/src/") {
+		t.Fatalf("%+v", w)
+	}
+	for _, l := range f.sys.leaseList() {
+		if l.Env["QITS_WORKTREE"] == w.Path {
+			t.Fatal("the unsafe branch got a lease")
+		}
+	}
+}
+
+// A githost that does not answer holds the plan and a source's head until
+// it does; a commit without release.yml fails its worktree with the reason.
+func TestAGithostThatIsDown(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.gh.setDown(true)
+	f.fold(r, requests.Folded, nil)
+	if _, err := f.s.DB.Exec(f.ctx, "update release_request_source set head_sha = null where request_id = $1", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindFold)
+	if w.State != checkout.Waiting || !strings.Contains(detail(w.Detail), "once the githost answers") {
+		t.Fatalf("%+v", w)
+	}
+	if len(f.view(r.ID).Worktrees) != 1 || f.view(r.ID).Volume.SyncedSha != nil {
+		t.Fatalf("a source whose head was not read: %+v", f.view(r.ID))
+	}
+	f.gh.setDown(false)
+	f.pass()
+	if src := f.worktree(r.ID, checkout.KindSource); src.WantedSha == nil || *src.WantedSha != f.repo.Head("ticket/qits-1") {
+		t.Fatalf("%+v", src)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout {
+		t.Fatalf("%+v", w)
+	}
+
+	// A fold without release.yml.
+	g := newFixture(t)
+	r = g.open(requests.Pending)
+	g.repo.Commit(r.FoldBranch, "x", "1")
+	gitserver.Git(t, g.repo.Bare(), "update-ref", "refs/heads/"+r.FoldBranch, orphan(t, g.repo))
+	sha := g.repo.Head(r.FoldBranch)
+	g.setState(r.ID, requests.Folded, &sha)
+	g.pass()
+	if w := g.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "release.yml is not in the repository") {
+		t.Fatalf("%+v", w)
+	}
+}
+
+// orphan is a commit with one file and no release files.
+func orphan(t *testing.T, repo *gitserver.Repo) string {
+	tree := gitserver.Git(t, repo.Bare(), "mktree")
+	return gitserver.Git(t, repo.Bare(), "commit-tree", tree, "-m", "empty")
+}
+
+// The githost down while a step waits to start: it waits. Down while a
+// dependency step asks what changed: the step runs.
+func TestAGithostDownAroundTheSteps(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
+	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
+		t.Fatalf("%+v", w)
+	}
+	// The same commit again (a re-fold to the same tip) skips the fetch.
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"c.txt": "c"})
+	f.pass()
+	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+		f.exit(r.ID, checkout.KindFold, name, 0, false)
+	}
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepSkipped || !strings.Contains(detail(s.Detail), "no file of its key") {
+		t.Fatalf("%+v", s)
+	}
+	// Now the githost cannot say what changed: the fetch runs.
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"d.txt": "d"})
+	f.pass()
+	for _, name := range []string{"checkout", "check migration versions"} {
+		f.exit(r.ID, checkout.KindFold, name, 0, false)
+	}
+	f.gh.setDown(true)
+	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+	f.gh.setDown(false)
+	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	// A cut-off list of changes runs it too.
+	f.gh.truncated = true
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"e.txt": "e"})
+	f.pass()
+	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+		f.exit(r.ID, checkout.KindFold, name, 0, false)
+	}
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Without the service's bearer a checkout step waits for it.
+func TestACheckoutStepWaitsForTheBearer(t *testing.T) {
+	f := newFixture(t)
+	f.s.Tokens = tokens("")
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "bearer") {
+		t.Fatalf("%+v", s)
+	}
+	f.s.Tokens = tokens(gitserver.Token)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// An automation needs a kind that can name a worktree, and a fold.
+func TestAddAutomationRefusals(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	for _, kind := range []string{"", "Bump", "a/b", "../x", "a b", strings.Repeat("a", 41)} {
+		if _, err := f.s.AddAutomation(f.ctx, r.ID, kind); err == nil || !strings.Contains(err.Error(), "not an automation kind") {
+			t.Fatalf("%q: %v", kind, err)
+		}
+	}
+	if _, err := f.s.AddAutomation(f.ctx, r.ID, "bump"); err == nil || !strings.Contains(err.Error(), "no fold") {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AddAutomation(f.ctx, "none", "bump"); err == nil {
+		t.Fatal("an unknown request")
+	}
+	f.fold(r, requests.Folded, nil)
+	w, err := f.s.AddAutomation(f.ctx, r.ID, "bump")
+	if err != nil || !strings.HasPrefix(w.Path, "/workspace/auto/bump-") || w.Generation != 1 {
+		t.Fatalf("%+v %v", w, err)
+	}
+	again, err := f.s.AddAutomation(f.ctx, r.ID, "bump")
+	if err != nil || again.ID != w.ID || again.Generation != 1 {
+		t.Fatalf("%+v %v", again, err)
+	}
+}
+
+// Run passes on its ticker and at once when kicked, until its context
+// ends; a request change on the bus kicks it.
+func TestRunPassesWhenKicked(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() { f.s.Run(ctx, time.Hour); close(done) }()
+	kick := checkout.KickingBus{Bus: f.bus, Checkout: f.s}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.view(r.ID).Volume == nil || f.view(r.ID).Volume.State != checkout.VolumeHeld {
+		if time.Now().After(deadline) {
+			t.Fatal("never held")
+		}
+		if _, err := kick.Publish(ctx, eventOf("shadow."+events.NameStateChanged)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	// A pass that fails is logged; Run goes on.
+	f.s.DB.Close()
+	ctx, cancel = context.WithTimeout(f.ctx, 50*time.Millisecond)
+	defer cancel()
+	f.s.Run(ctx, 10*time.Millisecond)
+	if err := f.s.Pass(f.ctx); err == nil {
+		t.Fatal("a pass on a closed database")
+	}
+}
+
+// The platform's settings and the names a step's address is made of are
+// checked.
+func TestThePlatformIsChecked(t *testing.T) {
+	good := checkout.NewPlatform("example.org", "qits-cli", "2026.1208.1")
+	if err := good.Check(); err != nil || good.GithostURL != "https://githost.qits.example.org" {
+		t.Fatal(err)
+	}
+	for _, p := range []checkout.Platform{
+		checkout.NewPlatform("", "", ""),
+		checkout.NewPlatform("example.org;x", "", ""),
+		checkout.NewPlatform("Example.org", "", ""),
+		{Domain: "example.org", GithostURL: "http://githost.qits.example.org"},
+		{Domain: "example.org", GithostURL: "https://u:p@githost.qits.example.org"},
+		{Domain: "example.org", GithostURL: "https://githost.qits.example.org/x"},
+		{Domain: "example.org", GithostURL: "https://githost.qits.example.org?x=1"},
+		{Domain: "example.org", GithostURL: "://"},
+		checkout.NewPlatform("example.org", "qits cli", "1"),
+		checkout.NewPlatform("example.org", "qits", "$(x)"),
+	} {
+		if err := p.Check(); err == nil {
+			t.Errorf("%+v passed", p)
+		}
+	}
+	if _, err := good.RepositoryURL("qits", "../x"); err == nil {
+		t.Fatal("a name with a path")
+	}
+	if u, err := good.RepositoryURL("qits", "qits-x"); err != nil || u != "https://githost.qits.example.org/git/qits/qits-x" {
+		t.Fatal(u, err)
+	}
+	for _, b := range []string{"ticket/qits-1", "main", "rel/qx-rr-1/fold", "a.b_c-d"} {
+		if !checkout.SafeBranch(b) {
+			t.Errorf("%q refused", b)
+		}
+	}
+	for _, b := range []string{"", "-x", ".x", "a..b", "a//b", "a/.b", "a/", "a.", "a.lock", "a.lock/b", "a b", "a;b", "$(x)", "ä"} {
+		if checkout.SafeBranch(b) {
+			t.Errorf("%q passed", b)
+		}
+	}
+}

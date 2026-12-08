@@ -417,6 +417,9 @@ func (f *fixture) fold(r store.ReleaseRequest, state string, files map[string]st
 		f.t.Fatal(err)
 	}
 	for _, src := range sources {
+		if !checkout.SafeBranch(src.Branch) {
+			continue
+		}
 		head := f.repo.Head(src.Branch)
 		if head == "" {
 			continue
