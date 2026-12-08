@@ -351,7 +351,7 @@ func TestTheOriginsCommand(t *testing.T) {
 		t.Fatalf("an argument: %d %v", code, ok)
 	}
 	// Every builtin the plan runs in a container is a command of the binary.
-	for _, b := range []string{dsl.BuiltinLockfileOrigins, dsl.BuiltinConsistency} {
+	for _, b := range []string{dsl.BuiltinLockfileOrigins, dsl.BuiltinConsistency, dsl.BuiltinPactParity} {
 		name, ok := dsl.ToolCommand(b)
 		if _, has := tools[name]; !ok || !has {
 			t.Fatalf("%s: the binary has no command %q", b, name)

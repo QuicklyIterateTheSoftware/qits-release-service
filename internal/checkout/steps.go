@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -164,7 +165,15 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 // whose answer was lost is found, not made twice.
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) error {
-	step, err := s.runnable(step)
+	extra, err := s.toolEnv(ctx, r, run, step)
+	if errors.Is(err, errUnreachable) {
+		run.Detail = ptr(clip("Waiting for the githost to read what the step needs: " + err.Error()))
+		return s.saveStep(ctx, run)
+	}
+	if err != nil {
+		return s.fail(ctx, w, run, FailPlan, err.Error())
+	}
+	step, err = s.runnable(step)
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
@@ -172,6 +181,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	maps.Copy(l.Env, extra)
 	if getsToken(step) {
 		// A token of the step's own, never the service's bearer. One from an
 		// earlier ask is deleted first; the sweep deletes it if that fails.

@@ -120,10 +120,13 @@ roles.
 - **The checks that read the worktree** run as 0-MB platform steps with no token: this service's
   binary in the image `QITS_RELEASE_TOOLS_IMAGE`, one command each. The lockfile origin check
   (`qits-release-service check-lockfile-origins`) runs before any build step; the consistency check
-  (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) starts the build phase.
-  Without that image the fold fails at the first of them.
-- **The other builtins** (check pact parity, submit reports) run through the `checkout.Builtins`
-  seam. None is built yet, so each is OWED.
+  (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) and the pact parity check
+  (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. The parity check's
+  counterpart is another repository: this service reads its pacts through the githost and hands
+  them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
+  first of them.
+- **The other builtins** (submit reports) run through the `checkout.Builtins` seam. None is built
+  yet, so each is OWED.
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the

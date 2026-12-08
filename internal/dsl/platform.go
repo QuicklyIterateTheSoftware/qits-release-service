@@ -128,6 +128,7 @@ func originChecks(phase Phase) []PlanStep {
 var toolCommands = map[string]string{
 	BuiltinLockfileOrigins: "check-lockfile-origins",
 	BuiltinConsistency:     "check-application-consistency",
+	BuiltinPactParity:      "check-pact-parity",
 }
 
 // ToolCommand is the binary's command that runs builtin in a container;

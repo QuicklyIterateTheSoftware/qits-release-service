@@ -117,6 +117,27 @@ func TestProjectRepositories(t *testing.T) {
 	}
 }
 
+func TestTags(t *testing.T) {
+	f := &fake{status: 200, body: `{"id":"r1","tags":[{"name":"2026.101.1","commitSha":"x"},{"name":"v2"}]}`}
+	c := f.client(t)
+	tags, err := c.Tags(ctx, "r1")
+	if err != nil || strings.Join(tags, ",") != "2026.101.1,v2" || f.seen.URL.Path != "/githost/api/repositories/r1/tags" {
+		t.Fatalf("tags = %v, %v (%s)", tags, err, f.seen.URL.Path)
+	}
+	f.status, f.body = 404, ""
+	if _, err := c.Tags(ctx, "r1"); !errors.Is(err, githost.ErrNotFound) {
+		t.Errorf("404: %v", err)
+	}
+	f.status, f.body = 500, "boom"
+	if _, err := c.Tags(ctx, "r1"); err == nil || errors.Is(err, githost.ErrNotFound) {
+		t.Errorf("500: %v", err)
+	}
+	f.status, f.body = 200, "["
+	if _, err := c.Tags(ctx, "r1"); err == nil || !strings.Contains(err.Error(), "tag list that is no JSON") {
+		t.Errorf("bad JSON: %v", err)
+	}
+}
+
 func TestFile(t *testing.T) {
 	f := &fake{status: 200, body: `{"binary":false,"content":"feature_freeze: 2\n"}`}
 	c := f.client(t)

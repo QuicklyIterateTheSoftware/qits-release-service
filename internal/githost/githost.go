@@ -159,6 +159,33 @@ func (c *Client) ProjectRepositories(ctx context.Context, project string) ([]Rep
 	return answer.Repositories, nil
 }
 
+// Tags reads the names of a repository's tags; ErrNotFound when there is
+// no such repository.
+func (c *Client) Tags(ctx context.Context, repoID string) ([]string, error) {
+	var answer struct {
+		Tags []struct {
+			Name string `json:"name"`
+		} `json:"tags"`
+	}
+	status, body, err := c.do(ctx, http.MethodGet, "/githost/api/repositories/"+url.PathEscape(repoID)+"/tags", nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusNotFound:
+		return nil, ErrNotFound
+	case status != http.StatusOK:
+		return nil, answered(status, body)
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, fmt.Errorf("githost: a tag list that is no JSON: %w", err)
+	}
+	names := make([]string, 0, len(answer.Tags))
+	for _, t := range answer.Tags {
+		names = append(names, t.Name)
+	}
+	return names, nil
+}
+
 // File reads one text file at rev; ErrNotFound when the repository, the
 // revision or the path is not there.
 func (c *Client) File(ctx context.Context, repoID, rev, path string) (string, error) {

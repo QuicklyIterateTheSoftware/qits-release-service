@@ -1,0 +1,97 @@
+package parity
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
+)
+
+// Command is the binary's command that runs the check in a step container.
+const Command = "check-pact-parity"
+
+// EnvCounterpart names the environment value that carries the counterpart
+// this service read (Encode).
+const EnvCounterpart = "QITS_PACT_COUNTERPART"
+
+// The bounds of the files the step reads: release.yml, and each pact (a
+// pact is data, and qits-landing-app's largest was 1.5 MB at qits-2465).
+const (
+	maxRelease = 1 << 20
+	maxPact    = 32 << 20
+)
+
+var (
+	repositoryRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	commitRule     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+// Main runs the check on the fold in the worktree QITS_WORKTREE names, for
+// the repository QITS_CI_REPO_NAME at QITS_CI_SHA, against the counterpart
+// in QITS_PACT_COUNTERPART. It answers 0 when parity holds or nothing is to
+// be checked, 1 when the fold is refused or a file cannot be read, 2 when
+// the environment is wrong.
+func Main(getenv func(string) string, stdout, stderr io.Writer) int {
+	repository, sha := getenv("QITS_CI_REPO_NAME"), getenv("QITS_CI_SHA")
+	if !repositoryRule.MatchString(repository) || !commitRule.MatchString(sha) {
+		fmt.Fprintln(stderr, "qits-release: QITS_CI_REPO_NAME or QITS_CI_SHA is not what a step is told")
+		return 2
+	}
+	root, code := tool.Worktree(getenv, stderr)
+	if code != 0 {
+		return code
+	}
+	defer root.Close()
+	cannot := func(err error) int {
+		fmt.Fprintln(stderr, "qits-release: the pact parity check cannot read the fold:", err)
+		return 1
+	}
+	release, err := tool.ReadFile(root, ReleasePath, maxRelease)
+	if err == nil && release == nil {
+		err = errors.New(ReleasePath + " is not in the worktree")
+	}
+	if err != nil {
+		return cannot(err)
+	}
+	c, err := ReadContracts(release)
+	if err != nil {
+		return cannot(err)
+	}
+	if c == nil || c.Mirror == nil {
+		fmt.Fprintln(stdout, "qits-release: "+repository+" declares no contracts.mirror, so pact parity is not checked")
+		return 0
+	}
+	counterpart, err := Decode(getenv(EnvCounterpart))
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the counterpart's pacts were not handed to this step:", err)
+		return 2
+	}
+	if counterpart.Repository != c.Mirror.Repository {
+		fmt.Fprintf(stderr, "qits-release: the counterpart handed to this step is %s, and the fold mirrors %s\n", counterpart.Repository, c.Mirror.Repository)
+		return 2
+	}
+	files := map[string][]byte{}
+	for _, p := range PactPaths(repository, c) {
+		if files[p], err = tool.ReadFile(root, p, maxPact); err != nil {
+			return cannot(err)
+		}
+	}
+	v := Check(Read(repository, "the fold "+sha, c, files), counterpart)
+	if v.Refusal != "" {
+		for i, line := range strings.Split(v.Refusal, "\n") {
+			if i == 0 {
+				line = "qits-release: this fold is refused: " + line
+			}
+			fmt.Fprintln(stderr, line)
+		}
+		return 1
+	}
+	fmt.Fprintln(stdout, "qits-release: pact parity holds between "+repository+" and "+c.Mirror.Repository)
+	if v.Note != "" {
+		fmt.Fprintln(stdout, "qits-release: "+v.Note)
+	}
+	return 0
+}

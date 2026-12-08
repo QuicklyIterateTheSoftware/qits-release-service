@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -19,7 +20,7 @@ var beforeBuild = []string{"checkout", "check lockfile origins", "check migratio
 
 // buildChecks are the platform's checks the build phase starts with, each a
 // 0-MB step in the tools image.
-var buildChecks = []string{"check application consistency"}
+var buildChecks = []string{"check application consistency", "check pact parity"}
 
 // through lets each named step of the fold's worktree exit 0.
 func (f *fixture) through(id string, names ...string) {
@@ -45,6 +46,22 @@ func (f *fixture) building() (store.ReleaseRequest, string) {
 	r, sha := f.prepared()
 	f.through(r.ID, buildChecks...)
 	return r, sha
+}
+
+// started is the lease the fold's step asked for.
+func (f *fixture) started(id, name string) system.StepLease {
+	f.t.Helper()
+	s := f.run(f.step(id, checkout.KindFold, name))
+	if s.OwnerRef == nil {
+		f.t.Fatalf("%s asked for no lease: %+v", name, s)
+	}
+	for _, l := range f.sys.leaseList() {
+		if l.OwnerRef == *s.OwnerRef {
+			return l
+		}
+	}
+	f.t.Fatalf("no lease for %s", name)
+	return system.StepLease{}
 }
 
 // verdictOf is the stored build verdict of the request's fold at sha.
@@ -488,10 +505,13 @@ func text(p *string) string {
 	return *p
 }
 
-// The builtin steps run through Builtins. One it does not run, or with no
-// Builtins at all, is OWED and the verdict BLOCKED; one that fails fails
-// the build; one that cannot run now is asked again.
+// The builtin steps this service runs itself go through Builtins (here
+// the output check after a step with check-outputs). One it does not run,
+// or with no Builtins at all, is OWED and the verdict BLOCKED; one that
+// fails fails the build; one that cannot run now is asked again.
 func TestTheBuiltinSteps(t *testing.T) {
+	withCheck := strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    check-outputs: [entity-diagram]\n", 1)
+	const check = "check entity-diagram"
 	for _, c := range []struct {
 		name  string
 		set   func(*builtins)
@@ -500,44 +520,77 @@ func TestTheBuiltinSteps(t *testing.T) {
 		state string
 	}{
 		{"none", nil, true, requests.VerdictBlocked, checkout.StepOwed},
-		{"owed", func(b *builtins) { b.owed = map[string]bool{"check pact parity": true} }, false, requests.VerdictBlocked, checkout.StepOwed},
-		{"failed", func(b *builtins) { b.fail = map[string]bool{"check pact parity": true} }, false, requests.VerdictRed, checkout.StepFailed},
+		{"owed", func(b *builtins) { b.owed = map[string]bool{check: true} }, false, requests.VerdictBlocked, checkout.StepOwed},
+		{"failed", func(b *builtins) { b.fail = map[string]bool{check: true} }, false, requests.VerdictRed, checkout.StepFailed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
+			f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
 			if c.none {
 				f.s.Builtins = nil
 			} else {
 				c.set(f.s.Builtins.(*builtins))
 			}
 			r, sha := f.building()
-			if s := f.step(r.ID, checkout.KindFold, "check pact parity"); s.State != c.state {
+			f.exit(r.ID, checkout.KindFold, "build", 0, false)
+			if s := f.step(r.ID, checkout.KindFold, check); s.State != c.state {
 				t.Fatalf("%+v", s)
 			}
-			if c.state == checkout.StepFailed {
-				if v := f.verdictOf(r.ID, sha); v.State != c.want {
-					t.Fatalf("%+v", v)
-				}
-				return
-			}
-			f.exit(r.ID, checkout.KindFold, "build", 0, false)
-			if v := f.verdictOf(r.ID, sha); v.State != c.want || *v.Reason != checkout.StepOwed {
+			if v := f.verdictOf(r.ID, sha); v.State != c.want || c.state == checkout.StepOwed && *v.Reason != checkout.StepOwed {
 				t.Fatalf("%+v", v)
 			}
 		})
 	}
 	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
 	b := f.s.Builtins.(*builtins)
-	b.broken = map[string]bool{"check pact parity": true}
+	b.broken = map[string]bool{check: true}
 	r, _ := f.building()
-	if s := f.step(r.ID, checkout.KindFold, "check pact parity"); s.State != checkout.StepQueued {
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, check); s.State != checkout.StepQueued {
 		t.Fatalf("%+v", s)
 	}
 	b.mu.Lock()
 	b.broken = nil
 	b.mu.Unlock()
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, check); s.State != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// The pact parity check of a repository that declares a mirror is told
+// its counterpart, read here at the counterpart's newest release; a
+// githost that cannot be read keeps it waiting. Without a mirror it is
+// told nothing more than any step.
+func TestThePactParityCheckIsToldItsCounterpart(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.prepared()
+	f.through(r.ID, buildChecks[0])
+	if _, ok := f.started(r.ID, "check pact parity").Env[parity.EnvCounterpart]; ok {
+		t.Fatal("a counterpart without a mirror")
+	}
+
+	f = newFixture(t)
+	mirror := "artifacts: []\ncontracts:\n  pacts:\n    qits-ci-service: { packages: [maven] }\n  mirror: { repository: qits-x, framework: pact-go }\n"
+	f.repo.Commit("main", ".config/qits/release.yml", mirror)
+	f.repo.Commit("main", "pacts/qits-x_qits-ci-service.json", string(`{"provider":{"name":"qits-ci-service"},"interactions":[]}`))
+	f.repo.Tag("2026.101.1")
+	r, _ = f.prepared()
+	f.gh.setDown(true)
+	f.through(r.ID, buildChecks[0])
+	s := f.step(r.ID, checkout.KindFold, "check pact parity")
+	if s.LeaseID != nil || !strings.Contains(detail(s.Detail), "Waiting for the githost") {
+		t.Fatalf("%+v", s)
+	}
+	f.gh.setDown(false)
+	f.pass()
+	env := f.started(r.ID, "check pact parity").Env
+	side, err := parity.Decode(env[parity.EnvCounterpart])
+	if err != nil || side.Repository != "qits-x" || side.At != "release 2026.101.1" || side.Unavailable != "" || len(side.Failures) != 0 {
+		t.Fatalf("%+v %v", side, err)
+	}
+	if _, ok := env["QITS_TOKEN"]; ok || !strings.Contains(env["QITS_RELEASE_STEP"], "exec qits-release-service check-pact-parity") {
+		t.Fatal("not the tool step")
 	}
 }

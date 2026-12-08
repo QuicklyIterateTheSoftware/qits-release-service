@@ -41,6 +41,10 @@ type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
 	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+	// ProjectRepositories and Tags find the pact parity check's
+	// counterpart and its newest release.
+	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
+	Tags(ctx context.Context, repoID string) ([]string, error)
 }
 
 // The volume states.

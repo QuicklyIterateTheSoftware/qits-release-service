@@ -36,6 +36,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
+	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -57,6 +58,7 @@ func main() {
 var tools = map[string]tool.Main{
 	origins.Command:     origins.Main,
 	consistency.Command: consistency.Main,
+	parity.Command:      parity.Main,
 }
 
 // command runs the binary's command args names, when it names one. ok says

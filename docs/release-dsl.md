@@ -173,7 +173,7 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script |
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
-| build | `check pact parity` (second) | builtin, qits-3377; not built yet, so OWED |
+| build | `check pact parity` (second) | builtin in a container, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
 | build | `submit reports` (last, always) | builtin, qits-3377; not built yet, so OWED |
@@ -227,6 +227,36 @@ It runs like the lockfile check: `qits-release-service check-application-consist
 `QITS_RELEASE_TOOLS_IMAGE`, a 0-MB platform step with no token, reading `QITS_WORKTREE` and
 `QITS_CI_REPO_NAME`. The worktree is opened through an `os.Root`, so a link out of it is refused.
 
+### The pact parity check
+
+`check pact parity` (qits-2465, `internal/parity`) is qits-ci's `CiPactParity` and
+`CiPactParityInputs`, with the same rules. Two consumers that name each other in
+`contracts.mirror` record the same operations against every provider, or exclude them. For the
+gated repository A with `mirror.repository: B`: B's operations must be made by A always; A's must be
+made by B only when B's `release.yml` at its newest release names A, else the check says it skipped
+that direction. What B demands is read at its newest release; what it offers is that release and
+the folds of its open release requests. Frameworks: `pact-go`, `pact-js`, `pact-jvm`, all pact v4,
+the operation in `interactions[].comments.references.qits-call.operationId`.
+
+The check is split by what reads what:
+
+- **The gated side** is the fold: the step reads `release.yml` and the declared
+  `pacts/<repository>_<provider>.json` in the worktree, through an `os.Root`, each pact at most
+  32 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
+  step with no token, reading `QITS_WORKTREE`, `QITS_CI_REPO_NAME` and `QITS_CI_SHA`.
+- **The counterpart** is another repository, which the step cannot read: qits-release reads it
+  through the githost before the step starts. B is found by name in the request's project; its
+  newest release is its highest version tag (numbers separated by dots); its `release.yml` and pacts
+  are read at `refs/tags/<version>`, and the open folds are qits-release's own open requests of B.
+  What it read goes to the step as JSON in `QITS_PACT_COUNTERPART` (at most 96 KiB; a bigger one
+  fails the step with reason `PLAN`). The pacts themselves never reach the step, only the
+  operations they name. A read the githost cannot answer keeps the step waiting.
+
+A refusal is the heading line `qits-release: this fold is refused: pact parity between A and B
+fails (contracts.mirror):`, one line per problem, and exit 1. It differs from qits-ci's only where
+it names the service ("this qits-release reads …") and the way out ("run this request's build
+again" for "retry this run with qits ci retry"); qits-release always lists B's open requests.
+
 ## Builtins and the verdict
 
 A builtin other than the checks that run in a container runs through `checkout.Builtins`, inside qits-release, on
@@ -235,7 +265,7 @@ build verdict fails closed: it is `GREEN` only when every step of the plan has a
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 What must plug in:
 
-- qits-3377 (still owed): `check pact parity` (qits-ci `CiPactParity`), `submit reports` (in the shadow run it must not
+- qits-3377 (still owed): `submit reports` (in the shadow run it must not
   submit anywhere).
 - qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
 

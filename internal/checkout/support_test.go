@@ -104,6 +104,24 @@ func (g *gitGithost) Changes(_ context.Context, _, commit, base string) (githost
 	return c, nil
 }
 
+// ProjectRepositories answers the one repository, qits-x, as repo-1.
+func (g *gitGithost) ProjectRepositories(context.Context, string) ([]githost.Repository, error) {
+	if err := g.fail(); err != nil {
+		return nil, err
+	}
+	name := "qits-x"
+	return []githost.Repository{{ID: "repo-old", Name: &name, Archived: true}, {ID: "repo-1", Name: &name}}, nil
+}
+
+// Tags answers the repository's tags.
+func (g *gitGithost) Tags(context.Context, string) ([]string, error) {
+	if err := g.fail(); err != nil {
+		return nil, err
+	}
+	out, err := g.git("tag", "--list")
+	return strings.Fields(out), err
+}
+
 // fakeSystem is qits-system for the tests. Each refusal can be set; with
 // run set, a lease runs its step at once as the runner would: bash with
 // the step's environment, /workspace moved to the volume directory.

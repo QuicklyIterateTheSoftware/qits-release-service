@@ -196,6 +196,18 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			// The pact parity check's counterpart: its newest release tag.
+			Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: "a repository with the release tag", OperationID: "listTags",
+			Client: client, Consumes: []string{"tags[].name"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				tags, err := on(base).Tags(ctx, op.Params["repoId"])
+				if err == nil && len(tags) == 0 {
+					err = errors.New("no tag")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
 			// The base of a fold whose heads name no commit for main.
 			Trigger: contracts.OnOperation("listReleaseRequestChanges"), State: "a repository with a side branch",
 			OperationID: "getBranch", Client: client, Consumes: []string{"sha"},
