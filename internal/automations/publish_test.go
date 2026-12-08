@@ -78,7 +78,7 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 	f.env = map[string]string{
 		"QITS_WORKTREE": f.wt, "QITS_CI_SHA": f.base, "QITS_CI_BRANCH": foldBranch,
 		EnvRef: "refs/heads/rel/x-rr-1/auto/" + kind, "QITS_CI_REPOSITORY_URL": f.remote.URL,
-		"QITS_TOKEN": gitserver.Token, "QITS_TOKEN_SUBJECT": "ci-run-1",
+		"QITS_TOKEN": gitserver.Token, "QITS_TOKEN_SUBJECT": "ci-run-1", "QITS_DOMAIN": domain,
 	}
 	for k, v := range (Rules{Kind: kind, Paths: paths, Item: "qits-12"}).Env() {
 		f.env[k] = v
@@ -438,10 +438,11 @@ func TestVerify(t *testing.T) {
 // A bump commits the message the service composed, verbatim; a bump
 // without one, or with a subject no bump writes, is refused.
 func TestBumpMessage(t *testing.T) {
-	f := newFixture(t, "dependency-bump", []string{"go.mod"}, "go.mod", "module x\n")
+	f := newFixture(t, "dependency-bump", []string{"Dockerfile"}, "Dockerfile", "FROM qits/a:1\n")
 	f.env[EnvBump] = "true"
+	f.env[EnvChanges] = "[]"
 	f.env[EnvRef] = "refs/heads/rel/x-rr-1/auto/dependency-bump"
-	f.write(f.wt, "go.mod", "module x\n\nrequire y v1\n")
+	f.write(f.wt, "Dockerfile", "FROM qits/a:2\n")
 	f.refused(2, "a bump's message is the service's")
 	f.env[EnvMessage] = "chore(qits-12): update dependency bump\n"
 	f.refused(2, "no commit message the publish step writes")
@@ -449,7 +450,7 @@ func TestBumpMessage(t *testing.T) {
 	if code := f.publish(); code != 0 {
 		t.Fatal(f.stderr.String())
 	}
-	commit := f.pushed("dependency-bump", "go.mod")
+	commit := f.pushed("dependency-bump", "Dockerfile")
 	if got := f.server("cat-file", "commit", commit); !strings.HasSuffix(got, "\n\n"+strings.TrimRight(f.env[EnvMessage], "\n")) {
 		t.Fatalf("%q", got)
 	}

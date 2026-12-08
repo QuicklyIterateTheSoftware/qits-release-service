@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,6 +117,9 @@ type Rules struct {
 	// Run is what the kind's run step is told beyond a step's environment
 	// (the dependency bump's changes); never the publish step.
 	Run map[string]string
+	// Changes are a bump's changes, which the publish step plans the
+	// manifest edits of again (manifests.go).
+	Changes []Change
 }
 
 // The environment of the publish step.
@@ -127,6 +131,7 @@ const (
 	EnvItem     = "QITS_AUTOMATION_ITEM"
 	EnvRef      = "QITS_AUTOMATION_REF"
 	EnvMessage  = "QITS_AUTOMATION_MESSAGE"
+	EnvChanges  = "QITS_AUTOMATION_CHANGES"
 	// envRepo names the publish step's own repository to its stage.
 	envRepo = "QITS_AUTOMATION_REPOSITORY"
 )
@@ -145,6 +150,10 @@ func (r Rules) Env() map[string]string {
 	}
 	if r.Message != "" {
 		env[EnvMessage] = r.Message
+	}
+	if r.Bump {
+		raw, _ := json.Marshal(r.Changes)
+		env[EnvChanges] = string(raw)
 	}
 	return env
 }
@@ -188,6 +197,13 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 	}
 	if r.Bump && r.Message == "" {
 		return r, fmt.Errorf("%s is empty, and a bump's message is the service's", EnvMessage)
+	}
+	if r.Bump {
+		raw := getenv(EnvChanges)
+		if len(raw) > maxRunEnv || json.Unmarshal([]byte(raw), &r.Changes) != nil ||
+			slices.ContainsFunc(r.Changes, func(c Change) bool { return CheckChange(c, getenv("QITS_DOMAIN")) != nil }) {
+			return r, fmt.Errorf("%s is no change list the publish step plans", EnvChanges)
+		}
 	}
 	if len(r.Paths) == 0 && len(r.Gitlinks) == 0 {
 		return r, fmt.Errorf("%s and %s name nothing the kind may commit", EnvPaths, EnvGitlinks)

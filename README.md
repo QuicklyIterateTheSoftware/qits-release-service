@@ -208,8 +208,18 @@ as steps of the request.
   `qits changelog bump-message` (the docs store, with this service's bearer). It fails the kind,
   naming why, on a refusal, and waits when the githost or the docs store does not answer. The run
   step is told the change list, the exact files it may commit and the two npm registries through
-  its environment, and only edits manifests and lockfiles (Java's editors, verbatim). The publish
-  step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with
+  its environment, and only refreshes lockfiles (npm, pnpm, `go get`), edits Dockerfiles and
+  makes a pact adopt (Java's editors). The manifest edits are decided in Go
+  (`internal/automations/manifests.go`), by the service on the fold's files from the githost
+  before the run and again by the publish step on its own copy of the fold: a pom property moves
+  only when every use of it in every tracked pom, read with an XML parser, is the `<version>` of an
+  internal dependency, plugin, parent or extension, and it is defined once, under
+  `<project><properties>`; go.mod is read strictly (no `replace`, `exclude` or quoted path naming
+  the module); package.json with a JSON parser (no alias, `npm:` specifier, override or
+  resolution naming the package). The publish step commits a planned pom and go.mod as the plan
+  says, and refuses a manifest the run left otherwise: a package.json must be the fold's with only
+  the planned specifiers set, and no other manifest may change. A pact adopt's poms are not
+  recomputed (`bump-pact-adopt.awk` copies an internal pin). The publish step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with
   Java's body and changelogs. The estate pins need no run step: this service reads each sibling's
   newest release from the githost. Their message has Java's subject and body, but not the
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,

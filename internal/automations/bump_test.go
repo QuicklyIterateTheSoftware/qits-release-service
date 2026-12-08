@@ -160,7 +160,26 @@ func inputs(changes ...Change) bumpInputs {
 	return bumpInputs{changes: changes, item: "qits-12", registry: "https://registry.qits.wohlben.eu", mirror: "https://mirror.qits.wohlben.eu",
 		gitmodules: "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n",
 		tags:       func(string, string) (string, error) { return "", errors.New("no tags here") },
-		changelog:  func(string, string) (string, error) { return "", changelogs.ErrNotFound }}
+		changelog:  func(string, string) (string, error) { return "", changelogs.ErrNotFound },
+		read:       files(nil)}
+}
+
+// files reads a fold's files from a map.
+func files(m map[string]string) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		content, ok := m[p]
+		if !ok {
+			return nil, refusef("the fold tracks no %s", p)
+		}
+		return []byte(content), nil
+	}
+}
+
+// usesPom is a pom whose dependency gid:aid reads ${prop}.
+func usesPom(prop, coords string) string {
+	g, a, _ := strings.Cut(coords, ":")
+	return "<project>\n  <properties>\n    <" + prop + ">1.0</" + prop + ">\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>" + g +
+		"</groupId>\n      <artifactId>" + a + "</artifactId>\n      <version>${" + prop + "}</version>\n    </dependency>\n  </dependencies>\n</project>\n"
 }
 
 // The plan: the exact files the bump may commit, the gitlinks it sets, Java's
@@ -185,6 +204,9 @@ func TestPlanBump(t *testing.T) {
 		"qits-ui 1.1.0":    "- ui\n\nassociated tickets: `qits-10`",
 	}
 	in.changelog = func(repo, v string) (string, error) { return logs[repo+" "+v], nil }
+	in.tree = []string{"pom.xml", "web/package.json", "go.mod", "Dockerfile"}
+	in.read = files(map[string]string{"pom.xml": usesPom("qits-x.version", "eu.wohlben.qits:qits-x"),
+		"web/package.json": `{"dependencies":{"@qits/ui":"1.0.0"}}`, "go.mod": "module m\n\nrequire qits.wohlben.eu/x v0.20261201.1\n"})
 	rules, err := planBump(in, domain)
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +235,9 @@ func TestPlanBump(t *testing.T) {
 	if rules.Run[EnvBumpCommitPaths] != strings.Join(rules.Paths, "\n") || rules.Run[EnvBumpRegistry] != in.registry || rules.Run[EnvBumpMirror] != in.mirror {
 		t.Fatal(rules.Run)
 	}
-	if _, err := rulesFrom(func(k string) string { return rules.Env()[k] }); err != nil {
+	env := rules.Env()
+	env["QITS_DOMAIN"] = domain
+	if _, err := rulesFrom(func(k string) string { return env[k] }); err != nil {
 		t.Fatal(err)
 	}
 	// No changelog, no ticket: the bare subject, the body alone.
@@ -491,6 +515,7 @@ func TestBumpMavenFixture(t *testing.T) {
 		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-y", "3", "4", "dependency:eu.wohlben.qits:qits-y"),
 		chg(EcoDocker, "Dockerfile", "qits/build-images/go", "1", "2", ""))
 	in.tree = []string{"pom.xml", "sub/pom.xml", "Dockerfile"}
+	in.read = files(map[string]string{"pom.xml": pom, "sub/pom.xml": "<project/>\n"})
 	rules, err := planBump(in, domain)
 	if err != nil {
 		t.Fatal(err)
@@ -518,6 +543,7 @@ func TestBumpPactAdoptFixture(t *testing.T) {
 	in := inputs(chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-n-pacts-p", "", "2", "pact-adopt:eu.wohlben.qits:qits-n-pacts-p"))
 	in.tree = []string{"pom.xml", "a/pom.xml", "b/pom.xml"}
 	in.poms = map[string]string{"pom.xml": root, "a/pom.xml": sub, "b/pom.xml": "<project/>\n"}
+	in.read = files(in.poms)
 	rules, err := planBump(in, domain)
 	if err != nil {
 		t.Fatal(err)
@@ -582,6 +608,7 @@ func TestBumpGoFixture(t *testing.T) {
 	f := newFixture(t, "dependency-bump", nil, "go.mod", read("go.mod"), "go.sum", read("go.sum"), "main.go", read("main.go"))
 	in := inputs(chg(EcoGo, "go.mod", module, "v0.20261201.1", "2026.1204.81632", ""))
 	in.tree = []string{"go.mod", "go.sum", "main.go"}
+	in.read = files(map[string]string{"go.mod": read("go.mod")})
 	rules, err := planBump(in, domain)
 	if err != nil {
 		t.Fatal(err)
@@ -669,6 +696,7 @@ func TestBumpNpmFixture(t *testing.T) {
 	f := newFixture(t, "dependency-bump", nil, "web/package.json", read("package.json"), "web/package-lock.json", read("package-lock.json"))
 	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
 	in.registry, in.mirror = srv.URL, srv.URL
+	in.read = files(map[string]string{"web/package.json": read("package.json")})
 	rules, err := planBump(in, domain)
 	if err != nil {
 		t.Fatal(err)
@@ -728,69 +756,4 @@ func TestBumpRunRefuses(t *testing.T) {
 			t.Errorf("%v: %v %s", c.env, err, out)
 		}
 	}
-}
-
-// The thing edited is the thing named (review of qits-3378): a property is
-// moved only when the named internal dependency uses it as its version and
-// no third-party one does, in any tracked pom; a dependency's location is
-// its name; a step told otherwise refuses, naming the coordinate, and edits
-// nothing.
-func TestBumpEditsOnlyWhatItNames(t *testing.T) {
-	dep := func(g, a, v string) string {
-		return "    <dependency>\n      <groupId>" + g + "</groupId>\n      <artifactId>" + a + "</artifactId>\n      <version>" + v + "</version>\n    </dependency>\n"
-	}
-	pom := func(deps ...string) string {
-		return "<project>\n  <properties>\n    <shared.version>1</shared.version>\n  </properties>\n  <dependencies>\n" + strings.Join(deps, "") + "  </dependencies>\n</project>\n"
-	}
-	k, _ := KindOf("dependency-bump")
-	for _, c := range []struct {
-		name, root, sub, change, want string
-	}{
-		{"a third party shares the property", pom(dep("eu.wohlben.qits", "x", "${shared.version}")), pom(dep("org.apache", "commons", "${shared.version}")),
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
-			"org.apache:commons, outside the platform's own groups, uses it too"},
-		{"a plugin of Maven's shares it", pom(dep("eu.wohlben.qits", "x", "${shared.version}")), "<project><build><plugins>\n<plugin>\n<artifactId>maven-surefire-plugin</artifactId>\n<version>${shared.version}</version>\n</plugin>\n</plugins></build></project>\n",
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
-			"org.apache.maven.plugins:maven-surefire-plugin, outside"},
-		{"no dependency uses the property", pom(dep("eu.wohlben.qits", "x", "3")), "<project/>\n",
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
-			"no <dependency>, <plugin> or <parent> eu.wohlben.qits:x uses it"},
-		{"another dependency uses it", pom(dep("eu.wohlben.qits", "y", "${shared.version}")), "<project/>\n",
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
-			"no <dependency>, <plugin> or <parent> eu.wohlben.qits:x uses it"},
-		{"the name is not the location", pom(dep("org.apache", "commons", "1")), "<project/>\n",
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"dependency:org.apache:commons"}]`,
-			"whose name eu.wohlben.qits:x is not its location's org.apache:commons"},
-		{"a third-party group", pom(dep("org.apache", "commons", "${shared.version}")), "<project/>\n",
-			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"org.apache:commons","to":"2","location":"property:shared.version"}]`,
-			"only the platform's own Maven groups"},
-		{"a third-party npm package", "<project/>\n", "<project/>\n",
-			`[{"ecosystem":"npm","manifestPath":"pom.xml","name":"react","to":"2"}]`, "only the platform's own npm scope"},
-		{"a third-party image", "<project/>\n", "<project/>\n",
-			`[{"ecosystem":"docker","manifestPath":"pom.xml","name":"library/alpine","to":"2"}]`, "only the platform's own images"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, "dependency-bump", nil, "pom.xml", c.root, "sub/pom.xml", c.sub)
-			cmd := exec.Command("bash", "-c", "set -eu\ncd \"$QITS_WORKTREE\"\n"+k.Script)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "QITS_WORKTREE=" + f.wt, "QITS_DOMAIN=" + domain,
-				EnvBumpRegistry + "=https://r", EnvBumpMirror + "=https://m", EnvBumpChanges + "=" + c.change,
-				EnvBumpPoms + "=pom.xml\nsub/pom.xml", EnvBumpCommitPaths + "=pom.xml"}
-			out, err := cmd.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), c.want) {
-				t.Fatalf("%v %s", err, out)
-			}
-			if st := gitserverStatus(t, f.wt); st != "" {
-				t.Fatalf("a refused bump edited %q", st)
-			}
-		})
-	}
-}
-
-func gitserverStatus(t *testing.T, wt string) string {
-	t.Helper()
-	out, err := exec.Command("git", "-C", wt, "status", "--porcelain").CombinedOutput()
-	if err != nil {
-		t.Fatal(err, string(out))
-	}
-	return strings.TrimSpace(string(out))
 }

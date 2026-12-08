@@ -104,8 +104,7 @@ func CheckChange(c Change, domain string) error {
 	switch {
 	case !versionChars.MatchString(c.To):
 		return refusef("refusing an implausible version: %s", c.To)
-	case m == "" || strings.HasPrefix(m, "/") || strings.HasPrefix(m, "-") || strings.Contains(m, "..") ||
-		!manifestChars.MatchString(m) || !safePath(m):
+	case m == "" || strings.Contains(m, "..") || !manifestChars.MatchString(m) || !argSafe(m):
 		return refusef("refusing an implausible manifest: %s", m)
 	case !fromChars.MatchString(text(c.From)):
 		return refusef("refusing an implausible from version of %s", c.Name)
@@ -116,7 +115,7 @@ func CheckChange(c Change, domain string) error {
 		if !mavenName.MatchString(c.Name) {
 			return refusef("refusing an implausible dependency: %s", c.Name)
 		}
-		if group, _, _ := strings.Cut(c.Name, ":"); group != internalMavenGroup && !strings.HasPrefix(group, internalMavenGroup+".") {
+		if group, _, _ := strings.Cut(c.Name, ":"); !internalGroup(group) {
 			return refusef("refusing to bump %s: only the platform's own Maven groups (%s) are bumped", c.Name, internalMavenGroup)
 		}
 		if base != "pom.xml" {
@@ -271,6 +270,8 @@ type bumpInputs struct {
 	// (read only when a pact adopt needs them).
 	tree []string
 	poms map[string]string
+	// read answers a tracked file's content at the fold.
+	read func(string) ([]byte, error)
 	// tags resolves a gitlink: the commit of the sibling's tag, "" when the
 	// sibling or the tag is not there.
 	tags func(sibling, tag string) (string, error)
@@ -282,6 +283,11 @@ type bumpInputs struct {
 	// gitmodules is the fold's .gitmodules: a gitlink bump sets only the
 	// path of the submodule its name is.
 	gitmodules string
+}
+
+// internalGroup is the platform's own Maven group or one of its subgroups.
+func internalGroup(group string) bool {
+	return group == internalMavenGroup || strings.HasPrefix(group, internalMavenGroup+".")
 }
 
 // planBump is the bump's rules: the exact files it may commit, the
@@ -367,6 +373,12 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 				"from": c.From, "to": c.To, "location": c.Location})
 		}
 	}
+	// The manifest edits are decided here, before anything runs, and again
+	// by the publish step on its own copy of the fold (manifests.go).
+	if _, err := planManifests(in.changes, poms, in.read); err != nil {
+		return rules, err
+	}
+	rules.Changes = in.changes
 	for p := range paths {
 		rules.Paths = append(rules.Paths, p)
 	}
@@ -692,6 +704,21 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 				in.poms[p] = content
 			}
 		}
+	}
+	read := map[string][]byte{}
+	in.read = func(p string) ([]byte, error) {
+		if b, ok := read[p]; ok {
+			return b, nil
+		}
+		if !slices.Contains(f.tree, p) {
+			return nil, refusef("refusing the bump: the fold tracks no %s", p)
+		}
+		content, err := s.Githost.File(ctx, r.RepoID, a.Sha, p)
+		if err != nil {
+			return nil, githostErr(p, err)
+		}
+		read[p] = []byte(content)
+		return read[p], nil
 	}
 	in.tags = func(sibling, tag string) (string, error) {
 		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)

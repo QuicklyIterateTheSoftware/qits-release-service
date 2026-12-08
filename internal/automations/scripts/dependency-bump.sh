@@ -50,107 +50,9 @@ printf '%s' "$QITS_BUMP_CHANGES" | jq -r '
 ' > "$work"/bump-changes.txt
 count=$(grep -c '' "$work"/bump-changes.txt)
 
-# --- the four edits, anchored and counted --------------------------------------------
+# --- the docker and pact-adopt edits, anchored and counted ----------------------------
 # Not a global sed: a bump must change the one element it names or fail loudly. Every
 # program exits non-zero unless it matched EXACTLY once.
-cat > "$work"/bump-property.awk <<'AWK'
-# <name>...</name> inside a <properties> block, and nowhere else.
-BEGIN { n = 0; inprops = 0; open = "<" prop ">"; shut = "</" prop ">" }
-{
-  if (index($0, "<properties>") > 0) inprops = 1
-  if (inprops == 1) {
-    s = index($0, open)
-    if (s > 0) {
-      e = index($0, shut)
-      if (e > s) {
-        $0 = substr($0, 1, s + length(open) - 1) to substr($0, e)
-        n++
-      }
-    }
-  }
-  if (index($0, "</properties>") > 0) inprops = 0
-  print
-}
-END {
-  if (n != 1) {
-    printf("matched %d <%s> properties, expected 1\n", n, prop) > "/dev/stderr"
-    exit 3
-  }
-}
-AWK
-
-# qits-3378: who uses ${prop} as its version. One `<groupId>:<artifactId>` line per <dependency>,
-# <plugin> or <parent> block, in any pom, whose own <version> is exactly ${prop}. Blocks nest (a
-# plugin's dependencies, a dependency's exclusions), so each open tag pushes a frame and its close
-# pops it; an <exclusion> is a frame that is never printed. A plugin with no groupId is Maven's
-# own, org.apache.maven.plugins.
-cat > "$work"/bump-property-users.awk <<'AWK'
-function field(tag,   v) {
-  if (match($0, "<" tag ">[^<]*</" tag ">")) {
-    v = substr($0, RSTART + length(tag) + 2, RLENGTH - 2 * length(tag) - 5)
-    if (d > 0 && f[d, tag] == "") f[d, tag] = v
-  }
-}
-BEGIN { d = 0; want = "${" prop "}" }
-{
-  if (match($0, /<(dependency|plugin|parent|exclusion)>/)) {
-    d++
-    k[d] = substr($0, RSTART + 1, RLENGTH - 2)
-    f[d, "groupId"] = ""; f[d, "artifactId"] = ""; f[d, "version"] = ""
-  }
-  field("groupId"); field("artifactId"); field("version")
-  if (d > 0 && match($0, /<\/(dependency|plugin|parent|exclusion)>/)) {
-    if (k[d] != "exclusion" && f[d, "version"] == want) {
-      g = f[d, "groupId"]
-      if (g == "" && k[d] == "plugin") g = "org.apache.maven.plugins"
-      print g ":" f[d, "artifactId"]
-    }
-    d--
-  }
-}
-AWK
-
-cat > "$work"/bump-dependency.awk <<'AWK'
-# The <version> of the one <dependency> or <parent> block carrying this g:a.
-function strip(text, tag) { sub("<" tag ">", "", text); sub("</" tag ">", "", text); return text }
-BEGIN { n = 0; nb = 0; inblock = 0; bad = 0 }
-{
-  if (inblock == 0 && ($0 ~ /<dependency>/ || $0 ~ /<parent>/)) { inblock = 1; nb = 0; g = ""; a = "" }
-  if (inblock == 0) { print; next }
-  nb++
-  buf[nb] = $0
-  if (match($0, /<groupId>[^<]*<\/groupId>/)) g = strip(substr($0, RSTART, RLENGTH), "groupId")
-  if (match($0, /<artifactId>[^<]*<\/artifactId>/)) a = strip(substr($0, RSTART, RLENGTH), "artifactId")
-  if ($0 ~ /<\/dependency>/ || $0 ~ /<\/parent>/) {
-    if (g == gid && a == aid) {
-      hits = 0
-      for (i = 1; i <= nb; i++) {
-        if (buf[i] ~ /<version>[^<]*<\/version>/) {
-          sub(/<version>[^<]*<\/version>/, "<version>" to "</version>", buf[i])
-          hits++
-        }
-      }
-      if (hits == 1) n++
-      else {
-        printf("%s:%s carries %d <version> elements, expected 1\n", gid, aid, hits) > "/dev/stderr"
-        bad = 1
-      }
-    }
-    for (i = 1; i <= nb; i++) print buf[i]
-    inblock = 0
-    nb = 0
-  }
-}
-END {
-  for (i = 1; i <= nb; i++) print buf[i]
-  if (bad) exit 4
-  if (n != 1) {
-    printf("matched %d dependencies for %s:%s, expected 1\n", n, gid, aid) > "/dev/stderr"
-    exit 3
-  }
-}
-AWK
-
 # A docker pin sits on one of two kinds of line and `location` says which. A `line:<n>` is
 # not used: a line number goes stale the moment an earlier edit lands, and the image name is
 # the thing that is actually true about the line.
@@ -371,47 +273,11 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         *) echo "refusing to bump $name: only the platform's own Maven groups (eu.wohlben.qits) are bumped" >&2; exit 1 ;;
       esac
       case "$location" in
-        property:*)
-          prop=${location#property:}
-          case "$prop" in
-            ''|*[!0-9A-Za-z._-]*) echo "refusing an implausible property: $prop" >&2; exit 1 ;;
-          esac
-          # The property is the version of the named dependency, and of no dependency outside
-          # the platform's own groups, in any tracked pom.
-          { printf '%s\n' "$manifest"; printf '%s\n' "$QITS_BUMP_POMS"; } | grep -v '^$' | sort -u > "$work"/bump-users-poms.txt
-          if grep -q '[^0-9A-Za-z._/-]' "$work"/bump-users-poms.txt; then
-            echo "refusing to bump \${$prop}: a tracked pom.xml has an implausible path" >&2
-            exit 1
-          fi
-          users=$(awk -v prop="$prop" -f "$work"/bump-property-users.awk $(cat "$work"/bump-users-poms.txt) | sort -u)
-          if ! printf '%s\n' "$users" | grep -qxF "$name"; then
-            echo "refusing to bump \${$prop}: no <dependency>, <plugin> or <parent> $name uses it as its version" >&2
-            exit 1
-          fi
-          for user in $users; do
-            case "${user%%:*}" in
-              eu.wohlben.qits|eu.wohlben.qits.*) ;;
-              *) echo "refusing to bump \${$prop} for $name: $user, outside the platform's own groups, uses it too" >&2; exit 1 ;;
-            esac
-          done
-          awk -v prop="$prop" -v to="$to" -f "$work"/bump-property.awk "$manifest" > "$work"/bump-edited
-          mv "$work"/bump-edited "$manifest"
-          ;;
-        dependency:*:*)
-          coords=${location#dependency:}
-          gid=${coords%%:*}
-          aid=${coords#*:}
-          for part in "$gid" "$aid"; do
-            case "$part" in
-              ''|*[!0-9A-Za-z._-]*) echo "refusing implausible coordinates: $location" >&2; exit 1 ;;
-            esac
-          done
-          if [ "$name" != "$coords" ]; then
-            echo "refusing a dependency bump whose name $name is not its location's $coords" >&2
-            exit 1
-          fi
-          awk -v gid="$gid" -v aid="$aid" -v to="$to" -f "$work"/bump-dependency.awk "$manifest" > "$work"/bump-edited
-          mv "$work"/bump-edited "$manifest"
+        property:* | dependency:*)
+          # NOT EDITED HERE (review of qits-3378): a pom has no lockfile to refresh, so the
+          # publish step makes this edit itself, in Go, after reading every tracked pom with an
+          # XML parser and refusing a property any third party also uses (manifests.go). A pom
+          # this step changed anyway fails the publish.
           ;;
         pact-adopt:*:*)
           # A consumer's first pact pin, copied from a sibling consumer's (qits-1952, see the
@@ -441,24 +307,28 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
           printf '%s\n' "$QITS_BUMP_POMS" | grep -v '^$' > "$work"/bump-poms-all.txt || :
           { grep -x 'pom.xml' "$work"/bump-poms-all.txt || :; grep -vx 'pom.xml' "$work"/bump-poms-all.txt || :; } \
             > "$work"/bump-poms.txt
-          if grep -q '[^0-9A-Za-z._/-]' "$work"/bump-poms.txt; then
+          # Every path is read as an argument below, so none may look like an option or split:
+          # the charset holds no space, quote, glob or control character, and no segment
+          # starts with `-`. Each is still passed as `./<path>`, one per line, never word-split.
+          if grep -q '[^0-9A-Za-z._/-]' "$work"/bump-poms.txt || grep -Eq '(^|/)-' "$work"/bump-poms.txt; then
             echo "refusing to adopt $aid: a tracked pom.xml has an implausible path" >&2
             exit 1
           fi
-          poms=$(cat "$work"/bump-poms.txt)
-          if [ -z "$poms" ]; then
+          sed 's|^|./|' "$work"/bump-poms.txt | tr '\n' '\0' > "$work"/bump-poms.args
+          if [ ! -s "$work"/bump-poms.txt ]; then
             echo "refusing to adopt $aid: the repository tracks no pom.xml" >&2
             exit 1
           fi
           # IDEMPOTENT: a pom that already names the artifact means the adopt happened (an earlier
           # run's commit is in the fold, or a person pinned it by hand). Moving that pin is a
           # `property:`/`dependency:` change's job, so this one records nothing at all.
-          pinned=$(grep -lF "<artifactId>$aid</artifactId>" $poms | head -n 1 || :)
+          pinned=$(xargs -0 grep -lF -e "<artifactId>$aid</artifactId>" -- < "$work"/bump-poms.args | head -n 1 || :)
+          pinned=${pinned#./}
           if [ -n "$pinned" ]; then
             echo "$pinned already pins $aid: nothing to adopt"
             continue
           fi
-          template=$(awk -v sfx="-pacts-$provider" -f "$work"/bump-pact-template.awk $poms)
+          template=$(xargs -0 awk -v sfx="-pacts-$provider" -f "$work"/bump-pact-template.awk -- < "$work"/bump-poms.args)
           if [ -z "$template" ]; then
             echo "refusing to adopt $aid: $provider pins no consumer pact to copy; the first consumer pact of a provider is set up by hand" >&2
             exit 1
@@ -470,7 +340,7 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
           : > "$work"/bump-adopt-stats
           : > "$work"/bump-adopt-edited.txt
           i=0
-          for pom in $poms; do
+          while IFS= read -r pom; do
             i=$((i + 1))
             # Every copy appends a line to the stats, so a pom whose count did not move is one the
             # program left as it was - and it is left alone rather than rewritten.
@@ -478,31 +348,33 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
             awk -v tf="$template-pacts-$provider" -v cf="$aid" \
                 -v ts="$short_t-pacts-$provider" -v cs="$short_c-pacts-$provider" \
                 -v ta="$template-pacts-$provider" -v na="$aid" -v to="$to" \
-                -v stats="$work"/bump-adopt-stats -f "$work"/bump-pact-adopt.awk "$pom" > "$work/bump-adopt.$i"
+                -v stats="$work"/bump-adopt-stats -f "$work"/bump-pact-adopt.awk -- "./$pom" > "$work/bump-adopt.$i"
             if [ "$(grep -c '' "$work"/bump-adopt-stats || :)" != "$before" ]; then
               printf '%s %s\n' "$work/bump-adopt.$i" "$pom" >> "$work"/bump-adopt-edited.txt
             fi
-          done
+          done < "$work"/bump-poms.txt
           if ! grep -qx 'dep' "$work"/bump-adopt-stats; then
             echo "refusing to adopt $aid: $template-pacts-$provider has no <dependency> block to copy" >&2
             exit 1
           fi
           # A copied `${property}` must name a property that was copied too, or the new pin would
           # resolve to nothing at all.
-          for ref in $(sed -n 's/^ref //p' "$work"/bump-adopt-stats); do
+          sed -n 's/^ref //p' "$work"/bump-adopt-stats > "$work"/bump-adopt-refs
+          while IFS= read -r ref; do
             if ! grep -qx "prop $ref" "$work"/bump-adopt-stats; then
               echo "refusing to adopt $aid: its copied version reads \${$ref}, which no <properties> line of $template's declares" >&2
               exit 1
             fi
-          done
+          done < "$work"/bump-adopt-refs
           # A property the consumer's pin would be declared under twice is a half-done adopt by
           # hand, and a person's to finish: maven refuses a duplicated tag.
-          for prop in $(sed -n 's/^prop //p' "$work"/bump-adopt-stats); do
-            if grep -qF "<$prop>" $poms; then
+          sed -n 's/^prop //p' "$work"/bump-adopt-stats > "$work"/bump-adopt-props
+          while IFS= read -r prop; do
+            if xargs -0 grep -qF -e "<$prop>" -- < "$work"/bump-poms.args; then
               echo "refusing to adopt $aid: <$prop> is already declared, with no dependency naming the artifact" >&2
               exit 1
             fi
-          done
+          done < "$work"/bump-adopt-props
           # The postlude stages `commitPaths` and nothing else, so a pom edited outside them
           # would be an edit left behind while the commit claims the adopt.
           commit_files
@@ -596,7 +468,7 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
           | head -n 5)
         if [ -n "$foreign" ]; then
           echo "$lock resolves packages outside $registry_origin and $mirror_origin, for example:" >&2
-          printf '  %s\n' $foreign >&2
+          printf '%s\n' "$foreign" | sed 's/^/  /' >&2
           echo "regenerate the lockfile against those two registries before this dependency can be bumped" >&2
           exit 1
         fi
@@ -637,7 +509,7 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
           | head -n 5)
         if [ -n "$foreign" ]; then
           echo "$pnpm_lock resolves packages outside $registry_origin and $mirror_origin, for example:" >&2
-          printf '  %s\n' $foreign >&2
+          printf '%s\n' "$foreign" | sed 's/^/  /' >&2
           echo "regenerate the lockfile against those two registries before this dependency can be bumped" >&2
           exit 1
         fi

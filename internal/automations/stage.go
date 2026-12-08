@@ -108,12 +108,17 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 		return summary, err
 	}
 	changes = append(changes, news...)
+	if rules.Bump {
+		if changes, err = bumpManifests(r, rules, tree, root, changes); err != nil {
+			return summary, err
+		}
+	}
 	if len(changes) > maxFiles {
 		return summary, fmt.Errorf("the run changed %d paths; an automation commits at most %d", len(changes), maxFiles)
 	}
 	var total int64
 	for i := range changes {
-		if changes[i].removed {
+		if changes[i].removed || changes[i].copy != "" {
 			continue
 		}
 		n, err := copyOut(root, r.dir, &changes[i], i)
@@ -410,4 +415,120 @@ func message(r Rules) string {
 		return r.Message
 	}
 	return Subject(r.Kind, r.Item) + "\n"
+}
+
+// bumpManifests holds a bump's manifests to the plan (manifests.go), made
+// again here from the fold's blobs in the step's own repository: a pom.xml
+// or go.mod the plan edits is committed as the plan says (a pom the run
+// left as the fold had it too, since the run does not edit poms), a
+// package.json must be the fold's with only the planned specifiers set,
+// and no other manifest may change, apart from the poms a pact adopt edits.
+func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, changes []change) ([]change, error) {
+	var poms []string
+	for p, e := range tree {
+		if path.Base(p) == "pom.xml" && e.mode != "160000" {
+			poms = append(poms, p)
+		}
+	}
+	sort.Strings(poms)
+	read := func(p string) ([]byte, error) {
+		e, ok := tree[p]
+		if !ok || e.mode == "160000" || e.mode == "120000" {
+			return nil, refusef("refusing the bump: the fold holds no file %s", p)
+		}
+		return r.git(nil, "cat-file", "blob", e.id)
+	}
+	plan, err := planManifests(rules.Changes, poms, read)
+	if err != nil {
+		return nil, err
+	}
+	at := map[string]int{}
+	for i, c := range changes {
+		at[c.path] = i
+		if !isManifest(c.path) || plan.adopted[c.path] {
+			continue
+		}
+		_, exact := plan.exact[c.path]
+		_, npm := plan.npm[c.path]
+		switch {
+		case c.removed:
+			return nil, manifestErr(c.path, "removed")
+		case !exact && !npm:
+			return nil, manifestErr(c.path, "changed, and no planned edit touches it")
+		}
+	}
+	paths := make([]string, 0, len(plan.exact))
+	for p := range plan.exact {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for n, p := range paths {
+		want := plan.exact[p]
+		fold, err := read(p)
+		if err != nil {
+			return nil, err
+		}
+		i, changed := at[p]
+		if changed {
+			left, err := readWorktree(root, p)
+			if err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(left, want) && (path.Base(p) != "pom.xml" || !bytes.Equal(left, fold)) {
+				return nil, manifestErr(p, "with other content than the planned edit")
+			}
+		} else if path.Base(p) != "pom.xml" && !bytes.Equal(want, fold) {
+			return nil, manifestErr(p, "as the fold had it, though the bump edits it")
+		}
+		if bytes.Equal(want, fold) {
+			// Nothing to commit; a run that changed the file was refused above.
+			continue
+		}
+		c := change{path: p, mode: tree[p].mode, copy: filepath.Join(r.dir, "manifest-"+strconv.Itoa(n))}
+		if err := os.WriteFile(c.copy, want, 0o600); err != nil {
+			return nil, err
+		}
+		if changed {
+			changes[i] = c
+		} else {
+			changes = append(changes, c)
+			at[p] = len(changes) - 1
+		}
+	}
+	for p, specs := range plan.npm {
+		i, changed := at[p]
+		if !changed {
+			return nil, manifestErr(p, "as the fold had it, though the bump moves "+specs[0].name)
+		}
+		fold, err := read(p)
+		if err != nil {
+			return nil, err
+		}
+		left, err := readWorktree(root, changes[i].path)
+		if err != nil {
+			return nil, err
+		}
+		if !npmLeft(fold, left, specs) {
+			return nil, manifestErr(p, "with other changes than the planned specifiers")
+		}
+	}
+	return changes, nil
+}
+
+// readWorktree reads a file of the worktree as data, at most
+// maxManifestBytes, never through a link.
+func readWorktree(root *os.Root, p string) ([]byte, error) {
+	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read: %v", p, err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read: %v", p, err)
+	}
+	if len(b) > maxManifestBytes {
+		return nil, manifestErr(p, fmt.Sprintf("over %d bytes", maxManifestBytes))
+	}
+	return b, nil
 }

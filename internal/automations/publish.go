@@ -167,7 +167,7 @@ func printSummary(w io.Writer, s Summary) {
 // of the step's beyond the rules and the worktree.
 func runStage(r *repo, getenv func(string) string, stderr io.Writer) (Summary, int) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir}
-	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage} {
+	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, "QITS_DOMAIN"} {
 		env = append(env, k+"="+getenv(k))
 	}
 	var out bytes.Buffer
