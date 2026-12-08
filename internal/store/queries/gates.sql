@@ -31,6 +31,9 @@ select * from release_step_run where worktree_id = $1 and generation = $2 order 
 -- name: SetStepFailure :exec
 update release_step_run set failure = $2 where id = $1;
 
+-- name: SetStepNonce :exec
+update release_step_run set nonce = $2 where id = $1;
+
 -- name: SetStepLogTail :exec
 update release_step_run set log_tail = $2 where id = $1;
 

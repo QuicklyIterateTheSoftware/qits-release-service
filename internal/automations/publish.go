@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"strings"
 )
@@ -137,7 +138,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	if summary.Commit == nil {
 		fmt.Fprintf(stdout, "unchanged at fold %s: the %s regeneration changed nothing under the commit paths\n", base[:12], rules.Kind)
-		printSummary(stdout, summary)
+		printSummary(stdout, tool.Bound(getenv), summary)
 		return 0
 	}
 
@@ -154,13 +155,13 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "pushed %s to %s (fold %s): %d path(s)\n", commit, strings.TrimPrefix(ref, "refs/heads/"), base[:12], len(paths))
 	summary.Paths = paths
-	printSummary(stdout, summary)
+	printSummary(stdout, tool.Bound(getenv), summary)
 	return 0
 }
 
-func printSummary(w io.Writer, s Summary) {
+func printSummary(w io.Writer, bound string, s Summary) {
 	b, _ := json.Marshal(s)
-	fmt.Fprintln(w, SummaryPrefix+string(b))
+	fmt.Fprintln(w, bound+SummaryPrefix+string(b))
 }
 
 // runStage runs the stage with only what it needs: no token, no variable

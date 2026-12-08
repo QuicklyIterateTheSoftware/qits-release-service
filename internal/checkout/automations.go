@@ -115,7 +115,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 			}
 			return automations.Outcome{Done: true, Failure: f}, nil
 		case StepSucceeded, StepSkipped:
-			if run.Phase == string(dsl.Automation) {
+			if run.Phase == string(dsl.Automation) && run.Owner == string(dsl.OwnerPlatform) {
 				if _, publish := automations.KindOfStep(run.Step); publish {
 					if sum, ok := automations.ParseSummary(text(run.LogTail)); ok {
 						out.Summary = &sum

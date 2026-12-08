@@ -195,7 +195,7 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	for _, l := range s.Lines() {
 		fmt.Fprintln(stdout, l)
 	}
-	fmt.Fprintln(stdout, SummaryPrefix+string(b))
+	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
 }
 

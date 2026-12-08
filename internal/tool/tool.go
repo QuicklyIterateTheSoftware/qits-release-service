@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // Main is a tool command: it reads its inputs from getenv and the worktree,
@@ -26,6 +27,37 @@ type Main func(getenv func(string) string, stdout, stderr io.Writer) int
 // worktreeRule is a worktree of the request's volume (the volume is
 // /workspace in a step), as the step's prologue checks it too.
 var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+
+// EnvNonce is the nonce the service gives a platform step; its summary line
+// carries it.
+const EnvNonce = "QITS_STEP_NONCE"
+
+var nonceRule = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Bound is what a platform step writes before its summary line: its nonce
+// and a space, "" when it was given none.
+func Bound(getenv func(string) string) string {
+	if n := getenv(EnvNonce); nonceRule.MatchString(n) {
+		return n + " "
+	}
+	return ""
+}
+
+// BoundLines keeps the lines of log that carry nonce, without it: only
+// those are the platform step's own. An empty or malformed nonce keeps
+// nothing.
+func BoundLines(log, nonce string) string {
+	if !nonceRule.MatchString(nonce) {
+		return ""
+	}
+	var kept []string
+	for _, line := range strings.Split(log, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), nonce+" "); ok {
+			kept = append(kept, rest)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
 
 // IsWorktree says whether dir is a worktree of the volume.
 func IsWorktree(dir string) bool {

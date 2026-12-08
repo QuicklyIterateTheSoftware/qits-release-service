@@ -234,6 +234,7 @@ type ReleaseStepRun struct {
 	LogTail      *string
 	MemoryMb     *int32
 	TargetID     *string
+	Nonce        *string
 }
 
 type ReleaseUpstreamOverride struct {

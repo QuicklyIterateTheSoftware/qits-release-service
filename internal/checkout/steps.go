@@ -2,10 +2,13 @@ package checkout
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"strings"
 	"time"
@@ -202,6 +205,19 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
 	maps.Copy(l.Env, extra)
+	if step.Owner == dsl.OwnerPlatform {
+		// A nonce of the run's own: only a summary line carrying it is
+		// read as the step's (tool.BoundLines).
+		if run.Nonce == nil {
+			b := make([]byte, 16)
+			_, _ = rand.Read(b)
+			run.Nonce = ptr(hex.EncodeToString(b))
+			if err := s.queries().SetStepNonce(ctx, store.SetStepNonceParams{ID: run.ID, Nonce: run.Nonce}); err != nil {
+				return err
+			}
+		}
+		l.Env[tool.EnvNonce] = *run.Nonce
+	}
 	if err := s.asks(ctx, &run, l.MemoryMB); err != nil {
 		return err
 	}
@@ -393,14 +409,14 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			}
 			detail = d
 		}
-		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish {
+		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish && run.Owner == string(dsl.OwnerPlatform) {
 			// What the publish step made, for the automation's outcome; read
 			// before the lease ends and its container goes.
 			log, err := s.readLog(ctx, l.ID)
 			if err != nil {
 				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it pushed is unknown: "+err.Error())
 			}
-			if sum, ok := automations.ParseSummary(log); ok {
+			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); ok {
 				b, _ := json.Marshal(sum)
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(automations.SummaryPrefix + string(b))}); err != nil {
 					return false, err
@@ -413,7 +429,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			if err != nil {
 				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it published is unknown: "+err.Error())
 			}
-			sum, ok := publish.ParseSummary(log)
+			sum, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
 			if !ok {
 				return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
 			}

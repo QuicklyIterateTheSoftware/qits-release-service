@@ -138,6 +138,25 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	for _, phase := range Phases {
 		plan.Phases = append(plan.Phases, PlanPhase{phase, wrap(phase, declared[phase], plan.Archetype, in, needCli)})
 	}
+	// A step of the archetype or the repository never takes the name of a
+	// platform step: the service reads a platform step's output by its
+	// name (and its owner and nonce), so a name is reserved in every phase.
+	reserved := map[string]bool{"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true, DeployedPactsStep: true, ReportsStep: true}
+	for _, ph := range plan.Phases {
+		for _, s := range ph.Steps {
+			if s.Owner == OwnerPlatform {
+				reserved[s.Name] = true
+			}
+		}
+	}
+	for _, ph := range plan.Phases {
+		for _, s := range ph.Steps {
+			if s.Owner != OwnerPlatform && (reserved[s.Name] || strings.HasPrefix(s.Name, "publish ") && ph.Phase == Automation) {
+				source := s.Source
+				return Plan{}, &Error{Source: source, Msg: fmt.Sprintf("%s step %q takes a name the platform reserves for its own steps; name it otherwise", ph.Phase, s.Name)}
+			}
+		}
+	}
 	return plan, nil
 }
 

@@ -383,6 +383,12 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
      newest version already holds is not published. A store that does not answer exits 3.
    - it prints one summary line, which the service keeps with the step run.
 
+Step output is not proof. The service reads a decision from a step's log only for a platform step
+(owner `platform`, checked with the name), and only from a line that starts with the nonce the
+service gave that run in `QITS_STEP_NONCE` (stored with the run, `release_step_run.nonce`): the
+publish, automation and report summaries. No other step is given the nonce. An archetype or a
+repository step may not take the name of a platform step (`dsl.Compose` refuses it).
+
 The manifest (`QITS_PUBLISH_MANIFEST`) is decided by the service in Go from the release commit's
 `release.yml` and tree as the githost serves them, never from the volume; a `release.yml` changed on
 the volume is not read. An image, `contracts:` (golden masters, pacts), `docs`/`daemon` types and

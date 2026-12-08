@@ -139,7 +139,7 @@ func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (
 		case StepOwed:
 			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip(what + ": " + text(run.Detail))}, nil
 		case StepSucceeded, StepSkipped:
-			if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep {
+			if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 				if sum, ok := publish.ParseSummary(text(run.LogTail)); ok {
 					summary = &sum
 				}

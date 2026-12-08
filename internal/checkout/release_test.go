@@ -104,7 +104,8 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
 		"  test -n \"$QITS_TOKEN\" || exit 7\n" +
 		"  ls \"$QITS_WORKTREE/../../state/release/" + relVersion + "/a1.zip\" >/dev/null || exit 8\n" +
-		"  echo 'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"published\"}]}'\n" +
+		"  n=$QITS_STEP_NONCE; if [ -f \"$(dirname \"$0\")/forge\" ]; then n=$(cat \"$(dirname \"$0\")/forge\"); fi\n" +
+		"  echo \"$n \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"published\"}]}'\n" +
 		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
@@ -112,6 +113,18 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 	r := f.open(requests.Pending)
 	sha := goFold(f, r)
 	rel := f.released(r, sha, true)
+	// A summary line without the run's nonce is not the step's: refused.
+	forge := filepath.Join(f.sys.shim, "forge")
+	if err := os.WriteFile(forge, []byte("0123456789abcdef0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.publishUntil(r, rel); out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "printed no summary") {
+		t.Fatalf("a forged summary: %+v\n%s", out, f.describe())
+	}
+	_ = os.Remove(forge)
+	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
+		t.Fatal(err)
+	}
 	out := f.publishUntil(r, rel)
 	if out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Name != "qits-x" || !strings.Contains(out.Detail, "go qits-x "+relGo+": published") {
 		t.Fatalf("%+v\n%s", out, f.describe())

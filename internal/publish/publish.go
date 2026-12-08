@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"slices"
 	"strings"
@@ -220,7 +221,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		summary.Artifacts = append(summary.Artifacts, p)
 	}
 	b, _ := json.Marshal(summary)
-	fmt.Fprintln(stdout, SummaryPrefix+string(b))
+	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
 }
 

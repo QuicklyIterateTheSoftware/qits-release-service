@@ -68,7 +68,7 @@ func (f *fixture) drive(id, failing string) []string {
 			}
 			if s.Step == dsl.ReportsStep {
 				f.sys.mu.Lock()
-				f.sys.logs[*s.LeaseID] = reportLog
+				f.sys.logs[*s.LeaseID] = f.sys.bind(*s.LeaseID, reportLog)
 				f.sys.mu.Unlock()
 			}
 			f.sys.set(*s.LeaseID, system.Exited, code(c), false)

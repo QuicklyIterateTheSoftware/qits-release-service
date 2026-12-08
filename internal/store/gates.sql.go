@@ -584,7 +584,7 @@ func (q *Queries) ListRequirements(ctx context.Context, arg ListRequirementsPara
 }
 
 const listStepsOfMove = `-- name: ListStepsOfMove :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id from release_step_run where worktree_id = $1 and generation = $2 order by position, id
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce from release_step_run where worktree_id = $1 and generation = $2 order by position, id
 `
 
 type ListStepsOfMoveParams struct {
@@ -629,6 +629,7 @@ func (q *Queries) ListStepsOfMove(ctx context.Context, arg ListStepsOfMoveParams
 			&i.LogTail,
 			&i.MemoryMb,
 			&i.TargetID,
+			&i.Nonce,
 		); err != nil {
 			return nil, err
 		}
@@ -717,6 +718,20 @@ type SetStepLogTailParams struct {
 
 func (q *Queries) SetStepLogTail(ctx context.Context, arg SetStepLogTailParams) error {
 	_, err := q.db.Exec(ctx, setStepLogTail, arg.ID, arg.LogTail)
+	return err
+}
+
+const setStepNonce = `-- name: SetStepNonce :exec
+update release_step_run set nonce = $2 where id = $1
+`
+
+type SetStepNonceParams struct {
+	ID    int64
+	Nonce *string
+}
+
+func (q *Queries) SetStepNonce(ctx context.Context, arg SetStepNonceParams) error {
+	_, err := q.db.Exec(ctx, setStepNonce, arg.ID, arg.Nonce)
 	return err
 }
 

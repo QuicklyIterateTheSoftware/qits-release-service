@@ -683,3 +683,21 @@ func (f *fixture) all(id, state string) func() bool {
 }
 
 var _ = requests.OpenStates
+
+// bind is log as the platform step of lease id prints it: each summary
+// line carries the nonce the step was given. Called with f.mu held.
+func (f *fakeSystem) bind(id, log string) string {
+	nonce := ""
+	for i, lid := range f.order {
+		if lid == id {
+			nonce = f.started[i].Env["QITS_STEP_NONCE"]
+		}
+	}
+	lines := strings.Split(log, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "qits-release-") {
+			lines[i] = nonce + " " + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}

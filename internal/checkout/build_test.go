@@ -53,7 +53,7 @@ func (f *fixture) reported(id, log string) {
 	f.t.Helper()
 	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.ReportsStep))
 	f.sys.mu.Lock()
-	f.sys.logs[lease] = log
+	f.sys.logs[lease] = f.sys.bind(lease, log)
 	f.sys.mu.Unlock()
 	f.exit(id, checkout.KindFold, dsl.ReportsStep, 0, false)
 }

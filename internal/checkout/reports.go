@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"context"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -34,7 +35,7 @@ func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, lea
 	if err != nil {
 		return "", "", err
 	}
-	summary, ok := reports.Parse(log)
+	summary, ok := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
 	if !ok {
 		return "", "it printed no report summary (a " + reports.SummaryPrefix + "line)", nil
 	}
