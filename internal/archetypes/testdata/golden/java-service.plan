@@ -51,9 +51,18 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (3 steps)
+## phase dependencies (4 steps)
 
-### dependencies 1: fetch the qits CLI
+### dependencies 1: fetch deployed pacts
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/deployed-pacts.sh
+
+### dependencies 2: fetch the qits CLI
 owner: platform
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -62,7 +71,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/qits-cli.sh
 
-### dependencies 2: frontend packages
+### dependencies 3: frontend packages
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -99,7 +108,7 @@ script:
     )
   done
 
-### dependencies 3: maven dependencies
+### dependencies 4: maven dependencies
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -175,7 +184,6 @@ image: qits/build-images/ci-slot:latest
 user: build
 timeout: 2400s
 lease: 6000 MB, limit 6000 MB
-qits-cli: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
@@ -257,12 +265,16 @@ script:
   if [ -n "$deployed_pacts_dir" ]; then
     rm -rf "$deployed_pacts_dir"
     mkdir -p "$deployed_pacts_dir"
-    echo "deployed pacts: $repo is a pact provider; fetching every deployed consumer's pact"
-    qits artifacts fetch deployed-pacts --provider "$repo" --out "$deployed_pacts_dir" || {
-      echo "deployed pacts: could not fetch the deployed consumers' pacts for $repo, so this" \
-        "gate cannot verify them" >&2
+    # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
+    # token this step does not get); they are data, copied here and never run.
+    fetched=/workspace/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
+    [ -d "$fetched" ] && [ ! -L "$fetched" ] || {
+      echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
+        "this gate cannot verify them" >&2
       exit 1
     }
+    echo "deployed pacts: $repo is a pact provider; verifying every deployed consumer's pact"
+    cp -R -- "$fetched/." "$deployed_pacts_dir/"
     for consumer_dir in "$deployed_pacts_dir"/*/; do
       [ -d "$consumer_dir" ] || continue
       consumer=$(basename "$consumer_dir")

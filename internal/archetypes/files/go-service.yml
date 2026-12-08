@@ -41,7 +41,6 @@ build:
   - name: build and test
     memory: 6000
     timeout: 2400
-    qits-cli: true
     script: |
       export CGO_ENABLED=1
       reports="$PWD/.qits-reports"
@@ -68,12 +67,16 @@ build:
           deployed_pacts_dir=/tmp/qits-deployed-pacts
           rm -rf "$deployed_pacts_dir"
           mkdir -p "$deployed_pacts_dir"
-          echo "deployed pacts: $repo is a pact provider; fetching every deployed consumer's pact"
-          qits artifacts fetch deployed-pacts --provider "$repo" --out "$deployed_pacts_dir" || {
-            echo "deployed pacts: could not fetch the deployed consumers' pacts for $repo, so this" \
-              "gate cannot verify them" >&2
+          # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
+          # token this step does not get); they are data, copied here and never run.
+          fetched=/workspace/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
+          [ -d "$fetched" ] && [ ! -L "$fetched" ] || {
+            echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
+              "this gate cannot verify them" >&2
             exit 1
           }
+          echo "deployed pacts: $repo is a pact provider; verifying every deployed consumer's pact"
+          cp -R -- "$fetched/." "$deployed_pacts_dir/"
           for consumer_dir in "$deployed_pacts_dir"/*/; do
             [ -d "$consumer_dir" ] || continue
             consumer=$(basename "$consumer_dir")

@@ -80,6 +80,15 @@ const (
 // phaseFeature is the feature that runs a phase's builtins.
 var phaseFeature = map[Phase]string{Checkout: featureCheckout, Publish: featureRelease}
 
+// PactProviderArchetypes are the archetypes whose build verifies the
+// deployed consumers' pacts. Their dependencies phase starts with
+// DeployedPactsStep, a platform step with a token of its own that fetches
+// those pacts onto the volume, for the fold alone.
+var PactProviderArchetypes = []string{"java-service", "go-service"}
+
+// DeployedPactsStep is the name of that step.
+const DeployedPactsStep = "fetch deployed pacts"
+
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940).
 var CoverageArchetypes = []string{"java-service", "go-service"}
@@ -208,6 +217,9 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		out = append(out, declared...)
 		out = append(out, originChecks(Checkout)...)
 	case Dependencies:
+		if slices.Contains(PactProviderArchetypes, archetype) {
+			out = append(out, platformFileStep(Dependencies, DeployedPactsStep, "deployed-pacts.sh", checkTimeout))
+		}
 		if needCli {
 			out = append(out, platformFileStep(Dependencies, "fetch the qits CLI", "qits-cli.sh", checkTimeout))
 		}

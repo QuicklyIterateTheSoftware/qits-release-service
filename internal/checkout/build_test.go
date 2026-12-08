@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // beforeBuild are the steps of the fold's worktree before its build phase.
@@ -682,6 +684,47 @@ func TestUnsentReports(t *testing.T) {
 	for prefix, want := range map[string]string{"shadow.": "not sent: shadow run", "": "not sent: no service takes reports from qits-release yet"} {
 		if got, err := (checkout.UnsentReports{EventPrefix: prefix}).Send(context.Background(), "r", "s", reports.Summary{}); got != want || err != nil {
 			t.Fatalf("%q: %q %v", prefix, got, err)
+		}
+	}
+}
+
+// A pact provider's fold fetches the deployed pacts in its dependencies
+// phase, with a token of the step's own that is deleted when the lease
+// ends; a source worktree does not fetch them and mints no token for it.
+// The build steps after it get none.
+func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: { build/build and test: 6000 }\n")
+	f.repo.Commit("feature/a", "a.txt", "a\n")
+	r := f.open(requests.Pending, "feature/a")
+	f.fold(r, requests.Folded, nil)
+	f.pass()
+	f.pass()
+	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+	s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep)
+	l := f.started(r.ID, dsl.DeployedPactsStep)
+	if l.Env["QITS_TOKEN"] != gitserver.Token || l.MemoryMB != 0 || !strings.Contains(l.Env["QITS_RELEASE_STEP"], "deployed consumers' pacts") {
+		t.Fatalf("%+v", l)
+	}
+	asked := len(f.creds.asked)
+	if f.creds.asked[asked-1]["kind"] != checkout.CredentialKind || f.creds.asked[asked-1]["contextId"] != "rel-qx-rr-1-step-"+itoa(s.ID)+"-1" {
+		t.Fatalf("%+v", f.creds.asked[asked-1])
+	}
+	id := f.run(s).CredentialID
+	f.exit(r.ID, checkout.KindFold, dsl.DeployedPactsStep, 0, false)
+	if id == nil || !slices.Contains(f.creds.deleted, *id) {
+		t.Fatalf("the token %v was not deleted when the lease ended: %v", id, f.creds.deleted)
+	}
+	for _, st := range f.steps(r.ID) {
+		if st.Step == dsl.DeployedPactsStep && st.WorktreeID != s.WorktreeID {
+			t.Fatalf("a source fetches the deployed pacts: %+v", st)
+		}
+	}
+	for _, l := range f.sys.leaseList() {
+		if _, ok := l.Env["QITS_TOKEN"]; ok && !strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: checkout/checkout ---") &&
+			!strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: dependencies/"+dsl.DeployedPactsStep+" ---") {
+			t.Fatalf("another step got a token:\n%s", l.Env["QITS_RELEASE_STEP"])
 		}
 	}
 }

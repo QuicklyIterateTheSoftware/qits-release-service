@@ -540,7 +540,7 @@ const buildkitDetail = "Owed: this step builds images through BuildKit, which ne
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a
 // 0-MB platform step that runs this service's binary in ToolsImage. It gets
-// no token: getsToken names the platform's checkout alone.
+// no token: getsToken names no builtin.
 func (s *Service) runnable(step dsl.PlanStep) (dsl.PlanStep, error) {
 	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
 		return step, nil

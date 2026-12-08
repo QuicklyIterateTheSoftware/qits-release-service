@@ -95,9 +95,9 @@ once on every request change:
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
    its last good run is skipped. A lease that ends without a verdict runs again, three times at most.
-5. **Tokens.** Only the platform's checkout step gets a token: its own, commissioned at qits-idp
-   and deleted when its lease ends. `docs/release-dsl.md` says what it can do and how the checkout
-   keeps it away from repository code.
+5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
+   providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
+   `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
 
 Nothing here pushes, tags, merges or publishes. A failed step keeps the newest 64 KiB of its log,
 redacted, read from qits-system before its lease ends.

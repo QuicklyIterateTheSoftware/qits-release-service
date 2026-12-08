@@ -289,7 +289,14 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 	var steps []dsl.PlanStep
 	for _, ph := range plan.Phases {
 		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build {
-			steps = append(steps, ph.Steps...)
+			for _, st := range ph.Steps {
+				// Only the fold's build verifies the deployed pacts: a source
+				// worktree mints no token for them.
+				if !build && st.Owner == dsl.OwnerPlatform && st.Name == dsl.DeployedPactsStep {
+					continue
+				}
+				steps = append(steps, st)
+			}
 		}
 	}
 	return steps, nil

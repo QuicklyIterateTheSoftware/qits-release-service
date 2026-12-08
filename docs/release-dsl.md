@@ -125,8 +125,8 @@ address the checkout clones from.
 
 ### Whose token, and where git may use it
 
-The service's own bearer never goes into a step. Only the platform's `checkout` step gets a token,
-and it is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
+The service's own bearer never goes into a step. Only two platform steps get a token: `checkout`,
+and `fetch deployed pacts` (see below). Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
 (context kind `ci-run`, the request's project as claim, no git refs) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
 step, a repository's own checkout steps included, gets no token.
@@ -171,6 +171,7 @@ itself, with no container; it names the feature that brings it.
 | checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree | script |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
+| dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script |
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
 | build | `check pact parity` (second) | builtin in a container, qits-3377 |
@@ -312,10 +313,32 @@ qits-3379 must provide, before they run:
   which needs a user namespace the hardened step containers do not allow; (c) one builder whose
   cap qits-system takes out of the release pool, each image build asking its share as a lease.
 
-Two archetype steps also cannot work without network credentials: the `build and test` step of a
-go-service or java-service that is a pact provider runs `qits artifacts fetch deployed-pacts`,
-which needs a token. It fails without one; it is not given one. The other build steps read only
-what the dependency phase put in the volume's caches.
+The other build steps need no network credential: they read only what the dependencies phase put
+on the volume.
+
+## The deployed pacts
+
+A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its
+deployed consumers. `qits artifacts fetch deployed-pacts` reads them at qits-maintenance
+(`GET /maintenance/api/deployed-pacts`) and qits-artifacts, and needs a token: both admit
+`qits:ci-run`, the role of a step token. A build step runs the repository's code and gets none, so
+the platform step `fetch deployed pacts` (`platform/deployed-pacts.sh`) fetches them first, in the
+dependencies phase of the fold (a source worktree does not build, so it mints no token for it).
+It runs like the checkout:
+
+1. **With the token**, in the container's own `/tmp`: it downloads the pinned CLI
+   (`QITS_ARTIFACTS_CLI_PACKAGE`, `QITS_ARTIFACTS_CLI_VERSION`) there, never using the copy on the
+   volume, and runs the fetch from there into `/tmp`. Then it drops the token.
+2. **Without the token** (`env -i`): every entry the CLI wrote must be
+   `<consumer>/<version>/<file>_<repository>.json`, plain names only, regular files of at most 32 MB,
+   1000 at most; anything else refuses all of it. `state`, `state/deployed-pacts` and the volume may
+   not be links. The files are copied to `/workspace/state/deployed-pacts/<sha>`, which is made anew.
+
+The build step copies them from there and points `QITS_DEPLOYED_PACTS_DIR` at the copy, keeping
+only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are data from other
+repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.
+qits-maintenance and qits-artifacts publish no Go golden masters, so this service has no pact for
+the call: it is the CLI's call, inside the step.
 
 ## Example
 

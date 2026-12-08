@@ -85,7 +85,7 @@ func TestComposeArchetype(t *testing.T) {
 	}
 	want := map[Phase][]string{
 		Checkout:     {"checkout", "submodules", "check lockfile origins", "check migration versions", "check go module origins"},
-		Dependencies: {"fetch the qits CLI", "packages"},
+		Dependencies: {"fetch deployed pacts", "fetch the qits CLI", "packages"},
 		Build:        {"check application consistency", "check pact parity", "build image", "build and test", "check entity-diagram", "check golden-master coverage", "submit reports"},
 		Publish: {"checkout the tag", "check lockfile origins", "check migration versions", "check go module origins", "publish image",
 			"publish artifacts", "publish contracts", "publish docs", "publish changelog", "submit SBOMs", "check SBOMs", "announce the release"},

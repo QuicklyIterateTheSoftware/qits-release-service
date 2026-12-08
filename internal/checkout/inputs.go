@@ -112,12 +112,16 @@ func (p Platform) registries() map[string]string {
 const CredentialKind = "ci-run"
 
 // getsToken says whether a step gets a token of its own: the platform's
-// checkout alone, the one step whose git reaches the githost. It fetches
-// outside the volume and drops the token before git touches the volume
-// (internal/dsl/platform/checkout.sh). Every other step, the repository's
-// own checkout steps included, gets none.
+// checkout, the one step whose git reaches the githost, and the platform's
+// fetch of the deployed pacts. Each uses it outside the volume and drops
+// it before it touches the volume (internal/dsl/platform/checkout.sh,
+// deployed-pacts.sh). Every other step, the repository's own steps
+// included, gets none.
 func getsToken(s dsl.PlanStep) bool {
-	return s.Phase == dsl.Checkout && s.Owner == dsl.OwnerPlatform && s.Name == "checkout"
+	if s.Owner != dsl.OwnerPlatform || s.Builtin != "" {
+		return false
+	}
+	return s.Phase == dsl.Checkout && s.Name == "checkout" || s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep
 }
 
 // lease builds the lease of one step run: the rendered script and its
