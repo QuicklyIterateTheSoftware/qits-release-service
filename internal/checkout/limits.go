@@ -96,8 +96,18 @@ func (s *Service) renew(ctx context.Context, run store.ReleaseStepRun, l system.
 // fails the step.
 func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease, limit time.Duration) error {
 	why := fmt.Sprintf("it ran longer than its limit of %d s", int64(limit/time.Second))
+	// Its log so far, read while the container is still there.
+	tail := ""
+	if log, err := s.readLog(ctx, l.ID); err == nil && log != "" {
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(logTail(log))}); err != nil {
+			return err
+		}
+		if t := lastLines(log, 20); t != "" {
+			tail = "; its log ends:\n" + t
+		}
+	}
 	s.end(ctx, l.ID, why)
-	return s.fail(ctx, w, run, FailTimeout, why+"; its lease was ended")
+	return s.fail(ctx, w, run, FailTimeout, why+"; its lease was ended"+tail)
 }
 
 // end ends a lease. A failure is logged only: the step's state never

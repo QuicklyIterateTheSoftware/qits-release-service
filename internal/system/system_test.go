@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -191,5 +192,27 @@ func TestNewNeedsAnAddress(t *testing.T) {
 	t.Setenv("QITS_DOMAIN", "")
 	if _, err := system.New(leases.Options{}); err == nil {
 		t.Fatal("a client without an address")
+	}
+}
+
+// Log reads wait longer than the other calls: qits-system asks the
+// target's runner, which may be slow.
+func TestLogReadsHaveALongerTimeout(t *testing.T) {
+	c, err := system.New(leases.Options{URL: "http://system.example", Client: &http.Client{Timeout: 30 * time.Second}})
+	if err != nil || c.Logs == nil || c.Leases == nil {
+		t.Fatalf("%v %+v", err, c)
+	}
+	d, err := system.New(leases.Options{URL: "http://system.example"})
+	if err != nil || d.Logs == nil {
+		t.Fatal(err)
+	}
+	// Without a log client, the log is read through the other one.
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"GET /system/api/leases/l1/log-page": reply(200, `{"leaseId":"l1","text":"x\n"}`),
+	}}
+	e := f.serve(t)
+	e.Logs = nil
+	if p, err := e.LogPage(ctx, "l1", ""); err != nil || p.Text != "x\n" {
+		t.Fatalf("%v %+v", err, p)
 	}
 }

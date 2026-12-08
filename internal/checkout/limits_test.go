@@ -305,6 +305,7 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.sys.logs[*s.LeaseID] = "cloning\nstill cloning\n"
 	f.pass()
 	// The platform's checkout may run 900 s; a minute's grace on top.
 	c.add(950 * time.Second)
@@ -317,6 +318,7 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
 	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
+		!strings.Contains(detail(s.Detail), "still cloning") ||
 		f.failure(s.ID) != checkout.FailTimeout {
 		t.Fatalf("%+v", s)
 	}
@@ -439,5 +441,85 @@ func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
 	f.pass()
 	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A failed step's log is read before its lease ends. A read that fails is
+// tried again on the next pass, the lease held; the tail then reaches the
+// detail and the lease is ended after it.
+func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.logs[*s.LeaseID] = "fetching\nfatal: the end\n"
+	f.sys.logErr = system.Unreachable("read the step log")
+	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State == checkout.StepFailed ||
+		!strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	if n := f.sys.endCount(*s.LeaseID); n != 0 {
+		t.Fatalf("the lease was ended before its log was read: %d", n)
+	}
+	// A restart keeps the time it first exited.
+	c.add(time.Minute)
+	f.restart()
+	f.sys.logErr = nil
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "fatal: the end") || *s.ExitCode != 1 {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonExited || f.sys.endCount(*s.LeaseID) != 1 {
+		t.Fatalf("the lease was not ended after its log: %v", f.sys.ended)
+	}
+}
+
+// A log that cannot be read for the whole patience does not hold the
+// lease: it is ended, and the detail says the log was lost.
+func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.logErr = system.Unreachable("read the step log")
+	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
+	c.add(time.Minute)
+	f.pass()
+	if n := f.sys.endCount(*s.LeaseID); n != 0 {
+		t.Fatalf("ended within the patience: %d", n)
+	}
+	c.add(70 * time.Second)
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
+		!strings.Contains(detail(s.Detail), "its lease was ended all the same") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	if f.sys.endCount(*s.LeaseID) != 1 {
+		t.Fatalf("the lease was not ended: %v", f.sys.ended)
+	}
+}
+
+// A step that succeeds and prints nothing the platform reads ends its
+// lease without reading its log.
+func TestASucceededStepReadsNoLog(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.logErr = system.Unreachable("read the step log")
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	if f.sys.endCount(*s.LeaseID) != 1 {
+		t.Fatalf("%v", f.sys.ended)
 	}
 }

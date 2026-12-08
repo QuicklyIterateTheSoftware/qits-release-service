@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
@@ -130,15 +132,33 @@ func Unreachable(op string) error {
 // Client is System on qits-system-golib's leases client.
 type Client struct {
 	Leases *leases.Client
+	// Logs reads step logs, with a longer timeout; Leases when nil.
+	Logs *leases.Client
 }
 
-// New is a Client for the qits-system opts names (leases.New).
+// LogTimeout is how long one read of a step's log may take. qits-system
+// asks the target's runner for it, and a slow target's runner (a laptop)
+// took longer than the 30 s every other call gets.
+const LogTimeout = 2 * time.Minute
+
+// New is a Client for the qits-system opts names (leases.New). Its log
+// reads wait up to LogTimeout; every other call keeps the client's timeout.
 func New(opts leases.Options) (*Client, error) {
+	if opts.Client == nil {
+		opts.Client = httpx.NewClient(opts.Tokens)
+	}
 	c, err := leases.New(opts)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{Leases: c}, nil
+	slow := *opts.Client
+	slow.Timeout = max(slow.Timeout, LogTimeout)
+	opts.Client = &slow
+	logs, err := leases.New(opts)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{Leases: c, Logs: logs}, nil
 }
 
 // HoldVolume holds the work volume (PUT /work-volumes/{workKey}).
@@ -215,7 +235,11 @@ func (c *Client) EndStep(ctx context.Context, id, reason string) error {
 
 // LogPage reads one page of a step's log (GET /leases/{id}/log-page).
 func (c *Client) LogPage(ctx context.Context, id, after string) (LogPage, error) {
-	p, err := c.Leases.LeaseLogPage(ctx, id, after)
+	logs := c.Logs
+	if logs == nil {
+		logs = c.Leases
+	}
+	p, err := logs.LeaseLogPage(ctx, id, after)
 	if errors.Is(err, leases.ErrNoStepLog) {
 		return LogPage{}, fmt.Errorf("%w: %v", ErrNoLog, err)
 	}

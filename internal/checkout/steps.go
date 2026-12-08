@@ -505,6 +505,24 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 // the worktree's newest move fails the worktree and skips the rest.
 // requeued says the step runs again.
 func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
+	// The log is read before the lease ends: ending it removes the
+	// container, and the log with it. A read that fails for a while (a
+	// slow runner, a 5xx) is tried again on the next passes, the lease
+	// held; past logPatience the lease ends all the same.
+	var log string
+	var logErr error
+	if needsLog(run, *l.ExitCode) {
+		log, logErr = s.readLog(ctx, l.ID)
+		if logErr != nil && !errors.Is(logErr, system.ErrNoLog) {
+			if run.ExitedAt == nil {
+				run.ExitedAt = ptr(s.now())
+			}
+			if s.now().Sub(*run.ExitedAt) < logPatience {
+				run.Detail = ptr(clip("It exited; its log is read again before its lease ends: " + logErr.Error()))
+				return true, s.saveStep(ctx, run)
+			}
+		}
+	}
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
@@ -513,7 +531,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if *l.ExitCode == 0 {
 		detail := ""
 		if run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
-			d, failed, err := s.sendReports(ctx, run, l.ID)
+			d, failed, err := s.sendReports(ctx, run, log, logErr)
 			if err != nil {
 				return false, err
 			}
@@ -525,8 +543,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish && run.Owner == string(dsl.OwnerPlatform) {
 			// What the publish step made, for the automation's outcome; read
 			// before the lease ends and its container goes.
-			log, err := s.readLog(ctx, l.ID)
-			if err != nil {
+			if err := logErr; err != nil {
 				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it pushed is unknown: "+err.Error())
 			}
 			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); ok {
@@ -539,8 +556,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.StageArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the stage step wrote, recorded as it ends: the publish
 			// step's check holds the files to it.
-			log, err := s.readLog(ctx, l.ID)
-			if err != nil {
+			if err := logErr; err != nil {
 				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it staged is unknown: "+err.Error())
 			}
 			staged, ok := publish.ParseStaged(tool.BoundLines(log, text(run.Nonce)))
@@ -554,8 +570,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the release published, read before the lease ends.
-			log, err := s.readLog(ctx, l.ID)
-			if err != nil {
+			if err := logErr; err != nil {
 				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it published is unknown: "+err.Error())
 			}
 			sum, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
@@ -583,10 +598,9 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
 	}
-	// The tail is read now, before the lease ends and its container goes.
-	log, err := s.readLog(ctx, l.ID)
-	if err != nil {
-		why += "; its log cannot be read here (" + err.Error() + ")"
+	// The tail was read above, before the lease ends and its container goes.
+	if logErr != nil {
+		why += "; its log cannot be read here (" + logErr.Error() + "); its lease was ended all the same"
 	} else if tail := lastLines(log, 20); tail != "" {
 		why += "; its log ends:\n" + tail
 	}
@@ -596,6 +610,24 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 	}
 	return false, s.fail(ctx, w, run, failure, why)
+}
+
+// logPatience is how long after a step exited its log may fail to be read
+// before its lease is ended all the same.
+const logPatience = 2 * time.Minute
+
+// needsLog says whether the verdict of a step that exited with exit reads
+// its log: a failed step's tail, and the summaries the platform's report,
+// automation publish, stage and publish steps print.
+func needsLog(run store.ReleaseStepRun, exit int) bool {
+	platform := run.Owner == string(dsl.OwnerPlatform)
+	if exit != 0 {
+		return !(exit == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && platform)
+	}
+	_, publishes := automations.KindOfStep(run.Step)
+	return platform && (run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep ||
+		run.Phase == string(dsl.Automation) && publishes ||
+		run.Phase == string(dsl.Publish) && (run.Step == dsl.StageArtifactsStep || run.Step == dsl.PublishArtifactsStep))
 }
 
 // lost runs a step again whose lease ended without a verdict, at most
@@ -615,7 +647,7 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 // again queues run to run as a new attempt, under a new owner ref.
 func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
 	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = StepQueued, run.Attempt+1, nil, nil, nil, nil
-	run.TokenExpiresAt = nil
+	run.TokenExpiresAt, run.ExitedAt = nil, nil
 	return s.saveStep(ctx, run)
 }
 
@@ -663,6 +695,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
 		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
+		ExitedAt: run.ExitedAt,
 	}); err != nil {
 		return err
 	}
@@ -813,6 +846,9 @@ func int32Of(v *int) *int32 {
 const (
 	// maxLogPages is the most pages one read follows (1 MiB each).
 	maxLogPages = 16
+	// maxLogRead bounds one read of a log, all its pages, so a slow runner
+	// holds the pass no longer.
+	maxLogRead = 3 * time.Minute
 	// maxLogTail is the most of a failed step's log kept with its run.
 	maxLogTail = 64 << 10
 )
@@ -823,6 +859,8 @@ const (
 // so it is read before its lease ends. qits-system may drop lines at a
 // page boundary (ticket qits-3497).
 func (s *Service) readLog(ctx context.Context, leaseID string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
+	defer cancel()
 	var b strings.Builder
 	after := ""
 	for range maxLogPages {

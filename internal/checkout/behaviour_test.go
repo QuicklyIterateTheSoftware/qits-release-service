@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -321,7 +322,7 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 	}{
 		{"exit 1", 1, false, nil, "fatal: no\n<redacted>"},
 		{"oom-killed", 137, true, nil, "the kernel killed it for its memory"},
-		{"no log", 2, false, system.Unreachable("read the step log"), "its log cannot be read here"},
+		{"no log", 2, false, fmt.Errorf("%w: its container is gone", system.ErrNoLog), "its log cannot be read here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

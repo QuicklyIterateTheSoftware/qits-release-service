@@ -240,6 +240,7 @@ type ReleaseStepRun struct {
 	TimeoutSeconds *int32
 	TokenExpiresAt *time.Time
 	TokenRenewals  int32
+	ExitedAt       *time.Time
 }
 
 type ReleaseUpstreamOverride struct {

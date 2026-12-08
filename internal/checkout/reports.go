@@ -28,12 +28,12 @@ func (u UnsentReports) Send(context.Context, string, string, reports.Summary) (s
 	return "not sent: no service takes reports from qits-release yet", nil
 }
 
-// sendReports reads the summary the step printed and hands it to Reports.
+// sendReports reads the summary the step printed (its log, read before
+// its lease ended) and hands it to Reports.
 // A step that printed none failed: it did not collect what it says.
-func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, leaseID string) (detail string, failed string, err error) {
-	log, err := s.readLog(ctx, leaseID)
-	if err != nil {
-		return "", "", err
+func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, log string, logErr error) (detail string, failed string, err error) {
+	if logErr != nil {
+		return "", "its log cannot be read, so what it collected is unknown: " + logErr.Error(), nil
 	}
 	summary, ok := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
 	if !ok {
