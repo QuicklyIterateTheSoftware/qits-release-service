@@ -10,7 +10,7 @@ import (
 
 // EndedStates are the states a request ends in. Its refs on the githost go
 // then: rel/<qualified id>/fold and every rel/<qualified id>/auto/<kind>.
-var EndedStates = []string{Withdrawn}
+var EndedStates = []string{Withdrawn, Finalized, Obsolete}
 
 // The waits between two failed cleanups of one request's refs.
 const (

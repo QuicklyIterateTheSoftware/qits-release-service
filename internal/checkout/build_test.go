@@ -247,7 +247,9 @@ func (reqGithost) Submodule(context.Context, string, string, string, string) (gi
 func (reqGithost) SubmoduleDiff(context.Context, string, string, string, string, string) (githost.FileDiff, error) {
 	return githost.FileDiff{}, errNotHere
 }
-func (reqGithost) DeleteBranch(context.Context, string, string, string, string) error { return errNotHere }
+func (reqGithost) DeleteBranch(context.Context, string, string, string, string) error {
+	return errNotHere
+}
 
 // handover records the requests handed over at READY.
 type handover struct{ ready []string }

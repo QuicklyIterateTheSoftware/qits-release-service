@@ -772,7 +772,7 @@ func (q *Queries) ListVolumesOfEndedRequests(ctx context.Context, openStates []s
 }
 
 const listVolumesToSync = `-- name: ListVolumesToSync :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at from release_volume v
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at from release_volume v
 join release_request r on r.id = v.request_id
 where v.state = 'HELD' and r.state = any($1::text[])
   and r.merged_sha is not null and r.merged_sha is distinct from v.synced_sha
@@ -818,6 +818,12 @@ func (q *Queries) ListVolumesToSync(ctx context.Context, states []string) ([]Lis
 			&i.ReleaseRequest.RefsDeletedAt,
 			&i.ReleaseRequest.RefsAttempts,
 			&i.ReleaseRequest.RefsDueAt,
+			&i.ReleaseRequest.Version,
+			&i.ReleaseRequest.Retryable,
+			&i.ReleaseRequest.DeployHold,
+			&i.ReleaseRequest.DeployHoldBy,
+			&i.ReleaseRequest.DeployHoldAt,
+			&i.ReleaseRequest.DeployHoldReason,
 			&i.ReleaseVolume.RequestID,
 			&i.ReleaseVolume.WorkKey,
 			&i.ReleaseVolume.State,

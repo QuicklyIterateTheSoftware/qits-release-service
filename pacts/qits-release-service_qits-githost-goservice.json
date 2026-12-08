@@ -2611,6 +2611,347 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "commitFiles"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.ReleasePass"
+          }
+        }
+      },
+      "description": "requests.Service.ReleasePass: commitFiles",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with files on main",
+          "params": {
+            "directory": ".config/qits",
+            "path": ".config/qits/release.yml",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "rev": "main",
+            "sha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "author": {
+              "email": "qits-release@qits.internal",
+              "name": "qits-release"
+            },
+            "files": {
+              "pom.xml": "<project>\n  <version>2026.101.120000</version>\n</project>\n"
+            },
+            "message": "release(2026.101.120000): stamp the version",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "ref": "refs/heads/main",
+            "repoName": "contract-service"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/commits",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/commits"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "parent": "0000000000000000000000000000000000000001",
+            "sha": "0000000000000000000000000000000000000002"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.parent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.sha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "createTag"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.ReleasePass"
+          }
+        }
+      },
+      "description": "requests.Service.ReleasePass: createTag",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with files on main",
+          "params": {
+            "directory": ".config/qits",
+            "path": ".config/qits/release.yml",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "rev": "main",
+            "sha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "author": {
+              "email": "qits-release@qits.internal",
+              "name": "qits-release"
+            },
+            "message": "release 2026.101.120000",
+            "name": "2026.101.120000",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "sha": "0000000000000000000000000000000000000001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/tags",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/tags"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "object": "0000000000000000000000000000000000000001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.object": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "createTag"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.ReleasePass"
+          }
+        }
+      },
+      "description": "requests.Service.ReleasePass: createTag",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with the release tag",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "sha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "author": {
+              "email": "qits-release@qits.internal",
+              "name": "qits-release"
+            },
+            "message": "release 2026.101.120000",
+            "name": "2026.101.120000",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "sha": "0000000000000000000000000000000000000001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/tags",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/tags"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "error": "tag-exists"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.error": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

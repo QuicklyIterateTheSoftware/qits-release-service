@@ -233,6 +233,9 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+		releaseCommitRow(t, gm, client, on),
+		tagRow(t, gm, client, on, "a repository with files on main", nil),
+		tagRow(t, gm, client, on, "a repository with the release tag", githost.ErrTagExists),
 		contracts.GoldenRow{
 			// An ended request's refs: its fold and its automations' branches.
 			Trigger: contracts.OnSchedule("requests.Service.DeleteEndedRefs"), State: "a repository with a side branch",
@@ -412,4 +415,59 @@ func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 				return nil
 			}},
 	)
+}
+
+// releaseCommitRow is the release commit (requests.Service.ReleasePass):
+// the stamped manifests onto a branch. The githost recorded commitFiles
+// without parent and expectedOld, which the release always sends, so this
+// row cannot bind them: a recording with both is owed by the githost.
+func releaseCommitRow(t *testing.T, gm *contracts.GoldenMasters, client string, on func(string) *githost.Client) contracts.GoldenRow {
+	const state = "a repository with files on main"
+	op, err := gm.Operation(state, "commitFiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(op contracts.Operation) githost.CommitFiles {
+		return githost.CommitFiles{Ref: "refs/heads/main", Message: "release(2026.101.120000): stamp the version",
+			Files:  map[string]string{"pom.xml": "<project>\n  <version>2026.101.120000</version>\n</project>\n"},
+			Author: githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}, ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"],
+		}
+	}
+	body, _ := json.Marshal(commit(op))
+	return contracts.GoldenRow{
+		Trigger: contracts.OnSchedule("requests.Service.ReleasePass"), State: state, OperationID: "commitFiles", Client: client,
+		Consumes: []string{"sha", "parent"}, Body: body, BodyType: "application/json",
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			_, err := on(base).Commit(ctx, op.Params["repositoryId"], commit(op))
+			return err
+		},
+	}
+}
+
+// tagRow is the release tag; want is the error a taken name answers.
+func tagRow(t *testing.T, gm *contracts.GoldenMasters, client string, on func(string) *githost.Client, state string, want error) contracts.GoldenRow {
+	op, err := gm.Operation(state, "createTag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := func(op contracts.Operation) githost.NewTag {
+		return githost.NewTag{Name: "2026.101.120000", SHA: op.Params["sha"], Message: "release 2026.101.120000",
+			Author: githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}, ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"]}
+	}
+	body, _ := json.Marshal(tag(op))
+	consumes := []string{"object"}
+	if want != nil {
+		consumes = []string{"error"}
+	}
+	return contracts.GoldenRow{
+		Trigger: contracts.OnSchedule("requests.Service.ReleasePass"), State: state, OperationID: "createTag", Client: client,
+		Consumes: consumes, Body: body, BodyType: "application/json",
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			_, err := on(base).CreateTag(ctx, op.Params["repositoryId"], tag(op))
+			if want != nil && errors.Is(err, want) {
+				return nil
+			}
+			return err
+		},
+	}
 }

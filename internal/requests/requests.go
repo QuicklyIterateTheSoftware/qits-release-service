@@ -55,14 +55,18 @@ const (
 )
 
 var (
-	// OpenStates are the states a source may join, move or leave in.
-	OpenStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready}
+	// OpenStates are the states a source may join, move or leave in. A
+	// FAILED release is open: a new fold re-arms it (Java).
+	OpenStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed}
 	// FoldStates are the states a request folds in.
-	FoldStates = []string{Pending, Folded, Conflicted, SourceMissing, Rejected, Ready}
+	FoldStates = []string{Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed}
+	// VolumeStates are the states a request keeps its volume in: open, or
+	// RELEASED, whose publish phase runs on it.
+	VolumeStates = append(slices.Clone(OpenStates), Released)
 	// GateStates are the states whose fold's gates are read: a fold landed.
 	GateStates = []string{Folded, Rejected, Ready}
 	// AllStates are every state, for the list filter.
-	AllStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Withdrawn}
+	AllStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed, Released, Finalized, Obsolete, Withdrawn}
 )
 
 // Priorities, lowest first. A source that states none is MEDIUM.
@@ -103,6 +107,15 @@ type Service struct {
 	Automations Automations
 	Downstream  Downstream
 	Releaser    Releaser
+
+	// The release (qits-3379). Releases is the githost's release writes;
+	// nil plans no release. ShadowRun says the service runs in shadow (the
+	// event prefix is set): every release plans and stops before the
+	// release commit. Publish runs a tagged release's publish phase;
+	// PublishOwed when nil.
+	Releases  ReleaseGithost
+	ShadowRun bool
+	Publish   PublishPhase
 
 	// folding serialises the folds of one request in this process.
 	folding sync.Map

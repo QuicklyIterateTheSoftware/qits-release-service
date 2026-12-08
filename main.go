@@ -144,7 +144,12 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain}
+	// The release (qits-3379): while the event prefix is set, the service
+	// runs in shadow and every release stops before the release commit.
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh, ShadowRun: cfg.EventPrefix != ""}
+	if rr.ShadowRun {
+		log.Info("releases run in shadow: each is planned and stops before the release commit (QITS_EVENTSTREAM_NAME_PREFIX is set)")
+	}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,

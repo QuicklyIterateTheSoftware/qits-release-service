@@ -111,5 +111,19 @@ func (s *Service) releaser() Releaser {
 	if s.Releaser != nil {
 		return s.Releaser
 	}
+	if s.Releases != nil {
+		return passAtReady{s}
+	}
 	return HoldAtReady{Log: s.log()}
+}
+
+// passAtReady releases at once: a request that went READY is planned and,
+// outside the shadow run, released in the same pass.
+type passAtReady struct{ s *Service }
+
+// Ready runs a release pass.
+func (p passAtReady) Ready(ctx context.Context, r View) {
+	if err := p.s.ReleasePass(ctx); err != nil {
+		p.s.log().Error("a release pass failed; the next one tries again", "request", r.QualifiedID, "error", err)
+	}
 }

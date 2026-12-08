@@ -1,0 +1,52 @@
+-- name: InsertRelease :one
+insert into release_release (request_id, fold_sha, mode, stage, version, go_version, tag, plan, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+on conflict (request_id, fold_sha) do nothing
+returning *;
+
+-- name: GetReleaseOfFold :one
+select * from release_release where request_id = $1 and fold_sha = $2;
+
+-- name: GetLatestRelease :one
+select * from release_release where request_id = $1 order by id desc limit 1;
+
+-- name: ListLiveReleases :many
+-- The releases a pass drives: not ended, and due.
+select * from release_release
+where stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED') and (due_at is null or due_at <= @now::timestamptz)
+order by id limit 100;
+
+-- name: ListReleasesToRetry :many
+-- The failed releases of FAILED requests that a pass tries again.
+select rr.* from release_release rr join release_request r on r.id = rr.request_id
+where rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable and r.merged_sha = rr.fold_sha
+  and (rr.due_at is null or rr.due_at <= @now::timestamptz)
+order by rr.id limit 100;
+
+-- name: SaveRelease :exec
+update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
+    release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
+    deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18
+where id = $1;
+
+-- name: ListInFlightReleasesOfRepository :many
+-- The released requests of a repository that are not finalized: one
+-- release at a time (Java inFlightReleasesOf).
+select * from release_request where repo_id = $1 and state = 'RELEASED' and id <> $2 order by created_at;
+
+-- name: SetRequestRelease :exec
+update release_request set version = $2, retryable = $3 where id = $1;
+
+-- name: SetDeployHold :exec
+update release_request set deploy_hold = $2, deploy_hold_by = $3, deploy_hold_at = $4, deploy_hold_reason = $5 where id = $1;
+
+-- name: ListReadyWithoutRelease :many
+-- The READY requests whose fold has no release yet.
+select r.* from release_request r
+where r.state = 'READY' and r.merged_sha is not null
+  and not exists (select 1 from release_release rr where rr.request_id = r.id and rr.fold_sha = r.merged_sha)
+order by r.updated_at, r.id limit 100;
+
+-- name: IsShadowMirror :one
+-- Whether the shadow trigger opened the request.
+select exists (select 1 from shadow_pair where release_request_id = $1);

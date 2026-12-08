@@ -274,14 +274,14 @@ func backoff(attempts int32) time.Duration {
 // the volumes of ended requests go.
 func (s *Service) volumes(ctx context.Context) error {
 	q := s.queries()
-	made, err := q.EnsureVolumes(ctx, requests.OpenStates)
+	made, err := q.EnsureVolumes(ctx, requests.VolumeStates)
 	if err != nil {
 		return err
 	}
 	for _, v := range made {
 		s.volumeChanged(ctx, v)
 	}
-	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.OpenStates)
+	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.VolumeStates)
 	if err != nil {
 		return err
 	}

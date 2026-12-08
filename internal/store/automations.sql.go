@@ -331,7 +331,7 @@ func (q *Queries) ListAutomationsToFold(ctx context.Context, arg ListAutomations
 }
 
 const listFoldsToDecide = `-- name: ListFoldsToDecide :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at from release_request r
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_request r
 where r.state = any($1::text[]) and r.merged_sha is not null
   and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha)
 order by r.updated_at
@@ -370,6 +370,12 @@ func (q *Queries) ListFoldsToDecide(ctx context.Context, states []string) ([]Rel
 			&i.RefsDeletedAt,
 			&i.RefsAttempts,
 			&i.RefsDueAt,
+			&i.Version,
+			&i.Retryable,
+			&i.DeployHold,
+			&i.DeployHoldBy,
+			&i.DeployHoldAt,
+			&i.DeployHoldReason,
 		); err != nil {
 			return nil, err
 		}
@@ -382,7 +388,7 @@ func (q *Queries) ListFoldsToDecide(ctx context.Context, states []string) ([]Rel
 }
 
 const listLiveAutomations = `-- name: ListLiveAutomations :many
-select a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at from release_automation a
+select a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_automation a
 join release_request r on r.id = a.request_id
 where a.state in ('REQUESTED', 'RUNNING', 'WAITING')
 order by a.created_at
@@ -442,6 +448,12 @@ func (q *Queries) ListLiveAutomations(ctx context.Context) ([]ListLiveAutomation
 			&i.ReleaseRequest.RefsDeletedAt,
 			&i.ReleaseRequest.RefsAttempts,
 			&i.ReleaseRequest.RefsDueAt,
+			&i.ReleaseRequest.Version,
+			&i.ReleaseRequest.Retryable,
+			&i.ReleaseRequest.DeployHold,
+			&i.ReleaseRequest.DeployHoldBy,
+			&i.ReleaseRequest.DeployHoldAt,
+			&i.ReleaseRequest.DeployHoldReason,
 		); err != nil {
 			return nil, err
 		}

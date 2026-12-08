@@ -600,7 +600,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
 		RepoID: r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
-		Branches: branchesOf(sources, r.MainBranch),
+		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,
 	}
 	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameStateChanged, at, e) })
 	return nil

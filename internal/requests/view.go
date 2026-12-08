@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -48,6 +49,74 @@ type View struct {
 	ApprovedAt           *string           `json:"approvedAt"`
 	ApprovalNote         *string           `json:"approvalNote"`
 	ApprovalRequirements []RequirementView `json:"approvalRequirements"`
+
+	// The release (qits-3379), the Java DTO's names: the version once
+	// tagged, the tagged commit, when main took it, whether a failed
+	// release is tried again, and the deploy hold.
+	Version          *string `json:"version"`
+	ReleasedSha      *string `json:"releasedSha"`
+	MergedToMainAt   *string `json:"mergedToMainAt"`
+	Retryable        bool    `json:"retryable"`
+	DeployHold       bool    `json:"deployHold"`
+	DeployHoldBy     *string `json:"deployHoldBy"`
+	DeployHoldAt     *string `json:"deployHoldAt"`
+	DeployHoldReason *string `json:"deployHoldReason"`
+	// Release is the newest release of the request (new): its mode, stage
+	// and plan. A shadow release shows here what it would have done.
+	Release *ReleaseView `json:"release"`
+}
+
+// ReleaseView is one release of a fold (release_release).
+type ReleaseView struct {
+	FoldSha       string          `json:"foldSha"`
+	Mode          string          `json:"mode"`
+	Stage         string          `json:"stage"`
+	Version       string          `json:"version"`
+	GoVersion     *string         `json:"goVersion"`
+	Tag           string          `json:"tag"`
+	Plan          json.RawMessage `json:"plan"`
+	Attempts      int32           `json:"attempts"`
+	ReleaseSha    *string         `json:"releaseSha"`
+	TaggedAt      *string         `json:"taggedAt"`
+	PublishState  *string         `json:"publishState"`
+	PublishDetail *string         `json:"publishDetail"`
+	DeployState   *string         `json:"deployState"`
+	DeployDetail  *string         `json:"deployDetail"`
+	MergedSha     *string         `json:"mergedSha"`
+	MergedAt      *string         `json:"mergedAt"`
+	Detail        *string         `json:"detail"`
+	CreatedAt     string          `json:"createdAt"`
+	UpdatedAt     string          `json:"updatedAt"`
+}
+
+// releaseView adds the request's release fields and its newest release.
+func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
+	v.Version, v.Retryable, v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.Version, r.Retryable, r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
+	v.DeployHoldAt = instantOf(r.DeployHoldAt)
+	rel, err := q.GetLatestRelease(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if rel.TaggedAt != nil {
+		v.ReleasedSha = rel.ReleaseSha
+	}
+	v.MergedToMainAt = instantOf(rel.MergedAt)
+	v.Release = &ReleaseView{FoldSha: rel.FoldSha, Mode: rel.Mode, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
+		Tag: rel.Tag, Plan: json.RawMessage(rel.Plan), Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: instantOf(rel.TaggedAt),
+		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
+		MergedSha: rel.MergedSha, MergedAt: instantOf(rel.MergedAt), Detail: rel.Detail,
+		CreatedAt: events.Instant(rel.CreatedAt), UpdatedAt: events.Instant(rel.UpdatedAt)}
+	return nil
+}
+
+func instantOf(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	return ptr(events.Instant(*t))
 }
 
 // QualityGateView is one gate of the fold (Java ReleaseQualityGateDto).
@@ -339,6 +408,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		if err := gatesView(ctx, q, r, &v); err != nil {
+			return nil, err
+		}
+		if err := releaseView(ctx, q, r, &v); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

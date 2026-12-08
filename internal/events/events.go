@@ -36,13 +36,37 @@ const (
 	// NameApprovalRequirementChanged is the Java event of an approval
 	// requirement's state on one fold (qits-3377).
 	NameApprovalRequirementChanged = "ApprovalRequirementChanged"
+
+	// NameRelease is a release's tag (feature qits-3379): the Java flow's
+	// SCMRelease, which qits-ci, qits-maintenance and the frontends read.
+	NameRelease = "SCMRelease"
 )
 
 // Names are every name this service publishes. A test holds the list to
 // the Name constants above.
 var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
-	NameAutomationChanged, NameApprovalRequirementChanged,
+	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease,
+}
+
+// Release is SCMRelease, field for field as Java's (qits-projects
+// bus/SCMRelease.java) and as its consumers read it: qits-ci
+// (ScmReleaseListener: repository and version required), qits-maintenance
+// (ScmReleasePayload), the events frontend and the landing app. projectId
+// is the project's slug where the request has one, as Java sends it.
+// deployHold is left out unless the request holds its deploy.
+type Release struct {
+	ProjectID                 string  `json:"projectId"`
+	Repository                string  `json:"repository"`
+	RepositoryName            *string `json:"repositoryName,omitempty"`
+	Branch                    string  `json:"branch"`
+	Version                   string  `json:"version"`
+	CommitSha                 string  `json:"commitSha"`
+	ReleaseRequestID          string  `json:"releaseRequestId"`
+	OccurredAt                string  `json:"occurredAt"`
+	Priority                  string  `json:"priority"`
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
+	DeployHold                *bool   `json:"deployHold,omitempty"`
 }
 
 // Bus publishes an event. *eventstream.Bus is one.
@@ -133,6 +157,8 @@ type StateChanged struct {
 	MergedSha                 *string  `json:"mergedSha,omitempty"`
 	Detail                    *string  `json:"detail,omitempty"`
 	Branches                  []string `json:"branches"`
+	// Version is the release's version once it is tagged (Java's field).
+	Version *string `json:"version,omitempty"`
 }
 
 // SourceMoved is ReleaseRequestSourceMoved: a source moved to the request

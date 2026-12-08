@@ -230,6 +230,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 	defer t.Stop()
 	for {
 		s.FoldOwed(ctx)
+		if err := s.ReleasePass(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("a release pass failed; the next one tries again", "error", err)
+		}
 		if err := s.DeleteEndedRefs(ctx); err != nil && ctx.Err() == nil {
 			s.log().Error("the sweep of ended requests' refs failed; the next pass tries again", "error", err)
 		}

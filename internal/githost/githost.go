@@ -349,8 +349,8 @@ type CommitFiles struct {
 	Author      Author            `json:"author"`
 	ProjectID   string            `json:"projectId,omitempty"`
 	RepoName    string            `json:"repoName,omitempty"`
-	Parent      string            `json:"parent"`
-	ExpectedOld string            `json:"expectedOld"`
+	Parent      string            `json:"parent,omitempty"`
+	ExpectedOld string            `json:"expectedOld,omitempty"`
 }
 
 // Committed is the commit the githost wrote. Outcome is committed, or

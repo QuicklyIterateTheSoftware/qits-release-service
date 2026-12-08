@@ -62,6 +62,8 @@ const (
 	ReadFile          = "file"
 	ReadRepositories  = "repositories"
 	ReadBranch        = "branch"
+	ReadTree          = "tree"
+	ReadTags          = "tags"
 	// The writes Answer can fix too.
 	WriteDelete = "delete"
 	WriteCommit = "commit"
@@ -86,6 +88,8 @@ func NewGithost(t testing.TB) *Githost {
 	mux.HandleFunc("DELETE /githost/api/repositories/{id}/branches/{name...}", g.deleteBranch)
 	mux.HandleFunc("POST /githost/api/repositories/{id}/commits", g.commit)
 	mux.HandleFunc("POST /githost/api/repositories/{id}/tags", g.tag)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/tags", g.tagList)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/tree", g.tree)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits", g.log)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/changes", g.changes)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/diff", g.diff)
@@ -384,6 +388,9 @@ func (g *Githost) rev(repo, rev string) string {
 			return s
 		}
 	}
+	if s, ok := g.tags[repo][strings.TrimPrefix(rev, "refs/tags/")]; ok {
+		return s
+	}
 	return ""
 }
 
@@ -618,4 +625,32 @@ func (g *Githost) tag(w http.ResponseWriter, r *http.Request) {
 	}
 	g.tags[repo][body.Name] = body.SHA
 	answer(w, http.StatusCreated, map[string]string{"tag": "refs/tags/" + body.Name, "sha": sha("tag", body.Name), "object": body.SHA})
+}
+
+func (g *Githost) tagList(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadTags) {
+		return
+	}
+	tags := []map[string]string{}
+	for name, c := range g.tags[r.PathValue("id")] {
+		tags = append(tags, map[string]string{"name": name, "commitSha": c})
+	}
+	answer(w, http.StatusOK, map[string]any{"tags": tags})
+}
+
+// tree answers the repository's files, whatever the revision.
+func (g *Githost) tree(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadTree) {
+		return
+	}
+	paths := []string{}
+	for p := range g.files[r.PathValue("id")] {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	answer(w, http.StatusOK, map[string]any{"paths": paths})
 }

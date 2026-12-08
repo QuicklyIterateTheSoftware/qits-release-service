@@ -167,6 +167,63 @@ roles.
 - **One replica.** One pass at a time runs in a process. A second replica needs a lock around the
   pass (a Postgres advisory lock), and the fold's per-request lock and the plan cache made shared.
 
+## The release (qits-3379)
+
+`internal/release` (what a release makes of a fold) and `internal/requests/release.go` (the
+driver). A READY request is released at once on the same volume: the folder's loop runs a release
+pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at once.
+
+- **States after READY**, as Java has them: `RELEASED` (the tag is cut; publish and deploy are
+  gates on it, not states), `FINALIZED` (main holds the tag), `FAILED` (the release did not
+  happen; `retryable` says a later pass tries again at the same fold, and a new fold re-arms it, as
+  for `REJECTED`) and `OBSOLETE` (kept for a red release a later one supersedes; nothing sets it
+  yet). A request keeps its volume while it is open or `RELEASED`. `FINALIZED`, `OBSOLETE` and
+  `WITHDRAWN` end it, and its refs go.
+- **The release row** (`release_release`, one per request and fold): mode (`SHADOW` or `REAL`),
+  stage (`PLANNED`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,
+  `SUPERSEDED`), version, Go version, tag, the plan, attempts, the release commit, when it was
+  tagged, the publish and deploy gates, main's merge commit. `GET` on a request answers it as
+  `release`, beside Java's `version`, `releasedSha`, `mergedToMainAt`, `retryable` and the deploy
+  hold fields.
+- **The plan**, made from the fold through the githost: the version (`YYYY.MDD.HMMSS` in UTC, no
+  leading zeros, Java's `VersionStamp`), the tag (the version itself), the Go module version
+  (`v0.YYYYMMDD.HMMSS`), the message (`release(<version>): release request <qualified id>`), the
+  manifest edits (path, size, SHA-256) and every artifact of `release.yml` with whether it would
+  publish (an image always; an `if-changed` package only when a file under its path changed since
+  the newest release tag; the publish step decides again by content hash).
+- **The manifest bump** is Java's `ManifestVersionBump`, in Go with real parsers: the Maven reactor
+  walked from the root `pom.xml` by its `<module>`s (each pom's own version, an in-reactor parent's,
+  a literal dependency version naming a reactor module; `${…}` stays), and npm's `package.json`,
+  `package-lock.json` (its version and its root package's) and `projects/*/package.json`. Each
+  edit splices the version into the span the parser found. A fold with neither manifest is tagged
+  itself. A manifest that cannot be stamped refuses the release for good.
+- **The shadow run.** While the event prefix is set (`QITS_EVENTSTREAM_NAME_PREFIX`, `shadow.` by
+  default), or for a request the shadow trigger opened, a release is planned and stops there: the
+  request stays `READY` and its `release` shows what it would have done (mode `SHADOW`, stage
+  `PLANNED`, the plan, and a sentence). The last thing it does is read the fold, its tags and the
+  changes since the newest tag from the githost. The first thing it does not do is the release
+  commit; nothing after it runs either: no tag, no merge, no `SCMRelease`, no publish, no deploy.
+- **The release commit and the tag**, under the repository's lock, in one transaction that first
+  checks again that the request is `READY` (or `FAILED`, retryable) at exactly this fold, that its
+  build verdict is `GREEN` and its automations, build and approval gates `PASSED` on it (upstream
+  `PASSED` or `UNKNOWN`), that main stands where the fold took it, and that no other request of the
+  repository is `RELEASED` and not finalized (then it waits). The commit is the githost's
+  (`POST /githost/api/repositories/{id}/commits`, `qits:system`): the edits this service computed,
+  onto the fold branch, its parent the fold, written only while the branch stands at the fold (or
+  at this release's own earlier commit). Then it is proven, not reported: the branch stands at it,
+  its one parent is the fold, and the githost's list of its changes is exactly the planned paths.
+  The tag (`POST …/tags`) is annotated, named the version, with the commit's message. A taken tag
+  stamps a new version, three times at most (Java). The request is `RELEASED` and `SCMRelease`
+  goes out.
+- **The publish gate.** A release with artifacts asks the publish phase (`requests.PublishPhase`).
+  Until the publish split is built, the stand-in `PublishOwed` keeps it `PUBLISHING`, saying so. A
+  release with no artifact passes.
+- **The deploy gate.** A tag with `.config/qits/deployments.yml` waits in `DEPLOYING` for its
+  deployment verdict; one without goes on.
+- **The merge into main** is the githost's merge API: target main, the release commit as the one
+  source, `Release <tag> is deployed; finalizing refs/heads/<main>`. Then the request is
+  `FINALIZED`. A merge the githost does not make is tried again.
+
 ## The release DSL
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
