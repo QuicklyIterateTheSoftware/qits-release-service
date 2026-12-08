@@ -67,6 +67,9 @@ var (
 	// build again, which moves its verdict, so a bound agent (the desk
 	// too) is held to its own project. Stricter than Java.
 	ruleRerun = rule{}
+	// Java setDeployHold: requireAgentRequest only; a bound agent is held
+	// to its own project, as every write here.
+	ruleHold = rule{}
 	// Java approve and decline bind no agent by project: an agent of
 	// another project qualifies for no requirement and is refused at the
 	// end (ReleaseRequests.java:3078-3113). Here it is refused first, as

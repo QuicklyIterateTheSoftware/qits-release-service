@@ -551,6 +551,38 @@ func (q *Queries) SetDeployHold(ctx context.Context, arg SetDeployHoldParams) er
 	return err
 }
 
+const setDeployHoldFrom = `-- name: SetDeployHoldFrom :execrows
+update release_request set deploy_hold = $1, deploy_hold_by = $2, deploy_hold_at = $3,
+    deploy_hold_reason = $4
+where id = $5 and state = $6
+`
+
+type SetDeployHoldFromParams struct {
+	DeployHold       bool
+	DeployHoldBy     *string
+	DeployHoldAt     *time.Time
+	DeployHoldReason *string
+	ID               string
+	FromState        string
+}
+
+// The deploy hold route: only while the request stands at the state its
+// writer read.
+func (q *Queries) SetDeployHoldFrom(ctx context.Context, arg SetDeployHoldFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setDeployHoldFrom,
+		arg.DeployHold,
+		arg.DeployHoldBy,
+		arg.DeployHoldAt,
+		arg.DeployHoldReason,
+		arg.ID,
+		arg.FromState,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setReleaseApplication = `-- name: SetReleaseApplication :exec
 update release_release set application = $2 where id = $1
 `

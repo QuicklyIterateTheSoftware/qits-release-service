@@ -1,0 +1,267 @@
+package requests
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// Republisher runs a release's publish phase again from its start: the
+// standing checkout does (checkout.Service.Republish).
+type Republisher interface {
+	Republish(ctx context.Context, requestID, version string) error
+}
+
+// lockWait is how long a rerun waits for a release pass that drives the
+// same request.
+var lockWait = 10 * time.Second
+
+// lockRelease takes the request's release lock, the one a release pass
+// drives it under, waiting while a pass holds it.
+func (s *Service) lockRelease(ctx context.Context, requestID string) (func(), error) {
+	deadline := time.Now().Add(lockWait)
+	for {
+		unlock, ok, err := pglock.For(s.DB).Try(ctx, "release:"+requestID)
+		if err != nil || ok {
+			return unlock, err
+		}
+		if time.Now().After(deadline) {
+			return nil, &Problem{Status: http.StatusConflict, Message: "A release pass is driving this request; ask again in a moment."}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// rerunTarget reads the request and its release under the repository's
+// lock and holds them to the rules both reruns share (Java
+// ReleaseRequests.rerunPhase): the request released, and is still
+// RELEASED.
+func rerunTarget(ctx context.Context, q *store.Queries, id, phase string) (store.ReleaseRequest, store.ReleaseRelease, error) {
+	r, err := q.GetRequest(ctx, id)
+	if err != nil {
+		return r, store.ReleaseRelease{}, err
+	}
+	rel, err := q.GetLatestRelease(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && rel.ReleaseSha == nil || r.Version == nil {
+		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s has not released, so there is no version to %s: the %s phase begins at the tag.",
+			r.QualifiedID, map[string]string{"DEPLOY": "deploy", "PUBLISH": "publish"}[phase], strings.ToLower(map[string]string{"DEPLOY": "deployment", "PUBLISH": "publish"}[phase]))}
+	}
+	if err != nil {
+		return r, rel, err
+	}
+	if r.State != Released {
+		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s, so its %s phase cannot be run again: only a RELEASED request is still waiting on it.",
+			r.QualifiedID, r.State, strings.ToLower(phase))}
+	}
+	return r, rel, nil
+}
+
+// RerunDeploy re-arms a failed deployment verdict: the release waits for a
+// new one (Java's DEPLOY rerun). A verdict that is still pending is left
+// as it is. It runs under the request's release lock and the repository's
+// lock, and the write is conditional on the verdict it read.
+func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+		return View{}, err
+	}
+	unlock, err := s.lockRelease(ctx, r.ID)
+	if err != nil {
+		return View{}, err
+	}
+	defer unlock()
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, rel, err := rerunTarget(ctx, q, r.ID, "DEPLOY")
+		if err != nil {
+			return err
+		}
+		if rel.Stage != StageDeploying || rel.Application == nil {
+			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s has no deployment: its tag %s declares none, or it is past it (%s).", r.QualifiedID, rel.Tag, rel.Stage)}
+		}
+		if text(rel.DeployState) != PhaseFailed {
+			return nil
+		}
+		detail := "Waits again for the deployment of " + *rel.Application + " " + rel.Tag + "."
+		n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, DeployDetail: &detail, UpdatedAt: now()})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errMoved
+		}
+		return s.setRequestRelease(ctx, q, r, r.Version, false)
+	})
+	if errors.Is(err, errMoved) {
+		err = &Problem{Status: http.StatusConflict, Message: "The release moved while it was read; ask again."}
+	}
+	if err != nil {
+		return View{}, err
+	}
+	s.Kick()
+	return s.view(ctx, r.ID)
+}
+
+// RerunPublish runs a failed publish phase again: the release's worktree
+// is moved again, so every step of it runs anew, and the release waits in
+// PUBLISHING. A phase that is still running or blocked is left as it is.
+func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+		return View{}, err
+	}
+	unlock, err := s.lockRelease(ctx, r.ID)
+	if err != nil {
+		return View{}, err
+	}
+	defer unlock()
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, rel, err := rerunTarget(ctx, q, r.ID, "PUBLISH")
+		if err != nil {
+			return err
+		}
+		if rel.Stage != StagePublishing && rel.Stage != StageTagged {
+			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is past its publish phase (%s): there is nothing to publish again.", r.QualifiedID, rel.Stage)}
+		}
+		if text(rel.PublishState) != PhaseFailed {
+			return nil
+		}
+		if rp, ok := s.publishPhase().(Republisher); ok {
+			if err := rp.Republish(ctx, r.ID, rel.Version); err != nil {
+				return err
+			}
+		}
+		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr("Runs again."), nil, ptr(now())
+		return s.saveRelease(ctx, q, rel.Stage, rel)
+	})
+	if errors.Is(err, errMoved) {
+		err = &Problem{Status: http.StatusConflict, Message: "The release moved while it was read; ask again."}
+	}
+	if err != nil {
+		return View{}, err
+	}
+	s.Kick()
+	return s.view(ctx, r.ID)
+}
+
+// holdable says whether a request in state may change its deploy hold
+// (Java ReleaseRequests.setDeployHold: PENDING, READY, REJECTED,
+// CONFLICTED): an open request that has not released. Java's PENDING is
+// QUEUED, PENDING and FOLDED here.
+func holdable(state string) bool { return open(state) && state != Released }
+
+// SetDeployHold holds or releases the request's deploy (Java
+// ReleaseRequests.setDeployHold): idempotent, and only before the request
+// releases. The reason is one line of at most 120 characters.
+func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *bool, reason string, c Caller) (View, error) {
+	if hold == nil {
+		return View{}, &Problem{Status: http.StatusBadRequest, Message: "hold is required: true holds the deploy, false releases it."}
+	}
+	reason = strings.TrimSpace(reason)
+	if strings.ContainsAny(reason, "\r\n") || utf8.RuneCountInString(reason) > 120 {
+		return View{}, &Problem{Status: http.StatusBadRequest, Message: "The reason is one line of at most 120 characters."}
+	}
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.admit(ruleHold, r.ProjectID, ""); err != nil {
+		return View{}, err
+	}
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		r, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !holdable(r.State) {
+			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is already %s: a deploy hold must be set before the request releases.", r.QualifiedID, r.State)}
+		}
+		if r.DeployHold == *hold && (!*hold || text(r.DeployHoldReason) == reason) {
+			return nil
+		}
+		var by, why *string
+		var at *time.Time
+		if *hold {
+			by, at = ptr(c.Principal), ptr(now())
+			if reason != "" {
+				why = &reason
+			}
+		}
+		n, err := q.SetDeployHoldFrom(ctx, store.SetDeployHoldFromParams{ID: r.ID, DeployHold: *hold, DeployHoldBy: by, DeployHoldAt: at,
+			DeployHoldReason: why, FromState: r.State})
+		if err == nil && n == 0 {
+			err = errMoved
+		}
+		return err
+	})
+	if errors.Is(err, errMoved) {
+		err = &Problem{Status: http.StatusConflict, Message: "The request moved while it was read; ask again."}
+	}
+	if err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
+
+// ArtifactsView is Java's ReleaseArtifactsDto: what a request's release
+// declares, at its version.
+type ArtifactsView struct {
+	Version     *string        `json:"version"`
+	ReleasedSha *string        `json:"releasedSha"`
+	Deployable  bool           `json:"deployable"`
+	Artifacts   []ArtifactView `json:"artifacts"`
+	Detail      *string        `json:"detail"`
+}
+
+// ArtifactView is one artifact of ArtifactsView.
+type ArtifactView struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// Artifacts answers what the request's release declares (Java
+// ReleaseRequests.artifacts): "Not released yet" before the tag; then the
+// plan's artifacts at the version (a Go module at its Go version), and
+// whether the tag deploys.
+func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsView, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return ArtifactsView{}, err
+	}
+	out := ArtifactsView{Artifacts: []ArtifactView{}}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (rel.ReleaseSha == nil || r.Version == nil) {
+		out.Detail = ptr("Not released yet")
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Version, out.ReleasedSha, out.Deployable = &rel.Version, rel.ReleaseSha, rel.Application != nil
+	for _, a := range planOf(rel).Artifacts {
+		v := rel.Version
+		if a.Type == "go" && rel.GoVersion != nil {
+			v = *rel.GoVersion
+		}
+		out.Artifacts = append(out.Artifacts, ArtifactView{Type: a.Type, Name: a.Name, Version: v})
+	}
+	return out, nil
+}

@@ -11,7 +11,7 @@ moved and withdrawn, and the githost folds its sources. Each open request keeps 
 worktree per fold, source and automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
-output in. The release itself comes with qits-3379; until then its routes answer 501.
+output in. Of the release's routes (qits-3379) only `branch-deliveries` still answers 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -432,10 +432,10 @@ feature that implements it.
 |---|---|---|
 | `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
-| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH and DEPLOY answer 501 for qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
+| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH runs a failed publish phase again, DEPLOY re-arms a failed deployment verdict, both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
-| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
+| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` (served); `…/branch-deliveries` (501: it needs a delivery ledger) | 3 | qits-3379 |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 

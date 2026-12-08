@@ -104,11 +104,22 @@ func TestReleaseRows(t *testing.T) {
 	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
 		t.Fatal("the verdict did not count")
 	}
-	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 0 {
-		t.Fatal("a verdict counted twice")
+	// A failure counts again until one went live; nothing counts after.
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
+		t.Fatal("a second failure did not count")
 	}
 	if n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, UpdatedAt: at(8)}); err != nil || n != 1 {
 		t.Fatal(n, err)
+	}
+	verdict.DeployState = ptr("PASSED")
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
+		t.Fatal("a live verdict did not count")
+	}
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 0 {
+		t.Fatal("a verdict counted after a live one")
+	}
+	if n, err := q.SetDeployHoldFrom(ctx, store.SetDeployHoldFromParams{ID: "a", DeployHold: true, FromState: "NOT-ITS-STATE"}); err != nil || n != 0 {
+		t.Fatal("a hold was written over another state", n, err)
 	}
 	if mirror, err := q.IsShadowMirror(ctx, ptr("a")); err != nil || mirror {
 		t.Fatalf("%v %v", mirror, err)

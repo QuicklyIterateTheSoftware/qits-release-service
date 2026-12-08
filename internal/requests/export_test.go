@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -46,4 +47,11 @@ func (s *Service) MoveState(ctx context.Context, id, from, to string) error {
 	before.State, after.State = from, to
 	var box outbox
 	return s.moveState(ctx, s.queries(), before, after, &box)
+}
+
+// SetLockWait sets how long a rerun waits for a pass; it answers the old.
+func SetLockWait(d time.Duration) time.Duration {
+	old := lockWait
+	lockWait = d
+	return old
 }

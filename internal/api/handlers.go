@@ -46,6 +46,8 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/approval-eligibility":           h.serve(h.eligibility),
 		"GET " + request + "/{requestId}/approvals":                      h.serve(h.approvals),
 		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":        h.serve(h.rerun),
+		"PUT " + request + "/{requestId}/deploy-hold":                    h.serve(h.deployHold),
+		"GET " + request + "/{requestId}/artifacts":                      h.serve(h.artifacts),
 		"POST " + request + "/{requestId}/upstream-overrides":            h.serve(h.override),
 		"GET " + request + "/{requestId}/automations":                    h.serve(h.automations),
 		"POST " + request + "/{requestId}/automations/{kind}/runs":       h.serve(h.regenerate),
@@ -302,7 +304,8 @@ func (h handlers) dependencyChanges(r *http.Request) (int, any, error) {
 
 // rerun runs a phase of the request's fold again (Java
 // ReleaseRequests.java:3640-3725). QA runs the fold's build again on its
-// standing checkout; PUBLISH and DEPLOY come with qits-3379.
+// standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
+// re-arms a failed deployment verdict.
 func (h handlers) rerun(r *http.Request) (int, any, error) {
 	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
 	if err != nil {
@@ -313,8 +316,12 @@ func (h handlers) rerun(r *http.Request) (int, any, error) {
 	}
 	switch strings.ToUpper(strings.TrimSpace(r.PathValue("phase"))) {
 	case "QA":
-	case "PUBLISH", "DEPLOY":
-		return 0, nil, &requests.Problem{Status: http.StatusNotImplemented, Code: "NOT_IMPLEMENTED", Message: "Not implemented yet: qits-3379 brings the publish and deploy reruns."}
+	case "PUBLISH":
+		v, err := h.s.RerunPublish(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
+		return http.StatusOK, one{v}, err
+	case "DEPLOY":
+		v, err := h.s.RerunDeploy(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
+		return http.StatusOK, one{v}, err
 	default:
 		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("Unknown pipeline phase '%s': expected QA, PUBLISH or DEPLOY — the three phases of a release.", r.PathValue("phase"))}
 	}
@@ -433,4 +440,28 @@ func decode(r *http.Request, v any, required bool) error {
 		return &requests.Problem{Status: http.StatusBadRequest, Message: "The body is not the JSON this API reads: " + err.Error()}
 	}
 	return nil
+}
+
+// holdBody is Java's DeployHoldRequest.
+type holdBody struct {
+	Hold   *bool  `json:"hold"`
+	Reason string `json:"reason"`
+}
+
+// deployHold sets or lifts the request's deploy hold (Java
+// ReleaseRequests.setDeployHold).
+func (h handlers) deployHold(r *http.Request) (int, any, error) {
+	var b holdBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.SetDeployHold(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Hold, b.Reason, requests.CallerFrom(r.Context()))
+	return http.StatusOK, one{v}, err
+}
+
+// artifacts answers what the request's release declares (Java
+// ReleaseArtifactsDto).
+func (h handlers) artifacts(r *http.Request) (int, any, error) {
+	v, err := h.s.Artifacts(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, v, err
 }

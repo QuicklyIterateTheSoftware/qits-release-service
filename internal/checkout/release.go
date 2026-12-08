@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -202,4 +203,18 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		env[publish.EnvManifest] = string(raw)
 	}
 	return env, nil
+}
+
+// Republish runs a release's publish phase again from its start: its
+// worktree is left, so the next Publish moves it anew and every step runs
+// again (requests.Republisher).
+func (s *Service) Republish(ctx context.Context, requestID, version string) error {
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindRelease, Name: version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.leave(ctx, w, "its publish phase runs again")
 }

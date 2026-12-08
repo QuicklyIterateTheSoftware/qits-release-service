@@ -153,6 +153,17 @@ func TestAPublishStepThatFails(t *testing.T) {
 	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "publish/publish artifacts failed") {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
+	// The PUBLISH rerun moves the worktree again: every step runs anew.
+	n := len(f.sys.leaseList())
+	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.publishUntil(r, rel); out.State != requests.PhaseFailed || len(f.sys.leaseList()) <= n {
+		t.Fatalf("%+v", out)
+	}
+	if err := f.s.Republish(f.ctx, "missing", relVersion); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // What the phase does not publish blocks it before anything runs: an

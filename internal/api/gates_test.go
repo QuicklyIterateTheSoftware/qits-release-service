@@ -97,11 +97,27 @@ func TestTheGateAPIs(t *testing.T) {
 	}
 
 	// The rerun: QA of a fold not checked out is a 409; PUBLISH and DEPLOY
-	// come with qits-3379; an unknown phase is a 400.
-	for phase, want := range map[string]int{"QA": http.StatusConflict, "publish": http.StatusNotImplemented, "DEPLOY": http.StatusNotImplemented, "x": http.StatusBadRequest} {
+	// of a request that has not released are 409s; an unknown phase is a
+	// 400.
+	for phase, want := range map[string]int{"QA": http.StatusConflict, "publish": http.StatusConflict, "DEPLOY": http.StatusConflict, "x": http.StatusBadRequest} {
 		if code, body = sys.do("POST", base+"/ci-rr-1/pipeline/"+phase+"/rerun", ""); code != want {
 			t.Errorf("rerun %s: %d %v", phase, code, body)
 		}
+	}
+	// The release's reads and the deploy hold.
+	if code, body = sys.do("GET", base+"/ci-rr-1/artifacts", ""); code != http.StatusOK || body["detail"] != "Not released yet" {
+		t.Errorf("artifacts: %d %v", code, body)
+	}
+	if code, body = person.do("PUT", base+"/ci-rr-1/deploy-hold", `{"reason":"x"}`); code != http.StatusBadRequest {
+		t.Errorf("hold without hold: %d %v", code, body)
+	}
+	if code, body = person.do("PUT", base+"/ci-rr-1/deploy-hold", `[`); code != http.StatusBadRequest {
+		t.Errorf("hold not JSON: %d %v", code, body)
+	}
+	if code, body = person.do("PUT", base+"/ci-rr-1/deploy-hold", `{"hold":true,"reason":"window"}`); code != http.StatusOK {
+		t.Errorf("hold: %d %v", code, body)
+	} else if req, _ := body["request"].(map[string]any); req["deployHold"] != true {
+		t.Errorf("hold: %v", body)
 	}
 	if code, body = sys.do("POST", base+"/ci-rr-9/pipeline/QA/rerun", ""); code != http.StatusNotFound {
 		t.Fatalf("%d %v", code, body)
