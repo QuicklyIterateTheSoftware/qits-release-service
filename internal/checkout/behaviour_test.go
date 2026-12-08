@@ -279,12 +279,19 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 		t.Fatalf("a dependency step got the token or memory: %+v", dep)
 	}
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
-	// The fold builds: its build step leases the memory it declares, and
-	// gets no token.
+	// The fold builds. Its first check is a 0-MB platform step in the tools
+	// image, with no token.
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InBuild {
 		t.Fatalf("%+v", w)
 	}
-	build := f.sys.leaseList()[5]
+	c := f.sys.leaseList()[5]
+	if _, ok := c.Env["QITS_TOKEN"]; ok || c.MemoryMB != 0 || c.Image != "registry.qits.example.org/qits/build-images/release-tools:test" ||
+		!strings.Contains(c.Env["QITS_RELEASE_STEP"], "exec qits-release-service check-application-consistency") {
+		t.Fatalf("%+v", c)
+	}
+	f.through(r.ID, buildChecks...)
+	// The build step leases the memory it declares, and gets no token.
+	build := f.sys.leaseList()[5+len(buildChecks)]
 	if _, ok := build.Env["QITS_TOKEN"]; ok || build.MemoryMB != 100 {
 		t.Fatalf("the build step: %d MB, env %v", build.MemoryMB, build.Env["QITS_TOKEN"] != "")
 	}
@@ -671,6 +678,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	f.through(r.ID, buildChecks...)
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
@@ -684,6 +692,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepSkipped || !strings.Contains(detail(s.Detail), "no file of its key") {
 		t.Fatalf("%+v", s)
 	}
+	f.through(r.ID, buildChecks...)
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	// Now the githost cannot say what changed: the fetch runs.
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"d.txt": "d"})
@@ -698,6 +707,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	}
 	f.gh.setDown(false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	f.through(r.ID, buildChecks...)
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	// A cut-off list of changes runs it too.
 	f.gh.truncated = true

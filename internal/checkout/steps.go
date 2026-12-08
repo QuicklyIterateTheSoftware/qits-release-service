@@ -122,8 +122,9 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	if err != nil {
 		return false, s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	_, inContainer := dsl.ToolCommand(step.Builtin)
 	switch {
-	case step.Builtin == dsl.BuiltinLockfileOrigins:
+	case inContainer:
 	case step.Builtin != "":
 		return s.builtin(ctx, r, w, run, step)
 	case step.Buildkit:
@@ -515,19 +516,19 @@ const buildkitDetail = "Owed: this step builds images through BuildKit, which ne
 	"and no build step gets a token or a credential (it runs the repository's code). The build is BLOCKED until a builder " +
 	"that needs no credential in the step is provided."
 
-// runnable is the step as a container runs it: the lockfile origin check
-// becomes a 0-MB platform step that runs this service's binary in
-// ToolsImage. It gets no token: getsToken names the platform's checkout
-// alone.
+// runnable is the step as a container runs it: a builtin that reads the
+// worktree (the lockfile origin check, the consistency check) becomes a
+// 0-MB platform step that runs this service's binary in ToolsImage. It gets
+// no token: getsToken names the platform's checkout alone.
 func (s *Service) runnable(step dsl.PlanStep) (dsl.PlanStep, error) {
-	if step.Builtin != dsl.BuiltinLockfileOrigins {
+	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
 		return step, nil
 	}
 	if s.ToolsImage == "" {
-		return step, fmt.Errorf("the lockfile origin check cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), " +
-			"and no build may start before it passed")
+		return step, fmt.Errorf("the step %q cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), "+
+			"and no build may pass without it", step.Name)
 	}
-	return dsl.OriginsStep(step, s.ToolsImage), nil
+	return dsl.ToolStep(step, s.ToolsImage), nil
 }
 
 // bearer is anything shaped like a JWT or a commissioned qits-idp token: a

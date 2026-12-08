@@ -60,6 +60,7 @@ var stages = map[string]func(f *fixture) string{
 			f.exit(r.ID, checkout.KindFold, n, 0, false)
 		}
 		f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+		f.through(r.ID, buildChecks...)
 		f.exit(r.ID, checkout.KindFold, "build", 0, false)
 		f.fold(f.request(r.ID), requests.Folded, map[string]string{"x": "1"})
 		f.pass()

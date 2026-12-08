@@ -31,6 +31,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -38,6 +39,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"qits.wohlben.eu/qits-release-service/migrations"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
@@ -49,18 +51,29 @@ func main() {
 	os.Exit(start())
 }
 
-// command runs the binary's one command, when args name it: the lockfile
-// origin check a release step runs in a container with no token
-// (`qits-release-service check-lockfile-origins`). ok says args named it.
+// tools are the binary's commands, each a check a release step runs in a
+// container with no token (feature qits-3377), by the name dsl.ToolCommand
+// gives it.
+var tools = map[string]tool.Main{
+	origins.Command:     origins.Main,
+	consistency.Command: consistency.Main,
+}
+
+// command runs the binary's command args names, when it names one. ok says
+// it did. A command takes no arguments: it reads its environment.
 func command(args []string, getenv func(string) string) (code int, ok bool) {
-	if len(args) == 0 || args[0] != origins.Command {
+	if len(args) == 0 {
+		return 0, false
+	}
+	main, ok := tools[args[0]]
+	if !ok {
 		return 0, false
 	}
 	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "qits-release: "+origins.Command+" takes no arguments; it reads QITS_WORKTREE and QITS_DOMAIN")
+		fmt.Fprintln(os.Stderr, "qits-release: "+args[0]+" takes no arguments; it reads its environment")
 		return 2, true
 	}
-	return origins.Main(getenv, os.Stdout, os.Stderr), true
+	return main(getenv, os.Stdout, os.Stderr), true
 }
 
 // start runs the service until SIGINT or SIGTERM and returns its exit code.

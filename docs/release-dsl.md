@@ -172,7 +172,8 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script |
-| build | `check application consistency`, `check pact parity` (first) | builtins, qits-3377; not built yet, so OWED |
+| build | `check application consistency` (first) | builtin in a container, qits-3377 |
+| build | `check pact parity` (second) | builtin, qits-3377; not built yet, so OWED |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
 | build | `submit reports` (last, always) | builtin, qits-3377; not built yet, so OWED |
@@ -210,16 +211,31 @@ as a 0-MB platform step in the volume, with no token: this service's own binary,
 before any build step (qits-3377). Without the image the fold fails at the check: it is never
 skipped.
 
+### The consistency check
+
+`check application consistency` (qits-1400, `internal/consistency`) is qits-ci's
+`CiReleaseConsistency`, with the same rules and sentences. The application is `deployments.yml`'s
+`application:`, or the repository's name. Every `{ type: docker }` artifact of `release.yml` must be
+`qits/<application>`, and `contracts: application:` must be the application, the repository's
+name, or `qits-<host>` when `deployments.yml` names a `host:`. A fold with no `deployments.yml`
+passes, and so does one whose `deployments.yml` is not a readable mapping (qits-deployments refuses
+that). A refusal is one line, `qits-release: this fold is refused: <sentences joined by "; ">`,
+and exit 1. A `release.yml` that is missing or does not parse, or a file it cannot read, fails it
+too: it fails closed.
+
+It runs like the lockfile check: `qits-release-service check-application-consistency` in
+`QITS_RELEASE_TOOLS_IMAGE`, a 0-MB platform step with no token, reading `QITS_WORKTREE` and
+`QITS_CI_REPO_NAME`. The worktree is opened through an `os.Root`, so a link out of it is refused.
+
 ## Builtins and the verdict
 
-A builtin other than the lockfile check runs through `checkout.Builtins`, inside qits-release, on
+A builtin other than the checks that run in a container runs through `checkout.Builtins`, inside qits-release, on
 the fold's commit (it may read files through the githost). A builtin it does not run is OWED. The
 build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 What must plug in:
 
-- qits-3377 (still owed): `check application consistency` (qits-ci `CiReleaseConsistency`),
-  `check pact parity` (qits-ci `CiPactParity`), `submit reports` (in the shadow run it must not
+- qits-3377 (still owed): `check pact parity` (qits-ci `CiPactParity`), `submit reports` (in the shadow run it must not
   submit anywhere).
 - qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
 

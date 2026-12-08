@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -348,5 +349,15 @@ func TestTheOriginsCommand(t *testing.T) {
 	}
 	if code, ok := command([]string{"check-lockfile-origins", "/etc"}, getenv); !ok || code != 2 {
 		t.Fatalf("an argument: %d %v", code, ok)
+	}
+	// Every builtin the plan runs in a container is a command of the binary.
+	for _, b := range []string{dsl.BuiltinLockfileOrigins, dsl.BuiltinConsistency} {
+		name, ok := dsl.ToolCommand(b)
+		if _, has := tools[name]; !ok || !has {
+			t.Fatalf("%s: the binary has no command %q", b, name)
+		}
+	}
+	if code, ok := command([]string{"check-application-consistency"}, getenv); !ok || code != 2 {
+		t.Fatalf("no repository named: %d %v", code, ok)
 	}
 }

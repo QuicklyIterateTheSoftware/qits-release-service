@@ -137,3 +137,27 @@ func TestGitCredentialOnlyWhereGitReachesTheGithost(t *testing.T) {
 		t.Errorf("build step: %v\n%s", err, out)
 	}
 }
+
+// A builtin that reads the worktree runs as a 0-MB platform step: this
+// service's binary in the tools image, with no git credential. Any other
+// builtin stays the builtin it is.
+func TestToolStep(t *testing.T) {
+	for builtin, command := range map[string]string{
+		BuiltinLockfileOrigins: "check-lockfile-origins",
+		BuiltinConsistency:     "check-application-consistency",
+	} {
+		b := PlanStep{Phase: Build, Name: "a check", Owner: OwnerPlatform, Builtin: builtin, Feature: "qits-3377", Always: true}
+		s := ToolStep(b, "qits/build-images/release-tools:1")
+		if s.Builtin != "" || s.Script != "exec qits-release-service "+command+"\n" || s.Image != "qits/build-images/release-tools:1" ||
+			s.MemoryMB != 0 || s.LimitMB != FixedLimitMB || s.User != DefaultUser || s.Name != "a check" || s.Phase != Build || !s.Always || GitCredential(s) {
+			t.Fatalf("%s: %+v", builtin, s)
+		}
+		if !strings.Contains(Render(s), "exec qits-release-service "+command) {
+			t.Fatal(Render(s))
+		}
+	}
+	other := PlanStep{Phase: Publish, Name: "publish docs", Builtin: BuiltinPublishDocs}
+	if s := ToolStep(other, "qits/build-images/release-tools:1"); s.Builtin != BuiltinPublishDocs || s.Image != "" {
+		t.Fatalf("%+v", s)
+	}
+}

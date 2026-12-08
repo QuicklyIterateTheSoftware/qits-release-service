@@ -120,16 +120,34 @@ func originChecks(phase Phase) []PlanStep {
 	}
 }
 
-// OriginsCommand is the script of the lockfile origin check as a step:
-// this service's binary, which reads QITS_WORKTREE and QITS_DOMAIN.
-const OriginsCommand = "exec qits-release-service check-lockfile-origins\n"
+// toolCommands are the builtins a container runs rather than this service:
+// each reads the worktree's files, which only a step on the volume can.
+// The step runs this service's own binary with the command named here, in
+// the tools image (QITS_RELEASE_TOOLS_IMAGE), as a 0-MB platform step with
+// no token (feature qits-3377).
+var toolCommands = map[string]string{
+	BuiltinLockfileOrigins: "check-lockfile-origins",
+	BuiltinConsistency:     "check-application-consistency",
+}
 
-// OriginsStep is the builtin lockfile origin check as a step a container
-// runs: the service's binary in image, a 0-MB platform step with the fixed
-// limit (feature qits-3377). It keeps the builtin's phase and name.
-func OriginsStep(builtin PlanStep, image string) PlanStep {
-	s := platformStep(builtin.Phase, builtin.Name, OriginsCommand, checkTimeout)
-	s.Image = image
+// ToolCommand is the binary's command that runs builtin in a container;
+// ok is false for a builtin this service runs itself.
+func ToolCommand(builtin string) (command string, ok bool) {
+	command, ok = toolCommands[builtin]
+	return command, ok
+}
+
+// ToolStep is a builtin as the step a container runs: this service's
+// binary in image, a 0-MB platform step with the fixed limit. It keeps the
+// builtin's phase, name and Always. A builtin no command runs is answered
+// as it is.
+func ToolStep(builtin PlanStep, image string) PlanStep {
+	command, ok := ToolCommand(builtin.Builtin)
+	if !ok {
+		return builtin
+	}
+	s := platformStep(builtin.Phase, builtin.Name, "exec qits-release-service "+command+"\n", checkTimeout)
+	s.Image, s.Always = image, builtin.Always
 	return s
 }
 

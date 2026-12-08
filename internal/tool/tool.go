@@ -1,0 +1,78 @@
+// Package tool holds what the commands of this service's binary share when
+// a release step runs them in a container (feature qits-3377): the step's
+// worktree, opened so that no link reaches out of it, and the bounded read
+// of one of its files.
+//
+// A tool command runs in a 0-MB platform step with no token, in the image
+// QITS_RELEASE_TOOLS_IMAGE names. It reads the worktree's files as data:
+// the volume is written by steps that run the repository's code.
+package tool
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+)
+
+// Main is a tool command: it reads its inputs from getenv and the worktree,
+// writes what a person reads to stdout and stderr, and answers the step's
+// exit code: 0 passed, 1 refused or unreadable, 2 a wrong environment.
+type Main func(getenv func(string) string, stdout, stderr io.Writer) int
+
+// worktreeRule is a worktree of the request's volume (the volume is
+// /workspace in a step), as the step's prologue checks it too.
+var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+
+// Worktree opens the worktree QITS_WORKTREE names as an os.Root, so no link
+// reaches out of it. code is not 0 when it cannot: 2 when QITS_WORKTREE is
+// not a worktree of the volume, 1 when it cannot be opened. The reason is
+// written to stderr.
+func Worktree(getenv func(string) string, stderr io.Writer) (root *os.Root, code int) {
+	dir := getenv("QITS_WORKTREE")
+	if !worktreeRule.MatchString(dir) || filepath.Clean(dir) != dir {
+		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
+		return nil, 2
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the worktree cannot be opened:", err)
+		return nil, 1
+	}
+	return root, 0
+}
+
+// ErrTooLarge is a file over the size a tool reads.
+var ErrTooLarge = errors.New("the file is larger than this check reads")
+
+// ReadFile reads path of root, at most max bytes. It answers nil and no
+// error when the file is not there; a link out of root, a directory or a
+// file over max is an error.
+func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
+	f, err := root.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s: %w (%d bytes)", path, ErrTooLarge, max)
+	}
+	return b, nil
+}

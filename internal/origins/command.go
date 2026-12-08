@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"regexp"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // Command is the name of the service binary's command that runs the check
@@ -14,10 +14,6 @@ import (
 // a container that holds no token (feature qits-3377).
 const Command = "check-lockfile-origins"
 
-// worktreeRule is a worktree of the request's volume (the volume is
-// /workspace in a step), as the step's prologue checks it too.
-var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
-
 // Main runs the check on the worktree QITS_WORKTREE names, for the domain
 // QITS_DOMAIN names, and answers the exit code: 0 when every lockfile
 // resolves from the platform's registries, 1 when one does not or cannot
@@ -25,18 +21,12 @@ var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(
 // os.Root, so no link reaches out of it. Both values come from the
 // environment and are checked before use.
 func Main(getenv func(string) string, stdout, stderr io.Writer) int {
-	dir, domain := getenv("QITS_WORKTREE"), getenv("QITS_DOMAIN")
-	if !worktreeRule.MatchString(dir) || filepath.Clean(dir) != dir {
-		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
-		return 2
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the worktree cannot be opened:", err)
-		return 1
+	root, code := tool.Worktree(getenv, stderr)
+	if code != 0 {
+		return code
 	}
 	defer root.Close()
-	return run(root, domain, stdout, stderr)
+	return run(root, getenv("QITS_DOMAIN"), stdout, stderr)
 }
 
 // run checks the worktree root holds.

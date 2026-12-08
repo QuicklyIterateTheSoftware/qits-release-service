@@ -114,11 +114,10 @@ type Gates interface {
 }
 
 // Builtins runs the builtin steps this service does itself, on the files
-// of the fold at sha (check application consistency, check pact parity,
-// submit reports: qits-3377; check outputs: qits-3378). It answers
-// ErrNotBuiltin for a builtin it does not run: that step is OWED, and the
-// fold's verdict stays BLOCKED. The lockfile origin check is not one: it
-// runs in a container (OriginsStep).
+// of the fold at sha (check outputs: qits-3378). It answers ErrNotBuiltin
+// for a builtin it does not run: that step is OWED, and the fold's verdict
+// stays BLOCKED. A builtin that reads the worktree is not one: it runs in a
+// container (dsl.ToolStep).
 type Builtins interface {
 	Run(ctx context.Context, r store.ReleaseRequest, sha string, step dsl.PlanStep) (passed bool, detail string, err error)
 }

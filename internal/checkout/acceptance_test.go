@@ -74,7 +74,7 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 		t.Fatal("the lockfile check did not pass")
 	}
 	for _, l := range f.sys.leaseList() {
-		build := strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/")
+		build := strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/build ---")
 		if l.MemoryMB != map[bool]int{true: 100}[build] || !strings.HasPrefix(l.WorkKey, "rel-") {
 			t.Fatalf("a lease of %d MB on %s", l.MemoryMB, l.WorkKey)
 		}

@@ -14,8 +14,12 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
-// beforeBuild are the steps of the fold's worktree before its build.
+// beforeBuild are the steps of the fold's worktree before its build phase.
 var beforeBuild = []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch"}
+
+// buildChecks are the platform's checks the build phase starts with, each a
+// 0-MB step in the tools image.
+var buildChecks = []string{"check application consistency"}
 
 // through lets each named step of the fold's worktree exit 0.
 func (f *fixture) through(id string, names ...string) {
@@ -25,13 +29,21 @@ func (f *fixture) through(id string, names ...string) {
 	}
 }
 
-// building folds a request and runs it up to its build step's lease.
-func (f *fixture) building() (store.ReleaseRequest, string) {
+// prepared folds a request and runs it up to its build phase.
+func (f *fixture) prepared() (store.ReleaseRequest, string) {
 	f.t.Helper()
 	r, sha := f.folded()
 	f.pass()
 	f.pass()
 	f.through(r.ID, beforeBuild...)
+	return r, sha
+}
+
+// building folds a request and runs it up to its build step's lease.
+func (f *fixture) building() (store.ReleaseRequest, string) {
+	f.t.Helper()
+	r, sha := f.prepared()
+	f.through(r.ID, buildChecks...)
 	return r, sha
 }
 
@@ -67,7 +79,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 		t.Fatalf("%+v %+v", la, lb)
 	}
 	for _, l := range f.sys.leaseList() {
-		if strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/") && l.MemoryMB != 100 {
+		if strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/build ---") && l.MemoryMB != 100 {
 			t.Fatalf("a build lease of %d MB", l.MemoryMB)
 		}
 	}
@@ -132,6 +144,7 @@ func TestAVerdictIsPerFold(t *testing.T) {
 	if n := len(f.sys.leaseList()) - before; n != 4 {
 		t.Fatalf("%d leases for the new fold, want its 4 checks and no fetch", n)
 	}
+	f.through(r.ID, buildChecks...)
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
@@ -216,8 +229,8 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	f := newFixture(t)
 	g := f.s.Gates.(*gates)
 	g.hold = "an upstream release is in flight"
-	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	r, _ := f.prepared()
+	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
 	if s.State != checkout.StepQueued || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
 		t.Fatalf("%+v", s)
 	}
@@ -232,6 +245,7 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	g.err = nil
 	g.mu.Unlock()
 	f.pass()
+	f.through(r.ID, buildChecks...)
 	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
@@ -369,6 +383,7 @@ func TestRerunTheBuild(t *testing.T) {
 	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
 		t.Fatalf("%+v", s)
 	}
+	f.through(r.ID, buildChecks...)
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
@@ -513,9 +528,9 @@ func TestTheBuiltinSteps(t *testing.T) {
 	}
 	f := newFixture(t)
 	b := f.s.Builtins.(*builtins)
-	b.broken = map[string]bool{"check application consistency": true}
+	b.broken = map[string]bool{"check pact parity": true}
 	r, _ := f.building()
-	if s := f.step(r.ID, checkout.KindFold, "check application consistency"); s.State != checkout.StepQueued {
+	if s := f.step(r.ID, checkout.KindFold, "check pact parity"); s.State != checkout.StepQueued {
 		t.Fatalf("%+v", s)
 	}
 	b.mu.Lock()

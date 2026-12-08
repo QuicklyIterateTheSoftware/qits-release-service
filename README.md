@@ -117,11 +117,13 @@ roles.
 - **No token in a build step.** A build step runs the repository's code and gets no token and no
   credential. A step that builds images through BuildKit needs both, so it is OWED, not run
   (`docs/release-dsl.md` says what it needs).
-- **The lockfile origin check** runs before any build step, as a 0-MB platform step with no token:
-  this service's binary (`qits-release-service check-lockfile-origins`) in the image
-  `QITS_RELEASE_TOOLS_IMAGE`. Without that image the fold fails at the check.
-- **The other builtins** (check application consistency, check pact parity, submit reports) run
-  through the `checkout.Builtins` seam. None is built yet, so each is OWED.
+- **The checks that read the worktree** run as 0-MB platform steps with no token: this service's
+  binary in the image `QITS_RELEASE_TOOLS_IMAGE`, one command each. The lockfile origin check
+  (`qits-release-service check-lockfile-origins`) runs before any build step; the consistency check
+  (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) starts the build phase.
+  Without that image the fold fails at the first of them.
+- **The other builtins** (check pact parity, submit reports) run through the `checkout.Builtins`
+  seam. None is built yet, so each is OWED.
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
@@ -225,7 +227,7 @@ Where the served APIs differ from Java:
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
-| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the lockfile origin check. Without it no build starts. |
+| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Without it no build starts. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so, later driven by a toggle (feature qits-3380). The start logs which names it publishes under. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
