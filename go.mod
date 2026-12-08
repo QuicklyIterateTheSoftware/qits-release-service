@@ -4,15 +4,16 @@ go 1.27.0
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gopkg.in/yaml.v3 v3.0.1
 	qits.wohlben.eu/qits-events-golden-masters v0.20261205.183202
 	qits.wohlben.eu/qits-eventstream-golib v0.20261207.155929
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261208.101250
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261205.183906
-	qits.wohlben.eu/qits-integrations-golib v0.20261208.113246
+	qits.wohlben.eu/qits-integrations-golib v0.20261208.124915
 	qits.wohlben.eu/qits-system-golden-masters v0.20261208.61603
-	qits.wohlben.eu/qits-system-golib v0.20261208.115538
+	qits.wohlben.eu/qits-system-golib v0.20261208.131115
 )
 
 require (
@@ -21,7 +22,6 @@ require (
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
 	github.com/hashicorp/logutils v1.0.0 // indirect
