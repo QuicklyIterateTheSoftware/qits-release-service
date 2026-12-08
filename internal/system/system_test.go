@@ -67,7 +67,8 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		"DELETE /system/api/work-volumes/rel-a-rr-1": reply(202, ``),
 		"POST /system/api/leases":                    reply(201, `{"id":"l1","ownerRef":"step-1-1","state":"QUEUED"}`),
 		"GET /system/api/leases": reply(200, `[{"id":"l0","ownerRef":"step-1-1","state":"ENDED"},`+
-			`{"id":"l2","ownerRef":"other","state":"RUNNING"},{"id":"l1","ownerRef":"step-1-1","state":"RUNNING"}]`),
+			`{"id":"l2","ownerRef":"other","state":"RUNNING"},{"id":"l1","ownerRef":"step-1-1","state":"RUNNING",`+
+			`"workKey":"rel-a-rr-1","slotType":"RELEASE"}]`),
 		"GET /system/api/leases/l1":          reply(200, exited),
 		"DELETE /system/api/leases/l1":       reply(200, exited),
 		"GET /system/api/leases/l1/log-page": reply(200, `{"leaseId":"l1","text":"2026-12-08T10:00:00Z hello\n","truncated":true,"next":"2026-12-08T10:00:00Z"}`),
@@ -97,6 +98,10 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 	if _, ok, err := c.FindStep(ctx, "nobody"); err != nil || ok {
 		t.Fatalf("%v %v", err, ok)
 	}
+	own, err := c.OwnLeases(ctx)
+	if err != nil || len(own) != 3 || own[2].WorkKey != "rel-a-rr-1" || own[2].SlotType != "RELEASE" || own[2].OwnerRef != "step-1-1" {
+		t.Fatalf("%v %+v", err, own)
+	}
 	got, ok, err := c.Step(ctx, "l1")
 	if err != nil || !ok || got.State != system.Exited || *got.ExitCode != 137 || !got.OOMKilled || got.Detail != "killed" || got.TargetID != "t1" {
 		t.Fatalf("%v %+v", err, got)
@@ -122,7 +127,7 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 	}
 	want := []string{
 		"PUT /system/api/work-volumes/rel-a-rr-1?", "POST /system/api/leases?", "GET /system/api/leases?",
-		"GET /system/api/leases?", "GET /system/api/leases/l1?", "GET /system/api/leases/gone?",
+		"GET /system/api/leases?", "GET /system/api/leases?", "GET /system/api/leases/l1?", "GET /system/api/leases/gone?",
 		"DELETE /system/api/leases/l1?reason=superseded", "DELETE /system/api/leases/gone?reason=superseded",
 		"DELETE /system/api/work-volumes/rel-a-rr-1?", "DELETE /system/api/work-volumes/rel-gone?",
 		"GET /system/api/leases/l1/log-page?after=2026-12-08T09%3A00%3A00Z",
@@ -154,6 +159,9 @@ func TestRefusals(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	if _, _, err := c.FindStep(ctx, "o"); err == nil {
+		t.Fatal("a list qits-system refused")
+	}
+	if _, err := c.OwnLeases(ctx); err == nil {
 		t.Fatal("a list qits-system refused")
 	}
 	if _, _, err := c.Step(ctx, "l1"); err == nil || system.Permanent(err) {

@@ -94,8 +94,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// A step's lease, and the live lease of an owner ref whose create answer was lost.
 		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.CreateLease,
 			Reads: []string{"id", "ownerRef", "state"}},
+		// The same list finds the leases this service left (the sweep, and a
+		// volume that goes): their work key and slot say they are its steps'.
 		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.ListLeases,
-			Reads: []string{"$[*].id", "$[*].ownerRef", "$[*].state"}},
+			Reads: []string{"$[*].id", "$[*].ownerRef", "$[*].state", "$[*].workKey", "$[*].slotType"}},
 		// A step's lease, followed to its verdict.
 		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.GetLease, Variant: "queued",
 			Reads: []string{"id", "ownerRef", "state", "detail"}},

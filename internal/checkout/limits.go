@@ -1,0 +1,198 @@
+package checkout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// The limits of a step run (qits-3377). The pass judges both from the times
+// it stored, never from a timer in memory, so a restart keeps them.
+const (
+	// DefaultStartTimeout is how long a lease may stay GRANTED (held on a
+	// target, not started) before it is ended and asked for again
+	// (QITS_RELEASE_STEP_START_TIMEOUT). A QUEUED lease waits for a target
+	// with room, its release memory too: that wait has no limit.
+	DefaultStartTimeout = 300 * time.Second
+	// MaxStartRetries is how often a step whose lease never started is
+	// asked for again before it fails.
+	MaxStartRetries = 2
+	// runGrace is how much longer than its timeout a step may run before
+	// its lease is ended: the start of its container and the pass interval.
+	runGrace = time.Minute
+	// maxSweepEnds is the most leftover leases one pass ends.
+	maxSweepEnds = 20
+)
+
+func (s *Service) startTimeout() time.Duration {
+	if s.StartTimeout > 0 {
+		return s.StartTimeout
+	}
+	return DefaultStartTimeout
+}
+
+// runLimit is how long run may run: its timeout, stored when its lease was
+// asked for. A run from before that column reads it from its plan; 0 when
+// the plan cannot be read now (the next pass tries again).
+func (s *Service) runLimit(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun) time.Duration {
+	if run.TimeoutSeconds != nil {
+		return time.Duration(*run.TimeoutSeconds) * time.Second
+	}
+	step, err := s.stepOf(ctx, r, run)
+	if err != nil {
+		return 0
+	}
+	return time.Duration(step.TimeoutSeconds) * time.Second
+}
+
+// neverStarted ends a lease that was granted and did not start within the
+// start limit. The step is asked for again as a new attempt, at most
+// MaxStartRetries times; then it fails. requeued says it runs again.
+func (s *Service) neverStarted(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
+	target := l.TargetID
+	if target == "" && run.TargetID != nil {
+		target = *run.TargetID
+	}
+	why := "its lease was granted and never started on " + target
+	s.end(ctx, l.ID, why)
+	if run.StartTimeouts >= MaxStartRetries {
+		return false, s.fail(ctx, w, run, FailNotStarted, fmt.Sprintf("%s (%d times, %s each)", why, run.StartTimeouts+1, s.startTimeout()))
+	}
+	run.StartTimeouts++
+	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d: %s within %s; it is asked for again.", run.Attempt, why, s.startTimeout())))
+	return true, s.again(ctx, run)
+}
+
+// overran ends the lease of a step that ran longer than its limit, and
+// fails the step.
+func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease, limit time.Duration) error {
+	why := fmt.Sprintf("it ran longer than its limit of %d s", int64(limit/time.Second))
+	s.end(ctx, l.ID, why)
+	return s.fail(ctx, w, run, FailTimeout, why+"; its lease was ended")
+}
+
+// end ends a lease. A failure is logged only: the step's state never
+// depends on it, and the sweep ends the lease on a later pass.
+func (s *Service) end(ctx context.Context, id, reason string) {
+	if err := s.System.EndStep(ctx, id, reason); err != nil {
+		s.log().Warn("a step's lease could not be ended; a later pass ends it", "lease", id, "error", err)
+	}
+}
+
+// stepOwnerRef is the owner ref of a step lease: step-<run id>-<attempt>.
+var stepOwnerRef = regexp.MustCompile(`^step-([0-9]{1,18})-([0-9]{1,9})$`)
+
+// sweep ends this service's leases that are not ENDED and that no live
+// step holds: one a pass could not end, one left by a crash, and those
+// left before qits-3377. qits-system keeps every lease that is not ENDED in
+// what it sends the target's runner, spec and all; many of them made that
+// message too big for the runner, which then started nothing.
+//
+// qits-system lists only the caller's own leases. Of those, the sweep ends
+// only a RELEASE lease whose owner ref names a step run of this database
+// and whose work key is that run's request's: never one it did not make.
+// At most maxSweepEnds a pass; a list qits-system does not answer is left
+// to the next pass.
+func (s *Service) sweep(ctx context.Context) error {
+	list, err := s.System.OwnLeases(ctx)
+	if err != nil {
+		s.log().Warn("this service's leases could not be listed; the next pass sweeps them", "error", err)
+		return nil
+	}
+	q := s.queries()
+	live, err := q.ListLiveSteps(ctx)
+	if err != nil {
+		return err
+	}
+	held := map[string]bool{}
+	for _, run := range live {
+		if run.LeaseID != nil {
+			held["id:"+*run.LeaseID] = true
+		}
+		if run.OwnerRef != nil {
+			held["ref:"+*run.OwnerRef] = true
+		}
+	}
+	ended := 0
+	for _, l := range list {
+		if ended >= maxSweepEnds {
+			break
+		}
+		if l.State == system.Ending || l.State == system.Ended || held["id:"+l.ID] || held["ref:"+l.OwnerRef] {
+			continue
+		}
+		mine, err := s.made(ctx, l)
+		if err != nil {
+			return err
+		}
+		if !mine {
+			continue
+		}
+		if err := s.System.EndStep(ctx, l.ID, ReasonOrphan); err != nil {
+			s.log().Warn("a leftover lease could not be ended; the next pass tries again", "lease", l.ID, "error", err)
+			continue
+		}
+		s.log().Info("a leftover lease was ended", "lease", l.ID, "ownerRef", l.OwnerRef, "state", l.State)
+		ended++
+	}
+	return nil
+}
+
+// made says whether l is a step lease this service made: a RELEASE lease
+// whose owner ref names a step run here, on that run's request's volume.
+func (s *Service) made(ctx context.Context, l system.Lease) (bool, error) {
+	m := stepOwnerRef.FindStringSubmatch(l.OwnerRef)
+	if m == nil || l.SlotType != "" && l.SlotType != slotRelease {
+		return false, nil
+	}
+	id, _ := strconv.ParseInt(m[1], 10, 64)
+	q := s.queries()
+	run, err := q.GetStepRun(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	v, err := q.GetVolume(ctx, run.RequestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return v.WorkKey == l.WorkKey, nil
+}
+
+// slotRelease is the slot type of every lease this service asks for.
+const slotRelease = "RELEASE"
+
+// endVolumeLeases ends every lease of this service on the work key that is
+// not ENDED or ENDING, before the volume goes: none of the request's steps
+// is live any more. ok is false when qits-system could not be asked or did
+// not end one; the volume waits for the next try.
+func (s *Service) endVolumeLeases(ctx context.Context, workKey string) (ok bool) {
+	list, err := s.System.OwnLeases(ctx)
+	if err != nil {
+		s.log().Warn("the leases of a volume could not be listed", "workKey", workKey, "error", err)
+		return false
+	}
+	ok = true
+	for _, l := range list {
+		if l.WorkKey != workKey || l.State == system.Ending || l.State == system.Ended || !stepOwnerRef.MatchString(l.OwnerRef) {
+			continue
+		}
+		if err := s.System.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
+			s.log().Warn("a lease of a volume that goes could not be ended", "lease", l.ID, "error", err)
+			ok = false
+		}
+	}
+	return ok
+}

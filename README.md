@@ -104,6 +104,13 @@ once on every request change:
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
    its last good run is skipped. A lease that ends without a verdict runs again, three times at most.
+   Every lease is ended as soon as its result is read; a lease the pass could not end, or one
+   left by a crash, is ended by a sweep (at most 20 a pass) that ends only leases of this service
+   whose owner ref names a step run of its database on that run's volume. Two limits hold, from
+   times the database keeps: a lease GRANTED on a target that does not start within
+   `QITS_RELEASE_STEP_START_TIMEOUT` is ended and asked for again, twice at most, then the step
+   fails; a step that runs longer than its timeout and a minute fails, and its lease is ended. A
+   QUEUED lease (waiting for a target or its memory) has no limit.
 5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
    providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
@@ -534,6 +541,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
+| `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `300s`. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Without it no build starts. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |

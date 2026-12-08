@@ -159,6 +159,9 @@ type Service struct {
 	Log    *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
+	// StartTimeout is how long a step's lease may stay granted and not
+	// started (QITS_RELEASE_STEP_START_TIMEOUT): DefaultStartTimeout when 0.
+	StartTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
@@ -207,7 +210,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.verdicts, s.revoke} {
+	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.sweep, s.verdicts, s.revoke} {
 		if err := phase(ctx); err != nil {
 			return err
 		}
@@ -349,8 +352,9 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
 	return s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
 }
 
-// release ends the request's live steps and then lets the volume go. A
-// step still ending, a volume still in use or a failed call is tried again.
+// release ends the request's live steps, then every lease of this service
+// left on the volume, and then lets the volume go. A step still ending, a
+// lease not ended, a volume still in use or a failed call is tried again.
 func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	q := s.queries()
 	worktrees, err := q.ListWorktrees(ctx, v.RequestID)
@@ -369,6 +373,10 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	if len(live) > 0 {
 		detail := "Waiting for the request's steps to end before the volume goes."
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts, s.now().Add(retryAfter))
+	}
+	if !s.endVolumeLeases(ctx, v.WorkKey) {
+		detail := "Waiting to end the request's leases before the volume goes; they are ended again."
+		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
 		detail := clip("qits-system did not let the volume go; it is asked again: " + err.Error())

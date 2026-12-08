@@ -1331,7 +1331,9 @@
             {
               "id": "00000000-0000-4000-8000-000000000002",
               "ownerRef": "rr-1-build",
-              "state": "QUEUED"
+              "slotType": "RELEASE",
+              "state": "QUEUED",
+              "workKey": "rel-rr-1"
             }
           ],
           "contentType": "application/json",
@@ -1371,7 +1373,23 @@
                 }
               ]
             },
+            "$[*].slotType": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$[*].state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].workKey": {
               "combine": "AND",
               "matchers": [
                 {
