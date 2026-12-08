@@ -418,6 +418,26 @@ func TestVerify(t *testing.T) {
 			t.Fatalf("%s: %v", c.want, err)
 		}
 	}
+	// A tree the stage never writes: a path no automation commits, a link.
+	planted := func(mode, p string) string {
+		blob := strings.TrimSpace(string(must(r.git([]byte("x\n"), "hash-object", "-w", "--stdin"))))
+		r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, "planted-index")}
+		must(r.git(nil, "read-tree", f.base))
+		must(r.git([]byte(mode+" "+blob+"\t"+p+"\x00"), "update-index", "-z", "--index-info"))
+		tree := strings.TrimSpace(string(must(r.git(nil, "write-tree"))))
+		r.env = java
+		defer func() { r.env = nil }()
+		return strings.TrimSpace(string(must(r.git([]byte("chore(qits-12): update entity diagram\n"), "commit-tree", tree, "-p", f.base, "-F", "-"))))
+	}
+	for _, c := range []struct{ commit, want string }{
+		{planted("100644", "docs/database/a b.md"), `it changes "docs/database/a b.md", a path no automation commits`},
+		{planted("120000", "docs/database/l.md"), "it leaves docs/database/l.md as mode 120000"},
+		{planted("160000", "docs/database/m"), "it moves the gitlink docs/database/m"},
+	} {
+		if _, err := verify(r, rules, f.base, c.commit); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: %v", c.want, err)
+		}
+	}
 	removal := forgeTree(first, java, "chore(qits-12): update entity diagram", f.base)
 	if _, err := verify(r, Rules{Kind: "entity-diagram", Paths: []string{"tapes/**"}}, f.base, removal); err == nil ||
 		!strings.Contains(err.Error(), "it changes docs/database/a.md, which is outside") {
@@ -591,4 +611,24 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// A new file at a path no automation commits is refused, even where the
+// allowlist's glob admits it; a link reached between the read and the copy
+// is never followed.
+func TestUnsafeUntrackedPaths(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n")
+	f.write(f.wt, "docs/database/a b.md", "x\n")
+	f.refused(1, `the run left "docs/database/a b.md", a path no automation commits`)
+	root, err := os.OpenRoot(f.wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.Symlink("a.md", filepath.Join(f.wt, "docs/database/l.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyOut(root, t.TempDir(), &change{path: "docs/database/l.md"}, 0); err == nil {
+		t.Fatal("a link was copied")
+	}
 }

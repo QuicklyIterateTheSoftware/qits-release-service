@@ -103,7 +103,7 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
-	news, err := untracked(root, rules, tree)
+	news, err := untracked(root, rules, tree, false)
 	if err != nil {
 		return summary, err
 	}
@@ -198,7 +198,7 @@ func state(root *os.Root, p string) (id, mode, kind string, err error) {
 	case !info.Mode().IsRegular():
 		return "", "", "other", nil
 	}
-	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, info, err := openFile(root, p)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -255,8 +255,10 @@ func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error
 	return changes, nil
 }
 
-// untracked finds the new files the allowlist admits.
-func untracked(root *os.Root, rules Rules, tree map[string]entry) ([]change, error) {
+// untracked finds the new files the allowlist admits. A nested repository
+// is skipped, as git skips it, unless strict (the QA check): there a new
+// output inside one is still found, so a planted .git hides nothing.
+func untracked(root *os.Root, rules Rules, tree map[string]entry, strict bool) ([]change, error) {
 	if len(rules.Paths) == 0 {
 		return nil, nil
 	}
@@ -279,7 +281,7 @@ func untracked(root *os.Root, rules Rules, tree map[string]entry) ([]change, err
 			return nil
 		}
 		if d.IsDir() {
-			if _, isGitlink := tree[p]; isGitlink || !tracked[p] && untrackedSkip[d.Name()] || nested(root, p) {
+			if _, isGitlink := tree[p]; isGitlink || !tracked[p] && untrackedSkip[d.Name()] || !strict && nested(root, p) {
 				return fs.SkipDir
 			}
 			return nil
@@ -315,15 +317,11 @@ func nested(root *os.Root, dir string) bool {
 // copyOut copies a changed file into the step's own repository directory,
 // as data, at most maxFileBytes. It answers its size.
 func copyOut(root *os.Root, dir string, c *change, i int) (int64, error) {
-	in, err := root.OpenFile(c.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	in, info, err := openFile(root, c.path)
 	if err != nil {
-		return 0, fmt.Errorf("%s cannot be read: %v", c.path, err)
+		return 0, err
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("the run left %s as no file; an automation commits only files", c.path)
-	}
 	if info.Size() > maxFileBytes {
 		return 0, fmt.Errorf("the run left %s at %d bytes; an automation commits files of at most %d", c.path, info.Size(), maxFileBytes)
 	}
@@ -518,9 +516,9 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 // readWorktree reads a file of the worktree as data, at most
 // maxManifestBytes, never through a link.
 func readWorktree(root *os.Root, p string) ([]byte, error) {
-	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, _, err := openFile(root, p)
 	if err != nil {
-		return nil, fmt.Errorf("%s cannot be read: %v", p, err)
+		return nil, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
@@ -531,4 +529,21 @@ func readWorktree(root *os.Root, p string) ([]byte, error) {
 		return nil, manifestErr(p, fmt.Sprintf("over %d bytes", maxManifestBytes))
 	}
 	return b, nil
+}
+
+// openFile opens a regular file of the worktree, never through a link:
+// os.Root follows a link that stays inside the root, O_NOFOLLOW or not, so
+// the opened file must be the very file Lstat finds at p, and no link.
+func openFile(root *os.Root, p string) (*os.File, fs.FileInfo, error) {
+	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s cannot be read: %v", p, err)
+	}
+	info, err := f.Stat()
+	at, lerr := root.Lstat(p)
+	if err != nil || lerr != nil || !info.Mode().IsRegular() || !os.SameFile(info, at) {
+		f.Close()
+		return nil, nil, fmt.Errorf("the run left %s as no file; an automation commits only files", p)
+	}
+	return f, info, nil
 }

@@ -127,7 +127,7 @@ func staleOutputs(wt string, rules Rules, tree map[string]entry) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	added, err := untracked(root, rules, tree)
+	added, err := untracked(root, rules, tree, true)
 	if err != nil {
 		return nil, err
 	}
