@@ -31,6 +31,7 @@ health_path: /release/q/health/ready
 # The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
 # this service's VIP. It needs these lines.
 tls: wildcard
+ingress: direct
 certificate_reload: restart
 
 # START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
