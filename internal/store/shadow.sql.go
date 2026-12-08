@@ -11,7 +11,7 @@ import (
 )
 
 const getShadowPair = `-- name: GetShadowPair :one
-select java_request_id, java_qualified_id, repo_id, repo_name, project_id, release_request_id, release_qualified_id, java_opened_at, java_state, java_ended_state, java_fold_sha, java_fold_at, java_verdict, java_verdict_sha, java_verdict_at, detail, created_at, updated_at from shadow_pair where java_request_id = $1
+select java_request_id, java_qualified_id, repo_id, repo_name, project_id, release_request_id, release_qualified_id, java_opened_at, java_state, java_ended_state, java_fold_sha, java_fold_at, java_verdict, java_verdict_sha, java_verdict_at, detail, created_at, updated_at, java_ended_at, java_version from shadow_pair where java_request_id = $1
 `
 
 func (q *Queries) GetShadowPair(ctx context.Context, javaRequestID string) (ShadowPair, error) {
@@ -36,6 +36,8 @@ func (q *Queries) GetShadowPair(ctx context.Context, javaRequestID string) (Shad
 		&i.Detail,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.JavaEndedAt,
+		&i.JavaVersion,
 	)
 	return i, err
 }
@@ -86,6 +88,65 @@ func (q *Queries) InsertShadowPair(ctx context.Context, arg InsertShadowPairPara
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listHeldShadowPairs = `-- name: ListHeldShadowPairs :many
+select p.java_request_id, p.java_qualified_id, p.repo_id, p.java_ended_state,
+       coalesce(p.java_ended_at, p.updated_at)::timestamptz as ended_at, p.java_version,
+       r.id as release_request_id, v.state as build_state
+from shadow_pair p
+join release_request r on r.id = p.release_request_id
+left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
+where p.java_ended_state = any($1::text[]) and r.state = any($2::text[])
+order by ended_at
+limit 100
+`
+
+type ListHeldShadowPairsParams struct {
+	Held []string
+	Open []string
+}
+
+type ListHeldShadowPairsRow struct {
+	JavaRequestID    string
+	JavaQualifiedID  *string
+	RepoID           string
+	JavaEndedState   *string
+	EndedAt          time.Time
+	JavaVersion      *string
+	ReleaseRequestID string
+	BuildState       *string
+}
+
+// The mirrors that build on after their Java request was released: still
+// open, with the build verdict of their current fold.
+func (q *Queries) ListHeldShadowPairs(ctx context.Context, arg ListHeldShadowPairsParams) ([]ListHeldShadowPairsRow, error) {
+	rows, err := q.db.Query(ctx, listHeldShadowPairs, arg.Held, arg.Open)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListHeldShadowPairsRow
+	for rows.Next() {
+		var i ListHeldShadowPairsRow
+		if err := rows.Scan(
+			&i.JavaRequestID,
+			&i.JavaQualifiedID,
+			&i.RepoID,
+			&i.JavaEndedState,
+			&i.EndedAt,
+			&i.JavaVersion,
+			&i.ReleaseRequestID,
+			&i.BuildState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listShadowComparisons = `-- name: ListShadowComparisons :many
@@ -217,6 +278,8 @@ set java_state = $2::text,
     java_qualified_id = coalesce($3::text, java_qualified_id),
     repo_name = coalesce($4::text, repo_name),
     java_ended_state = coalesce($5::text, java_ended_state),
+    java_ended_at = coalesce(java_ended_at, case when $5::text is not null then $6::timestamptz end),
+    java_version = coalesce($7::text, java_version),
     updated_at = $6::timestamptz
 where java_request_id = $1
 `
@@ -228,6 +291,7 @@ type SetShadowJavaStateParams struct {
 	RepoName      *string
 	EndedState    *string
 	At            time.Time
+	Version       *string
 }
 
 // The Java request's newest state, its names, and its end once it ended.
@@ -239,6 +303,7 @@ func (q *Queries) SetShadowJavaState(ctx context.Context, arg SetShadowJavaState
 		arg.RepoName,
 		arg.EndedState,
 		arg.At,
+		arg.Version,
 	)
 	return err
 }

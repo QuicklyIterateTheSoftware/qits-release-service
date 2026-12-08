@@ -73,6 +73,10 @@ type Config struct {
 	// every release request of the Java flow (QITS_RELEASE_SHADOW_TRIGGER:
 	// on or off; unset is off).
 	ShadowTrigger bool
+	// ShadowHold is how long a mirror may build on after its Java request
+	// was released, to reach its own verdict, before it is withdrawn all
+	// the same (QITS_RELEASE_SHADOW_HOLD, default 2h).
+	ShadowHold time.Duration
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -131,6 +135,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.StepStartTimeout, err = duration("QITS_RELEASE_STEP_START_TIMEOUT", 900*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.ShadowHold, err = duration("QITS_RELEASE_SHADOW_HOLD", 2*time.Hour); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")

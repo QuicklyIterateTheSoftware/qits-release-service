@@ -313,4 +313,6 @@ type ShadowPair struct {
 	Detail             *string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	JavaEndedAt        *time.Time
+	JavaVersion        *string
 }

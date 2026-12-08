@@ -216,10 +216,13 @@ func TestAJavaRequestIsMirrored(t *testing.T) {
 		t.Fatalf("%+v %v", p.Release, p.Same)
 	}
 
-	// The Java request ends: the mirror is withdrawn, once.
-	must(t, s, shadow.NameStateChanged, state("j1", "RELEASED", t0.Add(5*time.Minute), "main", "ticket/qits-1", "ticket/qits-2"))
+	// The Java request is released: the mirror already has its verdict, so
+	// it closes at once, with both in its detail.
+	released := state("j1", "RELEASED", t0.Add(5*time.Minute), "main", "ticket/qits-1", "ticket/qits-2")
+	released["version"] = "2026.1208.1"
+	must(t, s, shadow.NameStateChanged, released)
 	v, _ = env.Deps.Requests.Get(ctx, repo, "ci-rr-1")
-	if v.State != requests.Withdrawn || text(v.Detail) != "Withdrawn: the Java request qits-ci-service-rr-j1 ended RELEASED" {
+	if v.State != requests.Withdrawn || text(v.Detail) != "shadow: Java released 2026.1208.1; mirror verdict GREEN" {
 		t.Fatalf("%s %s", v.State, text(v.Detail))
 	}
 	must(t, s, shadow.NameStateChanged, state("j1", "FINALIZED", t0.Add(6*time.Minute)))
@@ -566,4 +569,150 @@ func TestMedianOfThree(t *testing.T) {
 	if err != nil || sum.BothVerdicts != 3 || sum.DifferentVerdict != 3 || sum.ReleaseFirst != 0 || *sum.Java.MedianSecondsToVerdict != 120 {
 		t.Fatalf("%v %+v", err, sum)
 	}
+}
+
+// held opens a mirror of Java request id and ends the Java request in end.
+func held(t *testing.T, env *testkit.Env, s *shadow.Service, id, end string, at time.Time) requests.View {
+	t.Helper()
+	env.Githost.Push(repo, "ticket/qits-"+id)
+	must(t, s, shadow.NameStateChanged, state(id, "PENDING", at, "ticket/qits-"+id))
+	p := pair(t, s, id)
+	ended := state(id, end, at.Add(time.Minute))
+	ended["version"] = "2026.1208.9"
+	must(t, s, shadow.NameStateChanged, ended)
+	v, err := env.Deps.Requests.Get(ctx, repo, *p.Release.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// verdictOn stores this service's build verdict on v's fold.
+func verdictOn(t *testing.T, env *testkit.Env, v requests.View, state string, after time.Duration) {
+	t.Helper()
+	q := store.New(env.Deps.DB)
+	landed, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: v.ID, Sha: v.MergedSha})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: v.ID, Sha: *v.MergedSha, State: state, CreatedAt: landed.FinishedAt.Add(after)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func settle(t *testing.T, s *shadow.Service) {
+	t.Helper()
+	if err := s.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A Java request that was released holds its mirror open until the mirror's
+// own build verdict on the same fold; then it is withdrawn with both in its
+// detail, and goes no further: no release, no approval. A restart in
+// between keeps the hold. The comparison still pairs both verdicts.
+func TestAReleasedJavaRequestHoldsItsMirrorToItsVerdict(t *testing.T) {
+	for _, verdict := range []string{shadow.Green, shadow.Red} {
+		t.Run(verdict, func(t *testing.T) {
+			env, s := setup(t)
+			v := held(t, env, s, "j1", "RELEASED", t0)
+			if !slices.Contains(requests.OpenStates, v.State) {
+				t.Fatalf("released Java withdrew the mirror at once: %s %s", v.State, text(v.Detail))
+			}
+			must(t, s, shadow.NameStateChanged, state("j1", "FINALIZED", t0.Add(2*time.Minute)))
+			verdictOn(t, env, v, "RUNNING", 0)
+			settle(t, s)
+			if v, _ = env.Deps.Requests.Get(ctx, repo, v.ID); !slices.Contains(requests.OpenStates, v.State) {
+				t.Fatalf("withdrawn while building: %s", v.State)
+			}
+			verdictOn(t, env, v, verdict, 40*time.Second)
+			s = &shadow.Service{DB: env.Deps.DB, Requests: env.Deps.Requests, Log: env.Deps.Log}
+			settle(t, s)
+			v, _ = env.Deps.Requests.Get(ctx, repo, v.ID)
+			if v.State != requests.Withdrawn || text(v.Detail) != "shadow: Java released 2026.1208.9; mirror verdict "+verdict {
+				t.Fatalf("%s %s", v.State, text(v.Detail))
+			}
+			var releases int
+			if err := env.Deps.DB.QueryRow(ctx, "select count(*) from release_release where request_id = $1", v.ID).Scan(&releases); err != nil || releases != 0 {
+				t.Fatalf("the mirror went past its verdict: %d %v", releases, err)
+			}
+			p := pair(t, s, "j1")
+			if text(p.Release.Verdict) != verdict || p.Release.SecondsToVerdict == nil || *p.Release.SecondsToVerdict != 40 || text(p.Java.State) != "FINALIZED" {
+				t.Fatalf("%+v %+v", p.Java, p.Release)
+			}
+			// Settled once: another pass changes nothing.
+			settle(t, s)
+		})
+	}
+}
+
+// A mirror that reaches no verdict is withdrawn after the hold, counted
+// from the stored end, across a restart.
+func TestAHeldMirrorIsWithdrawnAfterTheHold(t *testing.T) {
+	env, s := setup(t)
+	clock := time.Now().UTC()
+	s.Now = func() time.Time { return clock }
+	v := held(t, env, s, "j1", "RELEASED", t0)
+	clock = clock.Add(2*time.Hour - time.Minute)
+	s = &shadow.Service{DB: env.Deps.DB, Requests: env.Deps.Requests, Log: env.Deps.Log, Now: func() time.Time { return clock }}
+	settle(t, s)
+	if v, _ = env.Deps.Requests.Get(ctx, repo, v.ID); !slices.Contains(requests.OpenStates, v.State) {
+		t.Fatalf("withdrawn within the hold: %s", v.State)
+	}
+	clock = clock.Add(2 * time.Minute)
+	settle(t, s)
+	v, _ = env.Deps.Requests.Get(ctx, repo, v.ID)
+	if v.State != requests.Withdrawn || text(v.Detail) != "shadow: Java released 2026.1208.9; the mirror reached no verdict within 2h0m0s" {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	// A shorter hold from the setting.
+	env2, s2 := setup(t)
+	s2.Hold = time.Minute
+	s2.Now = func() time.Time { return clock }
+	w := held(t, env2, s2, "j2", "RELEASED", t0)
+	clock = clock.Add(2 * time.Minute)
+	settle(t, s2)
+	if w, _ = env2.Deps.Requests.Get(ctx, repo, w.ID); w.State != requests.Withdrawn || !strings.Contains(text(w.Detail), "within 1m0s") {
+		t.Fatalf("%s %s", w.State, text(w.Detail))
+	}
+}
+
+// A Java request that ends any other way has nothing to compare: its
+// mirror is withdrawn at once.
+func TestAnotherEndWithdrawsTheMirrorAtOnce(t *testing.T) {
+	for _, end := range []string{"WITHDRAWN", "OBSOLETE", "FAILED"} {
+		t.Run(end, func(t *testing.T) {
+			env, s := setup(t)
+			v := held(t, env, s, "j1", end, t0)
+			if v.State != requests.Withdrawn || text(v.Detail) != "Withdrawn: the Java request qits-ci-service-rr-j1 ended "+end {
+				t.Fatalf("%s %s", v.State, text(v.Detail))
+			}
+		})
+	}
+}
+
+// A refused withdraw of a held mirror is kept as the pair's detail.
+func TestARefusedSettleIsRecorded(t *testing.T) {
+	env, s := setup(t)
+	v := held(t, env, s, "j1", "RELEASED", t0)
+	verdictOn(t, env, v, shadow.Green, time.Second)
+	refusing := &shadow.Service{DB: env.Deps.DB, Requests: refuser{Requests: env.Deps.Requests}, Log: env.Deps.Log}
+	settle(t, refusing)
+	if p := pair(t, s, "j1"); !strings.Contains(text(p.Detail), "withdraw: ") {
+		t.Fatalf("%+v", p)
+	}
+	failing := &shadow.Service{DB: env.Deps.DB, Requests: refuser{Requests: env.Deps.Requests, err: errors.New("down")}, Log: env.Deps.Log}
+	settle(t, failing)
+}
+
+type refuser struct {
+	shadow.Requests
+	err error
+}
+
+func (r refuser) Withdraw(context.Context, string, string, string, requests.Caller) (requests.View, error) {
+	if r.err != nil {
+		return requests.View{}, r.err
+	}
+	return requests.View{}, &requests.Problem{Status: http.StatusConflict, Message: "no"}
 }

@@ -170,7 +170,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// The shadow trigger (qits-3380): mirror every Java request, only while
 	// the setting is on.
 	if cfg.ShadowTrigger {
-		listeners = append(listeners, (&shadow.Service{DB: pool, Requests: rr, Log: log}).Listener())
+		sh := &shadow.Service{DB: pool, Requests: rr, Log: log, Hold: cfg.ShadowHold}
+		listeners = append(listeners, sh.Listener())
+		go sh.Run(ctx, cfg.StepInterval)
 		log.Info("the shadow trigger is on: every release request of the Java flow is mirrored (QITS_RELEASE_SHADOW_TRIGGER)", "listener", shadow.ListenerID)
 	} else {
 		log.Info("the shadow trigger is off: no Java release request is mirrored (QITS_RELEASE_SHADOW_TRIGGER)")

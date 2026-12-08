@@ -76,7 +76,20 @@ type Service struct {
 	DB       *db.Pool
 	Requests Requests
 	Log      *slog.Logger
+	// Hold is how long a mirror builds on after its Java request was
+	// released before it is withdrawn without a verdict; DefaultHold when 0.
+	Hold time.Duration
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
 }
+
+// DefaultHold is the default of Hold.
+const DefaultHold = 2 * time.Hour
+
+// HeldStates are the Java ends whose fold was built green and shipped: the
+// mirror builds that fold on to its own verdict, so the two can be
+// compared, and only then closes. Every other end withdraws it at once.
+var HeldStates = []string{"RELEASED", "FINALIZED"}
 
 // stateChanged is the part of the Java ReleaseRequestStateChanged read here.
 type stateChanged struct {
@@ -87,6 +100,7 @@ type stateChanged struct {
 	RepoName                  *string  `json:"repoName"`
 	State                     string   `json:"state"`
 	ChangedAt                 string   `json:"changedAt"`
+	Version                   string   `json:"version"`
 	Branches                  []string `json:"branches"`
 }
 
@@ -181,9 +195,13 @@ func (s *Service) stateChanged(ctx context.Context, e stateChanged, occurred tim
 	}
 	if err := s.queries().SetShadowJavaState(ctx, store.SetShadowJavaStateParams{
 		JavaRequestID: p.JavaRequestID, State: e.State, QualifiedID: nonEmpty(e.ReleaseRequestQualifiedID),
-		RepoName: e.RepoName, EndedState: endedState, At: now(),
+		RepoName: e.RepoName, EndedState: endedState, Version: nonEmpty(e.Version), At: s.now(),
 	}); err != nil {
 		return err
+	}
+	if ended && slices.Contains(HeldStates, e.State) {
+		// Built on to its own verdict; Settle closes it.
+		return s.Settle(ctx)
 	}
 	if ended {
 		return s.end(ctx, p, e.State)
@@ -319,6 +337,87 @@ func (s *Service) end(ctx context.Context, p store.ShadowPair, state string) err
 		return s.record(ctx, p, p.ReleaseRequestID, p.ReleaseQualifiedID, []string{"withdraw: " + why})
 	}
 	return err
+}
+
+// Settle closes the mirrors held after their Java request was released:
+// one whose fold has a build verdict, with that verdict in its detail, and
+// one that reached none within Hold, counted from the stored end. A
+// mirror is never taken past its verdict: in shadow no release is made,
+// and nobody approves a mirror.
+func (s *Service) Settle(ctx context.Context) error {
+	held, err := s.queries().ListHeldShadowPairs(ctx, store.ListHeldShadowPairsParams{Held: HeldStates, Open: requests.OpenStates})
+	if err != nil {
+		return err
+	}
+	for _, h := range held {
+		java := "Java released " + text(h.JavaVersion)
+		if h.JavaVersion == nil {
+			java = "Java ended " + text(h.JavaEndedState)
+		}
+		var reason string
+		switch {
+		case h.BuildState != nil && (*h.BuildState == Green || *h.BuildState == Red):
+			reason = "shadow: " + java + "; mirror verdict " + *h.BuildState
+		case s.now().Sub(h.EndedAt) > s.hold():
+			reason = fmt.Sprintf("shadow: %s; the mirror reached no verdict within %s", java, s.hold())
+		default:
+			continue
+		}
+		p := store.ShadowPair{JavaRequestID: h.JavaRequestID, JavaQualifiedID: h.JavaQualifiedID, RepoID: h.RepoID,
+			ReleaseRequestID: &h.ReleaseRequestID}
+		_, err := s.Requests.Withdraw(ctx, h.RepoID, h.ReleaseRequestID, reason, requests.SystemCaller(Principal))
+		if why := refusal(err); why != "" {
+			full, _, ferr := s.pair(ctx, h.JavaRequestID)
+			if ferr != nil {
+				return ferr
+			}
+			if err := s.record(ctx, full, full.ReleaseRequestID, full.ReleaseQualifiedID, []string{"withdraw: " + why}); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			s.log().Warn("a held shadow mirror could not be withdrawn; the next pass tries again", "javaRequest", javaName(p), "error", err)
+		}
+	}
+	return nil
+}
+
+// Run settles the held mirrors every interval until ctx ends.
+func (s *Service) Run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := s.Settle(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("a shadow settle pass failed; the next one tries again", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Service) hold() time.Duration {
+	if s.Hold > 0 {
+		return s.Hold
+	}
+	return DefaultHold
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC().Truncate(time.Microsecond)
+	}
+	return now()
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // record keeps the refusals as the pair's detail.

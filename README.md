@@ -377,8 +377,12 @@ then compares the verdict and the time to verdict. Temporary: it goes with the s
   - `ReleaseRequestStateChanged` of the Java flow. While the Java request is open (any state but the
     ended ones), its branches are put on a request of this service: the first opens one, the others
     join it. Main alone opens a request with main as its only source. A branch named later joins
-    too. When the Java request ends (`WITHDRAWN`, `FINALIZED`, `OBSOLETE`, `RELEASED`, `FAILED`), the
-    mirror is withdrawn, with a reason that names the Java request.
+    too. When the Java request ends `WITHDRAWN`, `OBSOLETE` or `FAILED`, the mirror is withdrawn at
+    once, with a reason that names the Java request. When it ends `RELEASED` or `FINALIZED`, the
+    mirror builds its fold on to its own build verdict. Then it is withdrawn with the detail
+    `shadow: Java released <version>; mirror verdict GREEN|RED`. It never goes past the verdict. A
+    mirror with no verdict after `QITS_RELEASE_SHADOW_HOLD` (default 2h, counted from the stored end)
+    is withdrawn all the same.
   - `ReleaseRequestChanged` of the Java flow: a new Java fold and its time.
   - `BuildSuccessful` and `BuildFailed` of qits-ci, phase `RELEASE_REQUEST` only: Java's verdict
     (`GREEN` or `RED`) on its newest fold. A new fold clears it.
@@ -547,6 +551,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Without it no build starts. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |
+| `QITS_RELEASE_SHADOW_HOLD` | How long a mirror builds on after its Java request was released, to reach its own verdict, before it is withdrawn without one. Default `2h`. A value that is no positive duration stops the start. |
 | `QITS_RELEASE_SHADOW_TRIGGER` | `on` or `off`; unset is `off`. On, the listener `release-shadow` mirrors every Java release request (see "The shadow trigger"). Any other value stops the start. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 

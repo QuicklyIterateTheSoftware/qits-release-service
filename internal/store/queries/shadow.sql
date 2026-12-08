@@ -15,6 +15,8 @@ set java_state = @state::text,
     java_qualified_id = coalesce(sqlc.narg(qualified_id)::text, java_qualified_id),
     repo_name = coalesce(sqlc.narg(repo_name)::text, repo_name),
     java_ended_state = coalesce(sqlc.narg(ended_state)::text, java_ended_state),
+    java_ended_at = coalesce(java_ended_at, case when sqlc.narg(ended_state)::text is not null then @at::timestamptz end),
+    java_version = coalesce(sqlc.narg(version)::text, java_version),
     updated_at = @at::timestamptz
 where java_request_id = $1;
 
@@ -67,3 +69,16 @@ left join release_request_fold f
 where sqlc.narg(repo_id)::text is null or p.repo_id = sqlc.narg(repo_id)::text
 order by p.java_opened_at desc, p.java_request_id
 limit sqlc.narg(max_rows)::bigint;
+
+-- name: ListHeldShadowPairs :many
+-- The mirrors that build on after their Java request was released: still
+-- open, with the build verdict of their current fold.
+select p.java_request_id, p.java_qualified_id, p.repo_id, p.java_ended_state,
+       coalesce(p.java_ended_at, p.updated_at)::timestamptz as ended_at, p.java_version,
+       r.id as release_request_id, v.state as build_state
+from shadow_pair p
+join release_request r on r.id = p.release_request_id
+left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
+where p.java_ended_state = any(@held::text[]) and r.state = any(@open::text[])
+order by ended_at
+limit 100;
