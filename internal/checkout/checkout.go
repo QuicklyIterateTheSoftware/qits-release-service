@@ -124,8 +124,11 @@ type Service struct {
 	// Releases are the githost reads of the publish phase; nil runs no
 	// publish phase (a release with artifacts fails, saying so).
 	Releases ReleaseReads
-	System   system.System
-	Events   *events.Publisher
+	// Images builds a release's images; nil is NoImageBuilds (every image
+	// keeps its release BLOCKED).
+	Images ImageBuilds
+	System system.System
+	Events *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials

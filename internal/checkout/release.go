@@ -66,8 +66,41 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	if err != nil {
 		return failed(err.Error())
 	}
-	if why := s.imageSteps(ctx, r, sha); why != "" {
-		blocked = append(blocked, publish.Blocked{Type: "step", Name: why, Reason: publish.ImageBlocked})
+	// Images go to the build lease (images.go); everything else blocked
+	// stays blocked.
+	var images []string
+	var other []publish.Blocked
+	for _, b := range blocked {
+		if b.Reason == publish.ImageBlocked {
+			images = append(images, b.Name)
+		} else {
+			other = append(other, b)
+		}
+	}
+	steps := s.imageSteps(ctx, r, sha)
+	images = append(images, steps...)
+	if len(other) > 0 {
+		// Something no build lease can lift blocks the phase: say all of it.
+		for _, name := range steps {
+			blocked = append(blocked, publish.Blocked{Type: "step", Name: name, Reason: publish.ImageBlocked})
+		}
+	} else {
+		blocked = nil
+	}
+	var built []publish.Published
+	if len(images) > 0 && len(blocked) == 0 {
+		var state, why string
+		if built, state, why, err = s.images(ctx, r, rel, images); err != nil {
+			return requests.PublishOutcome{}, err
+		}
+		switch state {
+		case ImageUnavailable:
+			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + why)}, nil
+		case ImageFailed:
+			return failed(why)
+		case ImageBuilding:
+			return pending(why)
+		}
 	}
 	if len(blocked) > 0 {
 		var parts []string
@@ -77,6 +110,9 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + strings.Join(parts, "; "))}, nil
 	}
 	if len(m.Artifacts) == 0 {
+		if len(built) > 0 {
+			return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip("Published the image(s) " + strings.Join(images, ", ") + "."), Published: built}, nil
+		}
 		return requests.PublishOutcome{State: requests.PhasePassed, Detail: "Nothing to publish: the tag's release.yml declares no artifact."}, nil
 	}
 	w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
@@ -90,14 +126,16 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		s.Kick()
 		return pending("The release's worktree is checked out at " + short(sha) + ".")
 	}
-	return s.publishOutcome(ctx, w)
+	out, err := s.publishOutcome(ctx, w)
+	out.Published = append(out.Published, built...)
+	return out, err
 }
 
-// imageSteps names the publish steps that build an image, "" for none.
-func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha string) string {
+// imageSteps names the publish steps that build an image.
+func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha string) []string {
 	plan, err := s.planOf(ctx, r, sha)
 	if err != nil {
-		return ""
+		return nil
 	}
 	var names []string
 	for _, ph := range plan.Phases {
@@ -107,7 +145,7 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 			}
 		}
 	}
-	return strings.Join(names, ", ")
+	return names
 }
 
 // publishOutcome reads how the steps of the release worktree's move stand.

@@ -442,6 +442,42 @@ qits-3379 must provide, before they run:
 The other build steps need no network credential: they read only what the dependencies phase put
 on the volume.
 
+### Recommendation: a platform-owned build lease
+
+No step builds an image. qits-system runs the build in a lease of its own, with BuildKit outside
+every step container; this service asks for it, and the repository's code runs only inside BuildKit's
+`RUN` sandbox, which holds no credential.
+
+- **The lease kind.** A new slot type `IMAGE_BUILD` in qits-system's `POST /leases`, counted in MB
+  of release memory like `RELEASE` (the build's memory comes out of the same pool, so release
+  memory stays the one budget): `{slotType: "IMAGE_BUILD", ownerRef: "<request>-image-<version>-<name>",
+  projectId, workKey: "<request's volume key>", releaseMemory: <MB>, build: {repository: "<githost
+  id>", sha: "<release commit>", dockerfile: "<path in the tree>", image: "<registry>/<name>",
+  tags: ["<version>"]}}`. It answers a lease like the others: `GET /leases/{id}` gives the state
+  (`STARTING`, `RUNNING`, `SUCCEEDED`, `FAILED`) and, at `SUCCEEDED`, the pushed digest;
+  `GET /leases/{id}/log` the build's output (redacted by qits-system); `DELETE /leases/{id}` ends it.
+  `GET /leases?ownerRef=` finds it again after a restart, so asking twice adopts the running build.
+- **The context.** qits-system makes it itself: a tar of the tree at `sha`, read from the githost
+  (`GET /api/repositories/{id}/archive?ref=<sha>`, which the githost must add, or a fetch into a
+  fresh repository of the runner's), never the volume. What is built is the tag, byte for byte.
+- **The credentials.** The builder pulls bases from the gated registries and pushes to
+  `registry.qits.<domain>` with a credential qits-system mints for the lease, scoped to the one
+  image name and held in BuildKit's session, not in the build: no `RUN` line can read it, no
+  `--secret` is passed, `network: none` for `RUN` unless the Dockerfile asks for the proxy.
+- **The runner.** It must run `buildkitd` rootless per lease (or one shared daemon with a cap
+  qits-system takes out of the release pool), apply the lease's memory as the daemon's cgroup
+  limit, and report the digest. Until it does, qits-system refuses the slot type and this service
+  keeps image releases `BLOCKED`.
+
+This service's side is `checkout.ImageBuilds` (`internal/checkout/images.go`): the publish phase
+asks it for every declared `docker` artifact and every `buildkit` publish step, on every pass, with
+the same `ImageBuild` (request, volume key, version, repository, release commit, name, Dockerfile,
+memory). `BUILDING` keeps the phase pending, `FAILED` fails it, `BUILT` publishes the image and
+announces it; anything else keeps the phase `BLOCKED` with the builder's reason, which the request
+shows in `publishState` and `publishDetail`. The standing builder is `NoImageBuilds`, which answers
+"unavailable", so every image archetype (java-service, go-service, oci, daemon, cli) stays `BLOCKED`
+until qits-system offers the lease and a client for it replaces it.
+
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its

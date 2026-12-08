@@ -242,7 +242,7 @@ func TestThePublishPhaseBlocksAnImageAndFailsWithoutAPlan(t *testing.T) {
 	f.repo.Commit(r.FoldBranch, ".config/qits/release-steps.yml", stepsYML+"publish:\n  - name: build image\n    memory: 100\n    buildkit: true\n    script: 'true'\n")
 	rel := f.released(r, goFold(f, r), true)
 	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
-	if err != nil || out.State != requests.PhaseBlocked || !strings.Contains(out.Detail, "step build image: an image is built") || len(f.sys.leaseList()) != 0 {
+	if err != nil || out.State != requests.PhaseBlocked || !strings.Contains(out.Detail, "image build image: an image is built") || len(f.sys.leaseList()) != 0 {
 		t.Fatalf("%+v %v", out, err)
 	}
 	r2 := f.open(requests.Pending)
@@ -369,5 +369,59 @@ func TestAStageStepWithoutARecordFails(t *testing.T) {
 	rel := f.released(r, goFold(f, r), true)
 	if out := f.publishUntil(r, rel); out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "no record of what it staged") {
 		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+}
+
+// fakeImages answers every image build with state, and keeps what it was
+// asked.
+type fakeImages struct {
+	state  checkout.ImageState
+	err    error
+	builds []checkout.ImageBuild
+}
+
+func (b *fakeImages) Build(_ context.Context, ib checkout.ImageBuild) (checkout.ImageState, error) {
+	b.builds = append(b.builds, ib)
+	return b.state, b.err
+}
+
+// An image goes to the build lease through the seam: it waits while it
+// builds, fails with the build, and passes, announced, once built. With no
+// builder it stays BLOCKED with the reason.
+func TestImagesGoToTheBuildLease(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x }\n")
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, false)
+	gitserver.Git(t, f.repo.Bare(), "tag", relVersion, sha)
+	publishAs := func(state, detail string) requests.PublishOutcome {
+		t.Helper()
+		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+		if err != nil || out.State != state || !strings.Contains(out.Detail, detail) {
+			t.Fatalf("%+v %v, want %s %q", out, err, state, detail)
+		}
+		return out
+	}
+	publishAs(requests.PhaseBlocked, "image qits/x: an image is built by the platform's build lease")
+	b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilding, Detail: "lease 7"}}
+	f.s.Images = b
+	publishAs(requests.PhasePending, "the image qits/x is building: lease 7")
+	if got := b.builds[0]; got.Sha != sha || got.Repository != r.RepoID || got.Name != "qits/x" || got.Version != relVersion || got.RequestID != r.ID {
+		t.Fatalf("%+v", got)
+	}
+	b.state = checkout.ImageState{State: checkout.ImageFailed, Detail: "RUN exited 1"}
+	publishAs(requests.PhaseFailed, "the image qits/x failed: RUN exited 1")
+	b.state = checkout.ImageState{State: checkout.ImageBuilt}
+	out := publishAs(requests.PhasePassed, "Published the image(s) qits/x")
+	if len(out.Published) != 1 || out.Published[0].Type != "docker" || out.Published[0].Version != relVersion {
+		t.Fatalf("%+v", out.Published)
+	}
+	b.state = checkout.ImageState{State: checkout.ImageUnavailable, Detail: "no lease"}
+	publishAs(requests.PhaseBlocked, "image qits/x: no lease")
+	b.err = context.DeadlineExceeded
+	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err == nil {
+		t.Fatal("a builder that did not answer passed")
 	}
 }
