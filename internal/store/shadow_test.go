@@ -103,3 +103,42 @@ func TestShadowPairs(t *testing.T) {
 		t.Fatalf("%d", len(rows))
 	}
 }
+
+// A mirror of a released Java request is held while open, with its fold's
+// verdict; the first end's time and the version stay.
+func TestHeldShadowPairs(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("m1", "r", 1, "FOLDED", at(0)))
+	if err := q.UpdateRequest(ctx, store.UpdateRequestParams{ID: "m1", State: "FOLDED", MergedSha: ptr("f1"), UpdatedAt: at(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertShadowPair(ctx, store.InsertShadowPairParams{JavaRequestID: "j1", RepoID: "r", ProjectID: "p", JavaOpenedAt: at(0), CreatedAt: at(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetShadowMirror(ctx, store.SetShadowMirrorParams{JavaRequestID: "j1", ReleaseRequestID: ptr("m1"), At: at(1)}); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []store.ListHeldShadowPairsRow {
+		t.Helper()
+		rows, err := q.ListHeldShadowPairs(ctx, store.ListHeldShadowPairsParams{Held: []string{"RELEASED", "FINALIZED"}, Open: []string{"FOLDED"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if len(list()) != 0 {
+		t.Fatal("held before Java ended")
+	}
+	for i, st := range []string{"RELEASED", "FINALIZED"} {
+		if err := q.SetShadowJavaState(ctx, store.SetShadowJavaStateParams{JavaRequestID: "j1", State: st, EndedState: ptr(st), Version: ptr("1.0"), At: at(2 + i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: "m1", Sha: "f1", State: "GREEN", CreatedAt: at(4)}); err != nil {
+		t.Fatal(err)
+	}
+	got := list()
+	if len(got) != 1 || got[0].ReleaseRequestID != "m1" || !got[0].EndedAt.Equal(at(2)) || *got[0].JavaVersion != "1.0" || *got[0].BuildState != "GREEN" {
+		t.Fatalf("%+v", got)
+	}
+}

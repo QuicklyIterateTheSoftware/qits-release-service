@@ -33,6 +33,12 @@ func TestReleaseRows(t *testing.T) {
 	if _, err := q.InsertRelease(ctx, ins); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("a second release of one fold: %v", err)
 	}
+	if err := q.SetReleaseApplication(ctx, store.SetReleaseApplicationParams{ID: rel.ID, Application: ptr("qits-x")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.GetLatestRelease(ctx, "a"); err != nil || got.Application == nil || *got.Application != "qits-x" {
+		t.Fatalf("%v %+v", err, got)
+	}
 	if ready, _ = q.ListReadyWithoutRelease(ctx); len(ready) != 0 {
 		t.Fatalf("%v", ready)
 	}

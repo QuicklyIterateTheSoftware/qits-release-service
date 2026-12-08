@@ -179,6 +179,15 @@ func step(t *testing.T, q *store.Queries, w store.ReleaseWorktree, gen int64, po
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := q.SetStepMemory(ctx, store.SetStepMemoryParams{ID: s.ID, MemoryMb: ptr(int32(1000))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetStepTarget(ctx, store.SetStepTargetParams{ID: s.ID, TargetID: ptr("t1")}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = q.GetStepRun(ctx, s.ID); err != nil || *s.MemoryMb != 1000 || *s.TargetID != "t1" {
+		t.Fatalf("%v %+v", err, s)
+	}
 	return s
 }
 
