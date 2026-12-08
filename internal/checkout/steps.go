@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -276,7 +277,12 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	if step.Image, err = s.pin(ctx, r, step.Image); err != nil {
+	if step.Image, err = s.pin(ctx, r, step.Image); errors.Is(err, imagepins.ErrNoImage) {
+		// A tag that is gone (a pin in the settings the registry no longer
+		// keeps) never comes back by waiting: the step fails, loud.
+		s.log().Error("a step's image is not in the registry", "request", r.ID, "step", run.Step, "error", err)
+		return s.fail(ctx, w, run, FailPlan, "its image is not in the registry: "+err.Error())
+	} else if err != nil {
 		run.Detail = ptr(clip("Waiting for the registry to name the digest of the step's image: " + err.Error()))
 		return s.saveStep(ctx, run)
 	}
