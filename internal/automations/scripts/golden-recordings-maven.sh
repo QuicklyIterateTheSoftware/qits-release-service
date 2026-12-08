@@ -28,22 +28,32 @@ fi
 # commented-out module does not count, a missing pom is skipped, and a pom outside the
 # checkout is never read. Each pom is read once and the walk stops 16 levels down, so a
 # cycle in the declarations ends. Plain sh and sed, because a step image's sh may be dash or
-# busybox: no find, realpath or xmllint. The same text, byte for byte, in cli.yml,
-# java-service.yml and golden-recordings-maven.yml, since each step script stands alone.
+# busybox: no find, realpath or xmllint. Ported from golden-recordings-maven.yml, one path
+# per line here (the archetypes' cli.yml and java-service.yml keep Java's text: they are the
+# repository's own build, which runs its code anyway).
 qits_reactor_poms() {
+  # One path per line (review of qits-3378): a module name with a space is one path, never two.
+  qits_reactor_ifs=$IFS
+  IFS='
+'
   qits_reactor_level=./pom.xml
-  qits_reactor_seen=" "
+  qits_reactor_seen='
+'
   qits_reactor_depth=0
   while [ -n "$qits_reactor_level" ] && [ "$qits_reactor_depth" -lt 16 ]; do
     qits_reactor_next=""
     for qits_reactor_pom in $qits_reactor_level; do
-      case "$qits_reactor_seen" in *" $qits_reactor_pom "*) continue ;; esac
+      case "$qits_reactor_seen" in *"
+$qits_reactor_pom
+"*) continue ;; esac
       case "$qits_reactor_pom" in ./../*) continue ;; esac
       [ -f "$qits_reactor_pom" ] || continue
-      qits_reactor_seen="$qits_reactor_seen$qits_reactor_pom "
+      qits_reactor_seen="$qits_reactor_seen$qits_reactor_pom
+"
       printf '%s\n' "$qits_reactor_pom"
       qits_reactor_dir=${qits_reactor_pom%/*}
-      qits_reactor_next="$qits_reactor_next $(
+      qits_reactor_next="$qits_reactor_next
+$(
         for qits_reactor_module in $(sed -n -e ':j' -e '$!N' -e '$!bj' \
           -e 's/<!--[^-]*\(-[^-][^-]*\)*-->//g' \
           -e ':m' -e '/<module>[^<]*<\/module>/!d' -e 'h' \
@@ -60,19 +70,25 @@ qits_reactor_poms() {
     qits_reactor_level=$qits_reactor_next
     qits_reactor_depth=$((qits_reactor_depth + 1))
   done
+  IFS=$qits_reactor_ifs
 }
 
 # Both decisions below read the reactor's poms, the root and the modules it declares, and not
 # every pom.xml in the tree: a test fixture copying another repository's pom carries that
 # repository's markers, and it must not change how this suite runs (qits-1887).
-reactor_poms=$(qits_reactor_poms)
+# set -f: a <module> holding a glob character expands to nothing. Every path starts with
+# "./", so none reads as an option, and each is passed below one per line, never word-split.
+reactor_poms=$(set -f; qits_reactor_poms)
+reactor_grep() {
+  printf '%s\n' "$reactor_poms" | grep -v '^$' | tr '\n' '\0' | xargs -0 grep -qs -e "$1" --
+}
 
 # Passed as a property ONLY when a pom of the reactor reads ${qits.maven.repository.url}, as
 # cli.yml does: Maven forwards a user property into surefire's test JVM, and a module with a
 # strict `qits` ConfigMapping refuses one it does not map (SRCFG00050, qits-bootstrap-cli's
 # WebViewTest in qits-1516's first live runs).
 maven_repository_property=""
-if grep -qs 'qits.maven.repository.url' $reactor_poms; then
+if reactor_grep 'qits.maven.repository.url'; then
   maven_repository_property="-Dqits.maven.repository.url=$QITS_MAVEN_REPOSITORY_URL"
 fi
 
@@ -81,7 +97,7 @@ fi
 # Quarkus warns about an unrecognized key on stdout, and a CLI test that compares its output
 # fails (qits-platform-access-cli's AccessCliTest in qits-1516's live runs).
 quinoa_property=""
-if grep -qs 'quarkus-quinoa' $reactor_poms; then
+if reactor_grep 'quarkus-quinoa'; then
   quinoa_property="-Dquarkus.quinoa=false"
 fi
 

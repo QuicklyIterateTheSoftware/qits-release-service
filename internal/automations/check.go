@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -45,7 +46,9 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 	rules := Rules{Kind: k.Name, Paths: k.Paths}
 	var lines []string
 	for _, f := range all.Files {
-		if f.NewMode == nil || f.NewSha == nil || *f.NewMode == "160000" || !rules.allowed(f.Path) {
+		// The fold's .gitignore files ride along: the check reads git's
+		// ignore rules from them, once their content is the fold's.
+		if f.NewMode == nil || f.NewSha == nil || *f.NewMode == "160000" || !rules.allowed(f.Path) && path.Base(f.Path) != ".gitignore" {
 			continue
 		}
 		lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+f.Path)
@@ -58,20 +61,46 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 	return out, nil
 }
 
-// manifestFrom reads the manifest back, refusing any line it did not write.
-func manifestFrom(raw string, rules Rules) (map[string]entry, error) {
-	tree := map[string]entry{}
+// manifestFrom reads the manifest back, refusing any line it did not write:
+// the kind's outputs, and the fold's .gitignore files apart.
+func manifestFrom(raw string, rules Rules) (tree, ignores map[string]entry, err error) {
+	tree, ignores = map[string]entry{}, map[string]entry{}
 	if raw == "" {
-		return tree, nil
+		return tree, ignores, nil
 	}
 	for _, line := range strings.Split(raw, "\n") {
 		m := manifestLine.FindStringSubmatch(line)
-		if m == nil || !safePath(m[3]) || !rules.allowed(m[3]) {
-			return nil, fmt.Errorf("%s holds a line no manifest has: %q", EnvCheckManifest, line)
+		switch {
+		case m == nil || !safePath(m[3]):
+		case rules.allowed(m[3]):
+			tree[m[3]] = entry{mode: m[1], id: m[2]}
+			continue
+		case path.Base(m[3]) == ".gitignore" && m[1] != "120000":
+			ignores[m[3]] = entry{mode: m[1], id: m[2]}
+			continue
 		}
-		tree[m[3]] = entry{mode: m[1], id: m[2]}
+		return nil, nil, fmt.Errorf("%s holds a line no manifest has: %q", EnvCheckManifest, line)
 	}
-	return tree, nil
+	return tree, ignores, nil
+}
+
+// worktreeIgnores reads the worktree's .gitignore files the manifest names,
+// each only when it is the fold's blob: one the build changed, removed or
+// replaced is an error, so it hides nothing.
+func worktreeIgnores(root *os.Root, ignores map[string]entry) (ignoreRules, error) {
+	rules := ignoreRules{}
+	for p, e := range ignores {
+		id, _, kind, err := state(root, p)
+		if err != nil || kind != "file" || id != e.id {
+			return nil, fmt.Errorf("the worktree's %s is not the fold's, so git's ignore rules cannot be read from it", p)
+		}
+		content, err := readWorktree(root, p)
+		if err != nil {
+			return nil, err
+		}
+		rules.add(p, string(content))
+	}
+	return rules, nil
 }
 
 // CheckMain is the check <kind> step: 0 when the worktree's output is what
@@ -89,12 +118,12 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rules := Rules{Kind: k.Name, Paths: k.Paths}
-	tree, err := manifestFrom(getenv(EnvCheckManifest), rules)
+	tree, ignores, err := manifestFrom(getenv(EnvCheckManifest), rules)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
 	}
-	stale, err := staleOutputs(wt, rules, tree)
+	stale, err := staleOutputs(wt, rules, tree, ignores)
 	if err != nil {
 		fmt.Fprintf(stderr, "qits-release: %s is stale: %v\n", k.Label, err)
 		return 1
@@ -117,17 +146,21 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 
 // staleOutputs are the paths under the kind's globs where the worktree's
 // files differ from the manifest: changed, gone or new.
-func staleOutputs(wt string, rules Rules, tree map[string]entry) ([]string, error) {
+func staleOutputs(wt string, rules Rules, tree, ignores map[string]entry) ([]string, error) {
 	root, err := os.OpenRoot(wt)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	ignore, err := worktreeIgnores(root, ignores)
+	if err != nil {
+		return nil, err
+	}
 	changed, err := compare(root, rules, tree)
 	if err != nil {
 		return nil, err
 	}
-	added, err := untracked(root, rules, tree)
+	added, err := untracked(root, rules, tree, ignore, true)
 	if err != nil {
 		return nil, err
 	}

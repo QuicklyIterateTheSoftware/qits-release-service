@@ -15,11 +15,13 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-// rules answers a kind's publish rules: the entity map only.
+// rules answers a kind's publish rules: the entity map only, and what a
+// run the service plans is told.
 type rules struct{}
 
 func (rules) Rules(_ context.Context, _ store.ReleaseRequest, a store.ReleaseAutomation) (automations.Rules, error) {
-	return automations.Rules{Kind: a.Kind, Paths: []string{"docs/entities.json"}, Item: "qits-1"}, nil
+	return automations.Rules{Kind: a.Kind, Paths: []string{"docs/entities.json"}, Item: "qits-1",
+		Run: map[string]string{automations.EnvBumpChanges: `[{"to":"2"}]`}}, nil
 }
 
 // automation runs kind at the request's fold with script as its run step,
@@ -56,7 +58,7 @@ func TestAnAutomationCommitsAndPushesItsOutput(t *testing.T) {
 	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
 	r := f.open(requests.Pending)
 	f.fold(r, requests.Folded, nil)
-	o := f.automation(r, "entity-exposure", "test -z \"${QITS_TOKEN:-}\" || exit 9\nmkdir -p docs\necho '{\"a\":1}' > docs/entities.json\necho x > stray.txt\n")
+	o := f.automation(r, "entity-exposure", "test -z \"${QITS_TOKEN:-}\" || exit 9\ntest -z \"${QITS_BUMP_CHANGES:-}\" || exit 8\nmkdir -p docs\necho '{\"a\":1}' > docs/entities.json\necho x > stray.txt\n")
 	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil || !slices.Equal(o.Summary.Paths, []string{"docs/entities.json"}) {
 		t.Fatalf("%+v %+v", o.Failure, o.Summary)
 	}
@@ -66,6 +68,23 @@ func TestAnAutomationCommitsAndPushesItsOutput(t *testing.T) {
 	}
 	if files := gitserver.Git(t, f.repo.Bare(), "show", "--name-only", "--format=", *o.Summary.Commit); strings.TrimSpace(files) != "docs/entities.json" {
 		t.Fatalf("the commit holds %q", files)
+	}
+	noToken(t, f.sys.volume)
+}
+
+// The dependency bump's run is told the plan the service made, through its
+// environment, and still no token.
+func TestABumpRunIsToldItsPlan(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	o := f.automation(r, "dependency-bump", "test -z \"${QITS_TOKEN:-}\" || exit 9\n"+
+		"test \"$QITS_BUMP_CHANGES\" = '[{\"to\":\"2\"}]' || exit 7\nmkdir -p docs\necho '{}' > docs/entities.json\n")
+	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil {
+		t.Fatalf("%+v %+v", o.Failure, o.Summary)
 	}
 	noToken(t, f.sys.volume)
 }

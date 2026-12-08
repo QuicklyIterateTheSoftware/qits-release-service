@@ -3,8 +3,10 @@ package automations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -43,6 +45,19 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 
 // start runs a requested kind. The estate pins are computed first: nothing
 // to pin is fresh at once.
+// BaselinesUnsupported is the detail of a screenshot-baselines run of a
+// repository that keeps its baselines in the blob store (`.baselines/`,
+// qits-3013). Java's run pulled and pushed the blobs with
+// `qits artifacts baselines`, which needs a token, and no step that runs
+// the repository's code holds one. Supporting it takes the upload out of
+// the run: the publish step (no repository code, os.Root reads) would push
+// the rendered files to the blob store and write the `.ref` files itself,
+// with a commissioned scope for the artifacts store beside its githost
+// one, and the pull before the run would be a platform step too.
+const BaselinesUnsupported = "this repository keeps its screenshot baselines in the blob store (.baselines/), and qits-release does not yet " +
+	"upload them: that needs a token no step running the repository's code may hold. Regenerate them with `qits artifacts baselines` " +
+	"locally and push, or waive the kind."
+
 func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.ReleaseRequest) error {
 	changes := a.Changes
 	if a.Kind == "estate-pins" {
@@ -55,8 +70,25 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 		}
 		changes, _ = json.Marshal(pins)
 	}
-	if k, _ := KindOf(a.Kind); k.Script == "" && a.Kind != "estate-pins" {
-		return s.update(ctx, a, Failed, "qits-release does not run "+a.Kind+" yet; qits-maintenance's Java automation still does", nil, nil, nil)
+	if a.Kind == "screenshot-baselines" {
+		tree, err := s.Githost.Tree(ctx, r.RepoID, a.Sha)
+		if err != nil {
+			return githostErr("the fold's tree", err)
+		}
+		if slices.ContainsFunc(tree, func(p string) bool { return strings.HasPrefix(p, ".baselines/") }) {
+			return s.update(ctx, a, Failed, BaselinesUnsupported, nil, nil, nil)
+		}
+	}
+	if k, _ := KindOf(a.Kind); k.RunEnv {
+		// What the run is told is planned first: a change list the service
+		// refuses (a third-party coordinate, a tag that is not there) fails
+		// the kind before any step runs.
+		var refused *Refusal
+		if _, err := s.Rules(ctx, r, a); errors.As(err, &refused) {
+			return s.update(ctx, a, Failed, refused.Reason, nil, nil, nil)
+		} else if err != nil {
+			return err
+		}
 	}
 	gen, err := s.Runner.RunAutomation(ctx, r.ID, a.Kind, a.Sha)
 	if err != nil {
@@ -88,11 +120,68 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 	case o.Summary.Commit == nil:
 		return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: the %s regeneration changed nothing under the commit paths", short(a.Sha), a.Kind), a.Generation, nil, nil)
 	}
-	a.Paths = o.Summary.Paths
-	if err := s.update(ctx, a, Committed, "committed "+short(*o.Summary.Commit)+"; the next fold takes it in", a.Generation, o.Summary.Commit, nil); err != nil {
+	commit, paths, why, err := s.proven(ctx, r, a, *o.Summary.Commit)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		return s.update(ctx, a, Failed, why, a.Generation, nil, nil)
+	}
+	a.Paths = paths
+	if err := s.update(ctx, a, Committed, "committed "+short(commit)+"; the next fold takes it in", a.Generation, &commit, nil); err != nil {
 		return err
 	}
 	return s.Folder.OweFold(ctx, r.ID)
+}
+
+// proven is the commit a publish step pushed, as this service knows it, or
+// why it is refused: a step's log is not proof. The kind's branch must stand
+// at the commit the step reported, that commit's one parent must be the
+// fold, and every path it changes against the fold must be one the kind's
+// rules admit, read from the githost. The fold takes in that commit by its
+// id, so a later push to the branch is never folded.
+func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation, reported string) (commit string, paths []string, why string, err error) {
+	b, err := s.Githost.Branch(ctx, r.RepoID, Branch(r.FoldBranch, a.Kind))
+	switch {
+	case errors.Is(err, githost.ErrNotFound):
+		return "", nil, "its publish step reported " + short(reported) + ", but its branch is not in the githost", nil
+	case err != nil:
+		return "", nil, "", githostErr("the branch of "+a.Kind, err)
+	case b.SHA != reported:
+		return "", nil, fmt.Sprintf("its publish step reported %s, but its branch stands at %s", short(reported), short(b.SHA)), nil
+	case len(b.Parents) != 1 || b.Parents[0] != a.Sha:
+		return "", nil, fmt.Sprintf("its commit %s is not one commit on the fold %s", short(b.SHA), short(a.Sha)), nil
+	}
+	rules, err := s.Rules(ctx, r, a)
+	if err != nil {
+		return "", nil, "", err
+	}
+	changes, err := s.Githost.Changes(ctx, r.RepoID, b.SHA, a.Sha)
+	if err != nil {
+		return "", nil, "", githostErr("the changes of "+short(b.SHA), err)
+	}
+	if changes.Truncated {
+		return "", nil, fmt.Sprintf("its commit %s changes more paths than the githost lists; an automation commits no such commit", short(b.SHA)), nil
+	}
+	for _, f := range changes.Files {
+		paths = append(paths, f.Path)
+		for _, p := range []*string{&f.Path, f.OldPath} {
+			if p == nil {
+				continue
+			}
+			if f.Gitlink() {
+				if want, ok := rules.Gitlinks[*p]; !ok || f.NewSha == nil || *f.NewSha != want {
+					return "", nil, fmt.Sprintf("its commit %s moves the gitlink %s, which %s does not set so", short(b.SHA), *p, a.Kind), nil
+				}
+				continue
+			}
+			if !rules.allowed(*p) {
+				return "", nil, fmt.Sprintf("its commit %s changes %s, which is outside what %s may commit", short(b.SHA), *p, a.Kind), nil
+			}
+		}
+	}
+	sort.Strings(paths)
+	return b.SHA, paths, "", nil
 }
 
 func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, detail string, gen *int64, result *string, failure []byte) error {
@@ -100,9 +189,15 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if paths == nil {
 		paths = []string{}
 	}
-	_, err := s.q().UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
+	row, err := s.q().UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
 		ResultSha: result, Paths: paths, Failure: failure, Changes: a.Changes, UpdatedAt: s.now()})
-	return err
+	if err != nil {
+		return err
+	}
+	if row.State != a.State || a.Detail == nil || *a.Detail != detail {
+		s.changed(ctx, row)
+	}
+	return nil
 }
 
 // Pin is one gitlink the estate pins move: a sibling's newest release.
@@ -216,6 +311,9 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 		subjects = append(subjects, subject)
 	}
 	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{}}
+	if k.Name == "dependency-bump" {
+		return s.bumpRules(ctx, r, a, f, rules.Item)
+	}
 	if k.Name == "estate-pins" {
 		rules.Paths = nil
 		var pins []Pin

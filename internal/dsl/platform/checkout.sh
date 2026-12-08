@@ -195,7 +195,9 @@ mkdir -p -- "$fetch/objects/info"
 printf '%s\n' "$git_dir/objects" > "$fetch/objects/info/alternates"
 # What the store has, so the githost sends only the rest: the worktrees' refs, read as text.
 n=0
-for have in $(find "$git_dir/refs/qits" -type f 2>/dev/null | head -n 100); do
+# One path per line, never word-split or globbed: a ref's name is the volume's.
+find "$git_dir/refs/qits" -type f 2>/dev/null | head -n 100 > "$fetch/have-refs"
+while IFS= read -r have; do
   have=$(head -c 40 -- "$have" 2>/dev/null)
   case "$have" in
     *[!0-9a-f]*) continue ;;
@@ -204,7 +206,7 @@ for have in $(find "$git_dir/refs/qits" -type f 2>/dev/null | head -n 100); do
   qits_git -C "$fetch" cat-file -e "$have^{commit}" 2>/dev/null || continue
   n=$((n + 1))
   qits_git -C "$fetch" update-ref "refs/have/$n" "$have"
-done
+done < "$fetch/have-refs"
 qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
   fetch --quiet --no-tags --no-write-fetch-head -- "$url" "+refs/heads/$branch:refs/fetched" || exit 1
 if ! qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null; then

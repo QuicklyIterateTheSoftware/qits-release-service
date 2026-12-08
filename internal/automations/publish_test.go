@@ -64,6 +64,11 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 	gitserver.Git(t, f.remote.Bare(), "config", "http.receivepack", "true")
 	f.base = f.remote.Commit(foldBranch, "docs/keep.txt", "kept\n")
 	for i := 0; i+1 < len(files); i += 2 {
+		// "+x <path>" commits an executable.
+		if p, exec := strings.CutPrefix(files[i], "+x "); exec {
+			f.base = f.remote.CommitMode(foldBranch, p, files[i+1], 0o755)
+			continue
+		}
 		f.base = f.remote.Commit(foldBranch, files[i], files[i+1])
 	}
 	gitserver.Git(t, "", "clone", "--quiet", "--bare", f.remote.Bare(), filepath.Join(f.volume, "git"))
@@ -73,7 +78,7 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 	f.env = map[string]string{
 		"QITS_WORKTREE": f.wt, "QITS_CI_SHA": f.base, "QITS_CI_BRANCH": foldBranch,
 		EnvRef: "refs/heads/rel/x-rr-1/auto/" + kind, "QITS_CI_REPOSITORY_URL": f.remote.URL,
-		"QITS_TOKEN": gitserver.Token, "QITS_TOKEN_SUBJECT": "ci-run-1",
+		"QITS_TOKEN": gitserver.Token, "QITS_TOKEN_SUBJECT": "ci-run-1", "QITS_DOMAIN": domain,
 	}
 	for k, v := range (Rules{Kind: kind, Paths: paths, Item: "qits-12"}).Env() {
 		f.env[k] = v
@@ -144,11 +149,13 @@ func (f *fixture) refused(code int, want string) {
 // parent, the fold; Java's author and subject; pushed to the kind's branch
 // and nowhere else.
 func TestThePublishCommitsWithJavasIdentityAndSubject(t *testing.T) {
-	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "docs/database/gone.md", "x\n")
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "docs/database/gone.md", "x\n",
+		".gitignore", "target/\n")
 	f.write(f.wt, "docs/database/a.md", "new\n")
 	f.write(f.wt, "docs/database/b.md", "added\n")
 	os.Remove(filepath.Join(f.wt, "docs/database/gone.md"))
-	// Left by a build: never taken, even where the allowlist would admit it.
+	// Left by a build and ignored by the fold's .gitignore: never taken,
+	// even where the allowlist would admit it.
 	f.write(f.wt, "node_modules/x/docs/database/c.md", "x")
 	f.write(f.wt, "docs/database/target/d.md", "x")
 	f.write(f.wt, "src/untracked-junk.txt", "x")
@@ -413,6 +420,26 @@ func TestVerify(t *testing.T) {
 			t.Fatalf("%s: %v", c.want, err)
 		}
 	}
+	// A tree the stage never writes: a path no automation commits, a link.
+	planted := func(mode, p string) string {
+		blob := strings.TrimSpace(string(must(r.git([]byte("x\n"), "hash-object", "-w", "--stdin"))))
+		r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, "planted-index")}
+		must(r.git(nil, "read-tree", f.base))
+		must(r.git([]byte(mode+" "+blob+"\t"+p+"\x00"), "update-index", "-z", "--index-info"))
+		tree := strings.TrimSpace(string(must(r.git(nil, "write-tree"))))
+		r.env = java
+		defer func() { r.env = nil }()
+		return strings.TrimSpace(string(must(r.git([]byte("chore(qits-12): update entity diagram\n"), "commit-tree", tree, "-p", f.base, "-F", "-"))))
+	}
+	for _, c := range []struct{ commit, want string }{
+		{planted("100644", "docs/database/a b.md"), `it changes "docs/database/a b.md", a path no automation commits`},
+		{planted("120000", "docs/database/l.md"), "it leaves docs/database/l.md as mode 120000"},
+		{planted("160000", "docs/database/m"), "it moves the gitlink docs/database/m"},
+	} {
+		if _, err := verify(r, rules, f.base, c.commit); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: %v", c.want, err)
+		}
+	}
 	removal := forgeTree(first, java, "chore(qits-12): update entity diagram", f.base)
 	if _, err := verify(r, Rules{Kind: "entity-diagram", Paths: []string{"tapes/**"}}, f.base, removal); err == nil ||
 		!strings.Contains(err.Error(), "it changes docs/database/a.md, which is outside") {
@@ -430,33 +457,25 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// A bump's message is the subject from what it applied and the body the
-// run wrote, both beside the worktree.
+// A bump commits the message the service composed, verbatim; a bump
+// without one, or with a subject no bump writes, is refused.
 func TestBumpMessage(t *testing.T) {
-	f := newFixture(t, "dependency-bump", []string{"**/go.mod"}, "go.mod", "module x\n")
+	f := newFixture(t, "dependency-bump", []string{"Dockerfile"}, "Dockerfile", "FROM qits/a:1\n")
 	f.env[EnvBump] = "true"
+	f.env[EnvChanges] = "[]"
 	f.env[EnvRef] = "refs/heads/rel/x-rr-1/auto/dependency-bump"
-	f.write(f.wt, "go.mod", "module x\n\nrequire y v1\n")
-	f.refused(1, "the run left no bump-applied.tsv")
-	out := OutputDir(f.volume, filepath.Base(f.wt))
-	os.MkdirAll(out, 0o755)
-	f.refused(1, "wrote no bump-applied.tsv")
-	f.write(out, BumpApplied, "go\ty\ngo\tz\n")
-	f.write(out, BumpBody, "- go y v0 -> v1 (go.mod)\n- go z v0 -> v2 (go.mod)\n")
+	f.write(f.wt, "Dockerfile", "FROM qits/a:2\n")
+	f.refused(2, "a bump's message is the service's")
+	f.env[EnvMessage] = "chore(qits-12): update dependency bump\n"
+	f.refused(2, "no commit message the publish step writes")
+	f.env[EnvMessage] = "chore(qits-3, qits-10): bump(qits-12): 2 dependencies\n\n- go y v0 -> v1 (go.mod)\n\n## y\n# 1\n\nassociated tickets: `qits-3`\n"
 	if code := f.publish(); code != 0 {
 		t.Fatal(f.stderr.String())
 	}
-	commit := f.pushed("dependency-bump", "go.mod")
-	if got := f.server("log", "-1", "--format=%B", commit); got != "bump(qits-12): 2 dependencies\n\n- go y v0 -> v1 (go.mod)\n- go z v0 -> v2 (go.mod)" {
+	commit := f.pushed("dependency-bump", "Dockerfile")
+	if got := f.server("cat-file", "commit", commit); !strings.HasSuffix(got, "\n\n"+strings.TrimRight(f.env[EnvMessage], "\n")) {
 		t.Fatalf("%q", got)
 	}
-	f.server("update-ref", "-d", "refs/heads/rel/x-rr-1/auto/dependency-bump")
-	os.Remove(filepath.Join(out, BumpBody))
-	os.Symlink("/etc/passwd", filepath.Join(out, BumpBody))
-	f.refused(1, "bump-body.txt is no file")
-	os.Remove(filepath.Join(out, BumpBody))
-	f.write(out, BumpBody, "a\x00b")
-	f.refused(1, "no text")
 }
 
 // The fold must still stand where the service saw it.
@@ -594,4 +613,66 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// A new file at a path no automation commits is refused, even where the
+// allowlist's glob admits it; a link reached between the read and the copy
+// is never followed.
+func TestUnsafeUntrackedPaths(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n")
+	f.write(f.wt, "docs/database/a b.md", "x\n")
+	f.refused(1, `the run left "docs/database/a b.md", a path no automation commits`)
+	root, err := os.OpenRoot(f.wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.Symlink("a.md", filepath.Join(f.wt, "docs/database/l.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyOut(root, t.TempDir(), &change{path: "docs/database/l.md"}, 0); err == nil {
+		t.Fatal("a link was copied")
+	}
+}
+
+// git's ignore rules come from the fold's .gitignore files, the nested ones
+// too, never from one the run wrote or changed.
+func TestTheFoldsIgnoreRules(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n",
+		".gitignore", "# build output\n/docs/database/out/\n*.tmp\n!keep.tmp\n",
+		"docs/database/.gitignore", "gen/**\n!gen/kept.md\nscratch?.md\n\\#hash.md\n[ab].log\n")
+	for p, c := range map[string]string{
+		"docs/database/out/x.md": "ignored", "docs/database/x.tmp": "ignored", "docs/database/keep.tmp": "taken",
+		"docs/database/gen/y.md": "ignored", "docs/database/gen/kept.md": "taken", "docs/database/scratch1.md": "ignored",
+		"docs/database/#hash.md": "ignored", "docs/database/a.log": "ignored", "docs/database/c.log": "taken",
+		"docs/database/new.md": "taken",
+	} {
+		f.write(f.wt, p, c)
+	}
+	// A .gitignore the run wrote decides nothing: it is a new file like any
+	// other, never read as a rule.
+	f.write(f.wt, "docs/database/sub/.gitignore", "*\n")
+	f.write(f.wt, "docs/database/sub/z.md", "taken")
+	if code := f.publish(); code != 0 {
+		t.Fatal(f.stderr.String())
+	}
+	f.pushed("entity-diagram", "docs/database/c.log", "docs/database/gen/kept.md", "docs/database/keep.tmp", "docs/database/new.md",
+		"docs/database/sub/.gitignore", "docs/database/sub/z.md")
+}
+
+// The parts of a gitignore line: escapes, classes, ** in each place.
+func TestIgnorePatterns(t *testing.T) {
+	r := ignoreRules{}
+	r.add(".gitignore", "a/**/b\n**/deep\nlit\\*\n[!x]y\n[unclosed\ntrail\\ \n/\n!\n\\!bang\nend/**\n")
+	for p, want := range map[string]bool{
+		"a/b": true, "a/x/y/b": true, "q/deep": true, "deep": true, "lit*": true, "litx": false, "zy": true, "xy": false,
+		"[unclosed": true, "trail ": true, "!bang": true, "end/x/y": true, "end": false, "other": false,
+	} {
+		if r.ignored(p, false) != want {
+			t.Errorf("%s: want %v", p, want)
+		}
+	}
+	if (ignoreRules{}).ignored("x", true) {
+		t.Fatal("no rules ignore nothing")
+	}
 }

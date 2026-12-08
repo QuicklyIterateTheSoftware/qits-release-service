@@ -28,6 +28,11 @@ const (
 	NameCheckoutChanged = "ReleaseRequestCheckoutChanged"
 	NameStepChanged     = "ReleaseRequestStepChanged"
 
+	// NameAutomationChanged is new (qits-3378): one automation kind's row
+	// at one fold changed state. qits-maintenance publishes nothing like it;
+	// its ReleaseRequestAutomation is a trigger for qits-ci, not a state.
+	NameAutomationChanged = "ReleaseRequestAutomationChanged"
+
 	// NameApprovalRequirementChanged is the Java event of an approval
 	// requirement's state on one fold (qits-3377).
 	NameApprovalRequirementChanged = "ApprovalRequirementChanged"
@@ -172,6 +177,20 @@ type StepChanged struct {
 	ExitCode         *int32  `json:"exitCode,omitempty"`
 	OOMKilled        *bool   `json:"oomKilled,omitempty"`
 	Detail           *string `json:"detail,omitempty"`
+	ChangedAt        string  `json:"changedAt"`
+}
+
+// AutomationChanged is ReleaseRequestAutomationChanged: an automation kind
+// of a request's fold moved to a state, or its detail changed. Thin: ids,
+// the kind, the fold and the state; the rows are read through the APIs.
+type AutomationChanged struct {
+	ReleaseRequestID string  `json:"releaseRequestId"`
+	AutomationID     string  `json:"automationId"`
+	Kind             string  `json:"kind"`
+	FoldSha          string  `json:"foldSha"`
+	State            string  `json:"state"`
+	Detail           *string `json:"detail,omitempty"`
+	ResultSha        *string `json:"resultSha,omitempty"`
 	ChangedAt        string  `json:"changedAt"`
 }
 

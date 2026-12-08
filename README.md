@@ -103,7 +103,10 @@ Nothing here pushes, tags, merges or publishes. A failed step keeps the newest 6
 redacted, read from qits-system before its lease ends.
 
 Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
-prefix. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
+prefix. Each change of an automation's row (qits-3378) goes out as
+`ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
+its redacted detail and its commit. The events pact holds no name: qits-events' golden masters
+replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
 ## Builds, gates and approval
@@ -179,18 +182,63 @@ as steps of the request.
   refuses a path outside the kind's allowlist, a link, a non-file or a file over the cap (each named),
   commits with Java's author and subject, and pushes only to `rel/<request>/auto/<kind>` with a
   token commissioned for that ref alone. The token never reaches the step that runs repository code.
-- **Folded in.** The kind's branch joins the next fold of the request as one more input of the
-  githost's merge, in the same round as the sources. Nothing joins a Java request; nothing is pushed
+- **Proven, not reported.** A publish step's printed commit is not proof. When it ends, this
+  service reads the kind's branch from the githost: it must stand at the commit the step reported,
+  that commit's one parent must be the fold, and every path it changes against the fold (the
+  githost's listing, not the step's) must be one the kind's rules admit. Anything else fails the kind.
+- **Folded in.** The commit this service recorded (not the kind's branch) joins the next fold of
+  the request as one more input of the githost's merge, by its id, in the same round as the
+  sources. A later push to the branch is never folded. The sources fold by their branches: the
+  githost resolves each once, the fold's parents record which commit it took, and the verdict, the
+  gates and the approval are bound to the fold's commit. A push to a source during the merge owes
+  the request a new fold, which a fold that started earlier does not clear. Nothing joins a Java request; nothing is pushed
   to `maintenance/…` or `main`. A branch that does not fold fails the kind; the sources fold again
   without it. The fold that takes it in changes only the kind's output, so the kind carries over:
   a fixed point after one round.
+- **Ignored files.** A new file the run left counts only where git would not ignore it, by the
+  fold's own `.gitignore` files, the nested ones too (`internal/automations/ignore.go`): the
+  publish step reads them from its own copy of the fold, and the QA check from the worktree only
+  once each is the fold's blob (the service lists their ids with the kind's outputs). Not read, on
+  purpose: `.git/info/exclude`, `core.excludesFile` and a `.gitignore` the run added or changed.
+  Every `.git` and, in the publish step, every nested repository are skipped, as git skips them.
+- **Baselines in the blob store** (`.baselines/`, qits-3013) are not supported: Java's run pulled
+  and pushed them with `qits artifacts baselines`, which needs a token, and no step running the
+  repository's code holds one. Such a repository's `screenshot-baselines` fails before it runs,
+  saying so. Supporting it takes the upload into a platform step (the publish step pushing the
+  rendered files and writing the `.ref` files, with an artifacts scope commissioned beside its
+  githost one) and the pull before the run into another.
+- **The list** (`GET …/automations`) answers Java's view. `runIds` are the kind's step runs at the
+  fold, oldest first (the CLI shows the newest); `bumpId` is null, since qits-maintenance asks for
+  the bump without naming its job, and no consumer reads it.
 - **The gate** (`requests.StoredAutomations`): pending while a kind is undecided, runs, waits or
   committed output the next fold takes in; failed when one failed and was not waived; passed
   otherwise. Output that needs a person or an agent (screenshot baselines, CLI tapes, the entity
   diagram, the entity map) is an `automation:<kind>` approval requirement.
-- **Not ported yet:** the dependency bump's run (Java's script resolves versions with a token beside
-  the repository's code): an owed bump fails, naming that. The estate pins need no run step: this
-  service reads each sibling's newest release from the githost.
+- **The dependency bump** (`internal/automations/bump.go`). qits-maintenance asks for the request
+  with the change list (`qits:system` only). This service refuses a change that names a
+  third-party coordinate (a bump moves `eu.wohlben.qits…`, `@qits/…`, `qits/…` and
+  `qits.<domain>/…` only) or a value outside the charsets of Java's script. Before the run it
+  resolves what Java's script resolved with a token: a gitlink's tag to its commit (the githost's
+  tags), a release calver to a Go module version, and the changelogs and tickets of
+  `qits changelog bump-message` (the docs store, with this service's bearer). It fails the kind,
+  naming why, on a refusal, and waits when the githost or the docs store does not answer. The run
+  step is told the change list, the exact files it may commit and the two npm registries through
+  its environment, and only refreshes lockfiles (npm, pnpm, `go get`), edits Dockerfiles and
+  makes a pact adopt (Java's editors). The manifest edits are decided in Go
+  (`internal/automations/manifests.go`), by the service on the fold's files from the githost
+  before the run and again by the publish step on its own copy of the fold: a pom property moves
+  only when every use of it in every tracked pom, read with an XML parser, is the `<version>` of an
+  internal dependency, plugin, parent or extension, and it is defined once, under
+  `<project><properties>`; go.mod is read strictly (no `replace`, `exclude` or quoted path naming
+  the module); package.json with a JSON parser (no alias, `npm:` specifier, override or
+  resolution naming the package). The publish step commits a planned pom and go.mod as the plan
+  says, and refuses a manifest the run left otherwise: a package.json must be the fold's with only
+  the planned specifiers set, and no other manifest may change. A pact adopt's poms are not
+  recomputed (`bump-pact-adopt.awk` copies an internal pin). The publish step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with
+  Java's body and changelogs. The estate pins need no run step: this service reads each sibling's
+  newest release from the githost. Their message has Java's subject and body, but not the
+  changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
+  with its waits for a publish still running), which is not ported.
 
 ## Routes
 

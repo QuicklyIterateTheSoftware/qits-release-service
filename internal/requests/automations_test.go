@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -139,6 +141,22 @@ func TestTheAutomationsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	setState(t, q, row, "COMMITTED", ptr(strings.Repeat("c", 40)))
+	w, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: v.ID, Kind: "AUTO", Name: "auto", Path: "/workspace/auto/x",
+		Branch: "rel/x/auto", UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, st := range []struct{ phase, step, sha string }{{"automation", "run entity-diagram", *v.MergedSha},
+		{"automation", "publish entity-diagram", *v.MergedSha}, {"automation", "run entity-diagram", strings.Repeat("e", 40)},
+		{"build", "run entity-diagram", *v.MergedSha}} {
+		run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: v.ID, WorktreeID: w.ID, Generation: 1, Phase: st.phase,
+			Step: st.step, Owner: "platform", Sha: st.sha, Digest: "d", State: "SUCCEEDED", CreatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, strconv.FormatInt(run.ID, 10))
+	}
 	list, err := s.AutomationList(ctx, repo, v.ID)
 	if err != nil || len(list.Automations) != 2 {
 		t.Fatalf("%+v %v", list, err)
@@ -146,6 +164,10 @@ func TestTheAutomationsList(t *testing.T) {
 	tapes, diagram := list.Automations[0], list.Automations[1]
 	if tapes.State != "FAILED" || tapes.Failure == nil || tapes.Reason == nil || *tapes.Reason != "MEMORY" {
 		t.Fatalf("%+v", tapes)
+	}
+	// The kind's step runs at the fold, oldest first; no bump job is named.
+	if strings.Join(diagram.RunIDs, " ") != ids[0]+" "+ids[1] || len(tapes.RunIDs) != 0 || diagram.BumpID != nil {
+		t.Fatalf("%+v", diagram)
 	}
 	if diagram.Branch == nil || *diagram.Branch != "rel/"+v.QualifiedID+"/auto/entity-diagram" {
 		t.Fatalf("%+v", diagram)
@@ -223,10 +245,14 @@ func TestWaive(t *testing.T) {
 func TestAskBumpAndItsChanges(t *testing.T) {
 	_, s, gh := setup(t)
 	b := branch(gh, "maintenance/bump")
-	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.1","to":"v0.2","versions":["v0.2"]}]`)
+	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.1","to":"v0.20261204.2","versions":["v0.2"]},` +
+		`{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:y","to":"2","location":"property:y.version","changelog":{"repository":"qits-y","versions":["2"]}}]`)
 	refusal(t, ignore(s.AskBump(ctx, repo, b, "", changes, agent)), http.StatusForbidden, "qits:system")
 	for _, bad := range []string{`{}`, `[]`, `[{"ecosystem":"go"}]`, `[{"ecosystem":"go","manifestPath":"../x","name":"n","to":"1"}]`,
-		`[{"ecosystem":"go","manifestPath":"go.mod","name":"n","to":"1","extra":1}]`} {
+		`[{"ecosystem":"go","manifestPath":"go.mod","name":"n","to":"1","extra":1}]`,
+		// A third-party coordinate: a bump moves the platform's own only.
+		`[{"ecosystem":"npm","manifestPath":"package.json","name":"react","to":"19.0.0"}]`,
+		`[{"ecosystem":"go","manifestPath":"go.mod","name":"github.com/x/y","to":"v0.20261204.2"}]`} {
 		refusal(t, ignore(s.AskBump(ctx, repo, b, "", json.RawMessage(bad), system)), http.StatusBadRequest, "")
 	}
 	a, err := s.AskBump(ctx, repo, b, "", changes, system)
@@ -238,7 +264,8 @@ func TestAskBumpAndItsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := json.Marshal(got)
-	if !strings.Contains(string(out), `"name":"qits.wohlben.eu/x"`) || !strings.Contains(string(out), `"commitSha":null`) {
+	if !strings.Contains(string(out), `"name":"qits.wohlben.eu/x"`) || !strings.Contains(string(out), `"commitSha":null`) ||
+		!strings.Contains(string(out), `"upstreamRepository":"qits-y","versions":["2"]`) {
 		t.Fatal(string(out))
 	}
 	bump, _ := store.New(s.DB).GetDependencyBump(ctx, a.Request.ID)
@@ -262,12 +289,16 @@ func TestAskBumpAndItsChanges(t *testing.T) {
 func TestAutomationOutputFoldsIn(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		spoil  func(gh *testkit.Githost, branch string)
+		spoil  func(gh *testkit.Githost, branch, head string)
 		folded bool
 	}{
-		{"folds", func(*testkit.Githost, string) {}, true},
-		{"conflicts", func(gh *testkit.Githost, b string) { gh.Conflict(repo, b, true) }, false},
-		{"missing", func(gh *testkit.Githost, b string) { gh.Delete(repo, b) }, false},
+		{"folds", func(*testkit.Githost, string, string) {}, true},
+		// The fold takes the commit the service recorded, never the branch: a
+		// push to the branch after the publish step is not folded.
+		{"the branch moved", func(gh *testkit.Githost, b, _ string) { gh.Push(repo, b) }, true},
+		{"the branch is gone", func(gh *testkit.Githost, b, _ string) { gh.Delete(repo, b) }, true},
+		{"conflicts", func(gh *testkit.Githost, _, head string) { gh.Conflict(repo, head, true) }, false},
+		{"missing", func(gh *testkit.Githost, _, head string) { gh.Forget(repo, head) }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env, s, gh := setup(t)
@@ -283,7 +314,7 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			setState(t, q, row, "COMMITTED", &head)
-			c.spoil(gh, auto)
+			c.spoil(gh, auto, head)
 			if err := s.OweFold(ctx, v.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -292,7 +323,7 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 			}
 			merges := env.Githost.Merges()
 			last := merges[len(merges)-1]
-			if !slices.Contains(last.Sources, "refs/heads/"+auto) {
+			if !slices.Contains(last.Sources, head) || slices.Contains(last.Sources, "refs/heads/"+auto) {
 				t.Fatalf("%+v", last)
 			}
 			a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-diagram"})
@@ -301,17 +332,25 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 				if a.FoldedSha == nil || *a.FoldedSha != *got.MergedSha || slices.Contains(sources(got), auto) {
 					t.Fatalf("%+v %+v", a, sources(got))
 				}
+				if b := env.Githost.Parents(repo, *got.MergedSha); !slices.Contains(b, head) {
+					t.Fatalf("the fold %s does not take %s in: %v", *got.MergedSha, head, b)
+				}
 				return
 			}
 			if a.State != "FAILED" || !strings.Contains(*a.Detail, "does not fold") {
 				t.Fatalf("%+v", a)
+			}
+			// The failure goes out, after the fold's write.
+			sent := env.Bus.Of(events.NameAutomationChanged)
+			if len(sent) != 1 || sent[0].Payload.(events.AutomationChanged).State != "FAILED" || sent[0].Payload.(events.AutomationChanged).AutomationID != a.ID {
+				t.Fatalf("%+v", sent)
 			}
 			// The sources fold again without it.
 			if _, err := s.Fold(ctx, v.ID); err != nil {
 				t.Fatal(err)
 			}
 			merges = env.Githost.Merges()
-			if last := merges[len(merges)-1]; slices.Contains(last.Sources, "refs/heads/"+auto) {
+			if last := merges[len(merges)-1]; slices.Contains(last.Sources, head) {
 				t.Fatalf("%+v", last)
 			}
 		})

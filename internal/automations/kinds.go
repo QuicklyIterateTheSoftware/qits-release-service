@@ -60,6 +60,8 @@ type Kind struct {
 	Script         string
 	// Bump: its commit is a bump(<item>): N dependencies.
 	Bump bool
+	// RunEnv: its run step is told Rules.Run.
+	RunEnv bool
 }
 
 //go:embed scripts/*.sh
@@ -95,10 +97,10 @@ var Kinds = []Kind{
 			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum", ".gitmodules", ".config/qits/maintenance.yml",
 			".config/qits/repository.yml"},
 		// npm install --package-lock-only and go mod tidy: a light install.
-		// Its run is not ported yet (Java's dependency-bump.sh resolves
-		// versions with a token beside the repository's code); an owed bump
-		// fails, naming that, so the gate stays closed.
-		MemoryMB: 2000, TimeoutSeconds: 1800, Bump: true,
+		// The run only edits manifests and lockfiles; the service resolves
+		// what Java's script resolved with a token (bump.go) and tells the
+		// run through its environment (RunEnv).
+		MemoryMB: 2000, TimeoutSeconds: 1800, Bump: true, RunEnv: true, Script: script("dependency-bump"),
 	},
 	{
 		Name: "screenshot-baselines", Label: "Screenshot baselines", Stage: StageDerived,

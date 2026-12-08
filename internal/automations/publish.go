@@ -167,7 +167,7 @@ func printSummary(w io.Writer, s Summary) {
 // of the step's beyond the rules and the worktree.
 func runStage(r *repo, getenv func(string) string, stderr io.Writer) (Summary, int) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir}
-	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage} {
+	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, "QITS_DOMAIN"} {
 		env = append(env, k+"="+getenv(k))
 	}
 	var out bytes.Buffer
@@ -273,7 +273,7 @@ func verify(r *repo, rules Rules, base, commit string) ([]string, error) {
 		return nil, fmt.Errorf("its parents are %v, not the fold %s alone", parents, base)
 	}
 	subject, _, _ := strings.Cut(msg, "\n")
-	if !subjectRule.MatchString(subject) || rules.Bump != strings.HasPrefix(subject, "bump(") {
+	if !subjectRule.MatchString(subject) || rules.Bump != bumpRule.MatchString(subject) {
 		return nil, fmt.Errorf("its subject %q is not one the stage writes for %s", subject, rules.Kind)
 	}
 	out, err := r.git(nil, "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", base, commit)

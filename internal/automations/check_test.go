@@ -122,3 +122,71 @@ func TestTheManifestsLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Planted attacks on the QA check: the worktree is the build's, so a
+// directory linked out of it, a directory where the fold holds a file, a
+// file where the fold holds a directory, and a nested repository hiding a
+// new file are each stale, never "what the fold holds".
+func TestTheOutputCheckAttacks(t *testing.T) {
+	fold := map[string]string{"docs/database/a.md": "a\n", "docs/database/x/y.md": "y\n"}
+	for name, c := range map[string]struct {
+		files map[string]string
+		setup func(wt string)
+		want  string
+	}{
+		"a directory linked out of the worktree": {nil, func(wt string) {
+			out := t.TempDir()
+			os.MkdirAll(filepath.Join(out, "x"), 0o755)
+			os.WriteFile(filepath.Join(out, "a.md"), []byte("a\n"), 0o644)
+			os.WriteFile(filepath.Join(out, "x/y.md"), []byte("y\n"), 0o644)
+			os.MkdirAll(filepath.Join(wt, "docs"), 0o755)
+			_ = os.Symlink(out, filepath.Join(wt, "docs/database"))
+		}, "docs/database/a.md"},
+		"a directory where the fold holds a file": {map[string]string{"docs/database/x/y.md": "y\n", "docs/database/a.md/z.md": "a\n"}, nil,
+			"docs/database/a.md"},
+		"a file where the fold holds a directory": {map[string]string{"docs/database/a.md": "a\n", "docs/database/x": "y\n"}, nil,
+			"docs/database/x"},
+		"a nested repository hiding a new file": {map[string]string{"docs/database/a.md": "a\n", "docs/database/x/y.md": "y\n",
+			"docs/database/x/new.md": "n\n", "docs/database/x/.git/HEAD": "ref: refs/heads/main\n"}, nil, "docs/database/x"},
+		"a link where the fold holds a file": {map[string]string{"docs/database/x/y.md": "y\n"}, func(wt string) {
+			_ = os.Symlink("a.md.real", filepath.Join(wt, "docs/database/a.md"))
+			os.WriteFile(filepath.Join(wt, "docs/database/a.md.real"), []byte("a\n"), 0o644)
+		}, "docs/database/a.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code, out := checked(t, "entity-diagram", fold, c.files, c.setup); code != 1 || !strings.Contains(out, c.want) {
+				t.Fatalf("%d %s", code, out)
+			}
+		})
+	}
+}
+
+// The check reads git's ignore rules from the fold's .gitignore files, once
+// the worktree's copy is the fold's blob: one the build changed, removed
+// or made a link is stale, never a way to hide a new output.
+func TestTheOutputCheckReadsTheFoldsIgnoreRules(t *testing.T) {
+	fold := map[string]string{"docs/database/a.md": "a\n", ".gitignore": "docs/database/gen/\n", "docs/.gitignore": "*.tmp\n"}
+	files := map[string]string{"docs/database/a.md": "a\n", ".gitignore": "docs/database/gen/\n", "docs/.gitignore": "*.tmp\n",
+		"docs/database/gen/x.md": "x", "docs/database/y.tmp": "y"}
+	if code, out := checked(t, "entity-diagram", fold, files, nil); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	for name, setup := range map[string]func(wt string){
+		"changed": func(wt string) { os.WriteFile(filepath.Join(wt, ".gitignore"), []byte("*\n"), 0o644) },
+		"removed": func(wt string) { os.Remove(filepath.Join(wt, "docs/.gitignore")) },
+		"a link": func(wt string) {
+			os.Remove(filepath.Join(wt, ".gitignore"))
+			_ = os.Symlink("docs/.gitignore", filepath.Join(wt, ".gitignore"))
+		},
+	} {
+		if code, out := checked(t, "entity-diagram", fold, files, setup); code != 1 || !strings.Contains(out, "is not the fold's") {
+			t.Fatalf("%s: %d %s", name, code, out)
+		}
+	}
+	var out bytes.Buffer
+	env := map[string]string{"QITS_WORKTREE": t.TempDir(), EnvCheckKind: "entity-diagram",
+		EnvCheckManifest: "120000 " + strings.Repeat("a", 40) + " .gitignore"}
+	if code := CheckMain(func(k string) string { return env[k] }, &out, &out); code != 2 {
+		t.Fatalf("a .gitignore listed as a link: %d %s", code, out.String())
+	}
+}

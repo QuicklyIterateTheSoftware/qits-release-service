@@ -236,6 +236,15 @@ func TestStepRuns(t *testing.T) {
 	if err != nil || !slices.Equal(stepIDs(all), []int64{done.ID, c.ID, b.ID, a.ID}) {
 		t.Fatalf("%v %v", err, stepIDs(all))
 	}
+	auto, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: "1", WorktreeID: w.ID, Generation: 2, Phase: "automation",
+		Step: "run cli-tapes", Owner: "platform", Sha: "s", Digest: "d", State: "QUEUED", CreatedAt: at(9)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := q.ListAutomationStepRuns(ctx, store.ListAutomationStepRunsParams{RequestID: "1", Sha: "s"})
+	if err != nil || len(runs) != 1 || runs[0].ID != auto.ID || runs[0].Step != "run cli-tapes" {
+		t.Fatalf("%v %+v", err, runs)
+	}
 }
 
 // The checkout's queries are errors, never empty answers, on a database
@@ -267,12 +276,16 @@ func TestCheckoutQueriesWithoutADatabase(t *testing.T) {
 		"ListLiveSteps":              func() error { _, err := q.ListLiveSteps(gone); return err },
 		"ListLiveStepsOfWorktree":    func() error { _, err := q.ListLiveStepsOfWorktree(gone, 1); return err },
 		"ListLiveStepsOfRequest":     func() error { _, err := q.ListLiveStepsOfRequest(gone, "1"); return err },
-		"SkipQueued":                 func() error { _, err := q.SkipQueued(gone, store.SkipQueuedParams{}); return err },
-		"LastGoodStep":               func() error { _, err := q.LastGoodStep(gone, store.LastGoodStepParams{}); return err },
-		"ListStepRuns":               func() error { _, err := q.ListStepRuns(gone, "1"); return err },
-		"SetStepCredential":          func() error { return q.SetStepCredential(gone, store.SetStepCredentialParams{}) },
-		"ListCredentialsToRevoke":    func() error { _, err := q.ListCredentialsToRevoke(gone); return err },
-		"ListLiveCredentials":        func() error { _, err := q.ListLiveCredentials(gone); return err },
+		"ListAutomationStepRuns": func() error {
+			_, err := q.ListAutomationStepRuns(gone, store.ListAutomationStepRunsParams{})
+			return err
+		},
+		"SkipQueued":              func() error { _, err := q.SkipQueued(gone, store.SkipQueuedParams{}); return err },
+		"LastGoodStep":            func() error { _, err := q.LastGoodStep(gone, store.LastGoodStepParams{}); return err },
+		"ListStepRuns":            func() error { _, err := q.ListStepRuns(gone, "1"); return err },
+		"SetStepCredential":       func() error { return q.SetStepCredential(gone, store.SetStepCredentialParams{}) },
+		"ListCredentialsToRevoke": func() error { _, err := q.ListCredentialsToRevoke(gone); return err },
+		"ListLiveCredentials":     func() error { _, err := q.ListLiveCredentials(gone); return err },
 	}
 	for name, call := range calls {
 		if err := call(); err == nil || errors.Is(err, pgx.ErrNoRows) {
@@ -340,7 +353,11 @@ func TestACheckoutListTheDatabaseStopsIsAnError(t *testing.T) {
 			_, err := q.SkipQueued(ctx, store.SkipQueuedParams{WorktreeID: 1, Generation: 1, Detail: "x", At: at(0)})
 			return err
 		},
-		"ListStepRuns":            func() error { _, err := q.ListStepRuns(ctx, "1"); return err },
+		"ListStepRuns": func() error { _, err := q.ListStepRuns(ctx, "1"); return err },
+		"ListAutomationStepRuns": func() error {
+			_, err := q.ListAutomationStepRuns(ctx, store.ListAutomationStepRunsParams{RequestID: "1", Sha: "s"})
+			return err
+		},
 		"ListCredentialsToRevoke": func() error { _, err := q.ListCredentialsToRevoke(ctx); return err },
 		"ListLiveCredentials":     func() error { _, err := q.ListLiveCredentials(ctx); return err },
 	}

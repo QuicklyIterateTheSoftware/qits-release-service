@@ -101,7 +101,10 @@ if [ -n "$goinsecure" ]; then
   refuse "GOINSECURE is set ($goinsecure); every module is fetched over TLS and checked"
 fi
 for name in GONOSUMCHECK GONOVERIFY; do
-  eval "setting=\${$name:-}"
+  case "$name" in
+    GONOSUMCHECK) setting=${GONOSUMCHECK:-} ;;
+    *) setting=${GONOVERIFY:-} ;;
+  esac
   if [ -n "$setting" ]; then
     refuse "$name is set ($setting); every module is fetched over TLS and checked"
   fi

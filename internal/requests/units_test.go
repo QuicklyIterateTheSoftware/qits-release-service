@@ -90,7 +90,7 @@ func TestHeadsOf(t *testing.T) {
 		{githost.MergeResult{}, "main=,ticket/x-1="},
 	}
 	for _, c := range cases {
-		if got := shaOf(headsOf(branches, c.res)); got != c.want {
+		if got := shaOf(headsOf(branches, []string{"refs/heads/main", "refs/heads/ticket/x-1"}, c.res)); got != c.want {
 			t.Errorf("%+v: %s", c.res, got)
 		}
 	}

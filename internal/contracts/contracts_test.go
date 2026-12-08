@@ -319,7 +319,13 @@ func TestOwnPacts(t *testing.T) {
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(systemCalls...))
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
+		// qits-artifacts publishes its golden masters for Maven and npm only
+		// (golden-masters: { packages: [maven, npm] }), none for Go, so a Go
+		// pact has nothing to replay against. internal/changelogs' own tests
+		// pin the path, the 404 and the size cap.
+		"internal/changelogs.Client.Changelog": "qits-artifacts publishes no Go golden masters for its docs store",
+	}})
 }
 
 // idpTokensClient is the call site of the calls to qits-idp's tokens API.

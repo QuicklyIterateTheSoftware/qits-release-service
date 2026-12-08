@@ -23,6 +23,10 @@ func TestTheServerServesWithTheTokenOnly(t *testing.T) {
 	if repo.Commit("main", "g", "1\n") == main {
 		t.Fatal("a commit on main did not move it")
 	}
+	x := repo.CommitMode("main", "run.sh", "#!/bin/sh\n", 0o755)
+	if got := gitserver.Git(t, repo.Bare(), "ls-tree", x, "run.sh"); !strings.HasPrefix(got, "100755 ") {
+		t.Fatalf("an executable committed as %q", got)
+	}
 	ls := func(url string) (string, error) {
 		cmd := exec.Command("git", "-c", "http.sslCAInfo="+srv.CAFile, "ls-remote", url)
 		cmd.Env = gitserver.Env(t)

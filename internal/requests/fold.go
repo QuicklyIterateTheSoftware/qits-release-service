@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -76,13 +77,19 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 			return false, err
 		}
 	}
+	// A source folds as its branch: the githost resolves each once, and the
+	// fold's parents record the commit it took (headsOf). An automation folds
+	// as the commit this service recorded and checked when its publish step
+	// ended (automations.follow), never as its branch: a push to the branch
+	// after that check would fold content no allowlist saw.
 	all := slices.Clone(branches)
+	refs := make([]string, 0, len(branches)+len(autos))
+	for _, b := range branches {
+		refs = append(refs, "refs/heads/"+b)
+	}
 	for _, a := range autos {
 		all = append(all, AutomationBranch(r, a.Kind))
-	}
-	refs := make([]string, len(all))
-	for i, b := range all {
-		refs[i] = "refs/heads/" + b
+		refs = append(refs, *a.ResultSha)
 	}
 	m := githost.Merge{
 		Target: "refs/heads/" + r.FoldBranch, Sources: refs, Message: foldMessage(r, branches), Author: foldAuthor,
@@ -106,18 +113,18 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		}
 		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
-		heads := headsOf(all, res)
+		heads := headsOf(all, refs, res)
 		after := cur
 		switch {
 		case mergeErr != nil:
 			fold.Outcome, fold.Detail = FoldUnreachable, ptr(clip(mergeErr.Error()))
 			retry = true
-		case res.Outcome == githost.Conflicted && isAuto(autos, r, conflictHead(res.Conflict)),
-			res.Outcome == githost.MissingSource && isAuto(autos, r, strings.TrimPrefix(res.Source, "refs/heads/")):
+		case res.Outcome == githost.Conflicted && isAuto(autos, conflictHead(res.Conflict)),
+			res.Outcome == githost.MissingSource && isAuto(autos, res.Source):
 			// An automation's output does not fold: it fails, and the sources
 			// fold again without it.
 			fold.Outcome, fold.Detail = FoldUnreachable, ptr("an automation's output did not fold; the sources fold again without it")
-			return failAutos(ctx, q, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
+			return failAutos(ctx, q, &box, s.Events, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
 				fold.Heads, _ = json.Marshal(heads)
 				_, err := q.InsertFold(ctx, fold)
 				return err
@@ -245,15 +252,16 @@ func (s *Service) kicks() chan struct{} {
 	return s.kick
 }
 
-// headsOf pairs each branch with the commit the githost folded for it. A
-// merged fold's parents are its effective heads in order; one effective
-// head is the fold's own sha.
-func headsOf(branches []string, res githost.MergeResult) []head {
+// headsOf pairs each branch with the commit the githost folded for it;
+// spellings are the sources as the merge named them. A merged fold's
+// parents are its effective heads in order; one effective head is the
+// fold's own sha.
+func headsOf(branches, spellings []string, res githost.MergeResult) []head {
 	out := make([]head, len(branches))
 	var effective []int
 	for i, b := range branches {
 		out[i].Branch = b
-		if !slices.Contains(res.Skipped, "refs/heads/"+b) {
+		if !slices.Contains(res.Skipped, spellings[i]) {
 			effective = append(effective, i)
 		}
 	}
@@ -333,15 +341,16 @@ func clip(s string) string {
 // AutomationBranch is a kind's own branch of the request:
 // rel/<qualified id>/auto/<kind>.
 func AutomationBranch(r store.ReleaseRequest, kind string) string {
-	return strings.TrimSuffix(r.FoldBranch, "/fold") + "/auto/" + kind
+	return automations.Branch(r.FoldBranch, kind)
 }
 
-// isAuto says whether a branch is one of the automations' being folded in.
-func isAuto(autos []store.ReleaseAutomation, r store.ReleaseRequest, branch string) bool {
-	return slices.ContainsFunc(autos, func(a store.ReleaseAutomation) bool { return AutomationBranch(r, a.Kind) == branch })
+// isAuto says whether a merge source is one of the automations' commits
+// being folded in.
+func isAuto(autos []store.ReleaseAutomation, source string) bool {
+	return slices.ContainsFunc(autos, func(a store.ReleaseAutomation) bool { return *a.ResultSha == source })
 }
 
-// conflictHead is the branch a conflict names first.
+// conflictHead is the source a conflict names first, as the merge named it.
 func conflictHead(raw []byte) string {
 	var c conflictView
 	_ = json.Unmarshal(raw, &c)
@@ -353,15 +362,19 @@ func conflictHead(raw []byte) string {
 
 // failAutos fails the automations whose output did not fold; the fold
 // stays owed, so the folder folds the sources again without them.
-func failAutos(ctx context.Context, q *store.Queries, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
+func failAutos(ctx context.Context, q *store.Queries, box *outbox, pub *events.Publisher, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
 	if err := record(); err != nil {
 		return err
 	}
 	for _, a := range autos {
-		if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: ptr(why), Generation: a.Generation,
-			ResultSha: a.ResultSha, Paths: a.Paths, Failure: a.Failure, Changes: a.Changes, UpdatedAt: at}); err != nil {
+		row, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: ptr(why), Generation: a.Generation,
+			ResultSha: a.ResultSha, Paths: a.Paths, Failure: a.Failure, Changes: a.Changes, UpdatedAt: at})
+		if err != nil {
 			return err
 		}
+		box.add(func(ctx context.Context) {
+			_ = pub.Publish(ctx, events.NameAutomationChanged, at, automations.AutomationEvent(row))
+		})
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -49,6 +50,7 @@ type Githost interface {
 	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
 	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
+	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 }
 
 // Runner runs a kind's steps in its worktree: the standing checkout.
@@ -100,6 +102,40 @@ type Service struct {
 	// States are the request states whose folds the kinds run on.
 	States []string
 	Now    func() time.Time
+	// Domain is QITS_DOMAIN: the platform's Go modules are qits.<Domain>/…,
+	// and a bump's npm registries https://registry.qits.<Domain> and
+	// https://mirror.qits.<Domain>.
+	Domain string
+	// Changelogs reads the changelogs a bump's message carries.
+	Changelogs Changelogs
+	// Registries, when set, are the npm origins a bump's run is told in
+	// place of the domain's (a test's own registry).
+	Registries func() (registry, mirror string)
+	// Events publishes each row's change (ReleaseRequestAutomationChanged).
+	Events *events.Publisher
+}
+
+// changed publishes a's row as it now stands, its detail redacted.
+func (s *Service) changed(ctx context.Context, a store.ReleaseAutomation) {
+	_ = s.Events.Publish(ctx, events.NameAutomationChanged, a.UpdatedAt, AutomationEvent(a))
+}
+
+// AutomationEvent is the event of a's row as it stands, its detail
+// redacted.
+func AutomationEvent(a store.ReleaseAutomation) events.AutomationChanged {
+	var detail *string
+	if a.Detail != nil {
+		d := redact(*a.Detail)
+		detail = &d
+	}
+	return events.AutomationChanged{ReleaseRequestID: a.RequestID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
+		State: a.State, Detail: detail, ResultSha: a.ResultSha, ChangedAt: events.Instant(a.UpdatedAt)}
+}
+
+// Changelogs reads one published changelog; changelogs.ErrNotFound when
+// it is not published. *changelogs.Client is one.
+type Changelogs interface {
+	Changelog(ctx context.Context, repository, version string) (string, error)
 }
 
 func (s *Service) q() *store.Queries { return store.New(s.DB) }
@@ -137,6 +173,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	driveOrder(live)
 	for _, row := range live {
 		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) {
 			s.log().Warn("an automation waits for the githost", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
@@ -145,6 +182,41 @@ func (s *Service) Pass(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// driveOrder puts the live rows in the order they are driven: oldest
+// first, and within one moment (the rows one decision wrote share their
+// time) the source kinds before the derived ones, in the catalogue's
+// order. A derived kind waits for the source kinds of its fold, so a
+// source kind that settles in this pass frees it in the same pass. The
+// database's order of rows with one created_at is no order at all: it
+// differed between machines, and a derived kind driven first waited a
+// pass longer.
+func driveOrder(live []store.ListLiveAutomationsRow) {
+	rank := func(kind string) (int, int) {
+		i := slices.IndexFunc(Kinds, func(k Kind) bool { return k.Name == kind })
+		if i < 0 {
+			return 2, 0
+		}
+		if Kinds[i].Stage == StageDerived {
+			return 1, i
+		}
+		return 0, i
+	}
+	slices.SortStableFunc(live, func(a, b store.ListLiveAutomationsRow) int {
+		if c := a.ReleaseAutomation.CreatedAt.Compare(b.ReleaseAutomation.CreatedAt); c != 0 {
+			return c
+		}
+		as, ai := rank(a.ReleaseAutomation.Kind)
+		bs, bi := rank(b.ReleaseAutomation.Kind)
+		if as != bs {
+			return as - bs
+		}
+		if ai != bi {
+			return ai - bi
+		}
+		return strings.Compare(a.ReleaseAutomation.ID, b.ReleaseAutomation.ID)
+	})
 }
 
 // Run passes every interval until ctx ends.
@@ -255,9 +327,13 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		if k.Name == "dependency-bump" && facts.bump != nil {
 			changes = facts.bump
 		}
-		if _, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
-			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
+			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if err == nil {
+			s.changed(ctx, row)
 		}
 	}
 	var prevSha *string
@@ -274,6 +350,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		return err
 	}
 	for _, a := range ended {
+		s.changed(ctx, a)
 		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
 			return err
 		}

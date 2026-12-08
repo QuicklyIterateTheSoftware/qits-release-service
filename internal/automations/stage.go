@@ -17,7 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 // The stage of the publish step that reads the volume (feature qits-3378).
@@ -30,10 +29,10 @@ import (
 //
 //   - every file the fold tracks is read and hashed here (git's blob id),
 //     so a change outside the kind's allowlist is seen and refused, named;
-//   - a new file counts only where the allowlist admits it, outside the
-//     directories a build leaves behind (untrackedSkip) and nested
-//     repositories; everything else in the worktree is ignored, its .git
-//     and any commit a tool step made included;
+//   - a new file counts only where the allowlist admits it and git would
+//     not ignore it: the fold's own .gitignore files (ignore.go), read from
+//     the fold's tree, never from the worktree; nested repositories and
+//     every .git are skipped, any commit a tool step made included;
 //   - only regular files are taken, at most maxFileBytes each, with mode
 //     644 or 755; a link or a directory at an allowlisted path is refused.
 //
@@ -42,14 +41,6 @@ import (
 
 // StageCommand is the stage's command name; the publish step runs it.
 const StageCommand = "automation-stage"
-
-// untrackedSkip are the directories a new file is never taken from: what
-// builds and installs leave in a worktree (a repository's .gitignore is
-// not read: it is the volume's).
-var untrackedSkip = map[string]bool{
-	".git": true, "node_modules": true, "target": true, "dist": true, "build": true, ".angular": true,
-	"coverage": true, ".gradle": true, ".cache": true, ".qits-reports": true, "out": true, "tmp": true,
-}
 
 // entry is one path of the fold's tree.
 type entry struct{ mode, id string }
@@ -75,7 +66,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	r := &repo{dir: dir, timeout: 10 * time.Minute}
-	summary, err := stage(r, rules, wt, base, OutputDir(volumeOf(wt), filepath.Base(wt)))
+	summary, err := stage(r, rules, wt, base)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+rules.Kind+" is refused: "+err.Error())
 		return 1
@@ -85,7 +76,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func stage(r *repo, rules Rules, wt, base, outDir string) (Summary, error) {
+func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	summary := Summary{Kind: rules.Kind, Paths: []string{}}
 	info, err := os.Lstat(wt)
 	if err != nil || !info.IsDir() {
@@ -104,17 +95,26 @@ func stage(r *repo, rules Rules, wt, base, outDir string) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
-	news, err := untracked(root, rules, tree)
+	ignore, err := foldIgnores(r, tree)
+	if err != nil {
+		return summary, err
+	}
+	news, err := untracked(root, rules, tree, ignore, false)
 	if err != nil {
 		return summary, err
 	}
 	changes = append(changes, news...)
+	if rules.Bump {
+		if changes, err = bumpManifests(r, rules, tree, root, changes); err != nil {
+			return summary, err
+		}
+	}
 	if len(changes) > maxFiles {
 		return summary, fmt.Errorf("the run changed %d paths; an automation commits at most %d", len(changes), maxFiles)
 	}
 	var total int64
 	for i := range changes {
-		if changes[i].removed {
+		if changes[i].removed || changes[i].copy != "" {
 			continue
 		}
 		n, err := copyOut(root, r.dir, &changes[i], i)
@@ -125,7 +125,7 @@ func stage(r *repo, rules Rules, wt, base, outDir string) (Summary, error) {
 			return summary, fmt.Errorf("the run changed more than %d bytes; an automation commits no more", maxTotalBytes)
 		}
 	}
-	commit, paths, err := build(r, rules, base, tree, changes, outDir)
+	commit, paths, err := build(r, rules, base, tree, changes)
 	if err != nil {
 		return summary, err
 	}
@@ -194,7 +194,7 @@ func state(root *os.Root, p string) (id, mode, kind string, err error) {
 	case !info.Mode().IsRegular():
 		return "", "", "other", nil
 	}
-	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, info, err := openFile(root, p)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -251,8 +251,10 @@ func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error
 	return changes, nil
 }
 
-// untracked finds the new files the allowlist admits.
-func untracked(root *os.Root, rules Rules, tree map[string]entry) ([]change, error) {
+// untracked finds the new files the allowlist admits. A nested repository
+// is skipped, as git skips it, unless strict (the QA check): there a new
+// output inside one is still found, so a planted .git hides nothing.
+func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreRules, strict bool) ([]change, error) {
 	if len(rules.Paths) == 0 {
 		return nil, nil
 	}
@@ -275,12 +277,12 @@ func untracked(root *os.Root, rules Rules, tree map[string]entry) ([]change, err
 			return nil
 		}
 		if d.IsDir() {
-			if _, isGitlink := tree[p]; isGitlink || !tracked[p] && untrackedSkip[d.Name()] || nested(root, p) {
+			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if _, known := tree[p]; known || !rules.allowed(p) {
+		if _, known := tree[p]; known || !rules.allowed(p) || ignore.ignored(p, false) {
 			return nil
 		}
 		if !safePath(p) {
@@ -311,15 +313,11 @@ func nested(root *os.Root, dir string) bool {
 // copyOut copies a changed file into the step's own repository directory,
 // as data, at most maxFileBytes. It answers its size.
 func copyOut(root *os.Root, dir string, c *change, i int) (int64, error) {
-	in, err := root.OpenFile(c.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	in, info, err := openFile(root, c.path)
 	if err != nil {
-		return 0, fmt.Errorf("%s cannot be read: %v", c.path, err)
+		return 0, err
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("the run left %s as no file; an automation commits only files", c.path)
-	}
 	if info.Size() > maxFileBytes {
 		return 0, fmt.Errorf("the run left %s at %d bytes; an automation commits files of at most %d", c.path, info.Size(), maxFileBytes)
 	}
@@ -340,7 +338,7 @@ func copyOut(root *os.Root, dir string, c *change, i int) (int64, error) {
 
 // build writes the changes onto the fold's tree and commits it, or answers
 // no commit when the tree is the fold's.
-func build(r *repo, rules Rules, base string, tree map[string]entry, changes []change, outDir string) (*string, []string, error) {
+func build(r *repo, rules Rules, base string, tree map[string]entry, changes []change) (*string, []string, error) {
 	r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, "automation-index")}
 	if _, err := r.git(nil, "read-tree", base); err != nil {
 		return nil, nil, err
@@ -388,10 +386,7 @@ func build(r *repo, rules Rules, base string, tree map[string]entry, changes []c
 	if err != nil {
 		return nil, nil, err
 	}
-	msg, err := message(rules, outDir)
-	if err != nil {
-		return nil, nil, err
-	}
+	msg := message(rules)
 	r.env = append(r.env, identity()...)
 	sha, err := r.git([]byte(msg), "commit-tree", strings.TrimSpace(string(written)), "-p", base, "-F", "-")
 	if err != nil {
@@ -407,63 +402,161 @@ func identity() []string {
 		"GIT_COMMITTER_NAME=" + AuthorName, "GIT_COMMITTER_EMAIL=" + AuthorEmail}
 }
 
-// message is the commit message of the kind: the chore subject, or for a
-// bump the subject from the applied list and the body the run wrote, both
-// read as text through an os.Root of the output directory.
-func message(r Rules, outDir string) (string, error) {
+// message is the commit message of the kind: the one the service composed
+// (rulesFrom holds a bump to having one), else the chore subject.
+func message(r Rules) string {
 	if r.Message != "" {
-		return r.Message, nil
+		return r.Message
 	}
-	if !r.Bump {
-		return Subject(r.Kind, r.Item) + "\n", nil
-	}
-	root, err := os.OpenRoot(outDir)
-	if err != nil {
-		return "", fmt.Errorf("the run left no %s and %s: %v", BumpApplied, BumpBody, err)
-	}
-	defer root.Close()
-	read := func(name string) (string, error) {
-		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
+	return Subject(r.Kind, r.Item) + "\n"
+}
+
+// bumpManifests holds a bump's manifests to the plan (manifests.go), made
+// again here from the fold's blobs in the step's own repository: a pom.xml
+// or go.mod the plan edits is committed as the plan says (a pom the run
+// left as the fold had it too, since the run does not edit poms), a
+// package.json must be the fold's with only the planned specifiers set,
+// and no other manifest may change, apart from the poms a pact adopt edits.
+func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, changes []change) ([]change, error) {
+	var poms []string
+	for p, e := range tree {
+		if path.Base(p) == "pom.xml" && e.mode != "160000" {
+			poms = append(poms, p)
 		}
+	}
+	sort.Strings(poms)
+	read := func(p string) ([]byte, error) {
+		e, ok := tree[p]
+		if !ok || e.mode == "160000" || e.mode == "120000" {
+			return nil, refusef("refusing the bump: the fold holds no file %s", p)
+		}
+		return r.git(nil, "cat-file", "blob", e.id)
+	}
+	plan, err := planManifests(rules.Changes, poms, read)
+	if err != nil {
+		return nil, err
+	}
+	at := map[string]int{}
+	for i, c := range changes {
+		at[c.path] = i
+		if !isManifest(c.path) || plan.adopted[c.path] {
+			continue
+		}
+		_, exact := plan.exact[c.path]
+		_, npm := plan.npm[c.path]
+		switch {
+		case c.removed:
+			return nil, manifestErr(c.path, "removed")
+		case !exact && !npm:
+			return nil, manifestErr(c.path, "changed, and no planned edit touches it")
+		}
+	}
+	paths := make([]string, 0, len(plan.exact))
+	for p := range plan.exact {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for n, p := range paths {
+		want := plan.exact[p]
+		fold, err := read(p)
 		if err != nil {
-			return "", fmt.Errorf("%s is no file: %v", name, err)
+			return nil, err
 		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s is no file", name)
+		i, changed := at[p]
+		if changed {
+			left, err := readWorktree(root, p)
+			if err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(left, want) && (path.Base(p) != "pom.xml" || !bytes.Equal(left, fold)) {
+				return nil, manifestErr(p, "with other content than the planned edit")
+			}
+		} else if path.Base(p) != "pom.xml" && !bytes.Equal(want, fold) {
+			return nil, manifestErr(p, "as the fold had it, though the bump edits it")
 		}
-		b, err := io.ReadAll(io.LimitReader(f, int64(maxBodyBytes)+1))
+		if bytes.Equal(want, fold) {
+			// Nothing to commit; a run that changed the file was refused above.
+			continue
+		}
+		c := change{path: p, mode: tree[p].mode, copy: filepath.Join(r.dir, "manifest-"+strconv.Itoa(n))}
+		if err := os.WriteFile(c.copy, want, 0o600); err != nil {
+			return nil, err
+		}
+		if changed {
+			changes[i] = c
+		} else {
+			changes = append(changes, c)
+			at[p] = len(changes) - 1
+		}
+	}
+	for p, specs := range plan.npm {
+		i, changed := at[p]
+		if !changed {
+			return nil, manifestErr(p, "as the fold had it, though the bump moves "+specs[0].name)
+		}
+		fold, err := read(p)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if len(b) > maxBodyBytes || bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
-			return "", fmt.Errorf("%s is no text of at most %d bytes", name, maxBodyBytes)
+		left, err := readWorktree(root, changes[i].path)
+		if err != nil {
+			return nil, err
 		}
-		return string(b), nil
+		if !npmLeft(fold, left, specs) {
+			return nil, manifestErr(p, "with other changes than the planned specifiers")
+		}
 	}
-	applied, err := read(BumpApplied)
+	return changes, nil
+}
+
+// readWorktree reads a file of the worktree as data, at most
+// maxManifestBytes, never through a link.
+func readWorktree(root *os.Root, p string) ([]byte, error) {
+	f, _, err := openFile(root, p)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	n := 0
-	for _, line := range strings.Split(applied, "\n") {
-		if strings.TrimSpace(line) != "" {
-			n++
-		}
-	}
-	if n == 0 {
-		return "", fmt.Errorf("the run changed files but wrote no %s naming what it applied", BumpApplied)
-	}
-	body, err := read(BumpBody)
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("%s cannot be read: %v", p, err)
 	}
-	msg := BumpSubject(r.Item, n) + "\n"
-	if body = strings.TrimRight(body, "\n"); body != "" {
-		msg += "\n" + body + "\n"
+	if len(b) > maxManifestBytes {
+		return nil, manifestErr(p, fmt.Sprintf("over %d bytes", maxManifestBytes))
 	}
-	return msg, nil
+	return b, nil
+}
+
+// openFile opens a regular file of the worktree, never through a link:
+// os.Root follows a link that stays inside the root, O_NOFOLLOW or not, so
+// the opened file must be the very file Lstat finds at p, and no link.
+func openFile(root *os.Root, p string) (*os.File, fs.FileInfo, error) {
+	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s cannot be read: %v", p, err)
+	}
+	info, err := f.Stat()
+	at, lerr := root.Lstat(p)
+	if err != nil || lerr != nil || !info.Mode().IsRegular() || !os.SameFile(info, at) {
+		f.Close()
+		return nil, nil, fmt.Errorf("the run left %s as no file; an automation commits only files", p)
+	}
+	return f, info, nil
+}
+
+// foldIgnores reads the fold's .gitignore files from the step's own
+// repository.
+func foldIgnores(r *repo, tree map[string]entry) (ignoreRules, error) {
+	rules := ignoreRules{}
+	for p, e := range tree {
+		if path.Base(p) != ".gitignore" || e.mode != "100644" && e.mode != "100755" {
+			continue
+		}
+		content, err := r.git(nil, "cat-file", "blob", e.id)
+		if err != nil {
+			return nil, err
+		}
+		rules.add(p, string(content))
+	}
+	return rules, nil
 }
