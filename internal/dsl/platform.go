@@ -222,6 +222,10 @@ func Render(s PlanStep) string {
 	b.WriteString("# --- qits-release prologue: " + string(s.Phase) + "/" + s.Name + " ---\n")
 	b.WriteString(": \"${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so it has no platform address}\"\n")
 	b.WriteString(": \"${QITS_WORKTREE:?this step was told no QITS_WORKTREE}\"\n")
+	b.WriteString("case \"$QITS_WORKTREE\" in\n  " + FoldWorktree + " | " + SourcesDir + "/?* | " + AutomationsDir + "/?*) ;;\n" +
+		"  *) echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
+	b.WriteString("case \"$QITS_WORKTREE\" in\n  */.* | *[!A-Za-z0-9._/-]*)\n" +
+		"    echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
 	for _, v := range StoreEnv {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}

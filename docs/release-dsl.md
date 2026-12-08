@@ -68,13 +68,22 @@ Every parse error names the file, the line and what to write instead.
 
 ## The dependency key
 
-A dependency step runs again only when its key changes. The key is the SHA-256 of the step's
-image, user and script, and of the path and content of every file its `key:` globs match. A glob is
-a path in the worktree: `*`, `?` and `[…]` match within a segment, `**` matches any number of
-segments. `.git`, `node_modules` and `target` are never searched.
+A dependency step runs again only when what it fetches may have changed. qits-release keeps, per
+worktree and step, the commit of the step's last good run and the step's digest (the SHA-256 of
+its image, user and script, `dsl.StepDigest`). When the worktree moves, the step runs again when:
 
-The runner keeps the last good key per worktree and step under `/workspace/state` and skips the step
-when it is the same (`dsl.DependencyKey`).
+- it never succeeded in that worktree, or its digest changed, or
+- the githost says a file changed between that commit and the new one whose path matches a glob
+  of its `key:` (`dsl.KeyTouched`), or
+- the githost cannot answer, or its list of changes is cut off.
+
+Otherwise the step is SKIPPED and says so. A glob is a path in the worktree: `*`, `?` and `[…]`
+match within a segment, `**` matches any number of segments. Paths under `.git`, `node_modules`
+and `target` never count. A step whose globs match nothing runs only when its digest changes.
+
+qits-release cannot read the volume, so it asks the githost, not the worktree. The shared stores
+under `/workspace/cache` are kept between runs, so a step that does run downloads only what the
+stores lack.
 
 ## The volume
 
@@ -90,7 +99,7 @@ The request's volume is mounted at `/workspace` in every step:
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
 | `/workspace/tools/qits/<version>` | the pinned qits CLI |
-| `/workspace/state` | the runner's dependency keys |
+| `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database |
 
 Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
 step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,

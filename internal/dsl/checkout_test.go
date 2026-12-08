@@ -1,0 +1,316 @@
+package dsl
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+)
+
+// volume is a request's volume in a temporary directory: the rendered steps
+// run with /workspace and their /tmp files moved under it.
+type volume struct {
+	t    *testing.T
+	root string
+	tmp  string
+	srv  *gitserver.Server
+	n    int
+	mu   sync.Mutex
+}
+
+func newVolume(t *testing.T, srv *gitserver.Server) *volume {
+	return &volume{t: t, root: t.TempDir(), tmp: t.TempDir(), srv: srv}
+}
+
+// run renders step and runs it as a step container would, with env (each
+// /workspace in a value moved to the volume). It answers the output and
+// the exit code.
+func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
+	v.t.Helper()
+	v.mu.Lock()
+	v.n++
+	tmp := filepath.Join(v.tmp, strconv.Itoa(v.n))
+	v.mu.Unlock()
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		v.t.Fatal(err)
+	}
+	text := strings.ReplaceAll(Render(step), "/workspace", v.root)
+	text = strings.ReplaceAll(text, "/tmp/qits-", tmp+"/qits-")
+	cmd := exec.Command("bash", "-c", text)
+	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token)
+	for k, val := range env {
+		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(val, "/workspace", v.root))
+	}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		v.t.Fatal(err)
+	}
+	return out.String(), code
+}
+
+// checkout runs the platform's checkout step for one worktree.
+func (v *volume) checkout(url, branch, sha, worktree string) (string, int) {
+	v.t.Helper()
+	step := platformFileStep(Checkout, "checkout", "checkout.sh", checkoutTimeout)
+	return v.run(step, map[string]string{"QITS_CI_REPOSITORY_URL": url, "QITS_CI_BRANCH": branch, "QITS_CI_SHA": sha, "QITS_WORKTREE": worktree})
+}
+
+func (v *volume) git(dir string, args ...string) string {
+	v.t.Helper()
+	return gitserver.Git(v.t, strings.ReplaceAll(dir, "/workspace", v.root), args...)
+}
+
+// looseObjects counts the store's loose objects.
+func (v *volume) looseObjects() int {
+	v.t.Helper()
+	for _, line := range strings.Split(v.git("/workspace/git", "count-objects", "-v"), "\n") {
+		if n, ok := strings.CutPrefix(line, "count: "); ok {
+			c, _ := strconv.Atoi(n)
+			return c
+		}
+	}
+	v.t.Fatal("count-objects says no count")
+	return 0
+}
+
+// noToken fails when the step's bearer is anywhere on the volume.
+func (v *volume) noToken() {
+	v.t.Helper()
+	err := filepath.Walk(v.root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && bytes.Contains(b, []byte(gitserver.Token)) {
+			v.t.Errorf("the token is in %s", p)
+		}
+		return nil
+	})
+	if err != nil {
+		v.t.Fatal(err)
+	}
+}
+
+// The first checkout of a request makes its object store, the only full
+// download; a moved branch fetches only its new objects into that store and
+// moves the worktree, keeping the build output there. git authenticates with
+// the scoped helper, and the token lands nowhere on the volume and in no
+// output. The tag checkout of publish then reuses the same worktree.
+func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha1 := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
+	v := newVolume(t, srv)
+
+	out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", sha1, "/workspace/fold")
+	if code != 0 || !strings.Contains(out, "making the request's object store") {
+		t.Fatalf("first checkout (%d):\n%s", code, out)
+	}
+	if got := v.git("/workspace/fold", "rev-parse", "HEAD"); got != sha1 {
+		t.Fatalf("at %s, want %s", got, sha1)
+	}
+	if err := os.MkdirAll(v.root+"/fold/target", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.root+"/fold/target/out", []byte("built"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := v.looseObjects()
+
+	sha2 := repo.Commit("rel/x-rr-1/fold", "f", "2\n")
+	out, code = v.checkout(repo.URL, "rel/x-rr-1/fold", sha2, "/workspace/fold")
+	if code != 0 || strings.Contains(out, "making the request's object store") || !strings.Contains(out, "fetching only what the object store lacks") {
+		t.Fatalf("second checkout (%d):\n%s", code, out)
+	}
+	if got := v.git("/workspace/fold", "rev-parse", "HEAD"); got != sha2 {
+		t.Fatalf("at %s, want %s", got, sha2)
+	}
+	if b, err := os.ReadFile(v.root + "/fold/target/out"); err != nil || string(b) != "built" {
+		t.Fatalf("the build output went: %v", err)
+	}
+	// One commit, its tree and its file: nothing else came over the wire.
+	if got := v.looseObjects() - before; got != 3 {
+		t.Fatalf("the second checkout added %d objects, want 3", got)
+	}
+	for _, s := range srv.Served() {
+		if strings.Contains(s.Path, gitserver.Token) {
+			t.Fatalf("the token is in a URL: %s", s.Path)
+		}
+	}
+	if strings.Contains(out, gitserver.Token) {
+		t.Fatal("the token is in the output")
+	}
+	v.noToken()
+
+	repo.Tag("2026.1208.1")
+	tag := platformFileStep(Publish, "checkout the tag", "checkout-tag.sh", checkoutTimeout)
+	out, code = v.run(tag, map[string]string{"QITS_CI_REPOSITORY_URL": repo.URL, "QITS_WORKTREE": "/workspace/fold", "QITS_VERSION": "2026.1208.1"})
+	if code != 0 || !strings.Contains(out, "at the tag 2026.1208.1") {
+		t.Fatalf("tag checkout (%d):\n%s", code, out)
+	}
+}
+
+// A branch that moved past the commit asked for still checks out that
+// commit; one the githost no longer has fails with a reason.
+func TestCheckoutOfACommitTheBranchLeft(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	old := repo.Commit("ticket/qits-1", "f", "1\n")
+	repo.Commit("ticket/qits-1", "f", "2\n")
+	v := newVolume(t, srv)
+	out, code := v.checkout(repo.URL, "ticket/qits-1", old, "/workspace/src/ticket-qits-1-0a1b2c3d")
+	if code != 0 || v.git("/workspace/src/ticket-qits-1-0a1b2c3d", "rev-parse", "HEAD") != old {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	out, code = v.checkout(repo.URL, "ticket/qits-1", strings.Repeat("ab", 20), "/workspace/src/ticket-qits-1-0a1b2c3d")
+	if code == 0 || !strings.Contains(out, "no longer has") {
+		t.Fatalf("a commit nobody has (%d):\n%s", code, out)
+	}
+}
+
+// A worktree directory that holds files but is no worktree is made anew.
+func TestCheckoutReplacesAStrayDirectory(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("main", "f", "1\n")
+	v := newVolume(t, srv)
+	if err := os.MkdirAll(v.root+"/src/main-1/junk", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code := v.checkout(repo.URL, "main", sha, "/workspace/src/main-1")
+	if code != 0 || !strings.Contains(out, "made anew") || v.git("/workspace/src/main-1", "rev-parse", "HEAD") != sha {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// Every branch, commit, worktree and address that reaches the checkout is
+// checked before git or the shell does anything with it: a hostile value
+// stops the step with a reason, runs nothing it carries, and asks the
+// githost nothing.
+func TestCheckoutRefusesHostileInputs(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("main", "f", "1\n")
+	v := newVolume(t, srv)
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	good := map[string]string{"QITS_CI_REPOSITORY_URL": repo.URL, "QITS_CI_BRANCH": "main", "QITS_CI_SHA": sha, "QITS_WORKTREE": "/workspace/src/main-1"}
+	touch := "touch " + pwned
+	hostile := map[string][]string{
+		"QITS_CI_BRANCH": {"--upload-pack=" + touch, "x;" + touch, "$(" + touch + ")", "`" + touch + "`", "a\nb", "../x", "a..b",
+			"-x", "a/.x", ".x", "x.lock", "x.lock/y", "a//b", "a b", "x/", "x.", "", "refs/heads/x:refs/heads/y", "a@{1}", "ä",
+			strings.Repeat("a", 256)},
+		"QITS_CI_SHA": {"HEAD", "$(" + touch + ")", "abc", strings.Repeat("a", 41), strings.ToUpper(sha), sha + ";" + touch, "--all", ""},
+		"QITS_WORKTREE": {"/workspace/src/../../tmp", "/workspace/src/a/../../x", "/workspace/src/a/b", "/etc", "/workspace/src/.x",
+			"/workspace/auto/a;" + touch, "/workspace/src/", "/workspace/git", "/workspace/fold/x", "/workspace/src/a b", "relative", ""},
+		"QITS_CI_REPOSITORY_URL": {"https://127.0.0.1/x;" + touch, "https://127.0.0.1/x$(" + touch + ")", "ext::sh -c " + touch,
+			"file:///etc", "https://user@127.0.0.1/x", repo.URL + "/../x", "--upload-pack=" + touch, "https://127.0.0.1/x?y=1",
+			"http://127.0.0.1/x", "https://", "https://127.0.0.1/a//b", ""},
+	}
+	served := len(srv.Served())
+	for name, values := range hostile {
+		for _, bad := range values {
+			env := map[string]string{}
+			for k, val := range good {
+				env[k] = val
+			}
+			env[name] = bad
+			out, code := v.checkout(env["QITS_CI_REPOSITORY_URL"], env["QITS_CI_BRANCH"], env["QITS_CI_SHA"], env["QITS_WORKTREE"])
+			if code == 0 || !strings.Contains(out, "qits-release: ") && !strings.Contains(out, "this step was told no") {
+				t.Errorf("%s=%q ran (%d):\n%s", name, bad, code, out)
+			}
+			if _, err := os.Stat(pwned); err == nil {
+				t.Fatalf("%s=%q ran what it carried", name, bad)
+			}
+		}
+	}
+	if got := len(srv.Served()); got != served {
+		t.Fatalf("hostile inputs reached the githost: %d requests", got-served)
+	}
+	// The prologue made the stores and the good worktree's directory, empty;
+	// no step made the object store.
+	var made []string
+	_ = filepath.Walk(v.root, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			made = append(made, p)
+		}
+		return err
+	})
+	if _, err := os.Stat(v.root + "/git"); err == nil || len(made) > 0 {
+		t.Fatalf("the hostile steps left files: %v", made)
+	}
+	// The good inputs still check out.
+	if out, code := v.checkout(good["QITS_CI_REPOSITORY_URL"], good["QITS_CI_BRANCH"], good["QITS_CI_SHA"], good["QITS_WORKTREE"]); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// Two automations check out the fold into worktrees of their own at the
+// same time, from the one object store, and then write at the same time:
+// neither sees the other's files, and both share the fold's history.
+func TestTwoAutomationsRunAtTheSameTime(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
+	v := newVolume(t, srv)
+	worktrees := []string{"/workspace/auto/version-bump-0a1b2c3d", "/workspace/auto/screenshots-4e5f6a7b"}
+	for round := range 3 {
+		var wg sync.WaitGroup
+		outs := make([]string, len(worktrees))
+		codes := make([]int, len(worktrees))
+		for i, wt := range worktrees {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				outs[i], codes[i] = v.checkout(repo.URL, "rel/x-rr-1/fold", sha, wt)
+			}()
+		}
+		wg.Wait()
+		for i := range worktrees {
+			if codes[i] != 0 {
+				t.Fatalf("round %d, %s (%d):\n%s", round, worktrees[i], codes[i], outs[i])
+			}
+		}
+		for i, wt := range worktrees {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				step := PlanStep{Phase: Build, Owner: OwnerPlatform, Name: "write", Script: fmt.Sprintf(
+					"for n in 1 2 3 4 5; do echo %d > own-%d-$n.txt; echo changed-%d >> f; done", round, i, i)}
+				outs[i], codes[i] = v.run(step, map[string]string{"QITS_WORKTREE": wt})
+			}()
+		}
+		wg.Wait()
+		for i, wt := range worktrees {
+			if codes[i] != 0 {
+				t.Fatalf("write in %s (%d):\n%s", wt, codes[i], outs[i])
+			}
+			status := v.git(wt, "status", "--porcelain", "--untracked-files=all")
+			other := 1 - i
+			if strings.Contains(status, fmt.Sprintf("own-%d-", other)) || !strings.Contains(status, fmt.Sprintf("own-%d-5.txt", i)) {
+				t.Fatalf("round %d, %s sees:\n%s", round, wt, status)
+			}
+			b, err := os.ReadFile(strings.ReplaceAll(wt, "/workspace", v.root) + "/f")
+			if err != nil || strings.Contains(string(b), fmt.Sprintf("changed-%d", other)) {
+				t.Fatalf("round %d, %s's f holds the other's writes: %q", round, wt, b)
+			}
+			if v.git(wt, "rev-parse", "HEAD") != sha {
+				t.Fatalf("%s is not at the fold", wt)
+			}
+		}
+	}
+	if !strings.Contains(v.git("/workspace/git", "worktree", "list"), "version-bump") {
+		t.Fatal("the store does not know the worktrees")
+	}
+}

@@ -20,7 +20,7 @@ import (
 //	/workspace/cache/go/mod     Go's module cache
 //	/workspace/cache/go/build   Go's build cache
 //	/workspace/tools/qits/<v>   the pinned qits CLI
-//	/workspace/state            what the runner keeps: the last dependency key per worktree and step
+//	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
 	VolumeRoot     = "/workspace"
 	GitDir         = VolumeRoot + "/git"

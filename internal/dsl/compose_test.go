@@ -1,13 +1,10 @@
 package dsl
 
 import (
-	"errors"
-	"io/fs"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
-	"testing/fstest"
 )
 
 const base = `archetype: java-service
@@ -333,10 +330,11 @@ func TestRender(t *testing.T) {
 // slot's helper during QA, and the publish run on the same lease then had no
 // git credential ("could not read Username", qits-release-service-rr-4 and -5).
 func TestRenderRuns(t *testing.T) {
-	wt := t.TempDir() + "/fold"
+	volume := t.TempDir()
+	wt := volume + "/fold"
 	helper := t.TempDir() + "/helper"
 	s := PlanStep{Phase: Checkout, Name: "t", Owner: OwnerArchetype, Script: `[ "$PWD" = "$QITS_WORKTREE" ] && echo "home=$HOME gomod=$GOMODCACHE" && ` + GitCredentialHelper + ` get`}
-	text := strings.ReplaceAll(Render(s), "/workspace", t.TempDir())
+	text := strings.ReplaceAll(Render(s), "/workspace", volume)
 	text = strings.ReplaceAll(text, GitCredentialHelper, helper)
 	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
 	cmd := exec.Command("bash", "-c", text)
@@ -352,63 +350,52 @@ func TestRenderRuns(t *testing.T) {
 	}
 }
 
-func TestLockFilesAndKey(t *testing.T) {
-	fsys := fstest.MapFS{
-		"package-lock.json":                        {Data: []byte("a")},
-		"web/package-lock.json":                    {Data: []byte("b")},
-		"node_modules/x/package-lock.json":         {Data: []byte("c")},
-		"target/package-lock.json":                 {Data: []byte("d")},
-		".git/package-lock.json":                   {Data: []byte("e")},
-		"go.sum":                                   {Data: []byte("f")},
-		"service/src/main/webui/package-lock.json": {Data: []byte("g")},
+// A dependency step runs again only when a changed path matches its key;
+// paths under node_modules, target and .git never count.
+func TestKeyTouched(t *testing.T) {
+	globs := []string{"**/package-lock.json", "go.sum"}
+	cases := []struct {
+		changed []string
+		want    bool
+	}{
+		{[]string{"README.md", "src/a.go"}, false},
+		{[]string{"README.md", "web/package-lock.json"}, true},
+		{[]string{"package-lock.json"}, true},
+		{[]string{"go.sum"}, true},
+		{[]string{"sub/go.sum"}, false},
+		{[]string{"node_modules/x/package-lock.json", "target/package-lock.json", ".git/package-lock.json"}, false},
+		{nil, false},
 	}
-	files, err := LockFiles(fsys, []string{"**/package-lock.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"package-lock.json", "service/src/main/webui/package-lock.json", "web/package-lock.json"}; !slices.Equal(files, want) {
-		t.Fatalf("files = %v, want %v", files, want)
-	}
-	s := PlanStep{Key: []string{"**/package-lock.json"}, Image: DefaultImage, User: "build", Script: "npm ci"}
-	k1, err := DependencyKey(fsys, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if k2, _ := DependencyKey(fsys, s); k2 != k1 {
-		t.Error("the key is not stable")
-	}
-	fsys["node_modules/x/package-lock.json"] = &fstest.MapFile{Data: []byte("changed")}
-	if k, _ := DependencyKey(fsys, s); k != k1 {
-		t.Error("a file under node_modules changed the key")
-	}
-	fsys["web/package-lock.json"] = &fstest.MapFile{Data: []byte("changed")}
-	k3, _ := DependencyKey(fsys, s)
-	if k3 == k1 {
-		t.Error("a changed lockfile kept the key")
-	}
-	s.Script = "npm ci --no-audit"
-	if k, _ := DependencyKey(fsys, s); k == k3 {
-		t.Error("a changed script kept the key")
-	}
-	fsys["new/package-lock.json"] = &fstest.MapFile{Data: []byte("x")}
-	if k, _ := DependencyKey(fsys, s); k == k3 {
-		t.Error("a new lockfile kept the key")
-	}
-	none := PlanStep{Key: []string{"pnpm-lock.yaml"}}
-	if k, err := DependencyKey(fsys, none); err != nil || len(k) != 64 {
-		t.Errorf("no match: key %q, err %v", k, err)
-	}
-	if _, err := LockFiles(fstest.MapFS{}, []string{"a"}); err != nil {
-		t.Errorf("an empty tree: %v", err)
-	}
-	if _, err := DependencyKey(brokenFS{}, none); err == nil {
-		t.Error("a tree that cannot be read gave a key")
+	for _, c := range cases {
+		if got := KeyTouched(globs, c.changed); got != c.want {
+			t.Errorf("KeyTouched(%v) = %v, want %v", c.changed, got, c.want)
+		}
 	}
 }
 
-type brokenFS struct{}
-
-func (brokenFS) Open(string) (fs.File, error) { return nil, errors.New("broken") }
+// The step digest changes with the image, the user and the script, and
+// with nothing else.
+func TestStepDigest(t *testing.T) {
+	s := PlanStep{Name: "a", Key: []string{"x"}, Image: DefaultImage, User: "build", Script: "npm ci"}
+	d := StepDigest(s)
+	if len(d) != 64 {
+		t.Fatalf("%q", d)
+	}
+	same := s
+	same.Name, same.Key = "b", nil
+	if StepDigest(same) != d {
+		t.Error("the name or key changed the digest")
+	}
+	for _, changed := range []PlanStep{
+		{Image: "qits/build-images/x:1", User: s.User, Script: s.Script},
+		{Image: s.Image, User: "other", Script: s.Script},
+		{Image: s.Image, User: s.User, Script: "npm ci --no-audit"},
+	} {
+		if StepDigest(changed) == d {
+			t.Errorf("%+v kept the digest", changed)
+		}
+	}
+}
 
 func TestMatchGlob(t *testing.T) {
 	cases := []struct {

@@ -3,83 +3,54 @@ package dsl
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"io/fs"
 	"path"
-	"sort"
 	"strings"
 )
 
-// The dependency key. A dependency step runs again only when its key
-// changes, so a second push with the same lockfiles fetches nothing.
-//
-// The key is the SHA-256 of:
-//
-//	qits-release dependency key v1
-//	step <SHA-256 of the step's image, user and script>
-//	file <path> <SHA-256 of its content>     (one line per matched file, sorted by path)
-//
-// The files are those of the step's key: globs, matched against every file
-// of the worktree outside .git, node_modules and target. A step whose
-// globs match nothing still has a key; it changes when a matching file
-// appears.
+// The dependency key. A dependency step runs again only when what it
+// fetches may have changed: what the step does (StepDigest), or a file its
+// key: globs match. qits-release cannot read the volume, so it asks the
+// githost which files changed between the commit of the step's last good run
+// in that worktree and the commit of this one (qits-3376), and the step runs
+// again only when one of them matches a glob (KeyTouched). A second push
+// with the same lockfiles fetches nothing.
+
+// StepDigest changes when what the step does changes: its image, its user
+// or its script.
+func StepDigest(s PlanStep) string {
+	sum := sha256.Sum256([]byte(s.Image + "\x00" + s.User + "\x00" + s.Script))
+	return hex.EncodeToString(sum[:])
+}
+
+// KeyTouched says whether any of the changed paths (slash paths in the
+// worktree) matches one of the key globs. A path under .git, node_modules
+// or target never counts: those are never searched for lockfiles.
+func KeyTouched(globs, changed []string) bool {
+	for _, p := range changed {
+		if skipped(p) {
+			continue
+		}
+		for _, g := range globs {
+			if MatchGlob(g, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // skippedDirs are never searched for lockfiles: git's own, installed
 // packages, and build output.
 var skippedDirs = map[string]bool{".git": true, "node_modules": true, "target": true}
 
-// LockFiles lists the files of fsys (a worktree) that match any of globs,
-// sorted.
-func LockFiles(fsys fs.FS, globs []string) ([]string, error) {
-	var files []string
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+func skipped(p string) bool {
+	segments := strings.Split(p, "/")
+	for _, s := range segments[:len(segments)-1] {
+		if skippedDirs[s] {
+			return true
 		}
-		if d.IsDir() {
-			if p != "." && skippedDirs[d.Name()] {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		for _, g := range globs {
-			if MatchGlob(g, p) {
-				files = append(files, p)
-				break
-			}
-		}
-		return nil
-	})
-	sort.Strings(files)
-	return files, err
-}
-
-// DependencyKey is the key of one dependency step in one worktree.
-func DependencyKey(fsys fs.FS, step PlanStep) (string, error) {
-	files, err := LockFiles(fsys, step.Key)
-	if err != nil {
-		return "", err
 	}
-	h := sha256.New()
-	h.Write([]byte("qits-release dependency key v1\n"))
-	h.Write([]byte("step " + stepDigest(step) + "\n"))
-	for _, f := range files {
-		b, err := fs.ReadFile(fsys, f)
-		if err != nil {
-			return "", err
-		}
-		sum := sha256.Sum256(b)
-		h.Write([]byte("file " + f + " " + hex.EncodeToString(sum[:]) + "\n"))
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// stepDigest changes when what the step does changes.
-func stepDigest(s PlanStep) string {
-	sum := sha256.Sum256([]byte(s.Image + "\x00" + s.User + "\x00" + s.Script))
-	return hex.EncodeToString(sum[:])
+	return false
 }
 
 // MatchGlob says whether a slash path matches a key glob: path.Match per
