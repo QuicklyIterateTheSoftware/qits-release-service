@@ -1,0 +1,321 @@
+package requests_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// stored opens a request on one branch with the stored automations as its
+// gate, and answers it with its fold.
+func stored(t *testing.T) (*requests.Service, *store.Queries, requests.View, *testkit.Githost) {
+	t.Helper()
+	_, s, gh := setup(t)
+	s.Automations = requests.StoredAutomations{Service: s}
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if v.MergedSha == nil {
+		t.Fatal("no fold")
+	}
+	return s, store.New(s.DB), v, gh
+}
+
+// decided stores the fold's decision and one row per kind and state.
+func decided(t *testing.T, q *store.Queries, v requests.View, kinds map[string]string) {
+	t.Helper()
+	if _, err := q.InsertAutomationFold(ctx, store.InsertAutomationFoldParams{RequestID: v.ID, Sha: *v.MergedSha, DecidedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, state := range kinds {
+		a, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: kind, RequestID: v.ID, Sha: *v.MergedSha, Kind: kind,
+			State: "REQUESTED", Trigger: "FOLD", CreatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		setState(t, q, a, state, nil)
+	}
+}
+
+func setState(t *testing.T, q *store.Queries, a store.ReleaseAutomation, state string, result *string) {
+	t.Helper()
+	detail := "set by the test"
+	var failure []byte
+	if state == "FAILED" {
+		failure = []byte(`{"step":"automation/run x","reason":"MEMORY","excerpt":"killed"}`)
+	}
+	gen := int64(1)
+	if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: &gen,
+		ResultSha: result, Paths: []string{}, Failure: failure, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gate(t *testing.T, s *requests.Service, v requests.View) requests.Gate {
+	t.Helper()
+	r, err := store.New(s.DB).GetRequest(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := requests.StoredAutomations{Service: s}.Gate(ctx, r, *v.MergedSha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// The gate is pending until the fold is decided and while a kind runs,
+// failed when one failed, passed otherwise; a waiver passes it.
+func TestTheStoredAutomationsGate(t *testing.T) {
+	for _, c := range []struct {
+		kinds  map[string]string
+		state  string
+		detail string
+	}{
+		{nil, requests.GatePassed, "No automation is owed"},
+		{map[string]string{"cli-tapes": "RUNNING", "entity-diagram": "FRESH"}, requests.GatePending, "Waiting for: CLI tapes."},
+		{map[string]string{"cli-tapes": "FAILED", "entity-diagram": "WAITING"}, requests.GateFailed, "Failed: CLI tapes."},
+		{map[string]string{"entity-diagram": "DEFERRED", "cli-tapes": "NOT_APPLICABLE"}, requests.GatePassed, "QA checks: entity-diagram."},
+	} {
+		s, q, v, _ := stored(t)
+		if g := gate(t, s, v); g.State != requests.GatePending || !strings.Contains(g.Detail, "not decided") {
+			t.Fatalf("undecided: %+v", g)
+		}
+		decided(t, q, v, c.kinds)
+		if g := gate(t, s, v); g.State != c.state || !strings.Contains(g.Detail, c.detail) {
+			t.Errorf("%v: %+v", c.kinds, g)
+		}
+	}
+}
+
+// Output that needs an approval names the kind and at most 20 paths; the
+// entity map's path is release.yml's.
+func TestTheStoredAutomationsRequirements(t *testing.T) {
+	s, _, v, gh := stored(t)
+	r, _ := store.New(s.DB).GetRequest(ctx, v.ID)
+	a := requests.StoredAutomations{Service: s}
+	changed := []string{"src/a.go", "tapes/golden/x.txt", "docs/entities.json"}
+	for i := 0; i < 25; i++ {
+		changed = append(changed, fmt.Sprintf("docs/database/t%d.md", i))
+	}
+	reqs, err := a.Requirements(ctx, r, *v.MergedSha, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, q := range reqs {
+		ids = append(ids, q.ID)
+		if q.ID == "automation:entity-diagram" && (len(q.Detail) != 20 || !strings.Contains(q.Reason, "20 of 25")) {
+			t.Fatalf("%+v", q)
+		}
+	}
+	if !slices.Equal(ids, []string{"automation:cli-tapes", "automation:entity-diagram", "automation:entity-exposure"}) {
+		t.Fatalf("%v", ids)
+	}
+	gh.SetFile(repo, ".config/qits/release.yml", "contracts:\n  entities: api/entities.json\n")
+	reqs, err = a.Requirements(ctx, r, *v.MergedSha, []string{"docs/entities.json", "api/entities.json"})
+	if err != nil || len(reqs) != 1 || reqs[0].Detail[0] != "api/entities.json" {
+		t.Fatalf("%+v %v", reqs, err)
+	}
+}
+
+// The list answers the fold's kinds; a waived failure reads WAIVED.
+func TestTheAutomationsList(t *testing.T) {
+	s, q, v, _ := stored(t)
+	empty, err := s.AutomationList(ctx, repo, v.ID)
+	if err != nil || len(empty.Automations) != 0 {
+		t.Fatalf("%+v %v", empty, err)
+	}
+	decided(t, q, v, map[string]string{"cli-tapes": "FAILED"})
+	row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: "ed", RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-diagram",
+		State: "REQUESTED", Trigger: "FOLD", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setState(t, q, row, "COMMITTED", ptr(strings.Repeat("c", 40)))
+	list, err := s.AutomationList(ctx, repo, v.ID)
+	if err != nil || len(list.Automations) != 2 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	tapes, diagram := list.Automations[0], list.Automations[1]
+	if tapes.State != "FAILED" || tapes.Failure == nil || tapes.Reason == nil || *tapes.Reason != "MEMORY" {
+		t.Fatalf("%+v", tapes)
+	}
+	if diagram.Branch == nil || *diagram.Branch != "rel/"+v.QualifiedID+"/auto/entity-diagram" {
+		t.Fatalf("%+v", diagram)
+	}
+	if _, err := s.Waive(ctx, repo, v.ID, *v.MergedSha, "known flake", alice); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = s.AutomationList(ctx, repo, v.ID)
+	if list.Automations[0].State != "WAIVED" || *list.Automations[0].Reason != "known flake" {
+		t.Fatalf("%+v", list.Automations[0])
+	}
+	if _, err := s.AutomationList(ctx, repo, "nope"); err == nil {
+		t.Fatal("an unknown request")
+	}
+}
+
+// Regenerate owes a kind a run again, and refuses what Java refuses.
+func TestRegenerate(t *testing.T) {
+	s, q, v, _ := stored(t)
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "nope", system)), http.StatusNotFound, "No automation kind")
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "cli-tapes", system)), http.StatusConflict, "not decided yet")
+	decided(t, q, v, map[string]string{"cli-tapes": "RUNNING", "entity-diagram": "NOT_APPLICABLE", "entity-exposure": "FAILED"})
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "cli-tapes", system)), http.StatusConflict, "already runs")
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "entity-diagram", system)), http.StatusConflict, "does not apply")
+	other := requests.Caller{Principal: "a2", Subject: "a2", Roles: []string{"qits:agent"}, Project: "p2", ContextKind: "workspace"}
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "entity-exposure", other)), http.StatusForbidden, "")
+	id, err := s.Regenerate(ctx, repo, v.ID, "entity-exposure", agent)
+	if err != nil || id == "" {
+		t.Fatal(err)
+	}
+	if a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-exposure"}); a.State != "REQUESTED" ||
+		!strings.Contains(*a.Detail, "agent-1") || a.Trigger != "MANUAL" {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := s.Withdraw(ctx, repo, v.ID, "done", system); err != nil {
+		t.Fatal(err)
+	}
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "entity-exposure", system)), http.StatusConflict, "WITHDRAWN")
+	if _, err := s.Regenerate(ctx, repo, "nope", "cli-tapes", system); err == nil {
+		t.Fatal("an unknown request")
+	}
+}
+
+// A person or the project's desk waives a failed or pending gate at the
+// fold it names.
+func TestWaive(t *testing.T) {
+	s, q, v, _ := stored(t)
+	sha := *v.MergedSha
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", agent)), http.StatusForbidden, "person or the project's delivery desk")
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, "", "r", alice)), http.StatusBadRequest, "foldSha")
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, strings.Repeat("a", 40), "r", alice)), http.StatusConflict, "re-read it")
+	decided(t, q, v, map[string]string{"cli-tapes": "FRESH"})
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", alice)), http.StatusConflict, "has passed")
+	a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: sha, Kind: "cli-tapes"})
+	setState(t, q, a, "FAILED", nil)
+	got, err := s.Waive(ctx, repo, v.ID, sha, "a known flake", desk)
+	if err != nil || got.ID != v.ID {
+		t.Fatal(err)
+	}
+	if g := gate(t, s, v); g.State != requests.GatePassed || !strings.Contains(g.Detail, "waived") {
+		t.Fatalf("%+v", g)
+	}
+	if _, err := s.Waive(ctx, repo, "nope", sha, "r", alice); err == nil {
+		t.Fatal("an unknown request")
+	}
+	if _, err := s.Withdraw(ctx, repo, v.ID, "done", system); err != nil {
+		t.Fatal(err)
+	}
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", alice)), http.StatusConflict, "no automations gate left")
+}
+
+// qits-maintenance asks for a request carrying a bump; only the platform
+// may, with a list of changes; the changes are read back with the
+// bump's commit.
+func TestAskBumpAndItsChanges(t *testing.T) {
+	_, s, gh := setup(t)
+	b := branch(gh, "maintenance/bump")
+	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.1","to":"v0.2","versions":["v0.2"]}]`)
+	refusal(t, ignore(s.AskBump(ctx, repo, b, "", changes, agent)), http.StatusForbidden, "qits:system")
+	for _, bad := range []string{`{}`, `[]`, `[{"ecosystem":"go"}]`, `[{"ecosystem":"go","manifestPath":"../x","name":"n","to":"1"}]`,
+		`[{"ecosystem":"go","manifestPath":"go.mod","name":"n","to":"1","extra":1}]`} {
+		refusal(t, ignore(s.AskBump(ctx, repo, b, "", json.RawMessage(bad), system)), http.StatusBadRequest, "")
+	}
+	a, err := s.AskBump(ctx, repo, b, "", changes, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DependencyChanges(ctx, repo, a.Request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(got)
+	if !strings.Contains(string(out), `"name":"qits.wohlben.eu/x"`) || !strings.Contains(string(out), `"commitSha":null`) {
+		t.Fatal(string(out))
+	}
+	bump, _ := store.New(s.DB).GetDependencyBump(ctx, a.Request.ID)
+	if !bump.Opened || bump.AskedBy != "tester" {
+		t.Fatalf("%+v", bump)
+	}
+	// A request no bump was asked for says so.
+	s2, _, v, _ := stored(t)
+	got, _ = s2.DependencyChanges(ctx, repo, v.ID)
+	if out, _ := json.Marshal(got); !strings.Contains(string(out), "asked for no dependency bump") {
+		t.Fatal(string(out))
+	}
+	if _, err := s.DependencyChanges(ctx, repo, "nope"); err == nil {
+		t.Fatal("an unknown request")
+	}
+}
+
+// A committed automation's branch folds in with the sources in one round;
+// a branch that does not fold fails the automation and the sources fold
+// again without it.
+func TestAutomationOutputFoldsIn(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		spoil  func(gh *testkit.Githost, branch string)
+		folded bool
+	}{
+		{"folds", func(*testkit.Githost, string) {}, true},
+		{"conflicts", func(gh *testkit.Githost, b string) { gh.Conflict(repo, b, true) }, false},
+		{"missing", func(gh *testkit.Githost, b string) { gh.Delete(repo, b) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, s, gh := setup(t)
+			s.Automations = requests.StoredAutomations{Service: s}
+			v := open(t, s, branch(gh, "ticket/qits-1")).Request
+			q := store.New(s.DB)
+			auto := "rel/" + v.QualifiedID + "/auto/entity-diagram"
+			head := gh.Push(repo, auto)
+			decided(t, q, v, map[string]string{})
+			row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: "ed", RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-diagram",
+				State: "REQUESTED", Trigger: "FOLD", CreatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			setState(t, q, row, "COMMITTED", &head)
+			c.spoil(gh, auto)
+			if err := s.OweFold(ctx, v.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Fold(ctx, v.ID); err != nil {
+				t.Fatal(err)
+			}
+			merges := env.Githost.Merges()
+			last := merges[len(merges)-1]
+			if !slices.Contains(last.Sources, "refs/heads/"+auto) {
+				t.Fatalf("%+v", last)
+			}
+			a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-diagram"})
+			got, _ := s.Get(ctx, repo, v.ID)
+			if c.folded {
+				if a.FoldedSha == nil || *a.FoldedSha != *got.MergedSha || slices.Contains(sources(got), auto) {
+					t.Fatalf("%+v %+v", a, sources(got))
+				}
+				return
+			}
+			if a.State != "FAILED" || !strings.Contains(*a.Detail, "does not fold") {
+				t.Fatalf("%+v", a)
+			}
+			// The sources fold again without it.
+			if _, err := s.Fold(ctx, v.ID); err != nil {
+				t.Fatal(err)
+			}
+			merges = env.Githost.Merges()
+			if last := merges[len(merges)-1]; slices.Contains(last.Sources, "refs/heads/"+auto) {
+				t.Fatalf("%+v", last)
+			}
+		})
+	}
+}
+
+func ignore[T any](_ T, err error) error { return err }

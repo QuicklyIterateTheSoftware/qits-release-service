@@ -1,0 +1,512 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"gopkg.in/yaml.v3"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The states of a kind at a fold (Java AutomationState). NOT_APPLICABLE
+// is stored too, so the list names every kind.
+const (
+	Requested     = "REQUESTED"
+	Running       = "RUNNING"
+	Committed     = "COMMITTED"
+	Fresh         = "FRESH"
+	Failed        = "FAILED"
+	Superseded    = "SUPERSEDED"
+	Waiting       = "WAITING"
+	Deferred      = "DEFERRED"
+	NotApplicable = "NOT_APPLICABLE"
+)
+
+// breaker is how many automation-only folds in a row stop the kinds:
+// they do not converge (Java's breaker).
+const breaker = 3
+
+// Githost is what the automations read of the githost. *githost.Client is
+// one.
+type Githost interface {
+	File(ctx context.Context, repoID, rev, path string) (string, error)
+	Tree(ctx context.Context, repoID, rev string) ([]string, error)
+	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
+	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
+	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
+}
+
+// Runner runs a kind's steps in its worktree: the standing checkout.
+type Runner interface {
+	// RunAutomation moves the kind's worktree to sha, a new move even at the same
+	// sha, so its steps run; it answers the move's generation.
+	RunAutomation(ctx context.Context, requestID, kind, sha string) (int64, error)
+	// Outcome reads how the steps of that move ended; Done is false while
+	// they run.
+	Outcome(ctx context.Context, requestID, kind string, generation int64) (Outcome, error)
+	// Stop ends the kind's live steps.
+	Stop(ctx context.Context, requestID, kind string) error
+	// CheckedOutputs are the output kinds the fold's build checks
+	// (check-outputs), from its plan.
+	CheckedOutputs(ctx context.Context, r store.ReleaseRequest, sha string) ([]string, error)
+}
+
+// Outcome is how a kind's steps ended.
+type Outcome struct {
+	Done bool
+	// Failure names the step that failed; nil when none did.
+	Failure *Failure
+	// Summary is the publish step's; nil when it did not run.
+	Summary *Summary
+}
+
+// Failure is a failed step, as Java's failure answers it.
+type Failure struct {
+	Step     string `json:"step"`
+	Image    string `json:"image"`
+	ExitCode *int   `json:"exitCode"`
+	Excerpt  string `json:"excerpt"`
+	// Reason is MEMORY when the kernel killed it for its memory.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Folder is owed a fold when an automation committed (requests.Service).
+type Folder interface {
+	OweFold(ctx context.Context, requestID string) error
+}
+
+// Service decides each fold's kinds and drives them to an outcome.
+type Service struct {
+	DB      *db.Pool
+	Githost Githost
+	Runner  Runner
+	Folder  Folder
+	Log     *slog.Logger
+	// States are the request states whose folds the kinds run on.
+	States []string
+	Now    func() time.Time
+}
+
+func (s *Service) q() *store.Queries { return store.New(s.DB) }
+
+func (s *Service) now() time.Time {
+	t := time.Now()
+	if s.Now != nil {
+		t = s.Now()
+	}
+	return t.UTC().Truncate(time.Microsecond)
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+// Pass decides the folds that have no decision yet and drives every kind
+// under way. A githost that does not answer leaves a fold to a later pass.
+func (s *Service) Pass(ctx context.Context) error {
+	todo, err := s.q().ListFoldsToDecide(ctx, s.States)
+	if err != nil {
+		return err
+	}
+	for _, r := range todo {
+		if err := s.decide(ctx, r); errors.Is(err, errGithost) {
+			s.log().Warn("the automations of a fold wait for the githost", "request", r.QualifiedID, "error", err)
+		} else if err != nil {
+			return err
+		}
+	}
+	live, err := s.q().ListLiveAutomations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range live {
+		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) {
+			s.log().Warn("an automation waits for the githost", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Run passes every interval until ctx ends.
+func (s *Service) Run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := s.Pass(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("an automations pass failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+var errGithost = errors.New("the githost could not be read")
+
+func githostErr(what string, err error) error { return fmt.Errorf("%w: %s: %v", errGithost, what, err) }
+
+// decide writes each kind's row at r's fold: not applicable, deferred to
+// QA, carried over as fresh, or owed a run.
+func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
+	sha := *r.MergedSha
+	q := s.q()
+	prev, err := q.NewestDecidedFold(ctx, store.NewestDecidedFoldParams{RequestID: r.ID, Sha: sha})
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var changed []string
+	if hasPrev {
+		c, err := s.Githost.Changes(ctx, r.RepoID, sha, prev.Sha)
+		if err != nil {
+			return githostErr("the changes since the last fold", err)
+		}
+		if c.Truncated {
+			hasPrev = false
+		}
+		for _, f := range c.Files {
+			changed = append(changed, f.Path)
+			if f.OldPath != nil {
+				changed = append(changed, *f.OldPath)
+			}
+		}
+	}
+	facts, err := s.factsOf(ctx, r, sha)
+	if err != nil {
+		return err
+	}
+	checked, err := s.Runner.CheckedOutputs(ctx, r, sha)
+	if err != nil {
+		return githostErr("the fold's plan", err)
+	}
+	applicable := map[string]Kind{}
+	for _, k := range Kinds {
+		if facts.applies(k) {
+			applicable[k.Name] = k
+		}
+	}
+	union := func(derivedOnly bool) []string {
+		var globs []string
+		for _, k := range applicable {
+			if !derivedOnly || k.Stage == StageDerived {
+				globs = append(globs, facts.paths(k)...)
+			}
+		}
+		return globs
+	}
+	automationOnly := hasPrev && len(changed) > 0 && within(changed, union(false))
+	folds, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: r.ID, Limit: breaker - 1})
+	if err != nil {
+		return err
+	}
+	streak := 0
+	if automationOnly {
+		streak = 1
+		for _, f := range folds {
+			if !f.AutomationOnly {
+				break
+			}
+			streak++
+		}
+	}
+	at := s.now()
+	sourcesOwed := false
+	for _, k := range Kinds {
+		state, detail := Requested, "owed a run at this fold"
+		kind, ok := applicable[k.Name]
+		switch {
+		case !ok:
+			state, detail = NotApplicable, facts.why(k)
+		case kind.CheckedByQA && slices.Contains(checked, k.Name):
+			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
+		case hasPrev && s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived)) != "":
+			state, detail = Fresh, s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived))
+		case streak >= breaker:
+			state, detail = Failed, fmt.Sprintf("not converging after %d commits: the automations' own output keeps changing at every fold", breaker)
+		case kind.Stage == StageDerived && sourcesOwed:
+			state, detail = Waiting, "waits until the source automations are fresh"
+		}
+		if kind.Stage == StageSource && (state == Requested) {
+			sourcesOwed = true
+		}
+		var changes []byte
+		if k.Name == "dependency-bump" && facts.bump != nil {
+			changes = facts.bump
+		}
+		if _, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
+			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	var prevSha *string
+	if hasPrev {
+		prevSha = &prev.Sha
+	}
+	if _, err := q.InsertAutomationFold(ctx, store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha,
+		AutomationOnly: automationOnly, DecidedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	ended, err := q.SupersedeAutomations(ctx, store.SupersedeAutomationsParams{RequestID: r.ID, Sha: sha,
+		Detail: "superseded: the request moved to the fold " + short(sha), At: at})
+	if err != nil {
+		return err
+	}
+	for _, a := range ended {
+		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// carries says why a kind's state carries from the previous fold, or ""
+// when it does not (Java's carry-over): it was FRESH or COMMITTED there, and
+// no changed path is one of its inputs, or, for a kind without inputs,
+// every changed path is the automations' own output.
+func (s *Service) carries(ctx context.Context, r store.ReleaseRequest, prev string, k Kind, changed, union []string) string {
+	was, err := s.q().GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
+	if err != nil || was.State != Fresh && was.State != Committed {
+		return ""
+	}
+	if k.Inputs != nil {
+		if touched(changed, k.Inputs) {
+			return ""
+		}
+	} else if !within(changed, union) {
+		return ""
+	}
+	return fmt.Sprintf("fresh: carried from fold %s, where it was %s — only automation output changed since", short(prev), was.State)
+}
+
+// touched says whether a path matches a glob.
+func touched(paths, globs []string) bool {
+	for _, p := range paths {
+		for _, g := range globs {
+			if dsl.MatchGlob(g, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// within says whether every path matches a glob.
+func within(paths, globs []string) bool {
+	for _, p := range paths {
+		if !touched([]string{p}, globs) {
+			return false
+		}
+	}
+	return true
+}
+
+// facts are what applicability reads of the fold, once.
+type facts struct {
+	tree     []string
+	files    map[string]string
+	wrapper  bool
+	entities string
+	pacts    bool
+	bump     []byte
+}
+
+// factsOf reads the fold's tree and the files the kinds decide by.
+func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha string) (facts, error) {
+	f := facts{files: map[string]string{}}
+	tree, err := s.Githost.Tree(ctx, r.RepoID, sha)
+	if err != nil {
+		return f, githostErr("the fold's tree", err)
+	}
+	f.tree = tree
+	read := func(p string) error {
+		if !slices.Contains(tree, p) {
+			return nil
+		}
+		content, err := s.Githost.File(ctx, r.RepoID, sha, p)
+		if err != nil {
+			return githostErr(p, err)
+		}
+		f.files[p] = content
+		return nil
+	}
+	for _, p := range tree {
+		if p == "pom.xml" || strings.Count(p, "/") <= 2 && path.Base(p) == "pom.xml" || p == "package.json" ||
+			p == dsl.ReleasePath || p == ".gitmodules" {
+			if err := read(p); err != nil {
+				return f, err
+			}
+		}
+	}
+	if docs := entityDocs(tree); docs != "" {
+		if err := read(docs); err != nil {
+			return f, err
+		}
+	}
+	if c, err := parity.ReadContracts([]byte(f.files[dsl.ReleasePath])); err == nil && c != nil {
+		f.pacts = len(c.Pacts) > 0
+	}
+	f.entities = EntitiesPath([]byte(f.files[dsl.ReleasePath]))
+	if _, ok := f.files[".gitmodules"]; ok {
+		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+		if err != nil {
+			return f, githostErr("the project's repositories", err)
+		}
+		for _, row := range repos {
+			if row.ID == r.RepoID && row.Archetype != nil && *row.Archetype == "PROJECT" {
+				f.wrapper = true
+			}
+		}
+	}
+	bump, err := s.q().GetDependencyBump(ctx, r.ID)
+	if err == nil {
+		f.bump = bump.Changes
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return f, err
+	}
+	return f, nil
+}
+
+// entityDocs is the first docs/database/*.md of the tree.
+func entityDocs(tree []string) string {
+	var docs []string
+	for _, p := range tree {
+		if path.Dir(p) == "docs/database" && strings.HasSuffix(p, ".md") {
+			docs = append(docs, p)
+		}
+	}
+	sort.Strings(docs)
+	if len(docs) == 0 {
+		return ""
+	}
+	return docs[0]
+}
+
+// EntitiesPath is release.yml's contracts.entities when it is a plain
+// path, else "".
+func EntitiesPath(release []byte) string {
+	var doc struct {
+		Contracts struct {
+			Entities any `yaml:"entities"`
+		} `yaml:"contracts"`
+	}
+	if yaml.Unmarshal(release, &doc) != nil {
+		return ""
+	}
+	p, _ := doc.Contracts.Entities.(string)
+	if p != "" && !safePath(p) {
+		return ""
+	}
+	return p
+}
+
+// hibernate are the dependencies that make a repository's entities.
+var hibernate = []string{"<artifactId>quarkus-hibernate-orm</artifactId>", "<artifactId>quarkus-hibernate-orm-panache</artifactId>",
+	"<artifactId>hibernate-core</artifactId>"}
+
+// diagramMarker starts a generated diagram.
+const diagramMarker = "<!-- Generated by `qits database diagram`"
+
+// applies says whether a kind is owed at the fold (Java's applicability).
+func (f facts) applies(k Kind) bool {
+	switch k.Name {
+	case "estate-pins":
+		return f.wrapper
+	case "dependency-bump":
+		return f.bump != nil
+	case "screenshot-baselines":
+		var pkg struct {
+			Scripts map[string]string `json:"scripts"`
+		}
+		_ = json.Unmarshal([]byte(f.files["package.json"]), &pkg)
+		return strings.TrimSpace(pkg.Scripts["test:browser"]) != "" && slices.Contains(f.tree, "src/testing/browser/renderer.txt")
+	case "cli-tapes":
+		return slices.Contains(f.tree, "tapes/prepare.sh")
+	case "entity-diagram":
+		for p, content := range f.files {
+			if path.Base(p) == "pom.xml" && slices.ContainsFunc(hibernate, func(d string) bool { return strings.Contains(content, d) }) {
+				return true
+			}
+		}
+		docs := entityDocs(f.tree)
+		return docs != "" && strings.HasPrefix(f.files[docs], diagramMarker)
+	case "entity-exposure":
+		return f.entities != ""
+	case "golden-recordings-maven":
+		_, pom := f.files["pom.xml"]
+		return pom && f.pacts
+	case "golden-recordings-npm":
+		_, pom := f.files["pom.xml"]
+		_, pkg := f.files["package.json"]
+		return pkg && !pom && f.pacts
+	}
+	return false
+}
+
+// why says why a kind is not applicable.
+func (f facts) why(k Kind) string {
+	return map[string]string{
+		"estate-pins":             "not the project's wrapper repository",
+		"dependency-bump":         "qits-maintenance asked for no bump on this request",
+		"screenshot-baselines":    "no test:browser script, or no src/testing/browser/renderer.txt",
+		"cli-tapes":               "no tapes/prepare.sh",
+		"entity-diagram":          "no Hibernate entities and no generated docs/database diagram",
+		"entity-exposure":         "release.yml declares no contracts.entities path",
+		"golden-recordings-maven": "no root pom.xml, or no pinned golden masters (contracts.pacts)",
+		"golden-recordings-npm":   "no root package.json without a pom.xml, or no pinned golden masters (contracts.pacts)",
+	}[k.Name]
+}
+
+// paths are what a kind commits at this fold.
+func (f facts) paths(k Kind) []string {
+	switch k.Name {
+	case "entity-exposure":
+		if f.entities == "" {
+			return []string{DefaultEntitiesPath}
+		}
+		return []string{f.entities}
+	case "estate-pins":
+		return gitmodulePaths(f.files[".gitmodules"])
+	}
+	return k.Paths
+}
+
+// gitmodulePaths are the paths .gitmodules declares.
+func gitmodulePaths(gitmodules string) []string {
+	var out []string
+	for _, line := range strings.Split(gitmodules, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(k) == "path" && safePath(strings.TrimSpace(v)) {
+			out = append(out, strings.TrimSpace(v))
+		}
+	}
+	return out
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}

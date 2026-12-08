@@ -116,6 +116,12 @@ func builtin(phase Phase, name, kind, feature string) PlanStep {
 	return PlanStep{Phase: phase, Name: name, Owner: OwnerPlatform, Builtin: kind, Feature: feature}
 }
 
+// CliStep is the platform's dependency step that fetches the pinned qits
+// CLI onto the volume.
+func CliStep() PlanStep {
+	return platformFileStep(Dependencies, "fetch the qits CLI", "qits-cli.sh", checkTimeout)
+}
+
 // originChecks are qits-ci's prelude checks, as steps: npm and pnpm lockfiles name
 // only the platform's registries (qits-731, a builtin), migration versions are unique
 // and, at a tag, newer than main's (qits-1669), Go modules build from
@@ -139,6 +145,7 @@ var toolCommands = map[string]string{
 	BuiltinConsistency:     "check-application-consistency",
 	BuiltinPactParity:      "check-pact-parity",
 	BuiltinReports:         "collect-reports",
+	BuiltinCheckOutputs:    "check-outputs",
 }
 
 // ReportsStep is the name of the build's report step.
@@ -221,7 +228,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 			out = append(out, platformFileStep(Dependencies, DeployedPactsStep, "deployed-pacts.sh", checkTimeout))
 		}
 		if needCli {
-			out = append(out, platformFileStep(Dependencies, "fetch the qits CLI", "qits-cli.sh", checkTimeout))
+			out = append(out, CliStep())
 		}
 		out = append(out, declared...)
 	case Build:

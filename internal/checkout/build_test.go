@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -534,57 +535,33 @@ func text(p *string) string {
 	return *p
 }
 
-// The builtin steps this service runs itself go through Builtins (here
-// the output check after a step with check-outputs). One it does not run,
-// or with no Builtins at all, is OWED and the verdict BLOCKED; one that
-// fails fails the build; one that cannot run now is asked again.
-func TestTheBuiltinSteps(t *testing.T) {
+// A build step that declares check-outputs: runs the kind's script after
+// its own; the check <kind> step after it is a tokenless tool step told the
+// kind and what the fold holds under its paths, read from the githost; its
+// failure (stale output) makes the verdict red.
+func TestTheOutputCheckSteps(t *testing.T) {
 	withCheck := strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    check-outputs: [entity-diagram]\n", 1)
 	const check = "check entity-diagram"
-	for _, c := range []struct {
-		name  string
-		set   func(*builtins)
-		none  bool
-		want  string
-		state string
-	}{
-		{"none", nil, true, requests.VerdictBlocked, checkout.StepOwed},
-		{"owed", func(b *builtins) { b.owed = map[string]bool{check: true} }, false, requests.VerdictBlocked, checkout.StepOwed},
-		{"failed", func(b *builtins) { b.fail = map[string]bool{check: true} }, false, requests.VerdictRed, checkout.StepFailed},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
-			if c.none {
-				f.s.Builtins = nil
-			} else {
-				c.set(f.s.Builtins.(*builtins))
-			}
-			r, sha := f.building()
-			f.built(r.ID)
-			if s := f.step(r.ID, checkout.KindFold, check); s.State != c.state {
-				t.Fatalf("%+v", s)
-			}
-			if v := f.verdictOf(r.ID, sha); v.State != c.want || c.state == checkout.StepOwed && *v.Reason != checkout.StepOwed {
-				t.Fatalf("%+v", v)
-			}
-		})
-	}
 	f := newFixture(t)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
-	b := f.s.Builtins.(*builtins)
-	b.broken = map[string]bool{check: true}
-	r, _ := f.building()
-	f.built(r.ID)
-	if s := f.step(r.ID, checkout.KindFold, check); s.State != checkout.StepQueued {
-		t.Fatalf("%+v", s)
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+		return []dsl.PlanStep{{Name: "run entity-diagram", Script: "echo regenerating the diagram\n", MemoryMB: 4000}}, true
 	}
-	b.mu.Lock()
-	b.broken = nil
-	b.mu.Unlock()
-	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, check); s.State != checkout.StepSucceeded {
-		t.Fatalf("%+v", s)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
+	f.repo.Commit("main", "docs/database/a.md", "a\n")
+	r, sha := f.building()
+	build := f.started(r.ID, "build")
+	if !strings.Contains(build.Env["QITS_RELEASE_STEP"], "regenerating the diagram") || build.MemoryMB != 4000 {
+		t.Fatalf("the build step: %d %s", build.MemoryMB, build.Env["QITS_RELEASE_STEP"])
+	}
+	f.built(r.ID)
+	lease := f.started(r.ID, check)
+	if lease.Env[automations.EnvCheckKind] != "entity-diagram" || !strings.HasSuffix(lease.Env[automations.EnvCheckManifest], " docs/database/a.md") ||
+		lease.Env["QITS_TOKEN"] != "" || lease.MemoryMB != 0 {
+		t.Fatalf("%+v", lease)
+	}
+	f.exit(r.ID, checkout.KindFold, check, 1, false)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
+		t.Fatalf("%+v", v)
 	}
 }
 

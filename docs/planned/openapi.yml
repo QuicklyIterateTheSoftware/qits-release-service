@@ -38,6 +38,51 @@ components:
               state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT]}
               detail: {type: string, nullable: true}
               updatedAt: {type: string, format: date-time}
+    ReleaseAutomationsDto:
+      type: object
+      required: [requestId, foldSha, automations]
+      properties:
+        requestId:
+          type: string
+        foldSha:
+          type: string
+          nullable: true
+        automations:
+          type: array
+          items:
+            type: object
+            required: [kind, label, state, updatedAt]
+            properties:
+              kind:
+                type: string
+              label:
+                type: string
+              state:
+                type: string
+              detail:
+                type: string
+                nullable: true
+              bumpId:
+                type: string
+                nullable: true
+              runIds:
+                type: array
+                items:
+                  type: string
+              branch:
+                type: string
+                nullable: true
+              resultSha:
+                type: string
+                nullable: true
+              updatedAt:
+                type: string
+              failure:
+                type: object
+                nullable: true
+              reason:
+                type: string
+                nullable: true
     ReleaseStepLogPageDto:
       type: object
       required: [stepRunId, text, truncated, next, source]
@@ -1347,6 +1392,45 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/automations:
+    get:
+      summary: The release-request automations of this request's current fold
+      description: "One entry per automation kind at the request's fold: its state (REQUESTED, RUNNING, COMMITTED, FRESH, FAILED, SUPERSEDED, WAITING, DEFERRED, NOT_APPLICABLE, or WAIVED for a failure a waiver covers), why, the commit it made and the branch rel/<request>/auto/<kind> it pushed, and a failure's step, exit code and redacted excerpt. Empty while the request has no fold or its kinds are not decided yet. Java answers this from qits-maintenance (GET …/automations there); here the automations are this service's own steps (qits-3378). 404 for an unknown request or one that is not this repository's."
+      operationId: listReleaseRequestAutomations
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseAutomationsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+            - qits:desk
   /release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers:
     post:
       summary: Waive the automations gate for this request's current fold

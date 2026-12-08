@@ -357,6 +357,12 @@ func TestTheOriginsCommand(t *testing.T) {
 			t.Fatalf("%s: the binary has no command %q", b, name)
 		}
 	}
+	// The automations' commit and push run as commands too (qits-3378).
+	for _, name := range []string{"automation-publish", "automation-stage"} {
+		if code, ok := command([]string{name}, getenv); !ok || code != 2 {
+			t.Fatalf("%s with no worktree: %d %v", name, code, ok)
+		}
+	}
 	if code, ok := command([]string{"check-application-consistency"}, getenv); !ok || code != 2 {
 		t.Fatalf("no repository named: %d %v", code, ok)
 	}

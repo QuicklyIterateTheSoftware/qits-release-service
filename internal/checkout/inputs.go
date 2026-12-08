@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -121,7 +122,9 @@ func getsToken(s dsl.PlanStep) bool {
 	if s.Owner != dsl.OwnerPlatform || s.Builtin != "" {
 		return false
 	}
-	return s.Phase == dsl.Checkout && s.Name == "checkout" || s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep
+	_, publish := automations.KindOfStep(s.Name)
+	return s.Phase == dsl.Checkout && s.Name == "checkout" || s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep ||
+		s.Phase == dsl.Automation && publish
 }
 
 // lease builds the lease of one step run: the rendered script and its

@@ -17,7 +17,6 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -92,11 +91,24 @@ func (g *gitGithost) Changes(_ context.Context, _, commit, base string) (githost
 	if err := g.fail(); err != nil {
 		return githost.Changes{}, err
 	}
+	var c githost.Changes
+	if base == githost.EmptyTree {
+		out, err := g.git("ls-tree", "-r", commit)
+		if err != nil {
+			return c, err
+		}
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			meta, p, _ := strings.Cut(line, "\t")
+			f := strings.Fields(meta)
+			c.Files = append(c.Files, githost.FileChange{Path: p, NewMode: &f[0], NewSha: &f[2]})
+		}
+		c.Total = len(c.Files)
+		return c, nil
+	}
 	out, err := g.git("diff", "--name-only", base, commit)
 	if err != nil {
 		return githost.Changes{}, err
 	}
-	var c githost.Changes
 	for _, p := range strings.Fields(out) {
 		c.Files = append(c.Files, githost.FileChange{Path: p})
 	}
@@ -203,27 +215,6 @@ func (g *gates) EvaluateAll(context.Context) error {
 
 // builtins runs every builtin step and passes it, unless the step's name
 // is in fail (it fails), owed (not run here) or broken (cannot run now).
-type builtins struct {
-	mu                 sync.Mutex
-	fail, owed, broken map[string]bool
-	ran                []string
-}
-
-func (b *builtins) Run(_ context.Context, _ store.ReleaseRequest, sha string, step dsl.PlanStep) (bool, string, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.ran = append(b.ran, step.Name+"@"+sha)
-	switch {
-	case b.owed[step.Name]:
-		return false, "", checkout.ErrNotBuiltin
-	case b.broken[step.Name]:
-		return false, "", errors.New("the githost is down")
-	case b.fail[step.Name]:
-		return false, step.Name + " found a problem", nil
-	}
-	return true, step.Name + " passed", nil
-}
-
 func newSystem(t testing.TB) *fakeSystem {
 	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, logs: map[string]string{}}
 }
@@ -515,7 +506,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	s := &checkout.Service{
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
-		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, Builtins: &builtins{}, ToolsImage: "qits/build-images/release-tools:test",
+		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
 	}
 	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}
 }
@@ -628,6 +619,16 @@ func (f *fixture) describe() string {
 		}
 	}
 	return b.String()
+}
+
+// mergedSha is the request's fold.
+func (f *fixture) mergedSha(id string) string {
+	f.t.Helper()
+	r, err := store.New(f.s.DB).GetRequest(f.ctx, id)
+	if err != nil || r.MergedSha == nil {
+		f.t.Fatalf("no fold: %v", err)
+	}
+	return *r.MergedSha
 }
 
 func (f *fixture) view(id string) checkout.View {

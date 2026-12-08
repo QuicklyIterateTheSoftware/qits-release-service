@@ -1,0 +1,198 @@
+package automations
+
+import (
+	"embed"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+)
+
+// The automation kinds (feature qits-3378): what Java's qits-maintenance
+// runs as release-request automations in qits-ci, each as steps of the
+// request's standing checkout in its own worktree. A kind's run script is
+// Java's kind file's script, verbatim (scripts/<kind>.sh, from qits-ci's
+// platform-pipelines/automations/<kind>.yml), run as the step's script
+// under the same `set -eu`; its commit is made by the publish step from
+// its paths alone, with Java's author and subject.
+
+// Stage orders the kinds: a derived kind waits until every source kind of
+// the fold is fresh (Java AutomationStage).
+type Stage string
+
+// The stages.
+const (
+	StageSource  Stage = "SOURCE"
+	StageDerived Stage = "DERIVED"
+)
+
+// The approval roles an automation's output needs, as the requirement's
+// admits read them.
+const (
+	admitAgent  = "agent"
+	admitPerson = "person"
+)
+
+// Kind is one automation kind.
+type Kind struct {
+	Name  string
+	Label string
+	Stage Stage
+	// Paths are what it commits: the allowlist (Java commitPaths). The
+	// entity map's path is read from release.yml instead (EntityPaths).
+	Paths []string
+	// Inputs are the paths whose change makes it run again; nil: only a
+	// change outside every kind's output does (Java's carry-over rule).
+	Inputs []string
+	// CheckedByQA: a build step may check it (check-outputs); then it is
+	// DEFERRED and runs only when asked.
+	CheckedByQA bool
+	// Admits are the approval roles its changed output needs; none: no
+	// approval.
+	Admits []string
+	// The run step: its memory lease, timeout, image, user and whether it
+	// needs the qits CLI. No script: no run step (the service computes the
+	// output, estate-pins).
+	MemoryMB       int
+	TimeoutSeconds int
+	Image          string
+	User           string
+	QitsCli        bool
+	Script         string
+	// Bump: its commit is a bump(<item>): N dependencies.
+	Bump bool
+}
+
+//go:embed scripts/*.sh
+var scripts embed.FS
+
+func script(kind string) string {
+	b, err := scripts.ReadFile("scripts/" + kind + ".sh")
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// sourceInputs are what Java's entity kinds read.
+var sourceInputs = []string{"**/*.java", "**/pom.xml", "**/*.sql", "**/sqlc.yaml", "**/*.go"}
+
+// goldenInputs are what a recording run reads: its manifests and sources.
+var goldenInputs = []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml",
+	"**/*.java", "**/*.ts", "**/*.js", "**/*.mjs", "**/*.json", "**/*.go"}
+
+// Kinds are every kind, source kinds first, in Java's order.
+var Kinds = []Kind{
+	{
+		// The service reads the siblings' releases and sets the gitlinks; no
+		// step runs repository code, so no memory.
+		Name: "estate-pins", Label: "Estate pins", Stage: StageSource, Inputs: []string{".gitmodules"}, Bump: true,
+	},
+	{
+		Name: "dependency-bump", Label: "Dependency bump", Stage: StageSource,
+		Paths: []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/Dockerfile",
+			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum"},
+		Inputs: []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/Dockerfile",
+			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum", ".gitmodules", ".config/qits/maintenance.yml",
+			".config/qits/repository.yml"},
+		// npm install --package-lock-only and go mod tidy: a light install.
+		// Its run is not ported yet (Java's dependency-bump.sh resolves
+		// versions with a token beside the repository's code); an owed bump
+		// fails, naming that, so the gate stays closed.
+		MemoryMB: 2000, TimeoutSeconds: 1800, Bump: true,
+	},
+	{
+		Name: "screenshot-baselines", Label: "Screenshot baselines", Stage: StageDerived,
+		Paths: []string{"**/__screenshots__/**", "**/testing/browser/renderer.txt", "**/testing/browser/routes.json",
+			"**/testing/browser/freezes/**"},
+		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
+		// npm ci and a headless browser rendering every spec.
+		MemoryMB: 6000, TimeoutSeconds: 1800, QitsCli: true, Script: script("screenshot-baselines"),
+	},
+	{
+		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**"},
+		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
+		// The CLI's build (tapes/prepare.sh), vhs, ttyd, ffmpeg and a chromium.
+		MemoryMB: 6000, TimeoutSeconds: 3600, Image: dsl.ImagePrefix + "vhs-base:latest", Script: script("cli-tapes"),
+	},
+	{
+		Name: "entity-diagram", Label: "Entity diagram", Stage: StageDerived, Paths: []string{"docs/database/**"},
+		Inputs: sourceInputs, CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
+		// One test run (Maven or go test) and the qits CLI.
+		MemoryMB: 3000, TimeoutSeconds: 1800, QitsCli: true, Script: script("entity-diagram"),
+	},
+	{
+		Name: "entity-exposure", Label: "Entity exposure", Stage: StageDerived,
+		Inputs: append(append([]string{}, sourceInputs...), dsl.ReleasePath), Admits: []string{admitAgent, admitPerson},
+		// One test run: EntityExposureTest or TestEntityExposure.
+		MemoryMB: 3000, TimeoutSeconds: 1800, User: dsl.DefaultUser, Script: script("entity-exposure"),
+	},
+	{
+		Name: "golden-recordings-maven", Label: "Golden recordings (maven)", Stage: StageDerived, Paths: []string{"pacts/*.json"},
+		Inputs: goldenInputs,
+		// The service's whole surefire suite, Quarkus tests included.
+		MemoryMB: 6000, TimeoutSeconds: 2400, User: dsl.DefaultUser, Script: script("golden-recordings-maven"),
+	},
+	{
+		Name: "golden-recordings-npm", Label: "Golden recordings (npm)", Stage: StageDerived, Paths: []string{"pacts/*.json"},
+		Inputs: goldenInputs,
+		// npm ci and the jsdom unit tests.
+		MemoryMB: 2500, TimeoutSeconds: 1800, Script: script("golden-recordings-npm"),
+	},
+}
+
+// KindOf finds a kind by name.
+func KindOf(name string) (Kind, bool) {
+	for _, k := range Kinds {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return Kind{}, false
+}
+
+// DefaultEntitiesPath is where the entity map is when release.yml names no
+// other (Java contracts.entities).
+const DefaultEntitiesPath = "docs/entities.json"
+
+// The steps of a kind, in the automation phase.
+const (
+	runPrefix     = "run "
+	publishPrefix = "publish "
+)
+
+// RunStep and PublishStep name a kind's two steps.
+func RunStep(kind string) string     { return runPrefix + kind }
+func PublishStep(kind string) string { return publishPrefix + kind }
+
+// KindOfStep is the kind a step of the automation phase belongs to.
+func KindOfStep(name string) (kind string, publish bool) {
+	if k, ok := strings.CutPrefix(name, publishPrefix); ok {
+		return k, true
+	}
+	return strings.TrimPrefix(name, runPrefix), false
+}
+
+// Steps are a kind's steps: its run (the repository's code, no token,
+// the kind's memory) when it has one, then the publish step (the platform's,
+// this service's binary in toolsImage, 0 MB, the only one with a token).
+func Steps(k Kind, toolsImage string) []dsl.PlanStep {
+	var steps []dsl.PlanStep
+	if k.Script != "" {
+		image, user := k.Image, k.User
+		if image == "" {
+			image = dsl.DefaultImage
+		}
+		if user == "" {
+			user = dsl.DefaultUser
+		}
+		steps = append(steps, dsl.PlanStep{
+			Phase: dsl.Automation, Name: RunStep(k.Name), Owner: dsl.OwnerPlatform, Image: image, User: user,
+			TimeoutSeconds: k.TimeoutSeconds, MemoryMB: k.MemoryMB, LimitMB: k.MemoryMB, QitsCli: k.QitsCli, Script: k.Script,
+		})
+	}
+	steps = append(steps, dsl.PlanStep{
+		Phase: dsl.Automation, Name: PublishStep(k.Name), Owner: dsl.OwnerPlatform, Image: toolsImage, User: dsl.DefaultUser,
+		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: "exec qits-release-service " + PublishCommand + "\n",
+	})
+	return steps
+}

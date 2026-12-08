@@ -12,8 +12,8 @@ import (
 )
 
 // archetypeOutcome is what a fold of an archetype reaches when every step
-// that runs passes, with the service as it is deployed: no Builtins (the
-// output checks are qits-3378) and no BuildKit builder (qits-3379).
+// that runs passes, with the service as it is deployed: no BuildKit
+// builder (qits-3379).
 type archetypeOutcome struct {
 	verdict, reason, step string
 }
@@ -23,7 +23,7 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"go-library":    {requests.VerdictGreen, "", ""},
 	"npm-library":   {requests.VerdictGreen, "", ""},
 	"spa-frontend":  {requests.VerdictGreen, "", ""},
-	"app":           {requests.VerdictBlocked, checkout.StepOwed, "build/check screenshot-baselines"},
+	"app":           {requests.VerdictGreen, "", ""},
 	"go-service":    {requests.VerdictBlocked, checkout.FailBuildkit, "build/build image"},
 	"java-service":  {requests.VerdictBlocked, checkout.FailBuildkit, "build/build image"},
 	"daemon":        {requests.VerdictBlocked, checkout.FailBuildkit, "build/build daemon"},
@@ -35,7 +35,6 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 // archetype, folded once, with the service as deployed.
 func archetypeFold(t *testing.T, name string) (*fixture, string, string) {
 	f := newFixture(t)
-	f.s.Builtins = nil
 	f.repo.Commit("main", ".config/qits/release.yml", "archetype: "+name+"\nartifacts: []\n")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
 	r, sha := f.folded()

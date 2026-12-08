@@ -1,0 +1,133 @@
+package checkout_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+)
+
+// rules answers a kind's publish rules: the entity map only.
+type rules struct{}
+
+func (rules) Rules(_ context.Context, _ store.ReleaseRequest, a store.ReleaseAutomation) (automations.Rules, error) {
+	return automations.Rules{Kind: a.Kind, Paths: []string{"docs/entities.json"}, Item: "qits-1"}, nil
+}
+
+// automation runs kind at the request's fold with script as its run step,
+// the real publish step after it, and waits for its outcome.
+func (f *fixture) automation(r store.ReleaseRequest, kind, script string) automations.Outcome {
+	f.t.Helper()
+	sha := f.mergedSha(r.ID)
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: kind + sha[:8], RequestID: r.ID, Sha: sha, Kind: kind,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.AutomationSteps = func(k string) ([]dsl.PlanStep, bool) {
+		return automations.Steps(automations.Kind{Name: k, Script: script, MemoryMB: 100, TimeoutSeconds: 60}, f.s.ToolsImage), true
+	}
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var o automations.Outcome
+	f.until("the automation ended", func() bool {
+		o, err = f.s.Outcome(f.ctx, r.ID, kind, gen)
+		return err == nil && o.Done
+	})
+	return o
+}
+
+// A kind's run writes its output with no token; its publish step commits
+// that output alone and pushes it to the kind's own branch, and the run's
+// outcome names the commit.
+func TestAnAutomationCommitsAndPushesItsOutput(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	o := f.automation(r, "entity-exposure", "test -z \"${QITS_TOKEN:-}\" || exit 9\nmkdir -p docs\necho '{\"a\":1}' > docs/entities.json\necho x > stray.txt\n")
+	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil || !slices.Equal(o.Summary.Paths, []string{"docs/entities.json"}) {
+		t.Fatalf("%+v %+v", o.Failure, o.Summary)
+	}
+	branch := requests.AutomationBranch(r, "entity-exposure")
+	if head := f.repo.Head(branch); head != *o.Summary.Commit {
+		t.Fatalf("%s: %s, want %s", branch, head, *o.Summary.Commit)
+	}
+	if files := gitserver.Git(t, f.repo.Bare(), "show", "--name-only", "--format=", *o.Summary.Commit); strings.TrimSpace(files) != "docs/entities.json" {
+		t.Fatalf("the commit holds %q", files)
+	}
+	noToken(t, f.sys.volume)
+}
+
+// A run that fails is the outcome's failure, its step and exit code named;
+// an older move reads as moved on; Stop ends the steps.
+func TestAnAutomationThatFails(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	o := f.automation(r, "cli-tapes", "echo broken >&2\nexit 3\n")
+	if o.Failure == nil || o.Failure.Step != "automation/run cli-tapes" || o.Failure.ExitCode == nil || *o.Failure.ExitCode != 3 {
+		t.Fatalf("%+v", o.Failure)
+	}
+	// Another move of the worktree: the older generation reads as moved on.
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, "cli-tapes", f.mergedSha(r.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := f.s.Outcome(f.ctx, r.ID, "cli-tapes", gen-1); o.Failure == nil || !strings.Contains(o.Failure.Excerpt, "moved on") {
+		t.Fatalf("%+v", o)
+	}
+	if err := f.s.Stop(f.ctx, r.ID, "cli-tapes"); err != nil {
+		t.Fatal(err)
+	}
+	if kinds, err := f.s.CheckedOutputs(f.ctx, r, f.mergedSha(r.ID)); err != nil || len(kinds) != 0 {
+		t.Fatalf("%v %v", kinds, err)
+	}
+}
+
+// The catalogue's steps of a kind: its run and its publish step, after the
+// qits CLI when the kind needs it; with no tools image the plan fails.
+func TestTheCataloguesAutomationSteps(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-diagram", f.mergedSha(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindAutomation)
+	var names []string
+	for _, s := range f.steps(r.ID) {
+		if s.WorktreeID == w.ID {
+			names = append(names, s.Phase+"/"+s.Step)
+		}
+	}
+	for _, want := range []string{"dependencies/" + dsl.CliStep().Name, "automation/run entity-diagram", "automation/publish entity-diagram"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("%s not in %v", want, names)
+		}
+	}
+	f.s.ToolsImage = ""
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "cli-tapes", f.mergedSha(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	for _, wt := range f.view(r.ID).Worktrees {
+		if strings.Contains(wt.Path, "/auto/cli-tapes-") && (wt.State != checkout.Failed || !strings.Contains(detail(wt.Detail), "QITS_RELEASE_TOOLS_IMAGE")) {
+			t.Fatalf("%+v", wt)
+		}
+	}
+}

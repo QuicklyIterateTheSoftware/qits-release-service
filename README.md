@@ -5,12 +5,12 @@ release code of the Java qits-projects, the release automations of qits-maintena
 The goal: a new push builds at once, because the checkout and the dependencies are already there.
 
 **What runs today:** the skeleton (qits-3374), release requests (qits-3375), the standing
-checkout (qits-3376) and builds, gates and approval (qits-3377). A request can be opened, joined,
+checkout (qits-3376), builds, gates and approval (qits-3377) and the automations (qits-3378). A request can be opened, joined,
 moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
 worktree per fold, source and automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
-approval move the request to `READY`. Automations and the release itself come with qits-3378 to
-qits-3380; until then their routes answer 501.
+approval move the request to `READY`. The automations run as steps of the request and fold their
+output in. The release itself comes with qits-3379 and qits-3380; until then its routes answer 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -84,8 +84,8 @@ once on every request change:
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps' leases end and the volume is let go; a volume still in use is asked again.
-2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) and each automation's
-   (`/workspace/auto/<kind>-<hash>`) move to the fold commit, each source's
+2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
+   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
    worktree. A branch name a step does not take folds, but its worktree is not checked out.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
@@ -129,8 +129,13 @@ roles.
   summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
   run" while the event prefix is set.
-- **The other builtins** (`check <kind>`) run through the `checkout.Builtins` seam. None is built
-  yet, so each is OWED.
+- **The output checks** (`check <kind>`, Java qits-1179). A build step that declares
+  `check-outputs: [<kind>]` runs the kind's script, verbatim, after its own, with the larger of the
+  two memories. Then `check <kind>` (`check-outputs`) compares the worktree's files under the kind's
+  paths with what the fold holds, which this service reads from the githost and hands the step in
+  `QITS_CHECK_MANIFEST`. A difference fails it as stale, the paths named; QA never commits the
+  output. It reads the worktree only as files, never the volume's git.
+- **Other builtins** (the publish phase's, qits-3379) are OWED.
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
@@ -138,7 +143,7 @@ roles.
   ends the old fold's running build and supersedes its verdict; it starts again from the dependency
   key check, so nothing unchanged is fetched again.
 - **The gates** of each fold, in Java's order, each with its own state per fold
-  (`release_gate`): automations (qits-3378 plugs in; until then none is owed), upstream in flight
+  (`release_gate`): automations (below), upstream in flight
   (Java epic qits-897), the build, and approval. A failed automation, a red build or a decline
   makes the request `REJECTED`; all passed makes it `READY`, which hands it to the `Releaser`
   (qits-3379; until then it only logs). An earlier `READY` request of the repository and an owed
@@ -157,6 +162,36 @@ each, and the memory each build step leases, with the ten archetypes rewritten i
 repository's own changes go in `.config/qits/release-steps.yml`. Nothing runs a plan yet
 (qits-3376, qits-3377, qits-3379). `docs/release-dsl.md` describes the format.
 
+## Automations
+
+`internal/automations` (feature qits-3378): the release-request automations of qits-maintenance,
+as steps of the request.
+
+- **Decided per fold.** For each new fold the service decides every kind (`release_automation`):
+  not applicable, deferred (QA checks it), carried over from the last fold (Java's rule: it was
+  fresh or committed there and the fold changed none of its inputs, or only automation output), or
+  owed a run. The derived kinds wait for the source kinds. Three automation-only folds in a row fail
+  the kinds that keep changing (Java's breaker).
+- **A run** moves the kind's worktree to the fold and runs, after the checkout and dependency steps,
+  `run <kind>` (the Java kind's script, the repository's code, the kind's memory, no token), then
+  `publish <kind>` (this service's binary in the tools image, 0 MB). The publish step fetches the
+  fold from the githost into a fresh repository of its own, reads the worktree only as files,
+  refuses a path outside the kind's allowlist, a link, a non-file or a file over the cap (each named),
+  commits with Java's author and subject, and pushes only to `rel/<request>/auto/<kind>` with a
+  token commissioned for that ref alone. The token never reaches the step that runs repository code.
+- **Folded in.** The kind's branch joins the next fold of the request as one more input of the
+  githost's merge, in the same round as the sources. Nothing joins a Java request; nothing is pushed
+  to `maintenance/…` or `main`. A branch that does not fold fails the kind; the sources fold again
+  without it. The fold that takes it in changes only the kind's output, so the kind carries over:
+  a fixed point after one round.
+- **The gate** (`requests.StoredAutomations`): pending while a kind is undecided, runs, waits or
+  committed output the next fold takes in; failed when one failed and was not waived; passed
+  otherwise. Output that needs a person or an agent (screenshot baselines, CLI tapes, the entity
+  diagram, the entity map) is an `automation:<kind>` approval requirement.
+- **Not ported yet:** the dependency bump's run (Java's script resolves versions with a token beside
+  the repository's code): an owed bump fails, naming that. The estate pins need no run step: this
+  service reads each sibling's newest release from the githost.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
@@ -170,7 +205,7 @@ feature that implements it.
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH and DEPLOY answer 501 for qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
-| `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers` | 3 | qits-3378 |
+| `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
@@ -199,7 +234,9 @@ Where the served APIs differ from Java:
   it the list holds the open requests.
 - A project's list for an unknown project is an empty list, not 404.
 - A request carries its fold's gates (`qualityGates`), `buildVerdict` (new) and approval fields;
-  no automation or release fields yet.
+  no release fields yet. The automations are read with `GET …/{requestId}/automations`.
+- `POST …/release-requests` takes `changes` (the dependencies a bump moves) from `qits:system`
+  only: qits-maintenance asks for a request that carries an owed bump this way; anyone else is 403.
 
 ## Who may do what
 

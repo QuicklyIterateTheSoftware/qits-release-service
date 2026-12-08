@@ -19,7 +19,6 @@ package checkout
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -117,18 +116,6 @@ type Gates interface {
 	EvaluateAll(ctx context.Context) error
 }
 
-// Builtins runs the builtin steps this service does itself, on the files
-// of the fold at sha (check outputs: qits-3378). It answers ErrNotBuiltin
-// for a builtin it does not run: that step is OWED, and the fold's verdict
-// stays BLOCKED. A builtin that reads the worktree is not one: it runs in a
-// container (dsl.ToolStep).
-type Builtins interface {
-	Run(ctx context.Context, r store.ReleaseRequest, sha string, step dsl.PlanStep) (passed bool, detail string, err error)
-}
-
-// ErrNotBuiltin: Builtins does not run this builtin.
-var ErrNotBuiltin = errors.New("checkout: this builtin is not run here yet")
-
 // Service runs the standing checkouts.
 type Service struct {
 	DB      *db.Pool
@@ -141,8 +128,12 @@ type Service struct {
 	Platform    Platform
 	// Gates decide when a fold's build starts, and read its verdict.
 	Gates Gates
-	// Builtins runs the builtin steps; nil runs none, and each is OWED.
-	Builtins Builtins
+	// Automations derive what an automation's publish step may commit; nil
+	// fails every publish step (feature qits-3378).
+	Automations AutomationRules
+	// AutomationSteps, when set, answers a kind's steps in place of the
+	// catalogue's (a test's kinds).
+	AutomationSteps func(kind string) ([]dsl.PlanStep, bool)
 	// Reports sends what `submit reports` collected; nil is UnsentReports
 	// in the shadow run.
 	Reports Reports

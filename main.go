@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"syscall"
 	"time"
 
@@ -57,10 +58,13 @@ func main() {
 // container with no token (feature qits-3377), by the name dsl.ToolCommand
 // gives it.
 var tools = map[string]tool.Main{
-	origins.Command:     origins.Main,
-	consistency.Command: consistency.Main,
-	parity.Command:      parity.Main,
-	reports.Command:     reports.Main,
+	origins.Command:            origins.Main,
+	consistency.Command:        consistency.Main,
+	parity.Command:             parity.Main,
+	reports.Command:            reports.Main,
+	automations.PublishCommand: automations.PublishMain,
+	automations.StageCommand:   automations.StageMain,
+	automations.CheckCommand:   automations.CheckMain,
 }
 
 // command runs the binary's command args names, when it names one. ok says
@@ -167,6 +171,11 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	co.Platform, co.System = platform, sys
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
+	// The automations (qits-3378): decided per fold, run as steps of the
+	// standing checkout, folded in by the requests' folder.
+	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log}
+	co.Automations = au
+	rr.Automations = requests.StoredAutomations{Service: rr}
 	co.Reports = checkout.UnsentReports{EventPrefix: cfg.EventPrefix}
 	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
 	// A request change kicks the standing checkout: a new request gets its
@@ -180,6 +189,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	go bus.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
+	go au.Run(ctx, cfg.StepInterval)
 
 	d := &app.Deps{
 		Config:   cfg,

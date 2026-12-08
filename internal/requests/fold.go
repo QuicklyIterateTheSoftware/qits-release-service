@@ -66,8 +66,22 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		return false, err
 	}
 	branches := branchesOf(sources, r.MainBranch)
-	refs := make([]string, len(branches))
-	for i, b := range branches {
+	// The automations' output at the request's fold, each on its own
+	// branch, folds in with the sources in the same round (qits-3378). Its
+	// commit's parent is the fold, so with no source moved the githost
+	// fast-forwards to it.
+	var autos []store.ReleaseAutomation
+	if r.MergedSha != nil {
+		if autos, err = q.ListAutomationsToFold(ctx, store.ListAutomationsToFoldParams{RequestID: id, Sha: *r.MergedSha}); err != nil {
+			return false, err
+		}
+	}
+	all := slices.Clone(branches)
+	for _, a := range autos {
+		all = append(all, AutomationBranch(r, a.Kind))
+	}
+	refs := make([]string, len(all))
+	for i, b := range all {
 		refs[i] = "refs/heads/" + b
 	}
 	m := githost.Merge{
@@ -92,12 +106,22 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		}
 		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
-		heads := headsOf(branches, res)
+		heads := headsOf(all, res)
 		after := cur
 		switch {
 		case mergeErr != nil:
 			fold.Outcome, fold.Detail = FoldUnreachable, ptr(clip(mergeErr.Error()))
 			retry = true
+		case res.Outcome == githost.Conflicted && isAuto(autos, r, conflictHead(res.Conflict)),
+			res.Outcome == githost.MissingSource && isAuto(autos, r, strings.TrimPrefix(res.Source, "refs/heads/")):
+			// An automation's output does not fold: it fails, and the sources
+			// fold again without it.
+			fold.Outcome, fold.Detail = FoldUnreachable, ptr("an automation's output did not fold; the sources fold again without it")
+			return failAutos(ctx, q, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
+				fold.Heads, _ = json.Marshal(heads)
+				_, err := q.InsertFold(ctx, fold)
+				return err
+			})
 		case res.Outcome == githost.Conflicted:
 			fold.Outcome, fold.Conflict = FoldConflicted, res.Conflict
 			after.State, after.Conflict, after.Detail = Conflicted, res.Conflict, ptr(conflictSentence(res.Conflict))
@@ -124,6 +148,13 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		for _, h := range heads {
 			if h.SHA != nil {
 				if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: h.Branch, HeadSha: h.SHA}); err != nil {
+					return err
+				}
+			}
+		}
+		if res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource {
+			for _, a := range autos {
+				if err := q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: a.ID, FoldedSha: ptr(res.SHA), UpdatedAt: finished}); err != nil {
 					return err
 				}
 			}
@@ -297,4 +328,40 @@ func clip(s string) string {
 		return s[:1000] + "…"
 	}
 	return s
+}
+
+// AutomationBranch is a kind's own branch of the request:
+// rel/<qualified id>/auto/<kind>.
+func AutomationBranch(r store.ReleaseRequest, kind string) string {
+	return strings.TrimSuffix(r.FoldBranch, "/fold") + "/auto/" + kind
+}
+
+// isAuto says whether a branch is one of the automations' being folded in.
+func isAuto(autos []store.ReleaseAutomation, r store.ReleaseRequest, branch string) bool {
+	return slices.ContainsFunc(autos, func(a store.ReleaseAutomation) bool { return AutomationBranch(r, a.Kind) == branch })
+}
+
+// conflictHead is the branch a conflict names first.
+func conflictHead(raw []byte) string {
+	var c conflictView
+	_ = json.Unmarshal(raw, &c)
+	if len(c.Conflicts) == 0 {
+		return ""
+	}
+	return strings.TrimPrefix(c.Conflicts[0].Head, "refs/heads/")
+}
+
+// failAutos fails the automations whose output did not fold; the fold
+// stays owed, so the folder folds the sources again without them.
+func failAutos(ctx context.Context, q *store.Queries, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
+	if err := record(); err != nil {
+		return err
+	}
+	for _, a := range autos {
+		if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: ptr(why), Generation: a.Generation,
+			ResultSha: a.ResultSha, Paths: a.Paths, Failure: a.Failure, Changes: a.Changes, UpdatedAt: at}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
