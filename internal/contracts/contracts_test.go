@@ -27,6 +27,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
+	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
+	"qits.wohlben.eu/qits-system-golib/leasepact"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -54,7 +56,47 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			},
 		}),
 		githostPact(t),
+		systemPact(t),
 	}
+}
+
+// systemCalls are the qits-system calls of internal/system, made through
+// qits-system-golib's leases client.
+var systemCalls = []leasepact.Call{
+	leasepact.HoldWorkVolume, leasepact.PurgeWorkVolume, leasepact.CreateLease, leasepact.ListLeases,
+	leasepact.GetLease, leasepact.EndLease,
+}
+
+// systemPact is this service's calls to qits-system (internal/system), one
+// row per call and state, each binding the fields the checkout reads. The
+// driver's pass (internal/checkout) makes every one of them.
+func systemPact(t *testing.T) contracts.ConsumerPact {
+	pass := contracts.OnSchedule("checkout.Service.Pass")
+	const exited = "an exited release lease"
+	return leasepact.Pact(t, systemgoldenmasters.FS,
+		// A request's volume, held when it opens; held again is no error.
+		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new"},
+		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.HoldWorkVolume, Variant: "held"},
+		// Released when the request ends; the answer is not read.
+		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.PurgeWorkVolume, Reads: []string{}},
+		// A step's lease, and the live lease of an owner ref whose create answer was lost.
+		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.CreateLease,
+			Reads: []string{"id", "ownerRef", "state"}},
+		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.ListLeases,
+			Reads: []string{"$[*].id", "$[*].ownerRef", "$[*].state"}},
+		// A step's lease, followed to its verdict.
+		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.GetLease, Variant: "queued",
+			Reads: []string{"id", "ownerRef", "state", "detail"}},
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.GetLease, Variant: "running",
+			Reads: []string{"id", "ownerRef", "state", "targetId"}},
+		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.GetLease, Variant: "exited",
+			Reads: []string{"id", "ownerRef", "state", "targetId", "exitCode", "oomKilled"}},
+		// A superseded step's lease, and an exited one once read; only the id and state are read.
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.EndLease, Variant: "superseded",
+			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},
+		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.EndLease, Variant: "exited",
+			Reason: "the step exited; its verdict is read", Reads: []string{"id", "state"}},
+	)
 }
 
 // githostPact is this service's calls to the githost (internal/githost), one
@@ -231,5 +273,6 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
+	contracts.Libraries = append(contracts.Libraries, leasepact.Library(systemCalls...))
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
 }

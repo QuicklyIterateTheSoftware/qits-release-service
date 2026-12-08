@@ -20,10 +20,13 @@ artifacts:
 #   platform libraries make (the idp; the eventstream publish and the release-branch-moves
 #   listener's catch-up reads), and the githost calls (internal/githost), built from the
 #   githost's Go golden masters. The githost's file diff is not pacted: it is recorded only
-#   without a parent, and this service always sends one.
+#   without a parent, and this service always sends one. The qits-system calls of internal/system
+#   (the request's work volume and its steps' RELEASE leases), built with qits-system-golib's
+#   leasepact from qits-system's Go golden masters.
 contracts:
   application: qits-release
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
+    qits-system-service: { packages: [maven] }

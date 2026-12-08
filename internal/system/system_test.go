@@ -1,0 +1,176 @@
+package system_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-system-golib/leases"
+)
+
+var ctx = context.Background()
+
+// fake is qits-system's lease and work-volume APIs, as far as the client
+// asks them, with what each call sent.
+type fake struct {
+	mu     sync.Mutex
+	asked  []string
+	bodies []string
+	answer map[string]func(w http.ResponseWriter)
+}
+
+func (f *fake) serve(t *testing.T) *system.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		key := r.Method + " " + r.URL.Path
+		f.mu.Lock()
+		f.asked = append(f.asked, key+"?"+r.URL.RawQuery)
+		f.bodies = append(f.bodies, string(b))
+		a := f.answer[key]
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if a == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		a(w)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := system.New(leases.Options{URL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func reply(status int, body string) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+const exited = `{"id":"l1","ownerRef":"step-1-1","state":"EXITED","targetId":"t1","exitCode":137,"oomKilled":true,"detail":"killed"}`
+
+// Every call reaches its API with what it sends, and reads the answer.
+func TestTheClientCallsQitsSystem(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"PUT /system/api/work-volumes/rel-a-rr-1":    reply(201, `{"workKey":"rel-a-rr-1","targetId":"t1","volumeName":"vol-1"}`),
+		"DELETE /system/api/work-volumes/rel-a-rr-1": reply(202, ``),
+		"POST /system/api/leases":                    reply(201, `{"id":"l1","ownerRef":"step-1-1","state":"QUEUED"}`),
+		"GET /system/api/leases": reply(200, `[{"id":"l0","ownerRef":"step-1-1","state":"ENDED"},`+
+			`{"id":"l2","ownerRef":"other","state":"RUNNING"},{"id":"l1","ownerRef":"step-1-1","state":"RUNNING"}]`),
+		"GET /system/api/leases/l1":    reply(200, exited),
+		"DELETE /system/api/leases/l1": reply(200, exited),
+	}}
+	c := f.serve(t)
+	v, err := c.HoldVolume(ctx, "rel-a-rr-1")
+	if err != nil || v != (system.Volume{WorkKey: "rel-a-rr-1", TargetID: "t1", VolumeName: "vol-1"}) {
+		t.Fatalf("%v %+v", err, v)
+	}
+	l, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-1-1", WorkKey: "rel-a-rr-1", ProjectID: "p1",
+		Image: "registry.qits.example/qits/build-images/ci-slot:latest", User: "build", Env: map[string]string{"QITS_RELEASE_STEP": "true"}})
+	if err != nil || l.ID != "l1" || l.State != system.Queued {
+		t.Fatalf("%v %+v", err, l)
+	}
+	var sent leases.CreateLease
+	if err := json.Unmarshal([]byte(f.bodies[1]), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.SlotType != leases.SlotRelease || sent.WorkKey != "rel-a-rr-1" || sent.ReleaseMemory == nil || *sent.ReleaseMemory != 0 ||
+		sent.Spec.User != "build" || sent.Spec.Env["QITS_RELEASE_STEP"] != "true" || sent.ProjectID != "p1" {
+		t.Fatalf("sent %s", f.bodies[1])
+	}
+	found, ok, err := c.FindStep(ctx, "step-1-1")
+	if err != nil || !ok || found.ID != "l1" {
+		t.Fatalf("%v %v %+v", err, ok, found)
+	}
+	if _, ok, err := c.FindStep(ctx, "nobody"); err != nil || ok {
+		t.Fatalf("%v %v", err, ok)
+	}
+	got, ok, err := c.Step(ctx, "l1")
+	if err != nil || !ok || got.State != system.Exited || *got.ExitCode != 137 || !got.OOMKilled || got.Detail != "killed" || got.TargetID != "t1" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if _, ok, err := c.Step(ctx, "gone"); err != nil || ok {
+		t.Fatalf("a lease qits-system does not hold: %v %v", err, ok)
+	}
+	if err := c.EndStep(ctx, "l1", "superseded"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EndStep(ctx, "gone", "superseded"); err != nil {
+		t.Fatalf("ending a lease that is gone: %v", err)
+	}
+	if err := c.ReleaseVolume(ctx, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ReleaseVolume(ctx, "rel-gone"); err != nil {
+		t.Fatalf("releasing a volume not held: %v", err)
+	}
+	if _, err := c.LogPage(ctx, "l1", ""); !errors.Is(err, system.ErrLogNotConnected) {
+		t.Fatalf("the log read is a stub: %v", err)
+	}
+	want := []string{
+		"PUT /system/api/work-volumes/rel-a-rr-1?", "POST /system/api/leases?", "GET /system/api/leases?",
+		"GET /system/api/leases?", "GET /system/api/leases/l1?", "GET /system/api/leases/gone?",
+		"DELETE /system/api/leases/l1?reason=superseded", "DELETE /system/api/leases/gone?reason=superseded",
+		"DELETE /system/api/work-volumes/rel-a-rr-1?", "DELETE /system/api/work-volumes/rel-gone?",
+	}
+	if strings.Join(f.asked, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("asked:\n%s", strings.Join(f.asked, "\n"))
+	}
+}
+
+// Every refusal comes back as qits-system's, and the helpers tell them apart.
+func TestRefusals(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"PUT /system/api/work-volumes/rel-x":    reply(409, `{"code":"NO_RELEASE_TARGET","message":"no target"}`),
+		"DELETE /system/api/work-volumes/rel-x": reply(409, `{"code":"WORK_VOLUME_IN_USE","message":"in use"}`),
+		"POST /system/api/leases":               reply(409, `{"code":"LEASE_EXISTS","message":"exists"}`),
+		"GET /system/api/leases":                reply(503, ``),
+		"GET /system/api/leases/l1":             reply(500, ``),
+		"DELETE /system/api/leases/l1":          reply(403, `{"code":"NOT_YOUR_LEASE"}`),
+	}}
+	c := f.serve(t)
+	if _, err := c.HoldVolume(ctx, "rel-x"); err == nil || system.Permanent(err) || system.Exists(err) {
+		t.Fatalf("%v", err)
+	}
+	if err := c.ReleaseVolume(ctx, "rel-x"); !system.InUse(err) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := c.StartStep(ctx, system.StepLease{}); !system.Exists(err) || system.Permanent(err) {
+		t.Fatalf("%v", err)
+	}
+	if _, _, err := c.FindStep(ctx, "o"); err == nil {
+		t.Fatal("a list qits-system refused")
+	}
+	if _, _, err := c.Step(ctx, "l1"); err == nil || system.Permanent(err) {
+		t.Fatalf("%v", err)
+	}
+	if err := c.EndStep(ctx, "l1", ""); !system.Permanent(err) {
+		t.Fatalf("%v", err)
+	}
+	if system.Permanent(errors.New("plain")) || system.Exists(nil) {
+		t.Fatal("only qits-system's refusals are classified")
+	}
+	if !system.Permanent(system.Refusal("x", 400, "IMAGE_NOT_ALLOWED")) || system.Permanent(system.Unreachable("x")) {
+		t.Fatal("the fakes' refusals")
+	}
+}
+
+// Without an address there is no client.
+func TestNewNeedsAnAddress(t *testing.T) {
+	t.Setenv("QITS_SYSTEM_URL", "")
+	t.Setenv("QITS_DOMAIN", "")
+	if _, err := system.New(leases.Options{}); err == nil {
+		t.Fatal("a client without an address")
+	}
+}
