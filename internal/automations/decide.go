@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -110,6 +111,25 @@ type Service struct {
 	// Registries, when set, are the npm origins a bump's run is told in
 	// place of the domain's (a test's own registry).
 	Registries func() (registry, mirror string)
+	// Events publishes each row's change (ReleaseRequestAutomationChanged).
+	Events *events.Publisher
+}
+
+// changed publishes a's row as it now stands, its detail redacted.
+func (s *Service) changed(ctx context.Context, a store.ReleaseAutomation) {
+	_ = s.Events.Publish(ctx, events.NameAutomationChanged, a.UpdatedAt, AutomationEvent(a))
+}
+
+// AutomationEvent is the event of a's row as it stands, its detail
+// redacted.
+func AutomationEvent(a store.ReleaseAutomation) events.AutomationChanged {
+	var detail *string
+	if a.Detail != nil {
+		d := redact(*a.Detail)
+		detail = &d
+	}
+	return events.AutomationChanged{ReleaseRequestID: a.RequestID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
+		State: a.State, Detail: detail, ResultSha: a.ResultSha, ChangedAt: events.Instant(a.UpdatedAt)}
 }
 
 // Changelogs reads one published changelog; changelogs.ErrNotFound when
@@ -271,9 +291,13 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		if k.Name == "dependency-bump" && facts.bump != nil {
 			changes = facts.bump
 		}
-		if _, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
-			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
+			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if err == nil {
+			s.changed(ctx, row)
 		}
 	}
 	var prevSha *string
@@ -290,6 +314,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		return err
 	}
 	for _, a := range ended {
+		s.changed(ctx, a)
 		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
 			return err
 		}

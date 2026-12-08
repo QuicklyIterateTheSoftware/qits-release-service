@@ -103,7 +103,10 @@ Nothing here pushes, tags, merges or publishes. A failed step keeps the newest 6
 redacted, read from qits-system before its lease ends.
 
 Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
-prefix. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
+prefix. Each change of an automation's row (qits-3378) goes out as
+`ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
+its redacted detail and its commit. The events pact holds no name: qits-events' golden masters
+replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
 ## Builds, gates and approval

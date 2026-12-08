@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -317,6 +318,11 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 			}
 			if a.State != "FAILED" || !strings.Contains(*a.Detail, "does not fold") {
 				t.Fatalf("%+v", a)
+			}
+			// The failure goes out, after the fold's write.
+			sent := env.Bus.Of(events.NameAutomationChanged)
+			if len(sent) != 1 || sent[0].Payload.(events.AutomationChanged).State != "FAILED" || sent[0].Payload.(events.AutomationChanged).AutomationID != a.ID {
+				t.Fatalf("%+v", sent)
 			}
 			// The sources fold again without it.
 			if _, err := s.Fold(ctx, v.ID); err != nil {

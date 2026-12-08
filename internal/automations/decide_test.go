@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/testdb"
@@ -515,4 +518,54 @@ func TestTheCommitIsProvenFromTheGithost(t *testing.T) {
 	if a := w.row(sha1Fold, "entity-exposure"); a.State != Running {
 		t.Fatalf("%+v", a)
 	}
+}
+
+// Every change of a row goes out as ReleaseRequestAutomationChanged under
+// the configured prefix: thin, its detail redacted; an update that changes
+// nothing publishes nothing.
+func TestAutomationChangesArePublished(t *testing.T) {
+	w := newWorld(t)
+	bus := &captured{}
+	w.s.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed("shadow.")}
+	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	got := map[string]events.AutomationChanged{}
+	for _, e := range bus.Events {
+		if e.Name != "shadow."+events.NameAutomationChanged {
+			t.Fatalf("%s", e.Name)
+		}
+		p := e.Payload.(events.AutomationChanged)
+		got[p.Kind+" "+p.State] = p
+	}
+	run, ok := got["cli-tapes "+Running]
+	if !ok || got["cli-tapes "+Requested].AutomationID != run.AutomationID || run.FoldSha != sha1Fold || run.ReleaseRequestID != "r" || got["estate-pins "+NotApplicable].Kind == "" {
+		t.Fatalf("%+v", got)
+	}
+	a := w.row(sha1Fold, "cli-tapes")
+	n := len(bus.Events)
+	if err := w.s.update(ctx, a, Running, *a.Detail, a.Generation, nil, nil); err != nil || len(bus.Events) != n {
+		t.Fatalf("an update that changed nothing published: %v", err)
+	}
+	// A new fold supersedes the rows of the old one: each goes out.
+	w.fold(sha2Fold, map[string]string{"tapes/prepare.sh": ""}, "src/main.go")
+	if !slices.ContainsFunc(bus.Events, func(e eventstream.Event) bool {
+		p := e.Payload.(events.AutomationChanged)
+		return p.FoldSha == sha1Fold && p.State == Superseded
+	}) {
+		t.Fatal("no superseded row went out")
+	}
+	if err := w.s.update(ctx, w.row(sha2Fold, "cli-tapes"), Failed, "the run printed Basic dXNlcjpzZWNyZXQ= at the end", a.Generation, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	last := bus.Events[len(bus.Events)-1].Payload.(events.AutomationChanged)
+	if last.State != Failed || *last.Detail != "the run printed <redacted> at the end" {
+		t.Fatalf("%+v", last)
+	}
+}
+
+// captured records what is published.
+type captured struct{ Events []eventstream.Event }
+
+func (c *captured) Publish(_ context.Context, e eventstream.Event) (string, error) {
+	c.Events = append(c.Events, e)
+	return "id", nil
 }

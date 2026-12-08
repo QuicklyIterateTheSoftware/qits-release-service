@@ -180,6 +180,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	rr.Automations = requests.StoredAutomations{Service: rr}
 	co.Reports = checkout.UnsentReports{EventPrefix: cfg.EventPrefix}
 	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
+	au.Events = co.Events
 	// A request change kicks the standing checkout: a new request gets its
 	// volume, a new fold moves its worktrees, at once.
 	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co}, Prefix: events.Fixed(cfg.EventPrefix), Log: log}

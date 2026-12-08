@@ -166,9 +166,15 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if paths == nil {
 		paths = []string{}
 	}
-	_, err := s.q().UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
+	row, err := s.q().UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
 		ResultSha: result, Paths: paths, Failure: failure, Changes: a.Changes, UpdatedAt: s.now()})
-	return err
+	if err != nil {
+		return err
+	}
+	if row.State != a.State || a.Detail == nil || *a.Detail != detail {
+		s.changed(ctx, row)
+	}
+	return nil
 }
 
 // Pin is one gitlink the estate pins move: a sibling's newest release.

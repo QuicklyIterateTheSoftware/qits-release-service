@@ -124,7 +124,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 			// An automation's output does not fold: it fails, and the sources
 			// fold again without it.
 			fold.Outcome, fold.Detail = FoldUnreachable, ptr("an automation's output did not fold; the sources fold again without it")
-			return failAutos(ctx, q, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
+			return failAutos(ctx, q, &box, s.Events, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
 				fold.Heads, _ = json.Marshal(heads)
 				_, err := q.InsertFold(ctx, fold)
 				return err
@@ -362,15 +362,19 @@ func conflictHead(raw []byte) string {
 
 // failAutos fails the automations whose output did not fold; the fold
 // stays owed, so the folder folds the sources again without them.
-func failAutos(ctx context.Context, q *store.Queries, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
+func failAutos(ctx context.Context, q *store.Queries, box *outbox, pub *events.Publisher, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
 	if err := record(); err != nil {
 		return err
 	}
 	for _, a := range autos {
-		if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: ptr(why), Generation: a.Generation,
-			ResultSha: a.ResultSha, Paths: a.Paths, Failure: a.Failure, Changes: a.Changes, UpdatedAt: at}); err != nil {
+		row, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: ptr(why), Generation: a.Generation,
+			ResultSha: a.ResultSha, Paths: a.Paths, Failure: a.Failure, Changes: a.Changes, UpdatedAt: at})
+		if err != nil {
 			return err
 		}
+		box.add(func(ctx context.Context) {
+			_ = pub.Publish(ctx, events.NameAutomationChanged, at, automations.AutomationEvent(row))
+		})
 	}
 	return nil
 }
