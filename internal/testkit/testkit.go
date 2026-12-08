@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,11 +41,41 @@ import (
 // stopped after the tests.
 func Main(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
-// Idp is a fake qits-idp: discovery and JWKS, and Mint for bearers.
+// Idp is a fake qits-idp: discovery and JWKS, and Mint for bearers. For
+// the gate (qits-3260) it also has the client-credentials grant, which
+// accepts GrantClient (and the service's own client, for its own bearer),
+// and token introspection, which answers only the service's own client
+// (OwnClient) and knows only LiveToken and CIRunToken. Every credential is
+// judged here: there is no bypass.
 type Idp struct {
 	URL string
 	key *rsa.PrivateKey
+	// Grants and Introspections count the calls to those two APIs; Grants
+	// leaves out the service's own client.
+	Grants, Introspections atomic.Int32
+	srv                    *httptest.Server
 }
+
+// Close stops the fake idp before the test ends: idp out of reach.
+func (i *Idp) Close() { i.srv.Close() }
+
+// The credentials the fake idp knows for the gate.
+const (
+	// GrantClientID and GrantClientSecret are a client pair: the grant
+	// answers a qits:system JWT for them.
+	GrantClientID, GrantClientSecret = "tool-client", "tool-secret"
+	// OwnClientID and OwnClientSecret are the service's own idp client, the
+	// only one allowed to introspect.
+	OwnClientID, OwnClientSecret = "dev-qits-release", "secret"
+	// LiveToken is a qits_tok_ value introspection knows: an agent's or the
+	// qits CLI's QITS_TOKEN. It stands for a qits:agent JWT with
+	// LiveTokenSubject and the project claim "*".
+	LiveToken        = "qits_tok_live"
+	LiveTokenSubject = "live-token-subject"
+	// CIRunToken is a CI run's token (qits-ci mints one per run): it stands
+	// for a qits:ci-run JWT.
+	CIRunToken = "qits_tok_cirun"
+)
 
 // NewIdp starts a fake idp for the test.
 func NewIdp(t testing.TB) *Idp {
@@ -57,6 +88,7 @@ func NewIdp(t testing.TB) *Idp {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	idp.srv = srv
 	idp.URL = srv.URL + "/idp"
 	mux.HandleFunc("GET /idp/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": idp.URL, "jwks_uri": idp.URL + "/jwks"})
@@ -67,6 +99,40 @@ func NewIdp(t testing.TB) *Idp {
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
 			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
 		}}})
+	})
+	mux.HandleFunc("POST /idp/token", func(w http.ResponseWriter, r *http.Request) {
+		id, secret, _ := r.BasicAuth()
+		own := id == OwnClientID && secret == OwnClientSecret
+		if !own {
+			idp.Grants.Add(1)
+		}
+		if r.FormValue("grant_type") != "client_credentials" || !own && (id != GrantClientID || secret != GrantClientSecret) {
+			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+			return
+		}
+		tok, _ := idp.sign(nil, auth.RoleSystem)
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": 3600})
+	})
+	mux.HandleFunc("POST /idp/api/tokens/introspect", func(w http.ResponseWriter, r *http.Request) {
+		idp.Introspections.Add(1)
+		id, secret, _ := r.BasicAuth()
+		if id != OwnClientID || secret != OwnClientSecret {
+			http.Error(w, "not your API", http.StatusUnauthorized)
+			return
+		}
+		var in struct{ Token string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		var tok string
+		switch in.Token {
+		case LiveToken:
+			tok, _ = idp.sign(map[string]any{"sub": LiveTokenSubject, "project": "*"}, auth.RoleAgent)
+		case CIRunToken:
+			tok, _ = idp.sign(map[string]any{"sub": "ci-run-subject"}, "qits:ci-run")
+		default:
+			http.Error(w, "unknown token", http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"accessToken": tok, "expiresIn": 3600})
 	})
 	return idp
 }
@@ -84,6 +150,14 @@ func (i *Idp) Mint(t testing.TB, roles ...string) string {
 // project and git_refs, a preferred_username.
 func (i *Idp) MintWith(t testing.TB, claims map[string]any, roles ...string) string {
 	t.Helper()
+	s, err := i.sign(claims, roles...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (i *Idp) sign(claims map[string]any, roles ...string) (string, error) {
 	c := jwt.MapClaims{
 		"iss": i.URL, "aud": auth.Audience, "sub": "test-subject",
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
@@ -94,11 +168,7 @@ func (i *Idp) MintWith(t testing.TB, claims map[string]any, roles ...string) str
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
 	tok.Header["kid"] = "k1"
-	s, err := tok.SignedString(i.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return tok.SignedString(i.key)
 }
 
 // Database returns a pool on a fresh schema of the package's embedded

@@ -133,9 +133,9 @@ qits.wohlben.eu/qits-githost-golden-masters v0.20261208.101250 h1:ITDzsoy58JZun4
 qits.wohlben.eu/qits-githost-golden-masters v0.20261208.101250/go.mod h1:4J1X4u2pCFRMZ0G6jizptH9cMVMBrfjPFcZJrH7OtZM=
 qits.wohlben.eu/qits-idp-golden-masters v0.20261208.153828 h1:Ij18198y+lSC+hi2R5+6ngPY3LpoFlf8kdWAm+nI2QQ=
 qits.wohlben.eu/qits-idp-golden-masters v0.20261208.153828/go.mod h1:qcA0QBc/06Jogi7nphbvbiFzSCgJVPaRVzpjBmrzKB8=
-qits.wohlben.eu/qits-integrations-golib v0.20261208.162856 h1:L7NhHWmyMWPYd1gjiODThK52hTtCSF2CPV0OSOggApU=
-qits.wohlben.eu/qits-integrations-golib v0.20261208.162856/go.mod h1:CiStfu4z1L5qd0bX8GjnmAMLw02/eXVjGk9Mw6HN9X4=
+qits.wohlben.eu/qits-integrations-golib v0.20261208.172144 h1:kjVK8nW/TGCOarQPOumMzqzTiO20yk8xtQCMoJZ9gWw=
+qits.wohlben.eu/qits-integrations-golib v0.20261208.172144/go.mod h1:CiStfu4z1L5qd0bX8GjnmAMLw02/eXVjGk9Mw6HN9X4=
 qits.wohlben.eu/qits-system-golden-masters v0.20261208.144409 h1:2FqIVUqi1GbwmVTR1QR3n2OGi+PuMtWH+3saBwrKh/U=
 qits.wohlben.eu/qits-system-golden-masters v0.20261208.144409/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
-qits.wohlben.eu/qits-system-golib v0.20261208.131115 h1:hhNAxhKElyORH87yuyNIPZh3ClyK/YKimRbafJfFH68=
-qits.wohlben.eu/qits-system-golib v0.20261208.131115/go.mod h1:m8WEv2ChFbwvAeN/R37T4eB+mBrHATl+BP0FmhYu7oY=
+qits.wohlben.eu/qits-system-golib v0.20261208.165747 h1:HdMlNAboJf0w34IUSudcwDMEwKujHoo26YCgl+EET6c=
+qits.wohlben.eu/qits-system-golib v0.20261208.165747/go.mod h1:XEVPzuz1YsUXplwu/4DjUEVYX7rOb1XwHEqFMGfsoVU=
