@@ -1,0 +1,107 @@
+-- name: GetAutomation :one
+select * from release_automation where request_id = $1 and sha = $2 and kind = $3;
+
+-- name: GetAutomationByID :one
+select * from release_automation where id = $1;
+
+-- name: ListAutomationsAt :many
+-- Every kind's row at one fold of a request, by kind.
+select * from release_automation where request_id = $1 and sha = $2 order by kind;
+
+-- name: InsertAutomation :one
+-- A kind's row at a fold. A row already there is kept as it is: nothing is
+-- answered then.
+insert into release_automation (id, request_id, sha, kind, state, detail, trigger, changes, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+on conflict (request_id, sha, kind) do nothing
+returning *;
+
+-- name: UpdateAutomation :one
+update release_automation
+set state = $2, detail = $3, generation = $4, result_sha = $5, paths = $6, failure = $7, changes = $8, updated_at = $9
+where id = $1
+returning *;
+
+-- name: RequestAutomationAgain :one
+-- Owes a kind's row a run again (regenerate): REQUESTED, with no outcome.
+update release_automation
+set state = 'REQUESTED', trigger = 'MANUAL', attempt = attempt + 1, detail = @detail::text, generation = null,
+    result_sha = null, paths = '{}', failure = null, folded_sha = null, updated_at = @at::timestamptz
+where id = @id::text
+returning *;
+
+-- name: ListLiveAutomations :many
+-- The rows that are still under way, with their request, oldest first.
+select sqlc.embed(a), sqlc.embed(r) from release_automation a
+join release_request r on r.id = a.request_id
+where a.state in ('REQUESTED', 'RUNNING', 'WAITING')
+order by a.created_at
+limit 500;
+
+-- name: ListAutomationsToFold :many
+-- The committed rows at a request's fold that no fold took in yet.
+select * from release_automation
+where request_id = $1 and sha = $2 and state = 'COMMITTED' and result_sha is not null and folded_sha is null
+order by kind;
+
+-- name: SetAutomationFolded :exec
+update release_automation set folded_sha = $2, updated_at = $3 where id = $1;
+
+-- name: SupersedeAutomations :many
+-- Ends the rows of a request's older folds that are still under way.
+update release_automation set state = 'SUPERSEDED', detail = @detail::text, updated_at = @at::timestamptz
+where request_id = @request_id::text and sha <> @sha::text and state in ('REQUESTED', 'RUNNING', 'WAITING', 'COMMITTED')
+  and folded_sha is null
+returning *;
+
+-- name: ListAutomationHistory :many
+-- A kind's rows across the request's folds, newest first.
+select a.* from release_automation a
+join release_automation_fold f on f.request_id = a.request_id and f.sha = a.sha
+where a.request_id = $1 and a.kind = $2
+order by f.decided_at desc
+limit $3;
+
+-- name: InsertAutomationFold :one
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
+values ($1, $2, $3, $4, $5)
+on conflict (request_id, sha) do nothing
+returning *;
+
+-- name: GetAutomationFold :one
+select * from release_automation_fold where request_id = $1 and sha = $2;
+
+-- name: ListFoldsToDecide :many
+-- The requests whose newest fold has no decision of its kinds yet.
+select r.* from release_request r
+where r.state = any(@states::text[]) and r.merged_sha is not null
+  and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha)
+order by r.updated_at
+limit 100;
+
+-- name: NewestDecidedFold :one
+-- The newest fold of a request whose kinds were decided, before sha.
+select * from release_automation_fold
+where request_id = $1 and sha <> $2
+order by decided_at desc
+limit 1;
+
+-- name: InsertWaiver :exec
+insert into release_automation_waiver (id, request_id, merged_sha, actor, reason, waived_at)
+values ($1, $2, $3, $4, $5, $6);
+
+-- name: WaiverAt :one
+-- The newest waiver of a fold.
+select * from release_automation_waiver where request_id = $1 and merged_sha = $2 order by waived_at desc limit 1;
+
+-- name: UpsertDependencyBump :one
+-- The bump qits-maintenance asks for; a newer ask replaces the changes.
+insert into release_dependency_bump (request_id, changes, asked_by, asked_at, opened)
+values ($1, $2, $3, $4, $5)
+on conflict (request_id) do update
+set changes = excluded.changes, asked_by = excluded.asked_by, asked_at = excluded.asked_at,
+    opened = release_dependency_bump.opened or excluded.opened
+returning *;
+
+-- name: GetDependencyBump :one
+select * from release_dependency_bump where request_id = $1;

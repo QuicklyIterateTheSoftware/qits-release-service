@@ -44,6 +44,42 @@ type ReleaseApprovalRequirement struct {
 	Detail          []string
 }
 
+type ReleaseAutomation struct {
+	ID         string
+	RequestID  string
+	Sha        string
+	Kind       string
+	State      string
+	Detail     *string
+	Trigger    string
+	Attempt    int32
+	Generation *int64
+	ResultSha  *string
+	Paths      []string
+	Failure    []byte
+	FoldedSha  *string
+	Changes    []byte
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type ReleaseAutomationFold struct {
+	RequestID      string
+	Sha            string
+	PreviousSha    *string
+	AutomationOnly bool
+	DecidedAt      time.Time
+}
+
+type ReleaseAutomationWaiver struct {
+	ID        string
+	RequestID string
+	MergedSha string
+	Actor     string
+	Reason    string
+	WaivedAt  time.Time
+}
+
 type ReleaseBuildVerdict struct {
 	RequestID string
 	Sha       string
@@ -53,6 +89,14 @@ type ReleaseBuildVerdict struct {
 	Detail    *string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type ReleaseDependencyBump struct {
+	RequestID string
+	Changes   []byte
+	AskedBy   string
+	AskedAt   time.Time
+	Opened    bool
 }
 
 type ReleaseGate struct {
