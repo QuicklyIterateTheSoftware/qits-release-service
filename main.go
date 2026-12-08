@@ -58,12 +58,12 @@ func main() {
 // container with no token (feature qits-3377), by the name dsl.ToolCommand
 // gives it.
 var tools = map[string]tool.Main{
-	origins.Command:           origins.Main,
-	consistency.Command:       consistency.Main,
-	parity.Command:            parity.Main,
-	reports.Command:           reports.Main,
-	automations.CommitCommand: automations.CommitMain,
-	automations.PushCommand:   automations.PushMain,
+	origins.Command:            origins.Main,
+	consistency.Command:        consistency.Main,
+	parity.Command:             parity.Main,
+	reports.Command:            reports.Main,
+	automations.PublishCommand: automations.PublishMain,
+	automations.StageCommand:   automations.StageMain,
 }
 
 // command runs the binary's command args names, when it names one. ok says

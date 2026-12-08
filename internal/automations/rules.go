@@ -1,0 +1,212 @@
+package automations
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+)
+
+// The author and committer of every automation commit: Java's.
+const (
+	AuthorName  = "qits maintenance"
+	AuthorEmail = "maintenance@qits.local"
+)
+
+// The bounds of a commit (variables for the tests).
+var (
+	maxFileBytes  int64 = 32 << 20
+	maxTotalBytes int64 = 256 << 20
+	maxFiles            = 5000
+	maxBodyBytes        = 64 << 10
+	// maxWalk bounds the entries the stage looks at in a worktree.
+	maxWalk = 2_000_000
+)
+
+// SummaryPrefix starts the log line that carries what the publish step
+// made; this service reads the last such line.
+const SummaryPrefix = "qits-release-automation: "
+
+// Summary is what the publish step made: the commit, or none when the run
+// changed nothing, and the paths it changed.
+type Summary struct {
+	Kind   string   `json:"kind"`
+	Commit *string  `json:"commit"`
+	Paths  []string `json:"paths"`
+}
+
+// ParseSummary reads the summary from a step's log: its last SummaryPrefix
+// line, strictly.
+func ParseSummary(log string) (Summary, bool) {
+	lines := strings.Split(log, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		raw, found := strings.CutPrefix(strings.TrimSpace(lines[i]), SummaryPrefix)
+		if !found {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var s Summary
+		if dec.Decode(&s) != nil || dec.More() || s.Commit != nil && !shaRule.MatchString(*s.Commit) {
+			return Summary{}, false
+		}
+		return s, true
+	}
+	return Summary{}, false
+}
+
+// The values the steps read, each checked before git sees it.
+var (
+	shaRule      = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	kindRule     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	globRule     = regexp.MustCompile(`^[0-9A-Za-z._/*?\[\]-]{1,200}$`)
+	pathRule     = regexp.MustCompile(`^[0-9A-Za-z._/@+-]{1,400}$`)
+	refRule      = regexp.MustCompile(`^refs/heads/rel/[a-z0-9][a-z0-9-]{0,78}/auto/[a-z][a-z0-9-]{0,39}$`)
+	foldRule     = regexp.MustCompile(`^rel/[a-z0-9][a-z0-9-]{0,78}/fold$`)
+	itemRule     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_/.-]*\(([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})(, *[A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})*\)!?: .*`)
+	itemIDRule   = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18}|platform)$`)
+	worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/auto/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`)
+	subjectRule  = regexp.MustCompile(`^(chore\([A-Za-z0-9-]+\): update [a-z0-9 ]+|bump\([A-Za-z0-9-]+\): [0-9]+ dependencies)$`)
+)
+
+// ItemOf is the work item of a commit subject: the first of the newest of
+// subjects (newest first) that names one, else "platform" (Java's prelude:
+// git log -n 200 --format=%s at the fold).
+func ItemOf(subjects []string) string {
+	for i, line := range subjects {
+		if i == 200 {
+			break
+		}
+		if m := itemRule.FindStringSubmatch(line); m != nil {
+			return m[1]
+		}
+	}
+	return "platform"
+}
+
+// Rules are what one kind may commit at one fold: the allowlist, and the
+// gitlinks it may set. The service derives them and hands them to the
+// publish step through the environment.
+type Rules struct {
+	Kind string
+	// Paths are globs (dsl.MatchGlob) of the files it may write.
+	Paths []string
+	// Gitlinks are the paths whose gitlink it sets, and to what; only these.
+	Gitlinks map[string]string
+	// Bump: the subject is bump(<item>): N dependencies, from the run's
+	// applied list, not chore(<item>): update <kind>.
+	Bump bool
+	// Item is the work item of the subject.
+	Item string
+}
+
+// The environment of the publish step.
+const (
+	EnvKind     = "QITS_AUTOMATION_KIND"
+	EnvPaths    = "QITS_AUTOMATION_PATHS"
+	EnvGitlinks = "QITS_AUTOMATION_GITLINKS"
+	EnvBump     = "QITS_AUTOMATION_BUMP"
+	EnvItem     = "QITS_AUTOMATION_ITEM"
+	EnvRef      = "QITS_AUTOMATION_REF"
+	// envRepo names the publish step's own repository to its stage.
+	envRepo = "QITS_AUTOMATION_REPOSITORY"
+)
+
+// Env is the rules as the step's environment.
+func (r Rules) Env() map[string]string {
+	env := map[string]string{EnvKind: r.Kind, EnvPaths: strings.Join(r.Paths, "\n"), EnvItem: r.Item}
+	var links []string
+	for p, sha := range r.Gitlinks {
+		links = append(links, p+" "+sha)
+	}
+	sort.Strings(links)
+	env[EnvGitlinks] = strings.Join(links, "\n")
+	if r.Bump {
+		env[EnvBump] = "true"
+	}
+	return env
+}
+
+// rulesFrom reads the rules from the environment, refusing anything a rule
+// above does not take.
+func rulesFrom(getenv func(string) string) (Rules, error) {
+	r := Rules{Kind: getenv(EnvKind), Gitlinks: map[string]string{}, Bump: getenv(EnvBump) == "true", Item: getenv(EnvItem)}
+	if !kindRule.MatchString(r.Kind) {
+		return r, fmt.Errorf("%s is not an automation kind", EnvKind)
+	}
+	if !itemIDRule.MatchString(r.Item) {
+		return r, fmt.Errorf("%s is no work item", EnvItem)
+	}
+	for _, g := range strings.Split(getenv(EnvPaths), "\n") {
+		if g == "" {
+			continue
+		}
+		if !globRule.MatchString(g) || strings.Contains(g, "..") || strings.HasPrefix(g, "/") {
+			return r, fmt.Errorf("%s holds %q, which is no path glob of the worktree", EnvPaths, g)
+		}
+		r.Paths = append(r.Paths, g)
+	}
+	for _, line := range strings.Split(getenv(EnvGitlinks), "\n") {
+		if line == "" {
+			continue
+		}
+		p, sha, ok := strings.Cut(line, " ")
+		if !ok || !safePath(p) || !shaRule.MatchString(sha) {
+			return r, fmt.Errorf("%s holds %q, which is no `<path> <commit>` line", EnvGitlinks, line)
+		}
+		r.Gitlinks[p] = sha
+	}
+	if len(r.Paths) == 0 && len(r.Gitlinks) == 0 {
+		return r, fmt.Errorf("%s and %s name nothing the kind may commit", EnvPaths, EnvGitlinks)
+	}
+	return r, nil
+}
+
+// safePath is a relative slash path with no empty, "." or ".." segment.
+func safePath(p string) bool {
+	return pathRule.MatchString(p) && !strings.HasPrefix(p, "/") && filepath.ToSlash(filepath.Clean(p)) == p &&
+		p != "." && !strings.HasPrefix(p, "../") && p != ".."
+}
+
+// allowed says whether a file path is in the allowlist.
+func (r Rules) allowed(p string) bool {
+	for _, g := range r.Paths {
+		if dsl.MatchGlob(g, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Subject is the subject of a kind's regeneration commit (Java's postlude):
+// chore(<item>): update <kind, '-' as ' '>.
+func Subject(kind, item string) string {
+	return "chore(" + item + "): update " + strings.ReplaceAll(kind, "-", " ")
+}
+
+// BumpSubject is the subject of a bump commit: bump(<item>): N dependencies.
+func BumpSubject(item string, n int) string {
+	return "bump(" + item + "): " + strconv.Itoa(n) + " dependencies"
+}
+
+// The files a bump kind's run leaves beside its worktree (in the volume's
+// state), as Java's script left them in /tmp: what it applied, one
+// `<ecosystem><TAB><name>` per line, and the body of the message.
+const (
+	BumpApplied = "bump-applied.tsv"
+	BumpBody    = "bump-body.txt"
+)
+
+// OutputDir is where a kind's run leaves what is not committed, for the
+// publish step: the volume's state, per worktree.
+func OutputDir(volume, worktreeName string) string {
+	return filepath.Join(volume, "state", "auto", worktreeName)
+}
+
+// volumeOf is the volume a worktree is in: the parent of auto/.
+func volumeOf(worktree string) string { return filepath.Dir(filepath.Dir(worktree)) }

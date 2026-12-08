@@ -358,7 +358,7 @@ func TestTheOriginsCommand(t *testing.T) {
 		}
 	}
 	// The automations' commit and push run as commands too (qits-3378).
-	for _, name := range []string{"automation-commit", "automation-push"} {
+	for _, name := range []string{"automation-publish", "automation-stage"} {
 		if code, ok := command([]string{name}, getenv); !ok || code != 2 {
 			t.Fatalf("%s with no worktree: %d %v", name, code, ok)
 		}
