@@ -2781,6 +2781,20 @@
           "encoded": false
         },
         "generators": {
+          "body": {
+            "$.projectId": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "$.repoName": {
+              "expression": "${repoName}",
+              "type": "ProviderState"
+            },
+            "$.sha": {
+              "expression": "${sha}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "expression": "/githost/api/repositories/${repositoryId}/tags",
             "type": "ProviderState"
@@ -2792,6 +2806,32 @@
           ]
         },
         "matchingRules": {
+          "body": {
+            "$.projectId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repoName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.sha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
           "path": {
             "combine": "AND",
             "matchers": [
@@ -2889,6 +2929,20 @@
           "encoded": false
         },
         "generators": {
+          "body": {
+            "$.projectId": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "$.repoName": {
+              "expression": "${repoName}",
+              "type": "ProviderState"
+            },
+            "$.sha": {
+              "expression": "${sha}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "expression": "/githost/api/repositories/${repositoryId}/tags",
             "type": "ProviderState"
@@ -2900,6 +2954,32 @@
           ]
         },
         "matchingRules": {
+          "body": {
+            "$.projectId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repoName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.sha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
           "path": {
             "combine": "AND",
             "matchers": [

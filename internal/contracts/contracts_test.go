@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pact-foundation/pact-go/v2/matchers"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -466,7 +467,18 @@ func tagRow(t *testing.T, gm *contracts.GoldenMasters, client string, on func(st
 		return githost.NewTag{Name: "2026.101.120000", SHA: op.Params["sha"], Message: "release 2026.101.120000",
 			Author: githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}, ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"]}
 	}
-	body, _ := json.Marshal(tag(op))
+	// The sha, project and name come from the provider state, as in the
+	// recording: the state builds a new repository, so the recorded commit
+	// is not in it.
+	fromState := func(param string) matchers.Matcher {
+		return matchers.FromProviderState(op.Expression("{"+param+"}"), op.Params[param])
+	}
+	t0 := tag(op)
+	body, err := json.Marshal(map[string]any{"name": t0.Name, "sha": fromState("sha"), "message": t0.Message, "author": t0.Author,
+		"projectId": fromState("projectId"), "repoName": fromState("repoName")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	consumes := []string{"object"}
 	if want != nil {
 		consumes = []string{"error"}
