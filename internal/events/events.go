@@ -38,6 +38,13 @@ const (
 	NameApprovalRequirementChanged = "ApprovalRequirementChanged"
 )
 
+// Names are every name this service publishes. A test holds the list to
+// the Name constants above.
+var Names = []string{
+	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
+	NameAutomationChanged, NameApprovalRequirementChanged,
+}
+
 // Bus publishes an event. *eventstream.Bus is one.
 type Bus interface {
 	Publish(ctx context.Context, e eventstream.Event) (string, error)

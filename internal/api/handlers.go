@@ -14,13 +14,17 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/shadow"
 )
 
 // Handlers are the implemented routes, by pattern: those of qits-3375,
 // whose bodies and answers are the Java API's, and the standing checkout's
-// reads of qits-3376, which are new.
+// reads of qits-3376 and the shadow run's of qits-3380, which are new.
 func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[string]http.Handler {
-	h := handlers{s, c, log}
+	h := handlers{s, c, log, &shadow.Service{}}
+	if s != nil {
+		h.shadow.DB = s.DB
+	}
 	return map[string]http.Handler{
 		"POST " + request:                                                h.serve(h.open),
 		"GET " + request:                                                 h.serve(h.list),
@@ -49,13 +53,16 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/dependency-changes":             h.serve(h.dependencyChanges),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
+		"GET " + Prefix + "/shadow/requests":                             h.serve(h.shadowPairs),
+		"GET " + Prefix + "/shadow/summary":                              h.serve(h.shadowSummary),
 	}
 }
 
 type handlers struct {
-	s   *requests.Service
-	c   *checkout.Service
-	log *slog.Logger
+	s      *requests.Service
+	c      *checkout.Service
+	log    *slog.Logger
+	shadow *shadow.Service
 }
 
 // One answer each, in the Java envelopes.
@@ -369,6 +376,29 @@ func (h handlers) projectList(r *http.Request) (int, any, error) {
 func (h handlers) projectGet(r *http.Request) (int, any, error) {
 	v, err := h.s.GetInProject(r.Context(), r.PathValue("projectId"), r.PathValue("ref"))
 	return h.watched(r, v, err)
+}
+
+// shadowPairs answers the shadow run's pairs, newest first: of one
+// repository with repoId, at most limit (default 100, at most 1000).
+func (h handlers) shadowPairs(r *http.Request) (int, any, error) {
+	limit := shadow.DefaultLimit
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a whole number from 1 to %d, not %q.", shadow.MaxLimit, raw)}
+		}
+		limit = min(n, shadow.MaxLimit)
+	}
+	pairs, err := h.shadow.Pairs(r.Context(), strings.TrimSpace(r.URL.Query().Get("repoId")), limit)
+	return http.StatusOK, struct {
+		Pairs []shadow.Pair `json:"pairs"`
+	}{pairs}, err
+}
+
+// shadowSummary answers the sums over every pair.
+func (h handlers) shadowSummary(r *http.Request) (int, any, error) {
+	sum, err := h.shadow.Summarize(r.Context())
+	return http.StatusOK, sum, err
 }
 
 // serve writes what fn answers: its body, or its refusal as a Problem.

@@ -92,6 +92,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_RELEASE_GITHOST_URL":        "http://127.0.0.1:9",
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:9",
+		"QITS_RELEASE_SHADOW_TRIGGER":     "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -210,6 +211,24 @@ func TestRunWithoutAPrefix(t *testing.T) {
 	}
 }
 
+// With the shadow trigger on, the service starts with the shadow listener.
+// Its events name the publisher the listener skips.
+func TestRunWithTheShadowTrigger(t *testing.T) {
+	environment(t)
+	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
+	t.Setenv("QITS_RELEASE_SHADOW_TRIGGER", "on")
+	url, stop := serve(t)
+	if code, _ := call(t, "GET", url+"/release/q/health/ready", ""); code != http.StatusOK {
+		t.Fatalf("ready: %d", code)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if Publisher != "qits-release-service" {
+		t.Fatalf("publisher %q", Publisher)
+	}
+}
+
 // Each thing run needs and cannot have stops it at start with an error
 // that names it. There is no setting that lets it start without them.
 func TestRunRefusesToStart(t *testing.T) {
@@ -238,6 +257,9 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "an eventstream database address that is no address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": "postgres://%zz"}
 		}, want: "does not parse"},
+		{name: "a shadow trigger that is neither on nor off", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_RELEASE_SHADOW_TRIGGER": "yes"}
+		}, want: "QITS_RELEASE_SHADOW_TRIGGER"},
 		{name: "a bad retry deadline", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_DB_RETRY_DEADLINE": "soon"}
 		}, want: "QITS_RELEASE_DB_RETRY_DEADLINE"},

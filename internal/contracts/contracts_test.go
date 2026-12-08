@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	"qits.wohlben.eu/qits-system-golib/leasepact"
@@ -57,6 +58,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: requests.ListenerID, Names: []string{requests.NamePublishCommit, requests.NameDeleteBranch}},
+				{ConsumerID: shadow.ListenerID, Names: shadow.Names},
 			},
 		}),
 		githostPact(t),

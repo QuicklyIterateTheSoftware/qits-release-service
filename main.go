@@ -42,6 +42,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
+	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"qits.wohlben.eu/qits-release-service/migrations"
@@ -148,6 +149,15 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
 	}
+	listeners := []eventstream.Listener{rr.Listener()}
+	// The shadow trigger (qits-3380): mirror every Java request, only while
+	// the setting is on.
+	if cfg.ShadowTrigger {
+		listeners = append(listeners, (&shadow.Service{DB: pool, Requests: rr, Log: log}).Listener())
+		log.Info("the shadow trigger is on: every release request of the Java flow is mirrored (QITS_RELEASE_SHADOW_TRIGGER)", "listener", shadow.ListenerID)
+	} else {
+		log.Info("the shadow trigger is off: no Java release request is mirrored (QITS_RELEASE_SHADOW_TRIGGER)")
+	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -157,7 +167,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
-		Listeners:     []eventstream.Listener{rr.Listener()},
+		Listeners:     listeners,
 	})
 	if err != nil {
 		return err
@@ -234,5 +244,6 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 }
 
 // Publisher names this service on every event it publishes, fixed, so its
-// events and the Java release flow's can be told apart while both run.
-const Publisher = "qits-release-service"
+// events and the Java release flow's can be told apart while both run. The
+// shadow listener skips the events of this publisher.
+const Publisher = shadow.Self

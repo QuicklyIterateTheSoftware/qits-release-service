@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +123,50 @@ func TestInstant(t *testing.T) {
 		if got := Instant(base.Add(time.Duration(ns))); got != want {
 			t.Errorf("Instant(+%dns) = %s, want %s", ns, got, want)
 		}
+	}
+}
+
+// Names holds every Name constant of this package, and each of them goes
+// out under the prefix while one is set: no event of this service reaches
+// a listener of the Java flow in a shadow run (qits-3380).
+func TestEveryNameGoesOutPrefixed(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "events.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			for _, n := range spec.(*ast.ValueSpec).Names {
+				if strings.HasPrefix(n.Name, "Name") {
+					declared = append(declared, n.Name)
+				}
+			}
+		}
+	}
+	if len(declared) == 0 || len(declared) != len(Names) {
+		t.Fatalf("Names has %d names, the package declares %d: %v", len(Names), len(declared), declared)
+	}
+	b := &bus{}
+	p := &Publisher{Bus: b, Prefix: Fixed("shadow.")}
+	for _, name := range Names {
+		if strings.HasPrefix(name, "shadow.") {
+			t.Fatalf("%s carries the prefix already", name)
+		}
+		if err := p.Publish(context.Background(), name, time.Now(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, e := range b.got {
+		if e.Name != "shadow."+Names[i] {
+			t.Errorf("published %q", e.Name)
+		}
+	}
+	if unique := slices.Compact(slices.Sorted(slices.Values(Names))); len(unique) != len(Names) || len(b.got) != len(Names) {
+		t.Fatalf("a name twice in %v, or %d published", Names, len(b.got))
 	}
 }

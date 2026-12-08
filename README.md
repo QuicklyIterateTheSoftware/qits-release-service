@@ -5,12 +5,13 @@ release code of the Java qits-projects, the release automations of qits-maintena
 The goal: a new push builds at once, because the checkout and the dependencies are already there.
 
 **What runs today:** the skeleton (qits-3374), release requests (qits-3375), the standing
-checkout (qits-3376), builds, gates and approval (qits-3377) and the automations (qits-3378). A request can be opened, joined,
+checkout (qits-3376), builds, gates and approval (qits-3377), the automations (qits-3378) and the
+shadow trigger (qits-3380). A request can be opened, joined,
 moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
 worktree per fold, source and automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
-output in. The release itself comes with qits-3379 and qits-3380; until then its routes answer 501.
+output in. The release itself comes with qits-3379; until then its routes answer 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -240,6 +241,56 @@ as steps of the request.
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
 
+## The shadow trigger (qits-3380)
+
+While the Java flow (qits-projects-service) runs release requests, this service can mirror each one.
+It opens its own request for the same repository and branches, and keeps both verdicts. The owner
+then compares the verdict and the time to verdict. Temporary: it goes with the shadow code (qits-3382).
+
+- **The setting.** `QITS_RELEASE_SHADOW_TRIGGER` is `on` or `off`. Unset is `off`. Any other value
+  stops the start. The start logs whether it is on.
+- **The listener** is `release-shadow` (storage: never rename it). It runs only while the setting is
+  on, and starts at the head of the log. It hears these names, unprefixed:
+  - `ReleaseRequestStateChanged` of the Java flow. While the Java request is open (any state but the
+    ended ones), its branches are put on a request of this service: the first opens one, the others
+    join it. Main alone opens a request with main as its only source. A branch named later joins
+    too. When the Java request ends (`WITHDRAWN`, `FINALIZED`, `OBSOLETE`, `RELEASED`, `FAILED`), the
+    mirror is withdrawn, with a reason that names the Java request.
+  - `ReleaseRequestChanged` of the Java flow: a new Java fold and its time.
+  - `BuildSuccessful` and `BuildFailed` of qits-ci, phase `RELEASE_REQUEST` only: Java's verdict
+    (`GREEN` or `RED`) on its newest fold. A new fold clears it.
+- It skips the events of this service (publisher `qits-release-service`): at the cutover they carry
+  the same names. It skips a payload that does not decode.
+- It acts as `qits:system`, named `qits-release-shadow`. The freeze and queue rules still apply, so
+  a mirror may land in a queued request. A refusal (no short slug, a branch on another request, an
+  unknown repository) is kept on the pair as `detail`, and the event is not offered again. A githost
+  out of reach makes the event come again.
+- **What it never does.** It never tags, publishes, deploys, merges or moves main: the release
+  (qits-3379) is not built, and a `READY` request only waits. Its events go out with the prefix
+  (`shadow.` unless set), so no listener of the Java flow acts on them.
+- **The pair** is one row per Java request (`shadow_pair`, `shadow_java_fold`). This service's
+  verdict is not copied: it is the build verdict of its request's current fold.
+- **Time to verdict** is the verdict's time minus the fold's time. For Java, the fold's time is the
+  `ReleaseRequestChanged` of the fold the verdict names, else the time the Java request opened. For
+  this service, it is the time its fold first landed, else the time its request was made.
+
+The two APIs (roles as the other reads):
+
+- `GET /release/api/shadow/requests?repoId=&limit=` answers `{"pairs": [...]}`, newest Java request
+  first, `limit` 100 by default and at most 1000. Each pair:
+  `{repoId, repoName, projectId, openedAt, java: {id, qualifiedId, state, foldSha, verdict, verdictAt,
+  secondsToVerdict}, release: {the same, and buildState}, same, detail}`. `same` is null while either
+  side has no verdict. `buildState` is the raw state of this service's build verdict (`WAITING`,
+  `RUNNING`, `GREEN`, `RED`, `BLOCKED`, `SUPERSEDED`); only `GREEN` and `RED` are a verdict.
+- `GET /release/api/shadow/summary` answers `{pairs, bothVerdicts, sameVerdict, differentVerdict,
+  java: {medianSecondsToVerdict, meanSecondsToVerdict}, release: {the same}, releaseFirst}`. The
+  times and `releaseFirst` count only the pairs with both verdicts. `releaseFirst` is how many this
+  service decided at an earlier time than Java.
+
+### How the wildcard listeners were checked
+
+The estate's wildcard listeners: see the report of 2026-12-08.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
@@ -255,6 +306,7 @@ feature that implements it.
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
+| `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
@@ -325,7 +377,8 @@ Where the served APIs differ from Java:
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Without it no build starts. |
-| `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so, later driven by a toggle (feature qits-3380). The start logs which names it publishes under. |
+| `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |
+| `QITS_RELEASE_SHADOW_TRIGGER` | `on` or `off`; unset is `off`. On, the listener `release-shadow` mirrors every Java release request (see "The shadow trigger"). Any other value stops the start. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
@@ -359,6 +412,8 @@ it takes).
 - `run_test.go` starts the whole service and checks that each missing setting stops the start.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
   `qits:system` reach the route. It also drives the served APIs end to end.
+- `internal/shadow` tests the mirror and the comparison with frames, as the bus hands them over, and
+  proves no listener of this service names a `shadow.` event.
 - `internal/requests` tests the operations, the fold, the fold's reads and the listener against a
   fake githost (`testkit.Githost`), which speaks the githost's wire and keeps a commit graph;
   `Answer` fixes what one read answers. `internal/store` tests the queries.

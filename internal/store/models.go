@@ -243,3 +243,30 @@ type RepositoryCounter struct {
 	FreezeThreshold int32
 	FreezeSource    string
 }
+
+type ShadowJavaFold struct {
+	JavaRequestID string
+	Sha           string
+	FoldedAt      time.Time
+}
+
+type ShadowPair struct {
+	JavaRequestID      string
+	JavaQualifiedID    *string
+	RepoID             string
+	RepoName           *string
+	ProjectID          string
+	ReleaseRequestID   *string
+	ReleaseQualifiedID *string
+	JavaOpenedAt       time.Time
+	JavaState          *string
+	JavaEndedState     *string
+	JavaFoldSha        *string
+	JavaFoldAt         *time.Time
+	JavaVerdict        *string
+	JavaVerdictSha     *string
+	JavaVerdictAt      *time.Time
+	Detail             *string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}

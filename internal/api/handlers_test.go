@@ -203,3 +203,45 @@ func TestAnUnreadableGithostIs503(t *testing.T) {
 		t.Fatalf("%d %v", code, body)
 	}
 }
+
+// The shadow run's reads: the pairs, newest first, filtered and limited,
+// and their sum.
+func TestTheShadowAPIs(t *testing.T) {
+	env := testkit.Start(t)
+	q := store.New(env.Deps.DB)
+	for i, id := range []string{"j1", "j2"} {
+		if err := q.InsertShadowPair(context.Background(), store.InsertShadowPairParams{
+			JavaRequestID: id, RepoID: "r" + id[1:], ProjectID: "qits",
+			JavaOpenedAt: time.Date(2026, 12, 8, 10, i, 0, 0, time.UTC), CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := client{t, env, env.Idp.Mint(t, "qits:agent")}
+	code, body := agent.do("GET", "/release/api/shadow/requests", "")
+	pairs, _ := body["pairs"].([]any)
+	if code != http.StatusOK || len(pairs) != 2 || field(pairs[0].(map[string]any), "java", "id") != "j2" {
+		t.Fatalf("%d %v", code, body)
+	}
+	first := pairs[0].(map[string]any)
+	if _, ok := first["same"]; !ok || first["same"] != nil || field(first, "release", "id") != nil || first["openedAt"] != "2026-12-08T10:01:00Z" {
+		t.Fatalf("%v", first)
+	}
+	for _, query := range []string{"?repoId=r1", "?limit=1", "?limit=5000&repoId=r1"} {
+		if code, body = agent.do("GET", "/release/api/shadow/requests"+query, ""); code != http.StatusOK || len(body["pairs"].([]any)) != 1 {
+			t.Fatalf("%s: %d %v", query, code, body)
+		}
+	}
+	for _, query := range []string{"?limit=0", "?limit=x", "?limit=-1"} {
+		if code, body = agent.do("GET", "/release/api/shadow/requests"+query, ""); code != http.StatusBadRequest || !strings.Contains(body["message"].(string), "limit") {
+			t.Fatalf("%s: %d %v", query, code, body)
+		}
+	}
+	code, body = agent.do("GET", "/release/api/shadow/summary", "")
+	if code != http.StatusOK || body["pairs"] != float64(2) || body["bothVerdicts"] != float64(0) || field(body, "java", "medianSecondsToVerdict") != nil {
+		t.Fatalf("%d %v", code, body)
+	}
+	if _, ok := body["releaseFirst"]; !ok {
+		t.Fatalf("%v", body)
+	}
+}

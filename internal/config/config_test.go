@@ -21,6 +21,7 @@ func set(t *testing.T) {
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
 	unset(t, "QITS_EVENTSTREAM_NAME_PREFIX")
+	unset(t, "QITS_RELEASE_SHADOW_TRIGGER")
 	t.Setenv("QITS_DOMAIN", "example.test")
 }
 
@@ -41,7 +42,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
 		c.StepInterval != 10*time.Second || c.Domain != "example.test" || c.CLIPackage != "" ||
-		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != ShadowPrefix {
+		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != ShadowPrefix || c.ShadowTrigger {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -173,6 +174,26 @@ func TestToolsImage(t *testing.T) {
 		c, err := Load()
 		if (err == nil) != ok || err == nil && c.ToolsImage != v {
 			t.Errorf("%q: %v %q", v, err, c.ToolsImage)
+		}
+	}
+}
+
+// The shadow trigger is on or off; unset or blank is off, and any other
+// word stops the start, naming the setting.
+func TestShadowTrigger(t *testing.T) {
+	for v, want := range map[string]bool{"": false, " ": false, "off": false, "on": true, "ON": true, " Off ": false} {
+		set(t)
+		t.Setenv("QITS_RELEASE_SHADOW_TRIGGER", v)
+		c, err := Load()
+		if err != nil || c.ShadowTrigger != want {
+			t.Errorf("%q: %v %v", v, err, c.ShadowTrigger)
+		}
+	}
+	for _, v := range []string{"yes", "true", "1", "of"} {
+		set(t)
+		t.Setenv("QITS_RELEASE_SHADOW_TRIGGER", v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_RELEASE_SHADOW_TRIGGER") {
+			t.Errorf("%q: %v", v, err)
 		}
 	}
 }

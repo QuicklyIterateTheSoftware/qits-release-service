@@ -57,6 +57,10 @@ type Config struct {
 	// qits/build-images/, with a tag or a digest. Empty: the check cannot
 	// run, and no build starts.
 	ToolsImage string
+	// ShadowTrigger turns on the shadow listener (qits-3380), which mirrors
+	// every release request of the Java flow (QITS_RELEASE_SHADOW_TRIGGER:
+	// on or off; unset is off).
+	ShadowTrigger bool
 }
 
 // toolsImageRule is an image under qits/build-images/ with a tag or digest.
@@ -103,6 +107,13 @@ func Load() (Config, error) {
 	}
 	if err := events.CheckPrefix(c.EventPrefix); err != nil {
 		return Config{}, fmt.Errorf("QITS_EVENTSTREAM_NAME_PREFIX: %w", err)
+	}
+	switch v := strings.ToLower(get("QITS_RELEASE_SHADOW_TRIGGER", "off")); v {
+	case "on":
+		c.ShadowTrigger = true
+	case "off":
+	default:
+		return Config{}, fmt.Errorf("QITS_RELEASE_SHADOW_TRIGGER: %q is neither on nor off", v)
 	}
 	return c, nil
 }

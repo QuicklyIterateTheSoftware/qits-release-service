@@ -5,6 +5,61 @@
 openapi: 3.1.0
 components:
   schemas:
+    ShadowSide:
+      type: object
+      description: "One flow's request in a shadow pair. Every field is null while it is not known."
+      required: [id, qualifiedId, state, foldSha, verdict, verdictAt, secondsToVerdict]
+      properties:
+        id: {type: string, nullable: true}
+        qualifiedId: {type: string, nullable: true}
+        state: {type: string, nullable: true}
+        foldSha: {type: string, nullable: true}
+        verdict: {type: string, nullable: true, enum: [GREEN, RED]}
+        verdictAt: {type: string, format: date-time, nullable: true}
+        secondsToVerdict: {type: number, format: double, nullable: true}
+    ShadowReleaseSide:
+      allOf:
+        - $ref: "#/components/schemas/ShadowSide"
+        - type: object
+          required: [buildState]
+          properties:
+            buildState: {type: string, nullable: true, description: "The raw build verdict of the fold: WAITING, RUNNING, GREEN, RED, BLOCKED or SUPERSEDED."}
+    ShadowPair:
+      type: object
+      required: [repoId, repoName, projectId, openedAt, java, release, same, detail]
+      properties:
+        repoId: {type: string}
+        repoName: {type: string, nullable: true}
+        projectId: {type: string, description: "As the Java flow gave it: the project's id or slug."}
+        openedAt: {type: string, format: date-time}
+        java: {$ref: "#/components/schemas/ShadowSide"}
+        release: {$ref: "#/components/schemas/ShadowReleaseSide"}
+        same: {type: boolean, nullable: true, description: "Null while either side has no verdict."}
+        detail: {type: string, nullable: true, description: "Why the mirror is not whole, when it is not."}
+    ShadowPairs:
+      type: object
+      required: [pairs]
+      properties:
+        pairs:
+          type: array
+          items: {$ref: "#/components/schemas/ShadowPair"}
+    ShadowTimes:
+      type: object
+      required: [medianSecondsToVerdict, meanSecondsToVerdict]
+      properties:
+        medianSecondsToVerdict: {type: number, format: double, nullable: true}
+        meanSecondsToVerdict: {type: number, format: double, nullable: true}
+    ShadowSummary:
+      type: object
+      required: [pairs, bothVerdicts, sameVerdict, differentVerdict, java, release, releaseFirst]
+      properties:
+        pairs: {type: integer, format: int32}
+        bothVerdicts: {type: integer, format: int32}
+        sameVerdict: {type: integer, format: int32}
+        differentVerdict: {type: integer, format: int32}
+        java: {$ref: "#/components/schemas/ShadowTimes"}
+        release: {$ref: "#/components/schemas/ShadowTimes"}
+        releaseFirst: {type: integer, format: int32, description: "Of the pairs with both verdicts, how many qits-release decided at an earlier time."}
     ReleaseCheckoutDto:
       type: object
       required: [volume, worktrees]
@@ -2244,6 +2299,69 @@ paths:
           description: Bad Request
       tags:
         - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/shadow/requests:
+    get:
+      summary: The shadow run's pairs, newest first
+      description: "One entry per release request of the Java flow that qits-release mirrors (qits-3380): both requests, the fold each one is on, each verdict on that fold (GREEN or RED) and its time, and the seconds from the fold to the verdict. same is null while either side has no verdict. New; temporary until the shadow code is removed (qits-3382)."
+      operationId: listShadowPairs
+      parameters:
+        - name: repoId
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: "At most this many pairs, from 1; default 100, at most 1000."
+          schema:
+            type: integer
+            format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShadowPairs"
+        "400":
+          description: A limit that is no whole number from 1
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Shadow Comparison
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/shadow/summary:
+    get:
+      summary: The shadow run in sum
+      description: "Over every pair: how many there are, how many have both verdicts, how many of those agree and differ, the median and mean seconds to verdict of each side, and how many qits-release decided first. New; temporary (qits-3382)."
+      operationId: getShadowSummary
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShadowSummary"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Shadow Comparison
       security:
         - SecurityScheme:
             - qits:admin

@@ -177,6 +177,13 @@ func CallerFrom(ctx context.Context) Caller {
 	return out
 }
 
+// SystemCaller is this service acting on its own, as principal, with
+// qits:system: a caller no agent or desk rule binds. The shadow listener
+// (qits-3380) opens and withdraws requests as one.
+func SystemCaller(principal string) Caller {
+	return Caller{Principal: principal, Subject: principal, Roles: []string{roleSystem}}
+}
+
 func (c Caller) principal() *string {
 	if c.Principal == "" {
 		return nil
