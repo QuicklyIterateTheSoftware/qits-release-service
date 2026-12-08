@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -861,5 +862,57 @@ func TestThePlatformIsChecked(t *testing.T) {
 		if checkout.SafeBranch(b) {
 			t.Errorf("%q passed", b)
 		}
+	}
+}
+
+// A step superseded before its lease was known is found by its owner ref,
+// or finished when qits-system never made one; while qits-system does not
+// answer, it stays ENDING.
+func TestAnEndingStepWithoutALease(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ownerRef bool
+		hasLease bool
+	}{{"no owner ref", false, false}, {"no lease made", true, false}, {"lease found", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.folded()
+			f.pass()
+			s := f.step(r.ID, checkout.KindFold, "checkout")
+			lease := *s.LeaseID
+			if !tc.hasLease {
+				f.sys.mu.Lock()
+				delete(f.sys.leases, lease)
+				f.sys.order = slices.DeleteFunc(f.sys.order, func(id string) bool { return id == lease })
+				f.sys.mu.Unlock()
+			}
+			set := "lease_id = null"
+			if !tc.ownerRef {
+				set += ", owner_ref = null"
+			}
+			if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set "+set+" where id = $1", s.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.setState(r.ID, requests.Withdrawn, nil)
+			f.sys.findErr, f.sys.stepErr = errors.New("qits-system is down"), errors.New("qits-system is down")
+			f.pass()
+			if got := stepAt(f.steps(r.ID), s.ID); tc.ownerRef && got.State != checkout.StepEnding {
+				t.Fatalf("%+v", got)
+			}
+			f.sys.findErr = nil
+			f.pass()
+			f.sys.stepErr = nil
+			f.pass()
+			if tc.hasLease {
+				if f.sys.ended[lease] != checkout.ReasonSuperseded {
+					t.Fatalf("the found lease was not ended: %v", f.sys.ended)
+				}
+				f.sys.set(lease, system.Ended, nil, false)
+				f.pass()
+			}
+			if got := stepAt(f.steps(r.ID), s.ID); got.State != checkout.StepSuperseded {
+				t.Fatalf("%+v", got)
+			}
+		})
 	}
 }
