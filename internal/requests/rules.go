@@ -62,6 +62,16 @@ var (
 	}
 	// Java withdraw: requireAgentRequest only.
 	ruleWithdraw = rule{}
+	// Java rerunPhase is deliberately not bound (ReleaseRequestController
+	// .java:950-959): "it decides nothing". Here a rerun runs the fold's
+	// build again, which moves its verdict, so a bound agent (the desk
+	// too) is held to its own project. Stricter than Java.
+	ruleRerun = rule{}
+	// Java approve and decline bind no agent by project: an agent of
+	// another project qualifies for no requirement and is refused at the
+	// end (ReleaseRequests.java:3078-3113). Here it is refused first, as
+	// the other writes do. Stricter than Java.
+	ruleDecide = rule{}
 )
 
 // early runs the checks that need no row: the desk refusal, which Java

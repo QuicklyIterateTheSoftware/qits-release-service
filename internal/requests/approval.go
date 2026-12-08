@@ -52,6 +52,9 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 		return View{}, refuse(http.StatusForbidden, "The delivery desk of project %s decides only its own project's requests, "+
 			"and release request %s belongs to project %s.", desk, r.QualifiedID, r.ProjectID)
 	}
+	if err := c.admit(ruleDecide, r.ProjectID, ""); err != nil {
+		return View{}, err
+	}
 	if err := decidableNow(r, verb); err != nil {
 		return View{}, err
 	}

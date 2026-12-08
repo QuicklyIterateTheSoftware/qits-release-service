@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
@@ -112,5 +113,53 @@ func TestServerServes(t *testing.T) {
 	}
 	if status, body := get(t, env.URL+"/release/api/repositories/r1/release-requests/x/dependency-changes", admin); status != http.StatusNotImplemented {
 		t.Errorf("a route of a later feature: %d %s", status, body)
+	}
+}
+
+// No write reaches a request of another project for a caller bound to its
+// own: an agent's token and the delivery desk's, each of project p2, on a
+// request of p1. Every implemented write route is walked.
+func TestNoWriteReachesAnotherProject(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	env.Githost.Push("r1", "ticket/qits-2")
+	a, err := env.Deps.Requests.Open(context.Background(), "r1", "ticket/qits-1", "", requests.Caller{Principal: "t", Roles: []string{"qits:system"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := []string{"refs/heads/ticket/*"}
+	callers := map[string]string{
+		"agent": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": refs}, "qits:agent"),
+		"desk": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "desk-delivery", "git_refs": refs},
+			"qits:agent", "qits:desk", "qits:desk-admin"),
+	}
+	body := `{"branch":"ticket/qits-2","mergedSha":"` + *a.Request.MergedSha + `","upstreamRequestId":"` + a.Request.ID +
+		`","reason":"r","priority":"HIGH","note":"n","toRequestId":"new"}`
+	n := 0
+	for pattern := range api.Handlers(nil, nil, slog.Default()) {
+		method, path, _ := strings.Cut(pattern, " ")
+		if method == http.MethodGet {
+			continue
+		}
+		n++
+		path = strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{phase}", "QA").Replace(path)
+		for who, bearer := range callers {
+			req, _ := http.NewRequest(method, env.URL+path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != http.StatusForbidden {
+				t.Errorf("%s as the %s of p2: %d %s", pattern, who, res.StatusCode, b)
+			}
+		}
+	}
+	if n != 9 {
+		t.Errorf("%d write routes, want 9", n)
 	}
 }

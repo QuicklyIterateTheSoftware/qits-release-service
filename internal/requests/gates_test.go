@@ -574,3 +574,20 @@ func text(p *string) string {
 	}
 	return *p
 }
+
+// A rerun and a decision admit a bound agent in its own project only.
+func TestRerunAndDecisionsAreBoundToTheProject(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if got, err := s.MayRerun(ctx, repo, v.QualifiedID, agent); err != nil || got.ID != v.ID {
+		t.Fatalf("%v", err)
+	}
+	stranger := agent
+	stranger.Project = "p2"
+	_, err := s.MayRerun(ctx, repo, v.ID, stranger)
+	refusal(t, err, http.StatusForbidden, "own project")
+	_, err = s.MayRerun(ctx, repo, "ci-rr-9", agent)
+	refusal(t, err, http.StatusNotFound, "ci-rr-9")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, stranger)
+	refusal(t, err, http.StatusForbidden, "own project")
+}

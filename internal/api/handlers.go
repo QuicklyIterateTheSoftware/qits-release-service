@@ -237,7 +237,7 @@ func (h handlers) override(r *http.Request) (int, any, error) {
 // ReleaseRequests.java:3640-3725). QA runs the fold's build again on its
 // standing checkout; PUBLISH and DEPLOY come with qits-3379.
 func (h handlers) rerun(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
 	if err != nil {
 		return 0, nil, err
 	}

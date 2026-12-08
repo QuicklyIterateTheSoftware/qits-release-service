@@ -361,3 +361,16 @@ func ordered(sources []store.ReleaseRequestSource, main string) []store.ReleaseR
 	}
 	return out
 }
+
+// MayRerun resolves the request whose fold's build a caller asks to run
+// again, and admits the caller by the rerun's rule (ruleRerun).
+func (s *Service) MayRerun(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
