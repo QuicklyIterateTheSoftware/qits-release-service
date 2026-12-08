@@ -323,7 +323,18 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 	}()
 	if *l.ExitCode == 0 {
-		if err := s.finish(ctx, run, StepSucceeded, ""); err != nil {
+		detail := ""
+		if run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
+			d, failed, err := s.sendReports(ctx, run, l.ID)
+			if err != nil {
+				return false, err
+			}
+			if failed != "" {
+				return false, s.fail(ctx, w, run, FailStep, failed)
+			}
+			detail = d
+		}
+		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
 			return false, err
 		}
 		if run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {

@@ -176,7 +176,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check pact parity` (second) | builtin in a container, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
-| build | `submit reports` (last, always) | builtin, qits-3377; not built yet, so OWED |
+| build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
 | publish | `checkout the tag`, then the three origin checks again | scripts; the lockfile check a builtin, qits-3379 |
 | publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
 
@@ -257,6 +257,33 @@ fails (contracts.mirror):`, one line per problem, and exit 1. It differs from qi
 it names the service ("this qits-release reads …") and the way out ("run this request's build
 again" for "retry this run with qits ci retry"); qits-release always lists B's open requests.
 
+### The report step
+
+`submit reports` is qits-ci's `qits ci report submit` split in two halves.
+
+- **Collecting** runs in a step: `qits-release-service collect-reports`, 0 MB, no token,
+  `internal/reports`. It reads the worktree through an `os.Root`, follows no link, enters no
+  `node_modules` or `.git`, goes at most 8 directories deep and reads at most 64 MB per file. It
+  reads the CLI's paths: JUnit XML (`target/surefire-reports/TEST-*.xml`, failsafe,
+  `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), coverage (`.qits-reports/go-cover*.out`,
+  istanbul `coverage-final.json`), contracts (`pacts/*.json`, `.qits-reports/pact-verification/*.json`,
+  `golden-masters/index.json`; only with test results, as in the CLI) and
+  `.qits-reports/uncovered-operations.tsv`. As in the CLI, a kind with no inputs is "not reported",
+  and a file that does not parse is skipped with a warning; reports never change the verdict.
+  JaCoCo's `jacoco.exec` needs the class files and is named "not measured"; entity changes and
+  screenshots need the baseline's tree and are not compared yet. The step writes the summary to
+  `/workspace/state/reports/<sha>.json` (inside `state/` as an `os.Root`: a planted link there is
+  refused) and prints it, one line per kind (`coverage: collected (10031 lines, 80.9% covered)`)
+  and last a `qits-release-reports: {json}` line.
+- **Sending** runs in qits-release, after the step exited 0: it reads that last line, records the
+  summary in the step's detail and hands it to `checkout.Reports`. The stand-in `UnsentReports`
+  sends nothing and says why: `not sent: shadow run` while the event prefix (`QITS_EVENTSTREAM_NAME_PREFIX`, `shadow.` by default) is not empty, and
+  otherwise `not sent: no service takes reports from qits-release yet`. A step that printed no
+  summary fails with reason `STEP`.
+
+The step comes after the build's steps and is skipped when one failed: `always` is not honoured
+yet, so a red build reports nothing.
+
 ## Builtins and the verdict
 
 A builtin other than the checks that run in a container runs through `checkout.Builtins`, inside qits-release, on
@@ -265,8 +292,6 @@ build verdict fails closed: it is `GREEN` only when every step of the plan has a
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 What must plug in:
 
-- qits-3377 (still owed): `submit reports` (in the shadow run it must not
-  submit anywhere).
 - qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
 
 ## Image builds

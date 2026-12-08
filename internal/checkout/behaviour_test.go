@@ -295,7 +295,7 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	if _, ok := build.Env["QITS_TOKEN"]; ok || build.MemoryMB != 100 {
 		t.Fatalf("the build step: %d MB, env %v", build.MemoryMB, build.Env["QITS_TOKEN"] != "")
 	}
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
@@ -679,7 +679,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 	f.through(r.ID, buildChecks...)
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
@@ -693,7 +693,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	f.through(r.ID, buildChecks...)
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	// Now the githost cannot say what changed: the fetch runs.
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"d.txt": "d"})
 	f.pass()
@@ -708,7 +708,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	f.gh.setDown(false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 	f.through(r.ID, buildChecks...)
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	// A cut-off list of changes runs it too.
 	f.gh.truncated = true
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"e.txt": "e"})

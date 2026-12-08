@@ -143,9 +143,12 @@ type Service struct {
 	Gates Gates
 	// Builtins runs the builtin steps; nil runs none, and each is OWED.
 	Builtins Builtins
+	// Reports sends what `submit reports` collected; nil is UnsentReports
+	// in the shadow run.
+	Reports Reports
 	// ToolsImage is the image, under qits/build-images/, that carries this
-	// service's binary for the lockfile origin check
-	// (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a
+	// service's binary for the checks and the report collection that run
+	// in a step (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a
 	// worktree fails at it: no build starts before it passed.
 	ToolsImage string
 	Log        *slog.Logger

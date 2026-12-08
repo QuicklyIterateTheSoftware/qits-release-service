@@ -61,7 +61,7 @@ var stages = map[string]func(f *fixture) string{
 		}
 		f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 		f.through(r.ID, buildChecks...)
-		f.exit(r.ID, checkout.KindFold, "build", 0, false)
+		f.built(r.ID)
 		f.fold(f.request(r.ID), requests.Folded, map[string]string{"x": "1"})
 		f.pass()
 		for _, n := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {

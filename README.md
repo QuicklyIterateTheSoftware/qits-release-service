@@ -125,7 +125,11 @@ roles.
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
   first of them.
-- **The other builtins** (submit reports) run through the `checkout.Builtins` seam. None is built
+- **The report step** (`submit reports`) collects in a step too (`collect-reports`): it writes the
+  summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
+  hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
+  run" while the event prefix is set.
+- **The other builtins** (`check <kind>`) run through the `checkout.Builtins` seam. None is built
   yet, so each is OWED.
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged

@@ -129,7 +129,11 @@ var toolCommands = map[string]string{
 	BuiltinLockfileOrigins: "check-lockfile-origins",
 	BuiltinConsistency:     "check-application-consistency",
 	BuiltinPactParity:      "check-pact-parity",
+	BuiltinReports:         "collect-reports",
 }
+
+// ReportsStep is the name of the build's report step.
+const ReportsStep = "submit reports"
 
 // ToolCommand is the binary's command that runs builtin in a container;
 // ok is false for a builtin this service runs itself.
@@ -223,7 +227,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if slices.Contains(CoverageArchetypes, archetype) {
 			out = append(out, coverageStep(in))
 		}
-		reports := builtin(Build, "submit reports", BuiltinReports, featureBuild)
+		reports := builtin(Build, ReportsStep, BuiltinReports, featureBuild)
 		reports.Always = true
 		out = append(out, reports)
 	case Publish:

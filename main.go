@@ -37,6 +37,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -59,6 +60,7 @@ var tools = map[string]tool.Main{
 	origins.Command:     origins.Main,
 	consistency.Command: consistency.Main,
 	parity.Command:      parity.Main,
+	reports.Command:     reports.Main,
 }
 
 // command runs the binary's command args names, when it names one. ok says
@@ -165,6 +167,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	co.Platform, co.System = platform, sys
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
+	co.Reports = checkout.UnsentReports{EventPrefix: cfg.EventPrefix}
 	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
 	// A request change kicks the standing checkout: a new request gets its
 	// volume, a new fold moves its worktrees, at once.

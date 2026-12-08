@@ -146,6 +146,7 @@ func TestToolStep(t *testing.T) {
 		BuiltinLockfileOrigins: "check-lockfile-origins",
 		BuiltinConsistency:     "check-application-consistency",
 		BuiltinPactParity:      "check-pact-parity",
+		BuiltinReports:         "collect-reports",
 	} {
 		b := PlanStep{Phase: Build, Name: "a check", Owner: OwnerPlatform, Builtin: builtin, Feature: "qits-3377", Always: true}
 		s := ToolStep(b, "qits/build-images/release-tools:1")

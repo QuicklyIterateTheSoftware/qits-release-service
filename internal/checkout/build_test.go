@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -28,6 +30,29 @@ func (f *fixture) through(id string, names ...string) {
 	for _, n := range names {
 		f.exit(id, checkout.KindFold, n, 0, false)
 	}
+}
+
+// reportLog is what a report step that found one test prints.
+var reportLog = reports.SummaryPrefix + `{"testResults":{"files":1,"tests":1,"failed":0,"skipped":0},"warnings":0}` + "\n"
+
+// built lets the fold's build step pass, and then its report step, when
+// it started.
+func (f *fixture) built(id string) {
+	f.t.Helper()
+	f.exit(id, checkout.KindFold, "build", 0, false)
+	if s := f.step(id, checkout.KindFold, dsl.ReportsStep); s.LeaseID != nil && s.State != checkout.StepSkipped {
+		f.reported(id, reportLog)
+	}
+}
+
+// reported lets the report step exit 0 having printed log.
+func (f *fixture) reported(id, log string) {
+	f.t.Helper()
+	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.ReportsStep))
+	f.sys.mu.Lock()
+	f.sys.logs[lease] = log
+	f.sys.mu.Unlock()
+	f.exit(id, checkout.KindFold, dsl.ReportsStep, 0, false)
 }
 
 // prepared folds a request and runs it up to its build phase.
@@ -120,8 +145,8 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	if f.step(a.ID, checkout.KindFold, "build").State != checkout.StepRunning || f.step(b.ID, checkout.KindFold, "build").State != checkout.StepRunning {
 		t.Fatalf("the two builds do not run together:%s", f.describe())
 	}
-	f.exit(a.ID, checkout.KindFold, "build", 0, false)
-	f.exit(b.ID, checkout.KindFold, "build", 0, false)
+	f.built(a.ID)
+	f.built(b.ID)
 	if f.verdictOf(a.ID, shaA).State != requests.VerdictGreen || f.verdictOf(b.ID, shaB).State != requests.VerdictGreen {
 		t.Fatal("not green")
 	}
@@ -162,7 +187,7 @@ func TestAVerdictIsPerFold(t *testing.T) {
 		t.Fatalf("%d leases for the new fold, want its 4 checks and no fetch", n)
 	}
 	f.through(r.ID, buildChecks...)
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
 	}
@@ -216,7 +241,7 @@ func TestApprovalOfAGreenFoldGoesOnAtOnce(t *testing.T) {
 	rs := &requests.Service{DB: f.s.DB, Githost: reqGithost{f.gh}, Events: f.s.Events, Log: f.s.Log, Releaser: h}
 	f.s.Gates = rs
 	r, sha := f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if got := f.request(r.ID); got.State != requests.Folded || !strings.Contains(*got.Detail, "Waiting for approval") {
 		t.Fatalf("%s %v", got.State, got.Detail)
 	}
@@ -281,6 +306,8 @@ func TestAnImageBuildIsOwed(t *testing.T) {
 	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}
+	// The verdict waits for the steps after it, which still run.
+	f.reported(r.ID, reportLog)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictBlocked || *v.Reason != checkout.FailBuildkit {
 		t.Fatalf("%+v", v)
 	}
@@ -401,7 +428,7 @@ func TestRerunTheBuild(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	f.through(r.ID, buildChecks...)
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
 	}
@@ -532,7 +559,7 @@ func TestTheBuiltinSteps(t *testing.T) {
 				c.set(f.s.Builtins.(*builtins))
 			}
 			r, sha := f.building()
-			f.exit(r.ID, checkout.KindFold, "build", 0, false)
+			f.built(r.ID)
 			if s := f.step(r.ID, checkout.KindFold, check); s.State != c.state {
 				t.Fatalf("%+v", s)
 			}
@@ -546,7 +573,7 @@ func TestTheBuiltinSteps(t *testing.T) {
 	b := f.s.Builtins.(*builtins)
 	b.broken = map[string]bool{check: true}
 	r, _ := f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.built(r.ID)
 	if s := f.step(r.ID, checkout.KindFold, check); s.State != checkout.StepQueued {
 		t.Fatalf("%+v", s)
 	}
@@ -592,5 +619,69 @@ func TestThePactParityCheckIsToldItsCounterpart(t *testing.T) {
 	}
 	if _, ok := env["QITS_TOKEN"]; ok || !strings.Contains(env["QITS_RELEASE_STEP"], "exec qits-release-service check-pact-parity") {
 		t.Fatal("not the tool step")
+	}
+}
+
+// sender is a Reports that fails, or records what it was given.
+type sender struct {
+	err  error
+	sent []reports.Summary
+}
+
+func (s *sender) Send(_ context.Context, _, _ string, sum reports.Summary) (string, error) {
+	s.sent = append(s.sent, sum)
+	return "sent", s.err
+}
+
+// The report step collects in a step with no token; this service sends
+// what it printed, and in the shadow run sends nothing and says so. A step
+// that printed no summary failed.
+func TestTheReportStep(t *testing.T) {
+	f := newFixture(t)
+	r, sha := f.building()
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	l := f.started(r.ID, dsl.ReportsStep)
+	if _, ok := l.Env["QITS_TOKEN"]; ok || l.MemoryMB != 0 || !strings.HasSuffix(l.Image, "/qits/build-images/release-tools:test") ||
+		!strings.Contains(l.Env["QITS_RELEASE_STEP"], "exec qits-release-service collect-reports") {
+		t.Fatalf("%+v", l)
+	}
+	f.reported(r.ID, reportLog)
+	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
+	if s.State != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: shadow run" {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+		t.Fatalf("%+v", v)
+	}
+
+	f = newFixture(t)
+	out := &sender{err: errors.New("qits-ci answered 503")}
+	f.s.Reports = out
+	r, _ = f.building()
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.reported(r.ID, "warming up\n"+reportLog)
+	if d := detail(f.step(r.ID, checkout.KindFold, dsl.ReportsStep).Detail); len(out.sent) != 1 || out.sent[0].TestResults.Tests != 1 ||
+		!strings.HasSuffix(d, "; not sent: qits-ci answered 503") {
+		t.Fatalf("%v %q", out.sent, d)
+	}
+
+	f = newFixture(t)
+	r, sha = f.building()
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.reported(r.ID, "test-results: collected\n")
+	s = f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "printed no report summary") {
+		t.Fatalf("%+v", s)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestUnsentReports(t *testing.T) {
+	for prefix, want := range map[string]string{"shadow.": "not sent: shadow run", "": "not sent: no service takes reports from qits-release yet"} {
+		if got, err := (checkout.UnsentReports{EventPrefix: prefix}).Send(context.Background(), "r", "s", reports.Summary{}); got != want || err != nil {
+			t.Fatalf("%q: %q %v", prefix, got, err)
+		}
 	}
 }
