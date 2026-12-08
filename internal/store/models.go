@@ -70,6 +70,60 @@ type ReleaseRequestSourceMove struct {
 	MovedAt     time.Time
 }
 
+type ReleaseStepRun struct {
+	ID         int64
+	RequestID  string
+	WorktreeID int64
+	Generation int64
+	Position   int32
+	Phase      string
+	Step       string
+	Owner      string
+	Sha        string
+	Digest     string
+	State      string
+	OwnerRef   *string
+	LeaseID    *string
+	Attempt    int32
+	ExitCode   *int32
+	OomKilled  *bool
+	Detail     *string
+	CreatedAt  time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+	UpdatedAt  time.Time
+}
+
+type ReleaseVolume struct {
+	RequestID  string
+	WorkKey    string
+	State      string
+	TargetID   *string
+	VolumeName *string
+	SyncedSha  *string
+	Attempts   int32
+	Detail     *string
+	DueAt      time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type ReleaseWorktree struct {
+	ID         int64
+	RequestID  string
+	Kind       string
+	Name       string
+	Path       string
+	Branch     string
+	WantedSha  *string
+	Generation int64
+	Planned    int64
+	Sha        *string
+	State      string
+	Detail     *string
+	UpdatedAt  time.Time
+}
+
 type RepositoryCounter struct {
 	RepoID          string
 	LastNumber      int64

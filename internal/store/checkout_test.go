@@ -1,0 +1,327 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+var open = []string{"PENDING", "FOLDED", "QUEUED"}
+
+// Every open request gets one volume, keyed rel-<qualified id>, owed at
+// once; a second call owes nothing new, and an ended request none.
+func TestEnsureVolumes(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "PENDING", at(0)))
+	put(t, q, row("2", "a", 2, "WITHDRAWN", at(1)))
+	p := row("3", "a", 3, "QUEUED", at(2))
+	p.QualifiedID = "X-RR-3"
+	put(t, q, p)
+	made, err := q.EnsureVolumes(ctx, open)
+	if err != nil || len(made) != 2 {
+		t.Fatalf("%v %+v", err, made)
+	}
+	v, err := q.GetVolume(ctx, "3")
+	if err != nil || v.WorkKey != "rel-x-rr-3" || v.State != "COMMISSIONING" || v.Attempts != 0 || v.TargetID != nil {
+		t.Fatalf("%v %+v", err, v)
+	}
+	if again, err := q.EnsureVolumes(ctx, open); err != nil || len(again) != 0 {
+		t.Fatalf("%v %+v", err, again)
+	}
+	if _, err := q.GetVolume(ctx, "2"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("an ended request got a volume: %v", err)
+	}
+}
+
+// A volume moves through its states; the due and ended lists find it.
+func TestVolumeLife(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "PENDING", at(0)))
+	put(t, q, row("2", "a", 2, "PENDING", at(1)))
+	if _, err := q.EnsureVolumes(ctx, open); err != nil {
+		t.Fatal(err)
+	}
+	clock, _ := q.Clock(ctx)
+	later := clock.Add(3600e9)
+	if err := q.UpdateVolume(ctx, store.UpdateVolumeParams{RequestID: "2", State: "COMMISSIONING", Attempts: 1,
+		Detail: ptr("down"), DueAt: later, UpdatedAt: clock}); err != nil {
+		t.Fatal(err)
+	}
+	due, err := q.ListDueVolumes(ctx, clock.Add(1e9))
+	if err != nil || len(due) != 1 || due[0].RequestID != "1" {
+		t.Fatalf("%v %+v", err, due)
+	}
+	if err := q.UpdateVolume(ctx, store.UpdateVolumeParams{RequestID: "1", State: "HELD", TargetID: ptr("t1"),
+		VolumeName: ptr("vol"), DueAt: clock, UpdatedAt: clock}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := q.GetVolume(ctx, "1")
+	if v.State != "HELD" || *v.TargetID != "t1" || *v.VolumeName != "vol" {
+		t.Fatalf("%+v", v)
+	}
+	if ended, err := q.ListVolumesOfEndedRequests(ctx, open); err != nil || len(ended) != 0 {
+		t.Fatalf("%v %+v", err, ended)
+	}
+	if err := q.UpdateRequest(ctx, store.UpdateRequestParams{ID: "1", State: "WITHDRAWN", UpdatedAt: at(9)}); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := q.ListVolumesOfEndedRequests(ctx, open)
+	if err != nil || len(ended) != 1 || ended[0].RequestID != "1" {
+		t.Fatalf("%v %+v", err, ended)
+	}
+}
+
+// A held volume of a folded request is listed until its worktrees are
+// lined up with the fold, and again when the fold moves.
+func TestVolumesToSync(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	if _, err := q.EnsureVolumes(ctx, open); err != nil {
+		t.Fatal(err)
+	}
+	folding := []string{"PENDING", "FOLDED"}
+	if rows, err := q.ListVolumesToSync(ctx, folding); err != nil || len(rows) != 0 {
+		t.Fatalf("an unheld volume is listed: %v %+v", err, rows)
+	}
+	_ = q.UpdateVolume(ctx, store.UpdateVolumeParams{RequestID: "1", State: "HELD", DueAt: at(0), UpdatedAt: at(0)})
+	if rows, err := q.ListVolumesToSync(ctx, folding); err != nil || len(rows) != 0 {
+		t.Fatalf("a request with no fold is listed: %v %+v", err, rows)
+	}
+	_ = q.UpdateRequest(ctx, store.UpdateRequestParams{ID: "1", State: "FOLDED", MergedSha: ptr("aa"), UpdatedAt: at(1)})
+	rows, err := q.ListVolumesToSync(ctx, folding)
+	if err != nil || len(rows) != 1 || rows[0].ReleaseRequest.ID != "1" || rows[0].ReleaseVolume.WorkKey != "rel-x-rr-1" {
+		t.Fatalf("%v %+v", err, rows)
+	}
+	if err := q.SetSyncedSha(ctx, store.SetSyncedShaParams{RequestID: "1", SyncedSha: ptr("aa")}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := q.ListVolumesToSync(ctx, folding); len(rows) != 0 {
+		t.Fatalf("a synced volume is listed: %+v", rows)
+	}
+}
+
+func worktree(t *testing.T, q *store.Queries, req, kind, name string) store.ReleaseWorktree {
+	t.Helper()
+	w, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: req, Kind: kind, Name: name,
+		Path: "/workspace/" + kind + "/" + name, Branch: name, UpdatedAt: at(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// A worktree is unique per kind and name and per path; a move counts its
+// generation, and the unplanned list finds it on a held volume only.
+func TestWorktrees(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	_, _ = q.EnsureVolumes(ctx, open)
+	w := worktree(t, q, "1", "SOURCE", "main")
+	f := worktree(t, q, "1", "FOLD", "rel/x/fold")
+	if w.State != "WAITING" || w.Generation != 0 || w.Planned != 0 || w.WantedSha != nil {
+		t.Fatalf("%+v", w)
+	}
+	if _, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: "1", Kind: "SOURCE", Name: "main",
+		Path: "/other", Branch: "main", UpdatedAt: at(0)}); code(err) != uniqueViolation {
+		t.Fatalf("a second main: %v", err)
+	}
+	if _, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: "1", Kind: "SOURCE", Name: "x",
+		Path: w.Path, Branch: "x", UpdatedAt: at(0)}); code(err) != uniqueViolation {
+		t.Fatalf("a second worktree on one path: %v", err)
+	}
+	m, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("s1"), UpdatedAt: at(1)})
+	if err != nil || m.Generation != 1 || *m.WantedSha != "s1" || m.State != "WAITING" {
+		t.Fatalf("%v %+v", err, m)
+	}
+	if rows, _ := q.ListUnplannedWorktrees(ctx); len(rows) != 0 {
+		t.Fatalf("listed before the volume is held: %+v", rows)
+	}
+	_ = q.UpdateVolume(ctx, store.UpdateVolumeParams{RequestID: "1", State: "HELD", DueAt: at(0), UpdatedAt: at(0)})
+	rows, err := q.ListUnplannedWorktrees(ctx)
+	if err != nil || len(rows) != 1 || rows[0].ID != w.ID {
+		t.Fatalf("%v %+v", err, rows)
+	}
+	if err := q.SetWorktreePlanned(ctx, store.SetWorktreePlannedParams{ID: w.ID, Planned: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetWorktreeSha(ctx, store.SetWorktreeShaParams{ID: w.ID, Sha: ptr("s1")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: "READY", Detail: ptr("d"), UpdatedAt: at(2)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: "1", Kind: "SOURCE", Name: "main"})
+	if err != nil || got.State != "READY" || *got.Sha != "s1" || got.Planned != 1 || *got.Detail != "d" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if rows, _ := q.ListUnplannedWorktrees(ctx); len(rows) != 0 {
+		t.Fatalf("a planned worktree is listed: %+v", rows)
+	}
+	all, err := q.ListWorktrees(ctx, "1")
+	if err != nil || len(all) != 2 || all[0].ID != f.ID || all[1].ID != w.ID {
+		t.Fatalf("%v %+v", err, all)
+	}
+	if one, err := q.GetWorktree(ctx, f.ID); err != nil || one.Kind != "FOLD" {
+		t.Fatalf("%v %+v", err, one)
+	}
+}
+
+func step(t *testing.T, q *store.Queries, w store.ReleaseWorktree, gen int64, pos int32, name, state string) store.ReleaseStepRun {
+	t.Helper()
+	s, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: w.RequestID, WorktreeID: w.ID, Generation: gen,
+		Position: pos, Phase: "dependencies", Step: name, Owner: "archetype", Sha: "s", Digest: "d", State: state, CreatedAt: at(int(pos))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func stepIDs(rows []store.ReleaseStepRun) []int64 {
+	out := []int64{}
+	for _, r := range rows {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+// Step runs: the live lists in run order, a failure skips the rest of its
+// move, and the last good run of a step is found by its digest.
+func TestStepRuns(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	w := worktree(t, q, "1", "SOURCE", "main")
+	other := worktree(t, q, "1", "SOURCE", "b")
+	a := step(t, q, w, 1, 1, "a", "QUEUED")
+	b := step(t, q, w, 1, 0, "b", "RUNNING")
+	c := step(t, q, other, 1, 0, "c", "QUEUED")
+	done := step(t, q, w, 1, 2, "d", "SUCCEEDED")
+	live, err := q.ListLiveSteps(ctx)
+	if err != nil || !slices.Equal(stepIDs(live), []int64{b.ID, a.ID, c.ID}) {
+		t.Fatalf("%v %v", err, stepIDs(live))
+	}
+	if rows, err := q.ListLiveStepsOfWorktree(ctx, w.ID); err != nil || !slices.Equal(stepIDs(rows), []int64{b.ID, a.ID}) {
+		t.Fatalf("%v %v", err, stepIDs(rows))
+	}
+	if rows, err := q.ListLiveStepsOfRequest(ctx, "1"); err != nil || !slices.Equal(stepIDs(rows), []int64{a.ID, b.ID, c.ID}) {
+		t.Fatalf("%v %v", err, stepIDs(rows))
+	}
+	skipped, err := q.SkipQueued(ctx, store.SkipQueuedParams{WorktreeID: w.ID, Generation: 1, Detail: "an earlier step failed", At: at(5)})
+	if err != nil || !slices.Equal(stepIDs(skipped), []int64{a.ID}) || skipped[0].State != "SKIPPED" || *skipped[0].Detail != "an earlier step failed" {
+		t.Fatalf("%v %+v", err, skipped)
+	}
+	started := at(6)
+	if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: b.ID, State: "FAILED", OwnerRef: ptr("o"), LeaseID: ptr("l"),
+		Attempt: 2, ExitCode: ptr(int32(137)), OomKilled: ptr(true), Detail: ptr("oom"), StartedAt: &started, FinishedAt: &started,
+		UpdatedAt: started}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.GetStepRun(ctx, b.ID)
+	if err != nil || got.State != "FAILED" || *got.ExitCode != 137 || !*got.OomKilled || got.Attempt != 2 || *got.LeaseID != "l" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	good, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: "dependencies", Step: "d", Digest: "d"})
+	if err != nil || good.ID != done.ID {
+		t.Fatalf("%v %+v", err, good)
+	}
+	if _, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: "dependencies", Step: "d", Digest: "other"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("another digest: %v", err)
+	}
+	all, err := q.ListStepRuns(ctx, "1")
+	if err != nil || !slices.Equal(stepIDs(all), []int64{done.ID, c.ID, b.ID, a.ID}) {
+		t.Fatalf("%v %v", err, stepIDs(all))
+	}
+}
+
+// The checkout's queries are errors, never empty answers, on a database
+// that does not answer.
+func TestCheckoutQueriesWithoutADatabase(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	calls := map[string]func() error{
+		"EnsureVolumes":              func() error { _, err := q.EnsureVolumes(gone, open); return err },
+		"GetVolume":                  func() error { _, err := q.GetVolume(gone, "1"); return err },
+		"ListDueVolumes":             func() error { _, err := q.ListDueVolumes(gone, at(0)); return err },
+		"ListVolumesOfEndedRequests": func() error { _, err := q.ListVolumesOfEndedRequests(gone, open); return err },
+		"UpdateVolume":               func() error { return q.UpdateVolume(gone, store.UpdateVolumeParams{}) },
+		"ListVolumesToSync":          func() error { _, err := q.ListVolumesToSync(gone, open); return err },
+		"SetSyncedSha":               func() error { return q.SetSyncedSha(gone, store.SetSyncedShaParams{}) },
+		"InsertWorktree":             func() error { _, err := q.InsertWorktree(gone, store.InsertWorktreeParams{}); return err },
+		"GetWorktree":                func() error { _, err := q.GetWorktree(gone, 1); return err },
+		"GetWorktreeByName":          func() error { _, err := q.GetWorktreeByName(gone, store.GetWorktreeByNameParams{}); return err },
+		"ListWorktrees":              func() error { _, err := q.ListWorktrees(gone, "1"); return err },
+		"MoveWorktree":               func() error { _, err := q.MoveWorktree(gone, store.MoveWorktreeParams{}); return err },
+		"SetWorktreeState":           func() error { return q.SetWorktreeState(gone, store.SetWorktreeStateParams{}) },
+		"SetWorktreeSha":             func() error { return q.SetWorktreeSha(gone, store.SetWorktreeShaParams{}) },
+		"SetWorktreePlanned":         func() error { return q.SetWorktreePlanned(gone, store.SetWorktreePlannedParams{}) },
+		"ListUnplannedWorktrees":     func() error { _, err := q.ListUnplannedWorktrees(gone); return err },
+		"InsertStepRun":              func() error { _, err := q.InsertStepRun(gone, store.InsertStepRunParams{}); return err },
+		"GetStepRun":                 func() error { _, err := q.GetStepRun(gone, 1); return err },
+		"UpdateStepRun":              func() error { return q.UpdateStepRun(gone, store.UpdateStepRunParams{}) },
+		"ListLiveSteps":              func() error { _, err := q.ListLiveSteps(gone); return err },
+		"ListLiveStepsOfWorktree":    func() error { _, err := q.ListLiveStepsOfWorktree(gone, 1); return err },
+		"ListLiveStepsOfRequest":     func() error { _, err := q.ListLiveStepsOfRequest(gone, "1"); return err },
+		"SkipQueued":                 func() error { _, err := q.SkipQueued(gone, store.SkipQueuedParams{}); return err },
+		"LastGoodStep":               func() error { _, err := q.LastGoodStep(gone, store.LastGoodStepParams{}); return err },
+		"ListStepRuns":               func() error { _, err := q.ListStepRuns(gone, "1"); return err },
+	}
+	for name, call := range calls {
+		if err := call(); err == nil || errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A list of the checkout the database stops while it runs is an error,
+// never a short answer.
+func TestACheckoutListTheDatabaseStopsIsAnError(t *testing.T) {
+	pool := testkit.Database(t)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	q := store.New(conn)
+	lists := map[string]func() error{
+		"EnsureVolumes":              func() error { _, err := q.EnsureVolumes(ctx, open); return err },
+		"ListDueVolumes":             func() error { _, err := q.ListDueVolumes(ctx, at(0)); return err },
+		"ListVolumesOfEndedRequests": func() error { _, err := q.ListVolumesOfEndedRequests(ctx, open); return err },
+		"ListVolumesToSync":          func() error { _, err := q.ListVolumesToSync(ctx, open); return err },
+		"ListWorktrees":              func() error { _, err := q.ListWorktrees(ctx, "1"); return err },
+		"ListUnplannedWorktrees":     func() error { _, err := q.ListUnplannedWorktrees(ctx); return err },
+		"ListLiveSteps":              func() error { _, err := q.ListLiveSteps(ctx); return err },
+		"ListLiveStepsOfWorktree":    func() error { _, err := q.ListLiveStepsOfWorktree(ctx, 1); return err },
+		"ListLiveStepsOfRequest":     func() error { _, err := q.ListLiveStepsOfRequest(ctx, "1"); return err },
+		"SkipQueued": func() error {
+			_, err := q.SkipQueued(ctx, store.SkipQueuedParams{WorktreeID: 1, Generation: 1, Detail: "x", At: at(0)})
+			return err
+		},
+		"ListStepRuns": func() error { _, err := q.ListStepRuns(ctx, "1"); return err },
+	}
+	for name, list := range lists {
+		if err := list(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := conn.Exec(ctx, "set lock_timeout = '100ms'"); err != nil {
+		t.Fatal(err)
+	}
+	locker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = locker.Rollback(ctx) }()
+	if _, err := locker.Exec(ctx, "lock table release_request, release_volume, release_worktree, release_step_run in access exclusive mode"); err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range lists {
+		if err := list(); code(err) != "55P03" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
