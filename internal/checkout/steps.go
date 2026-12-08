@@ -111,11 +111,64 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 			}
 			continue
 		}
+		if writesStore(run) {
+			holder, err := s.storeHolder(ctx, run)
+			if err != nil {
+				return err
+			}
+			if holder != nil {
+				if err := s.waitForStore(ctx, run, *holder); err != nil {
+					return err
+				}
+				break
+			}
+		}
 		if busy, err = s.start(ctx, r, v, &w, run); err != nil {
 			return err
 		}
 	}
 	return s.settle(ctx, w)
+}
+
+// writesStore says whether a step writes the request's object store on
+// the volume: every step of the checkout phase (the platform's checkout
+// makes the store, fetches into it, adds and moves worktrees and checks
+// the store, putting back what it does not expect; the archetype's and the
+// repository's checkout steps may write it too); the release worktree has
+// a checkout phase of its own. A request runs one such step at a time (qits-3377): the first
+// checkout makes the store and fetches the history, the next fetches only
+// what it lacks, and one step's check of the store never meets another's
+// worktree half made. Build, dependency and automation steps are not held
+// back: they make no worktree, and the check leaves git's own lock files
+// in place (internal/dsl/platform/checkout.sh).
+func writesStore(run store.ReleaseStepRun) bool {
+	return run.Phase == string(dsl.Checkout)
+}
+
+// storeHolder is the step of run's request, on another worktree, that
+// writes the object store now (not QUEUED, not done), or nil.
+func (s *Service) storeHolder(ctx context.Context, run store.ReleaseStepRun) (*store.ReleaseStepRun, error) {
+	live, err := s.queries().ListLiveStepsOfRequest(ctx, run.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range live {
+		if other.ID != run.ID && other.WorktreeID != run.WorktreeID && other.State != StepQueued && writesStore(other) {
+			return &other, nil
+		}
+	}
+	return nil, nil
+}
+
+// waitForStore keeps run QUEUED, saying which step holds the store.
+func (s *Service) waitForStore(ctx context.Context, run store.ReleaseStepRun, holder store.ReleaseStepRun) error {
+	detail := clip(fmt.Sprintf("Waiting for %q of another worktree, which writes the request's object store:"+
+		" one step writes it at a time", holder.Step))
+	if run.Detail != nil && *run.Detail == detail {
+		return nil
+	}
+	run.Detail = &detail
+	return s.saveStep(ctx, run)
 }
 
 // start runs one queued step. A builtin is owed, an unchanged dependency

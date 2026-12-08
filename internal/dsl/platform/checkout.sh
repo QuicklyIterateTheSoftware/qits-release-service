@@ -7,18 +7,25 @@
 # trusted while the step's token is in reach:
 # 1. With the token, git fetches into a new repository in this container's /tmp. It reads the
 #    store's objects as data (an alternate) and runs nothing from the volume: no config, no
-#    hook, no attribute, no alternate's git. The new packs are then copied into the store.
+#    hook, no attribute, no alternate's git. It writes nothing to the volume and opens no path
+#    there for writing: on the volume it only lists the worktrees' refs and reads them (each
+#    read bounded in time), and git reads the store's objects.
 #    Where the runner names the node's git mirror (QITS_NODE_GIT_URL, qits-3377), git first
 #    fetches most objects from there, in a process of its own with a clean environment: no
 #    token, no credential helper, no redirect, every object checked (fsck). The githost fetch
 #    that follows sends only what the mirror lacked, and stays the source of truth: the commit
 #    checked out must lie in the history of the branch the githost names, else the mirror's
 #    objects are dropped. A mirror that is down, slow, wrong or absent costs only time.
-# 2. Without the token (a new process with a clean environment), the store and the worktrees'
-#    links to it are checked against what qits-release writes. A difference is put back and
-#    the step stops with exit 3; else the worktree moves. Every git call runs with hooks,
+# 2. Without the token (a new process with a clean environment), the store is made when there
+#    is none and the new packs are copied into it. The store and the worktrees' links to it are
+#    checked against what qits-release writes. A difference is put back and the step stops with
+#    exit 3; else the worktree moves. Here a path that repository code swaps for a link between
+#    a check and a write can at most make this step write qits-release's fixed text or a pack
+#    where that code could write anyway: nothing in this stage is secret. Every git call runs with hooks,
 #    fsmonitor, ssh, the file and ext protocols and every credential helper off.
 # Every input comes from the environment and is checked here before git sees it.
+# qits-release runs one step that writes a request's store at a time (internal/checkout,
+# writesStore), so no lock is taken or read on the volume.
 volume=/workspace
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -115,6 +122,29 @@ qits_store_config='[core]
 	auto = false'
 qits_store_head='ref: refs/heads/qits-none'
 
+# qits_read prints at most 4 KiB of a file of the volume and gives up after 5 seconds: a FIFO
+# or a device planted there cannot hold the step.
+qits_read() {
+  if command -v timeout > /dev/null 2>&1; then
+    timeout 5 head -c 4096 -- "$1" 2>/dev/null
+  else
+    head -c 4096 -- "$1" 2>/dev/null
+  fi
+}
+# qits_is says whether the file $1 holds exactly the text $2 and one newline, nothing more. The
+# size is asked without opening the file, so text after the first 4 KiB, or newlines a shell
+# strips, cannot hide behind a matching start.
+qits_is() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s -- "$1" 2>/dev/null)" = "$((${#2} + 1))" ] &&
+    [ "$(qits_read "$1")" = "$2" ]
+}
+# qits_put writes $2 as the file $1: into a new file beside it, then renamed over it, so a link
+# or a FIFO at $1 is replaced, never written through.
+qits_put() {
+  qits_put_tmp=$(mktemp "$1.XXXXXX") || return 1
+  printf '%s\n' "$2" > "$qits_put_tmp" && mv -f -- "$qits_put_tmp" "$1"
+}
+
 # qits_trust checks the store and every worktree's link to it against what qits-release
 # writes, and puts back what differs. It answers 1 when anything differed.
 qits_trust() {
@@ -123,18 +153,22 @@ qits_trust() {
     echo "qits-release: the object store on the volume was changed by something other than qits-release: $1; it is put back" >&2
     changed=1
   }
-  [ "$(cat -- "$git_dir/config" 2>/dev/null)" = "$qits_store_config" ] ||
-    { qits_changed "its config"; printf '%s\n' "$qits_store_config" > "$git_dir/config"; }
-  [ "$(cat -- "$git_dir/HEAD" 2>/dev/null)" = "$qits_store_head" ] ||
-    { qits_changed "its HEAD"; printf '%s\n' "$qits_store_head" > "$git_dir/HEAD"; }
   for entry in "$git_dir"/* "$git_dir"/.[!.]* "$git_dir"/..?*; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     case "${entry##*/}" in
-      HEAD | config | objects | refs | worktrees | packed-refs) [ ! -L "$entry" ] && continue ;;
+      HEAD | config) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
+      objects | refs | worktrees | packed-refs) [ ! -L "$entry" ] && continue ;;
+      # git's own lock files, made while a step beside this one runs git: data, never read as
+      # configuration or run.
+      *.lock) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
     esac
     qits_changed "${entry##*/}"
     rm -rf -- "$entry"
   done
+  qits_is "$git_dir/config" "$qits_store_config" ||
+    { qits_changed "its config"; qits_put "$git_dir/config" "$qits_store_config"; }
+  qits_is "$git_dir/HEAD" "$qits_store_head" ||
+    { qits_changed "its HEAD"; qits_put "$git_dir/HEAD" "$qits_store_head"; }
   for entry in "$git_dir/objects/info/alternates" "$git_dir/objects/info/http-alternates"; do
     if [ -e "$entry" ] || [ -L "$entry" ]; then
       qits_changed "objects/info/${entry##*/}"
@@ -151,13 +185,16 @@ qits_trust() {
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         case "${entry##*/}" in
           gitdir | commondir | HEAD | index | ORIG_HEAD | logs | refs) [ ! -L "$entry" ] && continue ;;
+          locked | *.lock) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
         esac
         bad="worktrees/$n/${entry##*/}"
       done
     fi
-    gitdir=$(cat -- "$admin/gitdir" 2>/dev/null)
+    gitdir=
+    [ -n "$bad" ] || gitdir=$(qits_read "$admin/gitdir")
+    [ -n "$bad" ] || qits_is "$admin/gitdir" "$gitdir" || bad="worktrees/$n/gitdir"
     if [ -z "$bad" ]; then
-      [ "$(cat -- "$admin/commondir" 2>/dev/null)" = "../.." ] || bad="worktrees/$n/commondir"
+      qits_is "$admin/commondir" "../.." || bad="worktrees/$n/commondir"
       case "$gitdir" in
         "$volume"/fold/.git | "$volume"/src/*/.git | "$volume"/auto/*/.git | "$volume"/rel/*/.git) ;;
         *) bad="worktrees/$n/gitdir" ;;
@@ -169,7 +206,7 @@ qits_trust() {
     if [ -z "$bad" ]; then
       link=${gitdir%/.git}/.git
       if [ -e "$link" ] || [ -L "$link" ]; then
-        [ -f "$link" ] && [ ! -L "$link" ] && [ "$(cat -- "$link")" = "gitdir: $admin" ] || bad="the .git of ${gitdir%/.git}"
+        qits_is "$link" "gitdir: $admin" || bad="the .git of ${gitdir%/.git}"
       fi
     fi
     if [ -n "$bad" ]; then
@@ -182,11 +219,14 @@ qits_trust() {
   done
   # The worktree this step moves: its .git is a link qits-release wrote, or not there.
   if [ -e "$wt/.git" ] || [ -L "$wt/.git" ]; then
-    case "$(cat -- "$wt/.git" 2>/dev/null)" in
+    dotgit=
+    [ -f "$wt/.git" ] && [ ! -L "$wt/.git" ] && dotgit=$(qits_read "$wt/.git")
+    qits_is "$wt/.git" "$dotgit" || dotgit=
+    case "$dotgit" in
       "gitdir: $git_dir/worktrees/"*)
-        admin=$(sed -n 's/^gitdir: //p' "$wt/.git")
-        { [ -f "$wt/.git" ] && [ ! -L "$wt/.git" ] && [ -d "$admin" ] &&
-          [ "$(cat -- "$admin/gitdir" 2>/dev/null)" = "$wt/.git" ]; } ||
+        admin=${dotgit#gitdir: }
+        { case "$admin" in *"$qits_nl"* | */../* | */..) false ;; esac &&
+          [ -d "$admin" ] && [ ! -L "$admin" ] && qits_is "$admin/gitdir" "$wt/.git"; } ||
           { qits_changed "the .git of $wt"; rm -rf -- "$wt/.git"; } ;;
       *) qits_changed "the .git of $wt"; rm -rf -- "$wt/.git" ;;
     esac
@@ -195,53 +235,10 @@ qits_trust() {
 }
 
 # --- 1. With the token: fetch into a repository of this container, then copy the packs. ---
-# One lock, $volume/.store.lock, orders the steps of a request that write the store:
-# - The first steps may start together: the one that makes the store keeps the lock until its
-#   worktree's commit is in the store, so the others wait and then fetch only what it did not.
-# - Stage 2 of every step holds it: one step's check of the store must never meet another
-#   step's worktree half made.
-# The holder writes a beat into the lock every few seconds; a lock whose beat stood still for a
-# minute belongs to a step that is gone, and is taken over.
 made=
-lock=$volume/.store.lock
-qits_locked=
-qits_lock() {
-  tries=0
-  beat=
-  until mkdir "$lock" 2>/dev/null; do
-    now=$(cat -- "$lock/beat" 2>/dev/null) || now=
-    if [ "$now" != "$beat" ]; then
-      beat=$now
-      tries=0
-    fi
-    tries=$((tries + 1))
-    if [ "$tries" -gt 60 ]; then
-      echo "qits-release: $lock stood still for a minute; the step that took it is gone"
-      rm -rf -- "$lock"
-      tries=0
-    fi
-    sleep 1
-  done
-  qits_locked=1
-  env -i PATH="$PATH" sh -c 'n=0; while [ -d "$1" ]; do n=$((n + 1)); printf "%s" "$n" > "$1/beat" || exit 0; sleep 5; done' \
-    qits-store-beat "$lock" > /dev/null 2>&1 &
-}
-qits_unlock() {
-  [ -z "$qits_locked" ] || rm -rf -- "$lock"
-  qits_locked=
-}
-trap qits_unlock EXIT
-if [ ! -f "$git_dir/HEAD" ] || [ -d "$lock" ]; then
-  qits_lock
-  if [ ! -f "$git_dir/HEAD" ]; then
-    echo "qits-release: making the request's object store; this is its only full download"
-    mkdir -p "$git_dir/objects/pack" "$git_dir/objects/info" "$git_dir/refs/heads" "$git_dir/refs/qits" || exit 1
-    printf '%s\n' "$qits_store_config" > "$git_dir/config"
-    printf '%s\n' "$qits_store_head" > "$git_dir/HEAD"
-    made=1
-  else
-    qits_unlock
-  fi
+if [ ! -f "$git_dir/HEAD" ]; then
+  echo "qits-release: making the request's object store; this is its only full download"
+  made=1
 fi
 [ -n "$made" ] || echo "qits-release: fetching only what the object store lacks"
 
@@ -249,13 +246,16 @@ fetch=/tmp/qits-fetch
 rm -rf -- "$fetch"
 qits_git init --quiet --bare --template= -- "$fetch" || exit 1
 mkdir -p -- "$fetch/objects/info"
-printf '%s\n' "$git_dir/objects" > "$fetch/objects/info/alternates"
+# The store's objects, when there is a store yet: read as data, never written here.
+qits_store_objects=
+[ -d "$git_dir/objects" ] && qits_store_objects=$git_dir/objects
+[ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$fetch/objects/info/alternates"
 # What the store has, so the githost sends only the rest: the worktrees' refs, read as text.
 n=0
 # One path per line, never word-split or globbed: a ref's name is the volume's.
 find "$git_dir/refs/qits" -type f 2>/dev/null | head -n 100 > "$fetch/have-refs"
 while IFS= read -r have; do
-  have=$(head -c 40 -- "$have" 2>/dev/null)
+  have=$(qits_read "$have" | head -c 40)
   case "$have" in
     *[!0-9a-f]*) continue ;;
   esac
@@ -284,7 +284,7 @@ if [ -n "$qits_mirror_url" ]; then
   rm -rf -- "$mirror"
   if qits_git init --quiet --bare --template= -- "$mirror"; then
     mkdir -p -- "$mirror/objects/info"
-    printf '%s\n' "$git_dir/objects" > "$mirror/objects/info/alternates"
+    [ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$mirror/objects/info/alternates"
     qits_git -C "$fetch" for-each-ref --format='%(objectname)' refs/have/ |
       while read -r have; do qits_git -C "$mirror" update-ref "refs/have/${have}" "$have"; done
     # The worktree's branch where the mirror has it, else its default branch, which holds most of
@@ -307,7 +307,7 @@ if [ -n "$qits_mirror_url" ]; then
     elif qits_mirror_git -C "$mirror" fetch --quiet --no-tags --no-write-fetch-head -- "$qits_mirror_url" "+$mirror_from:refs/mirror" 2>&1 &&
       mirror_tip=$(qits_git -C "$mirror" rev-parse --verify --quiet "refs/mirror^{commit}"); then
       mirrored=1
-      printf '%s\n%s\n' "$git_dir/objects" "$mirror/objects" > "$fetch/objects/info/alternates"
+      printf '%s\n' ${qits_store_objects:+"$qits_store_objects"} "$mirror/objects" > "$fetch/objects/info/alternates"
       qits_git -C "$fetch" update-ref refs/have/mirror "$mirror_tip"
     else
       echo "qits-release: the node mirror did not serve ${qits_mirror_url##*/git/} in time or in order; fetching from the git host alone"
@@ -327,7 +327,8 @@ if [ -n "$mirrored" ] && ! qits_git -C "$fetch" merge-base --is-ancestor "$sha" 
   mirrored=
   qits_git -C "$fetch" update-ref -d refs/have/mirror
   qits_git -C "$fetch" update-ref -d refs/fetched
-  printf '%s\n' "$git_dir/objects" > "$fetch/objects/info/alternates"
+  : > "$fetch/objects/info/alternates"
+  [ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$fetch/objects/info/alternates"
   rm -rf -- "$mirror"
 fi
 if [ -n "$mirrored" ]; then
@@ -339,9 +340,17 @@ if ! qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null; then
     fetch --quiet --no-tags --no-write-fetch-head -- "$url" "$sha" ||
     qits_refuse "the githost no longer has $sha of $branch; a newer move checks out its new commit"
 fi
-# A pack's name is the hash of its content: one the store has already (a checkout beside this
+
+# --- 2. Without the token: check the store, then move the worktree. ---
+stage2=$(declare -f qits_refuse qits_git qits_read qits_is qits_put qits_trust)'
+if [ -n "$made" ] && [ ! -f "$git_dir/HEAD" ]; then
+  mkdir -p -- "$git_dir/objects/pack" "$git_dir/objects/info" "$git_dir/refs/heads" "$git_dir/refs/qits" || exit 1
+  qits_put "$git_dir/config" "$qits_store_config" && qits_put "$git_dir/HEAD" "$qits_store_head" || exit 1
+fi
+mkdir -p -- "$git_dir/objects/pack" || exit 1
+# A pack'"'"'s name is the hash of its content: one the store has already (a checkout beside this
 # one fetched the same objects) is not copied again. The index goes last, so git never sees a
-# pack whose index is half written. The mirror's packs go along only when the githost's branch
+# pack whose index is half written. The mirror'"'"'s packs go along only when the githost'"'"'s branch
 # led to the commit through them.
 qits_packs="$fetch/objects/pack/pack-*.idx"
 [ -z "$mirrored" ] || qits_packs="$qits_packs $mirror/objects/pack/pack-*.idx"
@@ -357,11 +366,6 @@ for idx in $qits_packs; do
     cp -- "$idx" "$into/.$base.idx.$$" && mv -f -- "$into/.$base.idx.$$" "$into/$base.idx" || exit 1
 done
 rm -rf -- "$fetch" "$mirror"
-
-# --- 2. Without the token: check the store, then move the worktree. ---
-stage2=$(declare -f qits_refuse qits_git qits_trust qits_lock qits_unlock)'
-trap qits_unlock EXIT
-[ -n "$qits_locked" ] || qits_lock
 qits_trust || exit 3
 qits_git -C "$git_dir" cat-file -e "$sha^{commit}" || qits_refuse "the store lacks $sha after the fetch"
 qits_git -C "$git_dir" update-ref "$ref" "$sha"
@@ -379,11 +383,10 @@ fi
 head=$(qits_git -C "$wt" rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$wt is at $head after the checkout, not at $sha"
 qits_trust || exit 3
-qits_unlock
 echo "qits-release: $wt is at $sha ($branch)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
   volume="$volume" git_dir="$git_dir" wt="$wt" sha="$sha" branch="$branch" ref="$ref" \
-  lock="$lock" qits_locked="$qits_locked" \
+  made="$made" mirrored="$mirrored" fetch="$fetch" mirror="$mirror" qits_nl="$qits_nl" \
   qits_store_config="$qits_store_config" qits_store_head="$qits_store_head" \
   bash -c "$stage2"

@@ -163,7 +163,10 @@ type fakeSystem struct {
 	pages           map[string][]system.LogPage
 	logReads        []string
 	running, most   int
-	n               int
+	// stores and storesMost count the checkout-phase steps that run at
+	// once, as the runner would run them.
+	stores, storesMost int
+	n                  int
 }
 
 var (
@@ -253,6 +256,10 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 		lease.State = system.Running
 		f.running++
 		f.most = max(f.most, f.running)
+		if writesStore(l) {
+			f.stores++
+			f.storesMost = max(f.storesMost, f.stores)
+		}
 		go f.exec(lease.ID, l)
 	}
 	if f.existing {
@@ -260,6 +267,11 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 		return system.Lease{}, system.Refusal("createLease", 409, "LEASE_EXISTS")
 	}
 	return *lease, nil
+}
+
+// writesStore says whether l runs a step of the checkout phase.
+func writesStore(l system.StepLease) bool {
+	return strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: checkout/")
 }
 
 // exec runs a step as the runner does.
@@ -291,6 +303,9 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.running--
+	if writesStore(l) {
+		f.stores--
+	}
 	f.logs[id] = out.String()
 	if lease := f.leases[id]; lease.State == system.Running {
 		lease.State, lease.ExitCode = system.Exited, &code
