@@ -59,7 +59,7 @@ publish:      [ <step>, … ]
 | `timeout` | optional | Seconds, 1 to 7200. Default 1800. |
 | `memory` | build and publish: required | The step's memory lease in MB (4 GB is 4000), 1 to 64000. Refused on checkout and dependency steps. |
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
-| `buildkit` | build and publish | The step builds images through BuildKit: it needs `BUILDKIT_HOST` and gets the step's credential as `/tmp/qits-client-id` and `/tmp/qits-client-secret`. |
+| `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
