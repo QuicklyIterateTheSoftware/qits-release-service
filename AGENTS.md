@@ -36,6 +36,10 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   trusted while a token is in reach: repository code writes the volume (`docs/release-dsl.md`).
 - **Every detail is stored through `checkout.clip`**, which redacts bearers; a step's log or an
   error never reaches a detail, an event or an API answer unredacted.
+- **No token or credential in a build step**: it runs the repository's code. A step that needs one
+  is OWED, never given one.
+- **A gate fails closed.** A verdict is green only from steps that passed at that fold commit;
+  never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never
   spliced into the script's text.
 - Never edit an applied migration; add `V<next>__<name>.sql`.

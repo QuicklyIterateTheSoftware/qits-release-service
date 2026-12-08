@@ -158,6 +158,8 @@ with a volume root they cannot rename in, so the store is checked, not protected
 - A repository changes a figure in `release-steps.yml` (`memory: { build/build and test: 8000 }`)
   or by replacing the step. A replacing step without `memory:` keeps the archetype's figure.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
+  Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
+  OWED in the build phase (see "Image builds" below).
 
 ## The platform's steps
 
@@ -170,10 +172,10 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script |
-| build | `check application consistency`, `check pact parity` (first) | builtins, qits-3377 |
+| build | `check application consistency`, `check pact parity` (first) | builtins, qits-3377; not built yet, so OWED |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
-| build | `submit reports` (last, always) | builtin, qits-3377 |
+| build | `submit reports` (last, always) | builtin, qits-3377; not built yet, so OWED |
 | publish | `checkout the tag`, then the three origin checks again | scripts; the lockfile check a builtin, qits-3379 |
 | publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
 
@@ -200,11 +202,49 @@ because a package manager fetches from what the lockfile names, not from the con
 - `node_modules`, `target` and `.git` are not searched. A linked lockfile or directory is read
   through the link.
 
-It runs inside qits-release, not in a step container: the step images carry `jq` and `node` but no
-YAML parser. The runner of the plan (qits-3376 for checkout, qits-3379 for publish) calls
-`origins.Check` with the worktree as an `fs.FS` after the checkout steps, through an `os.Root` so
-that no link reaches out of it, and fails the phase on its error, which it shows as the step's log. A runner never skips it, as it
-may skip a builtin whose feature has not landed: one that cannot run it fails the phase.
+qits-release cannot read the worktree's files itself: they are on the volume. So the check runs
+as a 0-MB platform step in the volume, with no token: this service's own binary,
+`qits-release-service check-lockfile-origins`, in the image `QITS_RELEASE_TOOLS_IMAGE` (under
+`qits/build-images/`). It reads `QITS_WORKTREE` and `QITS_DOMAIN`, opens the worktree through an
+`os.Root` so that no link reaches out of it, and exits 1 with the problems as its log. It runs
+before any build step (qits-3377). Without the image the fold fails at the check: it is never
+skipped.
+
+## Builtins and the verdict
+
+A builtin other than the lockfile check runs through `checkout.Builtins`, inside qits-release, on
+the fold's commit (it may read files through the githost). A builtin it does not run is OWED. The
+build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
+that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
+What must plug in:
+
+- qits-3377 (still owed): `check application consistency` (qits-ci `CiReleaseConsistency`),
+  `check pact parity` (qits-ci `CiPactParity`), `submit reports` (in the shadow run it must not
+  submit anywhere).
+- qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
+
+## Image builds
+
+A step with `buildkit: true` (java-service, go-service and oci `build image`, daemon `build
+daemon`, cli `check tapes`) needs `BUILDKIT_HOST` and a registry credential: its base images come
+from the gated registries, and a push needs one too. A build step runs the repository's code and
+gets no token, so these steps are OWED and the fold's verdict is `BLOCKED` with reason `BUILDKIT`.
+qits-3379 must provide, before they run:
+
+- **A builder that holds no credential the step can read**: either a builder that pulls with its
+  own credential and only builds to an OCI archive on the volume (`--output type=oci`), with the
+  push left to a publish step that holds a token after the trust check; or a builder that pushes
+  under a `rel-` tag with its own credential, scoped so a step cannot push anything else.
+- **The memory of the builder.** Open (owner decision), nothing chosen: (a) the builder stays
+  outside the pool, as today, and a `buildctl` step leases 1000 MB, which leaves image builds
+  unaccounted; (b) a builder per lease inside the step's container, its memory inside the lease,
+  which needs a user namespace the hardened step containers do not allow; (c) one builder whose
+  cap qits-system takes out of the release pool, each image build asking its share as a lease.
+
+Two archetype steps also cannot work without network credentials: the `build and test` step of a
+go-service or java-service that is a pact provider runs `qits artifacts fetch deployed-pacts`,
+which needs a token. It fails without one; it is not given one. The other build steps read only
+what the dependency phase put in the volume's caches.
 
 ## Example
 

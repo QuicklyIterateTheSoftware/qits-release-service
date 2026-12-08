@@ -4,11 +4,13 @@ The qits-release service (epic qits-3367). It owns release requests and runs the
 release code of the Java qits-projects, the release automations of qits-maintenance, and qits-ci.
 The goal: a new push builds at once, because the checkout and the dependencies are already there.
 
-**What runs today:** the skeleton (qits-3374), release requests (qits-3375) and the standing
-checkout (qits-3376). A request can be opened, joined, moved and withdrawn, and the githost folds its
-sources. Each open request keeps a volume with one worktree per fold, source and automation, and
-runs their checkout and dependency steps at once on 0-MB leases. Builds, gates, automations and the
-release itself come with qits-3377 to qits-3380; until then their routes answer 501.
+**What runs today:** the skeleton (qits-3374), release requests (qits-3375), the standing
+checkout (qits-3376) and builds, gates and approval (qits-3377). A request can be opened, joined,
+moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
+worktree per fold, source and automation, and runs their checkout and dependency steps at once on
+0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
+approval move the request to `READY`. Automations and the release itself come with qits-3378 to
+qits-3380; until then their routes answer 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -54,6 +56,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 | `FOLDED` | The fold landed; `mergedSha` is its commit. |
 | `CONFLICTED` | The sources do not fold; `detail` and `conflict` name the source and paths. |
 | `SOURCE_MISSING` | A source is not in the githost; `detail` names it. Its push folds again. |
+| `REJECTED` | A gate failed on the fold: an automation, the build, or a decline. A new fold reads the gates again. |
+| `READY` | Every gate passed on the fold. It waits for the release (qits-3379). |
 | `WITHDRAWN` | Ended. The request queued behind it becomes active. |
 
 Open, join, move and withdraw change the sources and owe the request a fold. So does a push to a
@@ -66,7 +70,10 @@ cannot be reached.
 ### Events
 
 `ReleaseRequestStateChanged` (each state move), `ReleaseRequestChanged` (a new fold commit, with
-`preRun: PENDING`) and `ReleaseRequestSourceMoved`: the Java names and fields, with the new ids. All
+`preRun: PENDING`; again with `preRun: DONE` once the gates before the build let it start),
+`ReleaseRequestSourceMoved` and `ApprovalRequirementChanged` (each approval requirement of a fold,
+once per state: `OPEN`, `SATISFIED`, `DECLINED`, and `VOID` when the fold moved on): the Java names
+and fields, with the new ids. All
 go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
 ## The standing checkout
@@ -82,8 +89,9 @@ once on every request change:
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
    worktree. A branch name a step does not take folds, but its worktree is not checked out.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
-   `.config/qits/release.yml` and `release-steps.yml` at that commit. Builtins are recorded as owed.
-4. **Steps.** Each step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
+   `.config/qits/release.yml` and `release-steps.yml` at that commit; the fold's worktree also
+   gets the build steps (below).
+4. **Steps.** Each checkout and dependency step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
    its last good run is skipped. A lease that ends without a verdict runs again, three times at most.
@@ -91,13 +99,47 @@ once on every request change:
    and deleted when its lease ends. `docs/release-dsl.md` says what it can do and how the checkout
    keeps it away from repository code.
 
-Nothing here pushes, tags, merges or publishes. The steps' log page is not read yet: the qits-system
-client pinned here has no call for it (`system.Client.LogPage` answers `ErrLogNotConnected`), so a
-failed step's detail says the log cannot be read.
+Nothing here pushes, tags, merges or publishes. A failed step keeps the newest 64 KiB of its log,
+redacted, read from qits-system before its lease ends.
 
 Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
 prefix. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
+
+## Builds, gates and approval
+
+`internal/checkout` and `internal/requests` (feature qits-3377).
+
+- **The build.** The fold's worktree runs the build phase after its dependency steps, on the same
+  volume. Each build step is a RELEASE lease that asks the memory the step declares, in MB of
+  qits-system's release pool. A lease qits-system queues is waited for: a build waits for memory,
+  not for a slot, and builds of different requests run side by side as far as the pool allows.
+- **No token in a build step.** A build step runs the repository's code and gets no token and no
+  credential. A step that builds images through BuildKit needs both, so it is OWED, not run
+  (`docs/release-dsl.md` says what it needs).
+- **The lockfile origin check** runs before any build step, as a 0-MB platform step with no token:
+  this service's binary (`qits-release-service check-lockfile-origins`) in the image
+  `QITS_RELEASE_TOOLS_IMAGE`. Without that image the fold fails at the check.
+- **The other builtins** (check application consistency, check pact parity, submit reports) run
+  through the `checkout.Builtins` seam. None is built yet, so each is OWED.
+- **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
+  step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
+  counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
+  kernel killed it for its memory, `STEP_FAILED`, `LEASE_REFUSED`, `LEASE_LOST`, `PLAN`). A new fold
+  ends the old fold's running build and supersedes its verdict; it starts again from the dependency
+  key check, so nothing unchanged is fetched again.
+- **The gates** of each fold, in Java's order, each with its own state per fold
+  (`release_gate`): automations (qits-3378 plugs in; until then none is owed), upstream in flight
+  (Java epic qits-897), the build, and approval. A failed automation, a red build or a decline
+  makes the request `REJECTED`; all passed makes it `READY`, which hands it to the `Releaser`
+  (qits-3379; until then it only logs). An earlier `READY` request of the repository and an owed
+  fold hold it.
+- **Approval** with Java's rules: who holds which approval role, the requirements of a fold, a
+  decision bound to one fold by `mergedSha`, a decline lifted by its own approver. Where this
+  service is stricter: an approval needs the fold's verdict `GREEN`, read in the transaction that
+  records it; `{repoId}` is checked; a bound agent of another project is refused first.
+- **One replica.** One pass at a time runs in a process. A second replica needs a lock around the
+  pass (a Postgres advisory lock), and the fold's per-request lock and the plan cache made shared.
 
 ## The release DSL
 
@@ -117,7 +159,8 @@ feature that implements it.
 |---|---|---|
 | `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
-| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun`, `/upstream-overrides` | 6 | qits-3377 |
+| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH and DEPLOY answer 501 for qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
+| `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers` | 3 | qits-3378 |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
@@ -146,7 +189,8 @@ Where the served APIs differ from Java:
 - The list's `state` filter takes this service's states, or `all`; an unknown word is 400. Without
   it the list holds the open requests.
 - A project's list for an unknown project is an empty list, not 404.
-- A request carries no gate, approval, automation or release fields yet.
+- A request carries its fold's gates (`qualityGates`), `buildVerdict` (new) and approval fields;
+  no automation or release fields yet.
 
 ## Who may do what
 
@@ -181,6 +225,7 @@ Where the served APIs differ from Java:
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
+| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the lockfile origin check. Without it no build starts. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so, later driven by a toggle (feature qits-3380). The start logs which names it publishes under. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
