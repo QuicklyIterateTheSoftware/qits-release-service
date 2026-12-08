@@ -569,3 +569,23 @@ func (c *captured) Publish(_ context.Context, e eventstream.Event) (string, erro
 	c.Events = append(c.Events, e)
 	return "id", nil
 }
+
+// The rows one decision wrote share their time, and the database orders
+// them any way it likes: the source kinds are driven first whatever order
+// they come in, so a derived kind is freed in the same pass.
+func TestTheSourceKindsAreDrivenFirst(t *testing.T) {
+	at := time.Now()
+	row := func(kind, id string, created time.Time) store.ListLiveAutomationsRow {
+		return store.ListLiveAutomationsRow{ReleaseAutomation: store.ReleaseAutomation{ID: id, Kind: kind, CreatedAt: created}}
+	}
+	live := []store.ListLiveAutomationsRow{row("screenshot-baselines", "a", at), row("unknown", "b", at), row("estate-pins", "c", at),
+		row("cli-tapes", "d", at.Add(-time.Second)), row("estate-pins", "e", at), row("dependency-bump", "f", at)}
+	driveOrder(live)
+	var got []string
+	for _, r := range live {
+		got = append(got, r.ReleaseAutomation.Kind+"/"+r.ReleaseAutomation.ID)
+	}
+	if strings.Join(got, " ") != "cli-tapes/d estate-pins/c estate-pins/e dependency-bump/f screenshot-baselines/a unknown/b" {
+		t.Fatal(got)
+	}
+}

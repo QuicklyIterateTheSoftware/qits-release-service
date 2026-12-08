@@ -173,6 +173,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	driveOrder(live)
 	for _, row := range live {
 		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) {
 			s.log().Warn("an automation waits for the githost", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
@@ -181,6 +182,41 @@ func (s *Service) Pass(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// driveOrder puts the live rows in the order they are driven: oldest
+// first, and within one moment (the rows one decision wrote share their
+// time) the source kinds before the derived ones, in the catalogue's
+// order. A derived kind waits for the source kinds of its fold, so a
+// source kind that settles in this pass frees it in the same pass. The
+// database's order of rows with one created_at is no order at all: it
+// differed between machines, and a derived kind driven first waited a
+// pass longer.
+func driveOrder(live []store.ListLiveAutomationsRow) {
+	rank := func(kind string) (int, int) {
+		i := slices.IndexFunc(Kinds, func(k Kind) bool { return k.Name == kind })
+		if i < 0 {
+			return 2, 0
+		}
+		if Kinds[i].Stage == StageDerived {
+			return 1, i
+		}
+		return 0, i
+	}
+	slices.SortStableFunc(live, func(a, b store.ListLiveAutomationsRow) int {
+		if c := a.ReleaseAutomation.CreatedAt.Compare(b.ReleaseAutomation.CreatedAt); c != 0 {
+			return c
+		}
+		as, ai := rank(a.ReleaseAutomation.Kind)
+		bs, bi := rank(b.ReleaseAutomation.Kind)
+		if as != bs {
+			return as - bs
+		}
+		if ai != bi {
+			return ai - bi
+		}
+		return strings.Compare(a.ReleaseAutomation.ID, b.ReleaseAutomation.ID)
+	})
 }
 
 // Run passes every interval until ctx ends.
