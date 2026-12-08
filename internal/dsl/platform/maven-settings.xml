@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- qits-release: the global Maven settings of every release step
+     (MAVEN_ARGS -gs). Every read goes through the platform's addresses:
+     the runner puts its node mirror in both variables, and the node mirror
+     adds its own bearer, so no step needs a token to read. A repository's
+     own settings (-s) still apply on top. -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <!-- The platform's own Maven repository, the pom's qits-maven. -->
+    <mirror>
+      <id>qits-release-maven</id>
+      <mirrorOf>qits-maven</mirrorOf>
+      <url>${env.QITS_MAVEN_REPOSITORY_URL}</url>
+    </mirror>
+    <!-- Every other remote repository, Maven Central first: the platform's
+         cache of Central. -->
+    <mirror>
+      <id>qits-release-central</id>
+      <mirrorOf>external:*,!qits-maven</mirrorOf>
+      <url>${env.QITS_MAVEN_CENTRAL_URL}</url>
+    </mirror>
+  </mirrors>
+</settings>

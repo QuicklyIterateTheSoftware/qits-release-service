@@ -187,6 +187,20 @@ with a volume root they cannot rename in, so the store is checked, not protected
 
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 
+The prologue sends every package read through the platform's addresses:
+
+- Maven: it writes global settings (`internal/dsl/platform/maven-settings.xml`) and exports
+  `MAVEN_ARGS=-gs <file>`. `qits-maven` goes to `QITS_MAVEN_REPOSITORY_URL`, and every other remote
+  repository, Central too, to `QITS_MAVEN_CENTRAL_URL`. A repository's own `-s` settings still
+  apply on top. A repository with no settings file no longer reads Maven Central directly.
+- npm and pnpm: `npm_config_registry` is `QITS_NPM_PROXY_URL`, so an `npx` does not reach
+  registry.npmjs.org.
+- Go reads only `GOPROXY`, which ends in `off`.
+
+The runner puts its node mirror in these variables. The node mirror adds its own bearer, so a step
+reads without a token. Without a node mirror, the defaults are the platform's public names, which
+answer 401 to a step with no token.
+
 ## Memory
 
 - A checkout or dependency step leases nothing and runs under a 1000 MB limit.

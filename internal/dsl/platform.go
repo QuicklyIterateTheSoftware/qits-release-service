@@ -12,7 +12,7 @@ import (
 // with no container, which a later feature brings. docs/release-dsl.md
 // lists every duty and where it went.
 
-//go:embed platform/*.sh
+//go:embed platform/*.sh platform/maven-settings.xml
 var platformScripts embed.FS
 
 func platformScript(name string) string {
@@ -278,6 +278,7 @@ func Render(s PlanStep) string {
 	for _, v := range StoreEnv {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}
+	b.WriteString(registryPrologue)
 	b.WriteString("mkdir -p \"$HOME\" " + CacheDir + "/m2/repository " + CacheDir + "/npm " + CacheDir + "/pnpm " + CacheDir + "/go/mod " + CacheDir + "/go/build " + StateDir + "\n")
 	if GitCredential(s) {
 		b.WriteString(gitCredentialPrologue)
@@ -311,6 +312,23 @@ func Render(s PlanStep) string {
 	}
 	return b.String()
 }
+
+// MavenSettings is where the prologue writes the global Maven settings.
+const MavenSettings = "/tmp/qits-release-maven-settings.xml"
+
+// registryPrologue sends every package manager's reads through the
+// platform's addresses, whatever the repository configures. The runner
+// puts its node mirror in the QITS_* variables; the defaults are the
+// platform's public names. Maven reads its mirrors from a global settings
+// file (MAVEN_ARGS -gs), so a repository with no settings file of its own
+// no longer reads Maven Central directly. npm and pnpm get the npm proxy
+// as their default registry, so an npx in a build does not reach
+// registry.npmjs.org. Go already reads only GOPROXY, which ends in off.
+var registryPrologue = "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}\"\n" +
+	"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/central}\"\n" +
+	"export npm_config_registry=\"${QITS_NPM_PROXY_URL:-https://mirror.qits.$QITS_DOMAIN/npm/npmjs/}\"\n" +
+	"cat > " + MavenSettings + " <<'QITS_MAVEN_SETTINGS'\n" + platformScript("maven-settings.xml") + "QITS_MAVEN_SETTINGS\n" +
+	"export MAVEN_ARGS=\"-gs " + MavenSettings + "${MAVEN_ARGS:+ $MAVEN_ARGS}\"\n"
 
 // GitCredential says whether a step gets the git credential helper. Only
 // the steps whose git calls reach the githost get it: every checkout step
