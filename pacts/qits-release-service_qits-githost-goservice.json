@@ -2433,6 +2433,184 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "deleteBranch"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.DeleteEndedRefs"
+          }
+        }
+      },
+      "description": "requests.Service.DeleteEndedRefs: deleteBranch",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with a side branch",
+          "params": {
+            "branch": "maintenance/contract",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/branches/${branch}",
+            "type": "ProviderState"
+          },
+          "query": {
+            "projectId": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "repoName": {
+              "expression": "${repoName}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "query": {
+            "projectId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "repoName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "DELETE",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/branches/maintenance/contract",
+        "query": {
+          "projectId": [
+            "00000000-0000-4000-8000-000000000001"
+          ],
+          "repoName": [
+            "contract-service"
+          ]
+        }
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "deleteBranch"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.DeleteEndedRefs"
+          }
+        }
+      },
+      "description": "requests.Service.DeleteEndedRefs: deleteBranch",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository without the given branch",
+          "params": {
+            "branch": "maintenance/contract",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/branches/${branch}",
+            "type": "ProviderState"
+          },
+          "query": {
+            "projectId": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "repoName": {
+              "expression": "${repoName}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "query": {
+            "projectId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "repoName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "DELETE",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/branches/maintenance/contract",
+        "query": {
+          "projectId": [
+            "00000000-0000-4000-8000-000000000001"
+          ],
+          "repoName": [
+            "contract-service"
+          ]
+        }
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

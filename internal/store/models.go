@@ -109,24 +109,27 @@ type ReleaseGate struct {
 }
 
 type ReleaseRequest struct {
-	ID           string
-	RepoID       string
-	ProjectID    string
-	ProjectSlug  *string
-	RepoName     *string
-	ShortSlug    string
-	Number       int64
-	QualifiedID  string
-	FoldBranch   string
-	MainBranch   string
-	State        string
-	QueuedBehind *string
-	MergedSha    *string
-	Detail       *string
-	Conflict     []byte
-	FoldOwedAt   *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID            string
+	RepoID        string
+	ProjectID     string
+	ProjectSlug   *string
+	RepoName      *string
+	ShortSlug     string
+	Number        int64
+	QualifiedID   string
+	FoldBranch    string
+	MainBranch    string
+	State         string
+	QueuedBehind  *string
+	MergedSha     *string
+	Detail        *string
+	Conflict      []byte
+	FoldOwedAt    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	RefsDeletedAt *time.Time
+	RefsAttempts  int32
+	RefsDueAt     *time.Time
 }
 
 type ReleaseRequestFold struct {

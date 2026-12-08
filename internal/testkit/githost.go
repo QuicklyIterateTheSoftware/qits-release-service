@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -33,6 +34,9 @@ type Githost struct {
 	merges    []githost.Merge              // the merges asked, in order
 	bearers   []string                     // the bearer of each call
 	overrides map[string]override          // read → its fixed answer
+	deleted   []string                     // the branches deleted, repo/branch
+	tags      map[string]map[string]string // repo → tag → commit
+	committed map[string]map[string]string // commit → the files a commit API call wrote
 }
 
 // commit is one commit of the fake's graph.
@@ -58,6 +62,10 @@ const (
 	ReadFile          = "file"
 	ReadRepositories  = "repositories"
 	ReadBranch        = "branch"
+	// The writes Answer can fix too.
+	WriteDelete = "delete"
+	WriteCommit = "commit"
+	WriteTag    = "tag"
 )
 
 // NewGithost starts a fake githost for the test.
@@ -67,6 +75,7 @@ func NewGithost(t testing.TB) *Githost {
 		repos: map[string]githost.Repository{}, branches: map[string]map[string]string{},
 		commits: map[string]map[string]commit{}, files: map[string]map[string]string{},
 		conflict: map[string]map[string]bool{}, overrides: map[string]override{},
+		tags: map[string]map[string]string{}, committed: map[string]map[string]string{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /githost/api/repository-records/{id}", g.repository)
@@ -74,6 +83,9 @@ func NewGithost(t testing.TB) *Githost {
 	mux.HandleFunc("GET /githost/api/repositories/{id}/file", g.file)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/branches/{name...}", g.branch)
 	mux.HandleFunc("POST /githost/api/repositories/{id}/merges", g.merge)
+	mux.HandleFunc("DELETE /githost/api/repositories/{id}/branches/{name...}", g.deleteBranch)
+	mux.HandleFunc("POST /githost/api/repositories/{id}/commits", g.commit)
+	mux.HandleFunc("POST /githost/api/repositories/{id}/tags", g.tag)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits", g.log)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/changes", g.changes)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/diff", g.diff)
@@ -209,6 +221,27 @@ func (g *Githost) Merges() []githost.Merge {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.merges)
+}
+
+// Deleted are the branches deleted so far, each repo/branch.
+func (g *Githost) Deleted() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.deleted)
+}
+
+// Tag is the commit a tag points at; "" when there is none.
+func (g *Githost) Tag(repo, name string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.tags[repo][name]
+}
+
+// Committed are the files a commit API call wrote in commit sha.
+func (g *Githost) Committed(sha string) map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.committed[sha])
 }
 
 // Bearers are the Authorization headers of the calls so far.
@@ -509,3 +542,80 @@ func sha(parts ...string) string {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func (g *Githost) deleteBranch(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, WriteDelete) {
+		return
+	}
+	repo, name := r.PathValue("id"), r.PathValue("name")
+	if _, ok := g.branches[repo][name]; !ok {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-branch", "detail": "refs/heads/" + name})
+		return
+	}
+	delete(g.branches[repo], name)
+	g.deleted = append(g.deleted, repo+"/"+name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (g *Githost) commit(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, WriteCommit) {
+		return
+	}
+	repo := r.PathValue("id")
+	var body githost.CommitFiles
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		answer(w, http.StatusBadRequest, map[string]string{"error": "bad-request"})
+		return
+	}
+	name := strings.TrimPrefix(body.Ref, "refs/heads/")
+	head, ok := g.branches[repo][name]
+	switch {
+	case !ok:
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-ref"})
+		return
+	case head != body.ExpectedOld:
+		answer(w, http.StatusConflict, map[string]string{"error": "ref-moved"})
+		return
+	}
+	var paths []string
+	for p := range body.Files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	c := sha(repo, body.Parent, body.Message, strings.Join(paths, ","))
+	g.commits[repo][c] = commit{parents: []string{body.Parent}, message: body.Message, files: paths}
+	g.committed[c] = maps.Clone(body.Files)
+	g.branches[repo][name] = c
+	answer(w, http.StatusOK, map[string]string{"ref": body.Ref, "sha": c, "parent": body.Parent, "outcome": "committed"})
+}
+
+func (g *Githost) tag(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, WriteTag) {
+		return
+	}
+	repo := r.PathValue("id")
+	var body githost.NewTag
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		answer(w, http.StatusBadRequest, map[string]string{"error": "bad-request"})
+		return
+	}
+	if at, ok := g.tags[repo][body.Name]; ok {
+		answer(w, http.StatusConflict, map[string]string{"error": "tag-exists", "tag": "refs/tags/" + body.Name, "sha": at})
+		return
+	}
+	if _, ok := g.commits[repo][body.SHA]; !ok {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-commit"})
+		return
+	}
+	if g.tags[repo] == nil {
+		g.tags[repo] = map[string]string{}
+	}
+	g.tags[repo][body.Name] = body.SHA
+	answer(w, http.StatusCreated, map[string]string{"tag": "refs/tags/" + body.Name, "sha": sha("tag", body.Name), "object": body.SHA})
+}

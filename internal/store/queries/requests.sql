@@ -158,3 +158,21 @@ select * from repository_counter where repo_id = any(@ids::text[]);
 -- The queued requests behind the given ones.
 select id, qualified_id, queued_behind from release_request
 where queued_behind = any(@ids::text[]) and state = 'QUEUED';
+
+-- name: ListRequestsOwingRefCleanup :many
+-- The ended requests whose refs on the githost are not deleted yet, due now.
+select * from release_request
+where state = any(@ended_states::text[]) and refs_deleted_at is null
+  and (refs_due_at is null or refs_due_at <= @now::timestamptz)
+order by updated_at, id
+limit 100;
+
+-- name: ListAutomationKindsOfRequest :many
+-- Every automation kind the request ever decided: each may have left a branch.
+select distinct kind from release_automation where request_id = $1 order by kind;
+
+-- name: SetRefsDeleted :exec
+update release_request set refs_deleted_at = $2 where id = $1;
+
+-- name: SetRefsFailed :exec
+update release_request set refs_attempts = refs_attempts + 1, refs_due_at = $2 where id = $1;

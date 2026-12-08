@@ -61,6 +61,14 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 | `READY` | Every gate passed on the fold. It waits for the release (qits-3379). |
 | `WITHDRAWN` | Ended. The request queued behind it becomes active. |
 
+**Refs of an ended request.** When a request ends, this service deletes its refs on the githost:
+`rel/<qualified id>/fold` and `rel/<qualified id>/auto/<kind>` for every kind it decided
+(`DELETE /githost/api/repositories/{id}/branches/{name}`, `qits:system`, not blocked while the
+githost follows Java). A ref that is not there counts as deleted. The folder's loop sweeps the ended
+requests every `QITS_RELEASE_FOLD_INTERVAL`; a githost that did not delete is asked again, each
+wait twice the last (30 seconds up to an hour). Requests that ended before the sweep existed are
+swept too.
+
 Open, join, move and withdraw change the sources and owe the request a fold. So does a push to a
 source (main included) or its deletion: the listener `release-branch-moves` hears the githost's
 `SCMPublishCommit` and `SCMDeleteBranch`. A deleted source leaves its requests; a request left with

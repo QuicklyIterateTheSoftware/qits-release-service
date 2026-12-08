@@ -234,6 +234,22 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			// An ended request's refs: its fold and its automations' branches.
+			Trigger: contracts.OnSchedule("requests.Service.DeleteEndedRefs"), State: "a repository with a side branch",
+			OperationID: "deleteBranch", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return on(base).DeleteBranch(ctx, op.Params["repositoryId"], op.Params["branch"], op.Params["projectId"], op.Params["repoName"])
+			},
+		},
+		contracts.GoldenRow{
+			// A ref that is not there counts as deleted.
+			Trigger: contracts.OnSchedule("requests.Service.DeleteEndedRefs"), State: "a repository without the given branch",
+			OperationID: "deleteBranch", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return on(base).DeleteBranch(ctx, op.Params["repositoryId"], op.Params["branch"], op.Params["projectId"], op.Params["repoName"])
+			},
+		},
+		contracts.GoldenRow{
 			// The base of a fold whose heads name no commit for main.
 			Trigger: contracts.OnOperation("listReleaseRequestChanges"), State: "a repository with a side branch",
 			OperationID: "getBranch", Client: client, Consumes: []string{"sha"},

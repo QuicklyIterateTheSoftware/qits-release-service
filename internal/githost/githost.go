@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -289,6 +290,131 @@ func (c *Client) Merge(ctx context.Context, repoID string, m Merge) (MergeResult
 	// a 5xx: nothing is decided.
 	return MergeResult{}, answered(status, body)
 }
+
+// ErrRefMoved means the githost refused a write because the ref no longer
+// stands where the write expected it (409 ref-moved).
+var ErrRefMoved = errors.New("githost: the ref moved")
+
+// ErrTagExists means the tag is taken (409 tag-exists).
+var ErrTagExists = errors.New("githost: the tag exists")
+
+// writeError reads a refused write's {error} code.
+func writeError(status int, body []byte) error {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &answer)
+	switch {
+	case status == http.StatusConflict && answer.Error == "ref-moved":
+		return fmt.Errorf("%w: %s", ErrRefMoved, answered(status, body))
+	case status == http.StatusConflict && answer.Error == "tag-exists":
+		return fmt.Errorf("%w: %s", ErrTagExists, answered(status, body))
+	case status == http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, answered(status, body))
+	}
+	return answered(status, body)
+}
+
+// DeleteBranch deletes a branch (DELETE …/branches/{name}, qits:system). A
+// branch that is not there counts as deleted.
+func (c *Client) DeleteBranch(ctx context.Context, repoID, name, projectID, repoName string) error {
+	q := url.Values{}
+	if projectID != "" {
+		q.Set("projectId", projectID)
+	}
+	if repoName != "" {
+		q.Set("repoName", repoName)
+	}
+	p := "/githost/api/repositories/" + url.PathEscape(repoID) + "/branches/" + escapeBranch(name)
+	if len(q) > 0 {
+		p += "?" + q.Encode()
+	}
+	status, body, err := c.do(ctx, http.MethodDelete, p, nil)
+	switch {
+	case err != nil:
+		return err
+	case status == http.StatusNoContent || status == http.StatusOK || status == http.StatusNotFound:
+		return nil
+	}
+	return writeError(status, body)
+}
+
+// CommitFiles asks the githost to commit files onto a branch
+// (POST …/commits, qits:system): one commit whose parent is Parent, written
+// only while the branch stands at ExpectedOld.
+type CommitFiles struct {
+	Ref         string            `json:"ref"`
+	Message     string            `json:"message"`
+	Files       map[string]string `json:"files"`
+	Author      Author            `json:"author"`
+	ProjectID   string            `json:"projectId,omitempty"`
+	RepoName    string            `json:"repoName,omitempty"`
+	Parent      string            `json:"parent"`
+	ExpectedOld string            `json:"expectedOld"`
+}
+
+// Committed is the commit the githost wrote. Outcome is committed, or
+// unchanged when the files were already so.
+type Committed struct {
+	SHA     string `json:"sha"`
+	Parent  string `json:"parent"`
+	Outcome string `json:"outcome"`
+}
+
+// Commit writes c. ErrRefMoved: the branch moved past ExpectedOld.
+func (c *Client) Commit(ctx context.Context, repoID string, cf CommitFiles) (Committed, error) {
+	raw, err := json.Marshal(cf)
+	if err != nil {
+		return Committed{}, err
+	}
+	status, body, err := c.do(ctx, http.MethodPost, "/githost/api/repositories/"+url.PathEscape(repoID)+"/commits", raw)
+	if err != nil {
+		return Committed{}, err
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return Committed{}, writeError(status, body)
+	}
+	var out Committed
+	if json.Unmarshal(body, &out) != nil || !shaRule.MatchString(out.SHA) {
+		return Committed{}, fmt.Errorf("githost: a commit answer with no commit: %s", answered(status, body))
+	}
+	return out, nil
+}
+
+// NewTag asks for an annotated tag (POST …/tags, qits:system).
+type NewTag struct {
+	Name      string `json:"name"`
+	SHA       string `json:"sha"`
+	Message   string `json:"message"`
+	Author    Author `json:"author"`
+	ProjectID string `json:"projectId,omitempty"`
+	RepoName  string `json:"repoName,omitempty"`
+}
+
+// CreateTag writes the tag and answers the commit it points at.
+// ErrTagExists: the name is taken.
+func (c *Client) CreateTag(ctx context.Context, repoID string, t NewTag) (string, error) {
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return "", err
+	}
+	status, body, err := c.do(ctx, http.MethodPost, "/githost/api/repositories/"+url.PathEscape(repoID)+"/tags", raw)
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusCreated && status != http.StatusOK {
+		return "", writeError(status, body)
+	}
+	var out struct {
+		Object string `json:"object"`
+	}
+	if json.Unmarshal(body, &out) != nil || !shaRule.MatchString(out.Object) {
+		return "", fmt.Errorf("githost: a tag answer with no commit: %s", answered(status, body))
+	}
+	return out.Object, nil
+}
+
+var shaRule = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	var reader io.Reader

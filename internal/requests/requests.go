@@ -86,6 +86,8 @@ type Githost interface {
 	Diff(ctx context.Context, repoID, commit, base, path string) (githost.FileDiff, error)
 	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
 	SubmoduleDiff(ctx context.Context, repoID, commit, base, path, file string) (githost.FileDiff, error)
+	// DeleteBranch deletes an ended request's refs.
+	DeleteBranch(ctx context.Context, repoID, name, projectID, repoName string) error
 }
 
 // Service runs the release requests.
