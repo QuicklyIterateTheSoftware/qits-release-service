@@ -146,3 +146,29 @@ func TestABlankBranchIsNotCovered(t *testing.T) {
 		t.Fatalf("a refusal says why: %v", err)
 	}
 }
+
+// A pinned gap of the Java original, kept on purpose: approving lifts the
+// approver's own decline only when the decline was recorded under the same
+// name. ReleaseRequests.java:2993-2998 compares previous.actor with the
+// actor's name and never with its aliases, so a person who declined as
+// their subject and approves as their principal (or the other way round)
+// does not lift their decline. Change this only together with the Java
+// rule, or when the owner rules the gap closed.
+func TestLiftsOwnDeclineComparesTheNameAloneAsJavaDoes(t *testing.T) {
+	declined := []store.ReleaseApproval{{Actor: "alice", Decision: DecisionApproved}, {Actor: "alice", Decision: DecisionDeclined}}
+	a := approver{name: "alice", aliases: []string{"sub-1234"}}
+	if !liftsOwnDecline(declined, a.name) {
+		t.Fatal("the newest decision under the name is a decline, and approving lifts it")
+	}
+	if liftsOwnDecline(append(declined, store.ReleaseApproval{Actor: "alice", Decision: DecisionApproved}), a.name) {
+		t.Fatal("an approval after the decline is the newest decision")
+	}
+	// The gap: the decline was recorded under an alias of the same approver.
+	underAlias := []store.ReleaseApproval{{Actor: "sub-1234", Decision: DecisionDeclined}}
+	if liftsOwnDecline(underAlias, a.name) {
+		t.Fatal("the Java rule (ReleaseRequests.java:2993-2998) compares the name alone; an alias's decline is not lifted")
+	}
+	if liftsOwnDecline(nil, a.name) {
+		t.Fatal("no decision lifts nothing")
+	}
+}
