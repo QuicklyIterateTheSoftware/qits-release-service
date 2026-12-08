@@ -295,6 +295,26 @@ What must plug in:
 
 - qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
 
+## Which archetype can reach GREEN
+
+With the service as deployed (no `checkout.Builtins`, no BuildKit builder), a fold that passes every
+step that runs reaches this verdict. `internal/checkout/archetypes_test.go` proves each row end to
+end with fake step results, and that any one of those steps failing is `RED` naming it.
+
+| Archetype | Verdict | What holds it |
+|---|---|---|
+| maven-library, go-library, npm-library, spa-frontend | `GREEN` | nothing |
+| app | `BLOCKED` (`OWED`) | `check screenshot-baselines` (`check-outputs`, qits-3378) |
+| go-service, java-service, oci | `BLOCKED` (`BUILDKIT`) | `build image` (qits-3379); java-service also `check entity-diagram` (qits-3378) |
+| daemon | `BLOCKED` (`BUILDKIT`) | `build daemon` (qits-3379) |
+| cli | `BLOCKED` (`BUILDKIT`) | `check tapes` (qits-3379), then `check cli-tapes` (qits-3378) |
+
+No step of the build phase needs a token now. The checks that read the worktree (`check lockfile
+origins`, `check application consistency`, `check pact parity`, `submit reports`) need the tools
+image (`QITS_RELEASE_TOOLS_IMAGE`); `check golden-master coverage` needs the qits CLI the
+dependencies phase put on the volume; every other step reads only what the dependencies phase
+fetched.
+
 ## Image builds
 
 A step with `buildkit: true` (java-service, go-service and oci `build image`, daemon `build

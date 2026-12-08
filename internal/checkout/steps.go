@@ -533,9 +533,10 @@ func owedDetail(step dsl.PlanStep) string {
 }
 
 // buildkitDetail is why a build step that builds images does not run.
-const buildkitDetail = "Owed: this step builds images through BuildKit, which needs BUILDKIT_HOST and a registry credential, " +
-	"and no build step gets a token or a credential (it runs the repository's code). The build is BLOCKED until a builder " +
-	"that needs no credential in the step is provided."
+const buildkitDetail = "Owed: this step builds an image through BuildKit (buildctl). It needs BUILDKIT_HOST, and a builder " +
+	"that pulls the base images from the gated registries with a credential of its own: a build step gets no token or " +
+	"credential, because it runs the repository's code. Feature qits-3379 provides that builder; until then the fold's " +
+	"verdict is BLOCKED. The fold's other steps still run."
 
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a
