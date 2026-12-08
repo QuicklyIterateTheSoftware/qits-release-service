@@ -361,10 +361,10 @@ func TestARunLimitFromBeforeItWasStored(t *testing.T) {
 // and its grace; never longer than qits-idp gives.
 func TestAStepTokenLivesAsLongAsItsStepNeeds(t *testing.T) {
 	s := &checkout.Service{}
-	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != 30*time.Minute+15*time.Minute+10*time.Minute+time.Minute {
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != 30*time.Minute+45*time.Minute+10*time.Minute+time.Minute {
 		t.Fatalf("a short step: %s", got)
 	}
-	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: dsl.MaxTimeoutSeconds}); got != 30*time.Minute+15*time.Minute+2*time.Hour+time.Minute {
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: dsl.MaxTimeoutSeconds}); got != 30*time.Minute+45*time.Minute+2*time.Hour+time.Minute {
 		t.Fatalf("a long step: %s", got)
 	}
 	s.StartTimeout = 10 * time.Hour
@@ -387,8 +387,9 @@ func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
 	if len(f.creds.asked) != 1 {
 		t.Fatalf("%v", f.creds.asked)
 	}
-	// The token lives 3660 s; the step needs 1260 s of it to start and run.
-	c.add(2390 * time.Second)
+	// The token lives 5460 s (30 min + 3 × 900 s + 900 s + 60 s); the step
+	// needs 1860 s of it to start and run.
+	c.add(3590 * time.Second)
 	f.pass()
 	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("asked again early: %+v", got)
@@ -424,7 +425,7 @@ func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
 	f.pass()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	c.add(2500 * time.Second)
+	c.add(3700 * time.Second)
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
 	f.pass()
 	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {

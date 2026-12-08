@@ -42,7 +42,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
-		c.StepInterval != 10*time.Second || c.StepStartTimeout != 300*time.Second || c.Domain != "example.test" || c.CLIPackage != "" ||
+		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.Domain != "example.test" || c.CLIPackage != "" ||
 		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != ShadowPrefix || c.ShadowTrigger {
 		t.Fatalf("defaults: %+v", c)
 	}

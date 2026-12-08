@@ -20,7 +20,7 @@ const (
 	// target, not started) before it is ended and asked for again
 	// (QITS_RELEASE_STEP_START_TIMEOUT). A QUEUED lease waits for a target
 	// with room, its release memory too: that wait has no limit.
-	DefaultStartTimeout = 300 * time.Second
+	DefaultStartTimeout = 900 * time.Second
 	// MaxStartRetries is how often a step whose lease never started is
 	// asked for again before it fails.
 	MaxStartRetries = 2
