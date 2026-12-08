@@ -131,6 +131,9 @@ qits_trust() {
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     case "${entry##*/}" in
       HEAD | config | objects | refs | worktrees | packed-refs) [ ! -L "$entry" ] && continue ;;
+      # git's own lock files, made while a step beside this one runs git: data, never read as
+      # configuration or run.
+      *.lock) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
     esac
     qits_changed "${entry##*/}"
     rm -rf -- "$entry"
@@ -151,6 +154,7 @@ qits_trust() {
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         case "${entry##*/}" in
           gitdir | commondir | HEAD | index | ORIG_HEAD | logs | refs) [ ! -L "$entry" ] && continue ;;
+          locked | *.lock) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
         esac
         bad="worktrees/$n/${entry##*/}"
       done
@@ -195,53 +199,35 @@ qits_trust() {
 }
 
 # --- 1. With the token: fetch into a repository of this container, then copy the packs. ---
-# One lock, $volume/.store.lock, orders the steps of a request that write the store:
-# - The first steps may start together: the one that makes the store keeps the lock until its
-#   worktree's commit is in the store, so the others wait and then fetch only what it did not.
-# - Stage 2 of every step holds it: one step's check of the store must never meet another
-#   step's worktree half made.
-# The holder writes a beat into the lock every few seconds; a lock whose beat stood still for a
-# minute belongs to a step that is gone, and is taken over.
+# qits-release runs one step that writes the store per request at a time (internal/checkout,
+# writesStore): the first checkout makes the store and fetches the history, the next fetches only
+# what it lacks, and one step's check of the store never meets another's worktree half made.
+# Here a lock is only a belt for a step started by hand beside another: flock(1) on a file of the
+# volume, held through both stages (the descriptor outlives the exec into stage 2) and let go when
+# the step ends. Repository code can hold that file too, so the wait is bounded: after
+# $qits_store_wait seconds the step stops with a reason rather than hang. Nothing here removes
+# a lock; a stale one is simply not held by anyone.
+qits_store_wait=120
 made=
-lock=$volume/.store.lock
-qits_locked=
-qits_lock() {
-  tries=0
-  beat=
-  until mkdir "$lock" 2>/dev/null; do
-    now=$(cat -- "$lock/beat" 2>/dev/null) || now=
-    if [ "$now" != "$beat" ]; then
-      beat=$now
-      tries=0
-    fi
-    tries=$((tries + 1))
-    if [ "$tries" -gt 60 ]; then
-      echo "qits-release: $lock stood still for a minute; the step that took it is gone"
-      rm -rf -- "$lock"
-      tries=0
-    fi
-    sleep 1
-  done
-  qits_locked=1
-  env -i PATH="$PATH" sh -c 'n=0; while [ -d "$1" ]; do n=$((n + 1)); printf "%s" "$n" > "$1/beat" || exit 0; sleep 5; done' \
-    qits-store-beat "$lock" > /dev/null 2>&1 &
-}
-qits_unlock() {
-  [ -z "$qits_locked" ] || rm -rf -- "$lock"
-  qits_locked=
-}
-trap qits_unlock EXIT
-if [ ! -f "$git_dir/HEAD" ] || [ -d "$lock" ]; then
-  qits_lock
-  if [ ! -f "$git_dir/HEAD" ]; then
-    echo "qits-release: making the request's object store; this is its only full download"
-    mkdir -p "$git_dir/objects/pack" "$git_dir/objects/info" "$git_dir/refs/heads" "$git_dir/refs/qits" || exit 1
-    printf '%s\n' "$qits_store_config" > "$git_dir/config"
-    printf '%s\n' "$qits_store_head" > "$git_dir/HEAD"
-    made=1
-  else
-    qits_unlock
+flock_file=$volume/.store.flock
+if ! command -v flock > /dev/null 2>&1; then
+  :
+elif [ -L "$flock_file" ] || { [ -e "$flock_file" ] && [ ! -f "$flock_file" ]; }; then
+  echo "qits-release: $flock_file is no plain file; this step takes no lock, qits-release orders the steps"
+else
+  exec 9>> "$flock_file" || exit 1
+  if ! flock -n 9; then
+    echo "qits-release: another step holds the object store; waiting up to $qits_store_wait seconds"
+    flock -w "$qits_store_wait" 9 ||
+      qits_refuse "the object store stayed held for $qits_store_wait seconds; something on the volume holds $flock_file"
   fi
+fi
+if [ ! -f "$git_dir/HEAD" ]; then
+  echo "qits-release: making the request's object store; this is its only full download"
+  mkdir -p "$git_dir/objects/pack" "$git_dir/objects/info" "$git_dir/refs/heads" "$git_dir/refs/qits" || exit 1
+  printf '%s\n' "$qits_store_config" > "$git_dir/config"
+  printf '%s\n' "$qits_store_head" > "$git_dir/HEAD"
+  made=1
 fi
 [ -n "$made" ] || echo "qits-release: fetching only what the object store lacks"
 
@@ -277,6 +263,7 @@ qits_mirror_git() {
   # shellcheck disable=SC2086 # the timeout prefix is two words or none
   env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
     $qits_mirror_timeout bash -c "$(declare -f qits_git)"'
+exec 9>&-
 qits_git -c protocol.http.allow=always -c http.followRedirects=false -c fetch.fsckObjects=true \
   -c transfer.fsckObjects=true -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$0" "$@"' "$qits_mirror_stall" "$@"
 }
@@ -359,9 +346,7 @@ done
 rm -rf -- "$fetch" "$mirror"
 
 # --- 2. Without the token: check the store, then move the worktree. ---
-stage2=$(declare -f qits_refuse qits_git qits_trust qits_lock qits_unlock)'
-trap qits_unlock EXIT
-[ -n "$qits_locked" ] || qits_lock
+stage2=$(declare -f qits_refuse qits_git qits_trust)'
 qits_trust || exit 3
 qits_git -C "$git_dir" cat-file -e "$sha^{commit}" || qits_refuse "the store lacks $sha after the fetch"
 qits_git -C "$git_dir" update-ref "$ref" "$sha"
@@ -379,11 +364,9 @@ fi
 head=$(qits_git -C "$wt" rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$wt is at $head after the checkout, not at $sha"
 qits_trust || exit 3
-qits_unlock
 echo "qits-release: $wt is at $sha ($branch)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
   volume="$volume" git_dir="$git_dir" wt="$wt" sha="$sha" branch="$branch" ref="$ref" \
-  lock="$lock" qits_locked="$qits_locked" \
   qits_store_config="$qits_store_config" qits_store_head="$qits_store_head" \
   bash -c "$stage2"

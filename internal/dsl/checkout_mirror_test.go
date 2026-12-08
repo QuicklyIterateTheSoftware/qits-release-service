@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -316,9 +317,10 @@ func TestAMalformedNodeGitURLIsIgnored(t *testing.T) {
 	}
 }
 
-// The first steps of a request start together: the one that makes the
-// store holds it until its commit is there, so the others fetch only their
-// own commits and the history crosses the link once.
+// The service runs a request's checkouts one at a time; should three start
+// together anyway (by hand), the lock belt still lets the history cross the
+// link once: the step that makes the store holds it until its commit is
+// there, and the others fetch only their own commits.
 func TestTheFirstStepsOfARequestDownloadTheHistoryOnce(t *testing.T) {
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
@@ -358,24 +360,107 @@ func TestTheFirstStepsOfARequestDownloadTheHistoryOnce(t *testing.T) {
 	if got := bytesSince(srv, n); got > 1<<20+300<<10 {
 		t.Fatalf("three first checkouts sent %d bytes: the history crossed more than once", got)
 	}
-	if _, err := os.Stat(v.root + "/.store.lock"); err == nil {
-		t.Fatal("the store's lock was left behind")
+}
+
+// Nothing on the volume can make a checkout wait without bound: a planted
+// lock directory with a beat that keeps moving (the lock before qits-3377's
+// review) is ignored; a lock file something else holds delays the step for
+// the bound and then stops it with a reason; a lock path that is no plain
+// file is left alone and not taken. The service orders the steps of a
+// request, so the lock is only a belt.
+func TestNothingOnTheVolumeHoldsACheckoutBeyondItsBound(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit(fold, "f", "1\n")
+
+	v := newVolume(t, srv)
+	if err := os.MkdirAll(v.root+"/.store.lock", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(200 * time.Millisecond):
+				_ = os.WriteFile(v.root+"/.store.lock/beat", []byte(fmt.Sprint(n)), 0o644)
+			}
+		}
+	}()
+	start := time.Now()
+	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 || time.Since(start) > 10*time.Second {
+		t.Fatalf("a planted lock with a moving beat held the step %v (%d):\n%s", time.Since(start), code, out)
+	}
+
+	// Something holds the lock file, as repository code beside the step could.
+	held := exec.Command("flock", "-o", v.root+"/.store.flock", "sleep", "30")
+	if err := held.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Process.Kill(); _ = held.Wait() }()
+	time.Sleep(300 * time.Millisecond)
+	v.edits = map[string]string{"qits_store_wait=120": "qits_store_wait=2"}
+	start = time.Now()
+	out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold")
+	if code == 0 || !strings.Contains(out, "stayed held for 2 seconds") || time.Since(start) > 10*time.Second {
+		t.Fatalf("a held lock (%d, %v):\n%s", code, time.Since(start), out)
+	}
+	_ = held.Process.Kill()
+	_ = held.Wait()
+	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
+		t.Fatalf("after it was let go (%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(v.root + "/.store.flock"); err != nil {
+		t.Fatal("the step removed the lock file")
+	}
+
+	// A lock path that is a directory is no lock: left as it is, not taken.
+	w := newVolume(t, srv)
+	if err := os.MkdirAll(w.root+"/.store.flock", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := w.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 || !strings.Contains(out, "is no plain file") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if fi, err := os.Stat(w.root + "/.store.flock"); err != nil || !fi.IsDir() {
+		t.Fatal("the step changed a lock path it does not hold")
 	}
 }
 
-// A lock whose holder is gone — its beat stands still — is taken over after
-// a minute (here: three seconds), and the checkout passes.
-func TestAStaleStoreLockIsTakenOver(t *testing.T) {
+// git's own lock files, which a step beside a checkout makes while it runs
+// git in its worktree (an automation's commit), are data: the checkout's
+// check of the store leaves them and does not stop.
+func TestTheStoreCheckLeavesGitsOwnLockFiles(t *testing.T) {
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "1\n")
 	v := newVolume(t, srv)
-	v.edits = map[string]string{`"$tries" -gt 60`: `"$tries" -gt 3`}
-	if err := os.MkdirAll(v.root+"/.store.lock", 0o755); err != nil {
+	for _, wt := range []string{"/workspace/fold", "/workspace/auto/version-bump-1"} {
+		if out, code := v.checkout(repo.URL, fold, sha, wt); code != 0 {
+			t.Fatalf("(%d):\n%s", code, out)
+		}
+	}
+	locks := []string{"/git/worktrees/version-bump-1/index.lock", "/git/worktrees/version-bump-1/HEAD.lock",
+		"/git/worktrees/version-bump-1/locked", "/git/packed-refs.lock"}
+	for _, l := range locks {
+		write(t, v.root+l, "", 0o644)
+	}
+	next := repo.Commit(fold, "f", "2\n")
+	if out, code := v.checkout(repo.URL, fold, next, "/workspace/fold"); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	for _, l := range locks {
+		if _, err := os.Stat(v.root + l); err != nil {
+			t.Fatalf("%s went", l)
+		}
+	}
+	// A lock name that is a link is not git's: it goes, and the step stops once.
+	if err := os.Symlink("/etc/passwd", v.root+"/git/worktrees/version-bump-1/evil.lock"); err != nil {
 		t.Fatal(err)
 	}
-	out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "stood still for a minute") {
+	if out, code := v.checkout(repo.URL, fold, next, "/workspace/fold"); code != 3 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 }

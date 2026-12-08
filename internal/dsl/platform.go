@@ -250,7 +250,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		reports.Always = true
 		out = append(out, reports)
 	case Publish:
-		out = append(out, platformFileStep(Publish, "checkout the tag", "checkout-tag.sh", checkoutTimeout))
+		out = append(out, platformFileStep(Publish, TagCheckoutStep, "checkout-tag.sh", checkoutTimeout))
 		out = append(out, originChecks(Publish)...)
 		out = append(out, declared...)
 		out = append(out,
@@ -264,6 +264,10 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	}
 	return out
 }
+
+// TagCheckoutStep is the platform's step of publish that moves the fold's
+// worktree to the release tag: it fetches into the object store.
+const TagCheckoutStep = "checkout the tag"
 
 // Render is the shell text a container runs for a step (the runner's
 // QITS_RELEASE_STEP): the platform's prologue, then the step's script. A

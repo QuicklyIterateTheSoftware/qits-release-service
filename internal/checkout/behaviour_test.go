@@ -501,6 +501,8 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	f.fold(r, requests.Folded, nil)
 	f.pass()
 	f.pass()
+	// The fold's checkout writes the store first; the source's starts after it.
+	f.foldCheckedOut(r.ID)
 	// The checkout runs when the source moves: it finishes, the queued ones go.
 	old := f.step(r.ID, checkout.KindSource, "checkout")
 	f.repo.Commit("ticket/qits-1", "a.go", "2\n")
@@ -549,6 +551,17 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	}
 	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State != checkout.StepLeased {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// foldCheckedOut lets the fold's checkout phase pass, so the store is free
+// for the other worktrees' checkouts.
+func (f *fixture) foldCheckedOut(id string) {
+	f.t.Helper()
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
+		if s := f.step(id, checkout.KindFold, name); s.LeaseID != nil && s.State == checkout.StepLeased {
+			f.exit(id, checkout.KindFold, name, 0, false)
+		}
 	}
 }
 

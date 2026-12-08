@@ -708,9 +708,12 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	if l.Env["QITS_TOKEN"] != gitserver.Token || l.MemoryMB != 0 || !strings.Contains(l.Env["QITS_RELEASE_STEP"], "deployed consumers' pacts") {
 		t.Fatalf("%+v", l)
 	}
-	asked := len(f.creds.asked)
-	if f.creds.asked[asked-1]["kind"] != checkout.CredentialKind || f.creds.asked[asked-1]["contextId"] != "rel-qx-rr-1-step-"+itoa(s.ID)+"-1" {
-		t.Fatalf("%+v", f.creds.asked[asked-1])
+	// The source's checkout, let go once the fold's checkout phase ended,
+	// may have asked for its token since; the pacts fetch asked for one.
+	if !slices.ContainsFunc(f.creds.asked, func(a map[string]any) bool {
+		return a["kind"] == checkout.CredentialKind && a["contextId"] == "rel-qx-rr-1-step-"+itoa(s.ID)+"-1"
+	}) {
+		t.Fatalf("%+v", f.creds.asked)
 	}
 	id := f.run(s).CredentialID
 	f.exit(r.ID, checkout.KindFold, dsl.DeployedPactsStep, 0, false)

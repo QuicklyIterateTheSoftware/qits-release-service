@@ -161,12 +161,18 @@ lead to the commit asked for, the mirror's objects are dropped and the commit is
 githost, or refused. A mirror that is down, slow, lacks the repository or answers garbage costs
 only time. The mirror's packs are copied into the store only when they were used.
 
-The first checkouts of a request start together. The one that makes the store keeps
-`/workspace/.store.lock` until its commit is in the store (it writes a beat into the lock every 5 s;
-a lock whose beat stands still for a minute is taken over), so the others fetch only their own
-commits and the history crosses the link once per request. Stage 2 of every checkout holds the same
-lock, so one step's check of the store never meets another step's worktree half made (it removed
-it: `git worktree add` writes `worktrees/<name>/locked` while it works).
+qits-release runs one step that writes a request's object store at a time: every step of the
+checkout phase and `checkout the tag`. The first checkout makes the store and fetches the history;
+the other worktrees' checkout steps stay `QUEUED` ("Waiting for … which writes the request's object
+store") until its checkout phase ended, then fetch only what the store lacks. If it fails, the next
+one starts and makes the store. So no checkout's check of the store meets another's worktree half
+made. Dependency, build and automation steps are not held back: they make no worktree, and the check
+leaves git's own lock files (`*.lock`, `worktrees/<name>/locked`) where they are.
+
+On the volume there is only a belt for a step started by hand beside another: `flock(1)` on
+`/workspace/.store.flock`, held through both stages and let go when the step ends. Repository code
+can hold that file too, so a step waits for it at most 120 s and then fails with a reason. A lock
+path that is no plain file is not taken and not removed.
 
 The runner cannot yet mount `/workspace/git` read-only or run steps of one request as two users
 with a volume root they cannot rename in, so the store is checked, not protected.
