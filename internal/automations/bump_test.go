@@ -70,6 +70,8 @@ func TestCheckChange(t *testing.T) {
 		{chg(EcoMaven, "build.gradle", "eu.wohlben.qits:y", "1", "2", "property:x"), "not a pom.xml"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "property:x$y"), "implausible property"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "dependency:x"), "implausible coordinates"},
+		// The name is internal, the edited coordinate is not.
+		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "dependency:org.apache:commons"), "is not its location's org.apache:commons"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "somewhere"), "unknown maven location"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:a-pacts-b", "1", "2", "pact-adopt:eu.wohlben.qits:c-pacts-b"), "is not its location's"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:ab", "1", "2", "pact-adopt:eu.wohlben.qits:ab"), "not a <consumer>-pacts-<provider>"},
@@ -156,8 +158,9 @@ func TestVersionAndTicketOrder(t *testing.T) {
 // inputs is a plan's inputs with the given changes and nothing resolved.
 func inputs(changes ...Change) bumpInputs {
 	return bumpInputs{changes: changes, item: "qits-12", registry: "https://registry.qits.wohlben.eu", mirror: "https://mirror.qits.wohlben.eu",
-		tags:      func(string, string) (string, error) { return "", errors.New("no tags here") },
-		changelog: func(string, string) (string, error) { return "", changelogs.ErrNotFound }}
+		gitmodules: "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n",
+		tags:       func(string, string) (string, error) { return "", errors.New("no tags here") },
+		changelog:  func(string, string) (string, error) { return "", changelogs.ErrNotFound }}
 }
 
 // The plan: the exact files the bump may commit, the gitlinks it sets, Java's
@@ -245,6 +248,9 @@ func TestPlanBumpRefuses(t *testing.T) {
 			return in
 		}, "no tag 1 in qits-b"},
 		{"tags unreadable", func() bumpInputs { return inputs(link) }, "no tags here"},
+		{"another submodule's path", func() bumpInputs {
+			return inputs(chg(EcoGitlink, "components/b", "qits-c", "", "1", ""))
+		}, ".gitmodules declares no submodule of qits-c there"},
 		{"no changelog", func() bumpInputs { return inputs(logged) }, "no changelog for qits-y 2"},
 		{"changelog unreadable", func() bumpInputs {
 			in := inputs(logged)
@@ -336,7 +342,7 @@ func TestTheServicePlansTheBump(t *testing.T) {
 	link := chg(EcoGitlink, "b", "qits-b", "", "1", "")
 	link.Changelog = &Changelog{Repository: "qits-b", Versions: []string{"1"}}
 	pom := "<project>\n  <dependencies>\n    <dependency>\n      <artifactId>qits-c-pacts-p</artifactId>\n      <version>1</version>\n    </dependency>\n  </dependencies>\n</project>\n"
-	w := bumpWorld(t, map[string]string{"pom.xml": pom, "x.txt": "", ".gitmodules": ""}, adopt, link)
+	w := bumpWorld(t, map[string]string{"pom.xml": pom, "x.txt": "", ".gitmodules": "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n"}, adopt, link)
 	w.gh.repos = []githost.Repository{{ID: "arch", Name: ptr("qits-b"), Archived: true}, {ID: "b", Name: ptr("qits-b")}}
 	w.gh.tags["b"] = []githost.Tag{{Name: "0", CommitSha: strings.Repeat("0", 40)}, {Name: "1", CommitSha: strings.Repeat("1", 40)}}
 	w.s.Changelogs = fakeChangelogs{"qits-b 1": "- b\n\nassociated tickets: `qits-3`\n"}
@@ -375,7 +381,7 @@ func TestTheServicePlansTheBump(t *testing.T) {
 		{"poms unreadable", func(w *world) { w.gh.err = errors.New("down") }, Requested, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w := bumpWorld(t, map[string]string{"pom.xml": pom, ".gitmodules": ""}, adopt, link)
+			w := bumpWorld(t, map[string]string{"pom.xml": pom, ".gitmodules": "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n"}, adopt, link)
 			w.gh.repos = []githost.Repository{{ID: "b", Name: ptr("qits-b")}}
 			w.gh.tags["b"] = []githost.Tag{{Name: "1", CommitSha: strings.Repeat("1", 40)}}
 			w.s.Changelogs = fakeChangelogs{"qits-b 1": "- b\n\nassociated tickets:\n"}
@@ -479,7 +485,7 @@ func (f *fixture) show(commit, p string) string {
 // A maven property bump: the property's line and no other (Java
 // dependency-bump.yml bump-property.awk, the `property:` arm).
 func TestBumpMavenFixture(t *testing.T) {
-	pom := "<project>\n  <properties>\n    <qits-x.version>1.0</qits-x.version>\n    <other.version>1.0</other.version>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-y</artifactId>\n      <version>3</version>\n    </dependency>\n  </dependencies>\n</project>\n"
+	pom := "<project>\n  <properties>\n    <qits-x.version>1.0</qits-x.version>\n    <other.version>1.0</other.version>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-x</artifactId>\n      <version>${qits-x.version}</version>\n      <exclusions>\n        <exclusion>\n          <groupId>org.x</groupId>\n          <artifactId>y</artifactId>\n        </exclusion>\n      </exclusions>\n    </dependency>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-y</artifactId>\n      <version>3</version>\n    </dependency>\n  </dependencies>\n</project>\n"
 	f := newFixture(t, "dependency-bump", nil, "pom.xml", pom, "sub/pom.xml", "<project/>\n", "Dockerfile", "FROM qits/build-images/go:1 AS build\n")
 	in := inputs(chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-x", "1.0", "2.0", "property:qits-x.version"),
 		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-y", "3", "4", "dependency:eu.wohlben.qits:qits-y"),
@@ -722,4 +728,69 @@ func TestBumpRunRefuses(t *testing.T) {
 			t.Errorf("%v: %v %s", c.env, err, out)
 		}
 	}
+}
+
+// The thing edited is the thing named (review of qits-3378): a property is
+// moved only when the named internal dependency uses it as its version and
+// no third-party one does, in any tracked pom; a dependency's location is
+// its name; a step told otherwise refuses, naming the coordinate, and edits
+// nothing.
+func TestBumpEditsOnlyWhatItNames(t *testing.T) {
+	dep := func(g, a, v string) string {
+		return "    <dependency>\n      <groupId>" + g + "</groupId>\n      <artifactId>" + a + "</artifactId>\n      <version>" + v + "</version>\n    </dependency>\n"
+	}
+	pom := func(deps ...string) string {
+		return "<project>\n  <properties>\n    <shared.version>1</shared.version>\n  </properties>\n  <dependencies>\n" + strings.Join(deps, "") + "  </dependencies>\n</project>\n"
+	}
+	k, _ := KindOf("dependency-bump")
+	for _, c := range []struct {
+		name, root, sub, change, want string
+	}{
+		{"a third party shares the property", pom(dep("eu.wohlben.qits", "x", "${shared.version}")), pom(dep("org.apache", "commons", "${shared.version}")),
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
+			"org.apache:commons, outside the platform's own groups, uses it too"},
+		{"a plugin of Maven's shares it", pom(dep("eu.wohlben.qits", "x", "${shared.version}")), "<project><build><plugins>\n<plugin>\n<artifactId>maven-surefire-plugin</artifactId>\n<version>${shared.version}</version>\n</plugin>\n</plugins></build></project>\n",
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
+			"org.apache.maven.plugins:maven-surefire-plugin, outside"},
+		{"no dependency uses the property", pom(dep("eu.wohlben.qits", "x", "3")), "<project/>\n",
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
+			"no <dependency>, <plugin> or <parent> eu.wohlben.qits:x uses it"},
+		{"another dependency uses it", pom(dep("eu.wohlben.qits", "y", "${shared.version}")), "<project/>\n",
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"property:shared.version"}]`,
+			"no <dependency>, <plugin> or <parent> eu.wohlben.qits:x uses it"},
+		{"the name is not the location", pom(dep("org.apache", "commons", "1")), "<project/>\n",
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:x","to":"2","location":"dependency:org.apache:commons"}]`,
+			"whose name eu.wohlben.qits:x is not its location's org.apache:commons"},
+		{"a third-party group", pom(dep("org.apache", "commons", "${shared.version}")), "<project/>\n",
+			`[{"ecosystem":"maven","manifestPath":"pom.xml","name":"org.apache:commons","to":"2","location":"property:shared.version"}]`,
+			"only the platform's own Maven groups"},
+		{"a third-party npm package", "<project/>\n", "<project/>\n",
+			`[{"ecosystem":"npm","manifestPath":"pom.xml","name":"react","to":"2"}]`, "only the platform's own npm scope"},
+		{"a third-party image", "<project/>\n", "<project/>\n",
+			`[{"ecosystem":"docker","manifestPath":"pom.xml","name":"library/alpine","to":"2"}]`, "only the platform's own images"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, "dependency-bump", nil, "pom.xml", c.root, "sub/pom.xml", c.sub)
+			cmd := exec.Command("bash", "-c", "set -eu\ncd \"$QITS_WORKTREE\"\n"+k.Script)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "QITS_WORKTREE=" + f.wt, "QITS_DOMAIN=" + domain,
+				EnvBumpRegistry + "=https://r", EnvBumpMirror + "=https://m", EnvBumpChanges + "=" + c.change,
+				EnvBumpPoms + "=pom.xml\nsub/pom.xml", EnvBumpCommitPaths + "=pom.xml"}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), c.want) {
+				t.Fatalf("%v %s", err, out)
+			}
+			if st := gitserverStatus(t, f.wt); st != "" {
+				t.Fatalf("a refused bump edited %q", st)
+			}
+		})
+	}
+}
+
+func gitserverStatus(t *testing.T, wt string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", wt, "status", "--porcelain").CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	return strings.TrimSpace(string(out))
 }

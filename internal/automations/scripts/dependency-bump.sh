@@ -79,6 +79,37 @@ END {
 }
 AWK
 
+# qits-3378: who uses ${prop} as its version. One `<groupId>:<artifactId>` line per <dependency>,
+# <plugin> or <parent> block, in any pom, whose own <version> is exactly ${prop}. Blocks nest (a
+# plugin's dependencies, a dependency's exclusions), so each open tag pushes a frame and its close
+# pops it; an <exclusion> is a frame that is never printed. A plugin with no groupId is Maven's
+# own, org.apache.maven.plugins.
+cat > "$work"/bump-property-users.awk <<'AWK'
+function field(tag,   v) {
+  if (match($0, "<" tag ">[^<]*</" tag ">")) {
+    v = substr($0, RSTART + length(tag) + 2, RLENGTH - 2 * length(tag) - 5)
+    if (d > 0 && f[d, tag] == "") f[d, tag] = v
+  }
+}
+BEGIN { d = 0; want = "${" prop "}" }
+{
+  if (match($0, /<(dependency|plugin|parent|exclusion)>/)) {
+    d++
+    k[d] = substr($0, RSTART + 1, RLENGTH - 2)
+    f[d, "groupId"] = ""; f[d, "artifactId"] = ""; f[d, "version"] = ""
+  }
+  field("groupId"); field("artifactId"); field("version")
+  if (d > 0 && match($0, /<\/(dependency|plugin|parent|exclusion)>/)) {
+    if (k[d] != "exclusion" && f[d, "version"] == want) {
+      g = f[d, "groupId"]
+      if (g == "" && k[d] == "plugin") g = "org.apache.maven.plugins"
+      print g ":" f[d, "artifactId"]
+    }
+    d--
+  }
+}
+AWK
+
 cat > "$work"/bump-dependency.awk <<'AWK'
 # The <version> of the one <dependency> or <parent> block carrying this g:a.
 function strip(text, tag) { sub("<" tag ">", "", text); sub("</" tag ">", "", text); return text }
@@ -332,12 +363,37 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
   case "$ecosystem" in
     maven)
       case "$name" in ''|*[!0-9A-Za-z._:-]*) echo "refusing an implausible dependency: $name" >&2; exit 1 ;; esac
+      # qits-3378: ONLY THE PLATFORM'S OWN GROUPS (owner ruling, qits-1164), and the thing edited
+      # is the thing named: a check on the name alone would let a change name an internal
+      # coordinate and edit a third party's.
+      case "${name%%:*}" in
+        eu.wohlben.qits|eu.wohlben.qits.*) ;;
+        *) echo "refusing to bump $name: only the platform's own Maven groups (eu.wohlben.qits) are bumped" >&2; exit 1 ;;
+      esac
       case "$location" in
         property:*)
           prop=${location#property:}
           case "$prop" in
             ''|*[!0-9A-Za-z._-]*) echo "refusing an implausible property: $prop" >&2; exit 1 ;;
           esac
+          # The property is the version of the named dependency, and of no dependency outside
+          # the platform's own groups, in any tracked pom.
+          { printf '%s\n' "$manifest"; printf '%s\n' "$QITS_BUMP_POMS"; } | grep -v '^$' | sort -u > "$work"/bump-users-poms.txt
+          if grep -q '[^0-9A-Za-z._/-]' "$work"/bump-users-poms.txt; then
+            echo "refusing to bump \${$prop}: a tracked pom.xml has an implausible path" >&2
+            exit 1
+          fi
+          users=$(awk -v prop="$prop" -f "$work"/bump-property-users.awk $(cat "$work"/bump-users-poms.txt) | sort -u)
+          if ! printf '%s\n' "$users" | grep -qxF "$name"; then
+            echo "refusing to bump \${$prop}: no <dependency>, <plugin> or <parent> $name uses it as its version" >&2
+            exit 1
+          fi
+          for user in $users; do
+            case "${user%%:*}" in
+              eu.wohlben.qits|eu.wohlben.qits.*) ;;
+              *) echo "refusing to bump \${$prop} for $name: $user, outside the platform's own groups, uses it too" >&2; exit 1 ;;
+            esac
+          done
           awk -v prop="$prop" -v to="$to" -f "$work"/bump-property.awk "$manifest" > "$work"/bump-edited
           mv "$work"/bump-edited "$manifest"
           ;;
@@ -350,6 +406,10 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
               ''|*[!0-9A-Za-z._-]*) echo "refusing implausible coordinates: $location" >&2; exit 1 ;;
             esac
           done
+          if [ "$name" != "$coords" ]; then
+            echo "refusing a dependency bump whose name $name is not its location's $coords" >&2
+            exit 1
+          fi
           awk -v gid="$gid" -v aid="$aid" -v to="$to" -f "$work"/bump-dependency.awk "$manifest" > "$work"/bump-edited
           mv "$work"/bump-edited "$manifest"
           ;;
@@ -469,6 +529,11 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
       ;;
     npm)
       case "$name" in ''|*[!@A-Za-z0-9._/-]*) echo "refusing an implausible dependency: $name" >&2; exit 1 ;; esac
+      # qits-3378: only the platform's own scope, as qits-maintenance's rule reads it.
+      case "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" in
+        @qits/?*) ;;
+        *) echo "refusing to bump $name: only the platform's own npm scope (@qits/) is bumped" >&2; exit 1 ;;
+      esac
       # THE TWO NPM ROOTS ARE CODE (qits-731): the hosted @qits scope and the npmjs cache are
       # constant paths under registry.qits.<domain> and mirror.qits.<domain>, and the
       # platform's public domain is the one input. The composed prelude has demanded it.
@@ -581,6 +646,11 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
       ;;
     docker)
       case "$name" in ''|*[!@A-Za-z0-9._/-]*) echo "refusing an implausible image: $name" >&2; exit 1 ;; esac
+      # qits-3378: only the platform's own images; the edit is anchored on this name.
+      case "$name" in
+        qits/?*) ;;
+        *) echo "refusing to bump $name: only the platform's own images (qits/...) are bumped" >&2; exit 1 ;;
+      esac
       case "$location" in
         arg:*)
           # The argument's name reaches an awk -v AND is interpolated into that program's

@@ -132,6 +132,11 @@ func CheckChange(c Change, domain string) error {
 			if !ok || !coordChars.MatchString(gid) || !coordChars.MatchString(aid) {
 				return refusef("refusing implausible coordinates: %s", loc)
 			}
+			// The edit acts on the location's coordinates: they are the
+			// name's, or an internal name could move a third party's pin.
+			if kind == "dependency" && c.Name != rest {
+				return refusef("refusing a dependency bump whose name %s is not its location's %s", c.Name, rest)
+			}
 			if kind == "pact-adopt" {
 				consumer, provider, ok := strings.Cut(aid, "-pacts-")
 				if c.Name != rest {
@@ -274,6 +279,9 @@ type bumpInputs struct {
 	// registry and mirror are the npm origins.
 	registry, mirror string
 	wrapper          bool
+	// gitmodules is the fold's .gitmodules: a gitlink bump sets only the
+	// path of the submodule its name is.
+	gitmodules string
 }
 
 // planBump is the bump's rules: the exact files it may commit, the
@@ -311,6 +319,12 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 		case EcoGitlink:
 			if in.wrapper {
 				return rules, refusef("refusing to bump the gitlink %s: a wrapper's gitlinks are estate-pins'", c.ManifestPath)
+			}
+			// The path set is the named sibling's submodule, never another's.
+			if !slices.ContainsFunc(submodules(in.gitmodules), func(m submodule) bool {
+				return m.path == c.ManifestPath && strings.HasPrefix(m.url, "../") && strings.TrimSuffix(path.Base(m.url), ".git") == c.Name
+			}) {
+				return rules, refusef("refusing to bump the gitlink %s: .gitmodules declares no submodule of %s there", c.ManifestPath, c.Name)
 			}
 			sha, err := in.tags(c.Name, c.To)
 			if err != nil {
@@ -663,7 +677,7 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 	if err := json.Unmarshal(a.Changes, &changes); err != nil {
 		return Rules{}, refusef("the change list of the bump is unreadable: %v", err)
 	}
-	in := bumpInputs{changes: changes, item: item, tree: f.tree, poms: map[string]string{}, wrapper: f.wrapper,
+	in := bumpInputs{changes: changes, item: item, tree: f.tree, poms: map[string]string{}, wrapper: f.wrapper, gitmodules: f.files[".gitmodules"],
 		registry: "https://registry.qits." + s.Domain, mirror: "https://mirror.qits." + s.Domain}
 	if s.Registries != nil {
 		in.registry, in.mirror = s.Registries()
