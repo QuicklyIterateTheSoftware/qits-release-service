@@ -27,7 +27,10 @@ const repo = "r1"
 
 var (
 	ctx = context.Background()
-	t0  = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	// t0 is when the Java requests open: this hour, so the Java verdicts the
+	// comparison tests set hours after it come after this service's, which
+	// the database stamps now. A fixed date made them pass only before it.
+	t0 = time.Now().UTC().Truncate(time.Hour)
 )
 
 // setup runs the service with one repository, ci, and the shadow listener
