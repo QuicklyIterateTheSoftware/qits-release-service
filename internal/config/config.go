@@ -56,6 +56,11 @@ type Config struct {
 	// and steps (QITS_RELEASE_STEP_INTERVAL, default 10s); a request change
 	// makes it pass at once.
 	StepInterval time.Duration
+	// StepStartTimeout is how long a step's lease may stay granted on a
+	// target without starting before it is ended and asked for again
+	// (QITS_RELEASE_STEP_START_TIMEOUT, default 300s). A lease that waits in
+	// the queue for memory is not limited.
+	StepStartTimeout time.Duration
 	// CLIPackage and CLIVersion pin the qits CLI the steps may install
 	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
 	CLIPackage, CLIVersion string
@@ -123,6 +128,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.StepInterval, err = duration("QITS_RELEASE_STEP_INTERVAL", 10*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.StepStartTimeout, err = duration("QITS_RELEASE_STEP_START_TIMEOUT", 300*time.Second); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")

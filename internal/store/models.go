@@ -208,33 +208,38 @@ type ReleaseRequestSourceMove struct {
 }
 
 type ReleaseStepRun struct {
-	ID           int64
-	RequestID    string
-	WorktreeID   int64
-	Generation   int64
-	Position     int32
-	Phase        string
-	Step         string
-	Owner        string
-	Sha          string
-	Digest       string
-	State        string
-	OwnerRef     *string
-	LeaseID      *string
-	Attempt      int32
-	ExitCode     *int32
-	OomKilled    *bool
-	Detail       *string
-	CreatedAt    time.Time
-	StartedAt    *time.Time
-	FinishedAt   *time.Time
-	UpdatedAt    time.Time
-	CredentialID *string
-	Failure      *string
-	LogTail      *string
-	MemoryMb     *int32
-	TargetID     *string
-	Nonce        *string
+	ID             int64
+	RequestID      string
+	WorktreeID     int64
+	Generation     int64
+	Position       int32
+	Phase          string
+	Step           string
+	Owner          string
+	Sha            string
+	Digest         string
+	State          string
+	OwnerRef       *string
+	LeaseID        *string
+	Attempt        int32
+	ExitCode       *int32
+	OomKilled      *bool
+	Detail         *string
+	CreatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	UpdatedAt      time.Time
+	CredentialID   *string
+	Failure        *string
+	LogTail        *string
+	MemoryMb       *int32
+	TargetID       *string
+	Nonce          *string
+	GrantedAt      *time.Time
+	StartTimeouts  int32
+	TimeoutSeconds *int32
+	TokenExpiresAt *time.Time
+	TokenRenewals  int32
 }
 
 type ReleaseUpstreamOverride struct {

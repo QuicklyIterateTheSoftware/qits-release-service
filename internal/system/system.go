@@ -52,6 +52,10 @@ type Lease struct {
 	OwnerRef string
 	State    string
 	TargetID string
+	// WorkKey and SlotType say what the lease is for: a step lease of this
+	// service has the request's work key (rel-…) and the slot RELEASE.
+	WorkKey  string
+	SlotType string
 	// ExitCode is the step's verdict, set once the lease EXITED.
 	ExitCode *int
 	// OOMKilled: the kernel killed the step for its memory.
@@ -81,6 +85,9 @@ type System interface {
 	// FindStep finds the live lease of an owner ref: the one a StartStep
 	// whose answer was lost made.
 	FindStep(ctx context.Context, ownerRef string) (Lease, bool, error)
+	// OwnLeases lists this service's leases that are not ENDED. qits-system
+	// answers only the caller's own: the owner is the caller's bearer.
+	OwnLeases(ctx context.Context) ([]Lease, error)
 	// Step reads a lease; found is false when qits-system holds none.
 	Step(ctx context.Context, id string) (Lease, bool, error)
 	// EndStep ends a lease; one already gone is no error.
@@ -177,6 +184,20 @@ func (c *Client) FindStep(ctx context.Context, ownerRef string) (Lease, bool, er
 	return Lease{}, false, nil
 }
 
+// OwnLeases lists this service's leases (GET /leases): qits-system answers
+// only the caller's own, and no ENDED one unless asked for.
+func (c *Client) OwnLeases(ctx context.Context) ([]Lease, error) {
+	list, err := c.Leases.ListLeases(ctx, leases.ListFilter{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Lease, 0, len(list))
+	for _, l := range list {
+		out = append(out, leaseOf(l))
+	}
+	return out, nil
+}
+
 // Step reads a lease (GET /leases/{id}).
 func (c *Client) Step(ctx context.Context, id string) (Lease, bool, error) {
 	l, found, err := c.Leases.GetLease(ctx, id)
@@ -206,7 +227,8 @@ func (c *Client) LogPage(ctx context.Context, id, after string) (LogPage, error)
 
 func leaseOf(l leases.Lease) Lease {
 	return Lease{
-		ID: l.ID, OwnerRef: l.OwnerRef, State: string(l.State), TargetID: l.TargetID, ExitCode: l.ExitCode,
+		ID: l.ID, OwnerRef: l.OwnerRef, State: string(l.State), TargetID: l.TargetID, WorkKey: l.WorkKey,
+		SlotType: string(l.SlotType), ExitCode: l.ExitCode,
 		OOMKilled: l.OOMKilled != nil && *l.OOMKilled, Detail: l.Detail,
 	}
 }

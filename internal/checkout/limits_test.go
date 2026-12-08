@@ -1,0 +1,442 @@
+package checkout_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// restart is the service as a new process makes it: nothing in memory, the
+// same database, qits-system and clock.
+func (f *fixture) restart() {
+	old := f.s
+	f.s = &checkout.Service{
+		DB: old.DB, Githost: old.Githost, System: old.System, Events: old.Events, Credentials: old.Credentials,
+		Platform: old.Platform, Log: old.Log, Gates: old.Gates, ToolsImage: old.ToolsImage, Now: old.Now,
+		StartTimeout: old.StartTimeout, MaxAttempts: old.MaxAttempts,
+	}
+}
+
+// failure is the stored failure reason of step run id.
+func (f *fixture) failure(id int64) string {
+	f.t.Helper()
+	run, err := f.q.GetStepRun(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return detail(run.Failure)
+}
+
+// A lease that stopped is ended in the pass that read it, once; an end that
+// fails is tried again on a later pass, and the step does not wait for it.
+func TestATerminalLeaseIsEndedOnce(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	// FAILED without a verdict: ended, and the step runs again.
+	first := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*first.LeaseID, system.Failed, nil, false)
+	f.pass()
+	if f.sys.ended[*first.LeaseID] != checkout.ReasonFailed || f.sys.endCount(*first.LeaseID) != 1 {
+		t.Fatalf("the failed lease was not ended: %v", f.sys.ended)
+	}
+	f.pass()
+	f.pass()
+	if n := f.sys.endCount(*first.LeaseID); n != 1 {
+		t.Fatalf("the failed lease was ended %d times", n)
+	}
+	// EXITED: its verdict is read, then it is ended, once.
+	second := f.step(r.ID, checkout.KindFold, "checkout")
+	if second.Attempt != 2 || second.LeaseID == nil {
+		t.Fatalf("%+v", second)
+	}
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.pass()
+	if f.sys.ended[*second.LeaseID] != checkout.ReasonExited || f.sys.endCount(*second.LeaseID) != 1 {
+		t.Fatalf("the exited lease: %v", f.sys.ended)
+	}
+	// The end fails: the step succeeds all the same, and a later pass ends it.
+	next := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	f.sys.endErr = system.Unreachable("endLease")
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	if f.sys.endCount(*next.LeaseID) != 0 {
+		t.Fatal("ended through a failing call")
+	}
+	f.sys.endErr = nil
+	f.pass()
+	if f.sys.ended[*next.LeaseID] != checkout.ReasonOrphan || f.sys.endCount(*next.LeaseID) != 1 {
+		t.Fatalf("the lease was not ended again: %v", f.sys.ended)
+	}
+	f.pass()
+	if n := f.sys.endCount(*next.LeaseID); n != 1 {
+		t.Fatalf("ended %d times", n)
+	}
+}
+
+// A superseded step whose lease stopped before it could be ended has it
+// ended; a withdrawn request ends every lease of its volume before the
+// volume goes.
+func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.fold(r, requests.Folded, nil)
+	f.pass()
+	f.pass()
+	f.foldCheckedOut(r.ID)
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
+		f.exit(r.ID, checkout.KindSource, name, 0, false)
+	}
+	dep := f.step(r.ID, checkout.KindSource, "fetch")
+	f.sys.set(*dep.LeaseID, system.Running, nil, false)
+	f.pass()
+	// The move's end fails; the lease then exits by itself.
+	f.sys.endErr = system.Unreachable("endLease")
+	f.repo.Commit("ticket/qits-1", "a.go", "2\n")
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	f.sys.endErr = nil
+	f.sys.set(*dep.LeaseID, system.Exited, code(0), false)
+	f.pass()
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepSuperseded {
+		t.Fatalf("%+v", s)
+	}
+	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
+		t.Fatalf("the superseded step's exited lease was not ended: %v", f.sys.ended)
+	}
+
+	// Withdrawn: the live steps end, then the leases left on the volume.
+	live := f.step(r.ID, checkout.KindSource, "checkout")
+	if live.LeaseID == nil {
+		t.Fatalf("%+v", live)
+	}
+	f.sys.add(system.Lease{ID: "left-1", OwnerRef: fmt.Sprintf("step-%d-7", dep.ID), State: system.Failed,
+		WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
+	f.sys.listErr = system.Unreachable("listLeases")
+	f.setState(r.ID, requests.Withdrawn, nil)
+	f.pass()
+	if f.sys.ended[*live.LeaseID] != checkout.ReasonSuperseded {
+		t.Fatalf("the live step's lease was not ended: %v", f.sys.ended)
+	}
+	for _, s := range f.steps(r.ID) {
+		if s.LeaseID != nil && s.State == checkout.StepEnding {
+			f.sys.set(*s.LeaseID, system.Ended, nil, false)
+		}
+	}
+	f.pass()
+	f.s.Now = func() time.Time { return time.Now().UTC().Add(time.Hour) }
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "end the request's leases") {
+		t.Fatalf("the volume went with a lease on it: %+v", v)
+	}
+	f.sys.listErr = nil
+	f.sys.endErr = system.Unreachable("endLease")
+	f.s.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
+	f.pass()
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing {
+		t.Fatalf("the volume went with a lease on it: %+v", v)
+	}
+	f.sys.endErr = nil
+	f.s.Now = func() time.Time { return time.Now().UTC().Add(3 * time.Hour) }
+	f.pass()
+	if f.sys.ended["left-1"] == "" {
+		t.Fatalf("the lease left on the volume was not ended: %v", f.sys.ended)
+	}
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// The sweep ends a lease of this service that no live step holds; it
+// leaves a live step's lease, another owner's and one it did not make, and
+// ends at most 20 a pass.
+func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	done := f.step(r.ID, checkout.KindFold, "checkout")
+	live := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	if live.LeaseID == nil || live.State != checkout.StepLeased {
+		t.Fatalf("%+v", live)
+	}
+	f.sys.set(*live.LeaseID, system.Running, nil, false)
+	orphan := func(attempt int) string { return fmt.Sprintf("step-%d-%d", done.ID, attempt) }
+	for i := 1; i <= 22; i++ {
+		f.sys.add(system.Lease{ID: fmt.Sprintf("orphan-%d", i), OwnerRef: orphan(10 + i), State: system.Failed,
+			WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
+	}
+	f.sys.add(system.Lease{ID: "ending", OwnerRef: orphan(50), State: system.Ending, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
+	f.sys.add(system.Lease{ID: "workspace", OwnerRef: "17", State: system.Failed, WorkKey: "ws-17", SlotType: "WORKSPACE"})
+	f.sys.add(system.Lease{ID: "slot", OwnerRef: orphan(51), State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "CI"})
+	f.sys.add(system.Lease{ID: "unknown-run", OwnerRef: "step-999999-1", State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
+	f.sys.add(system.Lease{ID: "other-volume", OwnerRef: orphan(52), State: system.Failed, WorkKey: "rel-other", SlotType: "RELEASE"})
+	f.sys.listErr = system.Unreachable("listLeases")
+	f.pass()
+	if f.sys.ended["orphan-1"] != "" {
+		t.Fatal("swept without a list")
+	}
+	f.sys.listErr = nil
+	f.pass()
+	swept := 0
+	for i := 1; i <= 22; i++ {
+		if f.sys.ended[fmt.Sprintf("orphan-%d", i)] == checkout.ReasonOrphan {
+			swept++
+		}
+	}
+	if swept != 20 {
+		t.Fatalf("%d orphans ended in one pass", swept)
+	}
+	f.pass()
+	for _, id := range []string{"orphan-21", "orphan-22"} {
+		if f.sys.ended[id] != checkout.ReasonOrphan {
+			t.Fatalf("%s was not ended on the next pass", id)
+		}
+	}
+	for _, id := range []string{*live.LeaseID, "ending", "workspace", "slot", "unknown-run", "other-volume"} {
+		if f.sys.endCount(id) != 0 {
+			t.Fatalf("the sweep ended %s", id)
+		}
+	}
+	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State != checkout.StepRunning {
+		t.Fatalf("%+v", s)
+	}
+	// One whose end fails is ended on a later pass.
+	f.sys.add(system.Lease{ID: "late", OwnerRef: orphan(60), State: system.Exited, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
+	f.sys.endErr = system.Unreachable("endLease")
+	f.pass()
+	f.sys.endErr = nil
+	f.pass()
+	if f.sys.ended["late"] != checkout.ReasonOrphan {
+		t.Fatalf("%v", f.sys.ended)
+	}
+}
+
+// A lease granted on a target that never starts is ended and asked for
+// again, twice; then the step fails. A queued lease, waiting for memory,
+// waits as long as it takes. A restart keeps the limit.
+func TestALeaseThatNeverStarts(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	// QUEUED past the start limit: no limit, while its token lasts.
+	c.add(20 * time.Minute)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+		t.Fatalf("a queued lease was timed out: %+v", s)
+	}
+	for attempt := 1; attempt <= checkout.MaxStartRetries+1; attempt++ {
+		s = f.step(r.ID, checkout.KindFold, "checkout")
+		if s.Attempt != int32(attempt) || s.LeaseID == nil {
+			t.Fatalf("attempt %d: %+v", attempt, s)
+		}
+		f.sys.set(*s.LeaseID, system.Granted, nil, false)
+		f.pass()
+		c.add(checkout.DefaultStartTimeout - time.Second)
+		f.restart()
+		f.pass()
+		if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != int32(attempt) || f.sys.endCount(*s.LeaseID) != 0 {
+			t.Fatalf("timed out early: %+v", got)
+		}
+		c.add(2 * time.Second)
+		f.pass()
+		if f.sys.endCount(*s.LeaseID) != 1 || !strings.Contains(f.sys.ended[*s.LeaseID], "never started on target-1") {
+			t.Fatalf("attempt %d: the lease was not ended: %v", attempt, f.sys.ended)
+		}
+		f.pass()
+	}
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
+		f.failure(s.ID) != checkout.FailNotStarted || len(f.sys.leaseList()) != 3 {
+		t.Fatalf("%+v %s", s, f.failure(s.ID))
+	}
+}
+
+// Asked again after a lease that never started, a step still runs again
+// as often as its lease may be lost.
+func TestAStartRetryIsNotALostAttempt(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.s.StartTimeout = time.Minute
+	f.s.MaxAttempts = 1
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	c.add(2 * time.Minute)
+	f.pass()
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.Attempt != 2 || s.LeaseID == nil {
+		t.Fatalf("%+v", s)
+	}
+	f.sys.set(*s.LeaseID, system.Ended, nil, false)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 1 times") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A step that runs longer than its limit fails, and its lease is ended. A
+// restart keeps the limit.
+func TestAStepThatRunsTooLong(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.pass()
+	// The platform's checkout may run 900 s; a minute's grace on top.
+	c.add(950 * time.Second)
+	f.restart()
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning {
+		t.Fatalf("%+v", s)
+	}
+	c.add(20 * time.Second)
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
+		f.failure(s.ID) != checkout.FailTimeout {
+		t.Fatalf("%+v", s)
+	}
+	if f.sys.endCount(*s.LeaseID) != 1 {
+		t.Fatalf("its lease was not ended: %v", f.sys.ended)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+		t.Fatalf("%+v", w)
+	}
+}
+
+// A step that ran before its limit was stored reads it from its plan; one
+// whose plan cannot be read now runs on until it can.
+func TestARunLimitFromBeforeItWasStored(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.pass()
+	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set timeout_seconds = null where id = $1", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	f.gh.setDown(true)
+	c.add(2 * time.Hour)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning {
+		t.Fatalf("%+v", s)
+	}
+	f.gh.setDown(false)
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "limit of 900 s") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A step token lives as long as its step may need it: the queue allowance,
+// the start limit for each time the lease may be asked for, the run limit
+// and its grace; never longer than qits-idp gives.
+func TestAStepTokenLivesAsLongAsItsStepNeeds(t *testing.T) {
+	s := &checkout.Service{}
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != 30*time.Minute+15*time.Minute+10*time.Minute+time.Minute {
+		t.Fatalf("a short step: %s", got)
+	}
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: dsl.MaxTimeoutSeconds}); got != 30*time.Minute+15*time.Minute+2*time.Hour+time.Minute {
+		t.Fatalf("a long step: %s", got)
+	}
+	s.StartTimeout = 10 * time.Hour
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != idptokens.MaxExpiresIn {
+		t.Fatalf("past the idp's longest: %s", got)
+	}
+}
+
+// A lease still queued when its step token has too little life left is
+// ended, and the step is asked for again with a new token; the old one is
+// deleted. It is no failure, and a restart keeps the judgement.
+func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.s.MaxAttempts = 1
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if len(f.creds.asked) != 1 {
+		t.Fatalf("%v", f.creds.asked)
+	}
+	// The token lives 3660 s; the step needs 1260 s of it to start and run.
+	c.add(2390 * time.Second)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+		t.Fatalf("asked again early: %+v", got)
+	}
+	c.add(20 * time.Second)
+	f.restart()
+	f.pass()
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {
+		t.Fatalf("the queued lease was not ended: %v", f.sys.ended)
+	}
+	if !slices.Contains(f.creds.deleted, "tok-1") {
+		t.Fatalf("the old token lives on: %v", f.creds.deleted)
+	}
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.Attempt != 2 || s.State != checkout.StepLeased || len(f.creds.asked) != 2 {
+		t.Fatalf("%+v %d tokens", s, len(f.creds.asked))
+	}
+	// One lost lease still runs again as often as MaxAttempts says.
+	f.sys.set(*s.LeaseID, system.Ended, nil, false)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.State != checkout.StepFailed || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A lease first seen granted with too little token life left does not
+// start into an expired token: it is asked for again; one with enough runs.
+func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	c.add(2500 * time.Second)
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {
+		t.Fatalf("the granted lease was not ended: %v", f.sys.ended)
+	}
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

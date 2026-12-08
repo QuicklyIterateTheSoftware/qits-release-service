@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -35,6 +36,11 @@ const (
 	FailLeaseLost    = "LEASE_LOST"
 	FailPlan         = "PLAN"
 	FailBuildkit     = "BUILDKIT"
+	// FailNotStarted: the lease was granted on a target and never started,
+	// each time it was asked for.
+	FailNotStarted = "LEASE_NOT_STARTED"
+	// FailTimeout: the step ran longer than its limit.
+	FailTimeout = "TIMEOUT"
 )
 
 // The reasons a lease is ended with.
@@ -43,6 +49,13 @@ const (
 	ReasonSuperseded = "superseded: its worktree moved on or its request ended"
 	// ReasonExited ends a lease whose step exited, once its verdict is read.
 	ReasonExited = "the step exited; its verdict is read"
+	// ReasonFailed ends a lease that stopped without a verdict.
+	ReasonFailed = "the lease stopped without a verdict; the step runs again or fails"
+	// ReasonToken ends a lease whose step token has too little life left for
+	// the step to start and run; the step is asked for again with a new one.
+	ReasonToken = "its step token would end before the step could run; it is asked for again with a new token"
+	// ReasonOrphan ends a lease of this service that no live step holds.
+	ReasonOrphan = "no live step of qits-release holds this lease"
 )
 
 // steps follows every live step: a worktree runs one step at a time, in
@@ -294,10 +307,11 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		if run.CredentialID != nil {
 			s.Credentials.Delete(ctx, *run.CredentialID)
 		}
-		// Bound to the request's project and repository, and ending with
-		// the step's timeout and a margin for its lease to be placed.
+		// Bound to the request's project and repository, and living as
+		// long as the step may need it (tokenLife); deleted when the lease ends.
+		life := s.tokenLife(step)
 		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
-			map[string]string{"project": r.ProjectID, "repository": r.RepoID}, gitRefsOf(r, step), tokenLife(step))
+			map[string]string{"project": r.ProjectID, "repository": r.RepoID}, gitRefsOf(r, step), life)
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
@@ -307,8 +321,12 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
+		run.TokenExpiresAt = ptr(s.now().Add(life))
+	} else {
+		run.TokenExpiresAt = nil
 	}
-	run.State, run.OwnerRef = StepStarting, &ownerRef
+	run.State, run.OwnerRef, run.GrantedAt = StepStarting, &ownerRef, nil
+	run.TimeoutSeconds = ptr(int32(step.TimeoutSeconds))
 	if err := s.saveStep(ctx, run); err != nil {
 		return err
 	}
@@ -393,16 +411,40 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, err
 	}
 	switch l.State {
-	case system.Queued, system.Granted:
-		if run.State != StepLeased {
-			run.State = StepLeased
+	case system.Queued:
+		// Waiting for a target with room, its release memory too: no limit,
+		// but a step token must still cover the start and the run.
+		if s.tokenTooShort(ctx, r, run) {
+			return s.renew(ctx, run, l)
+		}
+		if run.State != StepLeased || run.GrantedAt != nil {
+			run.State, run.GrantedAt = StepLeased, nil
 			return true, s.saveStep(ctx, run)
+		}
+		return true, nil
+	case system.Granted:
+		// Held on a target whose runner has not started it yet.
+		if run.State != StepLeased || run.GrantedAt == nil {
+			if run.GrantedAt == nil && s.tokenTooShort(ctx, r, run) {
+				return s.renew(ctx, run, l)
+			}
+			run.State = StepLeased
+			if run.GrantedAt == nil {
+				run.GrantedAt = ptr(s.now())
+			}
+			return true, s.saveStep(ctx, run)
+		}
+		if s.now().Sub(*run.GrantedAt) > s.startTimeout() {
+			return s.neverStarted(ctx, w, run, l)
 		}
 		return true, nil
 	case system.Running:
 		if run.State != StepRunning {
 			run.State, run.StartedAt, run.Detail = StepRunning, ptr(s.now()), nil
 			return true, s.saveStep(ctx, run)
+		}
+		if limit := s.runLimit(ctx, r, run); limit > 0 && s.now().Sub(*run.StartedAt) > limit+runGrace {
+			return false, s.overran(ctx, w, run, l, limit)
 		}
 		return true, nil
 	case system.Exited:
@@ -413,6 +455,11 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	why := "its lease is " + l.State + " without a verdict"
 	if l.Detail != "" {
 		why += ": " + l.Detail
+	}
+	if l.State == system.Exited || l.State == system.Failed {
+		// Read; a lease that stopped is ended at once, so the target's
+		// runner is no longer told about it.
+		s.end(ctx, l.ID, ReasonFailed)
 	}
 	return s.lost(ctx, w, run, why)
 }
@@ -441,6 +488,9 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 	}
 	switch {
 	case !found || l.State == system.Ended || l.State == system.Exited || l.State == system.Failed:
+		if found && l.State != system.Ended {
+			s.end(ctx, l.ID, ReasonSuperseded)
+		}
 		run.ExitCode = int32Of(l.ExitCode)
 		return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
 	case l.State != system.Ending:
@@ -459,11 +509,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
 	}
-	defer func() {
-		if err := s.System.EndStep(ctx, l.ID, ReasonExited); err != nil {
-			s.log().Warn("an exited step's lease could not be ended; qits-system ends it in time", "lease", l.ID, "error", err)
-		}
-	}()
+	defer s.end(ctx, l.ID, ReasonExited)
 	if *l.ExitCode == 0 {
 		detail := ""
 		if run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
@@ -557,12 +603,20 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 // says it runs again: its worktree starts nothing else before it, so the
 // steps keep their order.
 func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) (requeued bool, err error) {
-	if run.Attempt >= s.maxAttempts() {
-		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", run.Attempt, why))
+	// The attempts asked again for a lease that never started, or for a
+	// new token, do not count.
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals; lostTimes >= s.maxAttempts() {
+		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
-	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt = StepQueued, run.Attempt+1, nil, nil, nil
-	return true, s.saveStep(ctx, run)
+	return true, s.again(ctx, run)
+}
+
+// again queues run to run as a new attempt, under a new owner ref.
+func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
+	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = StepQueued, run.Attempt+1, nil, nil, nil, nil
+	run.TokenExpiresAt = nil
+	return s.saveStep(ctx, run)
 }
 
 // fail fails a step for failure (FailMemory, …). When it belongs to the
@@ -607,7 +661,8 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 	if err := s.queries().UpdateStepRun(ctx, store.UpdateStepRunParams{
 		ID: run.ID, State: run.State, OwnerRef: run.OwnerRef, LeaseID: run.LeaseID, Attempt: run.Attempt,
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
-		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt,
+		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
+		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
 	}); err != nil {
 		return err
 	}
@@ -803,11 +858,17 @@ func logTail(log string) string {
 	return log
 }
 
-// tokenMargin is how much longer a step's token lives than the step may
-// run: the wait for its lease to be placed and its log to be read.
-const tokenMargin = 15 * time.Minute
+// tokenQueue is the part of a step token's life kept for its lease's wait
+// in the queue. A lease that waits longer is asked for again with a new
+// token (tokenTooShort).
+const tokenQueue = 30 * time.Minute
 
-// tokenLife is how long a step's token lives: its timeout and the margin.
-func tokenLife(step dsl.PlanStep) time.Duration {
-	return time.Duration(step.TimeoutSeconds)*time.Second + tokenMargin
+// tokenLife is how long a step's token lives: the queue allowance, the
+// start limit for every time a lease may be asked for again after one that
+// never started, the step's run limit and its grace; at most the longest
+// qits-idp gives. The token is deleted when the step's lease ends too.
+func (s *Service) tokenLife(step dsl.PlanStep) time.Duration {
+	life := tokenQueue + time.Duration(MaxStartRetries+1)*s.startTimeout() +
+		time.Duration(step.TimeoutSeconds)*time.Second + runGrace
+	return min(life, idptokens.MaxExpiresIn)
 }

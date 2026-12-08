@@ -145,7 +145,7 @@ type fakeSystem struct {
 	tmp    string
 	caFile string
 
-	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr error
+	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr, listErr error
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
 	// made: its answer was lost.
 	existing bool
@@ -159,10 +159,12 @@ type fakeSystem struct {
 	leases          map[string]*system.Lease
 	order           []string
 	ended           map[string]string
-	logs            map[string]string
-	pages           map[string][]system.LogPage
-	logReads        []string
-	running, most   int
+	// ends counts the calls that ended each lease.
+	ends          map[string]int
+	logs          map[string]string
+	pages         map[string][]system.LogPage
+	logReads      []string
+	running, most int
 	// stores and storesMost count the checkout-phase steps that run at
 	// once, as the runner would run them.
 	stores, storesMost int
@@ -221,7 +223,7 @@ func (g *gates) EvaluateAll(context.Context) error {
 // builtins runs every builtin step and passes it, unless the step's name
 // is in fail (it fails), owed (not run here) or broken (cannot run now).
 func newSystem(t testing.TB) *fakeSystem {
-	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, logs: map[string]string{}}
+	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, ends: map[string]int{}, logs: map[string]string{}}
 }
 
 func (f *fakeSystem) HoldVolume(_ context.Context, key string) (system.Volume, error) {
@@ -248,7 +250,8 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 		return system.Lease{}, f.startErr
 	}
 	f.n++
-	lease := &system.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: l.OwnerRef, State: system.Queued, TargetID: "target-1"}
+	lease := &system.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: l.OwnerRef, State: system.Queued, TargetID: "target-1",
+		WorkKey: l.WorkKey, SlotType: "RELEASE"}
 	f.leases[lease.ID] = lease
 	f.order = append(f.order, lease.ID)
 	f.started = append(f.started, l)
@@ -352,12 +355,45 @@ func (f *fakeSystem) EndStep(_ context.Context, id, reason string) error {
 		return f.endErr
 	}
 	f.ended[id] = reason
+	f.ends[id]++
 	if l, ok := f.leases[id]; ok && l.State != system.Exited {
 		l.State = system.Ending
 	} else if ok {
 		l.State = system.Ended
 	}
 	return nil
+}
+
+// OwnLeases lists the leases that are not ENDED, oldest first.
+func (f *fakeSystem) OwnLeases(context.Context) ([]system.Lease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []system.Lease
+	for _, id := range f.order {
+		if l := f.leases[id]; l.State != system.Ended {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
+}
+
+// add puts a lease qits-system lists, as another call or service made it.
+func (f *fakeSystem) add(l system.Lease) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.leases[l.ID] = &l
+	f.order = append(f.order, l.ID)
+	f.started = append(f.started, system.StepLease{OwnerRef: l.OwnerRef, WorkKey: l.WorkKey})
+}
+
+// endCount is how often lease id was ended.
+func (f *fakeSystem) endCount(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ends[id]
 }
 
 func (f *fakeSystem) LogPage(_ context.Context, id, after string) (system.LogPage, error) {

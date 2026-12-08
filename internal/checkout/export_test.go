@@ -2,6 +2,9 @@ package checkout
 
 import (
 	"context"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -21,3 +24,6 @@ func PublishOutcome(s *Service, ctx context.Context, w store.ReleaseWorktree) (s
 	out, err := s.publishOutcome(ctx, w)
 	return out.State, out.Detail, err
 }
+
+// TokenLife is s.tokenLife, for the tests.
+func TokenLife(s *Service, step dsl.PlanStep) time.Duration { return s.tokenLife(step) }
