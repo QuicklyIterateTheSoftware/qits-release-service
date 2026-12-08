@@ -169,10 +169,13 @@ one starts and makes the store. So no checkout's check of the store meets anothe
 made. Dependency, build and automation steps are not held back: they make no worktree, and the check
 leaves git's own lock files (`*.lock`, `worktrees/<name>/locked`) where they are.
 
-On the volume there is only a belt for a step started by hand beside another: `flock(1)` on
-`/workspace/.store.flock`, held through both stages and let go when the step ends. Repository code
-can hold that file too, so a step waits for it at most 120 s and then fails with a reason. A lock
-path that is no plain file is not taken and not removed.
+The checkout takes no lock on the volume and reads none: repository code can write the volume,
+so a lock there could hold or race a checkout. With the token in reach it writes nothing to the
+volume; it only lists and reads the worktrees' refs there (each read bounded to 5 s) and git reads
+the store's objects. Making the store and copying the new packs into it happen in stage 2, without
+the token. There, the store's config and HEAD are put back by writing a new file and renaming it
+over the old path, so a link or a FIFO planted there is replaced, not written through, and every
+read of the volume is bounded.
 
 The runner cannot yet mount `/workspace/git` read-only or run steps of one request as two users
 with a volume root they cannot rename in, so the store is checked, not protected.

@@ -78,14 +78,14 @@ func TestTheNextCheckoutTakesOverWhenTheFirstFails(t *testing.T) {
 	}
 }
 
-// Run for real, with the volume's lock path made useless (a directory, so
-// the platform's checkout takes no lock): the checkouts of a request's three
-// worktrees still never run at the same time, because the service orders
-// them, and the store is made once.
-func TestTheServiceOrdersTheCheckoutsWithoutTheVolumesLock(t *testing.T) {
+// Run for real, with a lock directory planted on the volume: the checkouts
+// of a request's three worktrees never run at the same time, because the
+// service orders them (the platform's checkout takes no lock), and the store
+// is made once.
+func TestTheServiceOrdersTheCheckoutsOfARequest(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
-	if err := os.MkdirAll(filepath.Join(f.sys.volume, ".store.flock"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.sys.volume, ".store.lock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
@@ -97,22 +97,20 @@ func TestTheServiceOrdersTheCheckoutsWithoutTheVolumesLock(t *testing.T) {
 		t.Fatalf("%d checkout steps of one request ran at once", f.sys.storesMost)
 	}
 	made := 0
-	for _, w := range f.view(r.ID).Worktrees {
-		for _, s := range f.steps(r.ID) {
-			if s.WorktreeID == w.ID && s.Step == "checkout" {
-				f.sys.mu.Lock()
-				log := f.sys.logs[f.leaseOf(s)]
-				f.sys.mu.Unlock()
-				if !strings.Contains(log, "is no plain file") {
-					t.Fatalf("the lock was taken:\n%s", log)
-				}
-				if strings.Contains(log, "making the request's object store") {
-					made++
-				}
+	for _, s := range f.steps(r.ID) {
+		if s.Step == "checkout" {
+			f.sys.mu.Lock()
+			log := f.sys.logs[f.leaseOf(s)]
+			f.sys.mu.Unlock()
+			if strings.Contains(log, "making the request's object store") {
+				made++
 			}
 		}
 	}
 	if made != 1 {
 		t.Fatalf("the store was made %d times", made)
+	}
+	if fi, err := os.Stat(filepath.Join(f.sys.volume, ".store.lock")); err != nil || !fi.IsDir() {
+		t.Fatal("the planted lock was changed")
 	}
 }

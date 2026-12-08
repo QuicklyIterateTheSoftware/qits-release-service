@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -317,115 +317,139 @@ func TestAMalformedNodeGitURLIsIgnored(t *testing.T) {
 	}
 }
 
-// The service runs a request's checkouts one at a time; should three start
-// together anyway (by hand), the lock belt still lets the history cross the
-// link once: the step that makes the store holds it until its commit is
-// there, and the others fetch only their own commits.
-func TestTheFirstStepsOfARequestDownloadTheHistoryOnce(t *testing.T) {
-	srv := gitserver.New(t)
-	repo := srv.Repo(t, "qits", "qits-x")
-	big(t, repo, "main", "blob1")
-	shas := map[string]string{
-		"/workspace/fold":           repo.Commit(fold, "f", "1\n"),
-		"/workspace/src/ticket-a-1": repo.Commit("ticket/a", "a", "1\n"),
-		"/workspace/src/ticket-b-1": repo.Commit("ticket/b", "b", "1\n"),
+// The script takes no lock on the volume: qits-release orders the steps that
+// write a request's store (internal/checkout). A lock path planted there, as
+// a file, a link, a FIFO or a directory, is neither opened nor changed, and
+// a checkout beside it neither waits nor fails.
+func TestACheckoutOpensNoLockOnTheVolume(t *testing.T) {
+	if script := platformScript("checkout.sh"); strings.Contains(script, "flock") || strings.Contains(script, ".store.") {
+		t.Fatal("checkout.sh names a lock on the volume")
 	}
-	branches := map[string]string{"/workspace/fold": fold, "/workspace/src/ticket-a-1": "ticket/a", "/workspace/src/ticket-b-1": "ticket/b"}
-	v := newVolume(t, srv)
-	n := len(srv.Served())
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	failed := ""
-	for wt, sha := range shas {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			out, code := v.checkout(repo.URL, branches[wt], sha, wt)
-			if code != 0 {
-				mu.Lock()
-				failed += fmt.Sprintf("%s (%d):\n%s\n", wt, code, out)
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	if failed != "" {
-		t.Fatal(failed)
-	}
-	for wt, sha := range shas {
-		if v.git(wt, "rev-parse", "HEAD") != sha {
-			t.Fatalf("%s is not at %s", wt, sha)
-		}
-	}
-	if got := bytesSince(srv, n); got > 1<<20+300<<10 {
-		t.Fatalf("three first checkouts sent %d bytes: the history crossed more than once", got)
-	}
-}
-
-// Nothing on the volume can make a checkout wait without bound: a planted
-// lock directory with a beat that keeps moving (the lock before qits-3377's
-// review) is ignored; a lock file something else holds delays the step for
-// the bound and then stops it with a reason; a lock path that is no plain
-// file is left alone and not taken. The service orders the steps of a
-// request, so the lock is only a belt.
-func TestNothingOnTheVolumeHoldsACheckoutBeyondItsBound(t *testing.T) {
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "1\n")
-
-	v := newVolume(t, srv)
-	if err := os.MkdirAll(v.root+"/.store.lock", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for n := 0; ; n++ {
-			select {
-			case <-stop:
-				return
-			case <-time.After(200 * time.Millisecond):
-				_ = os.WriteFile(v.root+"/.store.lock/beat", []byte(fmt.Sprint(n)), 0o644)
+	for name, plant := range map[string]func(path string) error{
+		"file": func(p string) error { return os.WriteFile(p, []byte("held\n"), 0o644) },
+		"link": func(p string) error { return os.Symlink("/nonexistent/qits-lock", p) },
+		"fifo": func(p string) error { return syscall.Mkfifo(p, 0o644) },
+		"dir":  func(p string) error { return os.Mkdir(p, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newVolume(t, srv)
+			var planted []string
+			for _, lock := range []string{"/.store.flock", "/.store.lock"} {
+				if err := plant(v.root + lock); err != nil {
+					t.Fatal(err)
+				}
+				planted = append(planted, v.root+lock)
 			}
-		}
-	}()
-	start := time.Now()
-	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 || time.Since(start) > 10*time.Second {
-		t.Fatalf("a planted lock with a moving beat held the step %v (%d):\n%s", time.Since(start), code, out)
+			before := map[string]os.FileInfo{}
+			for _, p := range planted {
+				fi, err := os.Lstat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[p] = fi
+			}
+			start := time.Now()
+			out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold")
+			if code != 0 || time.Since(start) > 10*time.Second {
+				t.Fatalf("(%d, %v):\n%s", code, time.Since(start), out)
+			}
+			for _, p := range planted {
+				fi, err := os.Lstat(p)
+				if err != nil || fi.Mode() != before[p].Mode() || fi.Size() != before[p].Size() || !fi.ModTime().Equal(before[p].ModTime()) {
+					t.Fatalf("%s was changed: %v", p, err)
+				}
+			}
+			if _, err := os.Lstat("/nonexistent/qits-lock"); err == nil {
+				t.Fatal("a lock link was followed")
+			}
+		})
 	}
+}
 
-	// Something holds the lock file, as repository code beside the step could.
-	held := exec.Command("flock", "-o", v.root+"/.store.flock", "sleep", "30")
-	if err := held.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = held.Process.Kill(); _ = held.Wait() }()
-	time.Sleep(300 * time.Millisecond)
-	v.edits = map[string]string{"qits_store_wait=120": "qits_store_wait=2"}
-	start = time.Now()
-	out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold")
-	if code == 0 || !strings.Contains(out, "stayed held for 2 seconds") || time.Since(start) > 10*time.Second {
-		t.Fatalf("a held lock (%d, %v):\n%s", code, time.Since(start), out)
-	}
-	_ = held.Process.Kill()
-	_ = held.Wait()
+// A planted store must not hold the step or be written through: config
+// and HEAD that are FIFOs or links are replaced, never opened for writing
+// or read without bound, and the step stops once (exit 3) and passes next.
+func TestAPlantedFIFOOrLinkInTheStoreIsReplacedNotOpened(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit(fold, "f", "1\n")
+	v := newVolume(t, srv)
 	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
-		t.Fatalf("after it was let go (%d):\n%s", code, out)
-	}
-	if _, err := os.Stat(v.root + "/.store.flock"); err != nil {
-		t.Fatal("the step removed the lock file")
-	}
-
-	// A lock path that is a directory is no lock: left as it is, not taken.
-	w := newVolume(t, srv)
-	if err := os.MkdirAll(w.root+"/.store.flock", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, code := w.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 || !strings.Contains(out, "is no plain file") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
-	if fi, err := os.Stat(w.root + "/.store.flock"); err != nil || !fi.IsDir() {
-		t.Fatal("the step changed a lock path it does not hold")
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	write(t, target, "untouched\n", 0o644)
+	for _, p := range []string{"/git/config", "/git/HEAD"} {
+		if err := os.Remove(v.root + p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(v.root+"/git/config", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, v.root+"/git/HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(v.root + "/fold/.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(v.root+"/fold/.git", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold")
+	if code != 3 || time.Since(start) > 20*time.Second {
+		t.Fatalf("(%d, %v):\n%s", code, time.Since(start), out)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "untouched\n" {
+		t.Fatalf("written through the link: %q", got)
+	}
+	for _, p := range []string{"/git/config", "/git/HEAD"} {
+		if fi, err := os.Lstat(v.root + p); err != nil || !fi.Mode().IsRegular() {
+			t.Fatalf("%s is not put back as a file: %v", p, err)
+		}
+	}
+	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// With the token in reach the script writes nothing to the store: run up to
+// the end of stage 1, a fresh volume holds no store and a store's files are
+// as they were, while the fetch and the mirror fetch ran.
+func TestTheTokenStageWritesNothingToTheStore(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	mirrors := gitserver.NewMirror(t)
+	sha := repo.Commit(fold, "f", "1\n")
+	mirrors.Mirror(t, repo, "qits", "qits-x")
+	stop := map[string]string{"exec env -i PATH=": "exit 0; exec env -i PATH="}
+
+	v := newVolume(t, srv)
+	v.edits = stop
+	if out, code := v.checkoutVia(nodeGitURL(mirrors), repo.URL, fold, sha, "/workspace/fold"); code != 0 ||
+		!strings.Contains(out, "making the request's object store") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if _, err := os.Lstat(v.root + "/git"); err == nil {
+		t.Fatal("stage 1 made the store")
+	}
+
+	v.edits = nil
+	if out, code := v.checkout(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	before := treeHash(t, v.root+"/git")
+	next := repo.Commit(fold, "f", "2\n")
+	v.edits = stop
+	if out, code := v.checkoutVia(nodeGitURL(mirrors), repo.URL, fold, next, "/workspace/fold"); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if treeHash(t, v.root+"/git") != before {
+		t.Fatal("stage 1 wrote to the store")
 	}
 }
 
