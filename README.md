@@ -289,7 +289,23 @@ The two APIs (roles as the other reads):
 
 ### How the wildcard listeners were checked
 
-The estate's wildcard listeners: see the report of 2026-12-08.
+Checked on 2026-12-08 against every repository of the estate (checkouts and `origin/main`).
+
+- **The match is exact.** qits-events sends an event to a subscriber that names it exactly, or
+  that names `*` (`EventStreamSubscriptions.matches`); its REST log filters with `name in (…)`.
+  The Java and Go eventstream libraries match the same way. No code on the estate matches an event
+  name by prefix, suffix or substring, or strips a prefix (searched with `grep` for
+  `startsWith|endsWith|contains|HasPrefix|HasSuffix|TrimPrefix|replace` on event names, and for
+  `shadow.` in every `.java`, `.go` and `.ts` file).
+- **The `*` listeners** (`Set.of(ALL)`, `Names: []string{"*"}`, `on([ALL])`, `qits events`):
+  - qits-ci `CiEventTriggerListener`: claims every event and evaluates the triggers, but starts a
+    run only when a trigger file's `event:` equals the name. No file names a `shadow.` event.
+  - qits-workspaces `AgentWaitListener` (Java and Go): acts only when an open wait names the event
+    exactly.
+  - The landing app's notifications menu and events list, qits-events-frontend's log page and
+    `qits events`: they only show the event.
+- **So a `shadow.` event acts nowhere** unless somebody writes that exact name into a CI trigger
+  file or an agent wait. Its one cost: qits-ci records a claim and evaluates its triggers for it.
 
 ## Routes
 
