@@ -49,6 +49,7 @@ type Githost interface {
 	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
 	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
+	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 }
 
 // Runner runs a kind's steps in its worktree: the standing checkout.

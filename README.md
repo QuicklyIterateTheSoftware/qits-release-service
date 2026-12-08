@@ -179,8 +179,16 @@ as steps of the request.
   refuses a path outside the kind's allowlist, a link, a non-file or a file over the cap (each named),
   commits with Java's author and subject, and pushes only to `rel/<request>/auto/<kind>` with a
   token commissioned for that ref alone. The token never reaches the step that runs repository code.
-- **Folded in.** The kind's branch joins the next fold of the request as one more input of the
-  githost's merge, in the same round as the sources. Nothing joins a Java request; nothing is pushed
+- **Proven, not reported.** A publish step's printed commit is not proof. When it ends, this
+  service reads the kind's branch from the githost: it must stand at the commit the step reported,
+  that commit's one parent must be the fold, and every path it changes against the fold (the
+  githost's listing, not the step's) must be one the kind's rules admit. Anything else fails the kind.
+- **Folded in.** The commit this service recorded (not the kind's branch) joins the next fold of
+  the request as one more input of the githost's merge, by its id, in the same round as the
+  sources. A later push to the branch is never folded. The sources fold by their branches: the
+  githost resolves each once, the fold's parents record which commit it took, and the verdict, the
+  gates and the approval are bound to the fold's commit. A push to a source during the merge owes
+  the request a new fold, which a fold that started earlier does not clear. Nothing joins a Java request; nothing is pushed
   to `maintenance/…` or `main`. A branch that does not fold fails the kind; the sources fold again
   without it. The fold that takes it in changes only the kind's output, so the kind carries over:
   a fixed point after one round.

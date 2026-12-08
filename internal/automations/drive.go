@@ -3,6 +3,7 @@ package automations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -88,11 +89,68 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 	case o.Summary.Commit == nil:
 		return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: the %s regeneration changed nothing under the commit paths", short(a.Sha), a.Kind), a.Generation, nil, nil)
 	}
-	a.Paths = o.Summary.Paths
-	if err := s.update(ctx, a, Committed, "committed "+short(*o.Summary.Commit)+"; the next fold takes it in", a.Generation, o.Summary.Commit, nil); err != nil {
+	commit, paths, why, err := s.proven(ctx, r, a, *o.Summary.Commit)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		return s.update(ctx, a, Failed, why, a.Generation, nil, nil)
+	}
+	a.Paths = paths
+	if err := s.update(ctx, a, Committed, "committed "+short(commit)+"; the next fold takes it in", a.Generation, &commit, nil); err != nil {
 		return err
 	}
 	return s.Folder.OweFold(ctx, r.ID)
+}
+
+// proven is the commit a publish step pushed, as this service knows it, or
+// why it is refused: a step's log is not proof. The kind's branch must stand
+// at the commit the step reported, that commit's one parent must be the
+// fold, and every path it changes against the fold must be one the kind's
+// rules admit, read from the githost. The fold takes in that commit by its
+// id, so a later push to the branch is never folded.
+func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation, reported string) (commit string, paths []string, why string, err error) {
+	b, err := s.Githost.Branch(ctx, r.RepoID, Branch(r.FoldBranch, a.Kind))
+	switch {
+	case errors.Is(err, githost.ErrNotFound):
+		return "", nil, "its publish step reported " + short(reported) + ", but its branch is not in the githost", nil
+	case err != nil:
+		return "", nil, "", githostErr("the branch of "+a.Kind, err)
+	case b.SHA != reported:
+		return "", nil, fmt.Sprintf("its publish step reported %s, but its branch stands at %s", short(reported), short(b.SHA)), nil
+	case len(b.Parents) != 1 || b.Parents[0] != a.Sha:
+		return "", nil, fmt.Sprintf("its commit %s is not one commit on the fold %s", short(b.SHA), short(a.Sha)), nil
+	}
+	rules, err := s.Rules(ctx, r, a)
+	if err != nil {
+		return "", nil, "", err
+	}
+	changes, err := s.Githost.Changes(ctx, r.RepoID, b.SHA, a.Sha)
+	if err != nil {
+		return "", nil, "", githostErr("the changes of "+short(b.SHA), err)
+	}
+	if changes.Truncated {
+		return "", nil, fmt.Sprintf("its commit %s changes more paths than the githost lists; an automation commits no such commit", short(b.SHA)), nil
+	}
+	for _, f := range changes.Files {
+		paths = append(paths, f.Path)
+		for _, p := range []*string{&f.Path, f.OldPath} {
+			if p == nil {
+				continue
+			}
+			if f.Gitlink() {
+				if want, ok := rules.Gitlinks[*p]; !ok || f.NewSha == nil || *f.NewSha != want {
+					return "", nil, fmt.Sprintf("its commit %s moves the gitlink %s, which %s does not set so", short(b.SHA), *p, a.Kind), nil
+				}
+				continue
+			}
+			if !rules.allowed(*p) {
+				return "", nil, fmt.Sprintf("its commit %s changes %s, which is outside what %s may commit", short(b.SHA), *p, a.Kind), nil
+			}
+		}
+	}
+	sort.Strings(paths)
+	return b.SHA, paths, "", nil
 }
 
 func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, detail string, gen *int64, result *string, failure []byte) error {

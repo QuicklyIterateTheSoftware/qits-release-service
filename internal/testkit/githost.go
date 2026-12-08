@@ -164,6 +164,13 @@ func (g *Githost) Forget(repo, sha string) {
 	delete(g.commits[repo], sha)
 }
 
+// Parents are a commit's parents.
+func (g *Githost) Parents(repo, sha string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.commits[repo][sha].parents)
+}
+
 // SetFile puts a text file on main.
 func (g *Githost) SetFile(repo, path, content string) {
 	g.mu.Lock()
@@ -297,8 +304,12 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	var heads []string
 	for _, src := range m.Sources {
+		// A source is a branch ref or a commit id, as the githost takes them.
 		name := strings.TrimPrefix(src, "refs/heads/")
 		s, ok := g.branches[repo][name]
+		if _, held := g.commits[repo][src]; !ok && held {
+			s, ok = src, true
+		}
 		if !ok {
 			answer(w, http.StatusNotFound, map[string]string{"error": "no-such-source", "detail": src})
 			return

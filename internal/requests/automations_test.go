@@ -262,12 +262,16 @@ func TestAskBumpAndItsChanges(t *testing.T) {
 func TestAutomationOutputFoldsIn(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		spoil  func(gh *testkit.Githost, branch string)
+		spoil  func(gh *testkit.Githost, branch, head string)
 		folded bool
 	}{
-		{"folds", func(*testkit.Githost, string) {}, true},
-		{"conflicts", func(gh *testkit.Githost, b string) { gh.Conflict(repo, b, true) }, false},
-		{"missing", func(gh *testkit.Githost, b string) { gh.Delete(repo, b) }, false},
+		{"folds", func(*testkit.Githost, string, string) {}, true},
+		// The fold takes the commit the service recorded, never the branch: a
+		// push to the branch after the publish step is not folded.
+		{"the branch moved", func(gh *testkit.Githost, b, _ string) { gh.Push(repo, b) }, true},
+		{"the branch is gone", func(gh *testkit.Githost, b, _ string) { gh.Delete(repo, b) }, true},
+		{"conflicts", func(gh *testkit.Githost, _, head string) { gh.Conflict(repo, head, true) }, false},
+		{"missing", func(gh *testkit.Githost, _, head string) { gh.Forget(repo, head) }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env, s, gh := setup(t)
@@ -283,7 +287,7 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			setState(t, q, row, "COMMITTED", &head)
-			c.spoil(gh, auto)
+			c.spoil(gh, auto, head)
 			if err := s.OweFold(ctx, v.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -292,7 +296,7 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 			}
 			merges := env.Githost.Merges()
 			last := merges[len(merges)-1]
-			if !slices.Contains(last.Sources, "refs/heads/"+auto) {
+			if !slices.Contains(last.Sources, head) || slices.Contains(last.Sources, "refs/heads/"+auto) {
 				t.Fatalf("%+v", last)
 			}
 			a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "entity-diagram"})
@@ -300,6 +304,9 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 			if c.folded {
 				if a.FoldedSha == nil || *a.FoldedSha != *got.MergedSha || slices.Contains(sources(got), auto) {
 					t.Fatalf("%+v %+v", a, sources(got))
+				}
+				if b := env.Githost.Parents(repo, *got.MergedSha); !slices.Contains(b, head) {
+					t.Fatalf("the fold %s does not take %s in: %v", *got.MergedSha, head, b)
 				}
 				return
 			}
@@ -311,7 +318,7 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			merges = env.Githost.Merges()
-			if last := merges[len(merges)-1]; slices.Contains(last.Sources, "refs/heads/"+auto) {
+			if last := merges[len(merges)-1]; slices.Contains(last.Sources, head) {
 				t.Fatalf("%+v", last)
 			}
 		})

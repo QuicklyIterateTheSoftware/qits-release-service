@@ -27,6 +27,22 @@ type fakeGithost struct {
 	log     []string
 	err     error
 	tagErr  error
+	// heads are the branches the publish steps pushed; truncated cuts the
+	// listing of a commit's changes.
+	heads     map[string]githost.Branch
+	headErr   error
+	truncated bool
+}
+
+func (g *fakeGithost) Branch(_ context.Context, _, name string) (githost.Branch, error) {
+	if g.headErr != nil {
+		return githost.Branch{}, g.headErr
+	}
+	b, ok := g.heads[name]
+	if !ok {
+		return b, githost.ErrNotFound
+	}
+	return b, nil
 }
 
 func (g *fakeGithost) File(_ context.Context, _, rev, p string) (string, error) {
@@ -60,8 +76,14 @@ func (g *fakeGithost) Changes(_ context.Context, _, commit, base string) (githos
 		return c, nil
 	}
 	for _, p := range g.changes[commit] {
+		if sha, ok := strings.CutPrefix(p, "gitlink:"); ok {
+			p, sha, _ = strings.Cut(sha, "=")
+			c.Files = append(c.Files, githost.FileChange{Path: p, OldMode: ptr("160000"), NewMode: ptr("160000"), NewSha: ptr(sha)})
+			continue
+		}
 		c.Files = append(c.Files, githost.FileChange{Path: p})
 	}
+	c.Truncated = g.truncated
 	return c, nil
 }
 
@@ -131,7 +153,7 @@ var clock = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 func newWorld(t *testing.T) *world {
 	pool := testdb.Database(t)
 	w := &world{t: t, gh: &fakeGithost{files: map[string]map[string]string{}, changes: map[string][]string{}, links: map[string]map[string]string{},
-		tags: map[string][]githost.Tag{}},
+		tags: map[string][]githost.Tag{}, heads: map[string]githost.Branch{}},
 		run: &fakeRunner{runs: map[string]int64{}, outcomes: map[string]Outcome{}}, f: &folder{}, q: store.New(pool)}
 	w.s = &Service{DB: pool, Githost: w.gh, Runner: w.run, Folder: w.f, States: []string{"FOLDED"},
 		Now: func() time.Time { clock = clock.Add(time.Second); return clock }}
@@ -156,6 +178,13 @@ func (w *world) fold(sha string, files map[string]string, changed ...string) {
 
 func updateTo(sha string) store.UpdateRequestParams {
 	return store.UpdateRequestParams{ID: "r", State: "FOLDED", MergedSha: &sha, UpdatedAt: time.Now()}
+}
+
+// pushed says the kind's branch stands at commit, one commit on parent that
+// changes paths, as the githost answers it.
+func (w *world) pushed(kind, commit, parent string, paths ...string) {
+	w.gh.heads[Branch("rel/x-rr-1/fold", kind)] = githost.Branch{SHA: commit, Parents: []string{parent}}
+	w.gh.changes[commit] = paths
 }
 
 func (w *world) pass() {
@@ -255,6 +284,7 @@ func TestOutcomes(t *testing.T) {
 		"entity-exposure":         {Done: true, Summary: &Summary{Kind: "entity-exposure", Commit: &commit, Paths: []string{"docs/entities.json"}}},
 		"golden-recordings-maven": {Done: true},
 	}
+	w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json")
 	w.pass()
 	got := w.states(sha1Fold)
 	if got["cli-tapes"] != Failed || got["entity-diagram"] != Fresh || got["entity-exposure"] != Committed || got["golden-recordings-maven"] != Failed {
@@ -418,5 +448,71 @@ func TestAnOlderFoldsRowWaitsForItsSupersession(t *testing.T) {
 	w.fold(sha2Fold, nil)
 	if got := w.row(sha1Fold, "cli-tapes").State; got != Running {
 		t.Fatal(got)
+	}
+}
+
+// A publish step's printed commit is not proof: the service reads the
+// kind's branch and the commit's changes from the githost, and refuses a
+// commit the step did not push, one not on the fold, or one that changes
+// what the kind may not.
+func TestTheCommitIsProvenFromTheGithost(t *testing.T) {
+	commit, other := strings.Repeat("c", 40), strings.Repeat("d", 40)
+	files := map[string]string{"pom.xml": pom, ".config/qits/release.yml": release}
+	for _, c := range []struct {
+		name  string
+		setup func(w *world)
+		state string
+		why   string
+	}{
+		{"proven", func(w *world) { w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json") }, Committed, "committed cccccccccccc"},
+		{"the branch moved", func(w *world) { w.pushed("entity-exposure", other, sha1Fold, "docs/entities.json") }, Failed,
+			"reported cccccccccccc, but its branch stands at dddddddddddd"},
+		{"no branch", func(*world) {}, Failed, "its branch is not in the githost"},
+		{"not on the fold", func(w *world) { w.pushed("entity-exposure", commit, sha2Fold, "docs/entities.json") }, Failed,
+			"is not one commit on the fold"},
+		{"outside the allowlist", func(w *world) { w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json", "pom.xml") }, Failed,
+			"changes pom.xml, which is outside"},
+		{"a gitlink", func(w *world) { w.pushed("entity-exposure", commit, sha1Fold, "gitlink:components/a="+other) }, Failed,
+			"moves the gitlink components/a"},
+		{"cut off", func(w *world) {
+			w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json")
+			w.gh.truncated = true
+		}, Failed, "changes more paths than the githost lists"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fold(sha1Fold, files)
+			w.pass()
+			w.run.outcomes = map[string]Outcome{"entity-exposure": {Done: true, Summary: &Summary{Kind: "entity-exposure", Commit: &commit}}}
+			c.setup(w)
+			w.pass()
+			a := w.row(sha1Fold, "entity-exposure")
+			if a.State != c.state || !strings.Contains(*a.Detail, c.why) {
+				t.Fatalf("%s: %s", a.State, *a.Detail)
+			}
+			if c.state == Committed && (*a.ResultSha != commit || len(a.Paths) != 1 || len(w.f.owed) != 1) {
+				t.Fatalf("%+v %v", a, w.f.owed)
+			}
+			if c.state == Failed && (a.ResultSha != nil || len(w.f.owed) != 0) {
+				t.Fatalf("%+v %v", a, w.f.owed)
+			}
+		})
+	}
+	// A githost that cannot be read leaves the kind running for a later pass.
+	w := newWorld(t)
+	w.fold(sha1Fold, files)
+	w.pass()
+	w.run.outcomes = map[string]Outcome{"entity-exposure": {Done: true, Summary: &Summary{Kind: "entity-exposure", Commit: &commit}}}
+	w.gh.headErr = errors.New("down")
+	w.pass()
+	if a := w.row(sha1Fold, "entity-exposure"); a.State != Running {
+		t.Fatalf("%+v", a)
+	}
+	w.gh.headErr = nil
+	w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json")
+	w.gh.err = errors.New("down")
+	w.pass()
+	if a := w.row(sha1Fold, "entity-exposure"); a.State != Running {
+		t.Fatalf("%+v", a)
 	}
 }

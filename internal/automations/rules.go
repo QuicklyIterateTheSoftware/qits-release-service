@@ -224,5 +224,9 @@ func OutputDir(volume, worktreeName string) string {
 	return filepath.Join(volume, "state", "auto", worktreeName)
 }
 
+// Branch is a kind's own branch of the request whose fold branch is
+// fold (rel/<qualified id>/fold): rel/<qualified id>/auto/<kind>.
+func Branch(fold, kind string) string { return strings.TrimSuffix(fold, "/fold") + "/auto/" + kind }
+
 // volumeOf is the volume a worktree is in: the parent of auto/.
 func volumeOf(worktree string) string { return filepath.Dir(filepath.Dir(worktree)) }
