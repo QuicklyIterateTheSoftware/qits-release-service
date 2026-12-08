@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"syscall"
 	"time"
 
@@ -57,10 +58,12 @@ func main() {
 // container with no token (feature qits-3377), by the name dsl.ToolCommand
 // gives it.
 var tools = map[string]tool.Main{
-	origins.Command:     origins.Main,
-	consistency.Command: consistency.Main,
-	parity.Command:      parity.Main,
-	reports.Command:     reports.Main,
+	origins.Command:           origins.Main,
+	consistency.Command:       consistency.Main,
+	parity.Command:            parity.Main,
+	reports.Command:           reports.Main,
+	automations.CommitCommand: automations.CommitMain,
+	automations.PushCommand:   automations.PushMain,
 }
 
 // command runs the binary's command args names, when it names one. ok says
