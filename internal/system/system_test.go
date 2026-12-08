@@ -146,7 +146,7 @@ func TestRefusals(t *testing.T) {
 	if err := c.ReleaseVolume(ctx, "rel-x"); !system.InUse(err) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := c.StartStep(ctx, system.StepLease{}); !system.Exists(err) || system.Permanent(err) {
+	if _, err := c.StartStep(ctx, system.StepLease{WorkKey: "rel-x"}); !system.Exists(err) || system.Permanent(err) {
 		t.Fatalf("%v", err)
 	}
 	if _, _, err := c.FindStep(ctx, "o"); err == nil {
