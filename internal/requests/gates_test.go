@@ -1,0 +1,576 @@
+package requests_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// The callers that prove an approval role (Java ApproverCheck).
+var (
+	alice = requests.Caller{Principal: "alice", Subject: "alice", Roles: []string{"qits:admin"}, CredentialType: "cli"}
+	bob   = requests.Caller{Principal: "bob", Subject: "bob", Roles: []string{"qits:admin-agent"}, CredentialType: "cli"}
+	agent = requests.Caller{Principal: "agent-1", Subject: "agent-1", Roles: []string{"qits:agent", "clients/agent-1"},
+		Project: "p1", ContextKind: "workspace"}
+	desk = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
+		Project: "p1", ContextKind: "desk-delivery"}
+)
+
+// releaser records the requests handed over at READY.
+type releaser struct {
+	mu    sync.Mutex
+	ready []requests.View
+}
+
+func (r *releaser) Ready(_ context.Context, v requests.View) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ready = append(r.ready, v)
+}
+
+func (r *releaser) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.ready)
+}
+
+// gated runs the service with a recording releaser, and opens a request
+// on one branch.
+func gated(t *testing.T) (*testkit.Env, *requests.Service, *testkit.Githost, *releaser) {
+	t.Helper()
+	env, s, gh := setup(t)
+	rel := &releaser{}
+	s.Releaser = rel
+	return env, s, gh, rel
+}
+
+// verdict stores the build verdict of the request's fold.
+func verdict(t *testing.T, s *requests.Service, v requests.View, state, reason string) {
+	t.Helper()
+	var why *string
+	if reason != "" {
+		why = &reason
+	}
+	if _, err := store.New(s.DB).UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: v.ID, Sha: *v.MergedSha, State: state,
+		Reason: why, Detail: why, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// evaluate reads the request's gates and answers it.
+func evaluate(t *testing.T, s *requests.Service, v requests.View) requests.View {
+	t.Helper()
+	if err := s.Evaluate(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, repo, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// refold pushes to branch and folds the request again.
+func refold(t *testing.T, s *requests.Service, gh *testkit.Githost, v requests.View, branch string, files ...string) requests.View {
+	t.Helper()
+	if len(files) > 0 {
+		gh.PushFiles(repo, branch, files...)
+	} else {
+		gh.Push(repo, branch)
+	}
+	if err := store.New(s.DB).OweFold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, repo, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func gateOf(v requests.View, kind string) requests.QualityGateView {
+	for _, g := range v.QualityGates {
+		if g.Kind == kind {
+			return g
+		}
+	}
+	return requests.QualityGateView{}
+}
+
+func notices(env *testkit.Env, sha string) []string {
+	var out []string
+	for _, e := range env.Bus.Of(events.NameApprovalRequirementChanged) {
+		p := e.Payload.(events.ApprovalRequirementChanged)
+		if sha == "" || p.MergedSha == sha {
+			out = append(out, p.RequirementID+"="+p.State)
+		}
+	}
+	return out
+}
+
+// A fold with no approval requirement waits for its build and is READY
+// once it is green: the releaser gets it once.
+func TestAGreenFoldIsReady(t *testing.T) {
+	env, s, gh, rel := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	v = evaluate(t, s, v)
+	if v.State != requests.Folded || !strings.Contains(text(v.Detail), "build") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	if ok, why, err := s.MayBuild(ctx, v.ID, *v.MergedSha); !ok || why != "" || err != nil {
+		t.Fatalf("may build: %v %q %v", ok, why, err)
+	}
+	if ok, why, _ := s.MayBuild(ctx, v.ID, "other"); ok || !strings.Contains(why, "not read yet") {
+		t.Fatalf("another fold may build: %q", why)
+	}
+	pre := 0
+	for _, e := range env.Bus.Of(events.NameChanged) {
+		if e.Payload.(events.Changed).PreRun == "DONE" {
+			pre++
+		}
+	}
+	if pre != 1 {
+		t.Fatalf("preRun DONE %d times", pre)
+	}
+	verdict(t, s, v, requests.VerdictRunning, "")
+	if v = evaluate(t, s, v); v.State != requests.Folded || !strings.Contains(text(v.Detail), "Building") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	verdict(t, s, v, requests.VerdictBlocked, "BUILDKIT")
+	if v = evaluate(t, s, v); v.State != requests.Folded || !strings.Contains(text(v.Detail), "blocked") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if v.State != requests.Ready || v.Detail != nil || rel.count() != 1 || rel.ready[0].ID != v.ID {
+		t.Fatalf("%s %s %d", v.State, text(v.Detail), rel.count())
+	}
+	if len(v.QualityGates) != 4 || gateOf(v, requests.KindBuild).State != requests.GatePassed ||
+		gateOf(v, requests.KindApproval).State != requests.GatePassed || v.BuildVerdict == nil || v.BuildVerdict.State != requests.VerdictGreen ||
+		v.ApprovalRequired || *v.ApprovalState != requests.ApprovalNotRequired {
+		t.Fatalf("%+v %+v", v.QualityGates, v.BuildVerdict)
+	}
+	if evaluate(t, s, v); rel.count() != 1 {
+		t.Fatal("handed over twice")
+	}
+	// The whole list too.
+	if err := s.EvaluateAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A red build rejects the fold with its reason; the old fold's verdict does
+// not count for a new one.
+func TestAVerdictCountsForItsFoldOnly(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	verdict(t, s, v, requests.VerdictRed, "MEMORY")
+	v = evaluate(t, s, v)
+	if v.State != requests.Rejected || !strings.Contains(text(v.Detail), "MEMORY") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	old := *v.MergedSha
+	v = refold(t, s, gh, v, "ticket/qits-1")
+	if *v.MergedSha == old {
+		t.Fatal("no new fold")
+	}
+	if v = evaluate(t, s, v); v.State != requests.Folded || v.BuildVerdict != nil {
+		t.Fatalf("the old verdict counted: %s %+v", v.State, v.BuildVerdict)
+	}
+}
+
+// Approval with today's rules: who may, the stale fold, re-approval after a
+// new fold, and the announcements.
+func TestApproval(t *testing.T) {
+	env, s, gh, rel := gated(t)
+	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	sha := *v.MergedSha
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if v.State != requests.Folded || !v.ApprovalRequired || *v.ApprovalState != requests.ApprovalWaiting ||
+		len(v.ApprovalRequirements) != 1 || v.ApprovalRequirements[0].ID != "manual-review" || v.ApprovalRequirements[0].Satisfied {
+		t.Fatalf("%s %+v", v.State, v.ApprovalRequirements)
+	}
+	if n := notices(env, sha); !slices.Equal(n, []string{"manual-review=OPEN"}) {
+		t.Fatalf("%v", n)
+	}
+	// Eligibility: a person may, an agent may not.
+	e, err := s.EligibilityOf(ctx, repo, v.ID, alice)
+	if err != nil || *e.Viewer != "alice" || !slices.Equal(e.HeldRoles, []string{"person"}) || !slices.Equal(e.EligibleRequirementIDs, []string{"manual-review"}) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if e, _ := s.EligibilityOf(ctx, repo, v.ID, agent); !slices.Equal(e.HeldRoles, []string{"agent"}) || len(e.EligibleRequirementIDs) != 0 {
+		t.Fatalf("%+v", e)
+	}
+	if e, _ := s.EligibilityOf(ctx, repo, v.ID, system); e.Viewer == nil || len(e.HeldRoles) != 0 {
+		t.Fatalf("%+v", e)
+	}
+	// The refusals, in Java's order.
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, system)
+	refusal(t, err, http.StatusForbidden, "verified approver")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, " ", nil, alice)
+	refusal(t, err, http.StatusBadRequest, "mergedSha")
+	_, err = s.Decide(ctx, repo, "ci-rr-9", requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusNotFound, "ci-rr-9")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, "0123456789abcdef", nil, alice)
+	refusal(t, err, http.StatusConflict, "re-read it")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, agent)
+	refusal(t, err, http.StatusForbidden, "manual-review")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, desk)
+	refusal(t, err, http.StatusForbidden, "desk")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, sha, nil, desk)
+	refusal(t, err, http.StatusForbidden, "does not decline")
+	other := desk
+	other.Project = "p2"
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, other)
+	refusal(t, err, http.StatusForbidden, "own project")
+
+	// A decline rejects; the same person's approval lifts it.
+	note := "not yet"
+	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, sha, &note, bob)
+	if err != nil || v.State != requests.Rejected || text(v.Detail) != "Declined by bob: not yet" || *v.ApprovalState != requests.ApprovalDeclined {
+		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
+	}
+	if n := notices(env, sha); !slices.Equal(n, []string{"manual-review=OPEN", "manual-review=DECLINED"}) {
+		t.Fatalf("%v", n)
+	}
+	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
+	if err != nil || v.State != requests.Ready || rel.count() != 1 || text(v.ApprovedBy) != "bob" || !v.ApprovalRequirements[0].Satisfied {
+		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
+	}
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusConflict, "being released")
+
+	// A new fold needs a new approval; the old requirement is void.
+	v = refold(t, s, gh, v, "ticket/qits-1")
+	sha2 := *v.MergedSha
+	verdict(t, s, v, requests.VerdictGreen, "")
+	if v = evaluate(t, s, v); v.State != requests.Folded || *v.ApprovalState != requests.ApprovalWaiting {
+		t.Fatalf("an approval of the old fold counted: %s", v.State)
+	}
+	if n := notices(env, sha); !slices.Contains(n, "manual-review=VOID") {
+		t.Fatalf("%v", n)
+	}
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusConflict, "is on "+sha2)
+	if v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha2, nil, alice); err != nil || v.State != requests.Ready {
+		t.Fatalf("%v %s", err, v.State)
+	}
+	a, err := s.Approvals(ctx, repo, v.ID)
+	if err != nil || len(a) != 3 || a[0].Actor != "alice" || a[0].MergedSha != sha2 || a[2].Decision != requests.DecisionDeclined ||
+		!slices.Equal(a[0].Roles, []string{"person"}) {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if _, err := s.Approvals(ctx, repo, "ci-rr-9"); err == nil {
+		t.Fatal("approvals of no request")
+	}
+	if _, err := s.EligibilityOf(ctx, repo, "ci-rr-9", alice); err == nil {
+		t.Fatal("eligibility of no request")
+	}
+}
+
+// An approval before the build is green waits for it; a second one finds
+// nothing to approve; a fold with no requirement has nothing to decide.
+func TestApprovalBeforeTheBuild(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	sha := *v.MergedSha
+	v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	if err != nil || v.State != requests.Folded || *v.ApprovalState != requests.ApprovalApproved {
+		t.Fatalf("%v %s", err, v.State)
+	}
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
+	refusal(t, err, http.StatusConflict, "satisfied already")
+	if _, err := s.Withdraw(ctx, repo, v.ID, "done", system); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
+	refusal(t, err, http.StatusConflict, "concluded")
+
+	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: false\n")
+	w := open(t, s, branch(gh, "ticket/qits-2")).Request
+	_, err = s.Decide(ctx, repo, w.ID, requests.DecisionDeclined, *w.MergedSha, nil, alice)
+	refusal(t, err, http.StatusConflict, "needs no approval")
+}
+
+// The requirements a fold's changes make: the config directory and the
+// golden masters, which the request's own authors may not approve; a
+// settings file that does not parse asks for a review.
+func TestRequirementsOfTheChanges(t *testing.T) {
+	env, s, gh, _ := gated(t)
+	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: [\n")
+	gh.PushFiles(repo, "ticket/qits-1", ".config/qits/release.yml", "golden-masters/index.json")
+	v := open(t, s, "ticket/qits-1").Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	var ids []string
+	for _, r := range v.ApprovalRequirements {
+		ids = append(ids, r.ID)
+	}
+	if !slices.Equal(ids, []string{"manual-review", "config-directory", "contract:qits-ci-service"}) ||
+		!slices.Equal(v.ApprovalRequirements[1].Detail, []string{".config/qits/release.yml"}) || !v.ApprovalRequirements[2].ExcludesAuthors {
+		t.Fatalf("%+v", v.ApprovalRequirements)
+	}
+	if n := notices(env, ""); len(n) != 3 {
+		t.Fatalf("%v", n)
+	}
+	// tester added the branch: a person by that name is an author.
+	tester := alice
+	tester.Principal, tester.Subject = "tester", "tester"
+	if v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester); err != nil || *v.ApprovalState != requests.ApprovalWaiting {
+		t.Fatalf("%v", err)
+	}
+	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester)
+	refusal(t, err, http.StatusForbidden, "one of the request's authors")
+	if v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice); err != nil || v.State != requests.Ready {
+		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
+	}
+}
+
+// A fold that adds nothing to main needs a person.
+func TestAFoldOfNothing(t *testing.T) {
+	_, s, _, _ := gated(t)
+	v, err := s.Open(ctx, repo, "main", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, v.Request, requests.VerdictGreen, "")
+	got := evaluate(t, s, v.Request)
+	if len(got.ApprovalRequirements) != 1 || got.ApprovalRequirements[0].ID != "no-changes" {
+		t.Fatalf("%+v", got.ApprovalRequirements)
+	}
+}
+
+// automations is qits-3378's stand-in in a test.
+type automations struct {
+	gate requests.Gate
+	err  error
+	reqs []requests.Requirement
+}
+
+func (a automations) Gate(context.Context, store.ReleaseRequest, string) (requests.Gate, error) {
+	return a.gate, a.err
+}
+
+func (a automations) Requirements(context.Context, store.ReleaseRequest, string, []string) ([]requests.Requirement, error) {
+	return a.reqs, nil
+}
+
+// The automations gate comes first: pending holds the build, failed
+// rejects, an error reads as pending; its requirements join the fold's.
+func TestTheAutomationsGate(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	s.Automations = automations{gate: requests.Gate{State: requests.GatePending, Detail: "lint runs"}}
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if v = evaluate(t, s, v); v.State != requests.Folded || !strings.Contains(text(v.Detail), "lint runs") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	if ok, why, _ := s.MayBuild(ctx, v.ID, *v.MergedSha); ok || !strings.Contains(why, "lint runs") {
+		t.Fatalf("%v %q", ok, why)
+	}
+	s.Automations = automations{err: errors.New("down")}
+	if v = evaluate(t, s, v); !strings.Contains(text(v.Detail), "cannot be read now") {
+		t.Fatal(text(v.Detail))
+	}
+	s.Automations = automations{gate: requests.Gate{State: requests.GateFailed, Detail: "lint failed"}}
+	if v = evaluate(t, s, v); v.State != requests.Rejected || !strings.Contains(text(v.Detail), "lint failed") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	// The default stand-in owes nothing.
+	if g, err := (requests.NoAutomations{}).Gate(ctx, store.ReleaseRequest{}, ""); err != nil || g.State != requests.GatePassed {
+		t.Fatal(g, err)
+	}
+	s.Automations = automations{gate: requests.Gate{State: requests.GatePassed},
+		reqs: []requests.Requirement{{ID: "automation:lint", Reason: "lint asks", Admits: []string{"person", "agent"}, Position: 600}}}
+	gh.SetFile(repo, "x", "")
+	w := refold(t, s, gh, v, "ticket/qits-1")
+	verdict(t, s, w, requests.VerdictGreen, "")
+	w = evaluate(t, s, w)
+	if len(w.ApprovalRequirements) != 1 || w.ApprovalRequirements[0].ID != "automation:lint" {
+		t.Fatalf("%+v", w.ApprovalRequirements)
+	}
+	if w, err := s.Decide(ctx, repo, w.ID, requests.DecisionApproved, *w.MergedSha, nil, agent); err != nil || w.State != requests.Ready {
+		t.Fatalf("an agent of the project: %v", err)
+	}
+}
+
+// A githost that cannot say what changed leaves the fold waiting; the list
+// pass goes on.
+func TestRequirementsWhileTheGithostIsDown(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	gh.Answer(testkit.ReadChanges, http.StatusServiceUnavailable, map[string]string{"message": "down"})
+	if err := s.Evaluate(ctx, v.ID); !errors.Is(err, requests.ErrGithost) {
+		t.Fatal(err)
+	}
+	if err := s.EvaluateAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(ctx, repo, v.ID)
+	if got.State != requests.Folded || !strings.Contains(text(got.Detail), "githost") {
+		t.Fatalf("%s %s", got.State, text(got.Detail))
+	}
+	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice)
+	if !errors.Is(err, requests.ErrGithost) {
+		t.Fatal(err)
+	}
+	gh.Answer(testkit.ReadChanges, 0, nil)
+	gh.Answer(testkit.ReadFile, http.StatusServiceUnavailable, map[string]string{"message": "down"})
+	w := refold(t, s, gh, v, "ticket/qits-1")
+	if err := s.Evaluate(ctx, w.ID); !errors.Is(err, requests.ErrGithost) {
+		t.Fatal(err)
+	}
+}
+
+// downstream answers each repository's downstream closure.
+type downstream map[string][]string
+
+func (d downstream) Of(_ context.Context, repoID string) ([]string, error) {
+	names, ok := d[repoID]
+	if !ok {
+		return nil, requests.ErrClosureUnknown
+	}
+	return names, nil
+}
+
+// The upstream-in-flight gate holds the build while an upstream request is
+// in flight, unless the closure is unknown, the two hold each other, or a
+// person overrides it.
+func TestTheUpstreamGate(t *testing.T) {
+	env, s, gh, _ := gated(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"})
+	gh.Push("r2", "ticket/qits-2")
+	up, err := s.Open(ctx, "r2", "ticket/qits-2", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Downstream = downstream{"r2": {"qits-ci-service"}, repo: {}}
+	verdict(t, s, up.Request, requests.VerdictRunning, "")
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	v = evaluate(t, s, v)
+	if v.State != requests.Folded || !strings.Contains(text(v.Detail), "lib-rr-1") || gateOf(v, requests.KindUpstream).State != requests.GatePending {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	if ok, why, _ := s.MayBuild(ctx, v.ID, *v.MergedSha); ok || !strings.Contains(why, "upstream") {
+		t.Fatalf("%v %q", ok, why)
+	}
+	// Who may override, and when.
+	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, agent)
+	refusal(t, err, http.StatusForbidden, "person or the project's delivery desk")
+	other := desk
+	other.Project = "p2"
+	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, other)
+	refusal(t, err, http.StatusForbidden, "own project")
+	_, err = s.Override(ctx, repo, v.ID, " ", nil, alice)
+	refusal(t, err, http.StatusBadRequest, "upstreamRequestId")
+	_, err = s.Override(ctx, repo, v.ID, "nope", nil, alice)
+	refusal(t, err, http.StatusNotFound, "nope")
+	_, err = s.Override(ctx, repo, v.ID, v.ID, nil, alice)
+	refusal(t, err, http.StatusConflict, "moot")
+	_, err = s.Override(ctx, repo, "ci-rr-9", up.Request.ID, nil, alice)
+	refusal(t, err, http.StatusNotFound, "ci-rr-9")
+	// The closure unknown: it does not hold.
+	s.Downstream = downstream{}
+	if v = evaluate(t, s, v); gateOf(v, requests.KindUpstream).State != requests.GateUnknown {
+		t.Fatalf("%+v", gateOf(v, requests.KindUpstream))
+	}
+	if ok, _, _ := s.MayBuild(ctx, v.ID, *v.MergedSha); !ok {
+		t.Fatal("an unknown closure held the build")
+	}
+	// Upstream of each other: neither holds.
+	s.Downstream = downstream{"r2": {"qits-ci-service"}, repo: {"qits-lib"}}
+	if v = evaluate(t, s, v); gateOf(v, requests.KindUpstream).State != requests.GatePassed {
+		t.Fatalf("%+v", gateOf(v, requests.KindUpstream))
+	}
+	// The desk of the project overrides it.
+	s.Downstream = downstream{"r2": {"qits-ci-service"}, repo: {}}
+	v, err = s.Override(ctx, repo, v.ID, "lib-rr-1", nil, desk)
+	if err != nil || gateOf(v, requests.KindUpstream).State != requests.GatePassed || !strings.Contains(*gateOf(v, requests.KindUpstream).Detail, "desk-p1") {
+		t.Fatalf("%v %+v", err, gateOf(v, requests.KindUpstream))
+	}
+	// Once its build started the gate no longer applies, and no override.
+	verdict(t, s, v, requests.VerdictRunning, "")
+	if v = evaluate(t, s, v); !strings.Contains(*gateOf(v, requests.KindUpstream).Detail, "build started") {
+		t.Fatalf("%+v", gateOf(v, requests.KindUpstream))
+	}
+	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, alice)
+	refusal(t, err, http.StatusConflict, "not waiting")
+	// A READY upstream request is in flight as well.
+	if err := store.New(s.DB).SetRequestState(ctx, store.SetRequestStateParams{ID: up.Request.ID, State: requests.Ready, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	w := refold(t, s, gh, v, "ticket/qits-1")
+	if w = evaluate(t, s, w); gateOf(w, requests.KindUpstream).State != requests.GatePassed {
+		t.Fatalf("the override is per request, it stays: %+v", gateOf(w, requests.KindUpstream))
+	}
+	if _, err := (requests.UnknownDownstream{}).Of(ctx, "r"); !errors.Is(err, requests.ErrClosureUnknown) {
+		t.Fatal(err)
+	}
+}
+
+// A request waits for an earlier READY request of its repository and for
+// a fold owed.
+func TestTheLastHolds(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	q := store.New(s.DB)
+	if _, err := s.Withdraw(ctx, repo, v.ID, "done", system); err != nil {
+		t.Fatal(err)
+	}
+	w := open(t, s, branch(gh, "ticket/qits-2")).Request
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Ready, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, w, requests.VerdictGreen, "")
+	if w = evaluate(t, s, w); w.State != requests.Folded || !strings.Contains(text(w.Detail), "ci-rr-1") {
+		t.Fatalf("%s %s", w.State, text(w.Detail))
+	}
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Withdrawn, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.OweFold(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w = evaluate(t, s, w); w.State != requests.Folded || !strings.Contains(text(w.Detail), "made again") {
+		t.Fatalf("%s %s", w.State, text(w.Detail))
+	}
+	// A request with no fold, or in no gate state, is not read.
+	if err := s.Evaluate(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Evaluate(ctx, "nope"); err == nil {
+		t.Fatal("no error for no request")
+	}
+}
+
+// The default releaser only logs.
+func TestHoldAtReady(t *testing.T) {
+	env, s, _ := setup(t)
+	requests.HoldAtReady{Log: env.Deps.Log}.Ready(ctx, requests.View{QualifiedID: "ci-rr-1"})
+	if s.Releaser != nil {
+		t.Fatal("a releaser is set by default")
+	}
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

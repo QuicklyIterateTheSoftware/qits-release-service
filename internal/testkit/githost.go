@@ -131,6 +131,18 @@ func (g *Githost) Push(repo, branch string) string {
 	return s
 }
 
+// PushFiles adds a commit on a branch that changes files, making the
+// branch off main when it is not there.
+func (g *Githost) PushFiles(repo, branch string, files ...string) string {
+	s := g.Push(repo, branch)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c := g.commits[repo][s]
+	c.files = files
+	g.commits[repo][s] = c
+	return s
+}
+
 // Delete removes a branch.
 func (g *Githost) Delete(repo, branch string) {
 	g.mu.Lock()

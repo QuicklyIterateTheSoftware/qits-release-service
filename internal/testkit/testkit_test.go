@@ -143,6 +143,11 @@ func TestTheFakeGithostsReads(t *testing.T) {
 	if ch, err := c.Changes(ctx, "r1", res.SHA, githost.EmptyTree); err != nil || ch.Total != 3 {
 		t.Errorf("against the empty tree %+v %v", ch, err)
 	}
+	// A commit that changes the files it names.
+	named := gh.PushFiles("r1", "ticket/b", ".config/qits/a.yml", "b.go")
+	if ch, err := c.Changes(ctx, "r1", named, main); err != nil || ch.Total != 3 || ch.Files[0].Path != ".config/qits/a.yml" {
+		t.Errorf("named files %+v %v", ch, err)
+	}
 	if d, err := c.Diff(ctx, "r1", res.SHA, main, "x.go"); err != nil || d.Path != "x.go" || !strings.Contains(d.Diff, "a/x.go") {
 		t.Errorf("diff %+v %v", d, err)
 	}

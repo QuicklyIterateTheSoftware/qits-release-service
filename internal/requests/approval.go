@@ -108,11 +108,11 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 				admitted = append(admitted, req)
 			}
 		}
+		if len(admitted) == 0 && decision == DecisionDeclined && c.deskOf() != "" {
+			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
+		}
 		if len(admitted) == 0 {
 			return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
-		}
-		if decision == DecisionDeclined && onlyDesk(held, admitted) {
-			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
 		}
 		at := now()
 		if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
@@ -158,18 +158,6 @@ func liftsOwnDecline(decisions []store.ReleaseApproval, actor string) bool {
 		}
 	}
 	return false
-}
-
-// onlyDesk says whether every role the caller qualifies with is the desk's.
-func onlyDesk(held []string, admitted []Requirement) bool {
-	for _, req := range admitted {
-		for _, role := range held {
-			if slices.Contains(req.Admits, role) && !strings.HasPrefix(role, roleDeskA) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // mayNot is the 403 sentence: what the open requirements admit and what
