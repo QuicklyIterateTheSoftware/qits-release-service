@@ -154,7 +154,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
 	}
-	listeners := []eventstream.Listener{rr.Listener()}
+	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener()}
 	// The shadow trigger (qits-3380): mirror every Java request, only while
 	// the setting is on.
 	if cfg.ShadowTrigger {

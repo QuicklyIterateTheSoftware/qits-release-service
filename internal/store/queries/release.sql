@@ -50,3 +50,13 @@ order by r.updated_at, r.id limit 100;
 -- name: IsShadowMirror :one
 -- Whether the shadow trigger opened the request.
 select exists (select 1 from shadow_pair where release_request_id = $1);
+
+-- name: ListReleasesDeploying :many
+-- The releases waiting for the deployment of application at version.
+select * from release_release where stage = 'DEPLOYING' and tag = $1 and application = $2 order by id;
+
+-- name: SetReleaseApplication :exec
+update release_release set application = $2 where id = $1;
+
+-- name: SetReleaseDeploy :exec
+update release_release set deploy_state = $2, deploy_detail = $3, due_at = null, updated_at = $4 where id = $1;

@@ -131,6 +131,7 @@ type ReleaseRelease struct {
 	DueAt         *time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	Application   *string
 }
 
 type ReleaseRequest struct {

@@ -219,7 +219,13 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   Until the publish split is built, the stand-in `PublishOwed` keeps it `PUBLISHING`, saying so. A
   release with no artifact passes.
 - **The deploy gate.** A tag with `.config/qits/deployments.yml` waits in `DEPLOYING` for its
-  deployment verdict; one without goes on.
+  deployment verdict; one without goes on. The listener `release-deployments` (storage: never
+  rename it) hears qits-deployments' `DeploymentActive` and `DeploymentFailed` (unprefixed, Java's
+  fields: `applicationName`, `version`, `status`, `detail`, `variant`) and matches the release by
+  application (`deployments.yml`'s `application:`, else the repository's name) and version (the
+  tag). Active merges the tag into main; failed keeps the request `RELEASED`, `retryable`, with
+  `<status>: <first line of detail>`. A variant's verdict is not read (Java also waits for every
+  declared variant).
 - **The merge into main** is the githost's merge API: target main, the release commit as the one
   source, `Release <tag> is deployed; finalizing refs/heads/<main>`. Then the request is
   `FINALIZED`. A merge the githost does not make is tried again.

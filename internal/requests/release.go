@@ -526,14 +526,18 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	rel.PublishState, rel.PublishDetail = &state, ptr(clip(detail))
 	switch state {
 	case PhasePassed:
-		deploys, err := s.deploys(ctx, r, rel)
+		deployments, deploys, err := s.deploys(ctx, r, rel)
 		if err != nil {
 			rel.Detail, rel.DueAt = ptr(clip("The githost did not answer whether the tag deploys: "+err.Error())), ptr(now().Add(releaseRetry))
 			return s.saveRelease(ctx, s.queries(), rel)
 		}
 		rel.Stage, rel.Detail, rel.DueAt = StageMerging, nil, nil
 		if deploys {
-			rel.Stage, rel.DeployState, rel.DeployDetail = StageDeploying, ptr(PhasePending), ptr("Waits for the deployment of "+rel.Tag+".")
+			app := applicationOf(deployments, r)
+			if err := s.queries().SetReleaseApplication(ctx, store.SetReleaseApplicationParams{ID: rel.ID, Application: &app}); err != nil {
+				return err
+			}
+			rel.Stage, rel.DeployState, rel.DeployDetail = StageDeploying, ptr(PhasePending), ptr("Waits for the deployment of "+app+" "+rel.Tag+".")
 		}
 	case PhaseFailed:
 		rel.Detail = ptr(clip("The publish phase failed: " + detail))
@@ -545,12 +549,12 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 
 // deploys says whether the tag declares a deployment (Java: the deploy gate
 // applies when .config/qits/deployments.yml exists at the tag).
-func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (bool, error) {
-	_, err := s.Githost.File(ctx, r.RepoID, "refs/tags/"+rel.Tag, ".config/qits/deployments.yml")
+func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (string, bool, error) {
+	content, err := s.Githost.File(ctx, r.RepoID, "refs/tags/"+rel.Tag, ".config/qits/deployments.yml")
 	if errors.Is(err, githost.ErrNotFound) {
-		return false, nil
+		return "", false, nil
 	}
-	return err == nil, err
+	return content, err == nil, err
 }
 
 // deploying moves a release whose deployment verdict came in: LIVE merges
@@ -558,6 +562,11 @@ func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store
 // DEPLOY rerun (Java).
 func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.DeployState == nil || *rel.DeployState != PhasePassed {
+		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && !r.Retryable {
+			// The request stays RELEASED with the reason; a DEPLOY rerun
+			// is the way on (Java).
+			return s.queries().SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: r.ID, Version: r.Version, Retryable: true})
+		}
 		return nil
 	}
 	rel.Stage = StageMerging
