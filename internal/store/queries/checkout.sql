@@ -130,3 +130,20 @@ limit 1;
 -- name: ListStepRuns :many
 -- A request's step runs, newest first.
 select * from release_step_run where request_id = $1 order by id desc limit 1000;
+
+-- name: SetStepCredential :exec
+-- The commissioned token a step's lease runs with; null when it is gone.
+update release_step_run set credential_id = $2 where id = $1;
+
+-- name: ListCredentialsToRevoke :many
+-- The tokens of steps that hold no lease any more: ended, or queued to run
+-- again after a lost lease.
+select id, credential_id::text as credential_id from release_step_run
+where credential_id is not null
+  and state in ('QUEUED', 'SUCCEEDED', 'FAILED', 'SKIPPED', 'SUPERSEDED', 'OWED')
+order by id
+limit 100;
+
+-- name: ListLiveCredentials :many
+-- The tokens steps hold now.
+select credential_id::text as credential_id from release_step_run where credential_id is not null;

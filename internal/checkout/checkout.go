@@ -19,16 +19,17 @@ package checkout
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -93,7 +94,12 @@ const (
 	maxRetryAfter = 10 * time.Minute
 )
 
-var errNoToken = errors.New("the step's bearer could not be had")
+// Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
+type Credentials interface {
+	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string) (idptokens.Issued, error)
+	Delete(ctx context.Context, tokenID string) bool
+	List(ctx context.Context) ([]idptokens.Live, bool)
+}
 
 // Service runs the standing checkouts.
 type Service struct {
@@ -101,11 +107,11 @@ type Service struct {
 	Githost Githost
 	System  system.System
 	Events  *events.Publisher
-	// Tokens gives the bearer of the checkout steps the platform and the
-	// archetypes declare: the service's own.
-	Tokens   httpx.TokenSource
-	Platform Platform
-	Log      *slog.Logger
+	// Credentials commissions the token of each checkout step and deletes
+	// it when the step's lease ends.
+	Credentials Credentials
+	Platform    Platform
+	Log         *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// Now is the clock; time.Now when nil.
@@ -145,7 +151,7 @@ func (s *Service) maxAttempts() int32 {
 // steps. It answers the first error the database gave; every other failure
 // is stored on its row and tried again on a later pass.
 func (s *Service) Pass(ctx context.Context) error {
-	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps} {
+	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.revoke} {
 		if err := phase(ctx); err != nil {
 			return err
 		}
@@ -181,6 +187,47 @@ func (s *Service) Kick() {
 func (s *Service) kicks() chan struct{} {
 	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
 	return s.kick
+}
+
+// orphanAge is how old a token of this service's must be before the sweep
+// deletes it for want of a step: a token is commissioned a moment before
+// its step stores its id.
+const orphanAge = 2 * time.Minute
+
+// revoke deletes the tokens of steps that hold no lease any more, and the
+// tokens of this service's checkout steps that no step holds (a step that
+// stopped between commissioning and storing). A delete that fails is
+// tried again on the next pass.
+func (s *Service) revoke(ctx context.Context) error {
+	q := s.queries()
+	gone, err := q.ListCredentialsToRevoke(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range gone {
+		if !s.Credentials.Delete(ctx, g.CredentialID) {
+			s.log().Warn("a step's token could not be deleted; the next pass tries again", "step", g.ID)
+			continue
+		}
+		if err := q.SetStepCredential(ctx, store.SetStepCredentialParams{ID: g.ID}); err != nil {
+			return err
+		}
+	}
+	live, ok := s.Credentials.List(ctx)
+	if !ok {
+		return nil
+	}
+	held, err := q.ListLiveCredentials(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range live {
+		if l.ContextKind == CredentialKind && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
+			l.CreatedAt.Before(s.now().Add(-orphanAge)) {
+			s.Credentials.Delete(ctx, l.TokenID)
+		}
+	}
+	return nil
 }
 
 // backoff is the wait before the next try after attempts failed ones.

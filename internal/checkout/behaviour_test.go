@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -216,12 +218,19 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 		t.Fatalf("%d leases at once in one worktree", len(l))
 	}
 	spec := l[0]
-	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.Env["QITS_TOKEN_SUBJECT"] != checkout.TokenSubject || spec.Env["QITS_CI_SHA"] != sha ||
+	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.Env["QITS_TOKEN_SUBJECT"] != "tok-subject" || spec.Env["QITS_CI_SHA"] != sha ||
 		spec.Env["QITS_WORKTREE"] != "/workspace/fold" || spec.Env["QITS_CI_BRANCH"] != r.FoldBranch || spec.WorkKey != "rel-qx-rr-1" ||
 		spec.Image != "registry.qits.example.org/qits/build-images/ci-slot:latest" || spec.User != "build" ||
 		spec.Env["GOPROXY"] != "https://registry.qits.example.org/artifacts/go/go,https://mirror.qits.example.org/mirror/go/golang,off" ||
 		spec.OwnerRef != "step-"+itoa(s.ID)+"-1" || strings.Contains(spec.Env["QITS_RELEASE_STEP"], gitserver.Token) {
 		t.Fatalf("%+v", spec)
+	}
+	// The checkout's token is its own: a ci-run token of the request's
+	// project, that may push nothing.
+	if len(f.creds.asked) != 1 || f.creds.asked[0]["kind"] != checkout.CredentialKind ||
+		f.creds.asked[0]["contextId"] != "rel-qx-rr-1-step-"+itoa(s.ID)+"-1" ||
+		f.creds.asked[0]["claims"].(map[string]string)["project"] != "project-1" || len(f.creds.asked[0]["gitRefs"].([]string)) != 0 {
+		t.Fatalf("%+v", f.creds.asked)
 	}
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
 	f.pass()
@@ -239,6 +248,10 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	if w := f.worktree(r.ID, checkout.KindFold); w.Sha == nil || *w.Sha != sha {
 		t.Fatalf("%+v", w)
 	}
+	// Its token is deleted once its lease ended.
+	if f.creds.liveCount() != 0 || len(f.creds.deleted) != 1 {
+		t.Fatalf("live %d, deleted %v", f.creds.liveCount(), f.creds.deleted)
+	}
 	// The lockfile check is owed; the next step asks for its lease.
 	if o := f.step(r.ID, checkout.KindFold, "check lockfile origins"); o.State != checkout.StepOwed || !strings.Contains(detail(o.Detail), "no build may start") {
 		t.Fatalf("%+v", o)
@@ -251,6 +264,9 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InDependencies {
 		t.Fatalf("%+v", w)
+	}
+	if _, ok := f.sys.leaseList()[1].Env["QITS_TOKEN"]; ok {
+		t.Fatal("a platform check got a token")
 	}
 	dep := f.sys.leaseList()[3]
 	if _, ok := dep.Env["QITS_TOKEN"]; ok || dep.MemoryMB != 0 {
@@ -640,20 +656,77 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	}
 }
 
-// Without the service's bearer a checkout step waits for it.
-func TestACheckoutStepWaitsForTheBearer(t *testing.T) {
+// Without its token from qits-idp a checkout step waits for it. A token
+// that cannot be deleted yet is deleted on a later pass; one no step holds
+// is deleted once it is old enough; a lost attempt's token goes at once.
+func TestACheckoutStepsToken(t *testing.T) {
 	f := newFixture(t)
-	f.s.Tokens = tokens("")
+	c := f.clock()
+	f.creds.err = errors.New("qits-idp answered 503")
 	r, _ := f.folded()
 	f.pass()
-	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "bearer") {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "token from qits-idp") {
 		t.Fatalf("%+v", s)
 	}
-	f.s.Tokens = tokens(gitserver.Token)
+	f.creds.err = nil
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepLeased {
 		t.Fatalf("%+v", s)
+	}
+	// The lease is lost: its token goes, the next attempt gets a new one.
+	f.creds.deleteBad = true
+	f.sys.set(*s.LeaseID, system.Ended, nil, false)
+	f.pass()
+	f.pass()
+	if f.creds.liveCount() != 2 {
+		t.Fatalf("%d live tokens", f.creds.liveCount())
+	}
+	// The lost attempt's token, not deleted, is deleted by the sweep once
+	// no step holds it and it is old enough.
+	f.creds.deleteBad = false
+	f.pass()
+	if f.creds.liveCount() != 2 {
+		t.Fatal("a young token was deleted")
+	}
+	c.add(3 * time.Minute)
+	f.pass()
+	if f.creds.liveCount() != 1 || f.creds.deleted[0] != "tok-1" {
+		t.Fatalf("live %d, deleted %v", f.creds.liveCount(), f.creds.deleted)
+	}
+	// A token of this service's that no step holds, and one of another's.
+	f.creds.mu.Lock()
+	f.creds.live["tok-orphan"] = idptokens.Live{TokenID: "tok-orphan", ContextKind: checkout.CredentialKind, ContextID: "rel-qx-rr-1-step-9-1", CreatedAt: c.now().Add(-time.Second)}
+	f.creds.live["tok-ci"] = idptokens.Live{TokenID: "tok-ci", ContextKind: checkout.CredentialKind, ContextID: "run-1", CreatedAt: c.now().Add(-time.Hour)}
+	f.creds.mu.Unlock()
+	f.pass()
+	if f.creds.liveCount() != 3 {
+		t.Fatal("a young token was deleted")
+	}
+	c.add(3 * time.Minute)
+	f.pass()
+	f.creds.mu.Lock()
+	_, orphan := f.creds.live["tok-orphan"]
+	_, ci := f.creds.live["tok-ci"]
+	f.creds.mu.Unlock()
+	if orphan || !ci || f.creds.liveCount() != 2 {
+		t.Fatalf("orphan %v, ci %v, live %d", orphan, ci, f.creds.liveCount())
+	}
+	f.creds.listOK = false
+	f.pass()
+}
+
+// A checkout that found the object store changed (exit 3) put it back; it
+// runs again.
+func TestACheckoutThatFoundTheStoreChangedRunsAgain(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 3, false)
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.Attempt != 2 || s.State != checkout.StepLeased {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 }
 

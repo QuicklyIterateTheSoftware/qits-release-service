@@ -33,6 +33,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -103,7 +104,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	rr := &requests.Service{DB: pool, Githost: gh, Log: log}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
-		Tokens: tokens, Log: log,
+		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
 	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,

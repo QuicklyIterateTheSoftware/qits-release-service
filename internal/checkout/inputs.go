@@ -1,7 +1,6 @@
 package checkout
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -106,20 +105,24 @@ func (p Platform) registries() map[string]string {
 	return env
 }
 
-// TokenSubject names the step's bearer to the git credential helper.
-const TokenSubject = "qits-release"
+// CredentialKind is the idp context kind of a checkout step's token. Its
+// role is qits:ci-run: the githost lets it clone and fetch, and it may
+// push nothing (no git refs). It is the narrowest kind whose token the
+// githost lets read; see the package comment for what it can reach.
+const CredentialKind = "ci-run"
 
-// getsToken says whether a step gets the service's bearer: a checkout step
-// the platform or an archetype declares, whose git reaches the githost
-// through the scoped helper. A repository's own checkout steps and every
-// dependency step run code the repository controls, and get none.
+// getsToken says whether a step gets a token of its own: the platform's
+// checkout alone, the one step whose git reaches the githost. It fetches
+// outside the volume and drops the token before git touches the volume
+// (internal/dsl/platform/checkout.sh). Every other step, the repository's
+// own checkout steps included, gets none.
 func getsToken(s dsl.PlanStep) bool {
-	return s.Phase == dsl.Checkout && s.Owner != dsl.OwnerRepository
+	return s.Phase == dsl.Checkout && s.Owner == dsl.OwnerPlatform && s.Name == "checkout"
 }
 
 // lease builds the lease of one step run: the rendered script and its
 // environment, each value checked. ownerRef names the attempt.
-func (s *Service) lease(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w store.ReleaseWorktree,
+func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) (system.StepLease, error) {
 	project := r.ProjectID
 	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
@@ -153,13 +156,6 @@ func (s *Service) lease(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	env["QITS_CI_REPOSITORY_URL"] = repoURL
 	env["QITS_CI_BRANCH"] = w.Branch
 	env["QITS_CI_SHA"] = run.Sha
-	if getsToken(step) {
-		token, err := s.Tokens.Token(ctx)
-		if err != nil {
-			return system.StepLease{}, fmt.Errorf("%w: %v", errNoToken, err)
-		}
-		env["QITS_TOKEN"], env["QITS_TOKEN_SUBJECT"] = token, TokenSubject
-	}
 	return system.StepLease{
 		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
 		// Checkout and dependency steps never wait for build memory: a

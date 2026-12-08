@@ -54,7 +54,7 @@ func (q *Queries) EnsureVolumes(ctx context.Context, states []string) ([]Release
 }
 
 const getStepRun = `-- name: GetStepRun :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run where id = $1
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run where id = $1
 `
 
 func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, error) {
@@ -82,6 +82,7 @@ func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, err
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.CredentialID,
 	)
 	return i, err
 }
@@ -169,7 +170,7 @@ const insertStepRun = `-- name: InsertStepRun :one
 insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
                               detail, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id
 `
 
 type InsertStepRunParams struct {
@@ -225,6 +226,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.CredentialID,
 	)
 	return i, err
 }
@@ -273,7 +275,7 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 }
 
 const lastGoodStep = `-- name: LastGoodStep :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 'SUCCEEDED'
 order by id desc
 limit 1
@@ -317,8 +319,44 @@ func (q *Queries) LastGoodStep(ctx context.Context, arg LastGoodStepParams) (Rel
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.CredentialID,
 	)
 	return i, err
+}
+
+const listCredentialsToRevoke = `-- name: ListCredentialsToRevoke :many
+select id, credential_id::text as credential_id from release_step_run
+where credential_id is not null
+  and state in ('QUEUED', 'SUCCEEDED', 'FAILED', 'SKIPPED', 'SUPERSEDED', 'OWED')
+order by id
+limit 100
+`
+
+type ListCredentialsToRevokeRow struct {
+	ID           int64
+	CredentialID string
+}
+
+// The tokens of steps that hold no lease any more: ended, or queued to run
+// again after a lost lease.
+func (q *Queries) ListCredentialsToRevoke(ctx context.Context) ([]ListCredentialsToRevokeRow, error) {
+	rows, err := q.db.Query(ctx, listCredentialsToRevoke)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCredentialsToRevokeRow
+	for rows.Next() {
+		var i ListCredentialsToRevokeRow
+		if err := rows.Scan(&i.ID, &i.CredentialID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDueVolumes = `-- name: ListDueVolumes :many
@@ -361,8 +399,33 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ReleaseV
 	return items, nil
 }
 
+const listLiveCredentials = `-- name: ListLiveCredentials :many
+select credential_id::text as credential_id from release_step_run where credential_id is not null
+`
+
+// The tokens steps hold now.
+func (q *Queries) ListLiveCredentials(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listLiveCredentials)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var credential_id string
+		if err := rows.Scan(&credential_id); err != nil {
+			return nil, err
+		}
+		items = append(items, credential_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveSteps = `-- name: ListLiveSteps :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run
 where state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by worktree_id, generation, position, id
 limit 1000
@@ -400,6 +463,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.UpdatedAt,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -412,7 +476,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 }
 
 const listLiveStepsOfRequest = `-- name: ListLiveStepsOfRequest :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run
 where request_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by id
 `
@@ -448,6 +512,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.UpdatedAt,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -460,7 +525,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 }
 
 const listLiveStepsOfWorktree = `-- name: ListLiveStepsOfWorktree :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run
 where worktree_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by generation, position, id
 `
@@ -496,6 +561,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.UpdatedAt,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -508,7 +574,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 }
 
 const listStepRuns = `-- name: ListStepRuns :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at from release_step_run where request_id = $1 order by id desc limit 1000
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id from release_step_run where request_id = $1 order by id desc limit 1000
 `
 
 // A request's step runs, newest first.
@@ -543,6 +609,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.UpdatedAt,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -777,6 +844,21 @@ func (q *Queries) MoveWorktree(ctx context.Context, arg MoveWorktreeParams) (Rel
 	return i, err
 }
 
+const setStepCredential = `-- name: SetStepCredential :exec
+update release_step_run set credential_id = $2 where id = $1
+`
+
+type SetStepCredentialParams struct {
+	ID           int64
+	CredentialID *string
+}
+
+// The commissioned token a step's lease runs with; null when it is gone.
+func (q *Queries) SetStepCredential(ctx context.Context, arg SetStepCredentialParams) error {
+	_, err := q.db.Exec(ctx, setStepCredential, arg.ID, arg.CredentialID)
+	return err
+}
+
 const setSyncedSha = `-- name: SetSyncedSha :exec
 update release_volume set synced_sha = $2 where request_id = $1
 `
@@ -843,7 +925,7 @@ func (q *Queries) SetWorktreeState(ctx context.Context, arg SetWorktreeStatePara
 const skipQueued = `-- name: SkipQueued :many
 update release_step_run set state = 'SKIPPED', detail = $3::text, updated_at = $4::timestamptz
 where worktree_id = $1 and generation = $2 and state = 'QUEUED'
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id
 `
 
 type SkipQueuedParams struct {
@@ -890,6 +972,7 @@ func (q *Queries) SkipQueued(ctx context.Context, arg SkipQueuedParams) ([]Relea
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.UpdatedAt,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}

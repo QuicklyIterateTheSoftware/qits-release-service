@@ -71,27 +71,28 @@ type ReleaseRequestSourceMove struct {
 }
 
 type ReleaseStepRun struct {
-	ID         int64
-	RequestID  string
-	WorktreeID int64
-	Generation int64
-	Position   int32
-	Phase      string
-	Step       string
-	Owner      string
-	Sha        string
-	Digest     string
-	State      string
-	OwnerRef   *string
-	LeaseID    *string
-	Attempt    int32
-	ExitCode   *int32
-	OomKilled  *bool
-	Detail     *string
-	CreatedAt  time.Time
-	StartedAt  *time.Time
-	FinishedAt *time.Time
-	UpdatedAt  time.Time
+	ID           int64
+	RequestID    string
+	WorktreeID   int64
+	Generation   int64
+	Position     int32
+	Phase        string
+	Step         string
+	Owner        string
+	Sha          string
+	Digest       string
+	State        string
+	OwnerRef     *string
+	LeaseID      *string
+	Attempt      int32
+	ExitCode     *int32
+	OomKilled    *bool
+	Detail       *string
+	CreatedAt    time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	UpdatedAt    time.Time
+	CredentialID *string
 }
 
 type ReleaseVolume struct {

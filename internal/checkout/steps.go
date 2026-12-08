@@ -13,6 +13,11 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
+// storeChanged is the exit of the platform's checkout when it found the
+// object store changed and put it back (internal/dsl/platform/checkout.sh).
+// The step runs again, as one whose lease was lost.
+const storeChanged = 3
+
 // The reasons a lease is ended with.
 const (
 	// ReasonSuperseded ends a step whose worktree moved on, or whose request ended.
@@ -123,13 +128,26 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 // whose answer was lost is found, not made twice.
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) error {
-	l, err := s.lease(ctx, r, v, *w, run, step, ownerRef)
-	if errors.Is(err, errNoToken) {
-		run.State, run.Detail = StepQueued, ptr(clip("Waiting for the service's bearer: "+err.Error()))
-		return s.saveStep(ctx, run)
-	}
+	l, err := s.lease(r, v, *w, run, step, ownerRef)
 	if err != nil {
 		return s.fail(ctx, w, run, err.Error())
+	}
+	if getsToken(step) {
+		// A token of the step's own, never the service's bearer. One from an
+		// earlier ask is deleted first; the sweep deletes it if that fails.
+		if run.CredentialID != nil {
+			s.Credentials.Delete(ctx, *run.CredentialID)
+		}
+		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, map[string]string{"project": r.ProjectID}, []string{})
+		if err != nil {
+			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
+			return s.saveStep(ctx, run)
+		}
+		run.CredentialID = &issued.TokenID
+		if err := s.queries().SetStepCredential(ctx, store.SetStepCredentialParams{ID: run.ID, CredentialID: run.CredentialID}); err != nil {
+			return err
+		}
+		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 	}
 	run.State, run.OwnerRef = StepStarting, &ownerRef
 	if err := s.saveStep(ctx, run); err != nil {
@@ -197,7 +215,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, nil
 	case system.Exited:
 		if l.ExitCode != nil {
-			return false, s.verdict(ctx, w, run, l)
+			return s.verdict(ctx, w, run, l)
 		}
 	}
 	why := "its lease is " + l.State + " without a verdict"
@@ -243,7 +261,8 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 
 // verdict stores the exit of a step and ends its lease. A failed step of
 // the worktree's newest move fails the worktree and skips the rest.
-func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) error {
+// requeued says the step runs again.
+func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
@@ -255,13 +274,16 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	}()
 	if *l.ExitCode == 0 {
 		if err := s.finish(ctx, run, StepSucceeded, ""); err != nil {
-			return err
+			return false, err
 		}
 		if run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
 			w.Sha = &run.Sha
-			return s.queries().SetWorktreeSha(ctx, store.SetWorktreeShaParams{ID: w.ID, Sha: &run.Sha})
+			return false, s.queries().SetWorktreeSha(ctx, store.SetWorktreeShaParams{ID: w.ID, Sha: &run.Sha})
 		}
-		return nil
+		return false, nil
+	}
+	if *l.ExitCode == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
+		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
 	}
 	why := fmt.Sprintf("it exited with %d", *l.ExitCode)
 	if l.OOMKilled {
@@ -273,7 +295,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	} else if tail := lastLines(page.Text, 20); tail != "" {
 		why += "; its log ends:\n" + tail
 	}
-	return s.fail(ctx, w, run, why)
+	return false, s.fail(ctx, w, run, why)
 }
 
 // lost runs a step again whose lease ended without a verdict, at most

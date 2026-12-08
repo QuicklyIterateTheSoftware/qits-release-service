@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -269,11 +270,49 @@ func TestCheckoutQueriesWithoutADatabase(t *testing.T) {
 		"SkipQueued":                 func() error { _, err := q.SkipQueued(gone, store.SkipQueuedParams{}); return err },
 		"LastGoodStep":               func() error { _, err := q.LastGoodStep(gone, store.LastGoodStepParams{}); return err },
 		"ListStepRuns":               func() error { _, err := q.ListStepRuns(gone, "1"); return err },
+		"SetStepCredential":          func() error { return q.SetStepCredential(gone, store.SetStepCredentialParams{}) },
+		"ListCredentialsToRevoke":    func() error { _, err := q.ListCredentialsToRevoke(gone); return err },
+		"ListLiveCredentials":        func() error { _, err := q.ListLiveCredentials(gone); return err },
 	}
 	for name, call := range calls {
 		if err := call(); err == nil || errors.Is(err, pgx.ErrNoRows) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A step's token is kept by id; the tokens of steps that hold no lease
+// are the ones to delete.
+func TestStepCredentials(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	w := worktree(t, q, "1", "FOLD", "fold")
+	running := step(t, q, w, 1, 0, "a", "RUNNING")
+	ended := step(t, q, w, 1, 1, "b", "SUCCEEDED")
+	requeued := step(t, q, w, 1, 2, "c", "QUEUED")
+	step(t, q, w, 1, 3, "d", "FAILED")
+	for _, s := range []store.ReleaseStepRun{running, ended, requeued} {
+		id := fmt.Sprintf("tok-%d", s.ID)
+		if err := q.SetStepCredential(ctx, store.SetStepCredentialParams{ID: s.ID, CredentialID: &id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone, err := q.ListCredentialsToRevoke(ctx)
+	if err != nil || len(gone) != 2 || gone[0].ID != ended.ID || gone[0].CredentialID != fmt.Sprintf("tok-%d", ended.ID) || gone[1].ID != requeued.ID {
+		t.Fatalf("%v %+v", err, gone)
+	}
+	live, err := q.ListLiveCredentials(ctx)
+	if err != nil || len(live) != 3 {
+		t.Fatalf("%v %v", err, live)
+	}
+	if err := q.SetStepCredential(ctx, store.SetStepCredentialParams{ID: ended.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err = q.ListCredentialsToRevoke(ctx); err != nil || len(gone) != 1 {
+		t.Fatalf("%v %+v", err, gone)
+	}
+	if got, err := q.GetStepRun(ctx, running.ID); err != nil || got.CredentialID == nil {
+		t.Fatalf("%v %+v", err, got)
 	}
 }
 
@@ -301,7 +340,9 @@ func TestACheckoutListTheDatabaseStopsIsAnError(t *testing.T) {
 			_, err := q.SkipQueued(ctx, store.SkipQueuedParams{WorktreeID: 1, Generation: 1, Detail: "x", At: at(0)})
 			return err
 		},
-		"ListStepRuns": func() error { _, err := q.ListStepRuns(ctx, "1"); return err },
+		"ListStepRuns":            func() error { _, err := q.ListStepRuns(ctx, "1"); return err },
+		"ListCredentialsToRevoke": func() error { _, err := q.ListCredentialsToRevoke(ctx); return err },
+		"ListLiveCredentials":     func() error { _, err := q.ListLiveCredentials(ctx); return err },
 	}
 	for name, list := range lists {
 		if err := list(); err != nil {

@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -299,13 +300,59 @@ func (b *bus) names() []string {
 	return n
 }
 
-type tokens string
+// creds is qits-idp's tokens API for the tests: every token's value is the
+// git server's token.
+type creds struct {
+	mu        sync.Mutex
+	err       error
+	deleteBad bool
+	n         int
+	asked     []map[string]any
+	live      map[string]idptokens.Live
+	deleted   []string
+	listOK    bool
+}
 
-func (t tokens) Token(context.Context) (string, error) {
-	if t == "" {
-		return "", errors.New("the idp did not answer")
+func newCreds() *creds { return &creds{live: map[string]idptokens.Live{}, listOK: true} }
+
+func (c *creds) Commission(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string) (idptokens.Issued, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return idptokens.Issued{}, c.err
 	}
-	return string(t), nil
+	c.n++
+	id := fmt.Sprintf("tok-%d", c.n)
+	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs})
+	c.live[id] = idptokens.Live{TokenID: id, ContextKind: kind, ContextID: contextID, CreatedAt: time.Now().UTC()}
+	return idptokens.Issued{TokenID: id, Token: gitserver.Token, Subject: "tok-subject"}, nil
+}
+
+func (c *creds) Delete(_ context.Context, id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.deleteBad {
+		return false
+	}
+	c.deleted = append(c.deleted, id)
+	delete(c.live, id)
+	return true
+}
+
+func (c *creds) List(context.Context) ([]idptokens.Live, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []idptokens.Live
+	for _, l := range c.live {
+		out = append(out, l)
+	}
+	return out, c.listOK
+}
+
+func (c *creds) liveCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.live)
 }
 
 // fixture is a checkout service over a fresh database, a real git server
@@ -321,6 +368,8 @@ type fixture struct {
 	repo *gitserver.Repo
 	bus  *bus
 	n    int
+
+	creds *creds
 }
 
 // The files a repository releases with in the tests: no archetype, a
@@ -354,6 +403,7 @@ func newFixture(t *testing.T) *fixture {
 	sys := newSystem(t)
 	sys.volume, sys.tmp, sys.caFile = t.TempDir(), t.TempDir(), srv.CAFile
 	b := &bus{}
+	cr := newCreds()
 	gh := &gitGithost{repo: repo, t: t}
 	platform := checkout.NewPlatform("example.org", "", "")
 	platform.GithostURL = strings.TrimSuffix(repo.URL, "/git/qits/qits-x")
@@ -363,9 +413,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	s := &checkout.Service{
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
-		Tokens: tokens(gitserver.Token), Platform: platform, Log: log,
+		Credentials: cr, Platform: platform, Log: log,
 	}
-	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b}
+	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}
 }
 
 // open stores an open request of the repository with its sources, at

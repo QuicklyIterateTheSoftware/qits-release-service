@@ -123,6 +123,32 @@ address the checkout clones from.
   and build steps, and the archetypes' publish steps, get none: they fetch from GOPROXY and the
   registries, and their only git calls are local (the Go SBOM's `file://` clone).
 
+### Whose token, and where git may use it
+
+The service's own bearer never goes into a step. Only the platform's `checkout` step gets a token,
+and it is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
+(context kind `ci-run`, the request's project as claim, no git refs) and deletes it when the lease
+ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
+step, a repository's own checkout steps included, gets no token.
+
+That token can clone and fetch any repository of the githost (the githost checks reads by role
+only), may push nothing, and reaches every other API that admits `qits:ci-run`. A token that reads
+one repository needs qits-idp to grant a repository claim and a read-only role, and the githost to
+check them on reads.
+
+The volume is written by steps that run the repository's code, so the checkout trusts nothing on
+it while the token is in reach. It fetches into a new repository in the container's `/tmp`, which
+reads the object store as data only (an alternate) and runs nothing from the volume, then copies
+the new packs into the store. Then, in a new process without the token, it checks the store
+(`config`, `HEAD`, no `hooks` or `info`, no alternates, the `worktrees/*` admin files) and the
+worktrees' `.git` links against what qits-release writes. A difference is put back and the step
+stops with exit 3; qits-release runs it again. Every git call runs with no system or user config,
+hooks, fsmonitor and ssh off, the `file` and `ext` protocols refused and every credential helper
+cleared; the fetch names the step's helper alone.
+
+The runner cannot yet mount `/workspace/git` read-only or run steps of one request as two users
+with a volume root they cannot rename in, so the store is checked, not protected.
+
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 
 ## Memory
