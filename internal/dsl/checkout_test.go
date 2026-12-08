@@ -23,6 +23,8 @@ type volume struct {
 	srv  *gitserver.Server
 	n    int
 	mu   sync.Mutex
+	// edits replace text in the rendered step, as a test's shorter waits.
+	edits map[string]string
 }
 
 func newVolume(t *testing.T, srv *gitserver.Server) *volume {
@@ -43,6 +45,12 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 	}
 	text := strings.ReplaceAll(Render(step), "/workspace", v.root)
 	text = strings.ReplaceAll(text, "/tmp/qits-", tmp+"/qits-")
+	for from, to := range v.edits {
+		if !strings.Contains(text, from) {
+			v.t.Fatalf("the step has no %q to edit", from)
+		}
+		text = strings.ReplaceAll(text, from, to)
+	}
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token)
 	for k, val := range env {

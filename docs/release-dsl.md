@@ -146,6 +146,28 @@ stops with exit 3; qits-release runs it again. Every git call runs with no syste
 hooks, fsmonitor and ssh off, the `file` and `ext` protocols refused and every credential helper
 cleared; the fetch names the step's helper alone.
 
+**The node's git mirror first** (qits-3377). Where the target keeps a git mirror, the runner gives a
+release lease `QITS_NODE_GIT_URL=http://<gateway>:47380/git/` while the mirror's git part is healthy
+and reached from the lease network. The checkout takes it only in that shape (any other value is
+ignored and logged). It then fetches the worktree's branch — or the mirror's default branch where
+the mirror lacks it — from `<mirror>/git/<project>/<name>` into a second repository in `/tmp`,
+before the githost fetch. That fetch runs under `env -i`: no `QITS_TOKEN`, no `GIT_CONFIG_*` naming
+the credential helper, every helper cleared, `http` allowed for that call alone, no redirect
+followed, `fetch.fsckObjects` and `transfer.fsckObjects` on, and a stall limit of 10 s and a total
+limit of 120 s. The githost fetch then names the mirror's objects as a second alternate and its tip
+as a "have", so it sends only what the mirror lacks; the step logs "fetched N objects from the node
+mirror, then M from the git host". The githost stays the source of truth: when its branch does not
+lead to the commit asked for, the mirror's objects are dropped and the commit is fetched from the
+githost, or refused. A mirror that is down, slow, lacks the repository or answers garbage costs
+only time. The mirror's packs are copied into the store only when they were used.
+
+The first checkouts of a request start together. The one that makes the store keeps
+`/workspace/.store.lock` until its commit is in the store (it writes a beat into the lock every 5 s;
+a lock whose beat stands still for a minute is taken over), so the others fetch only their own
+commits and the history crosses the link once per request. Stage 2 of every checkout holds the same
+lock, so one step's check of the store never meets another step's worktree half made (it removed
+it: `git worktree add` writes `worktrees/<name>/locked` while it works).
+
 The runner cannot yet mount `/workspace/git` read-only or run steps of one request as two users
 with a volume root they cannot rename in, so the store is checked, not protected.
 

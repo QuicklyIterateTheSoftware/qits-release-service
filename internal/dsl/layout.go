@@ -96,6 +96,7 @@ var StepEnv = []string{
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
 	"QITS_NODE_GOPROXY",                                        // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
+	"QITS_NODE_GIT_URL",                                        // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
 	"QITS_ARTIFACTS_CLI_PACKAGE", "QITS_ARTIFACTS_CLI_VERSION", // the pinned qits CLI
 	// Never BUILDKIT_HOST: qits-system and the runner refuse a release lease
 	// that carries it, so a buildkit step stays OWED (docs/release-dsl.md,
