@@ -195,6 +195,21 @@ as steps of the request.
   to `maintenance/…` or `main`. A branch that does not fold fails the kind; the sources fold again
   without it. The fold that takes it in changes only the kind's output, so the kind carries over:
   a fixed point after one round.
+- **Ignored files.** A new file the run left counts only where git would not ignore it, by the
+  fold's own `.gitignore` files, the nested ones too (`internal/automations/ignore.go`): the
+  publish step reads them from its own copy of the fold, and the QA check from the worktree only
+  once each is the fold's blob (the service lists their ids with the kind's outputs). Not read, on
+  purpose: `.git/info/exclude`, `core.excludesFile` and a `.gitignore` the run added or changed.
+  Every `.git` and, in the publish step, every nested repository are skipped, as git skips them.
+- **Baselines in the blob store** (`.baselines/`, qits-3013) are not supported: Java's run pulled
+  and pushed them with `qits artifacts baselines`, which needs a token, and no step running the
+  repository's code holds one. Such a repository's `screenshot-baselines` fails before it runs,
+  saying so. Supporting it takes the upload into a platform step (the publish step pushing the
+  rendered files and writing the `.ref` files, with an artifacts scope commissioned beside its
+  githost one) and the pull before the run into another.
+- **The list** (`GET …/automations`) answers Java's view. `runIds` are the kind's step runs at the
+  fold, oldest first (the CLI shows the newest); `bumpId` is null, since qits-maintenance asks for
+  the bump without naming its job, and no consumer reads it.
 - **The gate** (`requests.StoredAutomations`): pending while a kind is undecided, runs, waits or
   committed output the next fold takes in; failed when one failed and was not waived; passed
   otherwise. Output that needs a person or an agent (screenshot baselines, CLI tapes, the entity

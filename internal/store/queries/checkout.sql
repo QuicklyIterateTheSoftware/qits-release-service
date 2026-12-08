@@ -147,3 +147,10 @@ limit 100;
 -- name: ListLiveCredentials :many
 -- The tokens steps hold now.
 select credential_id::text as credential_id from release_step_run where credential_id is not null;
+
+-- name: ListAutomationStepRuns :many
+-- The automation phase's step runs of a request at one fold, oldest first.
+select id, step from release_step_run
+where request_id = $1 and sha = $2 and phase = 'automation'
+order by id
+limit 1000;

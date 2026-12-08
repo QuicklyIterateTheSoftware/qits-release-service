@@ -149,11 +149,13 @@ func (f *fixture) refused(code int, want string) {
 // parent, the fold; Java's author and subject; pushed to the kind's branch
 // and nowhere else.
 func TestThePublishCommitsWithJavasIdentityAndSubject(t *testing.T) {
-	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "docs/database/gone.md", "x\n")
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "docs/database/gone.md", "x\n",
+		".gitignore", "target/\n")
 	f.write(f.wt, "docs/database/a.md", "new\n")
 	f.write(f.wt, "docs/database/b.md", "added\n")
 	os.Remove(filepath.Join(f.wt, "docs/database/gone.md"))
-	// Left by a build: never taken, even where the allowlist would admit it.
+	// Left by a build and ignored by the fold's .gitignore: never taken,
+	// even where the allowlist would admit it.
 	f.write(f.wt, "node_modules/x/docs/database/c.md", "x")
 	f.write(f.wt, "docs/database/target/d.md", "x")
 	f.write(f.wt, "src/untracked-junk.txt", "x")
@@ -630,5 +632,47 @@ func TestUnsafeUntrackedPaths(t *testing.T) {
 	}
 	if _, err := copyOut(root, t.TempDir(), &change{path: "docs/database/l.md"}, 0); err == nil {
 		t.Fatal("a link was copied")
+	}
+}
+
+// git's ignore rules come from the fold's .gitignore files, the nested ones
+// too, never from one the run wrote or changed.
+func TestTheFoldsIgnoreRules(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n",
+		".gitignore", "# build output\n/docs/database/out/\n*.tmp\n!keep.tmp\n",
+		"docs/database/.gitignore", "gen/**\n!gen/kept.md\nscratch?.md\n\\#hash.md\n[ab].log\n")
+	for p, c := range map[string]string{
+		"docs/database/out/x.md": "ignored", "docs/database/x.tmp": "ignored", "docs/database/keep.tmp": "taken",
+		"docs/database/gen/y.md": "ignored", "docs/database/gen/kept.md": "taken", "docs/database/scratch1.md": "ignored",
+		"docs/database/#hash.md": "ignored", "docs/database/a.log": "ignored", "docs/database/c.log": "taken",
+		"docs/database/new.md": "taken",
+	} {
+		f.write(f.wt, p, c)
+	}
+	// A .gitignore the run wrote decides nothing: it is a new file like any
+	// other, never read as a rule.
+	f.write(f.wt, "docs/database/sub/.gitignore", "*\n")
+	f.write(f.wt, "docs/database/sub/z.md", "taken")
+	if code := f.publish(); code != 0 {
+		t.Fatal(f.stderr.String())
+	}
+	f.pushed("entity-diagram", "docs/database/c.log", "docs/database/gen/kept.md", "docs/database/keep.tmp", "docs/database/new.md",
+		"docs/database/sub/.gitignore", "docs/database/sub/z.md")
+}
+
+// The parts of a gitignore line: escapes, classes, ** in each place.
+func TestIgnorePatterns(t *testing.T) {
+	r := ignoreRules{}
+	r.add(".gitignore", "a/**/b\n**/deep\nlit\\*\n[!x]y\n[unclosed\ntrail\\ \n/\n!\n\\!bang\nend/**\n")
+	for p, want := range map[string]bool{
+		"a/b": true, "a/x/y/b": true, "q/deep": true, "deep": true, "lit*": true, "litx": false, "zy": true, "xy": false,
+		"[unclosed": true, "trail ": true, "!bang": true, "end/x/y": true, "end": false, "other": false,
+	} {
+		if r.ignored(p, false) != want {
+			t.Errorf("%s: want %v", p, want)
+		}
+	}
+	if (ignoreRules{}).ignored("x", true) {
+		t.Fatal("no rules ignore nothing")
 	}
 }

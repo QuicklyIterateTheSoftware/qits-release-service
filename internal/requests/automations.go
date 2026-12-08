@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,10 +135,13 @@ func (a StoredAutomations) entities(ctx context.Context, r store.ReleaseRequest,
 
 // AutomationView is one kind at the request's fold, as Java answers it.
 type AutomationView struct {
-	Kind      string               `json:"kind"`
-	Label     string               `json:"label"`
-	State     string               `json:"state"`
-	Detail    *string              `json:"detail"`
+	Kind   string  `json:"kind"`
+	Label  string  `json:"label"`
+	State  string  `json:"state"`
+	Detail *string `json:"detail"`
+	// BumpID is null: Java named qits-maintenance's bump job here, which
+	// asks this service for the bump without naming it; no consumer
+	// (the CLI, the landing app) reads it.
 	BumpID    *string              `json:"bumpId"`
 	RunIDs    []string             `json:"runIds"`
 	Branch    *string              `json:"branch"`
@@ -169,16 +173,24 @@ func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (Autom
 	if err != nil {
 		return out, err
 	}
+	// runIds: the kind's step runs at the fold (its run and publish steps,
+	// each attempt), oldest first; the CLI shows the newest.
+	steps, err := q.ListAutomationStepRuns(ctx, store.ListAutomationStepRunsParams{RequestID: r.ID, Sha: *r.MergedSha})
+	if err != nil {
+		return out, err
+	}
+	runs := map[string][]string{}
+	for _, st := range steps {
+		kind, _ := automations.KindOfStep(st.Step)
+		runs[kind] = append(runs[kind], strconv.FormatInt(st.ID, 10))
+	}
 	waiver, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: *r.MergedSha})
 	waived := err == nil
 	for _, row := range rows {
-		v := AutomationView{Kind: row.Kind, Label: labelOf(row.Kind), State: row.State, Detail: row.Detail, RunIDs: []string{},
+		v := AutomationView{Kind: row.Kind, Label: labelOf(row.Kind), State: row.State, Detail: row.Detail, RunIDs: append([]string{}, runs[row.Kind]...),
 			ResultSha: row.ResultSha, UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 		if row.ResultSha != nil {
 			v.Branch = ptr(strings.TrimPrefix(strings.TrimSuffix(r.FoldBranch, "/fold"), "") + "/auto/" + row.Kind)
-		}
-		if row.Kind == "dependency-bump" && row.Changes != nil {
-			v.BumpID = &r.ID
 		}
 		if len(row.Failure) > 0 {
 			var f automations.Failure

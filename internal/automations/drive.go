@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,6 +45,19 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 
 // start runs a requested kind. The estate pins are computed first: nothing
 // to pin is fresh at once.
+// BaselinesUnsupported is the detail of a screenshot-baselines run of a
+// repository that keeps its baselines in the blob store (`.baselines/`,
+// qits-3013). Java's run pulled and pushed the blobs with
+// `qits artifacts baselines`, which needs a token, and no step that runs
+// the repository's code holds one. Supporting it takes the upload out of
+// the run: the publish step (no repository code, os.Root reads) would push
+// the rendered files to the blob store and write the `.ref` files itself,
+// with a commissioned scope for the artifacts store beside its githost
+// one, and the pull before the run would be a platform step too.
+const BaselinesUnsupported = "this repository keeps its screenshot baselines in the blob store (.baselines/), and qits-release does not yet " +
+	"upload them: that needs a token no step running the repository's code may hold. Regenerate them with `qits artifacts baselines` " +
+	"locally and push, or waive the kind."
+
 func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.ReleaseRequest) error {
 	changes := a.Changes
 	if a.Kind == "estate-pins" {
@@ -55,6 +69,15 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 			return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: every gitlink is at its repository's newest release", short(a.Sha)), nil, nil, nil)
 		}
 		changes, _ = json.Marshal(pins)
+	}
+	if a.Kind == "screenshot-baselines" {
+		tree, err := s.Githost.Tree(ctx, r.RepoID, a.Sha)
+		if err != nil {
+			return githostErr("the fold's tree", err)
+		}
+		if slices.ContainsFunc(tree, func(p string) bool { return strings.HasPrefix(p, ".baselines/") }) {
+			return s.update(ctx, a, Failed, BaselinesUnsupported, nil, nil, nil)
+		}
 	}
 	if k, _ := KindOf(a.Kind); k.RunEnv {
 		// What the run is told is planned first: a change list the service

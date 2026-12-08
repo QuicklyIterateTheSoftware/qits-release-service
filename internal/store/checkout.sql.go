@@ -330,6 +330,44 @@ func (q *Queries) LastGoodStep(ctx context.Context, arg LastGoodStepParams) (Rel
 	return i, err
 }
 
+const listAutomationStepRuns = `-- name: ListAutomationStepRuns :many
+select id, step from release_step_run
+where request_id = $1 and sha = $2 and phase = 'automation'
+order by id
+limit 1000
+`
+
+type ListAutomationStepRunsParams struct {
+	RequestID string
+	Sha       string
+}
+
+type ListAutomationStepRunsRow struct {
+	ID   int64
+	Step string
+}
+
+// The automation phase's step runs of a request at one fold, oldest first.
+func (q *Queries) ListAutomationStepRuns(ctx context.Context, arg ListAutomationStepRunsParams) ([]ListAutomationStepRunsRow, error) {
+	rows, err := q.db.Query(ctx, listAutomationStepRuns, arg.RequestID, arg.Sha)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAutomationStepRunsRow
+	for rows.Next() {
+		var i ListAutomationStepRunsRow
+		if err := rows.Scan(&i.ID, &i.Step); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCredentialsToRevoke = `-- name: ListCredentialsToRevoke :many
 select id, credential_id::text as credential_id from release_step_run
 where credential_id is not null

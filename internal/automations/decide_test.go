@@ -589,3 +589,23 @@ func TestTheSourceKindsAreDrivenFirst(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A repository that keeps its baselines in the blob store fails the kind
+// before it runs, saying why; a githost that does not answer makes it wait.
+func TestBaselinesInTheBlobStoreAreNotUploaded(t *testing.T) {
+	w := newWorld(t)
+	w.gh.repos = []githost.Repository{{ID: "repo", Archetype: ptr("PROJECT")}}
+	w.fold(sha1Fold, map[string]string{".gitmodules": "", "package.json": browser, "src/testing/browser/renderer.txt": "x",
+		".baselines/a.png.ref": "x"})
+	w.gh.err = errors.New("down")
+	w.pass()
+	if got := w.states(sha1Fold); got["screenshot-baselines"] == Failed || got["screenshot-baselines"] == Running {
+		t.Fatalf("%v", got)
+	}
+	w.gh.err = nil
+	w.pass()
+	row := w.row(sha1Fold, "screenshot-baselines")
+	if row.State != Failed || *row.Detail != BaselinesUnsupported || w.run.runs["screenshot-baselines"] != 0 {
+		t.Fatalf("%+v %v", row, w.run.runs)
+	}
+}

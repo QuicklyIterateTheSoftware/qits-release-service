@@ -29,10 +29,10 @@ import (
 //
 //   - every file the fold tracks is read and hashed here (git's blob id),
 //     so a change outside the kind's allowlist is seen and refused, named;
-//   - a new file counts only where the allowlist admits it, outside the
-//     directories a build leaves behind (untrackedSkip) and nested
-//     repositories; everything else in the worktree is ignored, its .git
-//     and any commit a tool step made included;
+//   - a new file counts only where the allowlist admits it and git would
+//     not ignore it: the fold's own .gitignore files (ignore.go), read from
+//     the fold's tree, never from the worktree; nested repositories and
+//     every .git are skipped, any commit a tool step made included;
 //   - only regular files are taken, at most maxFileBytes each, with mode
 //     644 or 755; a link or a directory at an allowlisted path is refused.
 //
@@ -41,14 +41,6 @@ import (
 
 // StageCommand is the stage's command name; the publish step runs it.
 const StageCommand = "automation-stage"
-
-// untrackedSkip are the directories a new file is never taken from: what
-// builds and installs leave in a worktree (a repository's .gitignore is
-// not read: it is the volume's).
-var untrackedSkip = map[string]bool{
-	".git": true, "node_modules": true, "target": true, "dist": true, "build": true, ".angular": true,
-	"coverage": true, ".gradle": true, ".cache": true, ".qits-reports": true, "out": true, "tmp": true,
-}
 
 // entry is one path of the fold's tree.
 type entry struct{ mode, id string }
@@ -103,7 +95,11 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
-	news, err := untracked(root, rules, tree, false)
+	ignore, err := foldIgnores(r, tree)
+	if err != nil {
+		return summary, err
+	}
+	news, err := untracked(root, rules, tree, ignore, false)
 	if err != nil {
 		return summary, err
 	}
@@ -258,7 +254,7 @@ func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error
 // untracked finds the new files the allowlist admits. A nested repository
 // is skipped, as git skips it, unless strict (the QA check): there a new
 // output inside one is still found, so a planted .git hides nothing.
-func untracked(root *os.Root, rules Rules, tree map[string]entry, strict bool) ([]change, error) {
+func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreRules, strict bool) ([]change, error) {
 	if len(rules.Paths) == 0 {
 		return nil, nil
 	}
@@ -281,12 +277,12 @@ func untracked(root *os.Root, rules Rules, tree map[string]entry, strict bool) (
 			return nil
 		}
 		if d.IsDir() {
-			if _, isGitlink := tree[p]; isGitlink || !tracked[p] && untrackedSkip[d.Name()] || !strict && nested(root, p) {
+			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if _, known := tree[p]; known || !rules.allowed(p) {
+		if _, known := tree[p]; known || !rules.allowed(p) || ignore.ignored(p, false) {
 			return nil
 		}
 		if !safePath(p) {
@@ -546,4 +542,21 @@ func openFile(root *os.Root, p string) (*os.File, fs.FileInfo, error) {
 		return nil, nil, fmt.Errorf("the run left %s as no file; an automation commits only files", p)
 	}
 	return f, info, nil
+}
+
+// foldIgnores reads the fold's .gitignore files from the step's own
+// repository.
+func foldIgnores(r *repo, tree map[string]entry) (ignoreRules, error) {
+	rules := ignoreRules{}
+	for p, e := range tree {
+		if path.Base(p) != ".gitignore" || e.mode != "100644" && e.mode != "100755" {
+			continue
+		}
+		content, err := r.git(nil, "cat-file", "blob", e.id)
+		if err != nil {
+			return nil, err
+		}
+		rules.add(p, string(content))
+	}
+	return rules, nil
 }

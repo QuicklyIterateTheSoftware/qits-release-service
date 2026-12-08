@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,22 @@ func TestTheAutomationsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	setState(t, q, row, "COMMITTED", ptr(strings.Repeat("c", 40)))
+	w, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: v.ID, Kind: "AUTO", Name: "auto", Path: "/workspace/auto/x",
+		Branch: "rel/x/auto", UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, st := range []struct{ phase, step, sha string }{{"automation", "run entity-diagram", *v.MergedSha},
+		{"automation", "publish entity-diagram", *v.MergedSha}, {"automation", "run entity-diagram", strings.Repeat("e", 40)},
+		{"build", "run entity-diagram", *v.MergedSha}} {
+		run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: v.ID, WorktreeID: w.ID, Generation: 1, Phase: st.phase,
+			Step: st.step, Owner: "platform", Sha: st.sha, Digest: "d", State: "SUCCEEDED", CreatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, strconv.FormatInt(run.ID, 10))
+	}
 	list, err := s.AutomationList(ctx, repo, v.ID)
 	if err != nil || len(list.Automations) != 2 {
 		t.Fatalf("%+v %v", list, err)
@@ -147,6 +164,10 @@ func TestTheAutomationsList(t *testing.T) {
 	tapes, diagram := list.Automations[0], list.Automations[1]
 	if tapes.State != "FAILED" || tapes.Failure == nil || tapes.Reason == nil || *tapes.Reason != "MEMORY" {
 		t.Fatalf("%+v", tapes)
+	}
+	// The kind's step runs at the fold, oldest first; no bump job is named.
+	if strings.Join(diagram.RunIDs, " ") != ids[0]+" "+ids[1] || len(tapes.RunIDs) != 0 || diagram.BumpID != nil {
+		t.Fatalf("%+v", diagram)
 	}
 	if diagram.Branch == nil || *diagram.Branch != "rel/"+v.QualifiedID+"/auto/entity-diagram" {
 		t.Fatalf("%+v", diagram)

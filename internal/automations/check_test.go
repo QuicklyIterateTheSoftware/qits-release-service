@@ -160,3 +160,33 @@ func TestTheOutputCheckAttacks(t *testing.T) {
 		})
 	}
 }
+
+// The check reads git's ignore rules from the fold's .gitignore files, once
+// the worktree's copy is the fold's blob: one the build changed, removed
+// or made a link is stale, never a way to hide a new output.
+func TestTheOutputCheckReadsTheFoldsIgnoreRules(t *testing.T) {
+	fold := map[string]string{"docs/database/a.md": "a\n", ".gitignore": "docs/database/gen/\n", "docs/.gitignore": "*.tmp\n"}
+	files := map[string]string{"docs/database/a.md": "a\n", ".gitignore": "docs/database/gen/\n", "docs/.gitignore": "*.tmp\n",
+		"docs/database/gen/x.md": "x", "docs/database/y.tmp": "y"}
+	if code, out := checked(t, "entity-diagram", fold, files, nil); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	for name, setup := range map[string]func(wt string){
+		"changed": func(wt string) { os.WriteFile(filepath.Join(wt, ".gitignore"), []byte("*\n"), 0o644) },
+		"removed": func(wt string) { os.Remove(filepath.Join(wt, "docs/.gitignore")) },
+		"a link": func(wt string) {
+			os.Remove(filepath.Join(wt, ".gitignore"))
+			_ = os.Symlink("docs/.gitignore", filepath.Join(wt, ".gitignore"))
+		},
+	} {
+		if code, out := checked(t, "entity-diagram", fold, files, setup); code != 1 || !strings.Contains(out, "is not the fold's") {
+			t.Fatalf("%s: %d %s", name, code, out)
+		}
+	}
+	var out bytes.Buffer
+	env := map[string]string{"QITS_WORKTREE": t.TempDir(), EnvCheckKind: "entity-diagram",
+		EnvCheckManifest: "120000 " + strings.Repeat("a", 40) + " .gitignore"}
+	if code := CheckMain(func(k string) string { return env[k] }, &out, &out); code != 2 {
+		t.Fatalf("a .gitignore listed as a link: %d %s", code, out.String())
+	}
+}
