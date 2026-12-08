@@ -406,7 +406,7 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	}
 	publishAs(requests.PhaseBlocked, "image qits/x: an image is built by the platform's build lease")
 	b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilding, Detail: "lease 7"}}
-	f.s.Images = b
+	f.s.Builds = b
 	publishAs(requests.PhasePending, "the image qits/x is building: lease 7")
 	if got := b.builds[0]; got.Sha != sha || got.Repository != r.RepoID || got.Name != "qits/x" || got.Version != relVersion || got.RequestID != r.ID {
 		t.Fatalf("%+v", got)

@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -124,9 +125,9 @@ type Service struct {
 	// Releases are the githost reads of the publish phase; nil runs no
 	// publish phase (a release with artifacts fails, saying so).
 	Releases ReleaseReads
-	// Images builds a release's images; nil is NoImageBuilds (every image
+	// Builds builds a release's images; nil is NoImageBuilds (every image
 	// keeps its release BLOCKED).
-	Images ImageBuilds
+	Builds ImageBuilds
 	System system.System
 	Events *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
@@ -149,7 +150,13 @@ type Service struct {
 	// in a step (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a
 	// worktree fails at it: no build starts before it passed.
 	ToolsImage string
-	Log        *slog.Logger
+	// Images pins each step image to the digest its tag names (qits-3377):
+	// a target's runner pulls an image only when the node lacks it, so a
+	// lease that named a tag such as ci-slot:latest would run whatever the
+	// node pulled first, for good. Nil starts a step with its image as
+	// named (tests).
+	Images imagepins.Pinner
+	Log    *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// Now is the clock; time.Now when nil.
@@ -157,8 +164,11 @@ type Service struct {
 
 	mu    sync.Mutex
 	plans map[string]dsl.Plan
-	kick  chan struct{}
-	once  sync.Once
+	// pins are the digests of a request's step images, by request id and
+	// then image as named: one digest for every step of a request.
+	pins map[string]map[string]string
+	kick chan struct{}
+	once sync.Once
 }
 
 func (s *Service) queries() *store.Queries { return store.New(s.DB) }
@@ -365,6 +375,7 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 		s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
+	s.forgetPins(v.RequestID)
 	return s.setVolume(ctx, v, VolumeReleased, nil, 0, s.now())
 }
 

@@ -1,7 +1,8 @@
 // Package gitserver is a githost's git over HTTPS for tests: git
 // http-backend behind a TLS server that admits one bearer as the basic-auth
 // password, as the githost admits a step's token. A step's checkout runs
-// against it for real.
+// against it for real. NewMirror is a node's git mirror beside it: plain
+// HTTP, no authentication, read-only.
 package gitserver
 
 import (
@@ -25,6 +26,8 @@ const Token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJxaXRzLXJlbGVhc2UifQ.c2lnbmF0dXJl"
 type Served struct {
 	Path       string
 	Authorized bool
+	// Credential says the request carried any Authorization header.
+	Credential bool
 	// Bytes is the size of the answer's body.
 	Bytes int
 }
@@ -45,6 +48,19 @@ type Server struct {
 // New starts a server for the test.
 func New(t testing.TB) *Server {
 	t.Helper()
+	return start(t, true)
+}
+
+// NewMirror starts a node mirror for the test: plain HTTP at
+// http://127.0.0.1:<port>, every request served without a credential, and
+// no push. CAFile is empty.
+func NewMirror(t testing.TB) *Server {
+	t.Helper()
+	return start(t, false)
+}
+
+func start(t testing.TB, githost bool) *Server {
+	t.Helper()
 	exe, err := exec.Command("git", "--exec-path").Output()
 	if err != nil {
 		t.Fatal("git is needed: ", err)
@@ -55,20 +71,33 @@ func New(t testing.TB) *Server {
 		Root: "/git",
 		Env:  []string{"GIT_PROJECT_ROOT=" + s.Root, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "HOME=" + s.Root},
 	}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if !githost {
+		// The node mirror's own settings: partial clones served, pushes refused.
+		backend.Env = append(backend.Env, "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=uploadpack.allowFilter",
+			"GIT_CONFIG_VALUE_0=true", "GIT_CONFIG_KEY_1=http.receivepack", "GIT_CONFIG_VALUE_1=false")
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, password, ok := r.BasicAuth()
 		authorized := ok && subtle.ConstantTimeCompare([]byte(password), []byte(Token)) == 1
 		counted := &counter{ResponseWriter: w}
-		if authorized {
+		if authorized || !githost {
 			backend.ServeHTTP(counted, r)
 		} else {
 			w.Header().Set("WWW-Authenticate", `Basic realm="githost"`)
 			w.WriteHeader(http.StatusUnauthorized)
 		}
 		s.mu.Lock()
-		s.served = append(s.served, Served{Path: r.URL.RequestURI(), Authorized: authorized, Bytes: counted.n})
+		s.served = append(s.served, Served{Path: r.URL.RequestURI(), Authorized: authorized,
+			Credential: r.Header.Get("Authorization") != "", Bytes: counted.n})
 		s.mu.Unlock()
-	}))
+	})
+	if !githost {
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		s.URL = srv.URL
+		return s
+	}
+	srv := httptest.NewTLSServer(handler)
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
 	s.CAFile = filepath.Join(t.TempDir(), "ca.pem")
@@ -147,6 +176,18 @@ func (r *Repo) CommitMode(branch, path, content string, mode os.FileMode) string
 	Git(r.t, r.work, "commit", "--quiet", "-m", "change "+path)
 	Git(r.t, r.work, "push", "--quiet", "--force", r.bare, "HEAD:refs/heads/"+branch)
 	return Git(r.t, r.work, "rev-parse", "HEAD")
+}
+
+// Mirror makes project/name on s a mirror of r as it is now, as the node
+// mirror clones a repository: every ref, kept until Mirror is called again.
+func (s *Server) Mirror(t testing.TB, r *Repo, project, name string) string {
+	t.Helper()
+	dir := filepath.Join(s.Root, project, name)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, "", "clone", "--quiet", "--mirror", "--", r.bare, dir)
+	return dir
 }
 
 // Tag tags the working clone's HEAD and pushes the tag.

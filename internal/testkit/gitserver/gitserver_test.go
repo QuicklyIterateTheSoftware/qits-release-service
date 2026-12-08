@@ -99,3 +99,46 @@ func TestFailuresFailTheTest(t *testing.T) {
 		t.Fatal("a file under a file was written")
 	}
 }
+
+// A mirror serves its copies over plain HTTP to anyone, refuses a push, and
+// records whether a request carried a credential.
+func TestTheMirrorServesWithoutACredentialAndTakesNoPush(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("rel/x/fold", "f", "1\n")
+	m := gitserver.NewMirror(t)
+	if m.CAFile != "" || !strings.HasPrefix(m.URL, "http://") {
+		t.Fatalf("%+v", m)
+	}
+	dir := m.Mirror(t, repo, "qits", "qits-x")
+	m.Mirror(t, repo, "qits", "qits-x")
+	if gitserver.Git(t, dir, "rev-parse", "refs/heads/rel/x/fold") != sha {
+		t.Fatal("the mirror lacks the branch")
+	}
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Env = gitserver.Env(t)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := git("ls-remote", m.URL+"/git/qits/qits-x")
+	if err != nil || !strings.Contains(out, sha+"\trefs/heads/rel/x/fold") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	work := t.TempDir()
+	gitserver.Git(t, work, "init", "-q", "-b", "main", ".")
+	gitserver.Git(t, work, "commit", "-q", "--allow-empty", "-m", "x")
+	if out, err := git("-C", work, "push", m.URL+"/git/qits/qits-x", "HEAD:refs/heads/evil"); err == nil {
+		t.Fatalf("a push was taken:\n%s", out)
+	}
+	if _, err := git("-c", "http.extraHeader=Authorization: Basic eDp5", "ls-remote", m.URL+"/git/qits/qits-x"); err != nil {
+		t.Fatal(err)
+	}
+	var credential bool
+	for _, s := range m.Served() {
+		credential = credential || s.Credential
+	}
+	if !credential {
+		t.Fatal("a credential went unrecorded")
+	}
+}

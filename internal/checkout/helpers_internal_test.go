@@ -1,7 +1,9 @@
 package checkout
 
 import (
+	"context"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -73,5 +75,38 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 		if _, err := s.lease(r2, v2, w2, run2, step2, "o"); err == nil {
 			t.Errorf("%s: a hostile value was taken", what)
 		}
+	}
+}
+
+type countingPinner struct{ n int }
+
+func (c *countingPinner) Pin(_ context.Context, ref string) (string, error) {
+	c.n++
+	return ref + "-" + strconv.Itoa(c.n), nil
+}
+
+// Each request keeps its own digests until its volume is gone; then the
+// next ask of that request asks the registry again.
+func TestPinsAreKeptPerRequestAndForgotten(t *testing.T) {
+	p := &countingPinner{}
+	s := &Service{Images: p}
+	a, b := store.ReleaseRequest{ID: "a"}, store.ReleaseRequest{ID: "b"}
+	ctx := context.Background()
+	first, _ := s.pin(ctx, a, "img:1")
+	again, _ := s.pin(ctx, a, "img:1")
+	other, _ := s.pin(ctx, b, "img:1")
+	if first != "img:1-1" || again != first || other != "img:1-2" {
+		t.Fatalf("%s %s %s", first, again, other)
+	}
+	s.forgetPins("a")
+	if got, _ := s.pin(ctx, a, "img:1"); got != "img:1-3" {
+		t.Fatalf("%s", got)
+	}
+	if got, _ := s.pin(ctx, b, "img:1"); got != "img:1-2" {
+		t.Fatalf("%s", got)
+	}
+	none := &Service{}
+	if got, err := none.pin(ctx, a, "img:1"); got != "img:1" || err != nil {
+		t.Fatalf("%s %v", got, err)
 	}
 }

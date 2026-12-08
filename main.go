@@ -37,6 +37,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -194,6 +195,9 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	// The publish phase (qits-3379) runs in a release worktree of the
 	// standing checkout.
 	co.Releases, rr.Publish = gh, co
+	// Every step image by digest (qits-3377): a runner never pulls a tag
+	// it has again, so a lease naming ci-slot:latest ran a stale image.
+	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log,
