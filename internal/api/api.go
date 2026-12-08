@@ -124,6 +124,8 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	// The standing checkout is new: the Java flow has no such reads.
 	{Method: "GET", Path: request + "/{requestId}/checkout", Roles: callers, Task: taskCheckout},
 	{Method: "GET", Path: request + "/{requestId}/steps", Roles: callers, Task: taskCheckout},
+	// A step run's log, paged (new with qits-3377).
+	{Method: "GET", Path: request + "/{requestId}/steps/{stepRunId}/log", Roles: callers, Task: taskGates},
 	// The bumps a fold carries are the dependency-bump automation's.
 	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},

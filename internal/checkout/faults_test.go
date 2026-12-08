@@ -56,13 +56,14 @@ var stages = map[string]func(f *fixture) string{
 	"a dependency step": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
-		for _, n := range []string{"checkout", "check migration versions", "check go module origins"} {
+		for _, n := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 			f.exit(r.ID, checkout.KindFold, n, 0, false)
 		}
 		f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+		f.exit(r.ID, checkout.KindFold, "build", 0, false)
 		f.fold(f.request(r.ID), requests.Folded, map[string]string{"x": "1"})
 		f.pass()
-		for _, n := range []string{"checkout", "check migration versions", "check go module origins"} {
+		for _, n := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 			f.exit(r.ID, checkout.KindFold, n, 0, false)
 		}
 		return r.ID

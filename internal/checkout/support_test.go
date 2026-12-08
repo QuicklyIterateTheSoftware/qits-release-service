@@ -131,6 +131,55 @@ type fakeSystem struct {
 	n               int
 }
 
+var (
+	binOnce sync.Once
+	bin     string
+	binErr  error
+)
+
+// binDir is a directory holding this service's binary, built once per test
+// run: the lockfile origin check runs it in a step.
+func binDir(t testing.TB) string {
+	binOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "qits-release-bin-")
+		if err != nil {
+			binErr = err
+			return
+		}
+		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "qits-release-service"), "qits.wohlben.eu/qits-release-service").CombinedOutput()
+		if err != nil {
+			binErr = fmt.Errorf("go build: %v\n%s", err, out)
+		}
+		bin = dir
+	})
+	if binErr != nil {
+		t.Fatal(binErr)
+	}
+	return bin
+}
+
+// gates lets every build start, unless hold says why not, and counts the
+// evaluations.
+type gates struct {
+	mu        sync.Mutex
+	hold      string
+	err       error
+	evaluated int
+}
+
+func (g *gates) MayBuild(context.Context, string, string) (bool, string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.hold == "", g.hold, g.err
+}
+
+func (g *gates) EvaluateAll(context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.evaluated++
+	return nil
+}
+
 func newSystem(t testing.TB) *fakeSystem {
 	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, logs: map[string]string{}}
 }
@@ -182,6 +231,8 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append(gitserver.Env(f.t), "GIT_SSL_CAINFO="+f.caFile)
+	// The tools image carries the service's binary on PATH.
+	cmd.Env[0] = "PATH=" + binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
 	for k, v := range l.Env {
 		if k != "QITS_RELEASE_STEP" {
 			cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", f.volume))
@@ -413,7 +464,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	s := &checkout.Service{
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
-		Credentials: cr, Platform: platform, Log: log,
+		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
 	}
 	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}
 }

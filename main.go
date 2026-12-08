@@ -34,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -41,7 +42,26 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
-func main() { os.Exit(start()) }
+func main() {
+	if code, ok := command(os.Args[1:], os.Getenv); ok {
+		os.Exit(code)
+	}
+	os.Exit(start())
+}
+
+// command runs the binary's one command, when args name it: the lockfile
+// origin check a release step runs in a container with no token
+// (`qits-release-service check-lockfile-origins`). ok says args named it.
+func command(args []string, getenv func(string) string) (code int, ok bool) {
+	if len(args) == 0 || args[0] != origins.Command {
+		return 0, false
+	}
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "qits-release: "+origins.Command+" takes no arguments; it reads QITS_WORKTREE and QITS_DOMAIN")
+		return 2, true
+	}
+	return origins.Main(getenv, os.Stdout, os.Stderr), true
+}
 
 // start runs the service until SIGINT or SIGTERM and returns its exit code.
 func start() int {
@@ -129,6 +149,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
+	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
 	// A request change kicks the standing checkout: a new request gets its
 	// volume, a new fold moves its worktrees, at once.

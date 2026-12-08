@@ -27,6 +27,10 @@ const (
 	// none like them.
 	NameCheckoutChanged = "ReleaseRequestCheckoutChanged"
 	NameStepChanged     = "ReleaseRequestStepChanged"
+
+	// NameApprovalRequirementChanged is the Java event of an approval
+	// requirement's state on one fold (qits-3377).
+	NameApprovalRequirementChanged = "ApprovalRequirementChanged"
 )
 
 // Bus publishes an event. *eventstream.Bus is one.
@@ -169,6 +173,26 @@ type StepChanged struct {
 	OOMKilled        *bool   `json:"oomKilled,omitempty"`
 	Detail           *string `json:"detail,omitempty"`
 	ChangedAt        string  `json:"changedAt"`
+}
+
+// ApprovalRequirementChanged is ApprovalRequirementChanged: one approval
+// requirement of one fold moved to OPEN, SATISFIED, DECLINED or VOID. It
+// goes out once per request, fold, requirement and state. The Java record's
+// fields; projectId is the project's slug where the request has one.
+type ApprovalRequirementChanged struct {
+	ReleaseRequestID          string   `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
+	ProjectID                 string   `json:"projectId"`
+	RepoID                    string   `json:"repoId"`
+	RepoName                  *string  `json:"repoName,omitempty"`
+	MergedSha                 string   `json:"mergedSha"`
+	RequirementID             string   `json:"requirementId"`
+	Reason                    string   `json:"reason"`
+	Admits                    []string `json:"admits"`
+	ExcludesAuthors           bool     `json:"excludesAuthors"`
+	Authors                   []string `json:"authors"`
+	State                     string   `json:"state"`
+	ChangedAt                 string   `json:"changedAt"`
 }
 
 // Instant writes t as Java's Instant.toString does: UTC, and the fraction

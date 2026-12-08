@@ -3,9 +3,13 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
@@ -32,6 +36,13 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/changes/submodule/diff":         h.serve(h.submoduleDiff),
 		"GET " + request + "/{requestId}/checkout":                       h.serve(h.checkout),
 		"GET " + request + "/{requestId}/steps":                          h.serve(h.steps),
+		"GET " + request + "/{requestId}/steps/{stepRunId}/log":          h.serve(h.stepLog),
+		"POST " + request + "/{requestId}/approve":                       h.serve(h.decide(requests.DecisionApproved)),
+		"POST " + request + "/{requestId}/decline":                       h.serve(h.decide(requests.DecisionDeclined)),
+		"GET " + request + "/{requestId}/approval-eligibility":           h.serve(h.eligibility),
+		"GET " + request + "/{requestId}/approvals":                      h.serve(h.approvals),
+		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":        h.serve(h.rerun),
+		"POST " + request + "/{requestId}/upstream-overrides":            h.serve(h.override),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
 	}
@@ -174,6 +185,116 @@ func (h handlers) steps(r *http.Request) (int, any, error) {
 	}
 	steps, err := h.c.Steps(r.Context(), v.ID)
 	return http.StatusOK, stepsBody{steps}, err
+}
+
+// decisionBody is the body of approve and decline (Java ApprovalDecisionRequest).
+type decisionBody struct {
+	MergedSha string  `json:"mergedSha"`
+	Note      *string `json:"note"`
+}
+
+// decide approves or declines the fold mergedSha names.
+func (h handlers) decide(decision string) func(*http.Request) (int, any, error) {
+	return func(r *http.Request) (int, any, error) {
+		var b decisionBody
+		if err := decode(r, &b, false); err != nil {
+			return 0, nil, err
+		}
+		v, err := h.s.Decide(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), decision, b.MergedSha, b.Note, requests.CallerFrom(r.Context()))
+		return http.StatusOK, one{v}, err
+	}
+}
+
+func (h handlers) eligibility(r *http.Request) (int, any, error) {
+	e, err := h.s.EligibilityOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
+	return http.StatusOK, struct {
+		Eligibility requests.Eligibility `json:"eligibility"`
+	}{e}, err
+}
+
+func (h handlers) approvals(r *http.Request) (int, any, error) {
+	a, err := h.s.Approvals(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, struct {
+		Approvals []requests.ApprovalView `json:"approvals"`
+	}{a}, err
+}
+
+type overrideBody struct {
+	UpstreamRequestID string  `json:"upstreamRequestId"`
+	Note              *string `json:"note"`
+}
+
+func (h handlers) override(r *http.Request) (int, any, error) {
+	var b overrideBody
+	if err := decode(r, &b, false); err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.Override(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.UpstreamRequestID, b.Note, requests.CallerFrom(r.Context()))
+	return http.StatusOK, one{v}, err
+}
+
+// rerun runs a phase of the request's fold again (Java
+// ReleaseRequests.java:3640-3725). QA runs the fold's build again on its
+// standing checkout; PUBLISH and DEPLOY come with qits-3379.
+func (h handlers) rerun(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	if err != nil {
+		return 0, nil, err
+	}
+	if v.State == requests.Queued || v.QueuedBehind != nil {
+		return 0, nil, &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is queued behind %s: nothing is folded for it yet, so nothing of it can be run again.", v.QualifiedID, text(v.QueuedBehindQualifiedID))}
+	}
+	switch strings.ToUpper(strings.TrimSpace(r.PathValue("phase"))) {
+	case "QA":
+	case "PUBLISH", "DEPLOY":
+		return 0, nil, &requests.Problem{Status: http.StatusNotImplemented, Code: "NOT_IMPLEMENTED", Message: "Not implemented yet: qits-3379 brings the publish and deploy reruns."}
+	default:
+		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("Unknown pipeline phase '%s': expected QA, PUBLISH or DEPLOY — the three phases of a release.", r.PathValue("phase"))}
+	}
+	if err := h.c.Rerun(r.Context(), v.ID); errors.Is(err, checkout.ErrNotRerunnable) {
+		return 0, nil, &requests.Problem{Status: http.StatusConflict, Message: "The build of " + v.QualifiedID + " cannot run again now: " + err.Error() + "."}
+	} else if err != nil {
+		return 0, nil, err
+	}
+	v, err = h.s.Get(r.Context(), r.PathValue("repoId"), v.ID)
+	return http.StatusOK, one{v}, err
+}
+
+// stepLog answers one page of a step run's log, redacted.
+func (h handlers) stepLog(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	if err != nil {
+		return 0, nil, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("stepRunId"), 10, 64)
+	if err != nil {
+		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
+	}
+	after := r.URL.Query().Get("after")
+	if after != "" {
+		if _, err := time.Parse(time.RFC3339Nano, after); err != nil {
+			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: "after is an RFC 3339 instant, the next of the page before."}
+		}
+	}
+	p, err := h.c.StepLog(r.Context(), v.ID, id, after)
+	switch {
+	case errors.Is(err, checkout.ErrNoStep):
+		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
+	case errors.Is(err, checkout.ErrNoLogYet):
+		// Waiting for its lease or its container: an empty page, no error.
+		return http.StatusOK, checkout.LogPage{StepRunID: id, Next: after, Source: "LEASE"}, nil
+	case err != nil:
+		h.log.Warn("a step's log could not be read", "step", id, "error", err)
+		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: "The step's log cannot be read from qits-system now; ask again shortly."}
+	}
+	return http.StatusOK, p, nil
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 type stepsBody struct {

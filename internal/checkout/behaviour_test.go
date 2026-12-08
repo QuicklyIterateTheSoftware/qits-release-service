@@ -254,10 +254,14 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	if f.creds.liveCount() != 0 || len(f.creds.deleted) != 1 {
 		t.Fatalf("live %d, deleted %v", f.creds.liveCount(), f.creds.deleted)
 	}
-	// The lockfile check is owed; the next step asks for its lease.
-	if o := f.step(r.ID, checkout.KindFold, "check lockfile origins"); o.State != checkout.StepOwed || !strings.Contains(detail(o.Detail), "no build may start") {
+	// The lockfile check is a 0-MB platform step in the tools image, with
+	// no token; then the next step asks for its lease.
+	o := f.sys.leaseList()[1]
+	if _, ok := o.Env["QITS_TOKEN"]; ok || o.MemoryMB != 0 || o.Image != "registry.qits.example.org/qits/build-images/release-tools:test" ||
+		!strings.Contains(o.Env["QITS_RELEASE_STEP"], "exec qits-release-service check-lockfile-origins") {
 		t.Fatalf("%+v", o)
 	}
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
 	m := f.step(r.ID, checkout.KindFold, "check migration versions")
 	if m.State != checkout.StepLeased {
 		t.Fatalf("%+v", m)
@@ -267,14 +271,24 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InDependencies {
 		t.Fatalf("%+v", w)
 	}
-	if _, ok := f.sys.leaseList()[1].Env["QITS_TOKEN"]; ok {
+	if _, ok := f.sys.leaseList()[2].Env["QITS_TOKEN"]; ok {
 		t.Fatal("a platform check got a token")
 	}
-	dep := f.sys.leaseList()[3]
+	dep := f.sys.leaseList()[4]
 	if _, ok := dep.Env["QITS_TOKEN"]; ok || dep.MemoryMB != 0 {
 		t.Fatalf("a dependency step got the token or memory: %+v", dep)
 	}
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	// The fold builds: its build step leases the memory it declares, and
+	// gets no token.
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InBuild {
+		t.Fatalf("%+v", w)
+	}
+	build := f.sys.leaseList()[5]
+	if _, ok := build.Env["QITS_TOKEN"]; ok || build.MemoryMB != 100 {
+		t.Fatalf("the build step: %d MB, env %v", build.MemoryMB, build.Env["QITS_TOKEN"] != "")
+	}
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
@@ -297,7 +311,7 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 	}{
 		{"exit 1", 1, false, nil, "fatal: no\n<redacted>"},
 		{"oom-killed", 137, true, nil, "the kernel killed it for its memory"},
-		{"no log", 2, false, system.ErrLogNotConnected, "its log cannot be read here"},
+		{"no log", 2, false, system.Unreachable("read the step log"), "its log cannot be read here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -494,7 +508,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	// Through the move's checks to its dependency step.
-	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindSource, name, 0, false)
 	}
 	dep := f.step(r.ID, checkout.KindSource, "fetch")
@@ -653,25 +667,28 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	f.pass()
 	f.pass()
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
 	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 	// The same commit again (a re-fold to the same tip) skips the fetch.
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"c.txt": "c"})
 	f.pass()
-	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
 	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepSkipped || !strings.Contains(detail(s.Detail), "no file of its key") {
 		t.Fatalf("%+v", s)
 	}
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	// Now the githost cannot say what changed: the fetch runs.
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"d.txt": "d"})
 	f.pass()
-	for _, name := range []string{"checkout", "check migration versions"} {
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
 	f.gh.setDown(true)
@@ -681,11 +698,12 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	}
 	f.gh.setDown(false)
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	// A cut-off list of changes runs it too.
 	f.gh.truncated = true
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"e.txt": "e"})
 	f.pass()
-	for _, name := range []string{"checkout", "check migration versions", "check go module origins"} {
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
 	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased {

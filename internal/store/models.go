@@ -8,6 +8,62 @@ import (
 	"time"
 )
 
+type ReleaseApproval struct {
+	ID        string
+	RequestID string
+	MergedSha string
+	Decision  string
+	Actor     string
+	Roles     []string
+	Note      *string
+	DecidedAt time.Time
+}
+
+type ReleaseApprovalNotice struct {
+	RequestID     string
+	Sha           string
+	RequirementID string
+	State         string
+	AnnouncedAt   time.Time
+}
+
+type ReleaseApprovalReading struct {
+	RequestID string
+	Sha       string
+	ReadAt    time.Time
+}
+
+type ReleaseApprovalRequirement struct {
+	RequestID       string
+	Sha             string
+	RequirementID   string
+	Position        int32
+	Reason          string
+	Admits          []string
+	ExcludesAuthors bool
+	Detail          []string
+}
+
+type ReleaseBuildVerdict struct {
+	RequestID string
+	Sha       string
+	State     string
+	Reason    *string
+	StepRunID *int64
+	Detail    *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ReleaseGate struct {
+	RequestID string
+	Sha       string
+	Kind      string
+	State     string
+	Detail    *string
+	UpdatedAt time.Time
+}
+
 type ReleaseRequest struct {
 	ID           string
 	RepoID       string
@@ -93,6 +149,16 @@ type ReleaseStepRun struct {
 	FinishedAt   *time.Time
 	UpdatedAt    time.Time
 	CredentialID *string
+	Failure      *string
+	LogTail      *string
+}
+
+type ReleaseUpstreamOverride struct {
+	RequestID         string
+	UpstreamRequestID string
+	DecidedBy         string
+	DecidedAt         time.Time
+	Note              *string
 }
 
 type ReleaseVolume struct {

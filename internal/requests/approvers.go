@@ -1,0 +1,144 @@
+package requests
+
+import (
+	"slices"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// Who may decide a fold: the approval roles of the Java ApproverCheck
+// (qits-projects-service service/.../security/ApproverCheck.java and
+// domain/.../control/approval/Approver.java). A role is proved by the
+// bearer alone; a header proves nothing.
+//
+//   - person: a person's own sign-in. Java takes a qits-session cookie or a
+//     CLI token (PersonCheck.java:182-231); this service reads bearers
+//     only, so a person proves it with a token whose credential_type is
+//     "cli", with no context_kind, no clients/ group, and qits:admin or
+//     qits:admin-agent.
+//   - desk@<project>: the delivery desk: context_kind desk-delivery,
+//     qits:agent and qits:desk, no foreign clients/ group, a sub and a
+//     project (ApproverCheck.java:120-138). It is checked before the agent.
+//   - agent@<project>: a workspace agent: context_kind workspace or
+//     workspace-admin, qits:agent, no foreign clients/ group and a project
+//     (ApproverCheck.java:149-166).
+//
+// Anything else holds no approval role: qits:system, a service client, a
+// CI run's token, a bare qits:admin token that is no person's sign-in.
+
+// The approval roles, relative to a request (Java ApprovalRole).
+const (
+	rolePerson = "person"
+	roleAgentA = "agent"
+	roleDeskA  = "desk"
+)
+
+// The context kinds a commissioned token carries.
+const (
+	kindDesk           = "desk-delivery"
+	kindWorkspace      = "workspace"
+	kindWorkspaceAdmin = "workspace-admin"
+	credentialCLI      = "cli"
+)
+
+// approver is a caller with its approval roles: role@project for the desk
+// and an agent, "person" for a person.
+type approver struct {
+	name    string
+	aliases []string
+	roles   []string
+}
+
+// names are every name the approver goes by.
+func (a approver) names() []string { return append([]string{a.name}, a.aliases...) }
+
+// approverOf proves the caller's approval roles from its bearer. ok is
+// false when it holds none.
+func (c Caller) approverOf() (approver, bool) {
+	switch {
+	case c.ContextKind == kindDesk && c.has(roleAgent) && c.has(roleDesk) && c.ownClientsOnly() && c.Subject != "" && c.Project != "":
+		return approver{name: c.Subject, aliases: other(c.Principal, c.Subject), roles: []string{roleDeskA + "@" + c.Project}}, true
+	case (c.ContextKind == kindWorkspace || c.ContextKind == kindWorkspaceAdmin) && c.has(roleAgent) && c.ownClientsOnly() && c.Project != "":
+		name := c.Principal
+		if name == "" {
+			name = c.Subject
+		}
+		return approver{name: name, aliases: other(c.Subject, name), roles: []string{roleAgentA + "@" + c.Project}}, true
+	case c.CredentialType == credentialCLI && c.ContextKind == "" && !c.anyClients() && (c.has(roleAdmin) || c.has(roleAdminAgent)) && c.Principal != "":
+		return approver{name: c.Principal, aliases: other(c.Subject, c.Principal), roles: []string{rolePerson}}, true
+	}
+	return approver{}, false
+}
+
+// person says whether the caller proves a person's sign-in.
+func (c Caller) person() bool {
+	a, ok := c.approverOf()
+	return ok && slices.Contains(a.roles, rolePerson)
+}
+
+// deskOf answers the project of a delivery desk's token, or "".
+func (c Caller) deskOf() string {
+	a, ok := c.approverOf()
+	if !ok {
+		return ""
+	}
+	for _, r := range a.roles {
+		if p, found := strings.CutPrefix(r, roleDeskA+"@"); found {
+			return p
+		}
+	}
+	return ""
+}
+
+// ownClientsOnly: no clients/ group but the token's own (clients/<sub>).
+func (c Caller) ownClientsOnly() bool {
+	for _, g := range c.Roles {
+		if strings.HasPrefix(g, "clients/") && g != "clients/"+c.Subject {
+			return false
+		}
+	}
+	return true
+}
+
+func (c Caller) anyClients() bool {
+	return slices.ContainsFunc(c.Roles, func(g string) bool { return strings.HasPrefix(g, "clients/") })
+}
+
+func other(alias, name string) []string {
+	if alias == "" || alias == name {
+		return nil
+	}
+	return []string{alias}
+}
+
+// relative are the approver's roles as they read on request r: a role of
+// r's own project loses its @<project> (Java ApprovalRole, AR:84-89).
+func (a approver) relative(r store.ReleaseRequest) []string {
+	out := make([]string, 0, len(a.roles))
+	for _, role := range a.roles {
+		kind, project, scoped := strings.Cut(role, "@")
+		if scoped && ownProject(r, project) {
+			role = kind
+		}
+		out = append(out, role)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ownProject says whether project names r's project, by id or slug.
+func ownProject(r store.ReleaseRequest, project string) bool {
+	return project != "" && (project == r.ProjectID || r.ProjectSlug != nil && project == *r.ProjectSlug)
+}
+
+// qualifies says whether roles held relative to a request admit an
+// approver for req: it holds a role req admits, and is none of the
+// request's authors when req excludes them (Java ApprovalStanding.qualifies,
+// AS:131-143).
+func qualifies(req Requirement, held, names, authors []string) bool {
+	if req.ExcludesAuthors && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+		return false
+	}
+	return slices.ContainsFunc(held, func(r string) bool { return slices.Contains(req.Admits, r) })
+}

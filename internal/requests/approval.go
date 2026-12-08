@@ -1,0 +1,314 @@
+package requests
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// Approval and decline, with the rules of the Java ReleaseRequests.decide
+// (qits-projects-service domain/.../control/ReleaseRequests.java:2917-3113).
+// A decision names one fold (mergedSha) and counts only for it: a new fold
+// reads WAITING again, and nothing is deleted.
+//
+// Where this differs from Java, it is stricter:
+//   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
+//   - The delivery desk is admitted by no requirement: Java admits it where
+//     the project's front_desk.delivery.approves says (AP:262-339,
+//     DeskApprovalPolicy), which is not ported. A desk's approval is 403.
+
+// decidable are the states a fold may be decided in (Java UNRELEASED less
+// READY, RRR:54-60); READY and WITHDRAWN answer 409.
+var decidable = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected}
+
+// Decide records an approval or a decline of the fold mergedSha names.
+func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha string, note *string, c Caller) (View, error) {
+	verb := "approve"
+	if decision == DecisionDeclined {
+		verb = "decline"
+	}
+	a, ok := c.approverOf()
+	if !ok {
+		return View{}, refuse(http.StatusForbidden, "Only a verified approver may make this decision: a person's own sign-in, "+
+			"the delivery desk's token or a workspace agent's token. This bearer proves none of them.")
+	}
+	mergedSha = strings.TrimSpace(mergedSha)
+	if mergedSha == "" {
+		return View{}, refuse(http.StatusBadRequest, "State the mergedSha you are about to %s; a decision names a fold.", verb)
+	}
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if desk := c.deskOf(); desk != "" && !ownProject(r, desk) {
+		return View{}, refuse(http.StatusForbidden, "The delivery desk of project %s decides only its own project's requests, "+
+			"and release request %s belongs to project %s.", desk, r.QualifiedID, r.ProjectID)
+	}
+	if err := decidableNow(r, verb); err != nil {
+		return View{}, err
+	}
+	if r.MergedSha == nil {
+		return View{}, refuse(http.StatusConflict, "Release request %s has not been folded yet, so there is no content to %s.", r.QualifiedID, verb)
+	}
+	reqs, err := s.requirementsOf(ctx, r, *r.MergedSha)
+	if err != nil {
+		return View{}, err
+	}
+	var box outbox
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if err := decidableNow(cur, verb); err != nil {
+			return err
+		}
+		if cur.MergedSha == nil || *cur.MergedSha != *r.MergedSha {
+			return refuse(http.StatusConflict, "Release request %s moved while its requirements were read; re-read it and %s the fold it is on.", r.QualifiedID, verb)
+		}
+		if len(reqs) == 0 {
+			return refuse(http.StatusConflict, "Release request %s needs no approval, so there is nothing here to %s.", r.QualifiedID, verb)
+		}
+		if mergedSha != *cur.MergedSha {
+			return refuse(http.StatusConflict, "Release request %s is on %s now, not %s; re-read it and %s the fold you are looking at.",
+				r.QualifiedID, *cur.MergedSha, mergedSha, verb)
+		}
+		decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: mergedSha})
+		if err != nil {
+			return err
+		}
+		authors, err := authorsOf(ctx, q, cur)
+		if err != nil {
+			return err
+		}
+		st := standingOf(reqs, decisions, authors)
+		held := a.relative(cur)
+		consider := reqs
+		if decision == DecisionApproved {
+			if st.state == ApprovalApproved && !liftsOwnDecline(decisions, a.name) {
+				return refuse(http.StatusConflict, "Every approval requirement of release request %s at %s is satisfied already, so there is nothing to approve.",
+					r.QualifiedID, short(mergedSha))
+			}
+			consider = st.openReqs()
+			if liftsOwnDecline(decisions, a.name) {
+				consider = reqs
+			}
+		}
+		var admitted []Requirement
+		for _, req := range consider {
+			if qualifies(req, held, a.names(), authors) {
+				admitted = append(admitted, req)
+			}
+		}
+		if len(admitted) == 0 {
+			return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
+		}
+		if decision == DecisionDeclined && onlyDesk(held, admitted) {
+			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
+		}
+		at := now()
+		if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
+			Actor: a.name, Roles: held, Note: note, DecidedAt: at}); err != nil {
+			return err
+		}
+		// The requirements already announced on this fold move at once
+		// (Java ApprovalNotices.reconcile, gateReached=false).
+		st = standingOf(reqs, append(decisions, store.ReleaseApproval{Actor: a.name, Roles: held, Decision: decision, Note: note}), authors)
+		return s.reconcile(ctx, q, cur, reqs, st, authors, &box)
+	})
+	if err != nil {
+		return View{}, err
+	}
+	box.send(ctx)
+	if err := s.Evaluate(ctx, r.ID); err != nil && !errors.Is(err, ErrGithost) {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
+
+// decidableNow refuses a request whose fold may not be decided.
+func decidableNow(r store.ReleaseRequest, verb string) error {
+	switch {
+	case r.State == Ready:
+		return refuse(http.StatusConflict, "Release request %s has passed its gates and is being released; there is nothing left to %s.", r.QualifiedID, verb)
+	case !slices.Contains(decidable, r.State):
+		return refuse(http.StatusConflict, "Release request %s is already %s; a request that has concluded cannot be %s.", r.QualifiedID, r.State, past(verb))
+	}
+	return nil
+}
+
+func past(verb string) string { return verb + "d" }
+
+// liftsOwnDecline says whether actor's newest decision on the fold is a
+// decline: approving then lifts it, though every requirement is satisfied.
+// As in Java (ReleaseRequests.java:2993-2998), the actor's name alone is
+// compared, not its aliases.
+func liftsOwnDecline(decisions []store.ReleaseApproval, actor string) bool {
+	for i := len(decisions) - 1; i >= 0; i-- {
+		if decisions[i].Actor == actor {
+			return decisions[i].Decision == DecisionDeclined
+		}
+	}
+	return false
+}
+
+// onlyDesk says whether every role the caller qualifies with is the desk's.
+func onlyDesk(held []string, admitted []Requirement) bool {
+	for _, req := range admitted {
+		for _, role := range held {
+			if slices.Contains(req.Admits, role) && !strings.HasPrefix(role, roleDeskA) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// mayNot is the 403 sentence: what the open requirements admit and what
+// the caller holds (Java ReleaseRequests.java:3078-3113).
+func mayNot(verb string, r store.ReleaseRequest, sha string, reqs []Requirement, held, names, authors []string) string {
+	var parts []string
+	for _, req := range reqs {
+		p := req.ID + " (" + req.Reason + ") admits " + strings.Join(req.Admits, ", ")
+		if req.ExcludesAuthors {
+			p += ", not the request's authors"
+		}
+		parts = append(parts, p)
+	}
+	holds := "no approval role"
+	if len(held) > 0 {
+		holds = strings.Join(held, ", ")
+	}
+	msg := fmt.Sprintf("You may not %s release request %s at %s: its open approval requirements are %s. You hold %s",
+		verb, r.QualifiedID, short(sha), strings.Join(parts, "; "), holds)
+	if slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+		msg += ", and you are one of the request's authors"
+	}
+	return msg + "."
+}
+
+// reconcile moves the requirements already announced on the fold to
+// SATISFIED or DECLINED; one never announced waits for the gate.
+func (s *Service) reconcile(ctx context.Context, q *store.Queries, r store.ReleaseRequest, reqs []Requirement, st standing, authors []string, box *outbox) error {
+	announced, err := q.ListNoticesAt(ctx, store.ListNoticesAtParams{RequestID: r.ID, Sha: *r.MergedSha})
+	if err != nil {
+		return err
+	}
+	for _, req := range reqs {
+		if !slices.Contains(announced, req.ID) {
+			continue
+		}
+		state := ""
+		switch {
+		case st.declinedR[req.ID]:
+			state = noticeDeclined
+		case st.satisfied[req.ID].Actor != "":
+			state = noticeSatisfied
+		default:
+			continue
+		}
+		if err := s.announceRequirement(ctx, q, r, *r.MergedSha, req, state, authors, box); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Eligibility is who reads and what they may decide (Java
+// ApprovalEligibilityDto).
+type Eligibility struct {
+	Viewer                 *string  `json:"viewer"`
+	HeldRoles              []string `json:"heldRoles"`
+	EligibleRequirementIDs []string `json:"eligibleRequirementIds"`
+}
+
+// EligibilityOf answers the caller's approval roles on the request and
+// the requirements of its fold it qualifies for, open or satisfied (Java
+// ReleaseRequests.java:3513-3557). A fold whose requirements are not read
+// yet lists none.
+func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Caller) (Eligibility, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return Eligibility{}, err
+	}
+	e := Eligibility{HeldRoles: []string{}, EligibleRequirementIDs: []string{}}
+	if c.Principal != "" {
+		e.Viewer = ptr(c.Principal)
+	}
+	a, ok := c.approverOf()
+	if !ok {
+		return e, nil
+	}
+	e.Viewer = ptr(a.name)
+	e.HeldRoles = a.relative(r)
+	if desk := c.deskOf(); desk != "" && !ownProject(r, desk) || r.MergedSha == nil {
+		return e, nil
+	}
+	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: r.ID, Sha: *r.MergedSha})
+	if err != nil {
+		return e, err
+	}
+	authors, err := authorsOf(ctx, q, r)
+	if err != nil {
+		return e, err
+	}
+	for _, row := range rows {
+		req := Requirement{ID: row.RequirementID, Admits: row.Admits, ExcludesAuthors: row.ExcludesAuthors}
+		if qualifies(req, e.HeldRoles, a.names(), authors) {
+			e.EligibleRequirementIDs = append(e.EligibleRequirementIDs, req.ID)
+		}
+	}
+	return e, nil
+}
+
+// ApprovalView is one decision (Java ReleaseRequestApprovalDto).
+type ApprovalView struct {
+	ID        string   `json:"id"`
+	MergedSha string   `json:"mergedSha"`
+	Decision  string   `json:"decision"`
+	Actor     string   `json:"actor"`
+	Note      *string  `json:"note"`
+	DecidedAt string   `json:"decidedAt"`
+	Roles     []string `json:"roles"`
+}
+
+// Approvals answers the request's decisions, newest first.
+func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]ApprovalView, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListApprovals(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ApprovalView, 0, len(rows))
+	for _, a := range rows {
+		roles := a.Roles
+		if len(roles) == 0 {
+			roles = []string{rolePerson}
+		}
+		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, Note: a.Note,
+			DecidedAt: events.Instant(a.DecidedAt), Roles: roles})
+	}
+	return out, nil
+}
+
+// newID is a random UUID (version 4).
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

@@ -38,6 +38,58 @@ type View struct {
 	SourceMoves             []MoveView    `json:"sourceMoves"`
 	CreatedAt               string        `json:"createdAt"`
 	UpdatedAt               string        `json:"updatedAt"`
+
+	// The fold's gates and approval (qits-3377), the Java DTO's names.
+	QualityGates         []QualityGateView `json:"qualityGates"`
+	BuildVerdict         *VerdictView      `json:"buildVerdict"`
+	ApprovalRequired     bool              `json:"approvalRequired"`
+	ApprovalState        *string           `json:"approvalState"`
+	ApprovedBy           *string           `json:"approvedBy"`
+	ApprovedAt           *string           `json:"approvedAt"`
+	ApprovalNote         *string           `json:"approvalNote"`
+	ApprovalRequirements []RequirementView `json:"approvalRequirements"`
+}
+
+// QualityGateView is one gate of the fold (Java ReleaseQualityGateDto).
+// The build's steps are the standing checkout's: GET …/steps reads them.
+type QualityGateView struct {
+	Kind     string   `json:"kind"`
+	Label    string   `json:"label"`
+	Position string   `json:"position"`
+	State    string   `json:"state"`
+	Detail   *string  `json:"detail"`
+	Checks   []string `json:"checks"`
+	RunID    *string  `json:"runId"`
+	Link     *string  `json:"link"`
+}
+
+// VerdictView is the build verdict of the fold (new; Java reads qits-ci's).
+type VerdictView struct {
+	Sha       string  `json:"sha"`
+	State     string  `json:"state"`
+	Reason    *string `json:"reason"`
+	StepRunID *int64  `json:"stepRunId"`
+	Detail    *string `json:"detail"`
+	UpdatedAt string  `json:"updatedAt"`
+}
+
+// RequirementView is one approval requirement of the fold (Java
+// ApprovalRequirementDto).
+type RequirementView struct {
+	ID              string         `json:"id"`
+	Reason          string         `json:"reason"`
+	Admits          []string       `json:"admits"`
+	ExcludesAuthors bool           `json:"excludesAuthors"`
+	Detail          []string       `json:"detail"`
+	Satisfied       bool           `json:"satisfied"`
+	SatisfiedBy     *SatisfiedView `json:"satisfiedBy"`
+}
+
+// SatisfiedView is the approval that satisfied a requirement.
+type SatisfiedView struct {
+	Approver string   `json:"approver"`
+	Roles    []string `json:"roles"`
+	At       string   `json:"at"`
 }
 
 // SourceView is one source. Every source is a named branch: the released
@@ -285,6 +337,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 					MovedBy: m.MovedBy, Reason: m.Reason, MovedAt: events.Instant(m.MovedAt),
 				})
 			}
+		}
+		if err := gatesView(ctx, q, r, &v); err != nil {
+			return nil, err
 		}
 		out = append(out, v)
 	}

@@ -1,0 +1,82 @@
+package requests
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The gates as the Java DTO lists them: kind, label and position.
+var gateOrder = []struct{ kind, label, position string }{
+	{KindAutomations, "Automations", "pre-run-qa"},
+	{KindUpstream, "Upstream releases", "pre-run-qa"},
+	{KindBuild, "Build", "qa-publish"},
+	{KindApproval, "Approval", "qa-publish"},
+}
+
+// gatesView fills v with the gates, the build verdict and the approval of
+// r's fold, as the last evaluation stored them.
+func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
+	v.QualityGates, v.ApprovalRequirements = []QualityGateView{}, []RequirementView{}
+	if r.MergedSha == nil {
+		return nil
+	}
+	sha := *r.MergedSha
+	gates, err := q.ListGates(ctx, store.ListGatesParams{RequestID: r.ID, Sha: sha})
+	if err != nil {
+		return err
+	}
+	for _, g := range gateOrder {
+		for _, row := range gates {
+			if row.Kind == g.kind {
+				v.QualityGates = append(v.QualityGates, QualityGateView{Kind: g.kind, Label: g.label, Position: g.position,
+					State: row.State, Detail: row.Detail, Checks: []string{}})
+			}
+		}
+	}
+	verdict, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return err
+	default:
+		v.BuildVerdict = &VerdictView{Sha: sha, State: verdict.State, Reason: verdict.Reason, StepRunID: verdict.StepRunID,
+			Detail: verdict.Detail, UpdatedAt: events.Instant(verdict.UpdatedAt)}
+	}
+	read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: r.ID, Sha: sha})
+	if err != nil || !read {
+		return err
+	}
+	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: r.ID, Sha: sha})
+	if err != nil {
+		return err
+	}
+	decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: sha})
+	if err != nil {
+		return err
+	}
+	authors, err := authorsOf(ctx, q, r)
+	if err != nil {
+		return err
+	}
+	reqs := make([]Requirement, 0, len(rows))
+	for _, row := range rows {
+		reqs = append(reqs, Requirement{ID: row.RequirementID, Reason: row.Reason, Admits: row.Admits,
+			ExcludesAuthors: row.ExcludesAuthors, Detail: row.Detail})
+	}
+	st := standingOf(reqs, decisions, authors)
+	v.ApprovalRequired, v.ApprovalState = len(reqs) > 0, ptr(st.state)
+	for _, req := range reqs {
+		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail}
+		if d, ok := st.satisfied[req.ID]; ok {
+			rv.Satisfied = true
+			rv.SatisfiedBy = &SatisfiedView{Approver: d.Actor, Roles: d.Roles, At: events.Instant(d.DecidedAt)}
+			v.ApprovedBy, v.ApprovedAt, v.ApprovalNote = &d.Actor, ptr(events.Instant(d.DecidedAt)), d.Note
+		}
+		v.ApprovalRequirements = append(v.ApprovalRequirements, rv)
+	}
+	return nil
+}

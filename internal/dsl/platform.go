@@ -120,6 +120,19 @@ func originChecks(phase Phase) []PlanStep {
 	}
 }
 
+// OriginsCommand is the script of the lockfile origin check as a step:
+// this service's binary, which reads QITS_WORKTREE and QITS_DOMAIN.
+const OriginsCommand = "exec qits-release-service check-lockfile-origins\n"
+
+// OriginsStep is the builtin lockfile origin check as a step a container
+// runs: the service's binary in image, a 0-MB platform step with the fixed
+// limit (feature qits-3377). It keeps the builtin's phase and name.
+func OriginsStep(builtin PlanStep, image string) PlanStep {
+	s := platformStep(builtin.Phase, builtin.Name, OriginsCommand, checkTimeout)
+	s.Image = image
+	return s
+}
+
 // coverageStep is the golden-master coverage check (qits-1940): every
 // operation of docs/openapi.yml has a golden master. It writes the
 // uncovered operations to .qits-reports/, where the reports find them.

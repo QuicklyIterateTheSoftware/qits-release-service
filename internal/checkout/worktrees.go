@@ -224,7 +224,7 @@ func (s *Service) plan(ctx context.Context) error {
 		if !SafeBranch(w.Branch) {
 			err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
 		} else {
-			steps, err = s.stepsOf(ctx, r, *w.WantedSha)
+			steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind == KindFold)
 		}
 		if errors.Is(err, errUnreachable) {
 			w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))
@@ -280,15 +280,15 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 }
 
 // stepsOf are the checkout and dependency steps of the plan r's files at
-// sha compose.
-func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha string) ([]dsl.PlanStep, error) {
+// sha compose, and the build steps too for the fold's worktree (build).
+func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha string, build bool) ([]dsl.PlanStep, error) {
 	plan, err := s.planOf(ctx, r, sha)
 	if err != nil {
 		return nil, err
 	}
 	var steps []dsl.PlanStep
 	for _, ph := range plan.Phases {
-		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies {
+		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build {
 			steps = append(steps, ph.Steps...)
 		}
 	}

@@ -7,6 +7,7 @@ package system
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -58,11 +59,14 @@ type Lease struct {
 	Detail    string
 }
 
-// LogPage is one page of a step's log.
+// LogPage is one page of a step's log: whole lines, each led by docker's
+// RFC 3339 timestamp. qits-system redacts the secrets it knows; this
+// service redacts again before it stores or answers any of it.
 type LogPage struct {
-	Text      string
+	Text string
+	// Truncated says more of the log is there now: ask again with Next.
 	Truncated bool
-	// Next is where the next page starts.
+	// Next is the after of the next page.
 	Next string
 }
 
@@ -81,14 +85,16 @@ type System interface {
 	Step(ctx context.Context, id string) (Lease, bool, error)
 	// EndStep ends a lease; one already gone is no error.
 	EndStep(ctx context.Context, id, reason string) error
-	// LogPage reads a step's log after the line at after ("" from the start).
+	// LogPage reads one page of a step's log after the instant after ("" from
+	// the start).
 	LogPage(ctx context.Context, id, after string) (LogPage, error)
 }
 
-// ErrLogNotConnected is LogPage's answer until the log read is connected:
-// qits-system serves GET /system/api/leases/{id}/log-page (qits-3408), and
-// the leases client gains it with a release of qits-system-golib.
-var ErrLogNotConnected = errors.New("system: the step log cannot be read yet; qits-system-golib has no log-page call in the version pinned here")
+// ErrNoLog is qits-system's 404 to a log page. It has four meanings: no
+// such lease of this service, a lease on no target yet (queued), a
+// container not started yet, or a container already gone. A caller tells
+// them apart by the lease's state (ticket qits-3497).
+var ErrNoLog = errors.New("system: qits-system has no step log for the lease")
 
 // Exists says whether err is qits-system's refusal of a second live lease
 // for one owner ref.
@@ -186,9 +192,16 @@ func (c *Client) EndStep(ctx context.Context, id, reason string) error {
 	return err
 }
 
-// LogPage is not connected yet: it answers ErrLogNotConnected.
-func (c *Client) LogPage(context.Context, string, string) (LogPage, error) {
-	return LogPage{}, ErrLogNotConnected
+// LogPage reads one page of a step's log (GET /leases/{id}/log-page).
+func (c *Client) LogPage(ctx context.Context, id, after string) (LogPage, error) {
+	p, err := c.Leases.LeaseLogPage(ctx, id, after)
+	if errors.Is(err, leases.ErrNoStepLog) {
+		return LogPage{}, fmt.Errorf("%w: %v", ErrNoLog, err)
+	}
+	if err != nil {
+		return LogPage{}, err
+	}
+	return LogPage{Text: p.Text, Truncated: p.Truncated, Next: p.Next}, nil
 }
 
 func leaseOf(l leases.Lease) Lease {

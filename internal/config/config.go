@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,7 +52,15 @@ type Config struct {
 	// CLIPackage and CLIVersion pin the qits CLI the steps may install
 	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
 	CLIPackage, CLIVersion string
+	// ToolsImage is the step image that carries this service's binary, for
+	// the lockfile origin check (QITS_RELEASE_TOOLS_IMAGE): under
+	// qits/build-images/, with a tag or a digest. Empty: the check cannot
+	// run, and no build starts.
+	ToolsImage string
 }
+
+// toolsImageRule is an image under qits/build-images/ with a tag or digest.
+var toolsImageRule = regexp.MustCompile(`^qits/build-images/[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$`)
 
 // ShadowPrefix is the event name prefix when QITS_EVENTSTREAM_NAME_PREFIX
 // is not set: the service runs in shadow unless told otherwise.
@@ -82,6 +91,9 @@ func Load() (Config, error) {
 	}
 	c.Domain = get("QITS_DOMAIN", "")
 	c.CLIPackage, c.CLIVersion = get("QITS_ARTIFACTS_CLI_PACKAGE", ""), get("QITS_ARTIFACTS_CLI_VERSION", "")
+	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", ""); c.ToolsImage != "" && !toolsImageRule.MatchString(c.ToolsImage) {
+		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
+	}
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
 		return Config{}, err
 	}

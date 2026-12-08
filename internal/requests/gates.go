@@ -1,0 +1,527 @@
+package requests
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The gates of a fold, in the order Java's RR.evaluate reads them
+// (ReleaseRequests.java:6706-7238): automations and upstream-in-flight
+// before the build starts, then the build (Java's "ci" gate), then
+// approval. Each has its own state per fold commit.
+const (
+	KindAutomations = "automations"
+	KindUpstream    = "upstream-in-flight"
+	KindBuild       = "ci"
+	KindApproval    = "approval"
+)
+
+// The build verdict states (release_build_verdict), which
+// internal/checkout stores per fold commit.
+const (
+	VerdictWaiting    = "WAITING"
+	VerdictRunning    = "RUNNING"
+	VerdictGreen      = "GREEN"
+	VerdictRed        = "RED"
+	VerdictBlocked    = "BLOCKED"
+	VerdictSuperseded = "SUPERSEDED"
+)
+
+// The approval states of a fold (Java ReleaseRequest.ApprovalState).
+const (
+	ApprovalNotRequired = "NOT_REQUIRED"
+	ApprovalWaiting     = "WAITING"
+	ApprovalApproved    = "APPROVED"
+	ApprovalDeclined    = "DECLINED"
+)
+
+// The decisions on a fold.
+const (
+	DecisionApproved = "APPROVED"
+	DecisionDeclined = "DECLINED"
+)
+
+// The states of an approval requirement's announcement.
+const (
+	noticeOpen      = "OPEN"
+	noticeSatisfied = "SATISFIED"
+	noticeDeclined  = "DECLINED"
+	noticeVoid      = "VOID"
+	// preRunDone marks the fold whose ReleaseRequestChanged (preRun DONE)
+	// went out; it is no requirement.
+	preRunDone = "PRE_RUN_DONE"
+)
+
+// MayBuild says whether the build of r's fold at sha may start: the gates
+// before it (automations, upstream-in-flight) let it. why says what it
+// waits for. The standing checkout asks before it leases a build step.
+func (s *Service) MayBuild(ctx context.Context, requestID, sha string) (ok bool, why string, err error) {
+	q := s.queries()
+	for _, kind := range []string{KindAutomations, KindUpstream} {
+		g, err := q.GetGate(ctx, store.GetGateParams{RequestID: requestID, Sha: sha, Kind: kind})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, "the " + kind + " gate is not read yet", nil
+		}
+		if err != nil {
+			return false, "", err
+		}
+		if g.State != GatePassed && g.State != GateUnknown {
+			return false, "the " + kind + " gate: " + text(g.Detail), nil
+		}
+	}
+	return true, "", nil
+}
+
+// EvaluateAll reads the gates of every request whose fold landed, as
+// Evaluate. A request whose gates cannot be read now is read on the next
+// pass; only a database failure ends it.
+func (s *Service) EvaluateAll(ctx context.Context) error {
+	rows, err := s.queries().ListRequestsToEvaluate(ctx, GateStates)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if err := s.Evaluate(ctx, r.ID); err != nil {
+			if errors.Is(err, ErrGithost) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// facts are what a fold's gates read outside the request's lock: the
+// githost, qits-3378's automations and the downstream closures.
+type facts struct {
+	reqs       []Requirement
+	reqsErr    error
+	automation Gate
+	upstream   Gate
+	verdict    *store.ReleaseBuildVerdict
+}
+
+// Evaluate reads the gates of the request's newest fold and moves the
+// request: REJECTED on a failed automation, a red build or a decline; READY
+// once every gate passed, which hands it to the Releaser at once; else it
+// stays FOLDED, its detail naming what it waits for. Each gate's state is
+// stored per fold commit. A githost that cannot be read answers ErrGithost:
+// the request waits for the next pass.
+func (s *Service) Evaluate(ctx context.Context, id string) error {
+	r, err := s.queries().GetRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(GateStates, r.State) || r.MergedSha == nil {
+		return nil
+	}
+	sha := *r.MergedSha
+	f, err := s.factsOf(ctx, r, sha)
+	if err != nil {
+		return err
+	}
+	var box outbox
+	var ready *View
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(GateStates, cur.State) || cur.MergedSha == nil || *cur.MergedSha != sha {
+			return nil
+		}
+		after, err := s.decide(ctx, q, cur, f, &box)
+		if err != nil {
+			return err
+		}
+		if err := s.saveState(ctx, q, cur, after, &box); err != nil {
+			return err
+		}
+		if after.State == Ready && cur.State != Ready {
+			ready = &View{}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	box.send(ctx)
+	if ready != nil {
+		v, err := s.view(ctx, id)
+		if err != nil {
+			return err
+		}
+		s.releaser().Ready(ctx, v)
+	}
+	return f.reqsErr
+}
+
+// factsOf reads what the gates need from outside the database.
+func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha string) (facts, error) {
+	var f facts
+	f.reqs, f.reqsErr = s.requirementsOf(ctx, r, sha)
+	if f.reqsErr != nil && !errors.Is(f.reqsErr, ErrGithost) {
+		return f, f.reqsErr
+	}
+	g, err := s.automations().Gate(ctx, r, sha)
+	if err != nil {
+		g = Gate{GatePending, "The automations cannot be read now: " + clip(err.Error())}
+	}
+	f.automation = g
+	v, err := s.queries().GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return f, err
+	default:
+		f.verdict = &v
+	}
+	f.upstream, err = s.upstreamGate(ctx, r, f.verdict)
+	return f, err
+}
+
+// decide runs the gates in Java's order and answers the request as they
+// leave it. It stores each gate's state and queues the announcements.
+func (s *Service) decide(ctx context.Context, q *store.Queries, r store.ReleaseRequest, f facts, box *outbox) (store.ReleaseRequest, error) {
+	sha := *r.MergedSha
+	at := now()
+	gates := map[string]Gate{
+		KindAutomations: f.automation,
+		KindUpstream:    f.upstream,
+		KindBuild:       buildGate(f.verdict, sha),
+		KindApproval:    {GatePending, "Waits for the gates before it."},
+	}
+	after := r
+	wait := func(detail string) store.ReleaseRequest {
+		after.State, after.Detail = Folded, ptr(detail)
+		return after
+	}
+	if err := s.voidLeftBehind(ctx, q, r, box); err != nil {
+		return r, err
+	}
+	switch {
+	case f.automation.State == GateFailed:
+		after.State, after.Detail = Rejected, ptr("An automation failed on "+short(sha)+": "+f.automation.Detail)
+	case f.automation.State != GatePassed:
+		after = wait("Waiting for the automations of " + short(sha) + ": " + f.automation.Detail)
+	case f.upstream.State == GatePending:
+		after = wait(f.upstream.Detail)
+	default:
+		if err := s.announcePreRun(ctx, q, r, at, box); err != nil {
+			return r, err
+		}
+		var err error
+		after, err = s.afterBuild(ctx, q, r, f, gates, box)
+		if err != nil {
+			return r, err
+		}
+	}
+	for kind, g := range gates {
+		if err := q.UpsertGate(ctx, store.UpsertGateParams{RequestID: r.ID, Sha: sha, Kind: kind, State: g.State,
+			Detail: ptr(clip(g.Detail)), UpdatedAt: at}); err != nil {
+			return r, err
+		}
+	}
+	return after, nil
+}
+
+// afterBuild runs the build gate, the approval and the last holds.
+func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.ReleaseRequest, f facts, gates map[string]Gate, box *outbox) (store.ReleaseRequest, error) {
+	sha := *r.MergedSha
+	after := r
+	wait := func(detail string) (store.ReleaseRequest, error) {
+		after.State, after.Detail = Folded, ptr(detail)
+		return after, nil
+	}
+	build := gates[KindBuild]
+	switch {
+	case build.State == GateFailed:
+		after.State, after.Detail = Rejected, ptr(build.Detail)
+		return after, nil
+	case build.State != GatePassed:
+		return wait(build.Detail)
+	case f.reqsErr != nil:
+		gates[KindApproval] = Gate{GatePending, "The approval requirements are read once the githost answers."}
+		return wait("Waiting for the githost to read the approval requirements of " + short(sha) + ".")
+	}
+	decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: sha})
+	if err != nil {
+		return r, err
+	}
+	authors, err := authorsOf(ctx, q, r)
+	if err != nil {
+		return r, err
+	}
+	st := standingOf(f.reqs, decisions, authors)
+	if err := s.announceRequirements(ctx, q, r, f.reqs, st, authors, box); err != nil {
+		return r, err
+	}
+	gates[KindApproval] = st.gate()
+	switch st.state {
+	case ApprovalDeclined:
+		after.State, after.Detail = Rejected, ptr(st.declined)
+		return after, nil
+	case ApprovalWaiting:
+		return wait("Waiting for approval of " + short(sha) + ": " + st.open())
+	}
+	others, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: r.RepoID, States: []string{Ready}})
+	if err != nil {
+		return r, err
+	}
+	for _, o := range others {
+		if o.ID != r.ID {
+			return wait("Waiting for " + o.QualifiedID + ", an earlier release of this repository, to finish.")
+		}
+	}
+	if r.FoldOwedAt != nil {
+		return wait("Waiting for the fold to be made again: a source changed.")
+	}
+	after.State, after.Detail = Ready, nil
+	return after, nil
+}
+
+// buildGate is the build verdict of the fold as a gate.
+func buildGate(v *store.ReleaseBuildVerdict, sha string) Gate {
+	if v == nil {
+		return Gate{GatePending, "Waiting for the build of " + short(sha) + " to start."}
+	}
+	detail := text(v.Detail)
+	switch v.State {
+	case VerdictGreen:
+		return Gate{GatePassed, "The build of " + short(sha) + " passed."}
+	case VerdictRed:
+		return Gate{GateFailed, "The build of " + short(sha) + " failed (" + text(v.Reason) + "): " + detail}
+	case VerdictBlocked:
+		return Gate{GatePending, "The build of " + short(sha) + " is blocked: " + detail}
+	case VerdictRunning:
+		return Gate{GatePending, "Building " + short(sha) + "."}
+	}
+	return Gate{GatePending, "Waiting for the build of " + short(sha) + " to start: " + detail}
+}
+
+// saveState stores the request's state and detail when they changed, and
+// announces a state move.
+func (s *Service) saveState(ctx context.Context, q *store.Queries, before, after store.ReleaseRequest, box *outbox) error {
+	if before.State == after.State && text(before.Detail) == text(after.Detail) {
+		return nil
+	}
+	after.UpdatedAt = now()
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: after.ID, State: after.State, Detail: after.Detail, UpdatedAt: after.UpdatedAt}); err != nil {
+		return err
+	}
+	if before.State == after.State {
+		return nil
+	}
+	return s.announceState(ctx, q, after, before.State, box)
+}
+
+// standing is a fold's approval: each requirement satisfied, open or
+// declined by the newest decision of each actor (Java ApprovalStanding,
+// AS:93-175).
+type standing struct {
+	state     string
+	satisfied map[string]store.ReleaseApproval
+	declinedR map[string]bool
+	declined  string
+	reqs      []Requirement
+}
+
+func standingOf(reqs []Requirement, decisions []store.ReleaseApproval, authors []string) standing {
+	st := standing{satisfied: map[string]store.ReleaseApproval{}, declinedR: map[string]bool{}, reqs: reqs}
+	newest := map[string]store.ReleaseApproval{}
+	var order []string
+	for _, d := range decisions {
+		if _, seen := newest[d.Actor]; !seen {
+			order = append(order, d.Actor)
+		}
+		newest[d.Actor] = d
+	}
+	for _, req := range reqs {
+		for _, actor := range order {
+			d := newest[actor]
+			if !qualifies(req, d.Roles, []string{d.Actor}, authors) {
+				continue
+			}
+			switch d.Decision {
+			case DecisionDeclined:
+				st.declinedR[req.ID] = true
+				if st.declined == "" {
+					st.declined = "Declined by " + d.Actor
+					if d.Note != nil && *d.Note != "" {
+						st.declined += ": " + *d.Note
+					}
+				}
+			case DecisionApproved:
+				if _, ok := st.satisfied[req.ID]; !ok {
+					st.satisfied[req.ID] = d
+				}
+			}
+		}
+	}
+	switch {
+	case len(reqs) == 0:
+		st.state = ApprovalNotRequired
+	case len(st.declinedR) > 0:
+		st.state = ApprovalDeclined
+	case len(st.satisfied) == len(reqs):
+		st.state = ApprovalApproved
+	default:
+		st.state = ApprovalWaiting
+	}
+	return st
+}
+
+// open names the requirements no approval satisfies yet.
+func (st standing) open() string {
+	var out []string
+	for _, r := range st.openReqs() {
+		out = append(out, r.ID+" ("+r.Reason+") admits "+strings.Join(r.Admits, ", "))
+	}
+	return strings.Join(out, "; ")
+}
+
+func (st standing) openReqs() []Requirement {
+	var out []Requirement
+	for _, r := range st.reqs {
+		if _, ok := st.satisfied[r.ID]; !ok && !st.declinedR[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// gate is the approval as a gate (Java ApprovalGate.java:52-68).
+func (st standing) gate() Gate {
+	switch st.state {
+	case ApprovalNotRequired:
+		return Gate{GatePassed, "No approval is required."}
+	case ApprovalApproved:
+		var by []string
+		for _, r := range st.reqs {
+			if d := st.satisfied[r.ID]; !slices.Contains(by, d.Actor) {
+				by = append(by, d.Actor)
+			}
+		}
+		return Gate{GatePassed, "Approved by " + strings.Join(by, ", ") + "."}
+	case ApprovalDeclined:
+		return Gate{GateFailed, st.declined}
+	}
+	return Gate{GatePending, "Waiting for approval: " + st.open()}
+}
+
+// authorsOf are the request's authors: who added its branches (Java
+// ApprovalNotices.java:245-255).
+func authorsOf(ctx context.Context, q *store.Queries, r store.ReleaseRequest) ([]string, error) {
+	sources, err := q.ListSources(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	authors := []string{}
+	for _, src := range sources {
+		if src.Branch != r.MainBranch && src.AddedBy != nil && !slices.Contains(authors, *src.AddedBy) {
+			authors = append(authors, *src.AddedBy)
+		}
+	}
+	return authors, nil
+}
+
+// announceRequirements announces each requirement's state on the fold,
+// once per state: OPEN when the fold reaches the approval, SATISFIED or
+// DECLINED as decisions come.
+func (s *Service) announceRequirements(ctx context.Context, q *store.Queries, r store.ReleaseRequest, reqs []Requirement,
+	st standing, authors []string, box *outbox) error {
+	for _, req := range reqs {
+		state := noticeOpen
+		switch {
+		case st.declinedR[req.ID]:
+			state = noticeDeclined
+		case st.satisfied[req.ID].Actor != "":
+			state = noticeSatisfied
+		}
+		if err := s.announceRequirement(ctx, q, r, *r.MergedSha, req, state, authors, box); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// announceRequirement announces one requirement's state once.
+func (s *Service) announceRequirement(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, req Requirement,
+	state string, authors []string, box *outbox) error {
+	at := now()
+	fresh, err := q.InsertNotice(ctx, store.InsertNoticeParams{RequestID: r.ID, Sha: sha, RequirementID: req.ID, State: state, AnnouncedAt: at})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !fresh {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	project := r.ProjectID
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		project = *r.ProjectSlug
+	}
+	e := events.ApprovalRequirementChanged{
+		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
+		MergedSha: sha, RequirementID: req.ID, Reason: req.Reason, Admits: nonNil(req.Admits), ExcludesAuthors: req.ExcludesAuthors,
+		Authors: nonNil(authors), State: state, ChangedAt: events.Instant(at),
+	}
+	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameApprovalRequirementChanged, at, e) })
+	return nil
+}
+
+// voidLeftBehind announces VOID, once, for every requirement announced at
+// an older fold of the request (Java ApprovalNotices.java:158-216).
+func (s *Service) voidLeftBehind(ctx context.Context, q *store.Queries, r store.ReleaseRequest, box *outbox) error {
+	left, err := q.ListNoticesLeftBehind(ctx, store.ListNoticesLeftBehindParams{RequestID: r.ID, Sha: *r.MergedSha})
+	if err != nil {
+		return err
+	}
+	for _, n := range left {
+		if n.RequirementID == "" {
+			continue
+		}
+		req := Requirement{ID: n.RequirementID, Reason: "the fold moved on", Admits: []string{}}
+		if err := s.announceRequirement(ctx, q, r, n.Sha, req, noticeVoid, nil, box); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// announcePreRun publishes ReleaseRequestChanged with preRun DONE once per
+// fold, when the gates before the build let it start (Java
+// RR.evaluate:6936-6956). Under the shadow prefix no listener acts on it.
+func (s *Service) announcePreRun(ctx context.Context, q *store.Queries, r store.ReleaseRequest, at time.Time, box *outbox) error {
+	fresh, err := q.InsertNotice(ctx, store.InsertNoticeParams{RequestID: r.ID, Sha: *r.MergedSha, RequirementID: "", State: preRunDone, AnnouncedAt: at})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !fresh {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	sources, err := q.ListSources(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	e := events.Changed{
+		ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestID: r.ID,
+		ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
+		ChangedAt: events.Instant(at), Priority: priorityOfSources(sources), PreRun: "DONE",
+	}
+	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameChanged, at, e) })
+	return nil
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

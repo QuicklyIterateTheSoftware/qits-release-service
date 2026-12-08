@@ -43,17 +43,26 @@ const (
 	Conflicted = "CONFLICTED"
 	// SourceMissing: a source is not in the githost.
 	SourceMissing = "SOURCE_MISSING"
+	// Rejected: the fold's build is red, an automation failed, or an
+	// approver declined it (qits-3377). A push folds again; a decline is
+	// also lifted by the same approver's approval.
+	Rejected = "REJECTED"
+	// Ready: the fold passed every gate and waits for its release, which
+	// feature qits-3379 makes (the Java state READY). A push folds again.
+	Ready = "READY"
 	// Withdrawn is the end: nothing more happens.
 	Withdrawn = "WITHDRAWN"
 )
 
 var (
 	// OpenStates are the states a source may join, move or leave in.
-	OpenStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing}
+	OpenStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready}
 	// FoldStates are the states a request folds in.
-	FoldStates = []string{Pending, Folded, Conflicted, SourceMissing}
+	FoldStates = []string{Pending, Folded, Conflicted, SourceMissing, Rejected, Ready}
+	// GateStates are the states whose fold's gates are read: a fold landed.
+	GateStates = []string{Folded, Rejected, Ready}
 	// AllStates are every state, for the list filter.
-	AllStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Withdrawn}
+	AllStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Withdrawn}
 )
 
 // Priorities, lowest first. A source that states none is MEDIUM.
@@ -85,6 +94,11 @@ type Service struct {
 	Githost Githost
 	Events  *events.Publisher
 	Log     *slog.Logger
+	// The seams of the gates (qits-3377); each is a stand-in when nil:
+	// NoAutomations, UnknownDownstream and HoldAtReady.
+	Automations Automations
+	Downstream  Downstream
+	Releaser    Releaser
 
 	// folding serialises the folds of one request in this process.
 	folding sync.Map
@@ -113,11 +127,20 @@ var ErrGithost = errors.New("the githost could not be read")
 type Caller struct {
 	// Principal is the caller's name: preferred_username, else sub.
 	Principal string
-	Roles     []string
+	// Subject is the token's sub.
+	Subject string
+	// Roles are the token's groups.
+	Roles []string
 	// Project is an agent token's project claim.
 	Project string
 	// GitRefs are the refs an agent token may push.
 	GitRefs []string
+	// ContextKind is a commissioned token's context_kind (workspace,
+	// desk-delivery, …); "" for a person's.
+	ContextKind string
+	// CredentialType is the idp's credential_type ("cli" for a person's
+	// sign-in from the CLI).
+	CredentialType string
 }
 
 // CallerFrom reads the caller off the checked claims of the request.
@@ -126,7 +149,7 @@ func CallerFrom(ctx context.Context) Caller {
 	if c == nil {
 		return Caller{}
 	}
-	out := Caller{Principal: c.Subject, Roles: c.Groups}
+	out := Caller{Principal: c.Subject, Subject: c.Subject, Roles: c.Groups}
 	parts := strings.Split(c.Raw, ".")
 	if len(parts) != 3 {
 		return out
@@ -136,15 +159,18 @@ func CallerFrom(ctx context.Context) Caller {
 		return out
 	}
 	var claims struct {
-		Username string   `json:"preferred_username"`
-		Project  string   `json:"project"`
-		GitRefs  []string `json:"git_refs"`
+		Username       string   `json:"preferred_username"`
+		Project        string   `json:"project"`
+		GitRefs        []string `json:"git_refs"`
+		ContextKind    string   `json:"context_kind"`
+		CredentialType string   `json:"credential_type"`
 	}
 	if json.Unmarshal(raw, &claims) == nil {
 		if claims.Username != "" {
 			out.Principal = claims.Username
 		}
 		out.Project, out.GitRefs = claims.Project, claims.GitRefs
+		out.ContextKind, out.CredentialType = claims.ContextKind, claims.CredentialType
 	}
 	return out
 }

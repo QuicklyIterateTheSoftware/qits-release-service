@@ -70,11 +70,12 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	if stores != 1 {
 		t.Fatalf("the object store was made %d times", stores)
 	}
-	if f.stateOf(r.ID, checkout.KindFold, "check lockfile origins") != checkout.StepOwed {
-		t.Fatal("the lockfile check is not owed")
+	if f.stateOf(r.ID, checkout.KindFold, "check lockfile origins") != checkout.StepSucceeded {
+		t.Fatal("the lockfile check did not pass")
 	}
 	for _, l := range f.sys.leaseList() {
-		if l.MemoryMB != 0 || !strings.HasPrefix(l.WorkKey, "rel-") {
+		build := strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/")
+		if l.MemoryMB != map[bool]int{true: 100}[build] || !strings.HasPrefix(l.WorkKey, "rel-") {
 			t.Fatalf("a lease of %d MB on %s", l.MemoryMB, l.WorkKey)
 		}
 	}

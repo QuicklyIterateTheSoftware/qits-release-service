@@ -327,3 +327,26 @@ func TestStartExitCodes(t *testing.T) {
 		t.Fatal("SIGTERM did not stop it")
 	}
 }
+
+// The binary's one command runs the lockfile origin check, and only when
+// it is named.
+func TestTheOriginsCommand(t *testing.T) {
+	fold := t.TempDir() + "/fold"
+	if err := os.MkdirAll(fold, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{"QITS_WORKTREE": fold, "QITS_DOMAIN": "example.org"}
+	getenv := func(k string) string { return vars[k] }
+	if _, ok := command(nil, getenv); ok {
+		t.Fatal("no command named")
+	}
+	if _, ok := command([]string{"serve"}, getenv); ok {
+		t.Fatal("another word is no command")
+	}
+	if code, ok := command([]string{"check-lockfile-origins"}, getenv); !ok || code != 0 {
+		t.Fatalf("an empty worktree: %d %v", code, ok)
+	}
+	if code, ok := command([]string{"check-lockfile-origins", "/etc"}, getenv); !ok || code != 2 {
+		t.Fatalf("an argument: %d %v", code, ok)
+	}
+}

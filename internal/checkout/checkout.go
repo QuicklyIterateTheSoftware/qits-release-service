@@ -58,9 +58,11 @@ const (
 
 	// Waiting: moved; its steps are not planned yet.
 	Waiting = "WAITING"
-	// InCheckout and InDependencies: a step of that phase is next or runs.
+	// InCheckout, InDependencies and InBuild: a step of that phase is next
+	// or runs. Only the fold's worktree builds.
 	InCheckout     = "CHECKOUT"
 	InDependencies = "DEPENDENCIES"
+	InBuild        = "BUILD"
 	// Ready: every step of its newest move is done.
 	Ready = "READY"
 	// Failed: a step of its newest move failed, or it cannot be planned.
@@ -101,6 +103,15 @@ type Credentials interface {
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }
 
+// Gates are the gates of a fold, which decide when its build may start and
+// what its verdict means for the request. *requests.Service is one.
+type Gates interface {
+	// MayBuild says whether the gates before the build let it start.
+	MayBuild(ctx context.Context, requestID, sha string) (ok bool, why string, err error)
+	// EvaluateAll reads every fold's gates again and moves its request.
+	EvaluateAll(ctx context.Context) error
+}
+
 // Service runs the standing checkouts.
 type Service struct {
 	DB      *db.Pool
@@ -111,7 +122,14 @@ type Service struct {
 	// it when the step's lease ends.
 	Credentials Credentials
 	Platform    Platform
-	Log         *slog.Logger
+	// Gates decide when a fold's build starts, and read its verdict.
+	Gates Gates
+	// ToolsImage is the image, under qits/build-images/, that carries this
+	// service's binary for the lockfile origin check
+	// (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a
+	// worktree fails at it: no build starts before it passed.
+	ToolsImage string
+	Log        *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// Now is the clock; time.Now when nil.
@@ -151,7 +169,7 @@ func (s *Service) maxAttempts() int32 {
 // steps. It answers the first error the database gave; every other failure
 // is stored on its row and tried again on a later pass.
 func (s *Service) Pass(ctx context.Context) error {
-	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.revoke} {
+	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.verdicts, s.revoke} {
 		if err := phase(ctx); err != nil {
 			return err
 		}

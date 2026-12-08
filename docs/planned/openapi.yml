@@ -38,6 +38,24 @@ components:
               state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT]}
               detail: {type: string, nullable: true}
               updatedAt: {type: string, format: date-time}
+    ReleaseStepLogPageDto:
+      type: object
+      required: [stepRunId, text, truncated, next, source]
+      properties:
+        stepRunId:
+          type: integer
+          format: int64
+        text:
+          type: string
+          description: Whole lines, each led by docker's RFC 3339 timestamp; bearers redacted.
+        truncated:
+          type: boolean
+        next:
+          type: string
+          description: The after of the next page.
+        source:
+          type: string
+          enum: [LEASE, STORED]
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -1599,6 +1617,58 @@ paths:
           description: Not Allowed
         "404":
           description: No such request in the repository
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log:
+    get:
+      summary: One page of a step run's log
+      description: "The lines of the step's log after the instant after (RFC 3339; none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next as the after of the next page, and truncated says more is there now. A step still waiting for its lease or its container answers an empty page, not an error. Once the container is gone, a failed step answers the tail kept when it failed (source STORED, at most 64 KiB), and any other step an empty page. 404 for a step run the request does not have, 400 for an after that is no instant, 503 when qits-system cannot be read. New with qits-3377."
+      operationId: getReleaseRequestStepLog
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stepRunId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: after
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseStepLogPageDto"
+        "400":
+          description: after is no RFC 3339 instant
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request or step run
+        "503":
+          description: qits-system cannot be read
       tags:
         - Release Request Controller
       security:

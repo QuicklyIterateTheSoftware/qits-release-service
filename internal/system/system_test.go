@@ -68,8 +68,9 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		"POST /system/api/leases":                    reply(201, `{"id":"l1","ownerRef":"step-1-1","state":"QUEUED"}`),
 		"GET /system/api/leases": reply(200, `[{"id":"l0","ownerRef":"step-1-1","state":"ENDED"},`+
 			`{"id":"l2","ownerRef":"other","state":"RUNNING"},{"id":"l1","ownerRef":"step-1-1","state":"RUNNING"}]`),
-		"GET /system/api/leases/l1":    reply(200, exited),
-		"DELETE /system/api/leases/l1": reply(200, exited),
+		"GET /system/api/leases/l1":          reply(200, exited),
+		"DELETE /system/api/leases/l1":       reply(200, exited),
+		"GET /system/api/leases/l1/log-page": reply(200, `{"leaseId":"l1","text":"2026-12-08T10:00:00Z hello\n","truncated":true,"next":"2026-12-08T10:00:00Z"}`),
 	}}
 	c := f.serve(t)
 	v, err := c.HoldVolume(ctx, "rel-a-rr-1")
@@ -115,14 +116,16 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 	if err := c.ReleaseVolume(ctx, "rel-gone"); err != nil {
 		t.Fatalf("releasing a volume not held: %v", err)
 	}
-	if _, err := c.LogPage(ctx, "l1", ""); !errors.Is(err, system.ErrLogNotConnected) {
-		t.Fatalf("the log read is a stub: %v", err)
+	page, err := c.LogPage(ctx, "l1", "2026-12-08T09:00:00Z")
+	if err != nil || page.Text != "2026-12-08T10:00:00Z hello\n" || !page.Truncated || page.Next != "2026-12-08T10:00:00Z" {
+		t.Fatalf("%v %+v", err, page)
 	}
 	want := []string{
 		"PUT /system/api/work-volumes/rel-a-rr-1?", "POST /system/api/leases?", "GET /system/api/leases?",
 		"GET /system/api/leases?", "GET /system/api/leases/l1?", "GET /system/api/leases/gone?",
 		"DELETE /system/api/leases/l1?reason=superseded", "DELETE /system/api/leases/gone?reason=superseded",
 		"DELETE /system/api/work-volumes/rel-a-rr-1?", "DELETE /system/api/work-volumes/rel-gone?",
+		"GET /system/api/leases/l1/log-page?after=2026-12-08T09%3A00%3A00Z",
 	}
 	if strings.Join(f.asked, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("asked:\n%s", strings.Join(f.asked, "\n"))
@@ -138,6 +141,7 @@ func TestRefusals(t *testing.T) {
 		"GET /system/api/leases":                reply(503, ``),
 		"GET /system/api/leases/l1":             reply(500, ``),
 		"DELETE /system/api/leases/l1":          reply(403, `{"code":"NOT_YOUR_LEASE"}`),
+		"GET /system/api/leases/l2/log-page":    reply(409, `{"code":"TARGET_UNAVAILABLE"}`),
 	}}
 	c := f.serve(t)
 	if _, err := c.HoldVolume(ctx, "rel-x"); err == nil || system.Permanent(err) || system.Exists(err) {
@@ -156,6 +160,13 @@ func TestRefusals(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	if err := c.EndStep(ctx, "l1", ""); !system.Permanent(err) {
+		t.Fatalf("%v", err)
+	}
+	// The log page's 404 is "no log", whatever its four meanings; other refusals stay themselves.
+	if _, err := c.LogPage(ctx, "l1", ""); !errors.Is(err, system.ErrNoLog) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := c.LogPage(ctx, "l2", ""); err == nil || errors.Is(err, system.ErrNoLog) {
 		t.Fatalf("%v", err)
 	}
 	if system.Permanent(errors.New("plain")) || system.Exists(nil) {

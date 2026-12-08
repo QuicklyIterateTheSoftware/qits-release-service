@@ -158,8 +158,10 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	env["QITS_CI_SHA"] = run.Sha
 	return system.StepLease{
 		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
-		// Checkout and dependency steps never wait for build memory: a
-		// lease of 0 MB runs at once, with qits-system's fixed limit.
-		User: step.User, Env: env, MemoryMB: 0,
+		// A build step asks the memory it declares, in MB of the release
+		// pool; qits-system queues the lease until that much is free.
+		// Checkout and dependency steps declare none: a lease of 0 MB runs
+		// at once, with qits-system's fixed limit.
+		User: step.User, Env: env, MemoryMB: step.MemoryMB,
 	}, nil
 }

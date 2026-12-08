@@ -18,6 +18,17 @@ import (
 // The step runs again, as one whose lease was lost.
 const storeChanged = 3
 
+// Why a step failed, or why an owed step blocks the build: the verdict's
+// reason (release_step_run.failure).
+const (
+	FailMemory       = "MEMORY"
+	FailStep         = "STEP_FAILED"
+	FailLeaseRefused = "LEASE_REFUSED"
+	FailLeaseLost    = "LEASE_LOST"
+	FailPlan         = "PLAN"
+	FailBuildkit     = "BUILDKIT"
+)
+
 // The reasons a lease is ended with.
 const (
 	// ReasonSuperseded ends a step whose worktree moved on, or whose request ended.
@@ -109,10 +120,34 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		return true, s.saveStep(ctx, run)
 	}
 	if err != nil {
-		return false, s.fail(ctx, w, run, err.Error())
+		return false, s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	if step.Builtin != "" {
+	switch {
+	case step.Builtin == dsl.BuiltinLockfileOrigins:
+	case step.Builtin != "":
 		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
+	case step.Buildkit:
+		// A build step that builds images needs BuildKit and a registry
+		// credential, and no build step gets a token: it is owed, and the
+		// fold's verdict is BLOCKED.
+		if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {
+			return false, err
+		}
+		return false, s.finish(ctx, run, StepOwed, buildkitDetail)
+	}
+	if step.Phase == dsl.Build {
+		ok, why, err := s.Gates.MayBuild(ctx, r.ID, run.Sha)
+		if err != nil {
+			return true, err
+		}
+		if !ok {
+			detail := clip("Waiting for the gates before the build: " + why)
+			if run.Detail == nil || *run.Detail != detail {
+				run.Detail = &detail
+				return true, s.saveStep(ctx, run)
+			}
+			return true, nil
+		}
 	}
 	if skip, why, err := s.unchanged(ctx, r, *w, run, step); err != nil || skip {
 		if err != nil {
@@ -128,9 +163,13 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 // whose answer was lost is found, not made twice.
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) error {
+	step, err := s.runnable(step)
+	if err != nil {
+		return s.fail(ctx, w, run, FailPlan, err.Error())
+	}
 	l, err := s.lease(r, v, *w, run, step, ownerRef)
 	if err != nil {
-		return s.fail(ctx, w, run, err.Error())
+		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
 	if getsToken(step) {
 		// A token of the step's own, never the service's bearer. One from an
@@ -165,7 +204,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
 		return s.saveStep(ctx, run)
 	case system.Permanent(err):
-		return s.fail(ctx, w, run, "qits-system refused the step's lease: "+err.Error())
+		return s.fail(ctx, w, run, FailLeaseRefused, "qits-system refused the step's lease: "+err.Error())
 	default:
 		run.Detail = ptr(clip("qits-system did not answer the lease; it is asked again: " + err.Error()))
 		return s.saveStep(ctx, run)
@@ -188,7 +227,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 			return true, nil
 		}
 		if err != nil {
-			return false, s.fail(ctx, w, run, err.Error())
+			return false, s.fail(ctx, w, run, FailPlan, err.Error())
 		}
 		return true, s.ask(ctx, r, v, w, run, step, *run.OwnerRef)
 	}
@@ -285,17 +324,23 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if *l.ExitCode == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
 		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
 	}
-	why := fmt.Sprintf("it exited with %d", *l.ExitCode)
+	why, failure := fmt.Sprintf("it exited with %d", *l.ExitCode), FailStep
 	if l.OOMKilled {
-		why += ": the kernel killed it for its memory"
+		why, failure = why+": the kernel killed it for its memory", FailMemory
 	}
-	page, err := s.System.LogPage(ctx, l.ID, "")
+	// The tail is read now, before the lease ends and its container goes.
+	log, err := s.readLog(ctx, l.ID)
 	if err != nil {
 		why += "; its log cannot be read here (" + err.Error() + ")"
-	} else if tail := lastLines(page.Text, 20); tail != "" {
+	} else if tail := lastLines(log, 20); tail != "" {
 		why += "; its log ends:\n" + tail
 	}
-	return false, s.fail(ctx, w, run, why)
+	if log != "" {
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(logTail(log))}); err != nil {
+			return false, err
+		}
+	}
+	return false, s.fail(ctx, w, run, failure, why)
 }
 
 // lost runs a step again whose lease ended without a verdict, at most
@@ -304,16 +349,20 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 // steps keep their order.
 func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) (requeued bool, err error) {
 	if run.Attempt >= s.maxAttempts() {
-		return false, s.fail(ctx, w, run, fmt.Sprintf("the runner lost the step %d times; the last time %s", run.Attempt, why))
+		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", run.Attempt, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
 	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt = StepQueued, run.Attempt+1, nil, nil, nil
 	return true, s.saveStep(ctx, run)
 }
 
-// fail fails a step. When it belongs to the worktree's newest move, the
-// worktree fails and the rest of that move is skipped.
-func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) error {
+// fail fails a step for failure (FailMemory, …). When it belongs to the
+// worktree's newest move, the worktree fails and the rest of that move is
+// skipped.
+func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, failure, why string) error {
+	if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: &failure}); err != nil {
+		return err
+	}
 	if err := s.finish(ctx, run, StepFailed, why); err != nil {
 		return err
 	}
@@ -371,9 +420,9 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 	state := Ready
 	for _, run := range live {
 		if run.Generation == w.Generation {
-			state = InDependencies
-			if run.Phase == string(dsl.Checkout) {
-				state = InCheckout
+			state = map[string]string{string(dsl.Checkout): InCheckout, string(dsl.Dependencies): InDependencies}[run.Phase]
+			if state == "" {
+				state = InBuild
 			}
 			break
 		}
@@ -438,11 +487,27 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 
 // owedDetail says why a builtin did not run and what must run it.
 func owedDetail(step dsl.PlanStep) string {
-	if step.Builtin == dsl.BuiltinLockfileOrigins {
-		return "Owed: qits-release checks the lockfile origins on the worktree's files, which it cannot read on the volume yet; " +
-			"no build may start before it has passed (" + step.Feature + ")."
-	}
 	return "Owed: a builtin qits-release does itself; " + step.Feature + " brings it."
+}
+
+// buildkitDetail is why a build step that builds images does not run.
+const buildkitDetail = "Owed: this step builds images through BuildKit, which needs BUILDKIT_HOST and a registry credential, " +
+	"and no build step gets a token or a credential (it runs the repository's code). The build is BLOCKED until a builder " +
+	"that needs no credential in the step is provided."
+
+// runnable is the step as a container runs it: the lockfile origin check
+// becomes a 0-MB platform step that runs this service's binary in
+// ToolsImage. It gets no token: getsToken names the platform's checkout
+// alone.
+func (s *Service) runnable(step dsl.PlanStep) (dsl.PlanStep, error) {
+	if step.Builtin != dsl.BuiltinLockfileOrigins {
+		return step, nil
+	}
+	if s.ToolsImage == "" {
+		return step, fmt.Errorf("the lockfile origin check cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), " +
+			"and no build may start before it passed")
+	}
+	return dsl.OriginsStep(step, s.ToolsImage), nil
 }
 
 // bearer is anything shaped like a JWT or a commissioned qits-idp token: a
@@ -473,4 +538,53 @@ func int32Of(v *int) *int32 {
 	}
 	n := int32(*v)
 	return &n
+}
+
+// The bounds of a step's log as this service reads it.
+const (
+	// maxLogPages is the most pages one read follows (1 MiB each).
+	maxLogPages = 16
+	// maxLogTail is the most of a failed step's log kept with its run.
+	maxLogTail = 64 << 10
+)
+
+// readLog reads a step's log from the start, page by page, as far as
+// qits-system has it now, and answers the newest part of at most
+// maxLogTail bytes, redacted. A step that exited still has its container,
+// so it is read before its lease ends. qits-system may drop lines at a
+// page boundary (ticket qits-3497).
+func (s *Service) readLog(ctx context.Context, leaseID string) (string, error) {
+	var b strings.Builder
+	after := ""
+	for range maxLogPages {
+		p, err := s.System.LogPage(ctx, leaseID, after)
+		if err != nil {
+			return logTail(b.String()), err
+		}
+		b.WriteString(p.Text)
+		if b.Len() > 2*maxLogTail {
+			kept := logTail(b.String())
+			b.Reset()
+			b.WriteString(kept)
+		}
+		if !p.Truncated || p.Next == "" || p.Next == after {
+			break
+		}
+		after = p.Next
+	}
+	return logTail(b.String()), nil
+}
+
+// logTail is the newest whole lines of log, at most maxLogTail bytes,
+// every bearer redacted.
+func logTail(log string) string {
+	log = redact(log)
+	if len(log) <= maxLogTail {
+		return log
+	}
+	log = log[len(log)-maxLogTail:]
+	if i := strings.IndexByte(log, '\n'); i >= 0 {
+		log = log[i+1:]
+	}
+	return log
 }

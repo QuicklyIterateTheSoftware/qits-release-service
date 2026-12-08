@@ -19,7 +19,7 @@ import (
 // The number of routes per Java controller. A route added or lost in a
 // table fails here first.
 var wantCounts = map[string]int{
-	"ReleaseRequestController":         25, // 23 of Java, 2 of qits-3376
+	"ReleaseRequestController":         26, // 23 of Java, 2 of qits-3376, 1 of qits-3377
 	"ProjectReleaseRequestsController": 2,
 	"BranchDeliveriesController":       1,
 }
@@ -45,8 +45,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 28 {
-		t.Errorf("%d tables and %d routes, want %d and 28", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 29 {
+		t.Errorf("%d tables and %d routes, want %d and 29", len(api.Tables), total, len(wantCounts))
 	}
 }
 
@@ -98,14 +98,14 @@ func stubs() map[string]http.Handler {
 	return out
 }
 
-// The implemented routes are exactly those of qits-3375 and qits-3376.
+// The implemented routes are exactly those of qits-3375 to qits-3377.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	handlers := api.Handlers(nil, nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375" || r.Task == "qits-3376"; ok != want {
+			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377"; ok != want {
 				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
 			}
 			if ok {
@@ -196,9 +196,9 @@ func TestNarrowRoutes(t *testing.T) {
 		want               int
 	}{
 		{"POST", "/release/api/repositories/r/release-requests/1/approve", api.Desk, http.StatusForbidden},
-		{"POST", "/release/api/repositories/r/release-requests/1/approve", api.Agent, http.StatusNotImplemented},
+		{"POST", "/release/api/repositories/r/release-requests/1/approve", api.Agent, implemented},
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Agent, http.StatusForbidden},
-		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, http.StatusNotImplemented},
+		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, implemented},
 		{"PUT", "/release/api/repositories/r/release-requests/1/deploy-hold", api.Desk, http.StatusNotImplemented},
 		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, implemented},
 		{"GET", "/release/api/repositories/r/release-requests/1/commits", api.CIRun, implemented},

@@ -159,3 +159,20 @@ func TestLoadRefusesABadDuration(t *testing.T) {
 		}
 	}
 }
+
+// The tools image is optional, and when set it is a build image with a tag
+// or a digest.
+func TestToolsImage(t *testing.T) {
+	set(t)
+	for v, ok := range map[string]bool{
+		"": true, "qits/build-images/release-tools:2026.1208.1": true,
+		"qits/build-images/release-tools@sha256:" + strings.Repeat("a", 64): true,
+		"qits/qits-release:latest": false, "qits/build-images/release-tools": false, "qits/build-images/x:$(id)": false,
+	} {
+		t.Setenv("QITS_RELEASE_TOOLS_IMAGE", v)
+		c, err := Load()
+		if (err == nil) != ok || err == nil && c.ToolsImage != v {
+			t.Errorf("%q: %v %q", v, err, c.ToolsImage)
+		}
+	}
+}

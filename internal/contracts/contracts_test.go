@@ -69,7 +69,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 // qits-system-golib's leases client.
 var systemCalls = []leasepact.Call{
 	leasepact.HoldWorkVolume, leasepact.PurgeWorkVolume, leasepact.CreateLease, leasepact.ListLeases,
-	leasepact.GetLease, leasepact.EndLease,
+	leasepact.GetLease, leasepact.EndLease, leasepact.LeaseLogPage,
 }
 
 // systemPact is this service's calls to qits-system (internal/system), one
@@ -77,7 +77,7 @@ var systemCalls = []leasepact.Call{
 // driver's pass (internal/checkout) makes every one of them.
 func systemPact(t *testing.T) contracts.ConsumerPact {
 	pass := contracts.OnSchedule("checkout.Service.Pass")
-	const exited = "an exited release lease"
+	const exited = leasepact.ExitedReleaseLease
 	return leasepact.Pact(t, systemgoldenmasters.FS,
 		// A request's volume, held when it opens; held again is no error.
 		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new"},
@@ -96,6 +96,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"id", "ownerRef", "state", "targetId"}},
 		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.GetLease, Variant: "exited",
 			Reads: []string{"id", "ownerRef", "state", "targetId", "exitCode", "oomKilled"}},
+		// A failed step's log, read before its lease ends; and a page the
+		// step-log read API answers.
+		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.LeaseLogPage},
+		leasepact.Row{Trigger: contracts.OnOperation("getReleaseRequestStepLog"), State: exited, Call: leasepact.LeaseLogPage},
 		// A superseded step's lease, and an exited one once read; only the id and state are read.
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.EndLease, Variant: "superseded",
 			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},

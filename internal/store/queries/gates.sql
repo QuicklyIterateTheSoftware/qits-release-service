@@ -1,0 +1,114 @@
+-- name: GetVerdict :one
+select * from release_build_verdict where request_id = $1 and sha = $2;
+
+-- name: UpsertVerdict :one
+-- Stores a fold's build verdict; created_at stays the first one's.
+insert into release_build_verdict (request_id, sha, state, reason, step_run_id, detail, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $7)
+on conflict (request_id, sha) do update
+set state = excluded.state, reason = excluded.reason, step_run_id = excluded.step_run_id,
+    detail = excluded.detail, updated_at = excluded.updated_at
+returning *;
+
+-- name: SupersedeVerdicts :many
+-- Ends the open verdicts of a request's older folds.
+update release_build_verdict set state = 'SUPERSEDED', detail = @detail::text, updated_at = @at::timestamptz
+where request_id = $1 and sha <> @sha::text and state in ('WAITING', 'RUNNING')
+returning *;
+
+-- name: ListFoldWorktrees :many
+-- The fold worktrees whose newest move is planned, with their request.
+select sqlc.embed(w), sqlc.embed(r) from release_worktree w
+join release_request r on r.id = w.request_id
+where w.kind = 'FOLD' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
+order by w.id
+limit 500;
+
+-- name: ListStepsOfMove :many
+-- Every step of one move of a worktree, in the order they run.
+select * from release_step_run where worktree_id = $1 and generation = $2 order by position, id;
+
+-- name: SetStepFailure :exec
+update release_step_run set failure = $2 where id = $1;
+
+-- name: SetStepLogTail :exec
+update release_step_run set log_tail = $2 where id = $1;
+
+-- name: GetGate :one
+select * from release_gate where request_id = $1 and sha = $2 and kind = $3;
+
+-- name: ListGates :many
+select * from release_gate where request_id = $1 and sha = $2 order by kind;
+
+-- name: UpsertGate :exec
+insert into release_gate (request_id, sha, kind, state, detail, updated_at)
+values ($1, $2, $3, $4, $5, $6)
+on conflict (request_id, sha, kind) do update
+set state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at;
+
+-- name: InsertRequirement :exec
+insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
+on conflict do nothing;
+
+-- name: ListRequirements :many
+select * from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id;
+
+-- name: MarkRequirementsRead :exec
+insert into release_approval_reading (request_id, sha, read_at) values ($1, $2, $3) on conflict do nothing;
+
+-- name: RequirementsRead :one
+select exists (select 1 from release_approval_reading where request_id = $1 and sha = $2) as read;
+
+-- name: InsertApproval :exec
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: ListApprovals :many
+-- A request's decisions, newest first.
+select * from release_approval where request_id = $1 order by decided_at desc, id desc;
+
+-- name: ListApprovalsAt :many
+-- The decisions on one fold, oldest first.
+select * from release_approval where request_id = $1 and merged_sha = $2 order by decided_at, id;
+
+-- name: InsertNotice :one
+-- Records an announcement; answers false when it was made before.
+insert into release_approval_notice (request_id, sha, requirement_id, state, announced_at)
+values ($1, $2, $3, $4, $5)
+on conflict do nothing
+returning true as fresh;
+
+-- name: ListNoticesLeftBehind :many
+-- The requirements announced at another fold of the request and not voided.
+select distinct n.sha, n.requirement_id from release_approval_notice n
+where n.request_id = $1 and n.sha <> @sha::text
+  and not exists (select 1 from release_approval_notice v
+                  where v.request_id = n.request_id and v.sha = n.sha and v.requirement_id = n.requirement_id and v.state = 'VOID')
+order by n.sha, n.requirement_id;
+
+-- name: UpsertOverride :exec
+insert into release_upstream_override (request_id, upstream_request_id, decided_by, decided_at, note)
+values ($1, $2, $3, $4, $5)
+on conflict (request_id, upstream_request_id) do update
+set decided_by = excluded.decided_by, decided_at = excluded.decided_at, note = excluded.note;
+
+-- name: ListOverrides :many
+select * from release_upstream_override where request_id = $1 order by upstream_request_id;
+
+-- name: ListProjectRequestsInStates :many
+-- The requests of a project in the given states, other repositories' too.
+select * from release_request where project_id = $1 and state = any(@states::text[]) order by created_at, id;
+
+-- name: ListRequestsToEvaluate :many
+-- The requests whose gates are read again on a pass.
+select * from release_request where state = any(@states::text[]) and merged_sha is not null order by updated_at, id limit 500;
+
+-- name: SetRequestState :exec
+update release_request set state = $2, detail = $3, updated_at = $4 where id = $1;
+
+-- name: ListNoticesAt :many
+-- The requirements announced on one fold.
+select distinct requirement_id from release_approval_notice
+where request_id = $1 and sha = $2 and requirement_id <> ''
+order by requirement_id;

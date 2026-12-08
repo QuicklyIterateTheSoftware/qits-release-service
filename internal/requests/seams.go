@@ -1,0 +1,115 @@
+package requests
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The seams the gates read through, each with the stand-in this feature
+// (qits-3377) runs with until the feature that owns it plugs in.
+
+// Gate is one gate's state on a fold: PENDING, PASSED, FAILED or UNKNOWN
+// (the Java ReleaseGates states), and a sentence.
+type Gate struct {
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+}
+
+// The gate states.
+const (
+	GatePending = "PENDING"
+	GatePassed  = "PASSED"
+	GateFailed  = "FAILED"
+	GateUnknown = "UNKNOWN"
+)
+
+// Automations is the automations gate and the approvals automations need
+// (feature qits-3378). Gate answers PENDING while an automation owed on the
+// fold still runs (the build does not start), FAILED when one failed (the
+// request is REJECTED), PASSED when none is owed or all are done.
+// Requirements adds an automation:<kind> requirement for each kind whose
+// committed paths the fold changes (Java AutomationContentSource).
+type Automations interface {
+	Gate(ctx context.Context, r store.ReleaseRequest, sha string) (Gate, error)
+	Requirements(ctx context.Context, r store.ReleaseRequest, sha string, changed []string) ([]Requirement, error)
+}
+
+// NoAutomations is the stand-in until qits-3378: no automation is owed.
+type NoAutomations struct{}
+
+// Gate passes: no automation is owed.
+func (NoAutomations) Gate(context.Context, store.ReleaseRequest, string) (Gate, error) {
+	return Gate{GatePassed, "No automation is owed on this fold."}, nil
+}
+
+// Requirements are none.
+func (NoAutomations) Requirements(context.Context, store.ReleaseRequest, string, []string) ([]Requirement, error) {
+	return nil, nil
+}
+
+// Downstream answers the repository names downstream of a repository: the
+// repositories that pin it, directly or not (Java reads qits-maintenance's
+// GET /maintenance/api/repositories/{repoId}/downstream, cached 5 minutes).
+// ErrClosureUnknown says it cannot tell.
+type Downstream interface {
+	Of(ctx context.Context, repoID string) ([]string, error)
+}
+
+// ErrClosureUnknown is a downstream closure that cannot be read. An active
+// request whose closure is unknown makes the gate UNKNOWN, which never
+// holds (Java UpstreamRequests.java:188-192).
+var ErrClosureUnknown = errors.New("the downstream closure cannot be read")
+
+// UnknownDownstream is the stand-in until this service reads the
+// dependency graph: every closure is unknown, so no request holds another.
+type UnknownDownstream struct{}
+
+// Of is always ErrClosureUnknown.
+func (UnknownDownstream) Of(context.Context, string) ([]string, error) { return nil, ErrClosureUnknown }
+
+// Releaser takes a request whose fold passed every gate (state READY) and
+// releases it: stamp, tag, merge to main, publish, deploy (feature
+// qits-3379). It runs at once, on the request's standing volume: the fold
+// worktree holds the checked-out, built fold, so nothing is set up again.
+// It must check the request is still READY at r.MergedSha before it acts,
+// and stop before the tag while the shadow run is on (qits-3380).
+type Releaser interface {
+	Ready(ctx context.Context, r View)
+}
+
+// HoldAtReady is the stand-in until qits-3379: the request stays READY and
+// nothing is tagged, merged, published or deployed.
+type HoldAtReady struct {
+	Log *slog.Logger
+}
+
+// Ready logs the hand-over.
+func (h HoldAtReady) Ready(_ context.Context, r View) {
+	if h.Log != nil {
+		h.Log.Info("a request passed every gate; it stays READY until qits-3379 releases it", "request", r.QualifiedID, "mergedSha", r.MergedSha)
+	}
+}
+
+func (s *Service) automations() Automations {
+	if s.Automations != nil {
+		return s.Automations
+	}
+	return NoAutomations{}
+}
+
+func (s *Service) downstream() Downstream {
+	if s.Downstream != nil {
+		return s.Downstream
+	}
+	return UnknownDownstream{}
+}
+
+func (s *Service) releaser() Releaser {
+	if s.Releaser != nil {
+		return s.Releaser
+	}
+	return HoldAtReady{Log: s.log()}
+}
