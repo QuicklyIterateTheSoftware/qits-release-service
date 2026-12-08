@@ -4,9 +4,11 @@ The qits-release service (epic qits-3367). It owns release requests and runs the
 release code of the Java qits-projects, the release automations of qits-maintenance, and qits-ci.
 The goal: a new push builds at once, because the checkout and the dependencies are already there.
 
-**What runs today:** the skeleton (qits-3374) and release requests (qits-3375). A request can be
-opened, joined, moved and withdrawn, and the githost folds its sources. Builds, gates, automations
-and the release itself come with qits-3376 to qits-3380; until then their routes answer 501.
+**What runs today:** the skeleton (qits-3374), release requests (qits-3375) and the standing
+checkout (qits-3376). A request can be opened, joined, moved and withdrawn, and the githost folds its
+sources. Each open request keeps a volume with one worktree per fold, source and automation, and
+runs their checkout and dependency steps at once on 0-MB leases. Builds, gates, automations and the
+release itself come with qits-3377 to qits-3380; until then their routes answer 501.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -67,6 +69,36 @@ cannot be reached.
 `preRun: PENDING`) and `ReleaseRequestSourceMoved`: the Java names and fields, with the new ids. All
 go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
+## The standing checkout
+
+`internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
+once on every request change:
+
+1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
+   `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
+   steps' leases end and the volume is let go; a volume still in use is asked again.
+2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) and each automation's
+   (`/workspace/auto/<kind>-<hash>`) move to the fold commit, each source's
+   (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
+   worktree. A branch name a step does not take folds, but its worktree is not checked out.
+3. **Plan.** Each move's checkout and dependency steps come from the repository's
+   `.config/qits/release.yml` and `release-steps.yml` at that commit. Builtins are recorded as owed.
+4. **Steps.** Each step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
+   worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
+   step; a running checkout step finishes. A dependency step whose key files did not change since
+   its last good run is skipped. A lease that ends without a verdict runs again, three times at most.
+5. **Tokens.** Only the platform's checkout step gets a token: its own, commissioned at qits-idp
+   and deleted when its lease ends. `docs/release-dsl.md` says what it can do and how the checkout
+   keeps it away from repository code.
+
+Nothing here pushes, tags, merges or publishes. The steps' log page is not read yet: the qits-system
+client pinned here has no call for it (`system.Client.LogPage` answers `ErrLogNotConnected`), so a
+failed step's detail says the log cannot be read.
+
+Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
+prefix. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
+roles.
+
 ## The release DSL
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
@@ -84,6 +116,7 @@ feature that implements it.
 | Routes | Count | Feature |
 |---|---|---|
 | `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
+| `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun`, `/upstream-overrides` | 6 | qits-3377 |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers` | 3 | qits-3378 |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts`, `…/branch-deliveries` | 3 | qits-3379 |
@@ -144,6 +177,10 @@ Where the served APIs differ from Java:
 | `QITS_RELEASE_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
+| `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
+| `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
+| `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
+| `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so, later driven by a toggle (feature qits-3380). The start logs which names it publishes under. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 

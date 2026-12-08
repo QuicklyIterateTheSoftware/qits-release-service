@@ -31,6 +31,13 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - **A listener's consumer id is storage** (`release-branch-moves`): never rename it.
 - **A fold is owed, then folded.** A change sets `fold_owed_at` by the database clock; a fold clears
   only what was owed before it began. Never fold inside a write's transaction.
+- **No service bearer in a step.** A step gets at most a token of its own, commissioned for its
+  lease and deleted when the lease ends (`internal/checkout`). Nothing on the request's volume is
+  trusted while a token is in reach: repository code writes the volume (`docs/release-dsl.md`).
+- **Every detail is stored through `checkout.clip`**, which redacts bearers; a step's log or an
+  error never reaches a detail, an event or an API answer unredacted.
+- **Values reach a step through its environment**, checked against a strict pattern first, never
+  spliced into the script's text.
 - Never edit an applied migration; add `V<next>__<name>.sql`.
 - The module path is `qits.<QITS_DOMAIN>/qits-release-service`; the domain is never built into
   addresses, which come from the environment.
