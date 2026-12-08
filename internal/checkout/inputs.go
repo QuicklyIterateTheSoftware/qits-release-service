@@ -1,0 +1,169 @@
+package checkout
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// Every value that reaches a step's script is checked here against a strict
+// pattern, and goes to the script through the environment, never into its
+// text. The platform's checkout script checks them again before git sees
+// them (internal/dsl/platform/checkout.sh).
+var (
+	branchRule  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`)
+	shaRule     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	nameRule    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	hostRule    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	kindRule    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	pathRule    = regexp.MustCompile(`^/workspace/(fold|(src|auto)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+	workKeyRule = regexp.MustCompile(`^rel-[a-z0-9][a-z0-9-]{0,95}$`)
+	versionRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+)
+
+// SafeBranch says whether a branch may reach a step: letters, digits, '.',
+// '_', '-' and '/', no "..", "//", "/." or ".lock" segment end, not ending
+// in '/' or '.'. A branch git takes but this refuses (ticket/$x) still
+// folds; only its own worktree is not checked out.
+func SafeBranch(b string) bool {
+	return branchRule.MatchString(b) && !strings.Contains(b, "..") && !strings.Contains(b, "//") &&
+		!strings.Contains(b, "/.") && !strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".") &&
+		!strings.HasSuffix(b, ".lock") && !strings.Contains(b, ".lock/")
+}
+
+// SafeKind says whether an automation kind may name a worktree.
+func SafeKind(k string) bool { return kindRule.MatchString(k) }
+
+// Platform is what a step's environment derives from.
+type Platform struct {
+	// Domain is QITS_DOMAIN: the registries are registry.qits.<Domain> and
+	// mirror.qits.<Domain>, and Go modules start with qits.<Domain>/.
+	Domain string
+	// GithostURL is the githost's public origin, as a step reaches it; a
+	// repository is <GithostURL>/git/<project>/<name>. NewPlatform derives
+	// it from Domain.
+	GithostURL string
+	// CLIPackage and CLIVersion pin the qits CLI a step may need
+	// (QITS_ARTIFACTS_CLI_PACKAGE, _VERSION); empty when none is pinned.
+	CLIPackage, CLIVersion string
+}
+
+// NewPlatform is the platform of domain: its githost is
+// https://githost.qits.<domain>.
+func NewPlatform(domain, cliPackage, cliVersion string) Platform {
+	return Platform{Domain: domain, GithostURL: "https://githost.qits." + domain, CLIPackage: cliPackage, CLIVersion: cliVersion}
+}
+
+// Check says what is wrong with the platform's settings, or nil.
+func (p Platform) Check() error {
+	if !hostRule.MatchString(p.Domain) {
+		return fmt.Errorf("QITS_DOMAIN %q is not a domain name; a step's addresses derive from it", p.Domain)
+	}
+	u, err := url.Parse(p.GithostURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || strings.Trim(u.Path, "/") != "" {
+		return fmt.Errorf("the githost's address %q is no https origin, and a step's git sends its token over https only", p.GithostURL)
+	}
+	for _, v := range []string{p.CLIPackage, p.CLIVersion} {
+		if v != "" && !versionRule.MatchString(v) {
+			return fmt.Errorf("the qits CLI pin %q holds more than letters, digits, '.', '_' and '-'", v)
+		}
+	}
+	return nil
+}
+
+// Image is where a step's image is pulled from: the registry of the
+// platform before the DSL's qits/build-images/<image>.
+func (p Platform) Image(image string) string { return "registry.qits." + p.Domain + "/" + image }
+
+// RepositoryURL is the git address of a repository.
+func (p Platform) RepositoryURL(project, name string) (string, error) {
+	if !nameRule.MatchString(project) || !nameRule.MatchString(name) {
+		return "", fmt.Errorf("the repository %s/%s has a name a git address cannot carry safely", project, name)
+	}
+	return strings.TrimRight(p.GithostURL, "/") + "/git/" + project + "/" + name, nil
+}
+
+// registries are the read addresses every step gets, as a CI step does.
+func (p Platform) registries() map[string]string {
+	registry, mirror := "https://registry.qits."+p.Domain, "https://mirror.qits."+p.Domain
+	env := map[string]string{
+		"QITS_MAVEN_REPOSITORY_URL": registry + "/artifacts/maven/maven",
+		"QITS_MAVEN_CENTRAL_URL":    mirror + "/mirror/maven/central",
+		"QITS_NPM_REGISTRY_URL":     registry + "/artifacts/npm/npm/",
+		"QITS_NPM_PROXY_URL":        mirror + "/npm/npmjs/",
+		"GOPROXY":                   registry + "/artifacts/go/go," + mirror + "/mirror/go/golang,off",
+		"GONOSUMDB":                 "qits." + p.Domain,
+	}
+	if p.CLIPackage != "" && p.CLIVersion != "" {
+		env["QITS_ARTIFACTS_CLI_PACKAGE"], env["QITS_ARTIFACTS_CLI_VERSION"] = p.CLIPackage, p.CLIVersion
+	}
+	return env
+}
+
+// TokenSubject names the step's bearer to the git credential helper.
+const TokenSubject = "qits-release"
+
+// getsToken says whether a step gets the service's bearer: a checkout step
+// the platform or an archetype declares, whose git reaches the githost
+// through the scoped helper. A repository's own checkout steps and every
+// dependency step run code the repository controls, and get none.
+func getsToken(s dsl.PlanStep) bool {
+	return s.Phase == dsl.Checkout && s.Owner != dsl.OwnerRepository
+}
+
+// lease builds the lease of one step run: the rendered script and its
+// environment, each value checked. ownerRef names the attempt.
+func (s *Service) lease(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w store.ReleaseWorktree,
+	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) (system.StepLease, error) {
+	project := r.ProjectID
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		project = *r.ProjectSlug
+	}
+	name := ""
+	if r.RepoName != nil {
+		name = *r.RepoName
+	}
+	repoURL, err := s.Platform.RepositoryURL(project, name)
+	if err != nil {
+		return system.StepLease{}, err
+	}
+	switch {
+	case !SafeBranch(w.Branch):
+		return system.StepLease{}, fmt.Errorf("the branch %q holds characters a step does not take; its worktree is not checked out", w.Branch)
+	case !shaRule.MatchString(run.Sha):
+		return system.StepLease{}, fmt.Errorf("%q is not a commit id", run.Sha)
+	case !pathRule.MatchString(w.Path):
+		return system.StepLease{}, fmt.Errorf("%q is not a worktree of the volume", w.Path)
+	case !workKeyRule.MatchString(v.WorkKey):
+		return system.StepLease{}, fmt.Errorf("%q is not a release work key", v.WorkKey)
+	case !strings.HasPrefix(step.Image, dsl.ImagePrefix):
+		return system.StepLease{}, fmt.Errorf("the image %q is not under %s", step.Image, dsl.ImagePrefix)
+	}
+	env := s.Platform.registries()
+	env["QITS_RELEASE_STEP"] = dsl.Render(step)
+	env["QITS_WORKTREE"] = w.Path
+	env["QITS_DOMAIN"] = s.Platform.Domain
+	env["QITS_CI_REPO_NAME"] = name
+	env["QITS_CI_REPOSITORY_URL"] = repoURL
+	env["QITS_CI_BRANCH"] = w.Branch
+	env["QITS_CI_SHA"] = run.Sha
+	if getsToken(step) {
+		token, err := s.Tokens.Token(ctx)
+		if err != nil {
+			return system.StepLease{}, fmt.Errorf("%w: %v", errNoToken, err)
+		}
+		env["QITS_TOKEN"], env["QITS_TOKEN_SUBJECT"] = token, TokenSubject
+	}
+	return system.StepLease{
+		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
+		// Checkout and dependency steps never wait for build memory: a
+		// lease of 0 MB runs at once, with qits-system's fixed limit.
+		User: step.User, Env: env, MemoryMB: 0,
+	}, nil
+}

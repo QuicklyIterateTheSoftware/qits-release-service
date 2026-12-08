@@ -34,7 +34,7 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 	mux.Handle("/release/q/", http.StripPrefix("/release", q))
 	var handlers map[string]http.Handler
 	if d.Requests != nil {
-		handlers = api.Handlers(d.Requests, d.Log)
+		handlers = api.Handlers(d.Requests, d.Checkout, d.Log)
 	}
 	api.Register(mux, d.Auth, handlers, tables...)
 }

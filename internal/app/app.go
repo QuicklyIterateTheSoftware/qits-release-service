@@ -10,6 +10,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
@@ -44,6 +45,8 @@ type Deps struct {
 	// Requests runs the release requests. Without it every route answers
 	// 501, as the OpenAPI check needs nothing more.
 	Requests *requests.Service
+	// Checkout reads the requests' standing checkouts.
+	Checkout *checkout.Service
 }
 
 // Problem is the error body, the Java services' ApiError: a message, and a

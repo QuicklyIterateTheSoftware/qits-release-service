@@ -1,0 +1,524 @@
+package checkout_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+// gitGithost answers the checkout's githost reads from a real repository
+// of the git server: files at a commit, a branch's head, and the files two
+// commits differ in.
+type gitGithost struct {
+	repo *gitserver.Repo
+	t    testing.TB
+	mu   sync.Mutex
+	down bool
+	// truncated makes every list of changes cut off.
+	truncated bool
+	reads     int
+}
+
+func (g *gitGithost) fail() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	if g.down {
+		return errors.New("githost: connection refused")
+	}
+	return nil
+}
+
+func (g *gitGithost) setDown(on bool) {
+	g.mu.Lock()
+	g.down = on
+	g.mu.Unlock()
+}
+
+func (g *gitGithost) git(args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", g.repo.Bare()}, args...)...)
+	cmd.Env = gitserver.Env(g.t)
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (g *gitGithost) File(_ context.Context, _, rev, path string) (string, error) {
+	if err := g.fail(); err != nil {
+		return "", err
+	}
+	out, err := g.git("show", rev+":"+path)
+	if err != nil {
+		return "", githost.ErrNotFound
+	}
+	return out + "\n", nil
+}
+
+func (g *gitGithost) Branch(_ context.Context, _, name string) (githost.Branch, error) {
+	if err := g.fail(); err != nil {
+		return githost.Branch{}, err
+	}
+	sha, err := g.git("rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	if err != nil {
+		return githost.Branch{}, githost.ErrNotFound
+	}
+	return githost.Branch{Ref: "refs/heads/" + name, SHA: sha}, nil
+}
+
+func (g *gitGithost) Changes(_ context.Context, _, commit, base string) (githost.Changes, error) {
+	if err := g.fail(); err != nil {
+		return githost.Changes{}, err
+	}
+	out, err := g.git("diff", "--name-only", base, commit)
+	if err != nil {
+		return githost.Changes{}, err
+	}
+	var c githost.Changes
+	for _, p := range strings.Fields(out) {
+		c.Files = append(c.Files, githost.FileChange{Path: p})
+	}
+	c.Total, c.Truncated = len(c.Files), g.truncated
+	return c, nil
+}
+
+// fakeSystem is qits-system for the tests. Each refusal can be set; with
+// run set, a lease runs its step at once as the runner would: bash with
+// the step's environment, /workspace moved to the volume directory.
+type fakeSystem struct {
+	t      testing.TB
+	mu     sync.Mutex
+	run    bool
+	volume string
+	tmp    string
+	caFile string
+
+	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr error
+	// existing makes StartStep answer LEASE_EXISTS once, with the lease
+	// made: its answer was lost.
+	existing bool
+	// hide makes FindStep and Step not see a lease.
+	hide bool
+
+	holds, releases []string
+	started         []system.StepLease
+	leases          map[string]*system.Lease
+	order           []string
+	ended           map[string]string
+	logs            map[string]string
+	running, most   int
+	n               int
+}
+
+func newSystem(t testing.TB) *fakeSystem {
+	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, logs: map[string]string{}}
+}
+
+func (f *fakeSystem) HoldVolume(_ context.Context, key string) (system.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holds = append(f.holds, key)
+	if f.holdErr != nil {
+		return system.Volume{}, f.holdErr
+	}
+	return system.Volume{WorkKey: key, TargetID: "target-1", VolumeName: "qits-work-" + key}, nil
+}
+
+func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases = append(f.releases, key)
+	return f.releaseErr
+}
+
+func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Lease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return system.Lease{}, f.startErr
+	}
+	f.n++
+	lease := &system.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: l.OwnerRef, State: system.Queued, TargetID: "target-1"}
+	f.leases[lease.ID] = lease
+	f.order = append(f.order, lease.ID)
+	f.started = append(f.started, l)
+	if f.run {
+		lease.State = system.Running
+		f.running++
+		f.most = max(f.most, f.running)
+		go f.exec(lease.ID, l)
+	}
+	if f.existing {
+		f.existing = false
+		return system.Lease{}, system.Refusal("createLease", 409, "LEASE_EXISTS")
+	}
+	return *lease, nil
+}
+
+// exec runs a step as the runner does.
+func (f *fakeSystem) exec(id string, l system.StepLease) {
+	text := strings.ReplaceAll(l.Env["QITS_RELEASE_STEP"], "/workspace", f.volume)
+	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
+	cmd := exec.Command("bash", "-c", text)
+	cmd.Env = append(gitserver.Env(f.t), "GIT_SSL_CAINFO="+f.caFile)
+	for k, v := range l.Env {
+		if k != "QITS_RELEASE_STEP" {
+			cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", f.volume))
+		}
+	}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		code = 127
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.running--
+	f.logs[id] = out.String()
+	if lease := f.leases[id]; lease.State == system.Running {
+		lease.State, lease.ExitCode = system.Exited, &code
+	}
+}
+
+func (f *fakeSystem) FindStep(_ context.Context, ownerRef string) (system.Lease, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.findErr != nil {
+		return system.Lease{}, false, f.findErr
+	}
+	for _, id := range f.order {
+		if l := f.leases[id]; l.OwnerRef == ownerRef && !f.hide && l.State != system.Ended {
+			return *l, true, nil
+		}
+	}
+	return system.Lease{}, false, nil
+}
+
+func (f *fakeSystem) Step(_ context.Context, id string) (system.Lease, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stepErr != nil {
+		return system.Lease{}, false, f.stepErr
+	}
+	l, ok := f.leases[id]
+	if !ok || f.hide {
+		return system.Lease{}, false, nil
+	}
+	return *l, true, nil
+}
+
+func (f *fakeSystem) EndStep(_ context.Context, id, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.endErr != nil {
+		return f.endErr
+	}
+	f.ended[id] = reason
+	if l, ok := f.leases[id]; ok && l.State != system.Exited {
+		l.State = system.Ending
+	} else if ok {
+		l.State = system.Ended
+	}
+	return nil
+}
+
+func (f *fakeSystem) LogPage(_ context.Context, id, _ string) (system.LogPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logErr != nil {
+		return system.LogPage{}, f.logErr
+	}
+	return system.LogPage{Text: f.logs[id]}, nil
+}
+
+// set changes a lease as the runner would.
+func (f *fakeSystem) set(id, state string, exit *int, oom bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l := f.leases[id]
+	l.State, l.ExitCode, l.OOMKilled = state, exit, oom
+}
+
+func (f *fakeSystem) get(id string) system.Lease {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *f.leases[id]
+}
+
+func (f *fakeSystem) leaseList() []system.StepLease {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]system.StepLease(nil), f.started...)
+}
+
+// bus keeps the events published.
+type bus struct {
+	mu     sync.Mutex
+	events []eventstream.Event
+}
+
+func (b *bus) Publish(_ context.Context, e eventstream.Event) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.events = append(b.events, e)
+	return "", nil
+}
+
+func (b *bus) names() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var n []string
+	for _, e := range b.events {
+		n = append(n, e.Name)
+	}
+	return n
+}
+
+type tokens string
+
+func (t tokens) Token(context.Context) (string, error) {
+	if t == "" {
+		return "", errors.New("the idp did not answer")
+	}
+	return string(t), nil
+}
+
+// fixture is a checkout service over a fresh database, a real git server
+// and a fake qits-system.
+type fixture struct {
+	t    *testing.T
+	ctx  context.Context
+	s    *checkout.Service
+	q    *store.Queries
+	sys  *fakeSystem
+	gh   *gitGithost
+	srv  *gitserver.Server
+	repo *gitserver.Repo
+	bus  *bus
+	n    int
+}
+
+// The files a repository releases with in the tests: no archetype, a
+// dependency step that "downloads" each line of deps.txt into the shared
+// cache unless the cache has it, and a build step this feature never runs.
+const (
+	releaseYML = "artifacts: []\n"
+	stepsYML   = `dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: |
+      mkdir -p /workspace/cache/deps
+      while read -r dep; do
+        if [ -f "/workspace/cache/deps/$dep" ]; then echo "cached $dep"; else echo "downloading $dep"; echo "$dep" > "/workspace/cache/deps/$dep"; fi
+      done < deps.txt
+build:
+  - name: build
+    memory: 100
+    script: 'true'
+`
+)
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	repo.Commit("main", ".config/qits/release.yml", releaseYML)
+	repo.Commit("main", ".config/qits/release-steps.yml", stepsYML)
+	repo.Commit("main", "deps.txt", "a\nb\n")
+	pool := testkit.Database(t)
+	sys := newSystem(t)
+	sys.volume, sys.tmp, sys.caFile = t.TempDir(), t.TempDir(), srv.CAFile
+	b := &bus{}
+	gh := &gitGithost{repo: repo, t: t}
+	platform := checkout.NewPlatform("example.org", "", "")
+	platform.GithostURL = strings.TrimSuffix(repo.URL, "/git/qits/qits-x")
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	s := &checkout.Service{
+		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
+		Tokens: tokens(gitserver.Token), Platform: platform, Log: log,
+	}
+	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b}
+}
+
+// open stores an open request of the repository with its sources, at
+// state, and answers its id.
+func (f *fixture) open(state string, sources ...string) store.ReleaseRequest {
+	f.t.Helper()
+	f.n++
+	id := fmt.Sprintf("req-%d", f.n)
+	at := time.Now().UTC()
+	name, slug := "qits-x", "qits"
+	if err := f.q.InsertRequest(f.ctx, store.InsertRequestParams{
+		ID: id, RepoID: "repo-1", ProjectID: "project-1", ProjectSlug: &slug, RepoName: &name, ShortSlug: "qx", Number: int64(f.n),
+		QualifiedID: fmt.Sprintf("qx-rr-%d", f.n), FoldBranch: fmt.Sprintf("rel/qx-rr-%d/fold", f.n), MainBranch: "main",
+		State: state, CreatedAt: at,
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	for _, b := range sources {
+		if err := f.q.InsertSource(f.ctx, store.InsertSourceParams{RequestID: id, Branch: b, Priority: "NORMAL", AddedAt: at}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return f.request(id)
+}
+
+func (f *fixture) request(id string) store.ReleaseRequest {
+	f.t.Helper()
+	r, err := f.q.GetRequest(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return r
+}
+
+// fold folds r as the githost would: its fold branch is main with each
+// source's files, its sources' heads recorded. state is the request's
+// state after it.
+func (f *fixture) fold(r store.ReleaseRequest, state string, files map[string]string) string {
+	f.t.Helper()
+	var sha string
+	for path, content := range files {
+		sha = f.repo.Commit(r.FoldBranch, path, content)
+	}
+	if sha == "" {
+		sha = f.repo.Commit(r.FoldBranch, "fold.txt", time.Now().String())
+	}
+	sources, err := f.q.ListSources(f.ctx, r.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, src := range sources {
+		head := f.repo.Head(src.Branch)
+		if head == "" {
+			continue
+		}
+		if err := f.q.SetSourceHead(f.ctx, store.SetSourceHeadParams{RequestID: r.ID, Branch: src.Branch, HeadSha: &head}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.setState(r.ID, state, &sha)
+	return sha
+}
+
+func (f *fixture) setState(id, state string, merged *string) {
+	f.t.Helper()
+	r := f.request(id)
+	if merged == nil {
+		merged = r.MergedSha
+	}
+	if err := f.q.UpdateRequest(f.ctx, store.UpdateRequestParams{ID: id, State: state, MergedSha: merged, UpdatedAt: time.Now().UTC()}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) pass() {
+	f.t.Helper()
+	if err := f.s.Pass(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// until passes until cond holds, or fails after a while.
+func (f *fixture) until(what string, cond func() bool) {
+	f.t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("never: %s\nsteps: %s", what, f.describe())
+		}
+		f.pass()
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (f *fixture) describe() string {
+	var b strings.Builder
+	for i := 1; i <= f.n; i++ {
+		steps, _ := f.s.Steps(f.ctx, fmt.Sprintf("req-%d", i))
+		for _, s := range steps {
+			d := ""
+			if s.Detail != nil {
+				d = *s.Detail
+			}
+			fmt.Fprintf(&b, "\n  %d wt%d g%d %s/%s %s %s", s.ID, s.WorktreeID, s.Generation, s.Phase, s.Step, s.State, d)
+		}
+	}
+	return b.String()
+}
+
+func (f *fixture) view(id string) checkout.View {
+	f.t.Helper()
+	v, err := f.s.Read(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v
+}
+
+func (f *fixture) worktree(id, kind string) checkout.WorktreeView {
+	f.t.Helper()
+	for _, w := range f.view(id).Worktrees {
+		if w.Kind == kind {
+			return w
+		}
+	}
+	f.t.Fatalf("no %s worktree", kind)
+	return checkout.WorktreeView{}
+}
+
+func (f *fixture) steps(id string) []checkout.StepView {
+	f.t.Helper()
+	s, err := f.s.Steps(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+// worktreeState answers a function that says whether every worktree of id
+// is in state.
+func (f *fixture) all(id, state string) func() bool {
+	return func() bool {
+		v := f.view(id)
+		if len(v.Worktrees) == 0 {
+			return false
+		}
+		for _, w := range v.Worktrees {
+			if w.State != state {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+var _ = requests.OpenStates

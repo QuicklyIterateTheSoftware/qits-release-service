@@ -1,0 +1,305 @@
+// Package checkout is a request's standing checkout (feature qits-3376): the
+// volume qits-system holds for the request's whole life, its one object
+// store, and one worktree for the fold, each source branch and each
+// automation, so they move and run at the same time without touching each
+// other's files. A moved worktree runs its checkout and dependency steps at
+// once, each as a RELEASE lease of 0 MB: no step here waits for build
+// memory.
+//
+// Everything is driven from the database by Pass, run on a ticker and at
+// once when Kick is called: it owes every open request a volume, holds it,
+// lines the worktrees up with the fold, plans each move's steps, and follows
+// each step's lease to its verdict. The volume goes when the request ends.
+// A hold or release that fails is tried again; a step whose lease ends
+// without a verdict is run again a bounded number of times.
+//
+// Nothing here pushes, tags, merges or publishes: it reads the githost and
+// writes only into the request's volume.
+package checkout
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// Githost is what the checkout asks the githost. *githost.Client is one.
+type Githost interface {
+	File(ctx context.Context, repoID, rev, path string) (string, error)
+	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
+	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+}
+
+// The volume states.
+const (
+	VolumeCommissioning = "COMMISSIONING"
+	VolumeHeld          = "HELD"
+	VolumeReleasing     = "RELEASING"
+	VolumeReleased      = "RELEASED"
+)
+
+// The worktree kinds and states.
+const (
+	KindFold       = "FOLD"
+	KindSource     = "SOURCE"
+	KindAutomation = "AUTOMATION"
+
+	// Waiting: moved; its steps are not planned yet.
+	Waiting = "WAITING"
+	// InCheckout and InDependencies: a step of that phase is next or runs.
+	InCheckout     = "CHECKOUT"
+	InDependencies = "DEPENDENCIES"
+	// Ready: every step of its newest move is done.
+	Ready = "READY"
+	// Failed: a step of its newest move failed, or it cannot be planned.
+	Failed = "FAILED"
+	// Left: the source left the request; its steps ended.
+	Left = "LEFT"
+)
+
+// The step run states.
+const (
+	StepQueued     = "QUEUED"
+	StepStarting   = "STARTING"
+	StepLeased     = "LEASED"
+	StepRunning    = "RUNNING"
+	StepEnding     = "ENDING"
+	StepSucceeded  = "SUCCEEDED"
+	StepFailed     = "FAILED"
+	StepSkipped    = "SKIPPED"
+	StepSuperseded = "SUPERSEDED"
+	StepOwed       = "OWED"
+)
+
+// Defaults of the Service.
+const (
+	// DefaultMaxAttempts is how often a step whose lease ends without a
+	// verdict runs before the step fails.
+	DefaultMaxAttempts = 3
+	// retryAfter is the first wait before a failed hold or release is tried
+	// again; it doubles to maxRetryAfter.
+	retryAfter    = 10 * time.Second
+	maxRetryAfter = 10 * time.Minute
+)
+
+var errNoToken = errors.New("the step's bearer could not be had")
+
+// Service runs the standing checkouts.
+type Service struct {
+	DB      *db.Pool
+	Githost Githost
+	System  system.System
+	Events  *events.Publisher
+	// Tokens gives the bearer of the checkout steps the platform and the
+	// archetypes declare: the service's own.
+	Tokens   httpx.TokenSource
+	Platform Platform
+	Log      *slog.Logger
+	// MaxAttempts: DefaultMaxAttempts when 0.
+	MaxAttempts int
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+
+	mu    sync.Mutex
+	plans map[string]dsl.Plan
+	kick  chan struct{}
+	once  sync.Once
+}
+
+func (s *Service) queries() *store.Queries { return store.New(s.DB) }
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+func (s *Service) now() time.Time {
+	t := time.Now()
+	if s.Now != nil {
+		t = s.Now()
+	}
+	return t.UTC().Truncate(time.Microsecond)
+}
+
+func (s *Service) maxAttempts() int32 {
+	if s.MaxAttempts > 0 {
+		return int32(s.MaxAttempts)
+	}
+	return DefaultMaxAttempts
+}
+
+// Pass does one round of everything owed: volumes, worktrees, plans and
+// steps. It answers the first error the database gave; every other failure
+// is stored on its row and tried again on a later pass.
+func (s *Service) Pass(ctx context.Context) error {
+	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps} {
+		if err := phase(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Run passes every interval, and at once when Kick is called, until ctx ends.
+func (s *Service) Run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := s.Pass(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("a checkout pass failed; the next one tries again", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.kicks():
+		}
+	}
+}
+
+// Kick asks Run to pass now.
+func (s *Service) Kick() {
+	select {
+	case s.kicks() <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) kicks() chan struct{} {
+	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
+	return s.kick
+}
+
+// backoff is the wait before the next try after attempts failed ones.
+func backoff(attempts int32) time.Duration {
+	d := retryAfter
+	for i := int32(1); i < attempts && d < maxRetryAfter; i++ {
+		d *= 2
+	}
+	return min(d, maxRetryAfter)
+}
+
+// volumes owes every open request a volume, holds the owed ones, and lets
+// the volumes of ended requests go.
+func (s *Service) volumes(ctx context.Context) error {
+	q := s.queries()
+	made, err := q.EnsureVolumes(ctx, requests.OpenStates)
+	if err != nil {
+		return err
+	}
+	for _, v := range made {
+		s.volumeChanged(ctx, v)
+	}
+	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.OpenStates)
+	if err != nil {
+		return err
+	}
+	for _, v := range ended {
+		if err := s.setVolume(ctx, v, VolumeReleasing, nil, 0, s.now()); err != nil {
+			return err
+		}
+	}
+	due, err := q.ListDueVolumes(ctx, s.now())
+	if err != nil {
+		return err
+	}
+	for _, v := range due {
+		switch v.State {
+		case VolumeCommissioning:
+			err = s.hold(ctx, v)
+		case VolumeReleasing:
+			err = s.release(ctx, v)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hold asks qits-system for the volume. A failure is stored and tried again.
+func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
+	if !workKeyRule.MatchString(v.WorkKey) {
+		detail := "The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps."
+		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
+	}
+	held, err := s.System.HoldVolume(ctx, v.WorkKey)
+	if err != nil {
+		detail := "qits-system did not hold the volume; it is asked again: " + err.Error()
+		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
+		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
+	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
+	return s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
+}
+
+// release ends the request's live steps and then lets the volume go. A
+// step still ending, a volume still in use or a failed call is tried again.
+func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
+	q := s.queries()
+	worktrees, err := q.ListWorktrees(ctx, v.RequestID)
+	if err != nil {
+		return err
+	}
+	for _, w := range worktrees {
+		if err := s.leave(ctx, w, "the request ended"); err != nil {
+			return err
+		}
+	}
+	live, err := q.ListLiveStepsOfRequest(ctx, v.RequestID)
+	if err != nil {
+		return err
+	}
+	if len(live) > 0 {
+		detail := "Waiting for the request's steps to end before the volume goes."
+		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts, s.now().Add(retryAfter))
+	}
+	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
+		detail := "qits-system did not let the volume go; it is asked again: " + err.Error()
+		s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
+		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
+	return s.setVolume(ctx, v, VolumeReleased, nil, 0, s.now())
+}
+
+// setVolume stores the volume's state and announces a change.
+func (s *Service) setVolume(ctx context.Context, v store.ReleaseVolume, state string, detail *string, attempts int32, due time.Time) error {
+	changed := v.State != state || !sameText(v.Detail, detail)
+	v.State, v.Detail, v.Attempts, v.DueAt, v.UpdatedAt = state, detail, attempts, due, s.now()
+	if err := s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
+		RequestID: v.RequestID, State: v.State, TargetID: v.TargetID, VolumeName: v.VolumeName,
+		Attempts: v.Attempts, Detail: v.Detail, DueAt: v.DueAt, UpdatedAt: v.UpdatedAt,
+	}); err != nil {
+		return err
+	}
+	if changed {
+		s.volumeChanged(ctx, v)
+	}
+	return nil
+}
+
+func sameText(a, b *string) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func clip(s string) string {
+	if len(s) > 1000 {
+		return s[:1000] + "…"
+	}
+	return s
+}

@@ -80,7 +80,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 	telemetry := httptest.NewServer(sink)
 	t.Cleanup(telemetry.Close)
 	for k, v := range map[string]string{
-		"QITS_DOMAIN":                     "",
+		"QITS_DOMAIN":                     "example.test",
 		"QITS_TELEMETRY_ENDPOINT":         telemetry.URL,
 		"QITS_RESOURCE_IDP_URL":           idp.URL,
 		"QITS_RESOURCE_IDP_CLIENT_ID":     "dev-qits-release",
@@ -90,6 +90,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_RELEASE_GITHOST_URL":        "http://127.0.0.1:9",
+		"QITS_SYSTEM_URL":                 "http://127.0.0.1:9",
 	} {
 		t.Setenv(k, v)
 	}
@@ -224,6 +225,18 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "no idp address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_IDP_URL": "", "QITS_DOMAIN": ""}
 		}, want: auth.ErrNotConfigured.Error()},
+		{name: "no domain", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_DOMAIN": ""}
+		}, want: "QITS_DOMAIN"},
+		{name: "a qits-system address that is no origin", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_SYSTEM_URL": "https://system.example.test/path"}
+		}, want: "qits-system's address"},
+		{name: "a database address that is no address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_RESOURCE_DB_URL": "postgres://%zz"}
+		}, want: "does not parse"},
+		{name: "an eventstream database address that is no address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": "postgres://%zz"}
+		}, want: "does not parse"},
 		{name: "a bad retry deadline", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_DB_RETRY_DEADLINE": "soon"}
 		}, want: "QITS_RELEASE_DB_RETRY_DEADLINE"},
@@ -237,7 +250,7 @@ func TestRunRefusesToStart(t *testing.T) {
 			return map[string]string{"QITS_RESOURCE_DB_URL": schema(t, "create table schema_migrations (x int)")}
 		}, want: "read history"},
 		{name: "no qits-events address", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_EVENTSTREAM_ENABLED": "", "QITS_EVENTS_URL": ""}
+			return map[string]string{"QITS_EVENTSTREAM_ENABLED": "", "QITS_EVENTS_URL": "", "QITS_DOMAIN": ""}
 		}, want: "no qits-events address"},
 		{name: "an eventstream database that is not there", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": strings.Replace(pgtest.DSN(t), "/postgres?", "/no_such_db?", 1)}

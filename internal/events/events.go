@@ -22,6 +22,11 @@ const (
 	NameChanged      = "ReleaseRequestChanged"
 	NameStateChanged = "ReleaseRequestStateChanged"
 	NameSourceMoved  = "ReleaseRequestSourceMoved"
+
+	// The standing checkout's events (qits-3376) are new; the Java flow has
+	// none like them.
+	NameCheckoutChanged = "ReleaseRequestCheckoutChanged"
+	NameStepChanged     = "ReleaseRequestStepChanged"
 )
 
 // Bus publishes an event. *eventstream.Bus is one.
@@ -129,6 +134,41 @@ type SourceMoved struct {
 	MovedBy         string  `json:"movedBy,omitempty"`
 	Reason          string  `json:"reason"`
 	MovedAt         string  `json:"movedAt"`
+}
+
+// CheckoutChanged is ReleaseRequestCheckoutChanged: the request's volume,
+// or one of its worktrees, changed. Worktree is empty for the volume.
+type CheckoutChanged struct {
+	ReleaseRequestID string  `json:"releaseRequestId"`
+	WorkKey          string  `json:"workKey,omitempty"`
+	Worktree         string  `json:"worktree,omitempty"`
+	Kind             string  `json:"kind,omitempty"`
+	Branch           string  `json:"branch,omitempty"`
+	Generation       int64   `json:"generation,omitempty"`
+	WantedSha        *string `json:"wantedSha,omitempty"`
+	Sha              *string `json:"sha,omitempty"`
+	State            string  `json:"state"`
+	Detail           *string `json:"detail,omitempty"`
+	ChangedAt        string  `json:"changedAt"`
+}
+
+// StepChanged is ReleaseRequestStepChanged: a step run of the request's
+// standing checkout changed state.
+type StepChanged struct {
+	ReleaseRequestID string  `json:"releaseRequestId"`
+	StepRunID        int64   `json:"stepRunId"`
+	WorktreeID       int64   `json:"worktreeId"`
+	Generation       int64   `json:"generation"`
+	Phase            string  `json:"phase"`
+	Step             string  `json:"step"`
+	Sha              string  `json:"sha"`
+	State            string  `json:"state"`
+	Attempt          int32   `json:"attempt"`
+	LeaseID          *string `json:"leaseId,omitempty"`
+	ExitCode         *int32  `json:"exitCode,omitempty"`
+	OOMKilled        *bool   `json:"oomKilled,omitempty"`
+	Detail           *string `json:"detail,omitempty"`
+	ChangedAt        string  `json:"changedAt"`
 }
 
 // Instant writes t as Java's Instant.toString does: UTC, and the fraction

@@ -41,6 +41,16 @@ type Config struct {
 	// of the Java flow do not act on these events; set but empty means no
 	// prefix. The cutover (qits-3381) sets it empty.
 	EventPrefix string
+	// Domain is QITS_DOMAIN. The standing checkout derives a step's
+	// registries and git address from it, and does not start without it.
+	Domain string
+	// StepInterval is how often the standing checkout follows its volumes
+	// and steps (QITS_RELEASE_STEP_INTERVAL, default 10s); a request change
+	// makes it pass at once.
+	StepInterval time.Duration
+	// CLIPackage and CLIVersion pin the qits CLI the steps may install
+	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
+	CLIPackage, CLIVersion string
 }
 
 // ShadowPrefix is the event name prefix when QITS_EVENTSTREAM_NAME_PREFIX
@@ -67,6 +77,11 @@ func Load() (Config, error) {
 	if c.FoldInterval, err = duration("QITS_RELEASE_FOLD_INTERVAL", 30*time.Second); err != nil {
 		return Config{}, err
 	}
+	if c.StepInterval, err = duration("QITS_RELEASE_STEP_INTERVAL", 10*time.Second); err != nil {
+		return Config{}, err
+	}
+	c.Domain = get("QITS_DOMAIN", "")
+	c.CLIPackage, c.CLIVersion = get("QITS_ARTIFACTS_CLI_PACKAGE", ""), get("QITS_ARTIFACTS_CLI_VERSION", "")
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
 		return Config{}, err
 	}

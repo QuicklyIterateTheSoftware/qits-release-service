@@ -5,6 +5,66 @@
 openapi: 3.1.0
 components:
   schemas:
+    ReleaseCheckoutDto:
+      type: object
+      required: [volume, worktrees]
+      properties:
+        volume:
+          type: object
+          nullable: true
+          required: [workKey, state, attempts, updatedAt]
+          properties:
+            workKey: {type: string}
+            state: {type: string, enum: [COMMISSIONING, HELD, RELEASING, RELEASED]}
+            targetId: {type: string, nullable: true}
+            syncedSha: {type: string, nullable: true}
+            attempts: {type: integer, format: int32}
+            detail: {type: string, nullable: true}
+            updatedAt: {type: string, format: date-time}
+        worktrees:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, path, branch, generation, state, updatedAt]
+            properties:
+              id: {type: integer, format: int64}
+              kind: {type: string, enum: [FOLD, SOURCE, AUTOMATION]}
+              name: {type: string}
+              path: {type: string}
+              branch: {type: string}
+              generation: {type: integer, format: int64}
+              wantedSha: {type: string, nullable: true}
+              sha: {type: string, nullable: true}
+              state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT]}
+              detail: {type: string, nullable: true}
+              updatedAt: {type: string, format: date-time}
+    ReleaseStepRunsDto:
+      type: object
+      required: [steps]
+      properties:
+        steps:
+          type: array
+          items:
+            type: object
+            required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt, createdAt]
+            properties:
+              id: {type: integer, format: int64}
+              worktreeId: {type: integer, format: int64}
+              generation: {type: integer, format: int64}
+              position: {type: integer, format: int32}
+              phase: {type: string}
+              step: {type: string}
+              owner: {type: string}
+              sha: {type: string}
+              state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
+              attempt: {type: integer, format: int32}
+              leaseId: {type: string, nullable: true}
+              exitCode: {type: integer, format: int32, nullable: true}
+              oomKilled: {type: boolean, nullable: true}
+              detail: {type: string, nullable: true}
+              createdAt: {type: string, format: date-time}
+              startedAt: {type: string, format: date-time, nullable: true}
+              finishedAt: {type: string, format: date-time, nullable: true}
     AddReleaseRequestSource:
       type: object
       required:
@@ -1463,6 +1523,82 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/checkout:
+    get:
+      summary: The request's standing checkout
+      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED or LEFT). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
+      operationId: getReleaseRequestCheckout
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseCheckoutDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request in the repository
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/steps:
+    get:
+      summary: The step runs of the request's standing checkout
+      description: "Every checkout and dependency step run of the request, newest first, at most 1000: its worktree, the move (generation) it belongs to, its lease, attempt, exit code, whether the kernel killed it for memory, and why it ended as it did. A dependency step whose key files did not change is SKIPPED; a builtin qits-release cannot run yet is OWED. New with qits-3376."
+      operationId: getReleaseRequestSteps
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseStepRunsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request in the repository
       tags:
         - Release Request Controller
       security:

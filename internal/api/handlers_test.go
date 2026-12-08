@@ -1,13 +1,17 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -124,6 +128,38 @@ func TestTheAPIs(t *testing.T) {
 	}
 	if code, body = sys.do("GET", base+"/ci-rr-9", ""); code != http.StatusNotFound || !strings.Contains(body["message"].(string), "ci-rr-9") {
 		t.Fatalf("an unknown request: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-2/checkout", ""); code != http.StatusOK || body["volume"] != nil || len(body["worktrees"].([]any)) != 0 {
+		t.Fatalf("a checkout not begun: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-9/checkout", ""); code != http.StatusNotFound {
+		t.Fatalf("the checkout of an unknown request: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-9/steps", ""); code != http.StatusNotFound {
+		t.Fatalf("the steps of an unknown request: %d %v", code, body)
+	}
+	ctx, q := context.Background(), store.New(env.Deps.DB)
+	if _, err := q.EnsureVolumes(ctx, requests.OpenStates); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := q.GetRequestByQualifiedID(ctx, store.GetRequestByQualifiedIDParams{RepoID: "r1", QualifiedID: "ci-rr-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: r2.ID, Kind: "FOLD", Name: r2.FoldBranch, Path: "/workspace/fold", Branch: r2.FoldBranch, UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: r2.ID, WorktreeID: w.ID, Generation: 1, Phase: "checkout", Step: "checkout",
+		Owner: "platform", Sha: strings.Repeat("a", 40), Digest: "d", State: "QUEUED", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-2/checkout", ""); code != http.StatusOK || field(body, "volume", "workKey") != "rel-ci-rr-2" ||
+		field(body, "volume", "state") != "COMMISSIONING" || len(body["worktrees"].([]any)) != 1 {
+		t.Fatalf("checkout: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-2/steps", ""); code != http.StatusOK || len(body["steps"].([]any)) != 1 {
+		t.Fatalf("steps: %d %v", code, body)
 	}
 	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "no-slug"})
 	if code, body = sys.do("POST", "/release/api/repositories/r2/release-requests", `{"branch":"ticket/qits-1"}`); code != http.StatusConflict || body["code"] != "NO_SHORT_SLUG" {

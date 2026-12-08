@@ -75,6 +75,7 @@ func notImplemented(task string) http.Handler {
 // The features of epic qits-3367 that implement the routes.
 const (
 	taskRequests   = "qits-3375" // open, join, move, withdraw and fold
+	taskCheckout   = "qits-3376" // the standing checkout and its steps
 	taskGates      = "qits-3377" // build, gates and approval
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
@@ -120,6 +121,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "GET", Path: request + "/{requestId}/changes/diff", Roles: callers, Task: taskRequests},
 	{Method: "GET", Path: request + "/{requestId}/changes/submodule", Roles: callers, Task: taskRequests},
 	{Method: "GET", Path: request + "/{requestId}/changes/submodule/diff", Roles: callers, Task: taskRequests},
+	// The standing checkout is new: the Java flow has no such reads.
+	{Method: "GET", Path: request + "/{requestId}/checkout", Roles: callers, Task: taskCheckout},
+	{Method: "GET", Path: request + "/{requestId}/steps", Roles: callers, Task: taskCheckout},
 	// The bumps a fold carries are the dependency-bump automation's.
 	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},

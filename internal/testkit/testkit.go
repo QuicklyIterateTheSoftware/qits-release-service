@@ -29,6 +29,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -207,6 +208,7 @@ func Start(t testing.TB) *Env {
 	}
 	gh := NewGithost(t)
 	pool := Database(t)
+	pub := &events.Publisher{Bus: bus, Log: log}
 	d := &app.Deps{
 		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second, GithostURL: gh.URL, FoldInterval: time.Hour},
 		DB:     pool,
@@ -215,8 +217,11 @@ func Start(t testing.TB) *Env {
 		Log:    log,
 		Requests: &requests.Service{
 			DB: pool, Githost: githost.New(gh.URL, Tokens("service-bearer")), Log: log,
-			Events: &events.Publisher{Bus: bus, Log: log},
+			Events: pub,
 		},
+		// The checkout's reads need its database only; the tests of
+		// internal/checkout drive its steps.
+		Checkout: &checkout.Service{DB: pool, Events: pub, Log: log},
 	}
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)

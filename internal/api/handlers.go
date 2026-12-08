@@ -8,13 +8,15 @@ import (
 	"net/http"
 
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
-// Handlers are the implemented routes of qits-3375, by pattern. The bodies
-// and answers are the Java API's.
-func Handlers(s *requests.Service, log *slog.Logger) map[string]http.Handler {
-	h := handlers{s, log}
+// Handlers are the implemented routes, by pattern: those of qits-3375,
+// whose bodies and answers are the Java API's, and the standing checkout's
+// reads of qits-3376, which are new.
+func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[string]http.Handler {
+	h := handlers{s, c, log}
 	return map[string]http.Handler{
 		"POST " + request:                                                h.serve(h.open),
 		"GET " + request:                                                 h.serve(h.list),
@@ -28,6 +30,8 @@ func Handlers(s *requests.Service, log *slog.Logger) map[string]http.Handler {
 		"GET " + request + "/{requestId}/changes/diff":                   h.serve(h.diff),
 		"GET " + request + "/{requestId}/changes/submodule":              h.serve(h.submodule),
 		"GET " + request + "/{requestId}/changes/submodule/diff":         h.serve(h.submoduleDiff),
+		"GET " + request + "/{requestId}/checkout":                       h.serve(h.checkout),
+		"GET " + request + "/{requestId}/steps":                          h.serve(h.steps),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
 	}
@@ -35,6 +39,7 @@ func Handlers(s *requests.Service, log *slog.Logger) map[string]http.Handler {
 
 type handlers struct {
 	s   *requests.Service
+	c   *checkout.Service
 	log *slog.Logger
 }
 
@@ -148,6 +153,31 @@ func (h handlers) submoduleDiff(r *http.Request) (int, any, error) {
 	q := r.URL.Query()
 	d, err := h.s.SubmoduleDiffOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), q.Get("path"), q.Get("file"))
 	return http.StatusOK, d, err
+}
+
+// checkout answers the request's volume and worktrees, read with the
+// request's own caller rules.
+func (h handlers) checkout(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	if err != nil {
+		return 0, nil, err
+	}
+	c, err := h.c.Read(r.Context(), v.ID)
+	return http.StatusOK, c, err
+}
+
+// steps answers the request's step runs, newest first.
+func (h handlers) steps(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	if err != nil {
+		return 0, nil, err
+	}
+	steps, err := h.c.Steps(r.Context(), v.ID)
+	return http.StatusOK, stepsBody{steps}, err
+}
+
+type stepsBody struct {
+	Steps []checkout.StepView `json:"steps"`
 }
 
 func (h handlers) projectList(r *http.Request) (int, any, error) {

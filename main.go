@@ -3,13 +3,16 @@
 //
 // It starts, migrates its databases and checks every caller's roles as the
 // Java release APIs do. It opens, joins, moves, withdraws and folds release
-// requests (qits-3375); every other route answers 501 until its feature
-// lands.
+// requests (qits-3375), and keeps each open request's standing checkout:
+// its volume, one worktree per fold, source and automation, and their
+// checkout and dependency steps (qits-3376). Every other route answers 501
+// until its feature lands.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,12 +29,15 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/migrations"
+	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 func main() { os.Exit(start()) }
@@ -95,6 +101,10 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
 	rr := &requests.Service{DB: pool, Githost: gh, Log: log}
+	co := &checkout.Service{
+		DB: pool, Githost: gh,
+		Tokens: tokens, Log: log,
+	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -109,7 +119,19 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if err != nil {
 		return err
 	}
-	rr.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
+	platform := checkout.NewPlatform(cfg.Domain, cfg.CLIPackage, cfg.CLIVersion)
+	if err := platform.Check(); err != nil {
+		return fmt.Errorf("the standing checkout cannot start: %w", err)
+	}
+	sys, err := system.New(leases.Options{Tokens: tokens})
+	if err != nil {
+		return err
+	}
+	co.Platform, co.System = platform, sys
+	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
+	// A request change kicks the standing checkout: a new request gets its
+	// volume, a new fold moves its worktrees, at once.
+	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co}, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
 	if cfg.EventPrefix == "" {
 		log.Info("events are published under their real names (QITS_EVENTSTREAM_NAME_PREFIX is empty)")
 	} else {
@@ -117,6 +139,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	go bus.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
+	go co.Run(ctx, cfg.StepInterval)
 
 	d := &app.Deps{
 		Config:   cfg,
@@ -125,6 +148,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Bus:      bus,
 		Log:      log,
 		Requests: rr,
+		Checkout: co,
 	}
 
 	var probes health.Registry

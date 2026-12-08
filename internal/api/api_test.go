@@ -19,7 +19,7 @@ import (
 // The number of routes per Java controller. A route added or lost in a
 // table fails here first.
 var wantCounts = map[string]int{
-	"ReleaseRequestController":         23,
+	"ReleaseRequestController":         25, // 23 of Java, 2 of qits-3376
 	"ProjectReleaseRequestsController": 2,
 	"BranchDeliveriesController":       1,
 }
@@ -31,6 +31,8 @@ var (
 	other = "qits:runner"
 )
 
+// Every Java route is here, and the two reads of the standing checkout
+// (qits-3376), which are new.
 func TestTablesHoldEveryJavaRoute(t *testing.T) {
 	total := 0
 	for _, table := range api.Tables {
@@ -43,8 +45,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 26 {
-		t.Errorf("%d tables and %d routes, want %d and 26", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 28 {
+		t.Errorf("%d tables and %d routes, want %d and 28", len(api.Tables), total, len(wantCounts))
 	}
 }
 
@@ -90,20 +92,20 @@ const implemented = http.StatusTeapot
 // stubs are the implemented routes, each answering implemented.
 func stubs() map[string]http.Handler {
 	out := map[string]http.Handler{}
-	for pattern := range api.Handlers(nil, slog.Default()) {
+	for pattern := range api.Handlers(nil, nil, slog.Default()) {
 		out[pattern] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(implemented) })
 	}
 	return out
 }
 
-// The implemented routes are exactly qits-3375's.
+// The implemented routes are exactly those of qits-3375 and qits-3376.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
-	handlers := api.Handlers(nil, slog.Default())
+	handlers := api.Handlers(nil, nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375"; ok != want {
+			if want := r.Task == "qits-3375" || r.Task == "qits-3376"; ok != want {
 				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
 			}
 			if ok {
