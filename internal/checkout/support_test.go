@@ -408,7 +408,7 @@ type creds struct {
 
 func newCreds() *creds { return &creds{live: map[string]idptokens.Live{}, listOK: true} }
 
-func (c *creds) Commission(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string) (idptokens.Issued, error) {
+func (c *creds) Commission(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
@@ -416,7 +416,7 @@ func (c *creds) Commission(_ context.Context, kind, contextID string, claims map
 	}
 	c.n++
 	id := fmt.Sprintf("tok-%d", c.n)
-	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs})
+	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs, "expiresIn": expiresIn})
 	c.live[id] = idptokens.Live{TokenID: id, ContextKind: kind, ContextID: contextID, CreatedAt: time.Now().UTC()}
 	return idptokens.Issued{TokenID: id, Token: gitserver.Token, Subject: "tok-subject"}, nil
 }

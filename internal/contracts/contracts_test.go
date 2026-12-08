@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -369,8 +370,9 @@ func tokensOf(base string, op contracts.Operation) (*idptokens.Client, error) {
 func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 	idp := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
 	auth := map[string]string{"Authorization": "{authorization}"}
-	claims := map[string]string{"project": "00000000-0000-4000-8000-000000000001"}
-	body, err := json.Marshal(map[string]any{"contextKind": checkout.CredentialKind, "contextId": "rel-qx-rr-1-step-1-1", "claims": claims, "gitRefs": []string{}})
+	claims := map[string]string{"project": "00000000-0000-4000-8000-000000000001", "repository": "00000000-0000-4000-8000-000000000002"}
+	body, err := json.Marshal(map[string]any{"contextKind": checkout.CredentialKind, "contextId": "rel-qx-rr-1-step-1-1", "claims": claims,
+		"gitRefs": []string{}, "expiresIn": 2700})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +397,7 @@ func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 				if err != nil {
 					return err
 				}
-				_, err = c.Commission(ctx, checkout.CredentialKind, "rel-qx-rr-1-step-1-1", claims, []string{})
+				_, err = c.Commission(ctx, checkout.CredentialKind, "rel-qx-rr-1-step-1-1", claims, []string{}, 45*time.Minute)
 				return err
 			}},
 		deleted("a commissioned token", ""),

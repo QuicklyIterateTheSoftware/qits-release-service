@@ -102,7 +102,7 @@ const (
 
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
-	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string) (idptokens.Issued, error)
+	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
 	Delete(ctx context.Context, tokenID string) bool
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }

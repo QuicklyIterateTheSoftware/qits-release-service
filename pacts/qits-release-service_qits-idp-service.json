@@ -33,10 +33,12 @@
         "body": {
           "content": {
             "claims": {
-              "project": "00000000-0000-4000-8000-000000000001"
+              "project": "00000000-0000-4000-8000-000000000001",
+              "repository": "00000000-0000-4000-8000-000000000002"
             },
             "contextId": "rel-qx-rr-1-step-1-1",
             "contextKind": "ci-run",
+            "expiresIn": 2700,
             "gitRefs": []
           },
           "contentType": "application/json",

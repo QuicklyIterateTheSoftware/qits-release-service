@@ -62,24 +62,52 @@ func New(base, clientID, secret string) *Client {
 
 func (c *Client) enabled() bool { return c != nil && strings.TrimSpace(c.Secret) != "" }
 
+// MaxExpiresIn is the longest life qits-idp gives a commissioned token
+// (qits.idp.token-max-expires-in-seconds).
+const MaxExpiresIn = 24 * time.Hour
+
 // Commission commissions a token of kind for contextID with claims (left out
-// when empty), allowed to push gitRefs (an empty list: nothing).
-func (c *Client) Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string) (Issued, error) {
+// when empty), allowed to push gitRefs (an empty list: nothing), that ends
+// after expiresIn (none when 0; at most MaxExpiresIn).
+//
+// An idp older than the repository claim refuses it with 400 naming it
+// (its GRANTABLE list); the token is then asked once more without that
+// claim, as tokens were before. An idp older than expiresIn ignores the
+// field and issues a token that lives until it is deleted, as before. Any
+// other refusal is an error.
+func (c *Client) Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (Issued, error) {
 	if !c.enabled() {
 		return Issued{}, ErrNotWired
 	}
+	issued, status, answer, err := c.commission(ctx, kind, contextID, claims, gitRefs, expiresIn)
+	if status == http.StatusBadRequest && claims["repository"] != "" && strings.Contains(string(answer), "repository") {
+		without := map[string]string{}
+		for k, v := range claims {
+			if k != "repository" {
+				without[k] = v
+			}
+		}
+		issued, _, _, err = c.commission(ctx, kind, contextID, without, gitRefs, expiresIn)
+	}
+	return issued, err
+}
+
+func (c *Client) commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (Issued, int, []byte, error) {
 	body := map[string]any{"contextKind": kind, "contextId": contextID, "gitRefs": append([]string{}, gitRefs...)}
 	if len(claims) > 0 {
 		body["claims"] = claims
+	}
+	if expiresIn > 0 {
+		body["expiresIn"] = int64(min(expiresIn, MaxExpiresIn).Seconds())
 	}
 	raw, _ := json.Marshal(body)
 	doing := "commissioning a " + kind + " token for " + contextID
 	status, answer, err := c.do(ctx, http.MethodPost, "", raw)
 	switch {
 	case err != nil:
-		return Issued{}, fmt.Errorf("idptokens: qits-idp unreachable %s: %w", doing, err)
+		return Issued{}, 0, nil, fmt.Errorf("idptokens: qits-idp unreachable %s: %w", doing, err)
 	case status != http.StatusCreated && status != http.StatusOK:
-		return Issued{}, fmt.Errorf("idptokens: qits-idp answered %d %s", status, doing)
+		return Issued{}, status, answer, fmt.Errorf("idptokens: qits-idp answered %d %s", status, doing)
 	}
 	var out struct {
 		TokenID string `json:"tokenId"`
@@ -87,9 +115,9 @@ func (c *Client) Commission(ctx context.Context, kind, contextID string, claims 
 		Subject string `json:"subject"`
 	}
 	if json.Unmarshal(answer, &out) != nil || blank(out.TokenID) || blank(out.Token) || blank(out.Subject) {
-		return Issued{}, fmt.Errorf("idptokens: qits-idp answered a token commission for %s with no usable token", contextID)
+		return Issued{}, status, nil, fmt.Errorf("idptokens: qits-idp answered a token commission for %s with no usable token", contextID)
 	}
-	return Issued{TokenID: out.TokenID, Token: out.Token, Subject: out.Subject}, nil
+	return Issued{TokenID: out.TokenID, Token: out.Token, Subject: out.Subject}, status, nil, nil
 }
 
 // Delete deletes a token; true when it is gone (404 counts). One attempt: a

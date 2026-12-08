@@ -232,7 +232,8 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	// project, that may push nothing.
 	if len(f.creds.asked) != 1 || f.creds.asked[0]["kind"] != checkout.CredentialKind ||
 		f.creds.asked[0]["contextId"] != "rel-qx-rr-1-step-"+itoa(s.ID)+"-1" ||
-		f.creds.asked[0]["claims"].(map[string]string)["project"] != "project-1" || len(f.creds.asked[0]["gitRefs"].([]string)) != 0 {
+		f.creds.asked[0]["claims"].(map[string]string)["project"] != "project-1" || len(f.creds.asked[0]["gitRefs"].([]string)) != 0 ||
+		f.creds.asked[0]["claims"].(map[string]string)["repository"] == "" || f.creds.asked[0]["expiresIn"] != 900*time.Second+15*time.Minute {
 		t.Fatalf("%+v", f.creds.asked)
 	}
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)

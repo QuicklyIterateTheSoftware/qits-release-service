@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
@@ -208,7 +209,10 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		if run.CredentialID != nil {
 			s.Credentials.Delete(ctx, *run.CredentialID)
 		}
-		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, map[string]string{"project": r.ProjectID}, gitRefsOf(r, step))
+		// Bound to the request's project and repository, and ending with
+		// the step's timeout and a margin for its lease to be placed.
+		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
+			map[string]string{"project": r.ProjectID, "repository": r.RepoID}, gitRefsOf(r, step), tokenLife(step))
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
@@ -692,4 +696,13 @@ func logTail(log string) string {
 		log = log[i+1:]
 	}
 	return log
+}
+
+// tokenMargin is how much longer a step's token lives than the step may
+// run: the wait for its lease to be placed and its log to be read.
+const tokenMargin = 15 * time.Minute
+
+// tokenLife is how long a step's token lives: its timeout and the margin.
+func tokenLife(step dsl.PlanStep) time.Duration {
+	return time.Duration(step.TimeoutSeconds)*time.Second + tokenMargin
 }
