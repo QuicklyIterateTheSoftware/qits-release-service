@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -27,7 +28,12 @@ func (s *Service) verdicts(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		state, reason, stepID, detail := verdictOf(w, steps)
+		plan, err := s.stepsOf(ctx, r, *w.WantedSha, true)
+		if err != nil {
+			// Without its plan nothing says which steps must pass.
+			plan = nil
+		}
+		state, reason, stepID, detail := verdictOf(w, plan, err == nil, steps)
 		cur, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: *w.WantedSha})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -50,40 +56,71 @@ func (s *Service) verdicts(ctx context.Context) error {
 	return s.Gates.EvaluateAll(ctx)
 }
 
-// verdictOf reads the build verdict of a fold worktree's move from its
-// steps: RED with the first failed step's reason; BLOCKED when a build step
-// is owed that cannot run here; GREEN when every step is done; RUNNING once
-// a build step asked for its lease; WAITING before.
-func verdictOf(w store.ReleaseWorktree, steps []store.ReleaseStepRun) (state string, reason *string, stepID *int64, detail *string) {
-	building := false
-	var blocked *store.ReleaseStepRun
+// verdictOf reads the build verdict of a fold worktree's move. It fails
+// closed: GREEN only when every step of the plan (planned, read) has a run
+// of this move at the fold's commit that SUCCEEDED, or, for a dependency
+// step, was SKIPPED because its key files did not change. Else: RED with
+// the first failed step's reason; BLOCKED when every step that can run is
+// done and one is OWED; RUNNING once a build step left the queue; WAITING
+// before. A plan with no build step is GREEN once its checkout, lockfile
+// origin check and dependency steps passed: Java's CI gate does not apply
+// to a repository whose main declares no QA pipeline
+// (CiBuildGate.java:60-66).
+func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps []store.ReleaseStepRun) (state string, reason *string, stepID *int64, detail *string) {
 	for i, run := range steps {
-		switch {
-		case run.State == StepFailed:
+		if run.State == StepFailed {
 			why := FailStep
 			if run.Failure != nil {
 				why = *run.Failure
 			}
 			d := clip(run.Phase + "/" + run.Step + " failed: " + text(run.Detail))
 			return requests.VerdictRed, &why, &steps[i].ID, &d
-		case run.Phase == string(dsl.Build) && run.State == StepOwed && run.Failure != nil && blocked == nil:
-			blocked = &steps[i]
-		case run.Phase == string(dsl.Build) && run.State != StepQueued && run.State != StepSkipped && run.State != StepOwed:
-			building = true
 		}
 	}
 	if w.State == Failed {
 		d := clip(text(w.Detail))
 		return requests.VerdictRed, ptr(FailPlan), nil, &d
 	}
-	if w.State == Ready && blocked != nil {
-		d := clip(blocked.Phase + "/" + blocked.Step + ": " + text(blocked.Detail))
-		return requests.VerdictBlocked, blocked.Failure, &blocked.ID, &d
+	sha := text(w.WantedSha)
+	passed, building := true, false
+	var owed *store.ReleaseStepRun
+	for _, step := range plan {
+		i := slices.IndexFunc(steps, func(run store.ReleaseStepRun) bool {
+			return run.Phase == string(step.Phase) && run.Step == step.Name
+		})
+		if i < 0 {
+			passed = false
+			continue
+		}
+		run := steps[i]
+		switch {
+		case run.Sha != sha:
+			passed = false
+		case run.State == StepSucceeded:
+		case run.State == StepSkipped && run.Phase == string(dsl.Dependencies):
+		case run.State == StepOwed:
+			passed = false
+			if owed == nil {
+				owed = &steps[i]
+			}
+		default:
+			passed = false
+			if run.Phase == string(dsl.Build) && run.State != StepQueued && run.State != StepSkipped {
+				building = true
+			}
+		}
 	}
-	if w.State == Ready {
+	switch {
+	case planned && passed && len(plan) > 0:
 		return requests.VerdictGreen, nil, nil, nil
-	}
-	if building {
+	case owed != nil && w.State == Ready:
+		why := StepOwed
+		if owed.Failure != nil {
+			why = *owed.Failure
+		}
+		d := clip(owed.Phase + "/" + owed.Step + ": " + text(owed.Detail))
+		return requests.VerdictBlocked, &why, &owed.ID, &d
+	case building:
 		return requests.VerdictRunning, nil, nil, nil
 	}
 	return requests.VerdictWaiting, nil, nil, nil

@@ -137,6 +137,11 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 		if !slices.Contains(GateStates, cur.State) || cur.MergedSha == nil || *cur.MergedSha != sha {
 			return nil
 		}
+		// The verdict is read again under the lock: only a verdict of this
+		// very fold, as it stands now, lets the request go READY.
+		if f.verdict, err = verdictAt(ctx, q, id, sha); err != nil {
+			return err
+		}
 		after, err := s.decide(ctx, q, cur, f, &box)
 		if err != nil {
 			return err
@@ -175,16 +180,24 @@ func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 		g = Gate{GatePending, "The automations cannot be read now: " + clip(err.Error())}
 	}
 	f.automation = g
-	v, err := s.queries().GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
+	if f.verdict, err = verdictAt(ctx, s.queries(), r.ID, sha); err != nil {
 		return f, err
-	default:
-		f.verdict = &v
 	}
 	f.upstream, err = s.upstreamGate(ctx, r, f.verdict)
 	return f, err
+}
+
+// verdictAt is the build verdict of the request's fold at sha; nil when
+// there is none yet.
+func verdictAt(ctx context.Context, q *store.Queries, id, sha string) (*store.ReleaseBuildVerdict, error) {
+	v, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: id, Sha: sha})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }
 
 // decide runs the gates in Java's order and answers the request as they

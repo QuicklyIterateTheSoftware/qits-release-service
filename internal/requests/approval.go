@@ -19,6 +19,8 @@ import (
 // reads WAITING again, and nothing is deleted.
 //
 // Where this differs from Java, it is stricter:
+//   - An approval needs the fold's build verdict GREEN, read in the
+//     transaction that records it; Java takes one before the build.
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
 //   - The delivery desk is admitted by no requirement: Java admits it where
 //     the project's front_desk.delivery.approves says (AP:262-339,
@@ -83,6 +85,20 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 		if mergedSha != *cur.MergedSha {
 			return refuse(http.StatusConflict, "Release request %s is on %s now, not %s; re-read it and %s the fold you are looking at.",
 				r.QualifiedID, *cur.MergedSha, mergedSha, verb)
+		}
+		// An approval counts only for a fold whose build is green, read
+		// here, in the transaction that records it. Java accepts one at any
+		// time (ReleaseRequests.java:2917-3113); this is stricter. A decline
+		// is taken at any time.
+		if decision == DecisionApproved {
+			v, err := verdictAt(ctx, q, r.ID, mergedSha)
+			if err != nil {
+				return err
+			}
+			if v == nil || v.State != VerdictGreen {
+				return refuse(http.StatusConflict, "The build of release request %s at %s has not passed yet, so there is no green fold to approve; "+
+					"approve it once its build passed.", r.QualifiedID, short(mergedSha))
+			}
 		}
 		decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: mergedSha})
 		if err != nil {

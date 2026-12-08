@@ -283,14 +283,26 @@ func TestApproval(t *testing.T) {
 	}
 }
 
-// An approval before the build is green waits for it; a second one finds
-// nothing to approve; a fold with no requirement has nothing to decide.
+// An approval needs the fold's build green: before, it is refused (Java
+// takes it; this is stricter), and a decline is taken. A second approval
+// finds nothing to approve; a fold with no requirement has nothing to
+// decide.
 func TestApprovalBeforeTheBuild(t *testing.T) {
 	_, s, gh, _ := gated(t)
 	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
 	sha := *v.MergedSha
-	v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusConflict, "has not passed yet")
+	verdict(t, s, v, requests.VerdictRunning, "")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusConflict, "has not passed yet")
+	// Green, with a fold owed: approved, and it waits for the fold.
+	verdict(t, s, v, requests.VerdictGreen, "")
+	if err := store.New(s.DB).OweFold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
 	if err != nil || v.State != requests.Folded || *v.ApprovalState != requests.ApprovalApproved {
 		t.Fatalf("%v %s", err, v.State)
 	}
