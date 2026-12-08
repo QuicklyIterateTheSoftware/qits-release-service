@@ -79,7 +79,7 @@ func TestParseArchetypeErrors(t *testing.T) {
 		"empty":                {"", "the file is empty"},
 		"not a mapping":        {"- a\n", "the file is a mapping of keys"},
 		"unknown key":          {"archetype: x\nrelease-request: []\n", `unknown key "release-request"`},
-		"twice":                {"archetype: x\narchetype: x\n", "archetype: is declared twice"},
+		"twice":                {"archetype: x\narchetype: x\n", "a key twice in one mapping"},
 		"wrong name":           {"archetype: y\n", `archetype: is "y", and the file is "x"`},
 		"no name":              {"build:\n  - name: b\n    memory: 1\n    script: s\n", "archetype: is missing"},
 		"empty name":           {"archetype: \"\"\n", "archetype: is a text and cannot be empty"},
@@ -187,7 +187,7 @@ func TestParseOverridesErrors(t *testing.T) {
 		"memory empty name": {"memory:\n  build/: 1\n", "does not name a step"},
 		"memory checkout":   {"memory:\n  checkout/c: 1\n", "a checkout step leases no memory"},
 		"memory bad value":  {"memory:\n  build/b: lots\n", "memory in MB"},
-		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "names build/b twice"},
+		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "a key twice in one mapping"},
 		"both anchors":      {"build:\n  - name: b\n    before: x\n    after: y\n    script: s\n", "names both before: and after:"},
 		"bad step":          {"build:\n  - name: b\n", "needs a script"},
 	}

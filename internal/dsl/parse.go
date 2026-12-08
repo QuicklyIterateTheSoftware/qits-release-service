@@ -139,7 +139,7 @@ func ParseOverrides(source string, content []byte) (Overrides, error) {
 }
 
 func load(source string, content []byte) (*yaml.Node, error) {
-	if err := strict.YAML(content); err != nil && !strings.Contains(err.Error(), "twice") {
+	if err := strict.YAML(content); err != nil {
 		return nil, &Error{Source: source, Msg: "refused: " + err.Error()}
 	}
 	var doc yaml.Node
