@@ -1,0 +1,205 @@
+package checkout
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
+	"qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The release's side of the standing checkout (feature qits-3379): the
+// publish phase runs in a worktree of its own, rel/<version>, checked out
+// by the platform's checkout at the release commit (the fold branch's
+// head, which the tag names). Its steps are the plan's checkout and
+// dependency phases, then the publish phase: the archetype's steps, with
+// no token, then stage artifacts (no token) and publish artifacts (a token
+// of its own). Nothing of the old fold worktree is reused, and nothing on
+// the volume is read as git data with a token in reach.
+
+// KindRelease is a release's worktree.
+const KindRelease = "RELEASE"
+
+// ReleaseReads are the githost reads of the publish phase.
+// *githost.Client is one.
+type ReleaseReads interface {
+	Tree(ctx context.Context, repoID, rev string) ([]string, error)
+	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
+}
+
+// Publish runs the publish phase of a tagged release and says how it
+// stands (requests.PublishPhase). Before anything runs, the tag must stand
+// at the release commit, and every artifact the tag's release.yml declares
+// must be one this phase publishes; else the release is BLOCKED with the
+// reason, or FAILED.
+func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, _ release.Plan) (requests.PublishOutcome, error) {
+	pending := func(why string) (requests.PublishOutcome, error) {
+		return requests.PublishOutcome{State: requests.PhasePending, Detail: clip(why)}, nil
+	}
+	failed := func(why string) (requests.PublishOutcome, error) {
+		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(why)}, nil
+	}
+	if rel.ReleaseSha == nil || rel.GoVersion == nil || s.Releases == nil || !versionRule.MatchString(rel.Version) {
+		return failed("the release has no release commit to publish, or this service reads no tags")
+	}
+	sha := *rel.ReleaseSha
+	tags, err := s.Releases.TagList(ctx, r.RepoID)
+	if err != nil {
+		return pending("The githost did not list the tags: " + err.Error())
+	}
+	if i := slices.IndexFunc(tags, func(t githost.Tag) bool { return t.Name == rel.Tag }); i < 0 || tags[i].CommitSha != sha {
+		return failed("the tag " + rel.Tag + " does not stand at the release commit " + short(sha) + "; nothing is published")
+	}
+	m, blocked, err := s.manifest(ctx, r, rel)
+	if errors.Is(err, errUnreachable) {
+		return pending("The githost did not answer what the tag declares: " + err.Error())
+	}
+	if err != nil {
+		return failed(err.Error())
+	}
+	if why := s.imageSteps(ctx, r, sha); why != "" {
+		blocked = append(blocked, publish.Blocked{Type: "step", Name: why, Reason: publish.ImageBlocked})
+	}
+	if len(blocked) > 0 {
+		var parts []string
+		for _, b := range blocked {
+			parts = append(parts, strings.TrimSpace(b.Type+" "+b.Name)+": "+b.Reason)
+		}
+		return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + strings.Join(parts, "; "))}, nil
+	}
+	if len(m.Artifacts) == 0 {
+		return requests.PublishOutcome{State: requests.PhasePassed, Detail: "Nothing to publish: the tag's release.yml declares no artifact."}, nil
+	}
+	w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
+	if err != nil {
+		return requests.PublishOutcome{}, err
+	}
+	if err := s.move(ctx, w, sha); err != nil {
+		return requests.PublishOutcome{}, err
+	}
+	if w.WantedSha == nil || *w.WantedSha != sha {
+		s.Kick()
+		return pending("The release's worktree is checked out at " + short(sha) + ".")
+	}
+	return s.publishOutcome(ctx, w)
+}
+
+// imageSteps names the publish steps that build an image, "" for none.
+func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha string) string {
+	plan, err := s.planOf(ctx, r, sha)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, ph := range plan.Phases {
+		for _, st := range ph.Steps {
+			if ph.Phase == dsl.Publish && st.Buildkit {
+				names = append(names, st.Name)
+			}
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// publishOutcome reads how the steps of the release worktree's move stand.
+func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (requests.PublishOutcome, error) {
+	w, err := s.queries().GetWorktree(ctx, w.ID)
+	if err != nil {
+		return requests.PublishOutcome{}, err
+	}
+	if w.Planned < w.Generation {
+		return requests.PublishOutcome{State: requests.PhasePending, Detail: "The publish phase's steps are planned."}, nil
+	}
+	runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
+	if err != nil {
+		return requests.PublishOutcome{}, err
+	}
+	if w.State == Failed && len(runs) == 0 {
+		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip("The publish phase could not be planned: " + text(w.Detail))}, nil
+	}
+	var summary *publish.Summary
+	for _, run := range runs {
+		what := run.Phase + "/" + run.Step
+		switch run.State {
+		case StepFailed, StepSuperseded:
+			excerpt := lastLines(text(run.LogTail), 10)
+			if excerpt == "" {
+				excerpt = text(run.Detail)
+			}
+			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(what + " failed: " + excerpt)}, nil
+		case StepOwed:
+			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip(what + ": " + text(run.Detail))}, nil
+		case StepSucceeded, StepSkipped:
+			if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep {
+				if sum, ok := publish.ParseSummary(text(run.LogTail)); ok {
+					summary = &sum
+				}
+			}
+		default:
+			return requests.PublishOutcome{State: requests.PhasePending, Detail: clip(what + " is " + strings.ToLower(run.State) + ".")}, nil
+		}
+	}
+	if summary == nil {
+		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: "The publish step printed no summary of what it published."}, nil
+	}
+	var parts []string
+	for _, p := range summary.Artifacts {
+		part := p.Type + " " + p.Name + " " + p.Version + ": " + p.Outcome
+		if p.Since != "" {
+			part += " since " + p.Since
+		}
+		parts = append(parts, part)
+	}
+	return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip("Published. " + strings.Join(parts, "; ")), Published: summary.Artifacts}, nil
+}
+
+// manifest is what the release publishes, decided from the release
+// commit's release.yml and tree as the githost serves them: never from the
+// volume.
+func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, error) {
+	sha := text(rel.ReleaseSha)
+	content, err := s.file(ctx, r.RepoID, sha, dsl.ReleasePath)
+	if err != nil {
+		return publish.Manifest{}, nil, err
+	}
+	tree, err := s.Releases.Tree(ctx, r.RepoID, sha)
+	if err != nil {
+		return publish.Manifest{}, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
+	}
+	return publish.Declare(content, tree, rel.Version, text(rel.GoVersion), s.Platform.Domain)
+}
+
+// releaseEnv is what a step of a release worktree is told beyond any
+// step's: QITS_VERSION, and the manifest for the platform's two publish
+// steps.
+func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	w, err := s.queries().GetWorktree(ctx, run.WorktreeID)
+	if err != nil || w.Kind != KindRelease {
+		return nil, err
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
+		return nil, fmt.Errorf("the release worktree %s is not the request's release %s at %s", w.Name, rel.Version, short(run.Sha))
+	}
+	env := map[string]string{"QITS_VERSION": rel.Version}
+	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
+		m, _, err := s.manifest(ctx, r, rel)
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(m)
+		env[publish.EnvManifest] = string(raw)
+	}
+	return env, nil
+}

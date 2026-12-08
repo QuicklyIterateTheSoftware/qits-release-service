@@ -28,7 +28,7 @@ func (s *Service) verdicts(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		plan, err := s.stepsOf(ctx, r, *w.WantedSha, true)
+		plan, err := s.stepsOf(ctx, r, *w.WantedSha, KindFold)
 		if err != nil {
 			// Without its plan nothing says which steps must pass.
 			plan = nil

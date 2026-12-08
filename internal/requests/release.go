@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -50,6 +51,9 @@ const (
 	PhasePending = "PENDING"
 	PhasePassed  = "PASSED"
 	PhaseFailed  = "FAILED"
+	// PhaseBlocked: the publish phase cannot run what the release declares
+	// (an image, a link: entry); the reason is on the request.
+	PhaseBlocked = "BLOCKED"
 )
 
 // The release's githost author: the service's own name, as Java names
@@ -69,19 +73,27 @@ type ReleaseGithost interface {
 
 // PublishPhase runs a tagged release's publish phase on the request's
 // volume and says how it stands: PhasePending while it runs, PhasePassed
-// when every artifact is published, PhaseFailed with the reason. It is
-// asked again on every pass until it is no longer pending.
+// when every artifact is published (with what it published), PhaseFailed
+// or PhaseBlocked with the reason. It is asked again on every pass until
+// it passed or failed.
 type PublishPhase interface {
-	Publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, plan release.Plan) (state, detail string, err error)
+	Publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, plan release.Plan) (PublishOutcome, error)
 }
 
-// PublishOwed is the stand-in until the publish phase runs on the volume:
-// a release with an artifact to publish waits, saying so.
+// PublishOutcome is how a release's publish phase stands.
+type PublishOutcome struct {
+	State, Detail string
+	// Published are the release's artifacts once it passed.
+	Published []publish.Published
+}
+
+// PublishOwed is the stand-in when no publish phase runs (a service with no
+// standing checkout): a release with an artifact to publish waits, saying so.
 type PublishOwed struct{}
 
-// Publish is pending, naming what is not built.
-func (PublishOwed) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (string, string, error) {
-	return PhasePending, "The publish phase on the request's volume is not built yet: nothing is published, and the release waits here.", nil
+// Publish is pending, naming what is not there.
+func (PublishOwed) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (PublishOutcome, error) {
+	return PublishOutcome{State: PhasePending, Detail: "No publish phase runs in this service: nothing is published, and the release waits here."}, nil
 }
 
 // Release timing.
@@ -882,15 +894,15 @@ func (s *Service) priorityOf(ctx context.Context, id string) (string, error) {
 func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	from := rel.Stage
 	p := planOf(rel)
-	state, detail := PhasePassed, "Nothing to publish: release.yml declares no artifact."
+	out := PublishOutcome{State: PhasePassed, Detail: "Nothing to publish: release.yml declares no artifact."}
 	if len(p.Artifacts) > 0 {
 		var err error
-		if state, detail, err = s.publishPhase().Publish(ctx, r, rel, p); err != nil {
+		if out, err = s.publishPhase().Publish(ctx, r, rel, p); err != nil {
 			return err
 		}
 	}
-	rel.PublishState, rel.PublishDetail = &state, ptr(clip(detail))
-	switch state {
+	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))
+	switch out.State {
 	case PhasePassed:
 		deployments, deploys, err := s.deploys(ctx, r, rel)
 		if err != nil {
@@ -905,12 +917,47 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 			}
 			rel.Stage, rel.DeployState, rel.DeployDetail = StageDeploying, ptr(PhasePending), ptr("Waits for the deployment of "+app+" "+rel.Tag+".")
 		}
+		if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
+			return err
+		}
+		s.announceSoftware(ctx, r, rel, out.Published)
+		return nil
 	case PhaseFailed:
-		rel.Detail = ptr(clip("The publish phase failed: " + detail))
+		rel.Detail = ptr(clip("The publish phase failed: " + out.Detail))
+	case PhaseBlocked:
+		rel.Stage, rel.Detail, rel.DueAt = StagePublishing, ptr(clip("The publish phase is blocked: "+out.Detail)), ptr(now().Add(releaseRetry))
 	default:
 		rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
 	}
 	return s.saveRelease(ctx, s.queries(), from, rel)
+}
+
+// announceSoftware publishes SoftwareRelease once per artifact the release
+// published or found published at its version (Java's
+// SoftwareReleaseAnnouncer: one event per artifact); an if-changed package
+// that was unchanged is not announced.
+func (s *Service) announceSoftware(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, published []publish.Published) {
+	project := r.ProjectID
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		project = *r.ProjectSlug
+	}
+	priority, err := s.priorityOf(ctx, r.ID)
+	if err != nil {
+		priority = DefaultPriority
+	}
+	at := now()
+	for _, p := range published {
+		if p.Outcome == publish.OutcomeUnchanged {
+			continue
+		}
+		e := events.SoftwareRelease{Repository: r.RepoID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
+			Version: rel.Version, PackageType: p.Type, PackageName: p.Name, Priority: priority, Section: "artifacts",
+			ReleaseRequestQualifiedID: r.QualifiedID}
+		if r.DeployHold {
+			e.DeployHold = ptr(true)
+		}
+		_ = s.Events.Publish(ctx, events.NameSoftwareRelease, at, e)
+	}
 }
 
 // deploys says whether the tag declares a deployment (Java: the deploy gate

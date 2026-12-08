@@ -116,7 +116,7 @@ func TestGitCredentialOnlyWhereGitReachesTheGithost(t *testing.T) {
 		{Dependencies, OwnerArchetype, false},
 		{Build, OwnerArchetype, false},
 		{Build, OwnerPlatform, false},
-		{Publish, OwnerPlatform, true},
+		{Publish, OwnerPlatform, false},
 		{Publish, OwnerArchetype, false},
 		{Publish, OwnerRepository, false},
 	}
@@ -158,8 +158,8 @@ func TestToolStep(t *testing.T) {
 			t.Fatal(Render(s))
 		}
 	}
-	other := PlanStep{Phase: Publish, Name: "publish docs", Builtin: BuiltinPublishDocs}
-	if s := ToolStep(other, "qits/build-images/release-tools:1"); s.Builtin != BuiltinPublishDocs || s.Image != "" {
+	other := PlanStep{Phase: Publish, Name: "unknown", Builtin: "no-such-builtin"}
+	if s := ToolStep(other, "qits/build-images/release-tools:1"); s.Builtin != "no-such-builtin" || s.Image != "" {
 		t.Fatalf("%+v", s)
 	}
 }

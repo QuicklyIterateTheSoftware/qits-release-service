@@ -23,9 +23,6 @@ func TestHelpers(t *testing.T) {
 	if short("abc") != "abc" || short(strings.Repeat("f", 40)) != strings.Repeat("f", 12) {
 		t.Fatal("short")
 	}
-	if got := owedDetail(dsl.PlanStep{Builtin: "other", Feature: "qits-1"}); !strings.Contains(got, "qits-1 brings it") {
-		t.Fatalf("%q", got)
-	}
 	env := NewPlatform("example.test", "qits-cli", "1.0").registries()
 	if env["QITS_ARTIFACTS_CLI_PACKAGE"] != "qits-cli" || env["QITS_ARTIFACTS_CLI_VERSION"] != "1.0" {
 		t.Fatalf("%v", env)

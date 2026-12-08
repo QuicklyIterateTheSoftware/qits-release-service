@@ -39,6 +39,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
@@ -67,6 +68,9 @@ var tools = map[string]tool.Main{
 	automations.PublishCommand: automations.PublishMain,
 	automations.StageCommand:   automations.StageMain,
 	automations.CheckCommand:   automations.CheckMain,
+	publish.StageCommand:       publish.StageMain,
+	publish.PublishCommand:     publish.PublishMain,
+	publish.CheckCommand:       publish.CheckMain,
 }
 
 // command runs the binary's command args names, when it names one. ok says
@@ -187,6 +191,9 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	co.Platform, co.System = platform, sys
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
+	// The publish phase (qits-3379) runs in a release worktree of the
+	// standing checkout.
+	co.Releases, rr.Publish = gh, co
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log,

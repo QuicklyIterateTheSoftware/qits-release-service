@@ -22,7 +22,7 @@ var (
 	nameRule    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 	hostRule    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	kindRule    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
-	pathRule    = regexp.MustCompile(`^/workspace/(fold|(src|auto)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+	pathRule    = regexp.MustCompile(`^/workspace/(fold|(src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
 	workKeyRule = regexp.MustCompile(`^rel-[a-z0-9][a-z0-9-]{0,95}$`)
 	versionRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 )
@@ -116,15 +116,17 @@ const CredentialKind = "ci-run"
 // checkout, the one step whose git reaches the githost, and the platform's
 // fetch of the deployed pacts. Each uses it outside the volume and drops
 // it before it touches the volume (internal/dsl/platform/checkout.sh,
-// deployed-pacts.sh). Every other step, the repository's own steps
-// included, gets none.
+// deployed-pacts.sh), and the release's publish artifacts step, which
+// reads the volume only through a child with no token and sends only the
+// copies that child checked (internal/publish). Every other step, the
+// repository's own steps included, gets none.
 func getsToken(s dsl.PlanStep) bool {
 	if s.Owner != dsl.OwnerPlatform || s.Builtin != "" {
 		return false
 	}
 	_, publish := automations.KindOfStep(s.Name)
 	return s.Phase == dsl.Checkout && s.Name == "checkout" || s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep ||
-		s.Phase == dsl.Automation && publish
+		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep
 }
 
 // lease builds the lease of one step run: the rendered script and its

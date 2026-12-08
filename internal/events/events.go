@@ -40,13 +40,17 @@ const (
 	// NameRelease is a release's tag (feature qits-3379): the Java flow's
 	// SCMRelease, which qits-ci, qits-maintenance and the frontends read.
 	NameRelease = "SCMRelease"
+
+	// NameSoftwareRelease is one artifact a release published (feature
+	// qits-3379): qits-ci's SoftwareRelease, one event per artifact.
+	NameSoftwareRelease = "SoftwareRelease"
 )
 
 // Names are every name this service publishes. A test holds the list to
 // the Name constants above.
 var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
-	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease,
+	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
 }
 
 // Release is SCMRelease, field for field as Java's (qits-projects
@@ -67,6 +71,34 @@ type Release struct {
 	Priority                  string  `json:"priority"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
 	DeployHold                *bool   `json:"deployHold,omitempty"`
+}
+
+// SoftwareRelease is qits-ci's SoftwareRelease (ci-events
+// SoftwareRelease.java), field for field, absent fields left out as Java's
+// CanonicalJson leaves a null out. Its consumers read: qits-artifacts
+// (SoftwareReleaseOriginListener: repoName, version, packageType,
+// packageName, releaseRequestQualifiedId), qits-deployments
+// (PdSoftwareReleaseSubscriber: repoId, projectId, repoName, version,
+// packageType, packageName, priority, deployHold,
+// releaseRequestQualifiedId; docker only), qits-maintenance
+// (SoftwareReleaseListener: repository, version, packageType,
+// packageName, projectId, section, runId), qits-system (repository,
+// version, packageType, packageName; docker only) and the frontends
+// (version, packageType, packageName, repository, repoId). runId is
+// qits-ci's run and has no counterpart here: it is left out.
+type SoftwareRelease struct {
+	Repository                string  `json:"repository"`
+	ProjectID                 string  `json:"projectId,omitempty"`
+	RepoID                    string  `json:"repoId"`
+	RepoName                  *string `json:"repoName,omitempty"`
+	Version                   string  `json:"version"`
+	PackageType               string  `json:"packageType"`
+	PackageName               string  `json:"packageName"`
+	Priority                  string  `json:"priority,omitempty"`
+	Section                   string  `json:"section,omitempty"`
+	RunID                     string  `json:"runId,omitempty"`
+	DeployHold                *bool   `json:"deployHold,omitempty"`
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 }
 
 // Bus publishes an event. *eventstream.Bus is one.

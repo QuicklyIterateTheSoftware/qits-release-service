@@ -87,8 +87,7 @@ func TestComposeArchetype(t *testing.T) {
 		Checkout:     {"checkout", "submodules", "check lockfile origins", "check migration versions", "check go module origins"},
 		Dependencies: {"fetch deployed pacts", "fetch the qits CLI", "packages"},
 		Build:        {"check application consistency", "check pact parity", "build image", "build and test", "check entity-diagram", "check golden-master coverage", "submit reports"},
-		Publish: {"checkout the tag", "check lockfile origins", "check migration versions", "check go module origins", "publish image",
-			"publish artifacts", "publish contracts", "publish docs", "publish changelog", "submit SBOMs", "check SBOMs", "announce the release"},
+		Publish:      {"publish image", "stage artifacts", "publish artifacts"},
 	}
 	for phase, names := range want {
 		if got := stepNames(p, phase); !slices.Equal(got, names) {
@@ -112,8 +111,8 @@ func TestComposeArchetype(t *testing.T) {
 	if c := step(t, p, Build, "check entity-diagram"); c.Kind != "entity-diagram" || c.Builtin != BuiltinCheckOutputs {
 		t.Errorf("check entity-diagram = %+v", c)
 	}
-	if !strings.Contains(p.Text(), "builtin: publish-changelog, brought by qits-3379") {
-		t.Error("the plan text does not name the changelog builtin")
+	if !strings.Contains(p.Text(), "builtin: publish-artifacts, brought by qits-3379") {
+		t.Error("the plan text does not name the publish builtin")
 	}
 }
 

@@ -193,7 +193,7 @@ func (s *Service) plan(ctx context.Context) error {
 		if !SafeBranch(w.Branch) {
 			err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
 		} else {
-			steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind == KindFold)
+			steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
 			if err == nil && w.Kind == KindAutomation {
 				var extra []dsl.PlanStep
 				extra, err = s.automationSteps(w.Name, steps)
@@ -255,17 +255,20 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 
 // stepsOf are the checkout and dependency steps of the plan r's files at
 // sha compose, and the build steps too for the fold's worktree (build).
-func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha string, build bool) ([]dsl.PlanStep, error) {
+func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind string) ([]dsl.PlanStep, error) {
 	plan, err := s.planOf(ctx, r, sha)
 	if err != nil {
 		return nil, err
 	}
+	build := kind == KindFold
 	var steps []dsl.PlanStep
 	for _, ph := range plan.Phases {
-		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build {
+		// A release's worktree runs the publish phase in place of the
+		// build: the fold's build already passed at this content.
+		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build || kind == KindRelease && ph.Phase == dsl.Publish {
 			for _, st := range ph.Steps {
-				// Only the fold's build verifies the deployed pacts: a source
-				// worktree mints no token for them.
+				// Only the fold's build verifies the deployed pacts: no other
+				// worktree mints a token for them.
 				if !build && st.Owner == dsl.OwnerPlatform && st.Name == dsl.DeployedPactsStep {
 					continue
 				}

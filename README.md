@@ -147,7 +147,8 @@ roles.
   paths with what the fold holds, which this service reads from the githost and hands the step in
   `QITS_CHECK_MANIFEST`. A difference fails it as stale, the paths named; QA never commits the
   output. It reads the worktree only as files, never the volume's git.
-- **Other builtins** (the publish phase's, qits-3379) are OWED.
+- **The publish phase** runs in a release's own worktree, not in the fold's verdict (see
+  [docs/release-dsl.md](docs/release-dsl.md#the-publish-phase)).
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
@@ -243,8 +244,12 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   release only goes forward (Java): a row at `TAGGED` or later is never failed, and a failed
   publish or deployment keeps the request `RELEASED` for a rerun. The merge into main is safe to
   ask twice (a commit main holds merges as unchanged).
-- **The publish gate.** A release with artifacts asks the publish phase (`requests.PublishPhase`).
-  Until the publish split is built, the stand-in `PublishOwed` keeps it `PUBLISHING`, saying so. A
+- **The publish gate.** A release with artifacts asks the publish phase (`requests.PublishPhase`,
+  the standing checkout: [the publish phase](docs/release-dsl.md#the-publish-phase)). It is
+  `PENDING` while it runs, `BLOCKED` when the tag declares what it does not publish yet (an image,
+  contracts; the reason is on the request), `FAILED` with the step's last lines, or `PASSED` with
+  what it published. Then one `SoftwareRelease` goes out per artifact published or adopted (qits-ci's
+  name and payload; an unchanged `if-changed` package is not announced, and `runId` is left out). A
   release with no artifact passes.
 - **The deploy gate.** A tag with `.config/qits/deployments.yml` waits in `DEPLOYING` for its
   deployment verdict; one without goes on. The listener `release-deployments` (storage: never

@@ -132,63 +132,12 @@ owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (11 steps)
+## phase publish (2 steps)
 
-### publish 1: checkout the tag
+### publish 1: stage artifacts
 owner: platform
-runs on: fold
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 900s
-lease: 0 MB, limit 1000 MB
-script: platform/checkout-tag.sh
+builtin: stage-artifacts, brought by qits-3379
 
-### publish 2: check lockfile origins
-owner: platform
-builtin: check-lockfile-origins, brought by qits-3379
-
-### publish 3: check migration versions
-owner: platform
-runs on: fold
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/migration-versions.sh
-
-### publish 4: check go module origins
-owner: platform
-runs on: fold
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/go-origins.sh
-
-### publish 5: publish artifacts
+### publish 2: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379
-
-### publish 6: publish contracts
-owner: platform
-builtin: publish-contracts, brought by qits-3379
-
-### publish 7: publish docs
-owner: platform
-builtin: publish-docs, brought by qits-3379
-
-### publish 8: publish changelog
-owner: platform
-builtin: publish-changelog, brought by qits-3379
-
-### publish 9: submit SBOMs
-owner: platform
-builtin: submit-sboms, brought by qits-3379
-
-### publish 10: check SBOMs
-owner: platform
-builtin: check-sboms, brought by qits-3379
-
-### publish 11: announce the release
-owner: platform
-builtin: announce-release, brought by qits-3379

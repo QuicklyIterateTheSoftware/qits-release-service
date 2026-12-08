@@ -109,7 +109,7 @@ func (v *volume) noToken() {
 // download; a moved branch fetches only its new objects into that store and
 // moves the worktree, keeping the build output there. git authenticates with
 // the scoped helper, and the token lands nowhere on the volume and in no
-// output. The tag checkout of publish then reuses the same worktree.
+// output. The release worktree of publish is checked out the same way.
 func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
@@ -156,12 +156,14 @@ func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
 	}
 	v.noToken()
 
-	repo.Tag("2026.1208.1")
-	tag := platformFileStep(Publish, "checkout the tag", "checkout-tag.sh", checkoutTimeout)
-	out, code = v.run(tag, map[string]string{"QITS_CI_REPOSITORY_URL": repo.URL, "QITS_WORKTREE": "/workspace/fold", "QITS_VERSION": "2026.1208.1"})
-	if code != 0 || !strings.Contains(out, "at the tag 2026.1208.1") {
-		t.Fatalf("tag checkout (%d):\n%s", code, out)
+	// The publish phase runs in a release worktree of its own, checked out
+	// by the same checkout at the release commit: no git with a token runs
+	// anywhere else.
+	out, code = v.checkout(repo.URL, "rel/x-rr-1/fold", sha2, "/workspace/rel/2026.1208.1")
+	if code != 0 || v.git("/workspace/rel/2026.1208.1", "rev-parse", "HEAD") != sha2 {
+		t.Fatalf("release checkout (%d):\n%s", code, out)
 	}
+	v.noToken()
 }
 
 // A branch that moved past the commit asked for still checks out that
@@ -359,33 +361,35 @@ func TestCheckoutRunsNothingPlantedOnTheVolume(t *testing.T) {
 		},
 	}
 	for name, plant := range plants {
-		t.Run(name, func(t *testing.T) {
-			srv := gitserver.New(t)
-			repo := srv.Repo(t, "qits", "qits-x")
-			v := newVolume(t, srv)
-			if out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "1\n"), "/workspace/fold"); code != 0 {
-				t.Fatalf("(%d):\n%s", code, out)
-			}
-			marker := filepath.Join(t.TempDir(), "ran")
-			plant(v, "env > "+marker+"; cat /proc/self/environ >> "+marker)
-			served := len(srv.Served())
+		for _, target := range []string{"/workspace/fold", "/workspace/rel/2026.1208.1"} {
+			t.Run(name+" "+target, func(t *testing.T) {
+				srv := gitserver.New(t)
+				repo := srv.Repo(t, "qits", "qits-x")
+				v := newVolume(t, srv)
+				if out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "1\n"), "/workspace/fold"); code != 0 {
+					t.Fatalf("(%d):\n%s", code, out)
+				}
+				marker := filepath.Join(t.TempDir(), "ran")
+				plant(v, "env > "+marker+"; cat /proc/self/environ >> "+marker)
+				served := len(srv.Served())
 
-			out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "2\n"), "/workspace/fold")
-			if code != 3 || !strings.Contains(out, "changed by something other than qits-release") {
-				t.Fatalf("a planted store was used (%d):\n%s", code, out)
-			}
-			if len(srv.Served()) == served {
-				t.Fatal("the fetch did not reach the githost")
-			}
-			sha := repo.Commit("rel/x-rr-1/fold", "f", "3\n")
-			if out, code = v.checkout(repo.URL, "rel/x-rr-1/fold", sha, "/workspace/fold"); code != 0 || v.git("/workspace/fold", "rev-parse", "HEAD") != sha {
-				t.Fatalf("after it was put back (%d):\n%s", code, out)
-			}
-			if b, err := os.ReadFile(marker); err == nil {
-				t.Fatalf("what was planted ran:\n%s", b)
-			}
-			v.noToken()
-		})
+				out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "2\n"), target)
+				if code != 3 || !strings.Contains(out, "changed by something other than qits-release") {
+					t.Fatalf("a planted store was used (%d):\n%s", code, out)
+				}
+				if len(srv.Served()) == served {
+					t.Fatal("the fetch did not reach the githost")
+				}
+				sha := repo.Commit("rel/x-rr-1/fold", "f", "3\n")
+				if out, code = v.checkout(repo.URL, "rel/x-rr-1/fold", sha, target); code != 0 || v.git(target, "rev-parse", "HEAD") != sha {
+					t.Fatalf("after it was put back (%d):\n%s", code, out)
+				}
+				if b, err := os.ReadFile(marker); err == nil {
+					t.Fatalf("what was planted ran:\n%s", b)
+				}
+				v.noToken()
+			})
+		}
 	}
 }
 

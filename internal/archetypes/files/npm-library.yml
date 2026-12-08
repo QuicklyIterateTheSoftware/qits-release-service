@@ -187,15 +187,16 @@ publish:
         exit 1
       fi
       echo "releasing $package@$QITS_VERSION from $dist"
+      # The platform's stage step takes the tarball from here
+      # (<path>/<package>-<version>.tgz, as npm pack names it).
+      npm pack "./$dist" --pack-destination "./$dist"
 
       npm exec --yes --registry "$npm_read_proxy_url" -- \
         @cyclonedx/cdxgen@11.2.7 -t pnpm --spec-version 1.6 -o sbom.json .
 
       if node -e "process.exit((require('./package.json').scripts||{})['build-storybook']?0:1)"; then
         pnpm build-storybook
-        tar -czf /tmp/storybook.tgz -C storybook-static .
-        qits-publish docs submit \
-          --site "$package" --version "$QITS_VERSION" --archive /tmp/storybook.tgz \
-          --meta git.commit.hash="$QITS_CI_SHA" \
-          --meta git.repository.name="$QITS_CI_REPO_NAME"
+        # Docs are not published by qits-release yet: this step has no
+        # token, and the platform's publish step sends only packages.
+        echo "qits-release: the storybook is built and not published (docs are not published by qits-release yet)" >&2
       fi

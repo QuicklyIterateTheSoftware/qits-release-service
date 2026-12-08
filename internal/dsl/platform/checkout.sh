@@ -45,7 +45,7 @@ esac
 
 case "$wt" in
   "$volume"/fold) name=fold ;;
-  "$volume"/src/* | "$volume"/auto/*) name=${wt#"$volume"/*/} ;;
+  "$volume"/src/* | "$volume"/auto/* | "$volume"/rel/*) name=${wt#"$volume"/*/} ;;
   *) qits_refuse "QITS_WORKTREE is not a worktree of the volume" ;;
 esac
 case "$name" in
@@ -127,7 +127,7 @@ qits_trust() {
     if [ -z "$bad" ]; then
       [ "$(cat -- "$admin/commondir" 2>/dev/null)" = "../.." ] || bad="worktrees/$n/commondir"
       case "$gitdir" in
-        "$volume"/fold/.git | "$volume"/src/*/.git | "$volume"/auto/*/.git) ;;
+        "$volume"/fold/.git | "$volume"/src/*/.git | "$volume"/auto/*/.git | "$volume"/rel/*/.git) ;;
         *) bad="worktrees/$n/gitdir" ;;
       esac
       case "${gitdir#"$volume"/}" in

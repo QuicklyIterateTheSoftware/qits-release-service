@@ -348,6 +348,10 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// pact has nothing to replay against. internal/changelogs' own tests
 		// pin the path, the 404 and the size cap.
 		"internal/changelogs.Client.Changelog": "qits-artifacts publishes no Go golden masters for its docs store",
+		// The same provider, the same reason: the publish step's uploads and
+		// content-hash reads (the qits CLI's). internal/publish's own tests
+		// pin each path, header and answer against a fake store.
+		"internal/publish.registry.do": "qits-artifacts publishes no Go golden masters for its publish APIs",
 	}})
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -164,36 +165,60 @@ func TestRealReleaseTagsMergesAndFinalizes(t *testing.T) {
 }
 
 // publishing is a publish phase that answers a fixed state.
-type publishing struct{ state, detail string }
+type publishing struct {
+	state, detail string
+	published     []publish.Published
+}
 
-func (p publishing) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (string, string, error) {
-	return p.state, p.detail, nil
+func (p publishing) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (requests.PublishOutcome, error) {
+	return requests.PublishOutcome{State: p.state, Detail: p.detail, Published: p.published}, nil
 }
 
 // A release with artifacts waits in its publish phase; once published, a
 // tag that declares a deployment waits for its verdict, and a failed
 // publish keeps the request RELEASED with the reason.
 func TestReleasePublishAndDeployGates(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	env, s, gh := releasing(t, false)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
 	v := toReady(t, s, gh)
 	got := get(t, s, v.ID)
 	if got.State != requests.Released || got.Release.Stage != requests.StagePublishing ||
-		!strings.Contains(text(got.Release.PublishDetail), "not built yet") {
+		!strings.Contains(text(got.Release.PublishDetail), "No publish phase runs") {
 		t.Fatalf("%s %+v", got.State, got.Release)
 	}
-	s.Publish = publishing{requests.PhaseFailed, "the jar's version is not the stamp"}
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
 	forceDue(t, s, v.ID)
 	pass(t, s)
 	if got = get(t, s, v.ID); got.State != requests.Released || !strings.Contains(text(got.Release.Detail), "the jar's version") {
 		t.Fatalf("%s %+v", got.State, got.Release)
 	}
-	s.Publish = publishing{requests.PhasePassed, "published"}
+	s.Publish = publishing{state: requests.PhaseBlocked, detail: "docker qits/x: an image is built by the platform's build lease"}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	if got = get(t, s, v.ID); got.Release.Stage != requests.StagePublishing || text(got.Release.PublishState) != requests.PhaseBlocked ||
+		!strings.Contains(text(got.Release.Detail), "The publish phase is blocked: docker qits/x") {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published", published: []publish.Published{
+		{ID: "a1", Type: "maven", Name: "eu.wohlben.qits:a", Version: got.Release.Version, Outcome: publish.OutcomePublished},
+		{ID: "a2", Type: "go", Name: "qits-x", Version: "v0.1", Outcome: publish.OutcomeUnchanged, Since: "v0.0"}}}
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	forceDue(t, s, v.ID)
 	pass(t, s)
 	if got = get(t, s, v.ID); got.State != requests.Released || got.Release.Stage != requests.StageDeploying || text(got.Release.DeployState) != requests.PhasePending {
 		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	// One SoftwareRelease per artifact published, with Java's fields; the
+	// unchanged one is not announced.
+	sw := env.Bus.Of(events.NameSoftwareRelease)
+	if len(sw) != 1 {
+		t.Fatalf("SoftwareRelease %d times", len(sw))
+	}
+	e := sw[0].Payload.(events.SoftwareRelease)
+	if e.Repository != repo || e.RepoID != repo || e.ProjectID != "qits" || text(e.RepoName) != "qits-ci-service" || e.Version != got.Release.Version ||
+		e.PackageType != "maven" || e.PackageName != "eu.wohlben.qits:a" || e.Section != "artifacts" || e.Priority != "MEDIUM" ||
+		e.ReleaseRequestQualifiedID != "ci-rr-1" || e.DeployHold != nil || e.RunID != "" {
+		t.Fatalf("%+v", e)
 	}
 	pass(t, s)
 	if got = get(t, s, v.ID); got.Release.Stage != requests.StageDeploying {

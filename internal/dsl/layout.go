@@ -14,6 +14,7 @@ import (
 //	/workspace/fold             the fold's worktree; build and publish run here
 //	/workspace/src/<branch>     one worktree per source branch
 //	/workspace/auto/<kind>      one worktree per automation
+//	/workspace/rel/<version>    one worktree per release, at its release commit; publish runs here
 //	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
 //	/workspace/cache/pnpm       pnpm's content store
 //	/workspace/cache/npm        npm's cache
@@ -27,9 +28,12 @@ const (
 	FoldWorktree   = VolumeRoot + "/fold"
 	SourcesDir     = VolumeRoot + "/src"
 	AutomationsDir = VolumeRoot + "/auto"
-	CacheDir       = VolumeRoot + "/cache"
-	ToolsDir       = VolumeRoot + "/tools"
-	StateDir       = VolumeRoot + "/state"
+	// ReleasesDir holds one worktree per release, at its release commit:
+	// the publish phase runs there.
+	ReleasesDir = VolumeRoot + "/rel"
+	CacheDir    = VolumeRoot + "/cache"
+	ToolsDir    = VolumeRoot + "/tools"
+	StateDir    = VolumeRoot + "/state"
 	// CliDir holds one directory per qits CLI version.
 	CliDir = ToolsDir + "/qits"
 	// StepHome is HOME in a step: in the container, never on the volume, so
@@ -44,6 +48,13 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // same (ticket/a-b and ticket-a/b).
 func SourceWorktree(branch string) string {
 	return SourcesDir + "/" + safeName(branch)
+}
+
+// ReleaseWorktree is the worktree of a release, named by its version
+// (digits and dots only: the stamp's rule), which the publish steps hold
+// to the version they are told.
+func ReleaseWorktree(version string) string {
+	return ReleasesDir + "/" + version
 }
 
 // AutomationWorktree is the worktree of an automation kind.

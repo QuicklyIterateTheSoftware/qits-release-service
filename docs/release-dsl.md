@@ -92,14 +92,16 @@ The request's volume is mounted at `/workspace` in every step:
 | Path | Holds |
 |---|---|
 | `/workspace/git` | the one object store (a bare repository) |
-| `/workspace/fold` | the fold's worktree; build and publish run here |
+| `/workspace/fold` | the fold's worktree; the build runs here |
 | `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
+| `/workspace/rel/<version>` | one worktree per release, at its release commit; the publish phase runs here |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
 | `/workspace/tools/qits/<version>` | the pinned qits CLI |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database |
+| `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
 Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
 step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,
@@ -118,10 +120,11 @@ address the checkout clones from.
 - The address must be `https://host[:port]/…`. Missing, not https, or with a user, a query or other
   bytes in the host, the step stops before its script.
 - Only the steps whose git reaches the githost get the helper: every checkout step (the platform's
-  checkout, java-service's `submodules`, a repository's own checkout steps) and the platform's
-  publish steps (`checkout the tag`, and `check migration versions`, which fetches main). Dependency
-  and build steps, and the archetypes' publish steps, get none: they fetch from GOPROXY and the
-  registries, and their only git calls are local (the Go SBOM's `file://` clone).
+  checkout, java-service's `submodules`, a repository's own checkout steps, and `check migration
+  versions`, which fetches main). Dependency, build and publish steps get none: they fetch from
+  GOPROXY and the registries, and their only git calls are local (the Go SBOM's `file://` clone).
+  The release's worktree is checked out by the platform's checkout like any other, so no git with a
+  token runs on the volume outside it (the old `checkout the tag` script is gone).
 
 ### Whose token, and where git may use it
 
@@ -178,8 +181,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service) | script |
 | build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
-| publish | `checkout the tag`, then the three origin checks again | scripts; the lockfile check a builtin, qits-3379 |
-| publish | `publish artifacts`, `publish contracts`, `publish docs`, `publish changelog`, `submit SBOMs`, `check SBOMs`, `announce the release` (last) | builtins, qits-3379 |
+| publish | the archetype's publish steps, then `stage artifacts`, then `publish artifacts` (last) | builtins in a container, qits-3379 |
 
 ### The lockfile origin check
 
@@ -323,8 +325,8 @@ steps of the fold, then two steps:
 Every builtin of the build phase runs in a container (this service's binary in the tools image,
 0 MB, no token), including `check <kind>` (`check-outputs`, qits-3378): the build step that
 declares `check-outputs:` runs the kind's script after its own, and the check compares the files
-under the kind's paths with what the fold holds, read from the githost. The publish phase's
-builtins (qits-3379) are OWED. The build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
+under the kind's paths with what the fold holds, read from the githost. The publish phase runs
+only in a release's worktree, after the tag, so it is not part of the verdict. The build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 
 ## Which archetype can reach GREEN
@@ -346,6 +348,48 @@ origins`, `check application consistency`, `check pact parity`, `check <kind>`, 
 image (`QITS_RELEASE_TOOLS_IMAGE`); `check golden-master coverage` needs the qits CLI the
 dependencies phase put on the volume; every other step reads only what the dependencies phase
 fetched.
+
+## The publish phase
+
+A tagged release publishes from its own worktree, `/workspace/rel/<version>`, which the platform's
+checkout puts at the release commit (the commit the tag names; the service checks the tag first).
+The worktree runs the plan's checkout and dependency phases (not the deployed pacts), then:
+
+1. **The archetype's publish steps**, with no token: they build the packages into the worktree
+   (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,
+   npm-library runs `npm pack` into its dist directory).
+2. **`stage artifacts`** (internal/publish, no token): for each artifact the manifest names, it
+   reads the files from the worktree as an `os.Root` (no link leaves it, a link is refused) and
+   writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:
+   `<path>/target/<artifactId>-<version>.jar`, `<path>/pom.xml`), `aN.tgz` (npm:
+   `<path>/<name without @, / as ->-<version>.tgz`), `aN.zip`/`aN.mod`/`aN.info` (Go: the module
+   zip it builds from the files the manifest lists), and `aN.sbom.json`.
+3. **`publish artifacts`** (internal/publish, a `qits:ci-run` token with the request's repository
+   claim and a lifetime): in this order, so the token is never beside anything read from the volume:
+   - it runs the check as a child of its own with a cleared environment (no token). The check
+     alone reads the volume, as files: each one a regular file (`Lstat`, then opened with
+     `O_NOFOLLOW` and compared), under its cap (SBOM 64 MiB, archive 512 MiB, pom 4 MiB, `.mod`
+     1 MiB, `.info` 4 KiB), and nothing the manifest does not name. It parses each with real
+     parsers: the pom (no DTD) and the jar's `pom.properties` name the declared coordinates at the
+     stamped version; the tarball holds only `package/` files and its `package.json` names the
+     package at the version, not private; the Go zip holds only `<module>@<go version>/` files,
+     exactly the manifest's, its `go.mod` declares the module and equals the `.mod`, and the
+     `.info` names the Go version. It computes the qits CLI's content hash and copies what passed
+     into a 0700 directory in the container's `/tmp`.
+   - with the token, it reads only those copies, holds each to the SHA-256 the check answered, and
+     sends the bytes as `qits artifacts publish` does. Before each upload it runs the CLI's
+     `Decision`: a version the store holds with the same content hash is adopted, with another
+     hash it stops the release (never overwritten); an `if-changed` package whose content the
+     newest version already holds is not published. A store that does not answer exits 3.
+   - it prints one summary line, which the service keeps with the step run.
+
+The manifest (`QITS_PUBLISH_MANIFEST`) is decided by the service in Go from the release commit's
+`release.yml` and tree as the githost serves them, never from the volume; a `release.yml` changed on
+the volume is not read. An image, `contracts:` (golden masters, pacts), `docs`/`daemon` types and
+`link:`/`include:` entries are not published yet: the phase is `BLOCKED` before anything runs, with
+the reason on the request (`release.publishState`, `release.publishDetail`). The step calls
+qits-artifacts' APIs itself rather than run the qits CLI: the CLI would read the worktree with the
+token in its environment, and this binary comes from the tools image, not from the volume.
 
 ## Image builds
 

@@ -47,27 +47,12 @@ const (
 	// pact verification, uncovered operations, stale outputs) whatever the
 	// build's verdict (qits-754).
 	BuiltinReports = "submit-reports"
-	// BuiltinPublishArtifacts uploads every maven, npm and go entry of
-	// release.yml's artifacts:, in link: order, if-changed groups together
-	// (qits-620).
+	// BuiltinStageArtifacts writes the release's files into
+	// /workspace/state/release/<version> (internal/publish, no token).
+	BuiltinStageArtifacts = "stage-artifacts"
+	// BuiltinPublishArtifacts checks the release's files with no token and
+	// publishes them with the step's own (internal/publish).
 	BuiltinPublishArtifacts = "publish-artifacts"
-	// BuiltinPublishContracts packs and publishes the contracts: packages,
-	// the contract docs, and the @routes site after pulling .baselines/
-	// (qits-620, qits-1948, qits-3013).
-	BuiltinPublishContracts = "publish-contracts"
-	// BuiltinPublishDocs publishes the @sourcemaps site and every @apidocs
-	// document (qits-2765, qits-620).
-	BuiltinPublishDocs = "publish-docs"
-	// BuiltinPublishChangelog publishes the release's changelog (qits-893).
-	BuiltinPublishChangelog = "publish-changelog"
-	// BuiltinSubmitSboms submits every declared SBOM the worktree holds
-	// (qits-621).
-	BuiltinSubmitSboms = "submit-sboms"
-	// BuiltinCheckSboms fails when a declared SBOM did not arrive (qits-621).
-	BuiltinCheckSboms = "check-sboms"
-	// BuiltinAnnounce announces the release's artifacts (SoftwareRelease)
-	// once the publish is green.
-	BuiltinAnnounce = "announce-release"
 )
 
 const (
@@ -141,12 +126,20 @@ func originChecks(phase Phase) []PlanStep {
 // the tools image (QITS_RELEASE_TOOLS_IMAGE), as a 0-MB platform step with
 // no token (feature qits-3377).
 var toolCommands = map[string]string{
-	BuiltinLockfileOrigins: "check-lockfile-origins",
-	BuiltinConsistency:     "check-application-consistency",
-	BuiltinPactParity:      "check-pact-parity",
-	BuiltinReports:         "collect-reports",
-	BuiltinCheckOutputs:    "check-outputs",
+	BuiltinStageArtifacts:   "stage-artifacts",
+	BuiltinPublishArtifacts: "publish-artifacts",
+	BuiltinLockfileOrigins:  "check-lockfile-origins",
+	BuiltinConsistency:      "check-application-consistency",
+	BuiltinPactParity:       "check-pact-parity",
+	BuiltinReports:          "collect-reports",
+	BuiltinCheckOutputs:     "check-outputs",
 }
+
+// The publish phase's platform steps.
+const (
+	StageArtifactsStep   = "stage artifacts"
+	PublishArtifactsStep = "publish artifacts"
+)
 
 // ReportsStep is the name of the build's report step.
 const ReportsStep = "submit reports"
@@ -250,17 +243,14 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		reports.Always = true
 		out = append(out, reports)
 	case Publish:
-		out = append(out, platformFileStep(Publish, "checkout the tag", "checkout-tag.sh", checkoutTimeout))
-		out = append(out, originChecks(Publish)...)
+		// The publish phase runs in the release's own worktree at the
+		// release commit, after its checkout and dependency phases: the
+		// archetype's steps (no token) build the packages, then the
+		// platform stages and publishes them.
 		out = append(out, declared...)
 		out = append(out,
-			builtin(Publish, "publish artifacts", BuiltinPublishArtifacts, featureRelease),
-			builtin(Publish, "publish contracts", BuiltinPublishContracts, featureRelease),
-			builtin(Publish, "publish docs", BuiltinPublishDocs, featureRelease),
-			builtin(Publish, "publish changelog", BuiltinPublishChangelog, featureRelease),
-			builtin(Publish, "submit SBOMs", BuiltinSubmitSboms, featureRelease),
-			builtin(Publish, "check SBOMs", BuiltinCheckSboms, featureRelease),
-			builtin(Publish, "announce the release", BuiltinAnnounce, featureRelease))
+			builtin(Publish, StageArtifactsStep, BuiltinStageArtifacts, featureRelease),
+			builtin(Publish, PublishArtifactsStep, BuiltinPublishArtifacts, featureRelease))
 	}
 	return out
 }
@@ -277,7 +267,7 @@ func Render(s PlanStep) string {
 	b.WriteString("# --- qits-release prologue: " + string(s.Phase) + "/" + s.Name + " ---\n")
 	b.WriteString(": \"${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so it has no platform address}\"\n")
 	b.WriteString(": \"${QITS_WORKTREE:?this step was told no QITS_WORKTREE}\"\n")
-	b.WriteString("case \"$QITS_WORKTREE\" in\n  " + FoldWorktree + " | " + SourcesDir + "/?* | " + AutomationsDir + "/?*) ;;\n" +
+	b.WriteString("case \"$QITS_WORKTREE\" in\n  " + FoldWorktree + " | " + SourcesDir + "/?* | " + AutomationsDir + "/?* | " + ReleasesDir + "/?*) ;;\n" +
 		"  *) echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
 	b.WriteString("case \"$QITS_WORKTREE\" in\n  */.* | *[!A-Za-z0-9._/-]*)\n" +
 		"    echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
@@ -321,11 +311,12 @@ func Render(s PlanStep) string {
 // GitCredential says whether a step gets the git credential helper. Only
 // the steps whose git calls reach the githost get it: every checkout step
 // (the platform's checkout, the archetype's submodules, a repository's own
-// checkout steps) and the platform's steps of publish (the tag checkout,
-// and the migration check that fetches main). Dependency and build steps
-// fetch from GOPROXY and the registries, never with git from the githost.
+// checkout steps, the migration check that fetches main). Dependency,
+// build and publish steps fetch from GOPROXY and the registries, never with
+// git from the githost; the release's worktree is checked out at the
+// release commit by the platform's checkout, like any other.
 func GitCredential(s PlanStep) bool {
-	return s.Phase == Checkout || (s.Phase == Publish && s.Owner == OwnerPlatform)
+	return s.Phase == Checkout
 }
 
 // GitCredentialHelper is where the prologue writes the helper.

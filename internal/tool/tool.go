@@ -25,7 +25,12 @@ type Main func(getenv func(string) string, stdout, stderr io.Writer) int
 
 // worktreeRule is a worktree of the request's volume (the volume is
 // /workspace in a step), as the step's prologue checks it too.
-var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+
+// IsWorktree says whether dir is a worktree of the volume.
+func IsWorktree(dir string) bool {
+	return worktreeRule.MatchString(dir) && filepath.Clean(dir) == dir
+}
 
 // Worktree opens the worktree QITS_WORKTREE names as an os.Root, so no link
 // reaches out of it. code is not 0 when it cannot: 2 when QITS_WORKTREE is
@@ -33,7 +38,7 @@ var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(
 // written to stderr.
 func Worktree(getenv func(string) string, stderr io.Writer) (root *os.Root, code int) {
 	dir := getenv("QITS_WORKTREE")
-	if !worktreeRule.MatchString(dir) || filepath.Clean(dir) != dir {
+	if !IsWorktree(dir) {
 		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
 		return nil, 2
 	}

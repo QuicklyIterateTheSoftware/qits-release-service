@@ -121,8 +121,11 @@ type Gates interface {
 type Service struct {
 	DB      *db.Pool
 	Githost Githost
-	System  system.System
-	Events  *events.Publisher
+	// Releases are the githost reads of the publish phase; nil runs no
+	// publish phase (a release with artifacts fails, saying so).
+	Releases ReleaseReads
+	System   system.System
+	Events   *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials

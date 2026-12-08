@@ -88,8 +88,10 @@ publish:
       esac
       tree=$(pwd -P)
       sbom_tree=$(mktemp -d)/tree
+      # The release worktree stands at the release commit; its clone is
+      # tagged with the Go version so the SBOM names it.
       git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
-        --branch "$QITS_VERSION" "file://$tree" "$sbom_tree"
+        "file://$tree" "$sbom_tree"
       git -C "$sbom_tree" tag "$go_version"
       printf '%s\n' "$flow" | while IFS= read -r entry; do
         [ -n "$entry" ] || continue

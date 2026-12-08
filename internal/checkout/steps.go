@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -130,7 +131,8 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	switch {
 	case inContainer:
 	case step.Builtin != "":
-		return s.builtin(ctx, run, step)
+		// Every builtin of a plan is a tool command; another fails closed.
+		return false, s.fail(ctx, w, run, FailPlan, "the builtin "+step.Builtin+" is not one this service runs")
 	case step.Buildkit:
 		// A build step that builds images needs BuildKit and a registry
 		// credential, and no build step gets a token: it is owed, and the
@@ -171,7 +173,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -405,6 +407,21 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 				}
 			}
 		}
+		if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
+			// What the release published, read before the lease ends.
+			log, err := s.readLog(ctx, l.ID)
+			if err != nil {
+				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it published is unknown: "+err.Error())
+			}
+			sum, ok := publish.ParseSummary(log)
+			if !ok {
+				return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
+			}
+			b, _ := json.Marshal(sum)
+			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.SummaryPrefix + string(b))}); err != nil {
+				return false, err
+			}
+		}
 		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
 			return false, err
 		}
@@ -585,17 +602,6 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 		}
 	}
 	return dsl.PlanStep{}, fmt.Errorf("the plan at %s has no step %s/%s doing what it did when it was planned", short(run.Sha), run.Phase, run.Step)
-}
-
-// builtin is a builtin step no container runs: the publish phase's, which
-// feature qits-3379 brings. It is OWED: the fold's verdict cannot be green.
-func (s *Service) builtin(ctx context.Context, run store.ReleaseStepRun, step dsl.PlanStep) (bool, error) {
-	return false, s.finish(ctx, run, StepOwed, owedDetail(step))
-}
-
-// owedDetail says why a builtin did not run and what must run it.
-func owedDetail(step dsl.PlanStep) string {
-	return "Owed: a builtin qits-release does itself; " + step.Feature + " brings it."
 }
 
 // buildkitDetail is why a build step that builds images does not run.
