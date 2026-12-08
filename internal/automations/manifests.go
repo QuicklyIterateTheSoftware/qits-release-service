@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The manifest edits of a dependency bump, decided in Go (review of
@@ -420,7 +422,7 @@ var npmSections = []string{"dependencies", "devDependencies", "optionalDependenc
 // specifier, override or resolution names it.
 func planNpm(file string, content []byte, name, to string) (npmSpec, error) {
 	var m map[string]any
-	if len(content) > maxManifestBytes || json.Unmarshal(content, &m) != nil {
+	if len(content) > maxManifestBytes || strict.JSON(content) != nil || json.Unmarshal(content, &m) != nil {
 		return npmSpec{}, refusef("refusing to bump %s: %s is no package.json the bump reads", name, file)
 	}
 	lower := strings.ToLower(name)
@@ -467,7 +469,7 @@ func planNpm(file string, content []byte, name, to string) (npmSpec, error) {
 // the planned specifiers set: the same JSON, whatever its formatting.
 func npmLeft(fold, left []byte, specs []npmSpec) bool {
 	var want, got map[string]any
-	if json.Unmarshal(fold, &want) != nil || json.Unmarshal(left, &got) != nil {
+	if strict.JSON(fold) != nil || strict.JSON(left) != nil || json.Unmarshal(fold, &want) != nil || json.Unmarshal(left, &got) != nil {
 		return false
 	}
 	for _, s := range specs {

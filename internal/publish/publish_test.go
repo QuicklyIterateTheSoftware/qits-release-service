@@ -205,6 +205,18 @@ func TestCheckRefusesPlantedFiles(t *testing.T) {
 		"a tarball whose package.json is another version": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a3.tgz"), string(tgzOf(t, reg("package/package.json", `{"name":"@qits/ui","version":"9.9.9"}`))))
 		}, "names @qits/ui@9.9.9"},
+		"a package.json with Name beside name": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.dir(), "a3.tgz"), string(tgzOf(t, reg("package/package.json", `{"name":"@qits/ui","Name":"@evil/x","version":"`+version+`"}`))))
+		}, "differ only by case"},
+		"a package.json with the version twice": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.dir(), "a3.tgz"), string(tgzOf(t, reg("package/package.json", `{"name":"@qits/ui","version":"`+version+`","version":"9.9.9"}`))))
+		}, "one key twice"},
+		"a pom with the version twice": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.dir(), "a2.pom"), strings.Replace(pom, "</project>", "<version>9.9.9</version></project>", 1))
+		}, "declares project/version twice"},
+		"a jar whose pom.properties names the version twice": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.dir(), "a2.jar"), string(jarOf(t, "groupId=eu.wohlben.qits\nartifactId=lib\nversion="+version+"\nversion=9.9.9\n", nil)))
+		}, "pom.properties names"},
 		"a tarball holding a link": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a3.tgz"), string(tgzOf(t, reg("package/package.json", `{"name":"@qits/ui","version":"`+version+`"}`),
 				&tar.Header{Name: "package/evil", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})))
@@ -549,6 +561,8 @@ func TestDeclareRefusesWhatItCannotName(t *testing.T) {
 		"publish word":     "artifacts:\n  - { type: npm, name: x, publish: sometimes }\n",
 		"no go.mod":        "artifacts:\n  - { type: go, name: x, path: nowhere }\n",
 		"not yaml":         "artifacts: [",
+		"an anchor":        "a: &x {type: go, name: x}\nartifacts:\n  - *x\n",
+		"a key twice":      "artifacts: []\nartifacts: []\n",
 		"sbom not json":    "artifacts:\n  - { type: npm, name: x, sbom: s.txt }\n",
 	} {
 		if _, _, err := Declare([]byte(yml), []string{"go.mod"}, version, goVersion, domain); err == nil {

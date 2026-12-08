@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The check of the release's files (CheckMain): with no token, it reads
@@ -214,6 +216,7 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 	var stack []string
 	var text strings.Builder
 	var parentGroup string
+	seen := map[string]bool{}
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -232,7 +235,15 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 			return "", "", "", errors.New("the pom holds a DOCTYPE or another directive")
 		case xml.EndElement:
 			value := strings.TrimSpace(text.String())
-			switch strings.Join(stack, "/") {
+			at := strings.Join(stack, "/")
+			switch at {
+			case "project/groupId", "project/artifactId", "project/version", "project/parent/groupId":
+				if seen[at] {
+					return "", "", "", fmt.Errorf("the pom declares %s twice", at)
+				}
+				seen[at] = true
+			}
+			switch at {
 			case "project/groupId":
 				group = value
 			case "project/artifactId":
@@ -261,7 +272,12 @@ func properties(data []byte) map[string]string {
 			continue
 		}
 		if k, v, ok := strings.Cut(line, "="); ok {
-			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			k = strings.TrimSpace(k)
+			if _, twice := out[k]; twice {
+				// A key twice is ambiguous: it matches nothing.
+				v = "\x00 twice"
+			}
+			out[k] = strings.TrimSpace(v)
 		}
 	}
 	return out
@@ -290,6 +306,9 @@ func checkNpm(a Artifact, version string, tgz, sbom []byte) (string, error) {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 		Private bool   `json:"private"`
+	}
+	if err := strict.JSON(manifest); err != nil {
+		return "", fmt.Errorf("the tarball's package.json is refused: %v", err)
 	}
 	if err := json.Unmarshal(manifest, &pkg); err != nil {
 		return "", fmt.Errorf("the tarball's package.json is not JSON: %v", err)

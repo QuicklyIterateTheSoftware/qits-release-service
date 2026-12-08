@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The manifest version bump of a release (Java ManifestVersionBump.java),
@@ -310,6 +312,9 @@ func bumpNpm(paths []string, read func(string) ([]byte, error), version string, 
 // included. The document must be one JSON object; a key twice on the path
 // or a value that is not a string is refused.
 func jsonString(content []byte, keys []string) (span, error) {
+	if err := strict.JSON(content); err != nil {
+		return span{}, err
+	}
 	d := json.NewDecoder(bytes.NewReader(content))
 	var found *span
 	var walk func(depth int) error

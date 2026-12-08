@@ -19,6 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // Githost is what a plan reads. *githost.Client is one.
@@ -146,6 +148,9 @@ func artifacts(ctx context.Context, gh Githost, in Input, last string, declared 
 	}
 	var file struct {
 		Artifacts []map[string]any `yaml:"artifacts"`
+	}
+	if err := strict.YAML(raw); err != nil {
+		return nil, fmt.Errorf("%w: .config/qits/release.yml: %v", ErrManifest, err)
 	}
 	if err := yaml.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("%w: .config/qits/release.yml: it is not YAML: %v", ErrManifest, err)

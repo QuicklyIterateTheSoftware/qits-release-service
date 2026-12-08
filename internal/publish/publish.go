@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The publish step (PublishMain): a 0-MB platform step of the tools image
@@ -437,7 +439,7 @@ func (r registry) upload(a Artifact, m Manifest, files map[string][]byte, hash s
 		}
 		var manifest map[string]any
 		i := slices.IndexFunc(entries, func(e entry) bool { return e.name == "package/package.json" })
-		if i < 0 || json.Unmarshal(entries[i].data, &manifest) != nil {
+		if i < 0 || strict.JSON(entries[i].data) != nil || json.Unmarshal(entries[i].data, &manifest) != nil {
 			return errors.New("the tarball's package.json cannot be read")
 		}
 		sum := sha1.Sum(tgz)

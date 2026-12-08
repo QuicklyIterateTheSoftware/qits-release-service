@@ -22,6 +22,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The states of a kind at a fold (Java AutomationState). NOT_APPLICABLE
@@ -494,7 +496,7 @@ func EntitiesPath(release []byte) string {
 			Entities any `yaml:"entities"`
 		} `yaml:"contracts"`
 	}
-	if yaml.Unmarshal(release, &doc) != nil {
+	if strict.YAML(release) != nil || yaml.Unmarshal(release, &doc) != nil {
 		return ""
 	}
 	p, _ := doc.Contracts.Entities.(string)
@@ -522,7 +524,9 @@ func (f facts) applies(k Kind) bool {
 		var pkg struct {
 			Scripts map[string]string `json:"scripts"`
 		}
-		_ = json.Unmarshal([]byte(f.files["package.json"]), &pkg)
+		if strict.JSON([]byte(f.files["package.json"])) != nil || json.Unmarshal([]byte(f.files["package.json"]), &pkg) != nil {
+			return false
+		}
 		return strings.TrimSpace(pkg.Scripts["test:browser"]) != "" && slices.Contains(f.tree, "src/testing/browser/renderer.txt")
 	case "cli-tapes":
 		return slices.Contains(f.tree, "tapes/prepare.sh")

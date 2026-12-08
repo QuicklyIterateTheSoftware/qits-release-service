@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The content hash of a package (the qits CLI's ContentHash, HashManifest,
@@ -183,6 +185,9 @@ func decode(data []byte) (any, error) {
 
 // manifestWithoutVersion is CanonicalJson.manifestWithoutVersion.
 func manifestWithoutVersion(data []byte) ([]byte, error) {
+	if err := strict.JSON(data); err != nil {
+		return nil, fmt.Errorf("package.json is refused: %v", err)
+	}
 	v, err := decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("package.json is not JSON: %v", err)

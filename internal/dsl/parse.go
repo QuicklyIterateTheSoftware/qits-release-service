@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // Error is a parse or compose error. It names the file and, when known, the
@@ -137,6 +139,9 @@ func ParseOverrides(source string, content []byte) (Overrides, error) {
 }
 
 func load(source string, content []byte) (*yaml.Node, error) {
+	if err := strict.YAML(content); err != nil && !strings.Contains(err.Error(), "twice") {
+		return nil, &Error{Source: source, Msg: "refused: " + err.Error()}
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return nil, &Error{Source: source, Msg: "not YAML: " + err.Error()}

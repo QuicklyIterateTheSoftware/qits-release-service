@@ -219,3 +219,12 @@ func TestReadRelease(t *testing.T) {
 		t.Error("a broken release.yml was read")
 	}
 }
+
+// An anchor, an alias or a merge key is refused: what the file says is
+// written out.
+func TestParseRefusesAnchors(t *testing.T) {
+	_, err := ParseOverrides(OverridesPath, []byte("build:\n  - &b {name: build, memory: 100, script: 'true'}\n  - *b\n"))
+	if err == nil || !strings.Contains(err.Error(), "anchor") {
+		t.Fatal(err)
+	}
+}

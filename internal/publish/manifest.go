@@ -24,6 +24,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The artifact types this phase publishes.
@@ -125,6 +127,9 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 	var file struct {
 		Artifacts []map[string]any `yaml:"artifacts"`
 		Contracts map[string]any   `yaml:"contracts"`
+	}
+	if err := strict.YAML(releaseYML); err != nil {
+		return m, nil, fmt.Errorf(".config/qits/release.yml at the tag is refused: %v", err)
 	}
 	if err := yaml.Unmarshal(releaseYML, &file); err != nil {
 		return m, nil, fmt.Errorf(".config/qits/release.yml at the tag is not YAML: %v", err)
