@@ -137,7 +137,9 @@ func TestCheckMainRefusals(t *testing.T) {
 	f := newFixture(t)
 	out := filepath.Join(t.TempDir(), "qits-publish-1")
 	_ = os.Mkdir(out, 0o700)
-	env := map[string]string{EnvManifest: f.env[EnvManifest], EnvOut: out, EnvVolume: f.vol}
+	f.stage(t)
+	_ = os.RemoveAll(filepath.Join(f.vol, "state"))
+	env := map[string]string{EnvManifest: f.env[EnvManifest], EnvOut: out, EnvVolume: f.vol, EnvStaged: f.env[EnvStaged]}
 	get := func(k string) string { return env[k] }
 	var stdout, stderr bytes.Buffer
 	if CheckMain(get, &stdout, &stderr) != 1 || !strings.Contains(stderr.String(), "is no directory") {
@@ -217,5 +219,28 @@ func TestRegistryAnswers(t *testing.T) {
 	}
 	if sameSbom([]byte("{"), []byte("{}")) {
 		t.Fatal("a broken SBOM is the same")
+	}
+}
+
+func TestStagedRecord(t *testing.T) {
+	for _, raw := range []string{"", "{}", `{"files":{"x":"00"}}`, `{"files":{"a1.zip":"zz"}}`, `{"files":{"a1.zip":"` + strings.Repeat("a", 64) + `"},"x":1}`} {
+		if _, err := stagedOf(raw); err == nil {
+			t.Errorf("%q was taken", raw)
+		}
+	}
+	if _, ok := ParseStaged("nothing"); ok {
+		t.Fatal("no record was read")
+	}
+	if err := sameAsStaged([]Checked{{Files: map[string]string{"a1.zip": "1"}}}, Staged{Files: map[string]string{"a1.zip": "1", "a2.jar": "2"}}); err == nil {
+		t.Fatal("a file the check did not see passed")
+	}
+	f := newFixture(t)
+	f.stage(t)
+	out := filepath.Join(t.TempDir(), "qits-publish-1")
+	_ = os.Mkdir(out, 0o700)
+	var stdout, stderr bytes.Buffer
+	env := map[string]string{EnvManifest: f.env[EnvManifest], EnvOut: out, EnvVolume: f.vol}
+	if CheckMain(func(k string) string { return env[k] }, &stdout, &stderr) != 2 {
+		t.Fatal("a check without the record ran")
 	}
 }

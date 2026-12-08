@@ -117,6 +117,11 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil || len(blocked) != 1 || blocked[0].Reason != ImageBlocked || len(m.Artifacts) != 3 {
 		t.Fatalf("%+v %+v %v", m, blocked, err)
 	}
+	// The tag is what the worktree holds now; the service reads it from the
+	// githost.
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := json.Marshal(m)
 	return &fixture{vol: vol, wt: wt, m: m, env: map[string]string{EnvManifest: string(raw), "QITS_WORKTREE": wt,
 		"QITS_DOMAIN": domain, "QITS_TOKEN": "step-token"}}
@@ -130,6 +135,12 @@ func (f *fixture) stage(t *testing.T) {
 	if code := StageMain(f.getenv, &out, &errs); code != 0 {
 		t.Fatalf("stage %d: %s", code, errs.String())
 	}
+	staged, ok := ParseStaged(out.String())
+	if !ok {
+		t.Fatalf("no staged summary: %s", out.String())
+	}
+	raw, _ := json.Marshal(staged)
+	f.env[EnvStaged] = string(raw)
 }
 
 func (f *fixture) dir() string { return filepath.Join(f.vol, "state/release", version) }
@@ -141,7 +152,7 @@ func (f *fixture) check(t *testing.T) (int, string) {
 	if err := os.Mkdir(out, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{EnvManifest: f.env[EnvManifest], EnvOut: out, EnvVolume: f.vol}
+	env := map[string]string{EnvManifest: f.env[EnvManifest], EnvOut: out, EnvVolume: f.vol, EnvStaged: f.env[EnvStaged]}
 	var stdout, stderr bytes.Buffer
 	code := CheckMain(func(k string) string { return env[k] }, &stdout, &stderr)
 	return code, stderr.String()
@@ -179,6 +190,9 @@ func TestCheckRefusesPlantedFiles(t *testing.T) {
 		"an extra artifact": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a9.jar"), "x")
 		}, "holds a9.jar, which the release does not declare"},
+		"a file changed after the stage step": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.dir(), "a1.info"), `{"Version":"`+goVersion+`","Time":"2020-01-01T00:00:00Z"}`)
+		}, "a1.info is not the file the stage step wrote"},
 		"a missing artifact": {func(t *testing.T, f *fixture) { _ = os.Remove(filepath.Join(f.dir(), "a3.tgz")) }, "has no a3.tgz"},
 		"a directory in place of a file": {func(t *testing.T, f *fixture) {
 			_ = os.Remove(filepath.Join(f.dir(), "a1.info"))
@@ -198,10 +212,14 @@ func TestCheckRefusesPlantedFiles(t *testing.T) {
 		}, "leaves the archive's root"},
 		"a pom whose version is not the stamp": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a2.pom"), strings.Replace(pom, version, "1.0", 1))
-		}, "the pom names eu.wohlben.qits:lib:1.0"},
+		}, "the pom is not the tag's lib/pom.xml"},
+		"a module file that is not the tag's": {func(t *testing.T, f *fixture) {
+			write(t, filepath.Join(f.wt, "golib/x.go"), "package evil\n")
+			f.stage(t)
+		}, "the module zip's x.go is not the tag's"},
 		"a pom with a doctype": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a2.pom"), `<!DOCTYPE x [<!ENTITY e "x">]>`+pom)
-		}, "DOCTYPE"},
+		}, "the pom is not the tag's"},
 		"a tarball whose package.json is another version": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a3.tgz"), string(tgzOf(t, reg("package/package.json", `{"name":"@qits/ui","version":"9.9.9"}`))))
 		}, "names @qits/ui@9.9.9"},
@@ -213,7 +231,7 @@ func TestCheckRefusesPlantedFiles(t *testing.T) {
 		}, "one key twice"},
 		"a pom with the version twice": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a2.pom"), strings.Replace(pom, "</project>", "<version>9.9.9</version></project>", 1))
-		}, "declares project/version twice"},
+		}, "the pom is not the tag's"},
 		"a jar whose pom.properties names the version twice": {func(t *testing.T, f *fixture) {
 			write(t, filepath.Join(f.dir(), "a2.jar"), string(jarOf(t, "groupId=eu.wohlben.qits\nartifactId=lib\nversion="+version+"\nversion=9.9.9\n", nil)))
 		}, "pom.properties names"},
@@ -227,7 +245,7 @@ func TestCheckRefusesPlantedFiles(t *testing.T) {
 		"a go zip whose path leaves the module": {func(t *testing.T, f *fixture) {
 			var b bytes.Buffer
 			z := zip.NewWriter(&b)
-			for _, n := range []string{module + "@" + goVersion + "/go.mod", module + "@" + goVersion + "/x.go", "qits.example.test/other@" + goVersion + "/x.go"} {
+			for _, n := range []string{"qits.example.test/other@" + goVersion + "/x.go", module + "@" + goVersion + "/go.mod", module + "@" + goVersion + "/x.go"} {
 				w, _ := z.Create(n)
 				_, _ = w.Write([]byte("module " + module + "\n"))
 			}
@@ -645,4 +663,18 @@ func ledgerKey(p string, body []byte) string {
 		}
 	}
 	return ""
+}
+
+// The pom parser refuses a directive and a coordinate twice on its own,
+// whatever the tag holds.
+func TestPomCoordinatesStrict(t *testing.T) {
+	if _, _, _, err := pomCoordinates([]byte(`<!DOCTYPE x [<!ENTITY e "x">]>` + pom)); err == nil || !strings.Contains(err.Error(), "DOCTYPE") {
+		t.Fatal(err)
+	}
+	if _, _, _, err := pomCoordinates([]byte(strings.Replace(pom, "</project>", "<version>9</version></project>", 1))); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatal(err)
+	}
+	if _, _, _, err := pomCoordinates([]byte("<project>")); err == nil {
+		t.Fatal("a broken pom was read")
+	}
 }

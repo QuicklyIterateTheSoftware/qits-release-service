@@ -14,6 +14,8 @@
 package publish
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +64,11 @@ type Artifact struct {
 	// Files are a Go module's files at the tag, relative to Path: what the
 	// module zip holds, exactly.
 	Files []string `json:"files,omitempty"`
+	// Tag are the SHA-256 digests of the files the tag holds, relative to
+	// Path, read by the service from the githost: every file of a Go
+	// module, and a Maven module's pom.xml. The check holds the staged
+	// files to them, so their content is the tag's.
+	Tag map[string]string `json:"tag,omitempty"`
 }
 
 // Blocked is a declared artifact this phase does not publish, and why.
@@ -200,6 +207,40 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 	return m, blocked, nil
 }
 
+var digestRule = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Bind records the tag's digests in m: read gives a file of the release
+// commit, by its path in the repository. A file the tag does not hold is
+// an error.
+func Bind(m *Manifest, read func(path string) ([]byte, error)) error {
+	for i := range m.Artifacts {
+		a := &m.Artifacts[i]
+		var paths []string
+		switch a.Type {
+		case TypeGo:
+			paths = a.Files
+		case TypeMaven:
+			paths = []string{"pom.xml"}
+		}
+		if len(paths) == 0 {
+			continue
+		}
+		a.Tag = map[string]string{}
+		for _, f := range paths {
+			b, err := read(path.Join(a.Path, f))
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				return fmt.Errorf("the tag holds no %s", path.Join(a.Path, f))
+			}
+			sum := sha256.Sum256(b)
+			a.Tag[f] = hex.EncodeToString(sum[:])
+		}
+	}
+	return nil
+}
+
 // ContractsBlocked is why a release that declares contracts waits.
 const ContractsBlocked = "qits-release does not publish contracts (golden masters, pacts) yet; the Java flow still does"
 
@@ -289,14 +330,15 @@ func ParseManifest(raw string) (Manifest, error) {
 		ids[a.ID] = true
 		switch a.Type {
 		case TypeMaven:
-			ok = ok && mavenRule.MatchString(a.Name)
+			ok = ok && mavenRule.MatchString(a.Name) && digestRule.MatchString(a.Tag["pom.xml"]) && len(a.Tag) == 1
 		case TypeNpm:
-			ok = ok && npmRule.MatchString(a.Name)
+			ok = ok && npmRule.MatchString(a.Name) && len(a.Tag) == 0
 		case TypeGo:
 			ok = ok && goNameRule.MatchString(a.Name) && strings.HasSuffix(a.Module, "/"+a.Name) && len(a.Files) > 0
 			for _, f := range a.Files {
-				ok = ok && f != "." && cleanPath(f)
+				ok = ok && f != "." && cleanPath(f) && digestRule.MatchString(a.Tag[f])
 			}
+			ok = ok && len(a.Tag) == len(a.Files)
 		default:
 			ok = false
 		}

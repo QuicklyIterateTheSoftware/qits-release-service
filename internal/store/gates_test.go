@@ -124,6 +124,12 @@ func TestStepsOfMove(t *testing.T) {
 	if err := q.SetStepFailure(ctx, store.SetStepFailureParams{ID: a.ID, Failure: ptr("MEMORY")}); err != nil {
 		t.Fatal(err)
 	}
+	if err := q.SetStepNonce(ctx, store.SetStepNonceParams{ID: a.ID, Nonce: ptr("0123456789abcdef0123456789abcdef")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.GetStepRun(ctx, a.ID); err != nil || got.Nonce == nil || *got.Nonce != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("%+v %v", got.Nonce, err)
+	}
 	if err := q.SetStepLogTail(ctx, store.SetStepLogTailParams{ID: a.ID, LogTail: ptr("line")}); err != nil {
 		t.Fatal(err)
 	}

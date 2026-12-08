@@ -175,7 +175,18 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 	if err != nil {
 		return publish.Manifest{}, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
-	return publish.Declare(content, tree, rel.Version, text(rel.GoVersion), s.Platform.Domain)
+	m, blocked, err := publish.Declare(content, tree, rel.Version, text(rel.GoVersion), s.Platform.Domain)
+	if err != nil || len(blocked) > 0 {
+		return m, blocked, err
+	}
+	err = publish.Bind(&m, func(p string) ([]byte, error) {
+		b, err := s.file(ctx, r.RepoID, sha, p)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, p, short(sha), err)
+		}
+		return b, nil
+	})
+	return m, nil, err
 }
 
 // releaseEnv is what a step of a release worktree is told beyond any
@@ -194,6 +205,13 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		return nil, fmt.Errorf("the release worktree %s is not the request's release %s at %s", w.Name, rel.Version, short(run.Sha))
 	}
 	env := map[string]string{"QITS_VERSION": rel.Version}
+	if step.Builtin == dsl.BuiltinPublishArtifacts {
+		staged, err := s.stagedOf(ctx, w, run)
+		if err != nil {
+			return nil, err
+		}
+		env[publish.EnvStaged] = staged
+	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
 		m, _, err := s.manifest(ctx, r, rel)
 		if err != nil {
@@ -217,4 +235,79 @@ func (s *Service) Republish(ctx context.Context, requestID, version string) erro
 		return err
 	}
 	return s.leave(ctx, w, "its publish phase runs again")
+}
+
+// stagedOf is what the stage step of run's move wrote, as recorded when it
+// ended.
+func (s *Service) stagedOf(ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
+	runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: run.Generation})
+	if err != nil {
+		return "", err
+	}
+	for _, st := range runs {
+		if st.Step == dsl.StageArtifactsStep && st.Phase == string(dsl.Publish) && st.Owner == string(dsl.OwnerPlatform) && st.State == StepSucceeded {
+			if staged, ok := publish.ParseStaged(text(st.LogTail)); ok {
+				raw, _ := json.Marshal(staged)
+				return string(raw), nil
+			}
+		}
+	}
+	return "", errors.New("no record of what the stage step wrote")
+}
+
+// started are the states of a step that holds, or may hold, a lease.
+var started = []string{StepStarting, StepLeased, StepRunning, StepEnding}
+
+// volumeWindow says why run waits, "" when it may start. A release's
+// files are written by its stage step and read by its publish step on the
+// request's volume; between the two no other step of the request runs, so
+// none can change them: the stage step waits until no step of another
+// worktree holds a lease, and every step of another worktree waits from
+// the stage step's start to the publish step's end.
+func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
+	all, err := s.queries().ListWorktrees(ctx, r.ID)
+	if err != nil {
+		return "", err
+	}
+	stage := w.Kind == KindRelease && run.Step == dsl.StageArtifactsStep && run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform)
+	for _, o := range all {
+		if o.ID == w.ID || o.State == Left {
+			continue
+		}
+		if stage {
+			live, err := s.queries().ListLiveStepsOfWorktree(ctx, o.ID)
+			if err != nil {
+				return "", err
+			}
+			for _, l := range live {
+				if slices.Contains(started, l.State) {
+					return "Waits for the steps of the other worktrees: the release's files are staged and published with no other step on the volume.", nil
+				}
+			}
+			continue
+		}
+		if o.Kind != KindRelease {
+			continue
+		}
+		runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: o.ID, Generation: o.Generation})
+		if err != nil {
+			return "", err
+		}
+		staging, publishing := false, false
+		for _, st := range runs {
+			if st.Phase != string(dsl.Publish) || st.Owner != string(dsl.OwnerPlatform) {
+				continue
+			}
+			switch st.Step {
+			case dsl.StageArtifactsStep:
+				staging = st.State == StepSucceeded || slices.Contains(started, st.State)
+			case dsl.PublishArtifactsStep:
+				publishing = st.State == StepQueued || slices.Contains(started, st.State)
+			}
+		}
+		if staging && publishing {
+			return "Waits for the release " + o.Name + " to publish: no other step runs on the volume while its files are staged.", nil
+		}
+	}
+	return "", nil
 }

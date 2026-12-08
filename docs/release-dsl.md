@@ -389,6 +389,30 @@ service gave that run in `QITS_STEP_NONCE` (stored with the run, `release_step_r
 publish, automation and report summaries. No other step is given the nonce. An archetype or a
 repository step may not take the name of a platform step (`dsl.Compose` refuses it).
 
+What binds the published bytes to the tag:
+
+- **Go modules and the pom are the tag's.** The manifest carries the SHA-256 of every file of a Go
+  module and of a Maven module's `pom.xml`, read by the service from the githost at the release
+  commit. The check refuses a module zip entry, a `.mod` or a pom whose digest is not the tag's, so
+  a Go module's content is the tag's source exactly, whoever zipped it. (The coordinator asked for
+  the platform to build the Go zip itself from the githost; holding every entry to the tag's digest
+  gives the same bytes with less new code. `.info` holds only the version and a time.)
+- **Built files are the stage step's.** The stage step prints, bound to its nonce, the SHA-256 of
+  every file it wrote; the service records it with the step run as the step ends and hands it to
+  the publish step (`QITS_PUBLISH_STAGED`). The check refuses a file whose digest differs, a
+  missing one and an extra one.
+- **Nothing else runs in between.** From the stage step's start to the publish step's end no step
+  of another worktree of the request starts, and the stage step waits until none holds a lease
+  (`volumeWindow`), so nothing on the volume can change the staged files between the record and
+  the read.
+
+What stays trusted is the build itself: a jar's classes, an npm package's built files and an SBOM
+come from the repository's code run by the archetype's step at the release commit, which is the
+nature of a build. The binding is: tag, then the build step on the standing volume, then the digest
+recorded by the stage step, then the same bytes published. The npm tarball's `package.json` is a
+build output (the dist directory), so it is held to the stamp and the declared name, not to a blob
+of the tag.
+
 The manifest (`QITS_PUBLISH_MANIFEST`) is decided by the service in Go from the release commit's
 `release.yml` and tree as the githost serves them, never from the volume; a `release.yml` changed on
 the volume is not read. An image, `contracts:` (golden masters, pacts), `docs`/`daemon` types and

@@ -184,6 +184,9 @@ func checkSbom(data []byte) error {
 // checkMaven: the pom names the coordinates and the version; the jar's
 // pom.properties says the same.
 func checkMaven(a Artifact, version string, pom, jar, sbom []byte) (string, error) {
+	if sum := sha256.Sum256(pom); hex.EncodeToString(sum[:]) != a.Tag["pom.xml"] {
+		return "", fmt.Errorf("the pom is not the tag's %s", path.Join(a.Path, "pom.xml"))
+	}
 	group, artifact, _ := strings.Cut(a.Name, ":")
 	g, art, v, err := pomCoordinates(pom)
 	if err != nil {
@@ -342,6 +345,9 @@ func checkGo(a Artifact, goVersion string, zip, mod, info, sbom []byte) (string,
 			return "", fmt.Errorf("the module zip's entry %q is no file under %s", e.name, prefix)
 		}
 		names = append(names, rest)
+		if sum := sha256.Sum256(e.data); hex.EncodeToString(sum[:]) != a.Tag[rest] {
+			return "", fmt.Errorf("the module zip's %s is not the tag's", rest)
+		}
 		if rest == "go.mod" {
 			goMod = e.data
 		}

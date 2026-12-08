@@ -151,13 +151,14 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return true, err
 		}
 		if !ok {
-			detail := clip("Waiting for the gates before the build: " + why)
-			if run.Detail == nil || *run.Detail != detail {
-				run.Detail = &detail
-				return true, s.saveStep(ctx, run)
-			}
-			return true, nil
+			return true, s.wait(ctx, run, clip("Waiting for the gates before the build: "+why))
 		}
+	}
+	if why, err := s.volumeWindow(ctx, r, *w, run); err != nil || why != "" {
+		if err != nil {
+			return true, err
+		}
+		return true, s.wait(ctx, run, why)
 	}
 	if skip, why, err := s.unchanged(ctx, r, *w, run, step); err != nil || skip {
 		if err != nil {
@@ -166,6 +167,15 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		return false, s.finish(ctx, run, StepSkipped, why)
 	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
+}
+
+// wait keeps run queued, saying why.
+func (s *Service) wait(ctx context.Context, run store.ReleaseStepRun, why string) error {
+	if run.Detail != nil && *run.Detail == why {
+		return nil
+	}
+	run.Detail = &why
+	return s.saveStep(ctx, run)
 }
 
 // ask asks qits-system for run's lease under ownerRef; it is asked again
@@ -421,6 +431,22 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(automations.SummaryPrefix + string(b))}); err != nil {
 					return false, err
 				}
+			}
+		}
+		if run.Phase == string(dsl.Publish) && run.Step == dsl.StageArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
+			// What the stage step wrote, recorded as it ends: the publish
+			// step's check holds the files to it.
+			log, err := s.readLog(ctx, l.ID)
+			if err != nil {
+				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it staged is unknown: "+err.Error())
+			}
+			staged, ok := publish.ParseStaged(tool.BoundLines(log, text(run.Nonce)))
+			if !ok {
+				return false, s.fail(ctx, w, run, FailStep, "it printed no record of what it staged")
+			}
+			b, _ := json.Marshal(staged)
+			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.StagedPrefix + string(b))}); err != nil {
+				return false, err
 			}
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {

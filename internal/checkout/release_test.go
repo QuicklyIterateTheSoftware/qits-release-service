@@ -253,3 +253,121 @@ func TestThePublishPhaseBlocksAnImageAndFailsWithoutAPlan(t *testing.T) {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
 }
+
+// From the stage step's start to the publish step's end no other step of
+// the request runs on the volume; the stage step waits for the others.
+func TestTheVolumeIsHeldWhileARelease(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	sha := f.repo.Commit(r.FoldBranch, "f", "1\n")
+	at := time.Now().UTC()
+	tree := func(kind, name string) store.ReleaseWorktree {
+		w, err := f.q.InsertWorktree(f.ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: kind, Name: name, Path: "/workspace/" + name, Branch: r.FoldBranch, UpdatedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, err = f.q.MoveWorktree(f.ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: &sha, UpdatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	step := func(w store.ReleaseWorktree, pos int32, phase, name, owner, state string) store.ReleaseStepRun {
+		run, err := f.q.InsertStepRun(f.ctx, store.InsertStepRunParams{RequestID: r.ID, WorktreeID: w.ID, Generation: w.Generation, Position: pos,
+			Phase: phase, Step: name, Owner: owner, Sha: sha, Digest: "d", State: state, CreatedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	fold, rel := tree(checkout.KindFold, "fold"), tree(checkout.KindRelease, relVersion)
+	build := step(fold, 1, "build", "build", "archetype", checkout.StepQueued)
+	stage := step(rel, 1, "publish", "stage artifacts", "platform", checkout.StepQueued)
+	pub := step(rel, 2, "publish", "publish artifacts", "platform", checkout.StepQueued)
+	step(rel, 0, "publish", "publish package", "archetype", checkout.StepSucceeded)
+	gone := tree(checkout.KindSource, "gone")
+	if _, err := f.s.DB.Exec(f.ctx, "update release_worktree set state = 'LEFT' where id = $1", gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	window := func(w store.ReleaseWorktree, run store.ReleaseStepRun) string {
+		why, err := checkout.VolumeWindow(f.s, f.ctx, f.request(r.ID), w, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return why
+	}
+	if window(fold, build) != "" || window(rel, stage) != "" {
+		t.Fatal("nothing holds the volume yet")
+	}
+	setState := func(run store.ReleaseStepRun, state string) {
+		if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set state = $1 where id = $2", state, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState(build, checkout.StepRunning)
+	if !strings.Contains(window(rel, stage), "Waits for the steps of the other worktrees") {
+		t.Fatal("the stage step started beside another step")
+	}
+	setState(build, checkout.StepQueued)
+	setState(stage, checkout.StepSucceeded)
+	if !strings.Contains(window(fold, build), "Waits for the release "+relVersion) {
+		t.Fatal("a step ran between the stage and the publish")
+	}
+	setState(pub, checkout.StepSucceeded)
+	if window(fold, build) != "" {
+		t.Fatal("the volume stayed held after the publish")
+	}
+	// A stage step that recorded nothing gives the publish step nothing.
+	if _, err := checkout.StagedOf(f.s, f.ctx, rel, pub); err == nil {
+		t.Fatal("a record was read where none is")
+	}
+	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set log_tail = $1 where id = $2",
+		`qits-release-staged: {"files":{"a1.zip":"`+strings.Repeat("a", 64)+`"}}`, stage.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkout.StagedOf(f.s, f.ctx, rel, pub); err != nil || !strings.Contains(got, "a1.zip") {
+		t.Fatal(got, err)
+	}
+	// How the phase stands, read from the steps of the move.
+	if _, err := f.s.DB.Exec(f.ctx, "update release_worktree set planned = generation where id = $1", rel.ID); err != nil {
+		t.Fatal(err)
+	}
+	outcome := func(state, detail string) {
+		t.Helper()
+		got, why, err := checkout.PublishOutcome(f.s, f.ctx, rel)
+		if err != nil || got != state || !strings.Contains(why, detail) {
+			t.Fatalf("%s %q %v, want %s %q", got, why, err, state, detail)
+		}
+	}
+	setState(pub, checkout.StepRunning)
+	outcome(requests.PhasePending, "publish/publish artifacts is running")
+	setState(pub, checkout.StepSucceeded)
+	outcome(requests.PhaseFailed, "printed no summary")
+	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set state = 'FAILED', detail = 'the store refused' where id = $1", pub.ID); err != nil {
+		t.Fatal(err)
+	}
+	outcome(requests.PhaseFailed, "the store refused")
+	setState(pub, checkout.StepOwed)
+	outcome(requests.PhaseBlocked, "publish/publish artifacts")
+	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A stage step whose log carries no record bound to its nonce fails, and
+// the publish step is told nothing without one.
+func TestAStageStepWithoutARecordFails(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.sys.shim = t.TempDir()
+	shim := "#!/bin/sh\nif [ \"$1\" = stage-artifacts ]; then echo 'qits-release-staged: {\"files\":{}}'; exit 0; fi\n" +
+		"exec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := f.open(requests.Pending)
+	rel := f.released(r, goFold(f, r), true)
+	if out := f.publishUntil(r, rel); out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "no record of what it staged") {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+}

@@ -161,7 +161,15 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer dir.Close()
+	staged, err := stagedOf(getenv(EnvStaged))
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the check was told no record of the staged files:", err)
+		return 2
+	}
 	checked, err := Check(dir, m, out)
+	if err == nil {
+		err = sameAsStaged(checked, staged)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: the release's files are refused:", err)
 		return 1
@@ -192,7 +200,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(work)
 	var out bytes.Buffer
-	code, err := checkRun([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", EnvManifest + "=" + raw, EnvOut + "=" + work, EnvVolume + "=" + volume},
+	code, err := checkRun([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", EnvManifest + "=" + raw, EnvOut + "=" + work, EnvVolume + "=" + volume, EnvStaged + "=" + getenv(EnvStaged)},
 		&limited{w: &out, left: 1 << 20}, stderr)
 	if err != nil || code != 0 {
 		fmt.Fprintf(stderr, "qits-release: the check refused the release's files (exit %d %v); nothing is published\n", code, err)
@@ -530,4 +538,23 @@ func caseEscape(module string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// sameAsStaged holds the checked files to what the stage step wrote, as the
+// service recorded it when that step ended: the same names, the same
+// digests, nothing more and nothing less.
+func sameAsStaged(checked []Checked, staged Staged) error {
+	n := 0
+	for _, c := range checked {
+		for name, sum := range c.Files {
+			n++
+			if staged.Files[name] != sum {
+				return fmt.Errorf("%s is not the file the stage step wrote", name)
+			}
+		}
+	}
+	if n != len(staged.Files) {
+		return errors.New("the stage step wrote other files than the release's")
+	}
+	return nil
 }

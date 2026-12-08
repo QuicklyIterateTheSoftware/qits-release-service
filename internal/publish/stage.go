@@ -3,6 +3,8 @@ package publish
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"qits.wohlben.eu/qits-release-service/internal/strict"
+	"regexp"
 	"strings"
 	"time"
 
@@ -65,6 +69,13 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "qits-release: %d file(s) of %d artifact(s) are in %s\n", len(files), len(m.Artifacts), ReleaseDir(m.Version))
+	staged := Staged{Files: map[string]string{}}
+	for name, b := range files {
+		sum := sha256.Sum256(b)
+		staged.Files[name] = hex.EncodeToString(sum[:])
+	}
+	raw, _ := json.Marshal(staged)
+	fmt.Fprintln(stdout, tool.Bound(getenv)+StagedPrefix+string(raw))
 	return 0
 }
 
@@ -159,4 +170,52 @@ func writeRelease(volume, version string, files map[string][]byte) error {
 		}
 	}
 	return nil
+}
+
+// StagedPrefix starts the stage step's summary line: what it wrote.
+const StagedPrefix = "qits-release-staged: "
+
+// EnvStaged is what the stage step wrote, as the service recorded it when
+// the step ended: the publish step's check holds the files to it.
+const EnvStaged = "QITS_PUBLISH_STAGED"
+
+// Staged is the stage step's summary: each file it wrote and its SHA-256.
+type Staged struct {
+	Files map[string]string `json:"files"`
+}
+
+// ParseStaged reads the stage step's summary from its log (the lines
+// bound to its nonce): its last StagedPrefix line, strictly.
+func ParseStaged(log string) (Staged, bool) {
+	lines := strings.Split(log, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		raw, found := strings.CutPrefix(strings.TrimSpace(lines[i]), StagedPrefix)
+		if !found {
+			continue
+		}
+		s, err := stagedOf(raw)
+		return s, err == nil
+	}
+	return Staged{}, false
+}
+
+var stagedName = regexp.MustCompile(`^a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|sbom\.json)$`)
+
+// stagedOf reads and checks a Staged document.
+func stagedOf(raw string) (Staged, error) {
+	var s Staged
+	if err := strict.JSON([]byte(raw)); err != nil {
+		return s, err
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil || len(s.Files) == 0 {
+		return s, errors.New("it names no staged files")
+	}
+	for name, sum := range s.Files {
+		if !stagedName.MatchString(name) || !digestRule.MatchString(sum) {
+			return s, fmt.Errorf("%q is no staged file", name)
+		}
+	}
+	return s, nil
 }
