@@ -2,6 +2,7 @@ package imagepins_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +58,14 @@ func TestNoAnswerIsAnError(t *testing.T) {
 				t.Fatalf("pinned %q", got)
 			}
 		})
+	}
+	// Only a 404 says the image is gone; the rest may pass.
+	gone := registry(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	if _, err := gone.Pin(context.Background(), "qits/build-images/ci-slot:latest"); !errors.Is(err, imagepins.ErrNoImage) {
+		t.Fatalf("a 404: %v", err)
+	}
+	if _, err := registry(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }).Pin(context.Background(), "qits/build-images/ci-slot:latest"); errors.Is(err, imagepins.ErrNoImage) {
+		t.Fatal("a 502 says the image is gone")
 	}
 	down := &imagepins.Registry{Origin: "http://127.0.0.1:1", HTTP: http.DefaultClient}
 	if _, err := down.Pin(context.Background(), "qits/build-images/ci-slot:latest"); err == nil {

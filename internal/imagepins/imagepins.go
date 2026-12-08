@@ -13,6 +13,7 @@ package imagepins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -41,6 +42,10 @@ var (
 	nameRule   = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*$`)
 	tagRule    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
+
+// ErrNoImage says the registry has no such tag: waiting does not make it
+// appear, so the step that names it cannot run.
+var ErrNoImage = errors.New("imagepins: the registry has no such image")
 
 // Pinner answers ref with its tag replaced by the digest the registry
 // names for it now. A ref that already names a digest is answered as it
@@ -85,6 +90,9 @@ func (r *Registry) Pin(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("imagepins: HEAD %s: %w", p, err)
 	}
 	res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("%w: HEAD %s answered 404", ErrNoImage, p)
+	}
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("imagepins: HEAD %s answered %d", p, res.StatusCode)
 	}

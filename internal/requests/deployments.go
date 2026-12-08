@@ -38,8 +38,7 @@ type deploymentEvent struct {
 // recorded while nothing went live, and a live verdict after a failure
 // clears it (qits-1690) and the next release pass merges. After a live
 // verdict nothing counts; one for another version or with no version
-// changes nothing. It is recorded in the listener's own transaction, with
-// the event's claim. A variant's verdict is not read: the main deployment
+// changes nothing. It is recorded through the service's own pool. A variant's verdict is not read: the main deployment
 // decides (Java also waits for every declared variant; not ported).
 //
 // The environment is not bound. The release names none: qits-deployments
@@ -55,7 +54,11 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 	return eventstream.Listener{
 		ConsumerID: DeploymentsListenerID,
 		Names:      []string{NameDeploymentActive, NameDeploymentFailed},
-		Handle: func(ctx context.Context, tx pgx.Tx, f eventstream.Frame) error {
+		// The tx is the eventstream's, in its own database, which has none
+		// of this service's tables: the verdict is written through the
+		// service's pool, as every other listener here does. It is
+		// idempotent, so a claim that is not committed repeats it safely.
+		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 			var e deploymentEvent
 			if err := f.Decode(&e); err != nil {
 				s.log().Warn("a deployment event that does not decode is skipped", "event", f.ID, "error", err)
@@ -69,11 +72,7 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 				first, _, _ := strings.Cut(strings.TrimSpace(e.Detail), "\n")
 				state, detail = PhaseFailed, clip(e.Status+": "+first)
 			}
-			q := s.queries()
-			if tx != nil {
-				q = store.New(tx)
-			}
-			return s.DeploymentVerdict(ctx, q, e.ApplicationName, e.Version, state, detail)
+			return s.DeploymentVerdict(ctx, s.queries(), e.ApplicationName, e.Version, state, detail)
 		},
 	}
 }

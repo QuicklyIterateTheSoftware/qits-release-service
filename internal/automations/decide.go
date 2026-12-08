@@ -183,10 +183,11 @@ func (s *Service) Pass(ctx context.Context) error {
 	}
 	driveOrder(live)
 	for _, row := range live {
+		// One automation that cannot be driven holds back no other.
 		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) {
 			s.log().Warn("an automation waits for the githost", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		} else if err != nil {
-			return err
+			s.log().Error("an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		}
 	}
 	return nil

@@ -113,9 +113,13 @@ type fakeRunner struct {
 	outcomes map[string]Outcome
 	stopped  []string
 	checked  []string
+	runErr   error
 }
 
 func (f *fakeRunner) RunAutomation(_ context.Context, _, kind, _ string) (int64, error) {
+	if f.runErr != nil {
+		return 0, f.runErr
+	}
 	f.runs[kind]++
 	return f.runs[kind], nil
 }
@@ -626,5 +630,31 @@ func TestAHeldPassIsLeft(t *testing.T) {
 	w.pass()
 	if len(w.states(sha1Fold)) != len(Kinds) {
 		t.Fatal("not decided")
+	}
+}
+
+// An automation that cannot start fails no pass: the others go on. One
+// owed on a request that was withdrawn is superseded, never started.
+func TestAClosedRequestsAutomationIsSuperseded(t *testing.T) {
+	w := newWorld(t)
+	w.gh.repos = []githost.Repository{{ID: "repo", Archetype: ptr("PROJECT")}}
+	w.fold(sha1Fold, map[string]string{".gitmodules": "", "package.json": browser, "src/testing/browser/renderer.txt": "x"})
+	if got := w.states(sha1Fold)["screenshot-baselines"]; got != Requested {
+		t.Fatal(got)
+	}
+	w.run.runErr = errors.New("x-rr-1 is FOLDED; the runner refused")
+	w.pass()
+	if got := w.states(sha1Fold)["screenshot-baselines"]; got != Requested {
+		t.Fatal(got)
+	}
+	u := updateTo(sha1Fold)
+	u.State = "WITHDRAWN"
+	if err := w.q.UpdateRequest(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	w.pass()
+	a := w.row(sha1Fold, "screenshot-baselines")
+	if a.State != Superseded || !strings.Contains(*a.Detail, "its request is WITHDRAWN") || w.run.runs["screenshot-baselines"] != 0 {
+		t.Fatalf("%+v %v", a, w.run.runs)
 	}
 }

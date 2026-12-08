@@ -3,11 +3,13 @@ package checkout_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 )
 
 // pinner answers a digest per image as the registry names it now.
@@ -94,5 +96,26 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	// Two failed asks, then one that answered; never again for the request.
 	if p.asked[ciSlot+":latest"] != 3 || p.asked[tools+":test"] != 1 {
 		t.Fatalf("%v", p.asked)
+	}
+}
+
+// A tag the registry no longer has (a pinned tools image it collected)
+// does not come back by waiting: the step that names it fails, with the
+// reason, and does not sit QUEUED with no lease (qits-3377, 2026-12-08).
+func TestAStepWhoseImageIsGoneFails(t *testing.T) {
+	f := newFixture(t)
+	p := &pinner{digest: map[string]string{ciSlot: strings.Repeat("a", 64)}, asked: map[string]int{}}
+	f.s.Images = p
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	p.fail(fmt.Errorf("%w: HEAD x answered 404", imagepins.ErrNoImage))
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its image is not in the registry") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+		t.Fatalf("%+v", w)
 	}
 }

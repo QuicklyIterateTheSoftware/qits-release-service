@@ -23,6 +23,11 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 		// The next decision supersedes it.
 		return nil
 	}
+	if !slices.Contains(s.States, r.State) {
+		// A request that is no longer open (withdrawn, closed) folds no
+		// more: its owed run is superseded, never started.
+		return s.update(ctx, a, Superseded, "its request is "+r.State+"; an automation runs only on a fold of an open request", nil, nil, nil)
+	}
 	switch a.State {
 	case Waiting:
 		rows, err := s.q().ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: r.ID, Sha: a.Sha})

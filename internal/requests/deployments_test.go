@@ -15,7 +15,17 @@ import (
 func deployed(t *testing.T, s *requests.Service, name string, payload map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
-	if err := s.DeploymentsListener().Handle(ctx, nil, eventstream.Frame{ID: "d1", Name: name, Payload: string(raw)}); err != nil {
+	// The eventstream hands a tx of its own database, where none of this
+	// service's tables are: a tx that sees none stands for it.
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "set local search_path to pg_catalog"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeploymentsListener().Handle(ctx, tx, eventstream.Frame{ID: "d1", Name: name, Payload: string(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ReleasePass(ctx); err != nil {
