@@ -208,7 +208,9 @@ as steps of the request.
   its environment, and only edits manifests and lockfiles (Java's editors, verbatim). The publish
   step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with
   Java's body and changelogs. The estate pins need no run step: this service reads each sibling's
-  newest release from the githost.
+  newest release from the githost. Their message has Java's subject and body, but not the
+  changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
+  with its waits for a publish still running), which is not ported.
 
 ## Routes
 
