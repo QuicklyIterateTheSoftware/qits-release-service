@@ -130,7 +130,7 @@ address the checkout clones from.
 
 The service's own bearer never goes into a step. Only two platform steps get a token: `checkout`,
 and `fetch deployed pacts` (see below). Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
-(context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 24 hours, the longest qits-idp gives, so the token outlives the queue, the start limit and the run limit; an idp older than the `repository` claim refuses it, and the token is then asked once more without it; an idp older than `expiresIn` ignores it) and deletes it when the lease
+(context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute, at most 24 hours; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure; an idp older than the `repository` claim refuses it, and the token is then asked once more without it; an idp older than `expiresIn` ignores it) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
 step, a repository's own checkout steps included, gets no token.
 

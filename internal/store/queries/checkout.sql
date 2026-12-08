@@ -95,7 +95,7 @@ select * from release_step_run where id = $1;
 update release_step_run
 set state = $2, owner_ref = $3, lease_id = $4, attempt = $5, exit_code = $6, oom_killed = $7, detail = $8,
     started_at = $9, finished_at = $10, updated_at = $11, granted_at = $12, start_timeouts = $13,
-    timeout_seconds = $14
+    timeout_seconds = $14, token_expires_at = $15, token_renewals = $16
 where id = $1;
 
 -- name: ListLiveSteps :many

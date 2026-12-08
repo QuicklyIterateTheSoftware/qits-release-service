@@ -2,11 +2,14 @@ package checkout_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -18,7 +21,7 @@ func (f *fixture) restart() {
 	f.s = &checkout.Service{
 		DB: old.DB, Githost: old.Githost, System: old.System, Events: old.Events, Credentials: old.Credentials,
 		Platform: old.Platform, Log: old.Log, Gates: old.Gates, ToolsImage: old.ToolsImage, Now: old.Now,
-		StartTimeout: old.StartTimeout,
+		StartTimeout: old.StartTimeout, MaxAttempts: old.MaxAttempts,
 	}
 }
 
@@ -232,8 +235,8 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 	f.pass()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	// QUEUED for a day: no limit.
-	c.add(24 * time.Hour)
+	// QUEUED past the start limit: no limit, while its token lasts.
+	c.add(20 * time.Minute)
 	f.pass()
 	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("a queued lease was timed out: %+v", s)
@@ -350,5 +353,90 @@ func TestARunLimitFromBeforeItWasStored(t *testing.T) {
 	f.pass()
 	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "limit of 900 s") {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A step token lives as long as its step may need it: the queue allowance,
+// the start limit for each time the lease may be asked for, the run limit
+// and its grace; never longer than qits-idp gives.
+func TestAStepTokenLivesAsLongAsItsStepNeeds(t *testing.T) {
+	s := &checkout.Service{}
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != 30*time.Minute+15*time.Minute+10*time.Minute+time.Minute {
+		t.Fatalf("a short step: %s", got)
+	}
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: dsl.MaxTimeoutSeconds}); got != 30*time.Minute+15*time.Minute+2*time.Hour+time.Minute {
+		t.Fatalf("a long step: %s", got)
+	}
+	s.StartTimeout = 10 * time.Hour
+	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != idptokens.MaxExpiresIn {
+		t.Fatalf("past the idp's longest: %s", got)
+	}
+}
+
+// A lease still queued when its step token has too little life left is
+// ended, and the step is asked for again with a new token; the old one is
+// deleted. It is no failure, and a restart keeps the judgement.
+func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.s.MaxAttempts = 1
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if len(f.creds.asked) != 1 {
+		t.Fatalf("%v", f.creds.asked)
+	}
+	// The token lives 3660 s; the step needs 1260 s of it to start and run.
+	c.add(2390 * time.Second)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+		t.Fatalf("asked again early: %+v", got)
+	}
+	c.add(20 * time.Second)
+	f.restart()
+	f.pass()
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {
+		t.Fatalf("the queued lease was not ended: %v", f.sys.ended)
+	}
+	if !slices.Contains(f.creds.deleted, "tok-1") {
+		t.Fatalf("the old token lives on: %v", f.creds.deleted)
+	}
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	if s.Attempt != 2 || s.State != checkout.StepLeased || len(f.creds.asked) != 2 {
+		t.Fatalf("%+v %d tokens", s, len(f.creds.asked))
+	}
+	// One lost lease still runs again as often as MaxAttempts says.
+	f.sys.set(*s.LeaseID, system.Ended, nil, false)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.State != checkout.StepFailed || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A lease first seen granted with too little token life left does not
+// start into an expired token: it is asked for again; one with enough runs.
+func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	c.add(2500 * time.Second)
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {
+		t.Fatalf("the granted lease was not ended: %v", f.sys.ended)
+	}
+	f.pass()
+	s = f.step(r.ID, checkout.KindFold, "checkout")
+	f.sys.set(*s.LeaseID, system.Granted, nil, false)
+	f.pass()
+	f.sys.set(*s.LeaseID, system.Running, nil, false)
+	f.pass()
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }

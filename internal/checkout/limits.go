@@ -70,6 +70,28 @@ func (s *Service) neverStarted(ctx context.Context, w *store.ReleaseWorktree, ru
 	return true, s.again(ctx, run)
 }
 
+// tokenTooShort says whether run's step token ends before its step could
+// start and run to its limit: less than the start limit, the run limit and
+// the grace are left. A step without a token never is.
+func (s *Service) tokenTooShort(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun) bool {
+	if run.TokenExpiresAt == nil {
+		return false
+	}
+	need := s.startTimeout() + s.runLimit(ctx, r, run) + runGrace
+	return run.TokenExpiresAt.Sub(s.now()) < need
+}
+
+// renew ends a lease whose step token has too little life left, and asks
+// for the step again: the next ask commissions a new token, and the revoke
+// deletes the old one. It is no failure and counts against no attempts;
+// only time bounds it, since a wait for memory is normal.
+func (s *Service) renew(ctx context.Context, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
+	s.end(ctx, l.ID, ReasonToken)
+	run.TokenRenewals++
+	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d waited until its step token had too little life left; it is asked for again with a new token.", run.Attempt)))
+	return true, s.again(ctx, run)
+}
+
 // overran ends the lease of a step that ran longer than its limit, and
 // fails the step.
 func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease, limit time.Duration) error {

@@ -110,7 +110,9 @@ once on every request change:
    times the database keeps: a lease GRANTED on a target that does not start within
    `QITS_RELEASE_STEP_START_TIMEOUT` is ended and asked for again, twice at most, then the step
    fails; a step that runs longer than its timeout and a minute fails, and its lease is ended. A
-   QUEUED lease (waiting for a target or its memory) has no limit.
+   QUEUED lease (waiting for a target or its memory) has no limit, but a step token lives only as
+   long as its step may need it (30 minutes of queue, the start limits, the timeout and a minute): a
+   lease queued past that is asked for again with a new token, which counts as no failure.
 5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
    providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
