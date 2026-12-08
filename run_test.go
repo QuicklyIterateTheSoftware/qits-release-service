@@ -105,7 +105,7 @@ func serve(t *testing.T) (string, func() error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	addr := make(chan net.Addr, 1)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, func(a net.Addr) { addr <- a }) }()
+	go func() { done <- run(ctx, func(a, _ net.Addr) { addr <- a }) }()
 	stop := func() error {
 		cancel()
 		select {
@@ -297,7 +297,7 @@ func TestRunRefusesToStart(t *testing.T) {
 				}
 			}
 			var called atomic.Bool
-			err := run(context.Background(), func(net.Addr) { called.Store(true) })
+			err := run(context.Background(), func(_, _ net.Addr) { called.Store(true) })
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}

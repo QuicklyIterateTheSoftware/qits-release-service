@@ -52,6 +52,8 @@ RUN curl --version >/dev/null
 COPY --from=build --chown=1001:root /out/qits-release-service /work/qits-release-service
 
 ENV HOME=/tmp
-EXPOSE 8080
+# 443: TLS of its own when the deployer hands over a certificate (`tls: wildcard`, qits-3260).
+# uid 1001 binds it: Docker sets net.ipv4.ip_unprivileged_port_start=0 in a container.
+EXPOSE 8080 443
 USER 1001
 ENTRYPOINT ["/work/qits-release-service"]

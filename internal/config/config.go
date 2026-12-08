@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,12 @@ var Required = []string{
 type Config struct {
 	// Addr is where the HTTP server listens (QITS_HTTP_ADDR, default :8080).
 	Addr string
+	// TLSAddr is where the HTTPS server listens when the deployer hands over
+	// a certificate (QITS_HTTPS_ADDR, default :443).
+	TLSAddr string
+	// Ingress says which parts of direct ingress (qits-3260) are on when the
+	// deployer hands over a certificate.
+	Ingress Ingress
 	// DBRetryDeadline is how long a database call waits out a database that
 	// is not there yet (QITS_RELEASE_DB_RETRY_DEADLINE, default 15s;
 	// "15S" and "PT15S" too).
@@ -63,6 +70,22 @@ type Config struct {
 	ShadowTrigger bool
 }
 
+// Ingress are the switches of direct ingress (qits-3260). They act only
+// when the deployer sets QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE
+// (`tls: wildcard`): without the certificate nothing of direct ingress is on,
+// whatever they say. Each is a setting, so it can be turned off without a
+// release (`qits deployments settings set`).
+type Ingress struct {
+	// TLS: false keeps all of direct ingress off, the certificate
+	// notwithstanding (QITS_INGRESS_TLS_ENABLED, default true).
+	TLS bool
+	// Gate: the credential check in front of the service, on both ports
+	// (QITS_INGRESS_AUTH_ENABLED, default true).
+	Gate bool
+	// CORS: the edge's CORS rules (QITS_INGRESS_CORS_ENABLED, default true).
+	CORS bool
+}
+
 // toolsImageRule is an image under qits/build-images/ with a tag or digest.
 var toolsImageRule = regexp.MustCompile(`^qits/build-images/[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$`)
 
@@ -82,8 +105,17 @@ func Load() (Config, error) {
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
-	c := Config{Addr: get("QITS_HTTP_ADDR", ":8080")}
+	c := Config{Addr: get("QITS_HTTP_ADDR", ":8080"), TLSAddr: get("QITS_HTTPS_ADDR", ":443")}
 	var err error
+	if c.Ingress.TLS, err = boolean("QITS_INGRESS_TLS_ENABLED", true); err != nil {
+		return Config{}, err
+	}
+	if c.Ingress.Gate, err = boolean("QITS_INGRESS_AUTH_ENABLED", true); err != nil {
+		return Config{}, err
+	}
+	if c.Ingress.CORS, err = boolean("QITS_INGRESS_CORS_ENABLED", true); err != nil {
+		return Config{}, err
+	}
 	if c.DBRetryDeadline, err = duration("QITS_RELEASE_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
 		return Config{}, err
 	}
@@ -132,6 +164,18 @@ func origin(name, app string) (string, error) {
 		return "", fmt.Errorf("%s: no address, and no QITS_DOMAIN to derive one from", name)
 	}
 	return "https://" + app + ".qits." + domain, nil
+}
+
+func boolean(name string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def, fmt.Errorf("%s: %q is neither true nor false", name, v)
+	}
+	return b, nil
 }
 
 func get(name, def string) string {

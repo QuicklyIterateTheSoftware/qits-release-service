@@ -197,3 +197,34 @@ func TestShadowTrigger(t *testing.T) {
 		}
 	}
 }
+
+// Direct ingress (qits-3260): on by default, each part a setting; a value
+// that is not a boolean refuses to start.
+func TestTheIngressSettings(t *testing.T) {
+	set(t)
+	names := []string{"QITS_INGRESS_TLS_ENABLED", "QITS_INGRESS_AUTH_ENABLED", "QITS_INGRESS_CORS_ENABLED"}
+	for _, k := range append(names, "QITS_HTTPS_ADDR") {
+		t.Setenv(k, "")
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Addr != ":8080" || c.TLSAddr != ":443" || c.Ingress != (Ingress{TLS: true, Gate: true, CORS: true}) {
+		t.Fatalf("%+v %+v", c.TLSAddr, c.Ingress)
+	}
+	t.Setenv("QITS_HTTPS_ADDR", ":9443")
+	for _, k := range names {
+		t.Setenv(k, "false")
+	}
+	if c, err := Load(); err != nil || c.TLSAddr != ":9443" || c.Ingress != (Ingress{}) {
+		t.Fatalf("%+v %v", c.Ingress, err)
+	}
+	for _, k := range names {
+		t.Setenv(k, "off-ish")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), k) {
+			t.Fatalf("%s: %v", k, err)
+		}
+		t.Setenv(k, "")
+	}
+}

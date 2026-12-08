@@ -473,6 +473,33 @@ Where the served APIs differ from Java:
   `qits:desk-admin` moves any source of its own project. Priority and withdraw check the project
   only. `internal/requests/rules.go` holds one rule per write, each naming its Java method.
 
+## Direct ingress (qits-3260)
+
+With `tls: wildcard` in `.config/qits/deployments.yml` the deployer hands the service the platform
+certificate (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`) and its names (`QITS_SERVED_HOSTS`). With
+both files set, the service does what the edge did in front of it (qits-integrations-golib
+`tlsserve`, `auth.Normalizer`, `cors`; `internal/ingress`):
+
+- **TLS on 443**, HTTP/2 offered. A TLS request for a name not in `QITS_SERVED_HOSTS` gets 421.
+  Port 8080 stays and serves everything: the edge still proxies there until `ingress: direct`.
+- **The gate**, on 443 and on 8080. Every credential form arrives at the routes as
+  `Authorization: Bearer <JWT>`: Bearer JWT is checked offline; Bearer or Basic `qits_tok_` (an
+  agent's or the CLI's `QITS_TOKEN`, a CI run's token) is introspected at idp with the service's own
+  client; a Basic client id and secret is spent at idp. A refusal is 401 with a Bearer and a Basic
+  challenge; idp out of reach is 503 with `Retry-After`. `X-Qits-*` headers pass only with a
+  `qits:system` JWT. The rules under "Who may do what" still apply behind the gate.
+- **Open without a credential**: `/release/q/health`, `/live`, `/ready` and `/started` (exact
+  paths). Nothing else, `/release/q/openapi` included: the edge gates it today. A credential that is
+  presented is always checked.
+- **CORS** with the edge's rules: https pages under `QITS_DOMAIN` with credentials, loopback pages
+  without; a preflight is answered before the gate.
+
+Without the certificate nothing of this is on, and the service behaves as before. One certificate
+file without the other, or a pair that does not load, stops the start. Settings turn parts off
+without a release: `QITS_INGRESS_TLS_ENABLED=false` (all of it), `QITS_INGRESS_AUTH_ENABLED=false`
+(the gate), `QITS_INGRESS_CORS_ENABLED=false`. `ingress_test.go` runs the whole service from its
+environment and takes each caller's credential form through the gate on both ports.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -480,7 +507,9 @@ Where the served APIs differ from Java:
 | `QITS_RESOURCE_DB_*` | Required. The service's own database. |
 | `QITS_RESOURCE_EVENTSTREAM_*` | Required. The eventstream outbox's database. |
 | `QITS_RESOURCE_IDP_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` | Required (the URL, or `QITS_DOMAIN`). The service's idp client; it gets its own bearer with them. |
-| `QITS_HTTP_ADDR` | Where it listens. Default `:8080`. |
+| `QITS_HTTP_ADDR`, `QITS_HTTPS_ADDR` | The plain and the TLS listen address. Default `:8080` and `:443`. |
+| `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`, `QITS_SERVED_HOSTS` | Set by the deployer for `tls: wildcard`: see "Direct ingress". |
+| `QITS_INGRESS_TLS_ENABLED`, `QITS_INGRESS_AUTH_ENABLED`, `QITS_INGRESS_CORS_ENABLED` | Turn parts of direct ingress off. Default `true`. |
 | `QITS_RELEASE_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
