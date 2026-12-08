@@ -101,10 +101,14 @@ func builtin(phase Phase, name, kind, feature string) PlanStep {
 	return PlanStep{Phase: phase, Name: name, Owner: OwnerPlatform, Builtin: kind, Feature: feature}
 }
 
+// CliStepName is the name of CliStep.
+const CliStepName = "fetch the qits CLI"
+
 // CliStep is the platform's dependency step that fetches the pinned qits
-// CLI onto the volume.
+// CLI onto the volume. The registry reads it only with a bearer, so the
+// step has a token of its own, used only in the container's /tmp.
 func CliStep() PlanStep {
-	return platformFileStep(Dependencies, "fetch the qits CLI", "qits-cli.sh", checkTimeout)
+	return platformFileStep(Dependencies, CliStepName, "qits-cli.sh", checkTimeout)
 }
 
 // originChecks are qits-ci's prelude checks, as steps: npm and pnpm lockfiles name

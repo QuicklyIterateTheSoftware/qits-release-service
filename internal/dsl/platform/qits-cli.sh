@@ -1,37 +1,69 @@
 # qits-release: the pinned qits CLI, fetched once onto the volume. A step that declares
 # qits-cli: true finds it on PATH, also as qits-publish.
-: "${QITS_ARTIFACTS_CLI_PACKAGE:?a step needs the qits CLI, and no qits CLI package is configured}"
-: "${QITS_ARTIFACTS_CLI_VERSION:?a step needs the qits CLI, and no qits CLI version is pinned}"
-case "$QITS_ARTIFACTS_CLI_VERSION" in
-  .* | *[!A-Za-z0-9._-]*)
-    echo "qits-release: the qits CLI version '$QITS_ARTIFACTS_CLI_VERSION' is not a version" >&2
-    exit 1 ;;
+#
+# The registry answers a read without a bearer with 401, so this step has a token of its own
+# (qits-3377), as qits-ci's steps fetch the CLI with their run's token. The volume is written by
+# steps that run the repository's own code, so nothing in it is used while the token is in reach:
+# 1. With the token, in this container's /tmp: the CLI is downloaded there. Nothing on the
+#    volume is read but whether the CLI is there already.
+# 2. Without the token (a new process with a clean environment): the download is copied onto
+#    the volume. A link planted on the way is refused.
+volume=/workspace
+qits_refuse() {
+  echo "qits-release: $1" >&2
+  exit 2
+}
+package=${QITS_ARTIFACTS_CLI_PACKAGE:-}
+version=${QITS_ARTIFACTS_CLI_VERSION:-}
+case "$package" in
+  '') qits_refuse "a step needs the qits CLI, and no qits CLI package is configured" ;;
+  .* | *[!A-Za-z0-9._-]*) qits_refuse "the qits CLI package '$package' is not a package name" ;;
 esac
-dir=/workspace/tools/qits/$QITS_ARTIFACTS_CLI_VERSION
-if [ -x "$dir/qits" ]; then
-  ln -sf qits "$dir/qits-publish"
-  echo "qits-release: the qits CLI $QITS_ARTIFACTS_CLI_VERSION is on the volume"
+case "$version" in
+  '') qits_refuse "a step needs the qits CLI, and no qits CLI version is pinned" ;;
+  .* | *[!A-Za-z0-9._-]*) qits_refuse "the qits CLI version '$version' is not a version" ;;
+esac
+
+# --- 1. With the token: the CLI is downloaded into this container's /tmp. ---
+work=
+if [ ! -f "$volume/tools/qits/$version/qits" ] || [ ! -x "$volume/tools/qits/$version/qits" ]; then
+  [ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and the registry reads the qits CLI with one"
+  work=$(mktemp -d /tmp/qits-cli.XXXXXX)
+  url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
+  attempt=1
+  while ! curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+    -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; do
+    if [ "$attempt" -ge 5 ]; then
+      rm -rf -- "$work"
+      echo "qits-release: could not fetch $package $version" >&2
+      exit 1
+    fi
+    echo "qits-release: could not fetch the qits CLI (attempt $attempt), retrying" >&2
+    attempt=$((attempt + 1))
+    sleep 3
+  done
+fi
+unset QITS_TOKEN QITS_TOKEN_SUBJECT
+
+# --- 2. Without the token: the download goes onto the volume. ---
+stage2=$(declare -f qits_refuse)'
+dir=$volume/tools/qits/$version
+for d in "$volume" "$volume/tools" "$volume/tools/qits" "$dir"; do
+  [ -L "$d" ] && qits_refuse "$d is a link; a step that ran the repository'"'"'s code may have planted it"
+done
+if [ -z "$work" ]; then
+  ln -sfn qits "$dir/qits-publish" || qits_refuse "$dir/qits-publish cannot be made"
+  echo "qits-release: the qits CLI $version is on the volume"
   exit 0
 fi
-mkdir -p "$dir"
-part=$(mktemp "$dir/qits.part.XXXXXX")
-url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$QITS_ARTIFACTS_CLI_PACKAGE/$QITS_ARTIFACTS_CLI_VERSION"
-attempt=1
-while :; do
-  if curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
-    ${QITS_TOKEN:+-H} ${QITS_TOKEN:+"Authorization: Bearer $QITS_TOKEN"} -o "$part" "$url"; then
-    break
-  fi
-  if [ "$attempt" -ge 5 ]; then
-    rm -f "$part"
-    echo "qits-release: could not fetch $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION" >&2
-    exit 1
-  fi
-  echo "qits-release: could not fetch the qits CLI (attempt $attempt), retrying" >&2
-  attempt=$((attempt + 1))
-  sleep 3
-done
-chmod 755 "$part"
-mv -f "$part" "$dir/qits"
-ln -sf qits "$dir/qits-publish"
-echo "qits-release: fetched $QITS_ARTIFACTS_CLI_PACKAGE $QITS_ARTIFACTS_CLI_VERSION"
+mkdir -p -- "$dir" || qits_refuse "$dir cannot be made"
+part=$(mktemp "$dir/qits.part.XXXXXX") || qits_refuse "$dir cannot be written"
+cp -- "$work/qits" "$part" && chmod 755 "$part" && mv -f -- "$part" "$dir/qits" || {
+  rm -f -- "$part"
+  qits_refuse "the qits CLI cannot be put in $dir"
+}
+ln -sfn qits "$dir/qits-publish" || qits_refuse "$dir/qits-publish cannot be made"
+rm -rf -- "$work"
+echo "qits-release: fetched $package $version"
+'
+exec env -i PATH="$PATH" LANG=C.UTF-8 volume="$volume" work="$work" package="$package" version="$version" bash -c "$stage2"

@@ -114,9 +114,10 @@ const CredentialKind = "ci-run"
 
 // getsToken says whether a step gets a token of its own: the platform's
 // checkout, the one step whose git reaches the githost, and the platform's
-// fetch of the deployed pacts. Each uses it outside the volume and drops
-// it before it touches the volume (internal/dsl/platform/checkout.sh,
-// deployed-pacts.sh), and the release's publish artifacts step, which
+// fetch of the deployed pacts and of the qits CLI (the registry reads
+// both only with a bearer). Each uses it outside the volume and drops it
+// before it touches the volume (internal/dsl/platform/checkout.sh,
+// deployed-pacts.sh, qits-cli.sh), and the release's publish artifacts step, which
 // reads the volume only through a child with no token and sends only the
 // copies that child checked (internal/publish). Every other step, the
 // repository's own steps included, gets none.
@@ -125,7 +126,8 @@ func getsToken(s dsl.PlanStep) bool {
 		return false
 	}
 	_, publish := automations.KindOfStep(s.Name)
-	return s.Phase == dsl.Checkout && s.Name == "checkout" || s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep ||
+	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
+		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
 		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep
 }
 

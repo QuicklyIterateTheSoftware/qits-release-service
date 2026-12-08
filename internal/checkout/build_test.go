@@ -727,7 +727,8 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	}
 	for _, l := range f.sys.leaseList() {
 		if _, ok := l.Env["QITS_TOKEN"]; ok && !strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: checkout/checkout ---") &&
-			!strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: dependencies/"+dsl.DeployedPactsStep+" ---") {
+			!strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: dependencies/"+dsl.DeployedPactsStep+" ---") &&
+			!strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: dependencies/"+dsl.CliStepName+" ---") {
 			t.Fatalf("another step got a token:\n%s", l.Env["QITS_RELEASE_STEP"])
 		}
 	}

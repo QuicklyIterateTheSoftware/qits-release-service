@@ -128,8 +128,10 @@ address the checkout clones from.
 
 ### Whose token, and where git may use it
 
-The service's own bearer never goes into a step. Only two platform steps get a token: `checkout`,
-and `fetch deployed pacts` (see below). Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
+The service's own bearer never goes into a step. Only three platform steps get a token: `checkout`,
+`fetch deployed pacts` (see below) and `fetch the qits CLI` (the registry answers a read without a
+bearer with 401; the CLI is downloaded into the container's `/tmp` and copied onto the volume by a
+process without the token). Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
 (context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute, at most 24 hours; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure; an idp older than the `repository` claim refuses it, and the token is then asked once more without it; an idp older than `expiresIn` ignores it) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
 step, a repository's own checkout steps included, gets no token.
@@ -206,7 +208,7 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
-| dependencies | `fetch the qits CLI` (when a step needs it) | script |
+| dependencies | `fetch the qits CLI` (when a step needs it) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
 | build | `check pact parity` (second) | builtin in a container, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |

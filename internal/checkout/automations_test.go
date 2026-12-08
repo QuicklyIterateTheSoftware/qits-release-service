@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
@@ -148,5 +149,60 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 		if strings.Contains(wt.Path, "/auto/cli-tapes-") && (wt.State != checkout.Failed || !strings.Contains(detail(wt.Detail), "QITS_RELEASE_TOOLS_IMAGE")) {
 			t.Fatalf("%+v", wt)
 		}
+	}
+}
+
+// The step that fetches the qits CLI gets a token of its own, as the
+// registry reads it only with a bearer; the kind's own step after it gets
+// none.
+func TestTheQitsCliStepHasAToken(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-diagram", f.mergedSha(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindAutomation)
+	cli := dsl.CliStep().Name
+	for range 40 {
+		if s := f.step(r.ID, checkout.KindAutomation, cli); s.LeaseID != nil {
+			break
+		}
+		for _, s := range f.steps(r.ID) {
+			if s.WorktreeID == w.ID && s.State == checkout.StepLeased && s.LeaseID != nil {
+				f.sys.set(*s.LeaseID, system.Exited, code(0), false)
+			}
+		}
+		f.foldCheckedOut(r.ID)
+		f.pass()
+	}
+	s := f.step(r.ID, checkout.KindAutomation, cli)
+	if s.LeaseID == nil {
+		t.Fatalf("%+v%s", s, f.describe())
+	}
+	var spec, next system.StepLease
+	for i, l := range f.sys.leaseList() {
+		if l.OwnerRef == "step-"+itoa(s.ID)+"-1" {
+			spec = f.sys.leaseList()[i]
+		}
+	}
+	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.MemoryMB != 0 {
+		t.Fatalf("the CLI step has no token: %v", spec.Env["QITS_TOKEN"] != "")
+	}
+	f.sys.set(*s.LeaseID, system.Exited, code(0), false)
+	f.pass()
+	run := f.step(r.ID, checkout.KindAutomation, "run entity-diagram")
+	for _, l := range f.sys.leaseList() {
+		if l.OwnerRef == "step-"+itoa(run.ID)+"-1" {
+			next = l
+		}
+	}
+	if next.OwnerRef == "" {
+		t.Fatalf("%+v%s", run, f.describe())
+	}
+	if _, ok := next.Env["QITS_TOKEN"]; ok {
+		t.Fatal("the kind's own step got a token")
 	}
 }

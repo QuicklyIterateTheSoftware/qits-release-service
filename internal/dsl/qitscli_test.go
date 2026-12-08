@@ -1,0 +1,143 @@
+package dsl
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+)
+
+// cliFetch is a volume with a fake curl: it records the URL and whether
+// the step's bearer was sent, and "downloads" a fake qits CLI.
+type cliFetch struct {
+	*volume
+	bin, seen string
+}
+
+func newCliFetch(t *testing.T) *cliFetch {
+	v := newVolume(t, gitserver.New(t))
+	f := &cliFetch{volume: v, bin: t.TempDir(), seen: t.TempDir()}
+	write(t, f.bin+"/curl", `#!/bin/bash
+bearer=none
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -H) shift; [ "$1" = "Authorization: Bearer $QITS_TOKEN" ] && [ -n "$QITS_TOKEN" ] && bearer=the-steps ;;
+    -o) shift; printf '#!/bin/sh\necho fake qits\n' > "$1" ;;
+    https://*) echo "$1" >> `+f.seen+`/urls ;;
+  esac
+  shift
+done
+echo "$bearer" >> `+f.seen+`/bearer
+[ -z "${FAKE_CURL_FAILS:-}" ]
+`, 0o755)
+	return f
+}
+
+func (f *cliFetch) run(extra map[string]string) (string, int) {
+	f.t.Helper()
+	env := map[string]string{
+		"PATH": f.bin + ":/usr/local/bin:/usr/bin:/bin", "QITS_WORKTREE": "/workspace/fold", "QITS_ARTIFACTS_CLI_PACKAGE": "qits-platform-access-cli",
+		"QITS_ARTIFACTS_CLI_VERSION": "2026.1208.112442",
+	}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return f.volume.run(CliStep(), env)
+}
+
+func (f *cliFetch) cli() string { return f.root + "/tools/qits/2026.1208.112442" }
+
+func (f *cliFetch) read(name string) string {
+	b, _ := os.ReadFile(f.seen + "/" + name)
+	return strings.TrimSpace(string(b))
+}
+
+// The step fetches the CLI with its own bearer into its /tmp, and puts it
+// on the volume without the token; a second run finds it there and asks
+// the registry nothing.
+func TestTheQitsCliIsFetchedWithTheStepsToken(t *testing.T) {
+	f := newCliFetch(t)
+	out, code := f.run(nil)
+	if code != 0 || !strings.Contains(out, "fetched qits-platform-access-cli 2026.1208.112442") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if f.read("urls") != "https://registry.qits.example.org/artifacts/daemons/qits-platform-access-cli/2026.1208.112442" ||
+		f.read("bearer") != "the-steps" {
+		t.Fatalf("%s %s", f.read("urls"), f.read("bearer"))
+	}
+	info, err := os.Stat(f.cli() + "/qits")
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("%v %v", info, err)
+	}
+	if target, err := os.Readlink(f.cli() + "/qits-publish"); err != nil || target != "qits" {
+		t.Fatalf("%q %v", target, err)
+	}
+	f.noToken()
+	if left, _ := filepath.Glob(f.tmp + "/*/qits-cli.*"); len(left) != 0 {
+		t.Fatal(left)
+	}
+	if left, _ := filepath.Glob(f.cli() + "/qits.part.*"); len(left) != 0 {
+		t.Fatal(left)
+	}
+	// On the volume already: no download, no token needed.
+	out, code = f.run(map[string]string{"QITS_TOKEN": ""})
+	if code != 0 || !strings.Contains(out, "is on the volume") || strings.Count(f.read("urls"), "\n") != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+func TestTheQitsCliFetchRefusesWhatItCannotUse(t *testing.T) {
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"no package":       {map[string]string{"QITS_ARTIFACTS_CLI_PACKAGE": ""}, "no qits CLI package is configured"},
+		"a bad package":    {map[string]string{"QITS_ARTIFACTS_CLI_PACKAGE": "../x"}, "is not a package name"},
+		"no version":       {map[string]string{"QITS_ARTIFACTS_CLI_VERSION": ""}, "no qits CLI version is pinned"},
+		"a bad version":    {map[string]string{"QITS_ARTIFACTS_CLI_VERSION": "1/../2"}, "is not a version"},
+		"no token":         {map[string]string{"QITS_TOKEN": ""}, "given no token"},
+		"a CLI not served": {map[string]string{"FAKE_CURL_FAILS": "1"}, "could not fetch qits-platform-access-cli 2026.1208.112442"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCliFetch(t)
+			// The retries wait 3 s each; none here.
+			write(t, f.bin+"/sleep", "#!/bin/sh\n", 0o755)
+			out, code := f.run(c.env)
+			if code == 0 || !strings.Contains(out, c.want) {
+				t.Fatalf("(%d):\n%s", code, out)
+			}
+			if _, err := os.Stat(f.cli() + "/qits"); err == nil {
+				t.Fatal("a CLI landed on the volume")
+			}
+			if left, _ := filepath.Glob(f.tmp + "/*/qits-cli.*"); len(left) != 0 {
+				t.Fatal(left)
+			}
+		})
+	}
+}
+
+// After a step that ran the repository's code, the volume may hold links
+// out of it: the CLI is never written through one.
+func TestTheQitsCliIsNotWrittenThroughALink(t *testing.T) {
+	for name, link := range map[string]string{"tools": "/tools", "the version's directory": "/tools/qits/2026.1208.112442"} {
+		t.Run(name, func(t *testing.T) {
+			f := newCliFetch(t)
+			outside := t.TempDir()
+			if err := os.MkdirAll(filepath.Dir(f.root+link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, f.root+link); err != nil {
+				t.Fatal(err)
+			}
+			out, code := f.run(nil)
+			if code == 0 || !strings.Contains(out, "is a link") {
+				t.Fatalf("(%d):\n%s", code, out)
+			}
+			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+				t.Fatalf("written outside the volume: %v", entries)
+			}
+		})
+	}
+}

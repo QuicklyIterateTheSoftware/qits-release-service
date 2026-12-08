@@ -141,7 +141,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	// A step of the archetype or the repository never takes the name of a
 	// platform step: the service reads a platform step's output by its
 	// name (and its owner and nonce), so a name is reserved in every phase.
-	reserved := map[string]bool{"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true, DeployedPactsStep: true, ReportsStep: true}
+	reserved := map[string]bool{"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {
 			if s.Owner == OwnerPlatform {
