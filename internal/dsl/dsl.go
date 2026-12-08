@@ -24,6 +24,10 @@ const (
 	// Publish runs after the tag, on the fold at the tag. It leases memory
 	// like Build.
 	Publish Phase = "publish"
+	// Automation runs an automation kind in its own worktree (feature
+	// qits-3378). It is the platform's: no file declares it, so it is in
+	// no Phases. Its run step leases the memory its kind declares.
+	Automation Phase = "automation"
 )
 
 // Phases is every phase, in the order they run.
@@ -31,7 +35,7 @@ var Phases = []Phase{Checkout, Dependencies, Build, Publish}
 
 // Leased says whether a phase's steps lease memory. Checkout and
 // Dependencies steps run with a 0-MB lease under FixedLimitMB.
-func (p Phase) Leased() bool { return p == Build || p == Publish }
+func (p Phase) Leased() bool { return p == Build || p == Publish || p == Automation }
 
 func (p Phase) valid() bool {
 	for _, q := range Phases {

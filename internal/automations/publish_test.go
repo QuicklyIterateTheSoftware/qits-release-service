@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
@@ -30,7 +31,7 @@ func TestMain(m *testing.M) {
 		return StageMain(func(k string) string { return vars[k] }, stdout, stderr), nil
 	}
 	realStage = execStage
-	os.Exit(m.Run())
+	os.Exit(pgtest.Run(m))
 }
 
 // realStage runs the stage as the step does: a process of its own.

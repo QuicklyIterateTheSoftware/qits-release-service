@@ -1,9 +1,6 @@
 -- name: GetAutomation :one
 select * from release_automation where request_id = $1 and sha = $2 and kind = $3;
 
--- name: GetAutomationByID :one
-select * from release_automation where id = $1;
-
 -- name: ListAutomationsAt :many
 -- Every kind's row at one fold of a request, by kind.
 select * from release_automation where request_id = $1 and sha = $2 order by kind;
@@ -54,14 +51,6 @@ where request_id = @request_id::text and sha <> @sha::text and state in ('REQUES
   and folded_sha is null
 returning *;
 
--- name: ListAutomationHistory :many
--- A kind's rows across the request's folds, newest first.
-select a.* from release_automation a
-join release_automation_fold f on f.request_id = a.request_id and f.sha = a.sha
-where a.request_id = $1 and a.kind = $2
-order by f.decided_at desc
-limit $3;
-
 -- name: InsertAutomationFold :one
 insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
 values ($1, $2, $3, $4, $5)
@@ -105,3 +94,7 @@ returning *;
 
 -- name: GetDependencyBump :one
 select * from release_dependency_bump where request_id = $1;
+
+-- name: ListAutomationFolds :many
+-- A request's decided folds, newest first.
+select * from release_automation_fold where request_id = $1 order by decided_at desc limit $2;

@@ -411,6 +411,9 @@ func identity() []string {
 // bump the subject from the applied list and the body the run wrote, both
 // read as text through an os.Root of the output directory.
 func message(r Rules, outDir string) (string, error) {
+	if r.Message != "" {
+		return r.Message, nil
+	}
 	if !r.Bump {
 		return Subject(r.Kind, r.Item) + "\n", nil
 	}

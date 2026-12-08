@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 )
@@ -103,6 +104,9 @@ type Rules struct {
 	Bump bool
 	// Item is the work item of the subject.
 	Item string
+	// Message, when set, is the whole commit message, which the service
+	// composed (the estate pins): no run leaves one.
+	Message string
 }
 
 // The environment of the publish step.
@@ -113,6 +117,7 @@ const (
 	EnvBump     = "QITS_AUTOMATION_BUMP"
 	EnvItem     = "QITS_AUTOMATION_ITEM"
 	EnvRef      = "QITS_AUTOMATION_REF"
+	EnvMessage  = "QITS_AUTOMATION_MESSAGE"
 	// envRepo names the publish step's own repository to its stage.
 	envRepo = "QITS_AUTOMATION_REPOSITORY"
 )
@@ -129,13 +134,17 @@ func (r Rules) Env() map[string]string {
 	if r.Bump {
 		env[EnvBump] = "true"
 	}
+	if r.Message != "" {
+		env[EnvMessage] = r.Message
+	}
 	return env
 }
 
 // rulesFrom reads the rules from the environment, refusing anything a rule
 // above does not take.
 func rulesFrom(getenv func(string) string) (Rules, error) {
-	r := Rules{Kind: getenv(EnvKind), Gitlinks: map[string]string{}, Bump: getenv(EnvBump) == "true", Item: getenv(EnvItem)}
+	r := Rules{Kind: getenv(EnvKind), Gitlinks: map[string]string{}, Bump: getenv(EnvBump) == "true", Item: getenv(EnvItem),
+		Message: getenv(EnvMessage)}
 	if !kindRule.MatchString(r.Kind) {
 		return r, fmt.Errorf("%s is not an automation kind", EnvKind)
 	}
@@ -160,6 +169,13 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 			return r, fmt.Errorf("%s holds %q, which is no `<path> <commit>` line", EnvGitlinks, line)
 		}
 		r.Gitlinks[p] = sha
+	}
+	if r.Message != "" {
+		subject, _, _ := strings.Cut(r.Message, "\n")
+		if len(r.Message) > maxBodyBytes || strings.ContainsRune(r.Message, 0) || !utf8.ValidString(r.Message) ||
+			!subjectRule.MatchString(subject) || r.Bump != strings.HasPrefix(subject, "bump(") {
+			return r, fmt.Errorf("%s is no commit message the publish step writes", EnvMessage)
+		}
 	}
 	if len(r.Paths) == 0 && len(r.Gitlinks) == 0 {
 		return r, fmt.Errorf("%s and %s name nothing the kind may commit", EnvPaths, EnvGitlinks)

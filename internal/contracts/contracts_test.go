@@ -208,6 +208,30 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			// The estate pins: each sibling's newest release and its commit.
+			Trigger: contracts.OnSchedule("automations.Service.Pass"), State: "a repository with the release tag", OperationID: "listTags",
+			Client: client, Consumes: []string{"tags[].name", "tags[].commitSha"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				tags, err := on(base).TagList(ctx, op.Params["repoId"])
+				if err == nil && (len(tags) == 0 || tags[0].CommitSha == "") {
+					err = errors.New("no tag with its commit")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			// The automations' applicability: the fold's files.
+			Trigger: contracts.OnSchedule("automations.Service.Pass"), State: "a repository with files on main",
+			OperationID: "getRepositoryTree", Client: client, Consumes: []string{"paths"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				paths, err := on(base).Tree(ctx, op.Params["repositoryId"], op.Params["rev"])
+				if err == nil && len(paths) == 0 {
+					err = errors.New("no path")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
 			// The base of a fold whose heads name no commit for main.
 			Trigger: contracts.OnOperation("listReleaseRequestChanges"), State: "a repository with a side branch",
 			OperationID: "getBranch", Client: client, Consumes: []string{"sha"},

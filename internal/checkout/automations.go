@@ -1,0 +1,269 @@
+package checkout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The automations' side of the standing checkout (feature qits-3378): a
+// kind runs in its own worktree, auto/<kind>-<hash>, which moves only when
+// the kind is owed a run (RunAutomation), never with every fold. Its steps are the
+// fold's checkout and dependency steps, then the kind's run and its
+// publish step (automations.Steps), in the automation phase.
+
+// AutomationRules derive what a kind's publish step may commit.
+// *automations.Service is one.
+type AutomationRules interface {
+	Rules(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation) (automations.Rules, error)
+}
+
+// InAutomation: a step of the automation phase is next or runs.
+const InAutomation = "AUTOMATION"
+
+// RunAutomation moves the kind's worktree to sha, a new move even at the same sha,
+// and answers its generation.
+func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string) (int64, error) {
+	if !SafeKind(kind) || !shaRule.MatchString(sha) {
+		return 0, fmt.Errorf("%q at %q is no automation run", kind, sha)
+	}
+	r, err := s.queries().GetRequest(ctx, requestID)
+	if err != nil {
+		return 0, err
+	}
+	if !slices.Contains(requests.FoldStates, r.State) {
+		return 0, fmt.Errorf("%s is %s; an automation runs on a fold of an open request", r.QualifiedID, r.State)
+	}
+	w, err := s.worktree(ctx, r.ID, KindAutomation, kind, dsl.AutomationWorktree(kind), r.FoldBranch)
+	if err != nil {
+		return 0, err
+	}
+	moved, err := s.queries().MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: &sha, UpdatedAt: s.now()})
+	if err != nil {
+		return 0, err
+	}
+	s.worktreeChanged(ctx, moved)
+	if err := s.supersede(ctx, moved, false); err != nil {
+		return 0, err
+	}
+	s.Kick()
+	return moved.Generation, nil
+}
+
+// Stop ends the live steps of the kind's worktree.
+func (s *Service) Stop(ctx context.Context, requestID, kind string) error {
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindAutomation, Name: kind})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.supersede(ctx, w, true)
+}
+
+// Outcome reads how the steps of one move of the kind's worktree ended.
+func (s *Service) Outcome(ctx context.Context, requestID, kind string, generation int64) (automations.Outcome, error) {
+	q := s.queries()
+	r, err := q.GetRequest(ctx, requestID)
+	if err != nil {
+		return automations.Outcome{}, err
+	}
+	w, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindAutomation, Name: kind})
+	if err != nil {
+		return automations.Outcome{}, err
+	}
+	if w.Generation != generation {
+		return automations.Outcome{Done: true, Failure: &automations.Failure{Step: "the worktree", Excerpt: "it moved on to another run"}}, nil
+	}
+	if w.Planned < generation {
+		return automations.Outcome{}, nil
+	}
+	runs, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: generation})
+	if err != nil {
+		return automations.Outcome{}, err
+	}
+	if w.State == Failed && len(runs) == 0 {
+		return automations.Outcome{Done: true, Failure: &automations.Failure{Step: "the plan", Excerpt: text(w.Detail)}}, nil
+	}
+	var out automations.Outcome
+	for _, run := range runs {
+		switch run.State {
+		case StepFailed, StepSuperseded, StepOwed:
+			f := &automations.Failure{Step: run.Phase + "/" + run.Step, Excerpt: lastLines(text(run.LogTail), 20)}
+			if f.Excerpt == "" {
+				f.Excerpt = text(run.Detail)
+			}
+			if run.ExitCode != nil {
+				code := int(*run.ExitCode)
+				f.ExitCode = &code
+			}
+			if run.Failure != nil && *run.Failure == FailMemory {
+				f.Reason = FailMemory
+			}
+			if step, err := s.stepOf(ctx, r, run); err == nil {
+				f.Image = step.Image
+			}
+			return automations.Outcome{Done: true, Failure: f}, nil
+		case StepSucceeded, StepSkipped:
+			if run.Phase == string(dsl.Automation) {
+				if _, publish := automations.KindOfStep(run.Step); publish {
+					if sum, ok := automations.ParseSummary(text(run.LogTail)); ok {
+						out.Summary = &sum
+					}
+				}
+			}
+		default:
+			return automations.Outcome{}, nil
+		}
+	}
+	out.Done = true
+	return out, nil
+}
+
+// CheckedOutputs are the output kinds the fold's build checks.
+func (s *Service) CheckedOutputs(ctx context.Context, r store.ReleaseRequest, sha string) ([]string, error) {
+	plan, err := s.planOf(ctx, r, sha)
+	if err != nil {
+		return nil, err
+	}
+	var kinds []string
+	for _, ph := range plan.Phases {
+		for _, st := range ph.Steps {
+			kinds = append(kinds, st.CheckOutputs...)
+		}
+	}
+	return kinds, nil
+}
+
+// automationSteps are the steps an automation worktree runs past its
+// checkout and dependency steps: the qits CLI when the kind needs it and
+// the plan fetches none, then the kind's own.
+func (s *Service) automationSteps(kind string, deps []dsl.PlanStep) ([]dsl.PlanStep, error) {
+	if s.AutomationSteps != nil {
+		if steps, ok := s.AutomationSteps(kind); ok {
+			return steps, nil
+		}
+	}
+	k, ok := automations.KindOf(kind)
+	if !ok {
+		return nil, fmt.Errorf("%q is no automation kind", kind)
+	}
+	if s.ToolsImage == "" {
+		return nil, fmt.Errorf("the automation %s cannot run: no image carries its publish step (QITS_RELEASE_TOOLS_IMAGE is not set)", kind)
+	}
+	var out []dsl.PlanStep
+	cli := dsl.CliStep()
+	if k.QitsCli && !slices.ContainsFunc(deps, func(st dsl.PlanStep) bool { return st.Ref() == cli.Ref() }) {
+		out = append(out, cli)
+	}
+	return append(out, automations.Steps(k, s.ToolsImage)...), nil
+}
+
+// automationEnv is what a kind's publish step is told: the rules and its
+// branch. The run step is told nothing more than any step.
+func (s *Service) automationEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	kind, publish := automations.KindOfStep(step.Name)
+	if step.Phase != dsl.Automation || !publish {
+		return nil, nil
+	}
+	if s.Automations == nil {
+		return nil, errors.New("no automation service derives what the publish step may commit")
+	}
+	rows, err := s.queries().ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: r.ID, Sha: run.Sha})
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(rows, func(a store.ReleaseAutomation) bool { return a.Kind == kind })
+	if i < 0 {
+		return nil, fmt.Errorf("no %s automation is owed at %s", kind, short(run.Sha))
+	}
+	rules, err := s.Automations.Rules(ctx, r, rows[i])
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errUnreachable, err)
+	}
+	env := rules.Env()
+	env[automations.EnvRef] = autoRef(r, kind)
+	return env, nil
+}
+
+// autoRef is the kind's own branch of the request, as a ref.
+func autoRef(r store.ReleaseRequest, kind string) string {
+	return "refs/heads/" + requests.AutomationBranch(r, kind)
+}
+
+// gitRefsOf are the refs a step's token may push: the publish step's own
+// branch, and nothing for any other step.
+func gitRefsOf(r store.ReleaseRequest, step dsl.PlanStep) []string {
+	if kind, publish := automations.KindOfStep(step.Name); step.Phase == dsl.Automation && publish {
+		return []string{autoRef(r, kind)}
+	}
+	return []string{}
+}
+
+// withOutputs is a build step that declares check-outputs: as it runs:
+// after its own script, each kind's script, verbatim (Java qits-1179), in
+// a shell of its own, with the larger of the two memories. The check
+// <kind> step after it compares the output with the fold's.
+func (s *Service) withOutputs(step dsl.PlanStep) dsl.PlanStep {
+	if step.Phase != dsl.Build || step.Builtin != "" || len(step.CheckOutputs) == 0 {
+		return step
+	}
+	var b strings.Builder
+	b.WriteString(step.Script)
+	for _, name := range step.CheckOutputs {
+		k, ok := s.kindOf(name)
+		if !ok || k.Script == "" {
+			continue
+		}
+		file := "/tmp/qits-check-" + k.Name + ".sh"
+		fmt.Fprintf(&b, "\n# qits-release: check-outputs %s regenerates it (the automation's script, verbatim).\n", k.Name)
+		fmt.Fprintf(&b, "cat > %s <<'QITS_CHECK_OUTPUTS_EOF'\n%s\nQITS_CHECK_OUTPUTS_EOF\nbash %s\n", file, strings.TrimRight(k.Script, "\n"), file)
+		step.MemoryMB, step.LimitMB = max(step.MemoryMB, k.MemoryMB), max(step.LimitMB, k.MemoryMB)
+		step.TimeoutSeconds = max(step.TimeoutSeconds, k.TimeoutSeconds)
+	}
+	step.Script = b.String()
+	return step
+}
+
+// checkEnv is what a check <kind> step is told: its kind, and what the
+// fold holds under the kind's paths, read from the githost.
+func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	if step.Builtin != dsl.BuiltinCheckOutputs {
+		return nil, nil
+	}
+	k, ok := automations.KindOf(step.Kind)
+	if !ok || !k.CheckedByQA {
+		return nil, fmt.Errorf("%q is no output QA checks", step.Kind)
+	}
+	all, err := s.Githost.Changes(ctx, r.RepoID, run.Sha, githost.EmptyTree)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the fold's files: %v", errUnreachable, err)
+	}
+	manifest, err := automations.Manifest(k, all)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}, nil
+}
+
+// kindOf is a kind as it runs: AutomationSteps' run step, when set, in
+// place of the catalogue's script.
+func (s *Service) kindOf(name string) (automations.Kind, bool) {
+	k, ok := automations.KindOf(name)
+	if s.AutomationSteps != nil {
+		if steps, set := s.AutomationSteps(name); set && len(steps) > 0 {
+			k.Script, k.MemoryMB = steps[0].Script, steps[0].MemoryMB
+		}
+	}
+	return k, ok
+}

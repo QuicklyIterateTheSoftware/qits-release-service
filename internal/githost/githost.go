@@ -162,10 +162,28 @@ func (c *Client) ProjectRepositories(ctx context.Context, project string) ([]Rep
 // Tags reads the names of a repository's tags; ErrNotFound when there is
 // no such repository.
 func (c *Client) Tags(ctx context.Context, repoID string) ([]string, error) {
+	tags, err := c.TagList(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(tags))
+	for _, t := range tags {
+		names = append(names, t.Name)
+	}
+	return names, nil
+}
+
+// Tag is one tag of a repository and the commit it names.
+type Tag struct {
+	Name      string `json:"name"`
+	CommitSha string `json:"commitSha"`
+}
+
+// TagList reads a repository's tags with their commits; ErrNotFound when
+// there is no such repository.
+func (c *Client) TagList(ctx context.Context, repoID string) ([]Tag, error) {
 	var answer struct {
-		Tags []struct {
-			Name string `json:"name"`
-		} `json:"tags"`
+		Tags []Tag `json:"tags"`
 	}
 	status, body, err := c.do(ctx, http.MethodGet, "/githost/api/repositories/"+url.PathEscape(repoID)+"/tags", nil)
 	switch {
@@ -179,11 +197,17 @@ func (c *Client) Tags(ctx context.Context, repoID string) ([]string, error) {
 	if err := json.Unmarshal(body, &answer); err != nil {
 		return nil, fmt.Errorf("githost: a tag list that is no JSON: %w", err)
 	}
-	names := make([]string, 0, len(answer.Tags))
-	for _, t := range answer.Tags {
-		names = append(names, t.Name)
+	return answer.Tags, nil
+}
+
+// Tree reads the paths of every file of a repository at rev (no gitlinks);
+// ErrNoSuchRev or ErrNotFound when the githost has neither.
+func (c *Client) Tree(ctx context.Context, repoID, rev string) ([]string, error) {
+	var out struct {
+		Paths []string `json:"paths"`
 	}
-	return names, nil
+	err := c.read(ctx, "/githost/api/repositories/"+url.PathEscape(repoID)+"/tree?"+url.Values{"rev": {rev}}.Encode(), &out)
+	return out.Paths, err
 }
 
 // File reads one text file at rev; ErrNotFound when the repository, the

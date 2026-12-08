@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
@@ -134,11 +135,12 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 	f.sys.mu.Lock()
 	f.sys.most = 0
 	f.sys.mu.Unlock()
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return nil, true }
 
-	if _, err := f.s.AddAutomation(f.ctx, r.ID, "version-bump"); err != nil {
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "version-bump", f.mergedSha(r.ID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.AddAutomation(f.ctx, r.ID, "screenshots"); err != nil {
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "screenshots", f.mergedSha(r.ID)); err != nil {
 		t.Fatal(err)
 	}
 	f.until("both automations are ready", f.all(r.ID, checkout.Ready))
@@ -180,8 +182,14 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 			t.Fatalf("%s: %s", w.Path, status)
 		}
 	}
-	// The automation's worktree follows the fold.
-	f.fold(r, requests.Folded, map[string]string{"b.txt": "b\n"})
+	// An automation's worktree does not follow the fold: the next run, at
+	// the new fold, moves it.
+	sha := f.fold(r, requests.Folded, map[string]string{"b.txt": "b\n"})
+	for _, kind := range []string{"version-bump", "screenshots"} {
+		if gen, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err != nil || gen != 2 {
+			t.Fatalf("%s: %d %v", kind, gen, err)
+		}
+	}
 	f.until("the automations moved", func() bool {
 		for _, w := range f.view(r.ID).Worktrees {
 			if w.Kind == checkout.KindAutomation && w.Generation != 2 {

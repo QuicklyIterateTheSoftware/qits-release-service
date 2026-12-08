@@ -90,8 +90,6 @@ func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bo
 	for _, w := range all {
 		switch {
 		case w.State == Left:
-		case w.Kind == KindAutomation:
-			err = s.move(ctx, w, *r.MergedSha)
 		case w.Kind == KindSource && !slices.Contains(names, w.Name):
 			err = s.leave(ctx, w, "the branch left the request")
 		}
@@ -172,35 +170,6 @@ func (s *Service) supersede(ctx context.Context, w store.ReleaseWorktree, all bo
 	return nil
 }
 
-// AddAutomation gives the request a worktree for an automation kind, at the
-// fold's commit, and checks it out: the automations of feature qits-3378
-// each run in their own. It answers the worktree; one already there is
-// answered as it is.
-func (s *Service) AddAutomation(ctx context.Context, requestID, kind string) (store.ReleaseWorktree, error) {
-	if !SafeKind(kind) {
-		return store.ReleaseWorktree{}, fmt.Errorf("%q is not an automation kind: a lowercase letter, then lowercase letters, digits and '-'", kind)
-	}
-	q := s.queries()
-	r, err := q.GetRequest(ctx, requestID)
-	if err != nil {
-		return store.ReleaseWorktree{}, err
-	}
-	if !slices.Contains(requests.FoldStates, r.State) || r.MergedSha == nil {
-		return store.ReleaseWorktree{}, fmt.Errorf("%s is %s with no fold to check out; an automation runs on a fold", r.QualifiedID, r.State)
-	}
-	w, err := s.worktree(ctx, r.ID, KindAutomation, kind, dsl.AutomationWorktree(kind), r.FoldBranch)
-	if err != nil {
-		return w, err
-	}
-	if w.WantedSha == nil {
-		if err := s.move(ctx, w, *r.MergedSha); err != nil {
-			return w, err
-		}
-		s.Kick()
-	}
-	return q.GetWorktree(ctx, w.ID)
-}
-
 // errUnreachable marks a plan the githost could not be asked for.
 var errUnreachable = errors.New("the githost could not be read")
 
@@ -225,6 +194,11 @@ func (s *Service) plan(ctx context.Context) error {
 			err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
 		} else {
 			steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind == KindFold)
+			if err == nil && w.Kind == KindAutomation {
+				var extra []dsl.PlanStep
+				extra, err = s.automationSteps(w.Name, steps)
+				steps = append(steps, extra...)
+			}
 		}
 		if errors.Is(err, errUnreachable) {
 			w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))

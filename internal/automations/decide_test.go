@@ -1,0 +1,422 @@
+package automations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/testdb"
+)
+
+var ctx = context.Background()
+
+// fakeGithost answers from maps, per commit.
+type fakeGithost struct {
+	files   map[string]map[string]string
+	changes map[string][]string
+	links   map[string]map[string]string
+	repos   []githost.Repository
+	tags    map[string][]githost.Tag
+	log     []string
+	err     error
+	tagErr  error
+}
+
+func (g *fakeGithost) File(_ context.Context, _, rev, p string) (string, error) {
+	if g.err != nil {
+		return "", g.err
+	}
+	c, ok := g.files[rev][p]
+	if !ok {
+		return "", githost.ErrNotFound
+	}
+	return c, nil
+}
+
+func (g *fakeGithost) Tree(_ context.Context, _, rev string) ([]string, error) {
+	if g.err != nil {
+		return nil, g.err
+	}
+	var out []string
+	for p := range g.files[rev] {
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func (g *fakeGithost) Changes(_ context.Context, _, commit, base string) (githost.Changes, error) {
+	var c githost.Changes
+	if base == githost.EmptyTree {
+		for p, sha := range g.links[commit] {
+			c.Files = append(c.Files, githost.FileChange{Path: p, NewMode: ptr("160000"), NewSha: ptr(sha)})
+		}
+		return c, nil
+	}
+	for _, p := range g.changes[commit] {
+		c.Files = append(c.Files, githost.FileChange{Path: p})
+	}
+	return c, nil
+}
+
+func (g *fakeGithost) Log(context.Context, string, string, string) (githost.Log, error) {
+	var l githost.Log
+	for _, m := range g.log {
+		l.Commits = append(l.Commits, githost.Commit{Message: m})
+	}
+	return l, nil
+}
+
+func (g *fakeGithost) ProjectRepositories(context.Context, string) ([]githost.Repository, error) {
+	return g.repos, nil
+}
+
+func (g *fakeGithost) TagList(_ context.Context, id string) ([]githost.Tag, error) {
+	return g.tags[id], g.tagErr
+}
+
+// fakeRunner records runs and answers outcomes.
+type fakeRunner struct {
+	runs     map[string]int64
+	outcomes map[string]Outcome
+	stopped  []string
+	checked  []string
+}
+
+func (f *fakeRunner) RunAutomation(_ context.Context, _, kind, _ string) (int64, error) {
+	f.runs[kind]++
+	return f.runs[kind], nil
+}
+
+func (f *fakeRunner) Outcome(_ context.Context, _, kind string, _ int64) (Outcome, error) {
+	return f.outcomes[kind], nil
+}
+
+func (f *fakeRunner) Stop(_ context.Context, _, kind string) error {
+	f.stopped = append(f.stopped, kind)
+	return nil
+}
+
+func (f *fakeRunner) CheckedOutputs(context.Context, store.ReleaseRequest, string) ([]string, error) {
+	return f.checked, nil
+}
+
+type folder struct{ owed []string }
+
+func (f *folder) OweFold(_ context.Context, id string) error {
+	f.owed = append(f.owed, id)
+	return nil
+}
+
+type world struct {
+	t   *testing.T
+	s   *Service
+	gh  *fakeGithost
+	run *fakeRunner
+	f   *folder
+	q   *store.Queries
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// clock moves a second at each reading: the folds' order is their time.
+var clock = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+func newWorld(t *testing.T) *world {
+	pool := testdb.Database(t)
+	w := &world{t: t, gh: &fakeGithost{files: map[string]map[string]string{}, changes: map[string][]string{}, links: map[string]map[string]string{},
+		tags: map[string][]githost.Tag{}},
+		run: &fakeRunner{runs: map[string]int64{}, outcomes: map[string]Outcome{}}, f: &folder{}, q: store.New(pool)}
+	w.s = &Service{DB: pool, Githost: w.gh, Runner: w.run, Folder: w.f, States: []string{"FOLDED"},
+		Now: func() time.Time { clock = clock.Add(time.Second); return clock }}
+	if err := w.q.InsertRequest(ctx, store.InsertRequestParams{ID: "r", RepoID: "repo", ProjectID: "p", ProjectSlug: ptr("qits"),
+		RepoName: ptr("qits-x"), ShortSlug: "x", Number: 1, QualifiedID: "x-rr-1", FoldBranch: "rel/x-rr-1/fold", MainBranch: "main",
+		State: "FOLDED", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// fold moves the request to sha, whose tree is files.
+func (w *world) fold(sha string, files map[string]string, changed ...string) {
+	w.t.Helper()
+	w.gh.files[sha] = files
+	w.gh.changes[sha] = changed
+	if err := w.q.UpdateRequest(ctx, updateTo(sha)); err != nil {
+		w.t.Fatal(err)
+	}
+	w.pass()
+}
+
+func updateTo(sha string) store.UpdateRequestParams {
+	return store.UpdateRequestParams{ID: "r", State: "FOLDED", MergedSha: &sha, UpdatedAt: time.Now()}
+}
+
+func (w *world) pass() {
+	w.t.Helper()
+	if err := w.s.Pass(ctx); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// states are each kind's state at sha.
+func (w *world) states(sha string) map[string]string {
+	w.t.Helper()
+	rows, err := w.q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: "r", Sha: sha})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r.Kind] = r.State
+	}
+	return out
+}
+
+func (w *world) row(sha, kind string) store.ReleaseAutomation {
+	w.t.Helper()
+	a, err := w.q.GetAutomation(ctx, store.GetAutomationParams{RequestID: "r", Sha: sha, Kind: kind})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return a
+}
+
+const (
+	pom      = "<project><dependency><artifactId>quarkus-hibernate-orm</artifactId></dependency></project>"
+	release  = "archetype: java-service\ncontracts:\n  entities: docs/entities.json\n  pacts:\n    qits-x-service: {}\n"
+	browser  = `{"scripts":{"test:browser":"vitest"}}`
+	sha1Fold = "1111111111111111111111111111111111111111"
+	sha2Fold = "2222222222222222222222222222222222222222"
+)
+
+// Each kind's applicability is read from the fold's files: Java's rules.
+func TestEachKindAppliesByTheFoldsFiles(t *testing.T) {
+	w := newWorld(t)
+	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""})
+	got := w.states(sha1Fold)
+	want := map[string]string{
+		"estate-pins": NotApplicable, "dependency-bump": NotApplicable, "screenshot-baselines": NotApplicable,
+		"cli-tapes": Running, "entity-diagram": Running, "entity-exposure": Running,
+		"golden-recordings-maven": Running, "golden-recordings-npm": NotApplicable,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s, want %s", k, got[k], v)
+		}
+	}
+	if d := w.row(sha1Fold, "screenshot-baselines").Detail; !strings.Contains(*d, "test:browser") {
+		t.Fatal(*d)
+	}
+	// The runs started on the pass that decided them, once each.
+	w.pass()
+	if w.run.runs["cli-tapes"] != 1 || w.row(sha1Fold, "cli-tapes").State != Running {
+		t.Fatalf("%v %+v", w.run.runs, w.row(sha1Fold, "cli-tapes"))
+	}
+}
+
+// A QA-checked kind the build checks is deferred; the derived kinds wait
+// for the source kinds; a generated diagram marks a Go repository's.
+func TestDeferredAndWaiting(t *testing.T) {
+	w := newWorld(t)
+	w.run.checked = []string{"entity-diagram"}
+	w.gh.repos = []githost.Repository{{ID: "repo", Archetype: ptr("PROJECT")}}
+	w.fold(sha1Fold, map[string]string{".gitmodules": "", "docs/database/a.md": diagramMarker + " -->", "package.json": browser,
+		"src/testing/browser/renderer.txt": "x"})
+	got := w.states(sha1Fold)
+	// Nothing to pin: the estate pins are fresh at once, and the kind that
+	// waited for them is owed its run, which the next pass starts.
+	if got["entity-diagram"] != Deferred || got["estate-pins"] != Fresh || got["screenshot-baselines"] != Requested {
+		t.Fatalf("%v", got)
+	}
+	w.pass()
+	if got := w.states(sha1Fold); got["estate-pins"] != Fresh || got["screenshot-baselines"] != Running {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A run's outcome moves its row: a failure (named, the memory kill too),
+// nothing changed, a commit (owing a fold), no summary.
+func TestOutcomes(t *testing.T) {
+	w := newWorld(t)
+	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""})
+	w.pass()
+	code := 137
+	commit := strings.Repeat("c", 40)
+	w.run.outcomes = map[string]Outcome{
+		"cli-tapes":               {Done: true, Failure: &Failure{Step: "automation/run cli-tapes", ExitCode: &code, Reason: "MEMORY"}},
+		"entity-diagram":          {Done: true, Summary: &Summary{Kind: "entity-diagram", Paths: []string{}}},
+		"entity-exposure":         {Done: true, Summary: &Summary{Kind: "entity-exposure", Commit: &commit, Paths: []string{"docs/entities.json"}}},
+		"golden-recordings-maven": {Done: true},
+	}
+	w.pass()
+	got := w.states(sha1Fold)
+	if got["cli-tapes"] != Failed || got["entity-diagram"] != Fresh || got["entity-exposure"] != Committed || got["golden-recordings-maven"] != Failed {
+		t.Fatalf("%v", got)
+	}
+	tapes := w.row(sha1Fold, "cli-tapes")
+	var f Failure
+	if json.Unmarshal(tapes.Failure, &f) != nil || f.Reason != "MEMORY" || !strings.Contains(*tapes.Detail, "killed it for its memory") {
+		t.Fatalf("%+v", tapes)
+	}
+	if d := *w.row(sha1Fold, "entity-diagram").Detail; !strings.HasPrefix(d, "unchanged at fold 111111111111: the entity-diagram regeneration changed nothing") {
+		t.Fatal(d)
+	}
+	if e := w.row(sha1Fold, "entity-exposure"); *e.ResultSha != commit || e.Paths[0] != "docs/entities.json" || len(w.f.owed) != 1 {
+		t.Fatalf("%+v %v", e, w.f.owed)
+	}
+	// The next fold takes in only the automation's output: the kinds that
+	// read none of it carry over, the one it changed is decided again.
+	w.fold(sha2Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}, "docs/entities.json")
+	got = w.states(sha2Fold)
+	if got["entity-diagram"] != Fresh || got["entity-exposure"] != Fresh || got["cli-tapes"] != Running {
+		t.Fatalf("%v", got)
+	}
+	if d := *w.row(sha2Fold, "entity-exposure").Detail; !strings.Contains(d, "carried from fold 111111111111, where it was COMMITTED") {
+		t.Fatal(d)
+	}
+}
+
+// A newer fold supersedes the older fold's kinds under way and stops their
+// steps.
+func TestANewerFoldSupersedes(t *testing.T) {
+	w := newWorld(t)
+	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	w.pass()
+	w.fold(sha2Fold, map[string]string{"tapes/prepare.sh": ""}, "src/main.go")
+	if w.row(sha1Fold, "cli-tapes").State != Superseded || len(w.run.stopped) != 1 || w.states(sha2Fold)["cli-tapes"] != Running {
+		t.Fatalf("%+v %v", w.row(sha1Fold, "cli-tapes"), w.run.stopped)
+	}
+}
+
+// Three automation-only folds in a row: the kinds do not converge.
+func TestTheBreaker(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"tapes/prepare.sh": ""}
+	w.fold(sha1Fold, files)
+	for i, sha := range []string{sha2Fold, strings.Repeat("3", 40), strings.Repeat("4", 40)} {
+		w.fold(sha, files, "tapes/golden/a.txt")
+		want := Running
+		if i == 2 {
+			want = Failed
+		}
+		if got := w.states(sha)["cli-tapes"]; got != want {
+			t.Fatalf("fold %d: %s", i+2, got)
+		}
+	}
+}
+
+// The estate pins move each gitlink to its sibling's newest release, with
+// a bump message the service composes.
+func TestEstatePins(t *testing.T) {
+	w := newWorld(t)
+	w.gh.repos = []githost.Repository{{ID: "repo", Name: ptr("qits"), Archetype: ptr("PROJECT")}, {ID: "s1", Name: ptr("qits-a")}, {ID: "s2", Name: ptr("qits-b")}}
+	old, newest := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	w.gh.tags = map[string][]githost.Tag{
+		"s1": {{Name: "2026.1201.1", CommitSha: old}, {Name: "2026.1207.1", CommitSha: newest}},
+		"s2": {{Name: "2026.1201.1", CommitSha: old}},
+	}
+	w.gh.links[sha1Fold] = map[string]string{"components/a": old, "components/b": old}
+	w.gh.log = []string{"fix: x", "feat(qits-9): y"}
+	w.fold(sha1Fold, map[string]string{".gitmodules": "[submodule \"qits-a\"]\n\tpath = components/a\n\turl = ../qits-a.git\n" +
+		"[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n"})
+	w.pass()
+	a := w.row(sha1Fold, "estate-pins")
+	if a.State != Running {
+		t.Fatalf("%+v", a)
+	}
+	r, _ := w.q.GetRequest(ctx, "r")
+	rules, err := w.s.Rules(ctx, r, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rules.Gitlinks["components/a"] != newest || len(rules.Gitlinks) != 1 || rules.Item != "qits-9" ||
+		rules.Message != "bump(qits-9): 1 dependencies\n\n- gitlink qits-a aaaaaaaaaaaa -> 2026.1207.1 (components/a)\n" {
+		t.Fatalf("%+v", rules)
+	}
+	if _, err := rulesFrom(func(k string) string { return rules.Env()[k] }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A githost that does not answer leaves the fold undecided.
+func TestAnUnansweredGithostWaits(t *testing.T) {
+	w := newWorld(t)
+	w.gh.err = errors.New("down")
+	w.fold(sha1Fold, map[string]string{})
+	if len(w.states(sha1Fold)) != 0 {
+		t.Fatal("decided without the githost")
+	}
+	w.gh.err = nil
+	w.pass()
+	if len(w.states(sha1Fold)) != len(Kinds) {
+		t.Fatal("not decided")
+	}
+}
+
+// A kind whose inputs a fold changes runs again; one that failed on the
+// last fold is not carried; the estate pins wait for a githost that does
+// not answer and the row of an older fold is left to its supersession.
+func TestCarryOverAndWaits(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}
+	w.fold(sha1Fold, files)
+	w.run.outcomes = map[string]Outcome{
+		"entity-diagram": {Done: true, Summary: &Summary{Kind: "entity-diagram", Paths: []string{}}},
+		"cli-tapes":      {Done: true, Failure: &Failure{Step: "automation/run cli-tapes"}},
+	}
+	w.pass()
+	w.fold(sha2Fold, files, "src/main/java/A.java")
+	got := w.states(sha2Fold)
+	if got["entity-diagram"] != Running || got["cli-tapes"] != Running {
+		t.Fatalf("%v", got)
+	}
+
+	// The estate pins: the sibling list does not answer.
+	e := newWorld(t)
+	e.gh.repos = []githost.Repository{{ID: "repo", Archetype: ptr("PROJECT")}, {ID: "s1", Name: ptr("qits-a")}}
+	e.gh.links[sha1Fold] = map[string]string{"components/a": strings.Repeat("a", 40)}
+	e.gh.files[sha1Fold] = map[string]string{".gitmodules": "[submodule \"qits-a\"]\n\tpath = components/a\n\turl = ../qits-a.git\n"}
+	if err := e.q.UpdateRequest(ctx, updateTo(sha1Fold)); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.tagErr = errors.New("down")
+	e.pass()
+	if got := e.states(sha1Fold)["estate-pins"]; got != Requested {
+		t.Fatalf("estate-pins: %s", got)
+	}
+}
+
+// A bump qits-maintenance asked for is owed; its run is not ported, so it
+// fails, naming that: the gate stays closed.
+func TestAnOwedBumpFailsUntilPorted(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: "r", Changes: []byte(`[]`), AskedBy: "m",
+		AskedAt: time.Now(), Opened: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.fold(sha1Fold, map[string]string{"go.mod": "module x\n"})
+	a := w.row(sha1Fold, "dependency-bump")
+	if a.State != Failed || !strings.Contains(*a.Detail, "does not run dependency-bump yet") || w.run.runs["dependency-bump"] != 0 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// A row of an older fold waits for the next decision, which supersedes it.
+func TestAnOlderFoldsRowWaitsForItsSupersession(t *testing.T) {
+	w := newWorld(t)
+	w.s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	w.gh.err = errors.New("down")
+	w.run.outcomes = map[string]Outcome{"cli-tapes": {Done: true, Summary: &Summary{Kind: "cli-tapes", Paths: []string{}}}}
+	w.fold(sha2Fold, nil)
+	if got := w.row(sha1Fold, "cli-tapes").State; got != Running {
+		t.Fatal(got)
+	}
+}

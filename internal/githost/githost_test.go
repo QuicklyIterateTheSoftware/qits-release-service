@@ -117,9 +117,26 @@ func TestProjectRepositories(t *testing.T) {
 	}
 }
 
+// The tree of a commit: its file paths.
+func TestTree(t *testing.T) {
+	f := &fake{status: 200, body: `{"rev":"main","commitSha":"c","paths":["a","b/c"]}`}
+	c := f.client(t)
+	paths, err := c.Tree(ctx, "r1", "main")
+	if err != nil || strings.Join(paths, ",") != "a,b/c" || f.seen.URL.Path != "/githost/api/repositories/r1/tree" || f.seen.URL.Query().Get("rev") != "main" {
+		t.Fatalf("%v %v %s", paths, err, f.seen.URL)
+	}
+	f.status, f.body = 404, `{"error":"no-such-rev"}`
+	if _, err := c.Tree(ctx, "r1", "x"); err == nil {
+		t.Fatal("404")
+	}
+}
+
 func TestTags(t *testing.T) {
 	f := &fake{status: 200, body: `{"id":"r1","tags":[{"name":"2026.101.1","commitSha":"x"},{"name":"v2"}]}`}
 	c := f.client(t)
+	if list, err := c.TagList(ctx, "r1"); err != nil || list[0].CommitSha != "x" {
+		t.Fatalf("%+v %v", list, err)
+	}
 	tags, err := c.Tags(ctx, "r1")
 	if err != nil || strings.Join(tags, ",") != "2026.101.1,v2" || f.seen.URL.Path != "/githost/api/repositories/r1/tags" {
 		t.Fatalf("tags = %v, %v (%s)", tags, err, f.seen.URL.Path)

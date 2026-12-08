@@ -57,7 +57,7 @@ func Counterpart(ctx context.Context, src Source, project string, gated *Contrac
 	if err != nil {
 		return nil, err
 	}
-	version := newest(tags)
+	version := Newest(tags)
 	if version == "" {
 		return unavailable(b + " has no release, so its pacts cannot be read")
 	}
@@ -129,8 +129,8 @@ func read(ctx context.Context, src Source, repoID, rev string, paths []string) (
 	return files, nil
 }
 
-// newest is the highest release version among tags, "" for none.
-func newest(tags []string) string {
+// Newest is the highest release version among tags, "" for none.
+func Newest(tags []string) string {
 	best := ""
 	for _, t := range tags {
 		if versionRule.MatchString(t) && (best == "" || less(best, t)) {

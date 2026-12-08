@@ -99,6 +99,8 @@ var (
 	callersAndCI = []string{Admin, AdminAgent, DeskAdmin, System, Agent, CIRun}
 	// Approve and decline: people and agents, no machine.
 	approvers = []string{Admin, AdminAgent, DeskAdmin, Agent}
+	// The automations' read: the class roles and the delivery desk.
+	callersAndDesk = []string{Admin, AdminAgent, DeskAdmin, System, Agent, Desk}
 	// Lifting a gate: a person or the delivery desk.
 	gateKeepers = []string{Admin, AdminAgent, DeskAdmin, Desk}
 	// The deploy hold: every person and every agent.
@@ -134,6 +136,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "GET", Path: request + "/{requestId}/approvals", Roles: callers, Task: taskGates},
 	{Method: "POST", Path: request + "/{requestId}/pipeline/{phase}/rerun", Roles: callers, Task: taskGates},
 	{Method: "POST", Path: request + "/{requestId}/upstream-overrides", Roles: gateKeepers, Task: taskGates},
+	// The kinds of the request's fold; Java's maintenance read admits the
+	// desk too.
+	{Method: "GET", Path: request + "/{requestId}/automations", Roles: callersAndDesk, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/automations/{kind}/runs", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/automations/waivers", Roles: gateKeepers, Task: taskAutomation},
 	{Method: "PUT", Path: request + "/{requestId}/deploy-hold", Roles: holders, Task: taskRelease},

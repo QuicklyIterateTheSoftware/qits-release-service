@@ -19,7 +19,7 @@ import (
 // The number of routes per Java controller. A route added or lost in a
 // table fails here first.
 var wantCounts = map[string]int{
-	"ReleaseRequestController":         26, // 23 of Java, 2 of qits-3376, 1 of qits-3377
+	"ReleaseRequestController":         27, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read)
 	"ProjectReleaseRequestsController": 2,
 	"BranchDeliveriesController":       1,
 }
@@ -45,8 +45,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 29 {
-		t.Errorf("%d tables and %d routes, want %d and 29", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 30 {
+		t.Errorf("%d tables and %d routes, want %d and 30", len(api.Tables), total, len(wantCounts))
 	}
 }
 
@@ -98,14 +98,14 @@ func stubs() map[string]http.Handler {
 	return out
 }
 
-// The implemented routes are exactly those of qits-3375 to qits-3377.
+// The implemented routes are exactly those of qits-3375 to qits-3378.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	handlers := api.Handlers(nil, nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377"; ok != want {
+			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377" || r.Task == "qits-3378"; ok != want {
 				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
 			}
 			if ok {

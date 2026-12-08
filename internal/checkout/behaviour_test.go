@@ -13,6 +13,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -795,29 +796,41 @@ func TestACheckoutThatFoundTheStoreChangedRunsAgain(t *testing.T) {
 	}
 }
 
-// An automation needs a kind that can name a worktree, and a fold.
-func TestAddAutomationRefusals(t *testing.T) {
+// An automation needs a kind that can name a worktree, a commit and an
+// open request; each run is a new move of its worktree, even at the same
+// commit.
+func TestRunAutomationRefusals(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return nil, true }
+	sha := strings.Repeat("a", 40)
 	for _, kind := range []string{"", "Bump", "a/b", "../x", "a b", strings.Repeat("a", 41)} {
-		if _, err := f.s.AddAutomation(f.ctx, r.ID, kind); err == nil || !strings.Contains(err.Error(), "not an automation kind") {
+		if _, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err == nil || !strings.Contains(err.Error(), "no automation run") {
 			t.Fatalf("%q: %v", kind, err)
 		}
 	}
-	if _, err := f.s.AddAutomation(f.ctx, r.ID, "bump"); err == nil || !strings.Contains(err.Error(), "no fold") {
-		t.Fatal(err)
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "bump", "main"); err == nil {
+		t.Fatal("no commit")
 	}
-	if _, err := f.s.AddAutomation(f.ctx, "none", "bump"); err == nil {
+	if _, err := f.s.RunAutomation(f.ctx, "none", "bump", sha); err == nil {
 		t.Fatal("an unknown request")
 	}
 	f.fold(r, requests.Folded, nil)
-	w, err := f.s.AddAutomation(f.ctx, r.ID, "bump")
-	if err != nil || !strings.HasPrefix(w.Path, "/workspace/auto/bump-") || w.Generation != 1 {
-		t.Fatalf("%+v %v", w, err)
+	for want := int64(1); want <= 2; want++ {
+		gen, err := f.s.RunAutomation(f.ctx, r.ID, "bump", f.mergedSha(r.ID))
+		if err != nil || gen != want {
+			t.Fatalf("%d %v", gen, err)
+		}
 	}
-	again, err := f.s.AddAutomation(f.ctx, r.ID, "bump")
-	if err != nil || again.ID != w.ID || again.Generation != 1 {
-		t.Fatalf("%+v %v", again, err)
+	w := f.worktree(r.ID, checkout.KindAutomation)
+	if !strings.HasPrefix(w.Path, "/workspace/auto/bump-") || w.Generation != 2 {
+		t.Fatalf("%+v", w)
+	}
+	if err := f.s.Stop(f.ctx, r.ID, "bump"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Stop(f.ctx, r.ID, "other"); err != nil {
+		t.Fatal(err)
 	}
 }
 

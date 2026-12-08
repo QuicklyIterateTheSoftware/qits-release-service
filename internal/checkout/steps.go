@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -127,7 +129,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	switch {
 	case inContainer:
 	case step.Builtin != "":
-		return s.builtin(ctx, r, w, run, step)
+		return s.builtin(ctx, run, step)
 	case step.Buildkit:
 		// A build step that builds images needs BuildKit and a registry
 		// credential, and no build step gets a token: it is owed, and the
@@ -166,6 +168,21 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) error {
 	extra, err := s.toolEnv(ctx, r, run, step)
+	if err == nil {
+		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
+			s.automationEnv, s.checkEnv} {
+			var more map[string]string
+			if more, err = of(ctx, r, run, step); err != nil {
+				break
+			}
+			if more != nil {
+				if extra == nil {
+					extra = map[string]string{}
+				}
+				maps.Copy(extra, more)
+			}
+		}
+	}
 	if errors.Is(err, errUnreachable) {
 		run.Detail = ptr(clip("Waiting for the githost to read what the step needs: " + err.Error()))
 		return s.saveStep(ctx, run)
@@ -188,7 +205,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		if run.CredentialID != nil {
 			s.Credentials.Delete(ctx, *run.CredentialID)
 		}
-		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, map[string]string{"project": r.ProjectID}, []string{})
+		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, map[string]string{"project": r.ProjectID}, gitRefsOf(r, step))
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
@@ -334,6 +351,20 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			}
 			detail = d
 		}
+		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish {
+			// What the publish step made, for the automation's outcome; read
+			// before the lease ends and its container goes.
+			log, err := s.readLog(ctx, l.ID)
+			if err != nil {
+				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it pushed is unknown: "+err.Error())
+			}
+			if sum, ok := automations.ParseSummary(log); ok {
+				b, _ := json.Marshal(sum)
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(automations.SummaryPrefix + string(b))}); err != nil {
+					return false, err
+				}
+			}
+		}
 		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
 			return false, err
 		}
@@ -442,7 +473,7 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 	state := Ready
 	for _, run := range live {
 		if run.Generation == w.Generation {
-			state = map[string]string{string(dsl.Checkout): InCheckout, string(dsl.Dependencies): InDependencies}[run.Phase]
+			state = map[string]string{string(dsl.Checkout): InCheckout, string(dsl.Dependencies): InDependencies, string(dsl.Automation): InAutomation}[run.Phase]
 			if state == "" {
 				state = InBuild
 			}
@@ -504,27 +535,22 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 			}
 		}
 	}
+	if w, err := s.queries().GetWorktree(ctx, run.WorktreeID); err == nil && w.Kind == KindAutomation {
+		if extra, err := s.automationSteps(w.Name, nil); err == nil {
+			for _, step := range extra {
+				if string(step.Phase) == run.Phase && step.Name == run.Step && dsl.StepDigest(step) == run.Digest {
+					return step, nil
+				}
+			}
+		}
+	}
 	return dsl.PlanStep{}, fmt.Errorf("the plan at %s has no step %s/%s doing what it did when it was planned", short(run.Sha), run.Phase, run.Step)
 }
 
-// builtin runs a builtin step through Builtins, in this service. One
-// Builtins does not run is OWED: the fold's verdict cannot be green.
-func (s *Service) builtin(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, error) {
-	if s.Builtins == nil {
-		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
-	}
-	passed, detail, err := s.Builtins.Run(ctx, r, run.Sha, step)
-	switch {
-	case errors.Is(err, ErrNotBuiltin):
-		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
-	case err != nil:
-		// Not read now: it is asked again on the next pass.
-		s.log().Warn("a builtin step could not run; it is asked again", "step", step.Name, "error", err)
-		return true, nil
-	case !passed:
-		return false, s.fail(ctx, w, run, FailStep, detail)
-	}
-	return false, s.finish(ctx, run, StepSucceeded, clip(detail))
+// builtin is a builtin step no container runs: the publish phase's, which
+// feature qits-3379 brings. It is OWED: the fold's verdict cannot be green.
+func (s *Service) builtin(ctx context.Context, run store.ReleaseStepRun, step dsl.PlanStep) (bool, error) {
+	return false, s.finish(ctx, run, StepOwed, owedDetail(step))
 }
 
 // owedDetail says why a builtin did not run and what must run it.
@@ -544,7 +570,7 @@ const buildkitDetail = "Owed: this step builds an image through BuildKit (buildc
 // no token: getsToken names no builtin.
 func (s *Service) runnable(step dsl.PlanStep) (dsl.PlanStep, error) {
 	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
-		return step, nil
+		return s.withOutputs(step), nil
 	}
 	if s.ToolsImage == "" {
 		return step, fmt.Errorf("the step %q cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), "+

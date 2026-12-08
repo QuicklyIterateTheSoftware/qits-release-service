@@ -1,0 +1,395 @@
+package requests
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The automations of a request (feature qits-3378), as the gates and the
+// APIs read them from the rows the automations service writes.
+
+// StoredAutomations is the automations gate and the approvals automation
+// output needs, read from this service's own rows.
+type StoredAutomations struct {
+	Service *Service
+}
+
+// Gate passes when a person waived the fold or every owed kind is done;
+// it fails when one failed, and is pending while one runs, waits or
+// committed output the next fold takes in. A fold whose kinds are not
+// decided yet is pending: the gate is fail-closed.
+func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha string) (Gate, error) {
+	q := a.Service.queries()
+	if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); err == nil {
+		return Gate{GatePassed, "A person waived the automations for this fold."}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Gate{}, err
+	}
+	if _, err := q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: r.ID, Sha: sha}); errors.Is(err, pgx.ErrNoRows) {
+		return Gate{GatePending, "The automations of this fold are not decided yet."}, nil
+	} else if err != nil {
+		return Gate{}, err
+	}
+	rows, err := q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: r.ID, Sha: sha})
+	if err != nil {
+		return Gate{}, err
+	}
+	var failed, waiting, checked []string
+	for _, row := range rows {
+		label := labelOf(row.Kind)
+		switch row.State {
+		case automations.Failed:
+			failed = append(failed, label)
+		case automations.Requested, automations.Running, automations.Committed, automations.Superseded, automations.Waiting:
+			waiting = append(waiting, label)
+		case automations.Deferred:
+			checked = append(checked, row.Kind)
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		return Gate{GateFailed, "Failed: " + strings.Join(failed, ", ") + "."}, nil
+	case len(waiting) > 0:
+		return Gate{GatePending, "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
+	case len(checked) > 0:
+		return Gate{GatePassed, "QA checks: " + strings.Join(checked, ", ") + "."}, nil
+	}
+	return Gate{GatePassed, "No automation is owed on this fold."}, nil
+}
+
+func labelOf(kind string) string {
+	if k, ok := automations.KindOf(kind); ok {
+		return k.Label
+	}
+	return kind
+}
+
+// Requirements are an automation:<kind> requirement for each kind whose
+// output the fold changes and that needs an approval (Java
+// AutomationContentSource): an agent or a person, authors not excluded,
+// at most 20 paths named.
+func (a StoredAutomations) Requirements(ctx context.Context, r store.ReleaseRequest, sha string, changed []string) ([]Requirement, error) {
+	var reqs []Requirement
+	for i, k := range automations.Kinds {
+		if len(k.Admits) == 0 {
+			continue
+		}
+		globs := k.Paths
+		if k.Name == "entity-exposure" {
+			path, err := a.entities(ctx, r, sha)
+			if err != nil {
+				return nil, err
+			}
+			globs = []string{path}
+		}
+		var hit []string
+		for _, p := range changed {
+			if slices.ContainsFunc(globs, func(g string) bool { return dsl.MatchGlob(g, p) }) {
+				hit = append(hit, p)
+			}
+		}
+		if len(hit) == 0 {
+			continue
+		}
+		reason := k.Label + " changed"
+		detail := hit
+		if len(hit) > 20 {
+			reason += fmt.Sprintf(" (20 of %d changed paths listed)", len(hit))
+			detail = hit[:20]
+		}
+		reqs = append(reqs, Requirement{ID: "automation:" + k.Name, Reason: reason, Admits: slices.Clone(k.Admits),
+			Detail: detail, Position: 600 + i})
+	}
+	return reqs, nil
+}
+
+// entities is the entity map's path at sha (release.yml's
+// contracts.entities, else docs/entities.json).
+func (a StoredAutomations) entities(ctx context.Context, r store.ReleaseRequest, sha string) (string, error) {
+	content, err := a.Service.Githost.File(ctx, r.RepoID, sha, dsl.ReleasePath)
+	if errors.Is(err, githost.ErrNotFound) {
+		return automations.DefaultEntitiesPath, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %v", ErrGithost, dsl.ReleasePath, err)
+	}
+	if p := automations.EntitiesPath([]byte(content)); p != "" {
+		return p, nil
+	}
+	return automations.DefaultEntitiesPath, nil
+}
+
+// AutomationView is one kind at the request's fold, as Java answers it.
+type AutomationView struct {
+	Kind      string               `json:"kind"`
+	Label     string               `json:"label"`
+	State     string               `json:"state"`
+	Detail    *string              `json:"detail"`
+	BumpID    *string              `json:"bumpId"`
+	RunIDs    []string             `json:"runIds"`
+	Branch    *string              `json:"branch"`
+	ResultSha *string              `json:"resultSha"`
+	UpdatedAt string               `json:"updatedAt"`
+	Failure   *automations.Failure `json:"failure"`
+	Reason    *string              `json:"reason"`
+}
+
+// AutomationsView is the request's kinds at its fold.
+type AutomationsView struct {
+	RequestID   string           `json:"requestId"`
+	FoldSha     *string          `json:"foldSha"`
+	Automations []AutomationView `json:"automations"`
+}
+
+// AutomationList lists the kinds of the request's fold.
+func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (AutomationsView, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return AutomationsView{}, err
+	}
+	out := AutomationsView{RequestID: r.ID, FoldSha: r.MergedSha, Automations: []AutomationView{}}
+	if r.MergedSha == nil {
+		return out, nil
+	}
+	rows, err := q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: r.ID, Sha: *r.MergedSha})
+	if err != nil {
+		return out, err
+	}
+	waiver, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: *r.MergedSha})
+	waived := err == nil
+	for _, row := range rows {
+		v := AutomationView{Kind: row.Kind, Label: labelOf(row.Kind), State: row.State, Detail: row.Detail, RunIDs: []string{},
+			ResultSha: row.ResultSha, UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		if row.ResultSha != nil {
+			v.Branch = ptr(strings.TrimPrefix(strings.TrimSuffix(r.FoldBranch, "/fold"), "") + "/auto/" + row.Kind)
+		}
+		if row.Kind == "dependency-bump" && row.Changes != nil {
+			v.BumpID = &r.ID
+		}
+		if len(row.Failure) > 0 {
+			var f automations.Failure
+			if json.Unmarshal(row.Failure, &f) == nil {
+				v.Failure = &f
+				if f.Reason != "" {
+					v.Reason = ptr(f.Reason)
+				}
+			}
+		}
+		if waived && row.State == automations.Failed {
+			v.State, v.Reason = "WAIVED", ptr(waiver.Reason)
+		}
+		out.Automations = append(out.Automations, v)
+	}
+	return out, nil
+}
+
+// Regenerate owes one kind of the request's fold a run again (Java
+// regenerate): 404 for an unknown kind, 409 when the request is not open,
+// has no fold, the kind does not apply or already runs.
+func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Caller) (string, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return "", err
+	}
+	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+		return "", err
+	}
+	if _, ok := automations.KindOf(kind); !ok {
+		return "", refuse(http.StatusNotFound, "No automation kind %s.", kind)
+	}
+	if !slices.Contains(OpenStates, r.State) {
+		return "", refuse(http.StatusConflict, "Release request %s is %s; an automation runs only on an open request.", r.QualifiedID, r.State)
+	}
+	if r.MergedSha == nil {
+		return "", refuse(http.StatusConflict, "Release request %s has no fold yet; an automation runs on a fold.", r.QualifiedID)
+	}
+	row, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: kind})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", refuse(http.StatusConflict, "The automations of %s's fold are not decided yet; ask again shortly.", r.QualifiedID)
+	}
+	if err != nil {
+		return "", err
+	}
+	switch row.State {
+	case automations.Requested, automations.Running, automations.Waiting:
+		return "", refuse(http.StatusConflict, "%s of %s already runs (%s); it cannot be asked for again until it ends.", labelOf(kind), r.QualifiedID, row.State)
+	case automations.NotApplicable:
+		return "", refuse(http.StatusConflict, "%s does not apply to %s: %s.", labelOf(kind), r.QualifiedID, text(row.Detail))
+	}
+	if _, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: "asked again by " + c.name(), At: now()}); err != nil {
+		return "", err
+	}
+	return row.ID, nil
+}
+
+// Waive lets the request's fold ship without its automations (Java
+// waiveAutomations): a person, or the project's delivery desk, names the
+// fold it looked at and why.
+func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string, c Caller) (View, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if !c.person() && !ownProject(r, c.deskOf()) {
+		return View{}, refuse(http.StatusForbidden, "Only a person or the project's delivery desk waives the automations.")
+	}
+	if strings.TrimSpace(foldSha) == "" || strings.TrimSpace(reason) == "" {
+		return View{}, refuse(http.StatusBadRequest, "A waiver names the fold (foldSha) and the reason.")
+	}
+	switch {
+	case r.State == Ready || !slices.Contains(OpenStates, r.State):
+		return View{}, refuse(http.StatusConflict, "Release request %s is %s; there is no automations gate left to waive.", r.QualifiedID, r.State)
+	case r.MergedSha == nil:
+		return View{}, refuse(http.StatusConflict, "Release request %s has no fold yet; there is nothing to waive.", r.QualifiedID)
+	case *r.MergedSha != foldSha:
+		return View{}, refuse(http.StatusConflict, "Release request %s is on %s now, not %s; re-read it and waive the fold you are looking at.", r.QualifiedID, short(*r.MergedSha), short(foldSha))
+	}
+	g, err := StoredAutomations{s}.Gate(ctx, r, foldSha)
+	if err != nil {
+		return View{}, err
+	}
+	if g.State == GatePassed {
+		return View{}, refuse(http.StatusConflict, "The automations gate of %s has passed at this fold; there is nothing to waive.", r.QualifiedID)
+	}
+	if err := q.InsertWaiver(ctx, store.InsertWaiverParams{ID: uuid.NewString(), RequestID: r.ID, MergedSha: foldSha,
+		Actor: c.name(), Reason: clip(strings.TrimSpace(reason)), WaivedAt: now()}); err != nil {
+		return View{}, err
+	}
+	if err := s.EvaluateAll(ctx); err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
+
+// DependencyChange is one change a dependency bump applied (Java
+// DependencyChangeView).
+type DependencyChange struct {
+	CommitSha          *string  `json:"commitSha"`
+	Ecosystem          string   `json:"ecosystem"`
+	ManifestPath       string   `json:"manifestPath"`
+	Name               string   `json:"name"`
+	From               *string  `json:"from"`
+	To                 string   `json:"to"`
+	UpstreamRepository *string  `json:"upstreamRepository"`
+	Versions           []string `json:"versions"`
+}
+
+// DependencyChanges are what the bump qits-maintenance asked for applies
+// at the request's fold.
+func (s *Service) DependencyChanges(ctx context.Context, repoID, ref string) (any, error) {
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		MergedSha    *string            `json:"mergedSha"`
+		Dependencies []DependencyChange `json:"dependencies"`
+		Detail       *string            `json:"detail"`
+	}{MergedSha: r.MergedSha, Dependencies: []DependencyChange{}}
+	bump, err := q.GetDependencyBump(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		out.Detail = ptr("qits-maintenance asked for no dependency bump on this request.")
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var changes []DependencyChange
+	_ = json.Unmarshal(bump.Changes, &changes)
+	var commit *string
+	if r.MergedSha != nil {
+		if row, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: "dependency-bump"}); err == nil {
+			commit = row.ResultSha
+			out.Detail = row.Detail
+		}
+	}
+	for _, c := range changes {
+		c.CommitSha = commit
+		if c.Versions == nil {
+			c.Versions = []string{}
+		}
+		out.Dependencies = append(out.Dependencies, c)
+	}
+	return out, nil
+}
+
+// name is the caller as a waiver or a run names it.
+func (c Caller) name() string {
+	for _, n := range []string{c.Principal, c.Subject} {
+		if n != "" {
+			return n
+		}
+	}
+	return "unknown"
+}
+
+// OweFold owes the request a fold and folds it soon: an automation
+// committed output the fold takes in.
+func (s *Service) OweFold(ctx context.Context, requestID string) error {
+	if err := s.queries().OweFold(ctx, requestID); err != nil {
+		return err
+	}
+	s.Kick()
+	return nil
+}
+
+// AskBump is qits-maintenance asking for a request that carries an owed
+// dependency bump (Java's open with changes): the branch goes on the
+// active request as Open puts it, and the request owes the bump its
+// changes name. Only the platform (qits:system) asks.
+func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority string, changes json.RawMessage, c Caller) (Asked, error) {
+	if !c.has(roleSystem) {
+		return Asked{}, refuse(http.StatusForbidden, "Only the platform (qits:system) asks for a dependency bump.")
+	}
+	var list []DependencyChange
+	dec := json.NewDecoder(strings.NewReader(string(changes)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil || len(list) == 0 || len(changes) > 256<<10 {
+		return Asked{}, refuse(http.StatusBadRequest, "changes is a list of the dependencies the bump moves (ecosystem, manifestPath, name, from, to).")
+	}
+	for _, d := range list {
+		if d.Ecosystem == "" || d.Name == "" || d.To == "" || !safeManifest(d.ManifestPath) {
+			return Asked{}, refuse(http.StatusBadRequest, "A dependency change names its ecosystem, a manifest path inside the repository, its name and the version it moves to.")
+		}
+	}
+	a, err := s.Open(ctx, repoID, rawBranch, rawPriority, c)
+	if err != nil {
+		return a, err
+	}
+	stored, _ := json.Marshal(list)
+	if _, err := s.queries().UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: a.Request.ID, Changes: stored,
+		AskedBy: c.name(), AskedAt: now(), Opened: a.Placement.Outcome == Created}); err != nil {
+		return a, err
+	}
+	return a, nil
+}
+
+// safeManifest is a relative path that stays inside the repository.
+func safeManifest(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}

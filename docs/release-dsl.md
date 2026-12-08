@@ -285,32 +285,64 @@ again" for "retry this run with qits ci retry"); qits-release always lists B's o
 The step comes after the build's steps and is skipped when one failed: `always` is not honoured
 yet, so a red build reports nothing.
 
+## The automation phase
+
+A repository declares nothing here: the automation phase is the platform's (qits-3378). When a kind
+is owed a run, its worktree (`/workspace/auto/<kind>-<hash>`) runs the checkout and dependency
+steps of the fold, then two steps:
+
+- `run <kind>`: the kind's script (qits-maintenance's, verbatim), in the kind's image, with the
+  kind's memory. It is the repository's code: no token, no credential, like a build step.
+- `publish <kind>`: `qits-release-service automation-publish` in the tools image, 0 MB. Its token
+  is commissioned with `git_refs: ["refs/heads/rel/<request>/auto/<kind>"]` and nothing else. It
+  fetches the fold into a fresh repository in the container's own `/tmp`, then runs the stage
+  (`automation-stage`) with an empty environment, so the token never reaches it. The stage reads
+  the worktree only as files, through `os.Root`, never the volume's git. It hashes them, compares
+  them with the fold, and refuses each of these, naming the path:
+  - a changed or new path outside the kind's allowlist;
+  - a link;
+  - a non-file;
+  - a file over the cap.
+
+  It copies the files it takes and writes the commit with Java's author and subject.
+  The publish step checks that commit and pushes it with `--force` to the kind's branch only.
+
+| Kind | Memory (MB) | May commit |
+|---|---|---|
+| estate pins | none (no run step: the service reads the gitlinks) | the gitlinks it computed |
+| dependency bump | 2000 (not ported: an owed bump fails) | manifests and lockfiles |
+| screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` |
+| CLI tapes | 6000 | `tapes/golden/**`, `tapes/recordings/**` |
+| entity diagram | 3000 | `docs/database/**` |
+| entity exposure | 3000 | the entity map (`contracts.entities`, default `docs/entities.json`) |
+| golden recordings (Maven) | 6000 | `pacts/*.json` |
+| golden recordings (npm) | 2500 | `pacts/*.json` |
+
 ## Builtins and the verdict
 
-A builtin other than the checks that run in a container runs through `checkout.Builtins`, inside qits-release, on
-the fold's commit (it may read files through the githost). A builtin it does not run is OWED. The
-build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
+Every builtin of the build phase runs in a container (this service's binary in the tools image,
+0 MB, no token), including `check <kind>` (`check-outputs`, qits-3378): the build step that
+declares `check-outputs:` runs the kind's script after its own, and the check compares the files
+under the kind's paths with what the fold holds, read from the githost. The publish phase's
+builtins (qits-3379) are OWED. The build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
-What must plug in:
-
-- qits-3378: `check <kind>` (`check-outputs`), and the automations gate (`requests.Automations`).
 
 ## Which archetype can reach GREEN
 
-With the service as deployed (no `checkout.Builtins`, no BuildKit builder), a fold that passes every
+With the service as deployed (no BuildKit builder), a fold that passes every
 step that runs reaches this verdict. `internal/checkout/archetypes_test.go` proves each row end to
 end with fake step results, and that any one of those steps failing is `RED` naming it.
 
 | Archetype | Verdict | What holds it |
 |---|---|---|
 | maven-library, go-library, npm-library, spa-frontend | `GREEN` | nothing |
-| app | `BLOCKED` (`OWED`) | `check screenshot-baselines` (`check-outputs`, qits-3378) |
-| go-service, java-service, oci | `BLOCKED` (`BUILDKIT`) | `build image` (qits-3379); java-service also `check entity-diagram` (qits-3378) |
+| app | `GREEN` | nothing (`check screenshot-baselines` runs) |
+| go-service, java-service, oci | `BLOCKED` (`BUILDKIT`) | `build image` (qits-3379) |
 | daemon | `BLOCKED` (`BUILDKIT`) | `build daemon` (qits-3379) |
-| cli | `BLOCKED` (`BUILDKIT`) | `check tapes` (qits-3379), then `check cli-tapes` (qits-3378) |
+| cli | `BLOCKED` (`BUILDKIT`) | `check tapes` (qits-3379) |
 
 No step of the build phase needs a token now. The checks that read the worktree (`check lockfile
-origins`, `check application consistency`, `check pact parity`, `submit reports`) need the tools
+origins`, `check application consistency`, `check pact parity`, `check <kind>`, `submit reports`) need the tools
 image (`QITS_RELEASE_TOOLS_IMAGE`); `check golden-master coverage` needs the qits CLI the
 dependencies phase put on the volume; every other step reads only what the dependencies phase
 fetched.

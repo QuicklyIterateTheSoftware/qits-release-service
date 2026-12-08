@@ -124,7 +124,9 @@ func TestADatabaseThatFailsMidPass(t *testing.T) {
 					// Each call waits for the lock until its context ends.
 					for _, call := range []func(context.Context){
 						func(ctx context.Context) { _ = f.s.Pass(ctx) },
-						func(ctx context.Context) { _, _ = f.s.AddAutomation(ctx, id, "bump") },
+						func(ctx context.Context) {
+							_, _ = f.s.RunAutomation(ctx, id, "bump", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+						},
 						func(ctx context.Context) { _, _ = f.s.Read(ctx, id) },
 						func(ctx context.Context) { _, _ = f.s.Steps(ctx, id) },
 						func(ctx context.Context) { _, _ = f.s.StepLog(ctx, id, 1, "") },

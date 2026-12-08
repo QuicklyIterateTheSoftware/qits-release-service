@@ -111,7 +111,7 @@ func TestServerServes(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
 		t.Errorf("a served route: %d %s", status, body)
 	}
-	if status, body := get(t, env.URL+"/release/api/repositories/r1/release-requests/x/dependency-changes", admin); status != http.StatusNotImplemented {
+	if status, body := get(t, env.URL+"/release/api/repositories/r1/release-requests/x/artifacts", admin); status != http.StatusNotImplemented {
 		t.Errorf("a route of a later feature: %d %s", status, body)
 	}
 }
@@ -135,7 +135,7 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 			"qits:agent", "qits:desk", "qits:desk-admin"),
 	}
 	body := `{"branch":"ticket/qits-2","mergedSha":"` + *a.Request.MergedSha + `","upstreamRequestId":"` + a.Request.ID +
-		`","reason":"r","priority":"HIGH","note":"n","toRequestId":"new"}`
+		`","reason":"r","priority":"HIGH","note":"n","toRequestId":"new","foldSha":"` + *a.Request.MergedSha + `"}`
 	n := 0
 	for pattern := range api.Handlers(nil, nil, slog.Default()) {
 		method, path, _ := strings.Cut(pattern, " ")
@@ -143,7 +143,7 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 			continue
 		}
 		n++
-		path = strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{phase}", "QA").Replace(path)
+		path = strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{phase}", "QA", "{kind}", "entity-diagram").Replace(path)
 		for who, bearer := range callers {
 			req, _ := http.NewRequest(method, env.URL+path, strings.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+bearer)
@@ -159,7 +159,8 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 			}
 		}
 	}
-	if n != 9 {
-		t.Errorf("%d write routes, want 9", n)
+	// qits-3378 adds two: regenerate a kind, waive the automations.
+	if n != 11 {
+		t.Errorf("%d write routes, want 11", n)
 	}
 }

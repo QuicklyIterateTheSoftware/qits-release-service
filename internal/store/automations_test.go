@@ -42,7 +42,6 @@ func TestAutomationRows(t *testing.T) {
 		func() (store.ReleaseAutomation, error) {
 			return q.GetAutomation(ctx, store.GetAutomationParams{RequestID: "1", Sha: "s1", Kind: "entity-diagram"})
 		},
-		func() (store.ReleaseAutomation, error) { return q.GetAutomationByID(ctx, "a1") },
 	} {
 		if got, err := get(); err != nil || got.ID != "a1" || *got.ResultSha != "c1" {
 			t.Fatalf("%v %+v", err, got)
@@ -92,7 +91,7 @@ func TestLiveAndSupersededAutomations(t *testing.T) {
 			t.Fatalf("%+v", a)
 		}
 	}
-	if a, _ := q.GetAutomationByID(ctx, "new"); a.State != "REQUESTED" {
+	if a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: "1", Sha: "new", Kind: "cli-tapes"}); a.State != "REQUESTED" {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -128,8 +127,7 @@ func TestAutomationFolds(t *testing.T) {
 	if f, err := q.NewestDecidedFold(ctx, store.NewestDecidedFoldParams{RequestID: "1", Sha: "s2"}); err != nil || f.Sha != "s1" {
 		t.Fatalf("%v %+v", err, f)
 	}
-	h, err := q.ListAutomationHistory(ctx, store.ListAutomationHistoryParams{RequestID: "1", Kind: "cli-tapes", Limit: 5})
-	if err != nil || len(h) != 2 || h[0].Sha != "s2" {
+	if h, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: "1", Limit: 5}); err != nil || len(h) != 2 || h[0].Sha != "s2" {
 		t.Fatalf("%v %+v", err, h)
 	}
 }

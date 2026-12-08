@@ -163,7 +163,7 @@ func TestNewest(t *testing.T) {
 		"main v1.0 nightly":          "",
 		"":                           "",
 	} {
-		if got := newest(strings.Fields(tags)); got != want {
+		if got := Newest(strings.Fields(tags)); got != want {
 			t.Fatalf("%q: %q, want %q", tags, got, want)
 		}
 	}

@@ -43,6 +43,10 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/approvals":                      h.serve(h.approvals),
 		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":        h.serve(h.rerun),
 		"POST " + request + "/{requestId}/upstream-overrides":            h.serve(h.override),
+		"GET " + request + "/{requestId}/automations":                    h.serve(h.automations),
+		"POST " + request + "/{requestId}/automations/{kind}/runs":       h.serve(h.regenerate),
+		"POST " + request + "/{requestId}/automations/waivers":           h.serve(h.waive),
+		"GET " + request + "/{requestId}/dependency-changes":             h.serve(h.dependencyChanges),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
 	}
@@ -73,6 +77,8 @@ type (
 type branchBody struct {
 	Branch   string `json:"branch"`
 	Priority string `json:"priority"`
+	// Changes, on open only: the dependency bump qits-maintenance asks for.
+	Changes json.RawMessage `json:"changes"`
 }
 
 type moveBody struct {
@@ -88,6 +94,10 @@ func (h handlers) open(r *http.Request) (int, any, error) {
 	var b branchBody
 	if err := decode(r, &b, true); err != nil {
 		return 0, nil, err
+	}
+	if len(b.Changes) > 0 && string(b.Changes) != "null" {
+		a, err := h.s.AskBump(r.Context(), r.PathValue("repoId"), b.Branch, b.Priority, b.Changes, requests.CallerFrom(r.Context()))
+		return http.StatusOK, asked{a.Request, a.Placement}, err
 	}
 	a, err := h.s.Open(r.Context(), r.PathValue("repoId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
 	return http.StatusOK, asked{a.Request, a.Placement}, err
@@ -231,6 +241,40 @@ func (h handlers) override(r *http.Request) (int, any, error) {
 	}
 	v, err := h.s.Override(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.UpstreamRequestID, b.Note, requests.CallerFrom(r.Context()))
 	return http.StatusOK, one{v}, err
+}
+
+// automations lists the kinds of the request's fold (Java's maintenance
+// GET .../automations).
+func (h handlers) automations(r *http.Request) (int, any, error) {
+	v, err := h.s.AutomationList(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, v, err
+}
+
+// regenerate owes one kind a run again: 202 with the kind's row id.
+func (h handlers) regenerate(r *http.Request) (int, any, error) {
+	id, err := h.s.Regenerate(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("kind"), requests.CallerFrom(r.Context()))
+	return http.StatusAccepted, struct {
+		ID string `json:"id"`
+	}{id}, err
+}
+
+type waiverBody struct {
+	FoldSha string `json:"foldSha"`
+	Reason  string `json:"reason"`
+}
+
+func (h handlers) waive(r *http.Request) (int, any, error) {
+	var b waiverBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.Waive(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.FoldSha, b.Reason, requests.CallerFrom(r.Context()))
+	return http.StatusOK, one{v}, err
+}
+
+func (h handlers) dependencyChanges(r *http.Request) (int, any, error) {
+	v, err := h.s.DependencyChanges(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, v, err
 }
 
 // rerun runs a phase of the request's fold again (Java

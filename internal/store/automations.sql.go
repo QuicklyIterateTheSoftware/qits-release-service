@@ -44,34 +44,6 @@ func (q *Queries) GetAutomation(ctx context.Context, arg GetAutomationParams) (R
 	return i, err
 }
 
-const getAutomationByID = `-- name: GetAutomationByID :one
-select id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at from release_automation where id = $1
-`
-
-func (q *Queries) GetAutomationByID(ctx context.Context, id string) (ReleaseAutomation, error) {
-	row := q.db.QueryRow(ctx, getAutomationByID, id)
-	var i ReleaseAutomation
-	err := row.Scan(
-		&i.ID,
-		&i.RequestID,
-		&i.Sha,
-		&i.Kind,
-		&i.State,
-		&i.Detail,
-		&i.Trigger,
-		&i.Attempt,
-		&i.Generation,
-		&i.ResultSha,
-		&i.Paths,
-		&i.Failure,
-		&i.FoldedSha,
-		&i.Changes,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getAutomationFold = `-- name: GetAutomationFold :one
 select request_id, sha, previous_sha, automation_only, decided_at from release_automation_fold where request_id = $1 and sha = $2
 `
@@ -226,47 +198,31 @@ func (q *Queries) InsertWaiver(ctx context.Context, arg InsertWaiverParams) erro
 	return err
 }
 
-const listAutomationHistory = `-- name: ListAutomationHistory :many
-select a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at from release_automation a
-join release_automation_fold f on f.request_id = a.request_id and f.sha = a.sha
-where a.request_id = $1 and a.kind = $2
-order by f.decided_at desc
-limit $3
+const listAutomationFolds = `-- name: ListAutomationFolds :many
+select request_id, sha, previous_sha, automation_only, decided_at from release_automation_fold where request_id = $1 order by decided_at desc limit $2
 `
 
-type ListAutomationHistoryParams struct {
+type ListAutomationFoldsParams struct {
 	RequestID string
-	Kind      string
 	Limit     int32
 }
 
-// A kind's rows across the request's folds, newest first.
-func (q *Queries) ListAutomationHistory(ctx context.Context, arg ListAutomationHistoryParams) ([]ReleaseAutomation, error) {
-	rows, err := q.db.Query(ctx, listAutomationHistory, arg.RequestID, arg.Kind, arg.Limit)
+// A request's decided folds, newest first.
+func (q *Queries) ListAutomationFolds(ctx context.Context, arg ListAutomationFoldsParams) ([]ReleaseAutomationFold, error) {
+	rows, err := q.db.Query(ctx, listAutomationFolds, arg.RequestID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReleaseAutomation
+	var items []ReleaseAutomationFold
 	for rows.Next() {
-		var i ReleaseAutomation
+		var i ReleaseAutomationFold
 		if err := rows.Scan(
-			&i.ID,
 			&i.RequestID,
 			&i.Sha,
-			&i.Kind,
-			&i.State,
-			&i.Detail,
-			&i.Trigger,
-			&i.Attempt,
-			&i.Generation,
-			&i.ResultSha,
-			&i.Paths,
-			&i.Failure,
-			&i.FoldedSha,
-			&i.Changes,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.PreviousSha,
+			&i.AutomationOnly,
+			&i.DecidedAt,
 		); err != nil {
 			return nil, err
 		}

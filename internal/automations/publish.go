@@ -79,6 +79,11 @@ var stageRun = func(env []string, stdout, stderr io.Writer) (int, error) {
 // PublishMain is the publish step.
 func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	wt, base, branch, ref := getenv("QITS_WORKTREE"), getenv("QITS_CI_SHA"), getenv("QITS_CI_BRANCH"), getenv(EnvRef)
+	// The platform may name the githost's certificates (a test's own
+	// server); a file on the volume, which repository code writes, never.
+	if ca := getenv("GIT_SSL_CAINFO"); ca != "" && filepath.IsAbs(ca) && filepath.Clean(ca) == ca && !strings.HasPrefix(ca, volumeOf(wt)) {
+		caFile = ca
+	}
 	switch {
 	case !worktreeRule.MatchString(wt) || filepath.Clean(wt) != wt:
 		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is no automation worktree")
@@ -162,7 +167,7 @@ func printSummary(w io.Writer, s Summary) {
 // of the step's beyond the rules and the worktree.
 func runStage(r *repo, getenv func(string) string, stderr io.Writer) (Summary, int) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir}
-	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem} {
+	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage} {
 		env = append(env, k+"="+getenv(k))
 	}
 	var out bytes.Buffer
