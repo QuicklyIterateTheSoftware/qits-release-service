@@ -54,7 +54,7 @@ publish:      [ <step>, … ]
 |---|---|---|
 | `name` | every step, required | Unique within its phase. Overrides name a step as `<phase>/<name>`. |
 | `script` | every step, required | A shell script, run in the worktree. Its exit code is the verdict. |
-| `image` | optional | An image under `qits/build-images/` with a tag or digest. Default: `ci-slot:latest`, which has every tool the archetypes use. |
+| `image` | optional | An image under `qits/build-images/` with a tag or digest. Default: `ci-slot:latest`, which has every tool the archetypes use. A tag is pinned: the first step of a request asks the registry for the tag's digest, and every step of that request runs that digest. |
 | `user` | optional | Never root. Default: `build`, the image's non-root user. |
 | `timeout` | optional | Seconds, 1 to 7200. Default 1800. |
 | `memory` | build and publish: required | The step's memory lease in MB (4 GB is 4000), 1 to 64000. Refused on checkout and dependency steps. |

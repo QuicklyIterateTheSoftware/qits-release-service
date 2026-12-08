@@ -195,6 +195,10 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	if step.Image, err = s.pin(ctx, r, step.Image); err != nil {
+		run.Detail = ptr(clip("Waiting for the registry to name the digest of the step's image: " + err.Error()))
+		return s.saveStep(ctx, run)
+	}
 	l, err := s.lease(r, v, *w, run, step, ownerRef)
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
