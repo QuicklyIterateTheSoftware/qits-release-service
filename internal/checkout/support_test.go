@@ -281,9 +281,15 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append(gitserver.Env(f.t), "GIT_SSL_CAINFO="+f.caFile)
 	// The tools image carries the service's binary on PATH.
-	cmd.Env[0] = "PATH=" + binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
+	// It carries go too, wherever this machine keeps it (a CI image keeps
+	// it outside the three standard directories).
+	path := binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
+	if goBin, err := exec.LookPath("go"); err == nil {
+		path += ":" + filepath.Dir(goBin)
+	}
+	cmd.Env[0] = "PATH=" + path
 	if f.shim != "" {
-		cmd.Env[0] = "PATH=" + f.shim + ":" + binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
+		cmd.Env[0] = "PATH=" + f.shim + ":" + path
 	}
 	for k, v := range l.Env {
 		if k != "QITS_RELEASE_STEP" {
