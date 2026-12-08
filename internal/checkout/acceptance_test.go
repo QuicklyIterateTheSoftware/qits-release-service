@@ -207,3 +207,37 @@ func noToken(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 }
+
+// A build step runs the repository's code on the volume. When it plants a
+// hook in the object store, the next checkout, which holds a token, finds
+// it before git runs, puts the store back, and runs again; the build gets
+// no token.
+func TestABuildThatPlantsAHookDoesNotReachTheNextCheckout(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsYML, "    script: 'true'\n",
+		"    script: |\n      printf '[core]\\n\\thooksPath = /workspace/fold/hooks\\n' >> /workspace/git/config\n", 1))
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	f.until("the first build is done", f.all(r.ID, checkout.Ready))
+	if f.stateOf(r.ID, checkout.KindFold, "build") != checkout.StepSucceeded {
+		t.Fatalf("the build: %s", f.describe())
+	}
+	b, _ := os.ReadFile(f.sys.volume + "/git/config")
+	if !strings.Contains(string(b), "hooksPath") {
+		t.Fatalf("the build did not plant its hook:\n%s", b)
+	}
+	f.fold(r, requests.Folded, map[string]string{"b.go": "package b\n"})
+	f.until("the second build is done", func() bool {
+		return f.worktree(r.ID, checkout.KindFold).Generation == 2 && f.all(r.ID, checkout.Ready)()
+	})
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.Attempt != 2 || s.State != checkout.StepSucceeded {
+		t.Fatalf("the checkout after the build did not find the hook: %+v", s)
+	}
+	for _, l := range f.sys.leaseList() {
+		if _, ok := l.Env["QITS_TOKEN"]; ok && strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/") {
+			t.Fatal("a build step got a token")
+		}
+	}
+	noToken(t, f.sys.volume)
+}

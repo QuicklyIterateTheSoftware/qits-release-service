@@ -81,6 +81,15 @@ var stages = map[string]func(f *fixture) string{
 		f.setState(r.ID, requests.Withdrawn, nil)
 		return r.ID
 	},
+	"a build step": func(f *fixture) string {
+		r, _ := f.building()
+		return r.ID
+	},
+	"a built fold": func(f *fixture) string {
+		r, _ := f.building()
+		f.exit(r.ID, checkout.KindFold, "build", 1, false)
+		return r.ID
+	},
 	"a spent token": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
@@ -95,7 +104,7 @@ var stages = map[string]func(f *fixture) string{
 // A database that refuses a table, or writes to it, mid-pass makes the pass
 // answer the error; nothing is half done that the next pass cannot finish.
 func TestADatabaseThatFailsMidPass(t *testing.T) {
-	tables := []string{"release_request", "release_volume", "release_worktree", "release_step_run"}
+	tables := []string{"release_request", "release_volume", "release_worktree", "release_step_run", "release_build_verdict"}
 	for name, stage := range stages {
 		for _, table := range tables {
 			for _, mode := range []string{"access exclusive", "exclusive"} {
@@ -117,6 +126,8 @@ func TestADatabaseThatFailsMidPass(t *testing.T) {
 						func(ctx context.Context) { _, _ = f.s.AddAutomation(ctx, id, "bump") },
 						func(ctx context.Context) { _, _ = f.s.Read(ctx, id) },
 						func(ctx context.Context) { _, _ = f.s.Steps(ctx, id) },
+						func(ctx context.Context) { _, _ = f.s.StepLog(ctx, id, 1, "") },
+						func(ctx context.Context) { _ = f.s.Rerun(ctx, id) },
 					} {
 						ctx, cancel := context.WithTimeout(f.ctx, 150*time.Millisecond)
 						call(ctx)

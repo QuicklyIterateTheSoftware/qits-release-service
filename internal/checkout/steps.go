@@ -125,7 +125,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	switch {
 	case step.Builtin == dsl.BuiltinLockfileOrigins:
 	case step.Builtin != "":
-		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
+		return s.builtin(ctx, r, w, run, step)
 	case step.Buildkit:
 		// A build step that builds images needs BuildKit and a registry
 		// credential, and no build step gets a token: it is owed, and the
@@ -483,6 +483,26 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 		}
 	}
 	return dsl.PlanStep{}, fmt.Errorf("the plan at %s has no step %s/%s doing what it did when it was planned", short(run.Sha), run.Phase, run.Step)
+}
+
+// builtin runs a builtin step through Builtins, in this service. One
+// Builtins does not run is OWED: the fold's verdict cannot be green.
+func (s *Service) builtin(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, error) {
+	if s.Builtins == nil {
+		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
+	}
+	passed, detail, err := s.Builtins.Run(ctx, r, run.Sha, step)
+	switch {
+	case errors.Is(err, ErrNotBuiltin):
+		return false, s.finish(ctx, run, StepOwed, owedDetail(step))
+	case err != nil:
+		// Not read now: it is asked again on the next pass.
+		s.log().Warn("a builtin step could not run; it is asked again", "step", step.Name, "error", err)
+		return true, nil
+	case !passed:
+		return false, s.fail(ctx, w, run, FailStep, detail)
+	}
+	return false, s.finish(ctx, run, StepSucceeded, clip(detail))
 }
 
 // owedDetail says why a builtin did not run and what must run it.

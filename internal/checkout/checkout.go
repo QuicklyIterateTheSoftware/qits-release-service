@@ -19,6 +19,7 @@ package checkout
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -112,6 +113,19 @@ type Gates interface {
 	EvaluateAll(ctx context.Context) error
 }
 
+// Builtins runs the builtin steps this service does itself, on the files
+// of the fold at sha (check application consistency, check pact parity,
+// submit reports: qits-3377; check outputs: qits-3378). It answers
+// ErrNotBuiltin for a builtin it does not run: that step is OWED, and the
+// fold's verdict stays BLOCKED. The lockfile origin check is not one: it
+// runs in a container (OriginsStep).
+type Builtins interface {
+	Run(ctx context.Context, r store.ReleaseRequest, sha string, step dsl.PlanStep) (passed bool, detail string, err error)
+}
+
+// ErrNotBuiltin: Builtins does not run this builtin.
+var ErrNotBuiltin = errors.New("checkout: this builtin is not run here yet")
+
 // Service runs the standing checkouts.
 type Service struct {
 	DB      *db.Pool
@@ -124,6 +138,8 @@ type Service struct {
 	Platform    Platform
 	// Gates decide when a fold's build starts, and read its verdict.
 	Gates Gates
+	// Builtins runs the builtin steps; nil runs none, and each is OWED.
+	Builtins Builtins
 	// ToolsImage is the image, under qits/build-images/, that carries this
 	// service's binary for the lockfile origin check
 	// (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a

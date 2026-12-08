@@ -1,0 +1,528 @@
+package checkout_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// beforeBuild are the steps of the fold's worktree before its build.
+var beforeBuild = []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch"}
+
+// through lets each named step of the fold's worktree exit 0.
+func (f *fixture) through(id string, names ...string) {
+	f.t.Helper()
+	for _, n := range names {
+		f.exit(id, checkout.KindFold, n, 0, false)
+	}
+}
+
+// building folds a request and runs it up to its build step's lease.
+func (f *fixture) building() (store.ReleaseRequest, string) {
+	f.t.Helper()
+	r, sha := f.folded()
+	f.pass()
+	f.pass()
+	f.through(r.ID, beforeBuild...)
+	return r, sha
+}
+
+// verdictOf is the stored build verdict of the request's fold at sha.
+func (f *fixture) verdictOf(id, sha string) store.ReleaseBuildVerdict {
+	f.t.Helper()
+	v, err := f.q.GetVerdict(f.ctx, store.GetVerdictParams{RequestID: id, Sha: sha})
+	if err != nil {
+		f.t.Fatalf("no verdict of %s: %v", sha, err)
+	}
+	return v
+}
+
+func (f *fixture) run(s checkout.StepView) store.ReleaseStepRun {
+	f.t.Helper()
+	run, err := f.q.GetStepRun(f.ctx, s.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return run
+}
+
+// Acceptance: a build waits for memory, not for a slot. Its lease asks the
+// step's MB; a lease qits-system queues is waited for, however long; two
+// requests' builds run side by side when the memory allows.
+func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	a, shaA := f.building()
+	b, shaB := f.building()
+	la, lb := f.step(a.ID, checkout.KindFold, "build"), f.step(b.ID, checkout.KindFold, "build")
+	if la.State != checkout.StepLeased || lb.State != checkout.StepLeased {
+		t.Fatalf("%+v %+v", la, lb)
+	}
+	for _, l := range f.sys.leaseList() {
+		if strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: build/") && l.MemoryMB != 100 {
+			t.Fatalf("a build lease of %d MB", l.MemoryMB)
+		}
+	}
+	// Queued at qits-system for hours: still waited for, never lost.
+	for range 5 {
+		c.add(time.Hour)
+		f.pass()
+	}
+	if s := f.step(a.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased || s.Attempt != 1 || *s.LeaseID != *la.LeaseID {
+		t.Fatalf("%+v", s)
+	}
+	if v := f.verdictOf(a.ID, shaA); v.State != requests.VerdictRunning {
+		t.Fatalf("%+v", v)
+	}
+	// Granted, then both run at once.
+	f.sys.set(*la.LeaseID, system.Granted, nil, false)
+	f.pass()
+	f.sys.set(*la.LeaseID, system.Running, nil, false)
+	f.sys.set(*lb.LeaseID, system.Running, nil, false)
+	f.pass()
+	if f.step(a.ID, checkout.KindFold, "build").State != checkout.StepRunning || f.step(b.ID, checkout.KindFold, "build").State != checkout.StepRunning {
+		t.Fatalf("the two builds do not run together:%s", f.describe())
+	}
+	f.exit(a.ID, checkout.KindFold, "build", 0, false)
+	f.exit(b.ID, checkout.KindFold, "build", 0, false)
+	if f.verdictOf(a.ID, shaA).State != requests.VerdictGreen || f.verdictOf(b.ID, shaB).State != requests.VerdictGreen {
+		t.Fatal("not green")
+	}
+}
+
+// Acceptance: a verdict is per fold commit. A new fold ends the running
+// build of the old one, its open verdict is superseded, and the new fold
+// starts over from the dependency key check: nothing is fetched again.
+func TestAVerdictIsPerFold(t *testing.T) {
+	f := newFixture(t)
+	r, old := f.building()
+	build := f.step(r.ID, checkout.KindFold, "build")
+	f.sys.set(*build.LeaseID, system.Running, nil, false)
+	f.pass()
+	if v := f.verdictOf(r.ID, old); v.State != requests.VerdictRunning {
+		t.Fatalf("%+v", v)
+	}
+	sha := f.fold(f.request(r.ID), requests.Folded, map[string]string{"x.go": "package x\n"})
+	f.pass()
+	f.pass()
+	if f.sys.ended[*build.LeaseID] != checkout.ReasonSuperseded {
+		t.Fatalf("the old build's lease was not ended: %v", f.sys.ended)
+	}
+	f.sys.set(*build.LeaseID, system.Ended, nil, false)
+	f.pass()
+	if s := f.run(build); s.State != checkout.StepSuperseded {
+		t.Fatalf("%+v", s)
+	}
+	if v := f.verdictOf(r.ID, old); v.State != requests.VerdictSuperseded {
+		t.Fatalf("the old verdict still counts: %+v", v)
+	}
+	before := len(f.sys.leaseList())
+	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
+		t.Fatalf("the install ran again: %+v", s)
+	}
+	if n := len(f.sys.leaseList()) - before; n != 4 {
+		t.Fatalf("%d leases for the new fold, want its 4 checks and no fetch", n)
+	}
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+		t.Fatalf("%+v", v)
+	}
+	if v := f.verdictOf(r.ID, old); v.State != requests.VerdictSuperseded {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// reqGithost is the fixture's git repository as the request service reads
+// it; the reads the gates do not make answer an error.
+type reqGithost struct{ *gitGithost }
+
+var errNotHere = errors.New("not read by the gates")
+
+func (reqGithost) Repository(context.Context, string) (githost.Repository, error) {
+	return githost.Repository{}, errNotHere
+}
+func (reqGithost) ProjectRepositories(context.Context, string) ([]githost.Repository, error) {
+	return nil, errNotHere
+}
+func (reqGithost) Merge(context.Context, string, githost.Merge) (githost.MergeResult, error) {
+	return githost.MergeResult{}, errNotHere
+}
+func (reqGithost) Log(context.Context, string, string, string) (githost.Log, error) {
+	return githost.Log{}, errNotHere
+}
+func (reqGithost) Diff(context.Context, string, string, string, string) (githost.FileDiff, error) {
+	return githost.FileDiff{}, errNotHere
+}
+func (reqGithost) Submodule(context.Context, string, string, string, string) (githost.Submodule, error) {
+	return githost.Submodule{}, errNotHere
+}
+func (reqGithost) SubmoduleDiff(context.Context, string, string, string, string, string) (githost.FileDiff, error) {
+	return githost.FileDiff{}, errNotHere
+}
+
+// handover records the requests handed over at READY.
+type handover struct{ ready []string }
+
+func (h *handover) Ready(_ context.Context, v requests.View) {
+	h.ready = append(h.ready, v.QualifiedID)
+}
+
+// Acceptance: the approval of a green fold goes on at once, on the same
+// volume: the request is READY and handed over, and no step runs after
+// the approval, so nothing is checked out or installed again.
+func TestApprovalOfAGreenFoldGoesOnAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release-requests.yml", "manual-review: true\n")
+	h := &handover{}
+	rs := &requests.Service{DB: f.s.DB, Githost: reqGithost{f.gh}, Events: f.s.Events, Log: f.s.Log, Releaser: h}
+	f.s.Gates = rs
+	r, sha := f.building()
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	if got := f.request(r.ID); got.State != requests.Folded || !strings.Contains(*got.Detail, "Waiting for approval") {
+		t.Fatalf("%s %v", got.State, got.Detail)
+	}
+	leases, steps, w := len(f.sys.leaseList()), len(f.steps(r.ID)), f.worktree(r.ID, checkout.KindFold)
+	person := requests.Caller{Principal: "alice", Subject: "alice", Roles: []string{"qits:admin"}, CredentialType: "cli"}
+	v, err := rs.Decide(f.ctx, "repo-1", r.ID, requests.DecisionApproved, sha, nil, person)
+	if err != nil || v.State != requests.Ready || len(h.ready) != 1 || h.ready[0] != r.QualifiedID {
+		t.Fatalf("%v %s %v", err, v.State, h.ready)
+	}
+	for range 3 {
+		f.pass()
+	}
+	if len(f.sys.leaseList()) != leases || len(f.steps(r.ID)) != steps {
+		t.Fatalf("steps ran after the approval:%s", f.describe())
+	}
+	if got := f.worktree(r.ID, checkout.KindFold); got.Generation != w.Generation || got.State != checkout.Ready {
+		t.Fatalf("%+v", got)
+	}
+	if got := f.request(r.ID); got.State != requests.Ready || len(h.ready) != 1 {
+		t.Fatalf("%s %v", got.State, h.ready)
+	}
+}
+
+// The build waits for the gates before it; a gate that cannot be read
+// fails the pass, which comes again.
+func TestTheBuildWaitsForItsGates(t *testing.T) {
+	f := newFixture(t)
+	g := f.s.Gates.(*gates)
+	g.hold = "an upstream release is in flight"
+	r, _ := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	if s.State != checkout.StepQueued || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
+		t.Fatalf("%+v", s)
+	}
+	f.pass()
+	g.mu.Lock()
+	g.hold, g.err = "", errors.New("database gone")
+	g.mu.Unlock()
+	if err := f.s.Pass(f.ctx); err == nil || !strings.Contains(err.Error(), "database gone") {
+		t.Fatalf("%v", err)
+	}
+	g.mu.Lock()
+	g.err = nil
+	g.mu.Unlock()
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+	if g.evaluated == 0 {
+		t.Fatal("the gates were never read")
+	}
+}
+
+// An image build through BuildKit is owed, not run: no build step gets a
+// credential. The verdict is BLOCKED with its reason.
+func TestAnImageBuildIsOwed(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    buildkit: true\n", 1))
+	r, sha := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+		t.Fatalf("%+v", s)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictBlocked || *v.Reason != checkout.FailBuildkit {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// Without the tools image the lockfile origin check cannot run: the
+// worktree fails there, and no build starts.
+func TestTheOriginCheckWithoutItsImage(t *testing.T) {
+	f := newFixture(t)
+	f.s.ToolsImage = ""
+	r, sha := f.folded()
+	f.pass()
+	f.pass()
+	f.through(r.ID, "checkout")
+	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "QITS_RELEASE_TOOLS_IMAGE") {
+		t.Fatalf("%+v", s)
+	}
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped {
+		t.Fatalf("%+v", b)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailPlan {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A lockfile origin check that fails stops the fold before its build.
+func TestTheOriginCheckFails(t *testing.T) {
+	f := newFixture(t)
+	r, sha := f.folded()
+	f.pass()
+	f.pass()
+	f.through(r.ID, "checkout")
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 1, false)
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || b.LeaseID != nil {
+		t.Fatalf("%+v", b)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A build the kernel killed for its memory fails with reason MEMORY; its
+// log tail is kept, redacted, and read before its lease ends.
+func TestABuildKilledForItsMemory(t *testing.T) {
+	f := newFixture(t)
+	r, sha := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	f.sys.logs[*s.LeaseID] = "compiling\nAuthorization: Bearer qits_tok_secret123\nkilled\n"
+	f.exit(r.ID, checkout.KindFold, "build", 137, true)
+	run := f.run(s)
+	if run.State != checkout.StepFailed || *run.Failure != checkout.FailMemory || run.LogTail == nil ||
+		strings.Contains(*run.LogTail, "qits_tok_secret") || !strings.Contains(*run.LogTail, "killed") {
+		t.Fatalf("%+v %v", run, text(run.LogTail))
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailMemory {
+		t.Fatalf("%+v", v)
+	}
+	if reads := f.sys.logReads; len(reads) == 0 || reads[len(reads)-1] != *s.LeaseID+"@" {
+		t.Fatalf("%v", reads)
+	}
+}
+
+// A build lease qits-system refuses fails the build; one it loses three
+// times fails it too, each with its reason.
+func TestABuildLeaseRefusedOrLost(t *testing.T) {
+	f := newFixture(t)
+	f.sys.startErr = nil
+	r, sha := f.folded()
+	f.pass()
+	f.pass()
+	f.through(r.ID, beforeBuild[:4]...)
+	f.sys.startErr = system.Refusal("createLease", 400, "MEMORY_OVER_POOL")
+	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailLeaseRefused {
+		t.Fatalf("%+v", v)
+	}
+
+	g := newFixture(t)
+	q, sha2 := g.building()
+	for range checkout.DefaultMaxAttempts {
+		s := g.step(q.ID, checkout.KindFold, "build")
+		g.sys.set(*s.LeaseID, system.Ended, nil, false)
+		g.pass()
+		g.pass()
+	}
+	if v := g.verdictOf(q.ID, sha2); v.State != requests.VerdictRed || *v.Reason != checkout.FailLeaseLost {
+		t.Fatalf("%+v %s", v, g.describe())
+	}
+}
+
+// QA rerun: the fold's build runs again on the standing checkout; the
+// install is skipped. A fold not checked out, or one still building, is
+// refused.
+func TestRerunTheBuild(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	if err := f.s.Rerun(f.ctx, r.ID); !errors.Is(err, checkout.ErrNotRerunnable) {
+		t.Fatal(err)
+	}
+	if err := f.s.Rerun(f.ctx, "nope"); err == nil {
+		t.Fatal("a rerun of no request")
+	}
+	r, sha := f.building()
+	if err := f.s.Rerun(f.ctx, r.ID); !errors.Is(err, checkout.ErrNotRerunnable) {
+		t.Fatalf("a rerun while building: %v", err)
+	}
+	f.exit(r.ID, checkout.KindFold, "build", 1, false)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
+		t.Fatalf("%+v", v)
+	}
+	if err := f.s.Rerun(f.ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
+		t.Fatalf("%+v", s)
+	}
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A step's log: paged from qits-system while its lease has a container,
+// redacted; nothing yet while its lease waits; the kept tail once the
+// container is gone; refusals for a step of another request.
+func TestAStepsLog(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	// LEASED, qits-system has no log yet: not an error.
+	f.sys.logErr = system.ErrNoLog
+	if _, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); !errors.Is(err, checkout.ErrNoLogYet) {
+		t.Fatal(err)
+	}
+	f.sys.logErr = errors.New("qits-system: 503")
+	if _, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err == nil || errors.Is(err, checkout.ErrNoLogYet) {
+		t.Fatal(err)
+	}
+	f.sys.logErr = nil
+	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
+		{Text: "one qits_tok_abc\n", Truncated: true, Next: "t1"},
+		{Text: "two\n", Next: "t2"},
+	}}
+	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+	if err != nil || p.Source != "LEASE" || p.Text != "one [redacted]\n" && strings.Contains(p.Text, "qits_tok_") || !p.Truncated || p.Next != "t1" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Text != "two\n" || p.Truncated {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// It fails: both pages are read into its tail before the lease ends.
+	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	if run := f.run(s); !strings.Contains(text(run.LogTail), "one") || !strings.Contains(text(run.LogTail), "two") {
+		t.Fatalf("%q", text(run.LogTail))
+	}
+	f.sys.logErr = system.ErrNoLog
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || !strings.Contains(p.Text, "two") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Text != "" {
+		t.Fatalf("a later page of the stored tail: %+v %v", p, err)
+	}
+	// A step that never got a lease: queued has nothing yet, skipped
+	// answers an empty page.
+	other := f.open(requests.Pending)
+	if _, err := f.s.StepLog(f.ctx, other.ID, s.ID, ""); !errors.Is(err, checkout.ErrNoStep) {
+		t.Fatal(err)
+	}
+	if _, err := f.s.StepLog(f.ctx, r.ID, 99999, ""); !errors.Is(err, checkout.ErrNoStep) {
+		t.Fatal(err)
+	}
+	g := newFixture(t)
+	q, _ := g.folded()
+	g.pass()
+	g.pass()
+	queued := g.step(q.ID, checkout.KindFold, "fetch")
+	if _, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); !errors.Is(err, checkout.ErrNoLogYet) {
+		t.Fatal(err)
+	}
+	g.exit(q.ID, checkout.KindFold, "checkout", 1, false)
+	if p, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); err != nil || p.Source != "STORED" || p.Text != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// A long log keeps its newest whole lines, at most 64 KiB.
+func TestALongLogKeepsItsTail(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	line := strings.Repeat("x", 99) + "\n"
+	var pages []system.LogPage
+	for i := range 20 {
+		pages = append(pages, system.LogPage{Text: strings.Repeat(line, 1000), Truncated: true, Next: "t" + string(rune('a'+i))})
+	}
+	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: pages}
+	f.exit(r.ID, checkout.KindFold, "build", 1, false)
+	tail := text(f.run(s).LogTail)
+	if len(tail) > 64<<10 || len(tail) < 60<<10 || !strings.HasPrefix(tail, "x") {
+		t.Fatalf("%d bytes", len(tail))
+	}
+	// 16 pages at most are read.
+	n := 0
+	for _, read := range f.sys.logReads {
+		if strings.HasPrefix(read, *s.LeaseID+"@") {
+			n++
+		}
+	}
+	if n != 16 {
+		t.Fatalf("%d pages read", n)
+	}
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// The builtin steps run through Builtins. One it does not run, or with no
+// Builtins at all, is OWED and the verdict BLOCKED; one that fails fails
+// the build; one that cannot run now is asked again.
+func TestTheBuiltinSteps(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		set   func(*builtins)
+		none  bool
+		want  string
+		state string
+	}{
+		{"none", nil, true, requests.VerdictBlocked, checkout.StepOwed},
+		{"owed", func(b *builtins) { b.owed = map[string]bool{"check pact parity": true} }, false, requests.VerdictBlocked, checkout.StepOwed},
+		{"failed", func(b *builtins) { b.fail = map[string]bool{"check pact parity": true} }, false, requests.VerdictRed, checkout.StepFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			if c.none {
+				f.s.Builtins = nil
+			} else {
+				c.set(f.s.Builtins.(*builtins))
+			}
+			r, sha := f.building()
+			if s := f.step(r.ID, checkout.KindFold, "check pact parity"); s.State != c.state {
+				t.Fatalf("%+v", s)
+			}
+			if c.state == checkout.StepFailed {
+				if v := f.verdictOf(r.ID, sha); v.State != c.want {
+					t.Fatalf("%+v", v)
+				}
+				return
+			}
+			f.exit(r.ID, checkout.KindFold, "build", 0, false)
+			if v := f.verdictOf(r.ID, sha); v.State != c.want || *v.Reason != checkout.StepOwed {
+				t.Fatalf("%+v", v)
+			}
+		})
+	}
+	f := newFixture(t)
+	b := f.s.Builtins.(*builtins)
+	b.broken = map[string]bool{"check application consistency": true}
+	r, _ := f.building()
+	if s := f.step(r.ID, checkout.KindFold, "check application consistency"); s.State != checkout.StepQueued {
+		t.Fatalf("%+v", s)
+	}
+	b.mu.Lock()
+	b.broken = nil
+	b.mu.Unlock()
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+}

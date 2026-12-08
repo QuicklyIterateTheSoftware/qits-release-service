@@ -17,6 +17,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -127,6 +128,8 @@ type fakeSystem struct {
 	order           []string
 	ended           map[string]string
 	logs            map[string]string
+	pages           map[string][]system.LogPage
+	logReads        []string
 	running, most   int
 	n               int
 }
@@ -178,6 +181,29 @@ func (g *gates) EvaluateAll(context.Context) error {
 	defer g.mu.Unlock()
 	g.evaluated++
 	return nil
+}
+
+// builtins runs every builtin step and passes it, unless the step's name
+// is in fail (it fails), owed (not run here) or broken (cannot run now).
+type builtins struct {
+	mu                 sync.Mutex
+	fail, owed, broken map[string]bool
+	ran                []string
+}
+
+func (b *builtins) Run(_ context.Context, _ store.ReleaseRequest, sha string, step dsl.PlanStep) (bool, string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ran = append(b.ran, step.Name+"@"+sha)
+	switch {
+	case b.owed[step.Name]:
+		return false, "", checkout.ErrNotBuiltin
+	case b.broken[step.Name]:
+		return false, "", errors.New("the githost is down")
+	case b.fail[step.Name]:
+		return false, step.Name + " found a problem", nil
+	}
+	return true, step.Name + " passed", nil
 }
 
 func newSystem(t testing.TB) *fakeSystem {
@@ -299,11 +325,18 @@ func (f *fakeSystem) EndStep(_ context.Context, id, reason string) error {
 	return nil
 }
 
-func (f *fakeSystem) LogPage(_ context.Context, id, _ string) (system.LogPage, error) {
+func (f *fakeSystem) LogPage(_ context.Context, id, after string) (system.LogPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.logReads = append(f.logReads, id+"@"+after)
 	if f.logErr != nil {
 		return system.LogPage{}, f.logErr
+	}
+	// pages: the page whose after is the Next of the one before.
+	for i, p := range f.pages[id] {
+		if i == 0 && after == "" || i > 0 && f.pages[id][i-1].Next == after {
+			return p, nil
+		}
 	}
 	return system.LogPage{Text: f.logs[id]}, nil
 }
@@ -464,7 +497,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	s := &checkout.Service{
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
-		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
+		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, Builtins: &builtins{}, ToolsImage: "qits/build-images/release-tools:test",
 	}
 	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}
 }
