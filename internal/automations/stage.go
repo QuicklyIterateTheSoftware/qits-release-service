@@ -17,7 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 // The stage of the publish step that reads the volume (feature qits-3378).
@@ -75,7 +74,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	r := &repo{dir: dir, timeout: 10 * time.Minute}
-	summary, err := stage(r, rules, wt, base, OutputDir(volumeOf(wt), filepath.Base(wt)))
+	summary, err := stage(r, rules, wt, base)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+rules.Kind+" is refused: "+err.Error())
 		return 1
@@ -85,7 +84,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func stage(r *repo, rules Rules, wt, base, outDir string) (Summary, error) {
+func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	summary := Summary{Kind: rules.Kind, Paths: []string{}}
 	info, err := os.Lstat(wt)
 	if err != nil || !info.IsDir() {
@@ -125,7 +124,7 @@ func stage(r *repo, rules Rules, wt, base, outDir string) (Summary, error) {
 			return summary, fmt.Errorf("the run changed more than %d bytes; an automation commits no more", maxTotalBytes)
 		}
 	}
-	commit, paths, err := build(r, rules, base, tree, changes, outDir)
+	commit, paths, err := build(r, rules, base, tree, changes)
 	if err != nil {
 		return summary, err
 	}
@@ -340,7 +339,7 @@ func copyOut(root *os.Root, dir string, c *change, i int) (int64, error) {
 
 // build writes the changes onto the fold's tree and commits it, or answers
 // no commit when the tree is the fold's.
-func build(r *repo, rules Rules, base string, tree map[string]entry, changes []change, outDir string) (*string, []string, error) {
+func build(r *repo, rules Rules, base string, tree map[string]entry, changes []change) (*string, []string, error) {
 	r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, "automation-index")}
 	if _, err := r.git(nil, "read-tree", base); err != nil {
 		return nil, nil, err
@@ -388,10 +387,7 @@ func build(r *repo, rules Rules, base string, tree map[string]entry, changes []c
 	if err != nil {
 		return nil, nil, err
 	}
-	msg, err := message(rules, outDir)
-	if err != nil {
-		return nil, nil, err
-	}
+	msg := message(rules)
 	r.env = append(r.env, identity()...)
 	sha, err := r.git([]byte(msg), "commit-tree", strings.TrimSpace(string(written)), "-p", base, "-F", "-")
 	if err != nil {
@@ -407,63 +403,11 @@ func identity() []string {
 		"GIT_COMMITTER_NAME=" + AuthorName, "GIT_COMMITTER_EMAIL=" + AuthorEmail}
 }
 
-// message is the commit message of the kind: the chore subject, or for a
-// bump the subject from the applied list and the body the run wrote, both
-// read as text through an os.Root of the output directory.
-func message(r Rules, outDir string) (string, error) {
+// message is the commit message of the kind: the one the service composed
+// (rulesFrom holds a bump to having one), else the chore subject.
+func message(r Rules) string {
 	if r.Message != "" {
-		return r.Message, nil
+		return r.Message
 	}
-	if !r.Bump {
-		return Subject(r.Kind, r.Item) + "\n", nil
-	}
-	root, err := os.OpenRoot(outDir)
-	if err != nil {
-		return "", fmt.Errorf("the run left no %s and %s: %v", BumpApplied, BumpBody, err)
-	}
-	defer root.Close()
-	read := func(name string) (string, error) {
-		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", fmt.Errorf("%s is no file: %v", name, err)
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s is no file", name)
-		}
-		b, err := io.ReadAll(io.LimitReader(f, int64(maxBodyBytes)+1))
-		if err != nil {
-			return "", err
-		}
-		if len(b) > maxBodyBytes || bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
-			return "", fmt.Errorf("%s is no text of at most %d bytes", name, maxBodyBytes)
-		}
-		return string(b), nil
-	}
-	applied, err := read(BumpApplied)
-	if err != nil {
-		return "", err
-	}
-	n := 0
-	for _, line := range strings.Split(applied, "\n") {
-		if strings.TrimSpace(line) != "" {
-			n++
-		}
-	}
-	if n == 0 {
-		return "", fmt.Errorf("the run changed files but wrote no %s naming what it applied", BumpApplied)
-	}
-	body, err := read(BumpBody)
-	if err != nil {
-		return "", err
-	}
-	msg := BumpSubject(r.Item, n) + "\n"
-	if body = strings.TrimRight(body, "\n"); body != "" {
-		msg += "\n" + body + "\n"
-	}
-	return msg, nil
+	return Subject(r.Kind, r.Item) + "\n"
 }

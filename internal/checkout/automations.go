@@ -170,10 +170,12 @@ func (s *Service) automationSteps(kind string, deps []dsl.PlanStep) ([]dsl.PlanS
 }
 
 // automationEnv is what a kind's publish step is told: the rules and its
-// branch. The run step is told nothing more than any step.
+// branch. A run step is told nothing more than any step, but for a kind
+// whose run the service plans (the dependency bump: Rules.Run).
 func (s *Service) automationEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	kind, publish := automations.KindOfStep(step.Name)
-	if step.Phase != dsl.Automation || !publish {
+	k, _ := automations.KindOf(kind)
+	if step.Phase != dsl.Automation || !publish && !k.RunEnv {
 		return nil, nil
 	}
 	if s.Automations == nil {
@@ -190,6 +192,9 @@ func (s *Service) automationEnv(ctx context.Context, r store.ReleaseRequest, run
 	rules, err := s.Automations.Rules(ctx, r, rows[i])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errUnreachable, err)
+	}
+	if !publish {
+		return rules.Run, nil
 	}
 	env := rules.Env()
 	env[automations.EnvRef] = autoRef(r, kind)

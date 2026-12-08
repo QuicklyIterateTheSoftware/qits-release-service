@@ -72,8 +72,13 @@ var (
 	itemRule     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_/.-]*\(([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})(, *[A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})*\)!?: .*`)
 	itemIDRule   = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18}|platform)$`)
 	worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/auto/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`)
-	subjectRule  = regexp.MustCompile(`^(chore\([A-Za-z0-9-]+\): update [a-z0-9 ]+|bump\([A-Za-z0-9-]+\): [0-9]+ dependencies)$`)
+	subjectRule  = regexp.MustCompile(`^(chore\([A-Za-z0-9-]+\): update [a-z0-9 ]+|` + bumpSubject + `)$`)
+	bumpRule     = regexp.MustCompile(`^` + bumpSubject + `$`)
 )
+
+// bumpSubject is a bump's subject: bump(<item>): N dependencies, with the
+// tickets its changelogs name ahead of it (Java's postlude).
+const bumpSubject = `(chore\([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18}(, [A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})*\): )?bump\([A-Za-z0-9-]+\): [0-9]+ dependencies`
 
 // ItemOf is the work item of a commit subject: the first of the newest of
 // subjects (newest first) that names one, else "platform" (Java's prelude:
@@ -99,14 +104,18 @@ type Rules struct {
 	Paths []string
 	// Gitlinks are the paths whose gitlink it sets, and to what; only these.
 	Gitlinks map[string]string
-	// Bump: the subject is bump(<item>): N dependencies, from the run's
-	// applied list, not chore(<item>): update <kind>.
+	// Bump: the subject is bump(<item>): N dependencies, in Message, not
+	// chore(<item>): update <kind>.
 	Bump bool
 	// Item is the work item of the subject.
 	Item string
 	// Message, when set, is the whole commit message, which the service
-	// composed (the estate pins): no run leaves one.
+	// composed (the estate pins, the dependency bump): no run leaves one. A
+	// bump always has one.
 	Message string
+	// Run is what the kind's run step is told beyond a step's environment
+	// (the dependency bump's changes); never the publish step.
+	Run map[string]string
 }
 
 // The environment of the publish step.
@@ -173,9 +182,12 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 	if r.Message != "" {
 		subject, _, _ := strings.Cut(r.Message, "\n")
 		if len(r.Message) > maxBodyBytes || strings.ContainsRune(r.Message, 0) || !utf8.ValidString(r.Message) ||
-			!subjectRule.MatchString(subject) || r.Bump != strings.HasPrefix(subject, "bump(") {
+			!subjectRule.MatchString(subject) || r.Bump != bumpRule.MatchString(subject) {
 			return r, fmt.Errorf("%s is no commit message the publish step writes", EnvMessage)
 		}
+	}
+	if r.Bump && r.Message == "" {
+		return r, fmt.Errorf("%s is empty, and a bump's message is the service's", EnvMessage)
 	}
 	if len(r.Paths) == 0 && len(r.Gitlinks) == 0 {
 		return r, fmt.Errorf("%s and %s name nothing the kind may commit", EnvPaths, EnvGitlinks)
@@ -208,20 +220,6 @@ func Subject(kind, item string) string {
 // BumpSubject is the subject of a bump commit: bump(<item>): N dependencies.
 func BumpSubject(item string, n int) string {
 	return "bump(" + item + "): " + strconv.Itoa(n) + " dependencies"
-}
-
-// The files a bump kind's run leaves beside its worktree (in the volume's
-// state), as Java's script left them in /tmp: what it applied, one
-// `<ecosystem><TAB><name>` per line, and the body of the message.
-const (
-	BumpApplied = "bump-applied.tsv"
-	BumpBody    = "bump-body.txt"
-)
-
-// OutputDir is where a kind's run leaves what is not committed, for the
-// publish step: the volume's state, per worktree.
-func OutputDir(volume, worktreeName string) string {
-	return filepath.Join(volume, "state", "auto", worktreeName)
 }
 
 // Branch is a kind's own branch of the request whose fold branch is

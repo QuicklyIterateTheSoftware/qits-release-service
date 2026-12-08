@@ -64,6 +64,11 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 	gitserver.Git(t, f.remote.Bare(), "config", "http.receivepack", "true")
 	f.base = f.remote.Commit(foldBranch, "docs/keep.txt", "kept\n")
 	for i := 0; i+1 < len(files); i += 2 {
+		// "+x <path>" commits an executable.
+		if p, exec := strings.CutPrefix(files[i], "+x "); exec {
+			f.base = f.remote.CommitMode(foldBranch, p, files[i+1], 0o755)
+			continue
+		}
 		f.base = f.remote.Commit(foldBranch, files[i], files[i+1])
 	}
 	gitserver.Git(t, "", "clone", "--quiet", "--bare", f.remote.Bare(), filepath.Join(f.volume, "git"))
@@ -430,33 +435,24 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// A bump's message is the subject from what it applied and the body the
-// run wrote, both beside the worktree.
+// A bump commits the message the service composed, verbatim; a bump
+// without one, or with a subject no bump writes, is refused.
 func TestBumpMessage(t *testing.T) {
-	f := newFixture(t, "dependency-bump", []string{"**/go.mod"}, "go.mod", "module x\n")
+	f := newFixture(t, "dependency-bump", []string{"go.mod"}, "go.mod", "module x\n")
 	f.env[EnvBump] = "true"
 	f.env[EnvRef] = "refs/heads/rel/x-rr-1/auto/dependency-bump"
 	f.write(f.wt, "go.mod", "module x\n\nrequire y v1\n")
-	f.refused(1, "the run left no bump-applied.tsv")
-	out := OutputDir(f.volume, filepath.Base(f.wt))
-	os.MkdirAll(out, 0o755)
-	f.refused(1, "wrote no bump-applied.tsv")
-	f.write(out, BumpApplied, "go\ty\ngo\tz\n")
-	f.write(out, BumpBody, "- go y v0 -> v1 (go.mod)\n- go z v0 -> v2 (go.mod)\n")
+	f.refused(2, "a bump's message is the service's")
+	f.env[EnvMessage] = "chore(qits-12): update dependency bump\n"
+	f.refused(2, "no commit message the publish step writes")
+	f.env[EnvMessage] = "chore(qits-3, qits-10): bump(qits-12): 2 dependencies\n\n- go y v0 -> v1 (go.mod)\n\n## y\n# 1\n\nassociated tickets: `qits-3`\n"
 	if code := f.publish(); code != 0 {
 		t.Fatal(f.stderr.String())
 	}
 	commit := f.pushed("dependency-bump", "go.mod")
-	if got := f.server("log", "-1", "--format=%B", commit); got != "bump(qits-12): 2 dependencies\n\n- go y v0 -> v1 (go.mod)\n- go z v0 -> v2 (go.mod)" {
+	if got := f.server("cat-file", "commit", commit); !strings.HasSuffix(got, "\n\n"+strings.TrimRight(f.env[EnvMessage], "\n")) {
 		t.Fatalf("%q", got)
 	}
-	f.server("update-ref", "-d", "refs/heads/rel/x-rr-1/auto/dependency-bump")
-	os.Remove(filepath.Join(out, BumpBody))
-	os.Symlink("/etc/passwd", filepath.Join(out, BumpBody))
-	f.refused(1, "bump-body.txt is no file")
-	os.Remove(filepath.Join(out, BumpBody))
-	f.write(out, BumpBody, "a\x00b")
-	f.refused(1, "no text")
 }
 
 // The fold must still stand where the service saw it.

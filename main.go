@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
@@ -142,7 +143,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log}
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
@@ -173,7 +174,8 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
-	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log}
+	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log,
+		Domain: cfg.Domain, Changelogs: changelogs.New("https://registry.qits."+cfg.Domain, tokens)}
 	co.Automations = au
 	rr.Automations = requests.StoredAutomations{Service: rr}
 	co.Reports = checkout.UnsentReports{EventPrefix: cfg.EventPrefix}

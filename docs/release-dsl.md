@@ -310,7 +310,7 @@ steps of the fold, then two steps:
 | Kind | Memory (MB) | May commit |
 |---|---|---|
 | estate pins | none (no run step: the service reads the gitlinks) | the gitlinks it computed |
-| dependency bump | 2000 (not ported: an owed bump fails) | manifests and lockfiles |
+| dependency bump | 2000 | the manifests it moves, the lockfiles beside them (`package-lock.json`, `pnpm-lock.yaml`, `go.sum`), every pom for a pact adopt, and the gitlinks the service resolved |
 | screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` |
 | CLI tapes | 6000 | `tapes/golden/**`, `tapes/recordings/**` |
 | entity diagram | 3000 | `docs/database/**` |

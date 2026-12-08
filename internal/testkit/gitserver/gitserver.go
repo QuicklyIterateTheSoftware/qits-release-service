@@ -120,6 +120,12 @@ func (s *Server) Repo(t testing.TB, project, name string) *Repo {
 // pushes it, and answers the commit.
 func (r *Repo) Commit(branch, path, content string) string {
 	r.t.Helper()
+	return r.CommitMode(branch, path, content, 0o644)
+}
+
+// CommitMode is Commit with the file's mode: 0o755 commits an executable.
+func (r *Repo) CommitMode(branch, path, content string, mode os.FileMode) string {
+	r.t.Helper()
 	if Git(r.t, r.work, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") != "" {
 		if Git(r.t, r.work, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch) != "" {
 			Git(r.t, r.work, "checkout", "--quiet", branch)
@@ -131,7 +137,10 @@ func (r *Repo) Commit(branch, path, content string) string {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		r.t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(content), mode); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Chmod(file, mode); err != nil {
 		r.t.Fatal(err)
 	}
 	Git(r.t, r.work, "add", "--", path)

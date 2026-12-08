@@ -273,7 +273,7 @@ func verify(r *repo, rules Rules, base, commit string) ([]string, error) {
 		return nil, fmt.Errorf("its parents are %v, not the fold %s alone", parents, base)
 	}
 	subject, _, _ := strings.Cut(msg, "\n")
-	if !subjectRule.MatchString(subject) || rules.Bump != strings.HasPrefix(subject, "bump(") {
+	if !subjectRule.MatchString(subject) || rules.Bump != bumpRule.MatchString(subject) {
 		return nil, fmt.Errorf("its subject %q is not one the stage writes for %s", subject, rules.Kind)
 	}
 	out, err := r.git(nil, "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", base, commit)

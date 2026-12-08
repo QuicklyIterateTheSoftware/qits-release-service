@@ -288,6 +288,11 @@ type DependencyChange struct {
 	To                 string   `json:"to"`
 	UpstreamRepository *string  `json:"upstreamRepository"`
 	Versions           []string `json:"versions"`
+	// Location and Changelog are what qits-maintenance's change carries
+	// (Java pending.Change, CiClient.changes): where in the manifest, and
+	// the changelogs the move pulls in.
+	Location  *string                `json:"location,omitempty"`
+	Changelog *automations.Changelog `json:"changelog,omitempty"`
 }
 
 // DependencyChanges are what the bump qits-maintenance asked for applies
@@ -322,6 +327,9 @@ func (s *Service) DependencyChanges(ctx context.Context, repoID, ref string) (an
 	}
 	for _, c := range changes {
 		c.CommitSha = commit
+		if c.Changelog != nil && c.UpstreamRepository == nil && c.Versions == nil {
+			c.UpstreamRepository, c.Versions = &c.Changelog.Repository, c.Changelog.Versions
+		}
 		if c.Versions == nil {
 			c.Versions = []string{}
 		}
@@ -367,6 +375,13 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 	for _, d := range list {
 		if d.Ecosystem == "" || d.Name == "" || d.To == "" || !safeManifest(d.ManifestPath) {
 			return Asked{}, refuse(http.StatusBadRequest, "A dependency change names its ecosystem, a manifest path inside the repository, its name and the version it moves to.")
+		}
+		// A bump moves the platform's own dependencies only (owner ruling):
+		// a third-party coordinate, or a value the bump step would refuse,
+		// is refused here.
+		if err := automations.CheckChange(automations.Change{Ecosystem: d.Ecosystem, ManifestPath: d.ManifestPath, Name: d.Name,
+			From: d.From, To: d.To, Location: d.Location, Changelog: d.Changelog}, s.Domain); err != nil {
+			return Asked{}, refuse(http.StatusBadRequest, "%s.", err.Error())
 		}
 	}
 	a, err := s.Open(ctx, repoID, rawBranch, rawPriority, c)

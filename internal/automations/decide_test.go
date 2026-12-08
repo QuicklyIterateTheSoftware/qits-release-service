@@ -423,9 +423,9 @@ func TestCarryOverAndWaits(t *testing.T) {
 	}
 }
 
-// A bump qits-maintenance asked for is owed; its run is not ported, so it
-// fails, naming that: the gate stays closed.
-func TestAnOwedBumpFailsUntilPorted(t *testing.T) {
+// A bump the service refuses to plan fails before any step runs, naming
+// why: the gate stays closed.
+func TestARefusedBumpFailsBeforeItRuns(t *testing.T) {
 	w := newWorld(t)
 	if _, err := w.q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: "r", Changes: []byte(`[]`), AskedBy: "m",
 		AskedAt: time.Now(), Opened: true}); err != nil {
@@ -433,7 +433,7 @@ func TestAnOwedBumpFailsUntilPorted(t *testing.T) {
 	}
 	w.fold(sha1Fold, map[string]string{"go.mod": "module x\n"})
 	a := w.row(sha1Fold, "dependency-bump")
-	if a.State != Failed || !strings.Contains(*a.Detail, "does not run dependency-bump yet") || w.run.runs["dependency-bump"] != 0 {
+	if a.State != Failed || !strings.Contains(*a.Detail, "asked for no change") || w.run.runs["dependency-bump"] != 0 {
 		t.Fatalf("%+v", a)
 	}
 }

@@ -196,9 +196,19 @@ as steps of the request.
   committed output the next fold takes in; failed when one failed and was not waived; passed
   otherwise. Output that needs a person or an agent (screenshot baselines, CLI tapes, the entity
   diagram, the entity map) is an `automation:<kind>` approval requirement.
-- **Not ported yet:** the dependency bump's run (Java's script resolves versions with a token beside
-  the repository's code): an owed bump fails, naming that. The estate pins need no run step: this
-  service reads each sibling's newest release from the githost.
+- **The dependency bump** (`internal/automations/bump.go`). qits-maintenance asks for the request
+  with the change list (`qits:system` only). This service refuses a change that names a
+  third-party coordinate (a bump moves `eu.wohlben.qits…`, `@qits/…`, `qits/…` and
+  `qits.<domain>/…` only) or a value outside the charsets of Java's script. Before the run it
+  resolves what Java's script resolved with a token: a gitlink's tag to its commit (the githost's
+  tags), a release calver to a Go module version, and the changelogs and tickets of
+  `qits changelog bump-message` (the docs store, with this service's bearer). It fails the kind,
+  naming why, on a refusal, and waits when the githost or the docs store does not answer. The run
+  step is told the change list, the exact files it may commit and the two npm registries through
+  its environment, and only edits manifests and lockfiles (Java's editors, verbatim). The publish
+  step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with
+  Java's body and changelogs. The estate pins need no run step: this service reads each sibling's
+  newest release from the githost.
 
 ## Routes
 

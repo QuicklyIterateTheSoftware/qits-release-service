@@ -94,6 +94,8 @@ type Service struct {
 	Githost Githost
 	Events  *events.Publisher
 	Log     *slog.Logger
+	// Domain is QITS_DOMAIN: a bump's Go modules are qits.<Domain>/….
+	Domain string
 	// The seams of the gates (qits-3377); each is a stand-in when nil:
 	// NoAutomations, UnknownDownstream and HoldAtReady.
 	Automations Automations

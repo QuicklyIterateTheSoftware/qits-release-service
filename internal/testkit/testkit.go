@@ -183,7 +183,7 @@ func Start(t testing.TB) *Env {
 		Log:    log,
 		Requests: &requests.Service{
 			DB: pool, Githost: githost.New(gh.URL, Tokens("service-bearer")), Log: log,
-			Events: pub,
+			Events: pub, Domain: "wohlben.eu",
 		},
 		// The checkout's reads need its database only; the tests of
 		// internal/checkout drive its steps.

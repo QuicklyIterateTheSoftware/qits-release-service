@@ -223,10 +223,14 @@ func TestWaive(t *testing.T) {
 func TestAskBumpAndItsChanges(t *testing.T) {
 	_, s, gh := setup(t)
 	b := branch(gh, "maintenance/bump")
-	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.1","to":"v0.2","versions":["v0.2"]}]`)
+	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.1","to":"v0.20261204.2","versions":["v0.2"]},` +
+		`{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:y","to":"2","location":"property:y.version","changelog":{"repository":"qits-y","versions":["2"]}}]`)
 	refusal(t, ignore(s.AskBump(ctx, repo, b, "", changes, agent)), http.StatusForbidden, "qits:system")
 	for _, bad := range []string{`{}`, `[]`, `[{"ecosystem":"go"}]`, `[{"ecosystem":"go","manifestPath":"../x","name":"n","to":"1"}]`,
-		`[{"ecosystem":"go","manifestPath":"go.mod","name":"n","to":"1","extra":1}]`} {
+		`[{"ecosystem":"go","manifestPath":"go.mod","name":"n","to":"1","extra":1}]`,
+		// A third-party coordinate: a bump moves the platform's own only.
+		`[{"ecosystem":"npm","manifestPath":"package.json","name":"react","to":"19.0.0"}]`,
+		`[{"ecosystem":"go","manifestPath":"go.mod","name":"github.com/x/y","to":"v0.20261204.2"}]`} {
 		refusal(t, ignore(s.AskBump(ctx, repo, b, "", json.RawMessage(bad), system)), http.StatusBadRequest, "")
 	}
 	a, err := s.AskBump(ctx, repo, b, "", changes, system)
@@ -238,7 +242,8 @@ func TestAskBumpAndItsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := json.Marshal(got)
-	if !strings.Contains(string(out), `"name":"qits.wohlben.eu/x"`) || !strings.Contains(string(out), `"commitSha":null`) {
+	if !strings.Contains(string(out), `"name":"qits.wohlben.eu/x"`) || !strings.Contains(string(out), `"commitSha":null`) ||
+		!strings.Contains(string(out), `"upstreamRepository":"qits-y","versions":["2"]`) {
 		t.Fatal(string(out))
 	}
 	bump, _ := store.New(s.DB).GetDependencyBump(ctx, a.Request.ID)

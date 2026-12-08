@@ -101,6 +101,21 @@ type Service struct {
 	// States are the request states whose folds the kinds run on.
 	States []string
 	Now    func() time.Time
+	// Domain is QITS_DOMAIN: the platform's Go modules are qits.<Domain>/…,
+	// and a bump's npm registries https://registry.qits.<Domain> and
+	// https://mirror.qits.<Domain>.
+	Domain string
+	// Changelogs reads the changelogs a bump's message carries.
+	Changelogs Changelogs
+	// Registries, when set, are the npm origins a bump's run is told in
+	// place of the domain's (a test's own registry).
+	Registries func() (registry, mirror string)
+}
+
+// Changelogs reads one published changelog; changelogs.ErrNotFound when
+// it is not published. *changelogs.Client is one.
+type Changelogs interface {
+	Changelog(ctx context.Context, repository, version string) (string, error)
 }
 
 func (s *Service) q() *store.Queries { return store.New(s.DB) }

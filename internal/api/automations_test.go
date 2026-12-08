@@ -21,7 +21,7 @@ func TestTheAutomationsAPIs(t *testing.T) {
 	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
 	person := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
 
-	code, body := sys.do("POST", base, `{"branch":"maintenance/bump","changes":[{"ecosystem":"npm","manifestPath":"package.json","name":"a","from":"1","to":"2"}]}`)
+	code, body := sys.do("POST", base, `{"branch":"maintenance/bump","changes":[{"ecosystem":"npm","manifestPath":"package.json","name":"@qits/a","from":"1","to":"2"}]}`)
 	if code != http.StatusOK || field(body, "placement", "outcome") != requests.Created {
 		t.Fatalf("the bump ask: %d %v", code, body)
 	}

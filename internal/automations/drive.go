@@ -56,8 +56,16 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 		}
 		changes, _ = json.Marshal(pins)
 	}
-	if k, _ := KindOf(a.Kind); k.Script == "" && a.Kind != "estate-pins" {
-		return s.update(ctx, a, Failed, "qits-release does not run "+a.Kind+" yet; qits-maintenance's Java automation still does", nil, nil, nil)
+	if k, _ := KindOf(a.Kind); k.RunEnv {
+		// What the run is told is planned first: a change list the service
+		// refuses (a third-party coordinate, a tag that is not there) fails
+		// the kind before any step runs.
+		var refused *Refusal
+		if _, err := s.Rules(ctx, r, a); errors.As(err, &refused) {
+			return s.update(ctx, a, Failed, refused.Reason, nil, nil, nil)
+		} else if err != nil {
+			return err
+		}
 	}
 	gen, err := s.Runner.RunAutomation(ctx, r.ID, a.Kind, a.Sha)
 	if err != nil {
@@ -274,6 +282,9 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 		subjects = append(subjects, subject)
 	}
 	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{}}
+	if k.Name == "dependency-bump" {
+		return s.bumpRules(ctx, r, a, f, rules.Item)
+	}
 	if k.Name == "estate-pins" {
 		rules.Paths = nil
 		var pins []Pin
