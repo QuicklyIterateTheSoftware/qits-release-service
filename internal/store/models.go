@@ -132,6 +132,8 @@ type ReleaseRelease struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	Application   *string
+	TaggingSha    *string
+	Failure       *string
 }
 
 type ReleaseRequest struct {

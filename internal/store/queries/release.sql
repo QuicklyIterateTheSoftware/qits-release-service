@@ -28,7 +28,8 @@ order by rr.id limit 100;
 -- (@from): no row means another driver moved it.
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
-    deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18
+    deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18,
+    tagging_sha = $19, failure = $20
 where id = $1 and stage = @from_stage;
 
 -- name: ListInFlightReleasesOfRepository :many

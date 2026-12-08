@@ -207,7 +207,7 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   `PLANNED`, the plan, and a sentence). The last thing it does is read the fold, its tags and the
   changes since the newest tag from the githost. The first thing it does not do is the release
   commit; nothing after it runs either: no tag, no merge, no `SCMRelease`, no publish, no deploy.
-- **The release commit and the tag**, under the repository's lock, in one transaction that first
+- **The release commit and the tag**, under the repository's lock, in transactions that each first
   checks again that the request is `READY` (or `FAILED`, retryable) at exactly this fold, that its
   build verdict is `GREEN` and its automations, build and approval gates `PASSED` on it (upstream
   `PASSED` or `UNKNOWN`), that main stands where the fold took it, and that no other request of the
@@ -222,13 +222,24 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
 - **Safe against two drivers and a stale read.** Each release is driven under its advisory lock,
   and the row is read again under it. Every write of a release row is conditional on the stage
   its writer read, and every state change of the request on the state it read; a write that finds
-  either moved writes nothing, and its driver stops. The version is stored first (`CUTTING`, in its
-  own transaction, after the checks) and only then do the commit and the tag leave the service,
-  in a second transaction that checks everything again. A driver that stopped in between finds
-  the stored version: a tag of that name on this release's own commit (the fold when nothing is
-  edited, else one commit on the fold whose message, paths and content are the plan's, read back
-  from the githost) is adopted; a tag on another commit is never moved, and a new version is
-  stamped; a fold branch already at this plan's own commit is taken as it is. Once a tag is out a
+  either moved writes nothing, and its driver stops. Three transactions, each under the
+  repository's lock and each checking everything again: the version is stored (`CUTTING`); the
+  release commit is written and its SHA stored (`tagging_sha`), before the tag call leaves the
+  service; the tag is cut at exactly that SHA in the transaction that records the request
+  `RELEASED`. A tag call that does not answer leaves the row `CUTTING` with its SHA, never
+  `FAILED`: the tag may be out. **Adoption** is for that case only: a `CUTTING` row whose stored SHA
+  a tag of its name points at is taken as released. Content never adopts (a tag on a commit whose
+  message, parent and files look like the release's is someone else's), and a `FAILED` row never
+  adopts: it stamps a new version. A tag of the name on any other commit is never moved; a new
+  version is stamped. On adoption the gates are checked again, except main moving (main takes the
+  tag by a merge): a gate that refuses now holds the row at `CUTTING`, saying that the tag is out,
+  and a later pass tries again; it is never failed or stamped again, so a tag of ours is never
+  left behind. `failure` says why a row is `FAILED`: `GATE`, `GITHOST`, `REFUSED` or `TAKEN`. A
+  fold branch already at this plan's own commit is taken as it is (that is the commit, not the
+  tag). Who can plant a tag: the githost lets any `qits:system` client push any ref, and a token
+  whose `git_refs` lists a tag; the Java flow tags the same `YYYY.MDD.HMMSS` names in the same
+  repositories. So a name may be taken ahead of this service; it then stamps a new version. Once a
+  tag is ours, the
   release only goes forward (Java): a row at `TAGGED` or later is never failed, and a failed
   publish or deployment keeps the request `RELEASED` for a rerun. The merge into main is safe to
   ask twice (a commit main holds merges as unchanged).

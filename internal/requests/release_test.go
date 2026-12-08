@@ -333,8 +333,9 @@ func TestReleaseCommitIsProven(t *testing.T) {
 	}
 }
 
-// A retry finds its own earlier release commit on the fold branch and
-// writes the next one onto it.
+// A tag call that did not answer leaves the release CUTTING with its
+// commit stored (the tag may be out); the next pass finds no tag, finds
+// its own release commit on the fold branch, and cuts the tag at it.
 func TestRetryWritesOverItsOwnCommit(t *testing.T) {
 	_, s, gh := releasing(t, false)
 	s.Releaser = &releaser{}
@@ -342,14 +343,15 @@ func TestRetryWritesOverItsOwnCommit(t *testing.T) {
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
 	pass(t, s)
 	first := gh.Head(repo, "rel/ci-rr-1/fold")
-	if got := get(t, s, v.ID); got.State != requests.Failed || first == *v.MergedSha {
-		t.Fatalf("%s %s", got.State, text(got.Detail))
+	if got := get(t, s, v.ID); got.State != requests.Ready || first == *v.MergedSha || got.Release.Stage != requests.StageCutting ||
+		!strings.Contains(text(got.Release.Detail), "did not answer the tag") {
+		t.Fatalf("%s %+v", got.State, got.Release)
 	}
 	gh.Answer(testkit.WriteTag, 0, nil)
 	forceDue(t, s, v.ID)
 	pass(t, s)
 	got := get(t, s, v.ID)
-	if got.State != requests.Finalized || !slices.Equal(gh.Parents(repo, *got.ReleasedSha), []string{*v.MergedSha}) {
+	if got.State != requests.Finalized || *got.ReleasedSha != first || !slices.Equal(gh.Parents(repo, *got.ReleasedSha), []string{*v.MergedSha}) {
 		t.Fatalf("%s %s", got.State, text(got.Detail))
 	}
 }

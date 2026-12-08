@@ -30,7 +30,7 @@ func (s *Service) Advance(ctx context.Context, rel store.ReleaseRelease) error {
 
 // FailRelease fails a release as read.
 func (s *Service) FailRelease(ctx context.Context, rel store.ReleaseRelease, why string) error {
-	return s.failRelease(ctx, rel, why, true)
+	return s.failRelease(ctx, rel, halt{why, true, FailureGate})
 }
 
 // ReadyNow is the hand-over at READY.

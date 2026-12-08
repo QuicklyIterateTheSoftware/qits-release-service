@@ -246,6 +246,9 @@ func (g *Githost) Tag(repo, name string) string {
 func (g *Githost) MoveTag(repo, name, sha string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.tags[repo] == nil {
+		g.tags[repo] = map[string]string{}
+	}
 	g.tags[repo][name] = sha
 }
 

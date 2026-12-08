@@ -229,7 +229,7 @@ func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error
 		}
 	}
 	if stage == StageFailed {
-		return s.failRelease(ctx, rel, "The release is refused: "+detail, false)
+		return s.failRelease(ctx, rel, halt{"The release is refused: " + detail, false, FailureRefused})
 	}
 	return nil
 }
@@ -283,26 +283,54 @@ const (
 	tagForeign
 )
 
-// tag makes the release commit and cuts the tag in two steps, each under
-// the repository's lock and with every check made again in its own
-// transaction: that the request is READY (or FAILED, for a retry) at
-// exactly this fold, that every gate passed on it, that main has not moved
-// since the fold took it, and that no other release of the repository is
-// under way.
+// Why a release row FAILED (release_release.failure).
+const (
+	FailureGate    = "GATE"
+	FailureGithost = "GITHOST"
+	FailureRefused = "REFUSED"
+	FailureTaken   = "TAKEN"
+)
+
+// halt is why a release attempt stops: the reason, whether a later pass
+// may try again, and its kind (Failure*).
+type halt struct {
+	why       string
+	retryable bool
+	kind      string
+}
+
+// githostOr is a githost halt when again, else a refusal for good.
+func githostOr(why string, again bool) *halt {
+	if again {
+		return &halt{why, true, FailureGithost}
+	}
+	return &halt{why, false, FailureRefused}
+}
+
+// tag makes the release commit and cuts the tag, with every check made
+// again under the repository's lock: that the request is READY (or FAILED,
+// for a retry) at exactly this fold, that every gate passed on it, that
+// main has not moved since the fold took it, and that no other release of
+// the repository is under way.
 //
 // First the version is stamped and stored (CUTTING), before anything
-// leaves the service. Then the commit and the tag are made and the request
-// is RELEASED. A driver that stopped between the two finds the stored
-// version: a tag of that name on this release's own commit is adopted, as
-// the release it is (Java: once the tag exists, nothing after it may
-// pretend it does not); a tag on another commit is never moved, and a new
-// version is stamped instead.
+// leaves the service. Then the release commit is written and its SHA is
+// stored (tagging_sha), before the tag call leaves the service. Then, in
+// one transaction with the checks, the tag is cut at exactly that SHA and
+// the request is RELEASED.
+//
+// Adoption: a driver that finds a CUTTING row with a stored SHA, and a tag
+// of the row's name on exactly that SHA, takes the tag as its own (the
+// tag call left the service and its answer was lost). Nothing else is
+// adopted: a FAILED row, a tag on any other commit, or a tag whose content
+// only looks like the release's. A tag of the name on another commit is
+// never moved; a new version is stamped instead.
 func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.Stage == StageFailed && r.State != Failed {
 		return nil
 	}
 	restamp := false
-	if rel.Attempts > 0 {
+	if rel.Stage == StageCutting {
 		held, sha, err := s.ownTag(ctx, r, rel)
 		switch {
 		case err != nil:
@@ -320,13 +348,13 @@ func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.Rel
 	for stamps := 0; ; {
 		if rel.Stage != StageCutting || restamp {
 			if stamps == releaseAttempts {
-				return s.failRelease(ctx, rel, fmt.Sprintf("every one of %d stamped versions was already tagged", releaseAttempts), true)
+				return s.failRelease(ctx, rel, halt{fmt.Sprintf("every one of %d stamped versions was already tagged", releaseAttempts), true, FailureTaken})
 			}
 			stamps++
-			refusal, retryable, err := s.stamp(ctx, &rel, mainHead.SHA)
-			if err != nil || refusal != "" {
+			stop, err := s.stamp(ctx, &rel, mainHead.SHA)
+			if err != nil || stop != nil {
 				if err == nil {
-					err = s.failRelease(ctx, rel, refusal, retryable)
+					err = s.failRelease(ctx, rel, *stop)
 				}
 				return err
 			}
@@ -342,22 +370,31 @@ func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.Rel
 			return err
 		}
 		restamp = true
+		if rel, err = s.queries().GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: rel.RequestID, FoldSha: rel.FoldSha}); err != nil {
+			return err
+		}
 	}
 }
 
-// stamp checks that rel may release now and stores its version, CUTTING.
-// A release that waits or was superseded is saved as such, with no
-// refusal.
-func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead string) (refusal string, retryable bool, err error) {
+// stamp checks that rel may release now and stores its version, CUTTING,
+// with no commit to tag yet. A release that waits or was superseded is
+// saved as such, with no halt.
+func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead string) (*halt, error) {
 	r, err := s.queries().GetRequest(ctx, rel.RequestID)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
+	var stop *halt
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, why, err := s.checked(ctx, q, rel, mainHead)
 		if err != nil || why != "" {
-			refusal, retryable = why, true
+			if why != "" {
+				stop = &halt{why, true, FailureGate}
+			}
 			return err
+		}
+		if rel.Stage == StageSuperseded {
+			return nil
 		}
 		if wait, err := s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
 			if wait != "" {
@@ -374,22 +411,23 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		fresh, err := release.Make(ctx, s.Releases, in)
 		switch {
 		case errors.Is(err, release.ErrRead):
-			refusal, retryable = "the githost could not be read: "+err.Error(), true
+			stop = &halt{"the githost could not be read: " + err.Error(), true, FailureGithost}
 			return nil
 		case err != nil:
-			refusal = err.Error()
+			stop = &halt{err.Error(), false, FailureRefused}
 			return nil
 		case !sameEdits(planOf(*rel), fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
-			refusal = "the fold's manifests read differently than when the release was planned"
+			stop = &halt{"the fold's manifests read differently than when the release was planned", false, FailureRefused}
 			return nil
 		}
 		from := rel.Stage
 		rel.Stage, rel.Attempts, rel.Detail, rel.DueAt = StageCutting, rel.Attempts+1, nil, nil
+		rel.TaggingSha, rel.Failure = nil, nil
 		rel.Version, rel.Tag, rel.GoVersion = fresh.Version, fresh.Tag, ptr(fresh.GoVersion)
 		rel.Plan, _ = json.Marshal(fresh)
 		return s.saveRelease(ctx, q, from, *rel)
 	})
-	return refusal, retryable, err
+	return stop, err
 }
 
 // checked reads the request in q and says why rel may not release now; ""
@@ -408,59 +446,95 @@ func (s *Service) checked(ctx context.Context, q *store.Queries, rel *store.Rele
 	return cur, why, err
 }
 
-// cut writes the release commit and the tag of a CUTTING release, after
-// checking again, and makes the request RELEASED. taken: another commit
-// holds the tag's name, and nothing was recorded.
+// cut writes the release commit of a CUTTING release and stores its SHA,
+// then, checking everything again in the transaction that records it,
+// cuts the tag at exactly that SHA and makes the request RELEASED. taken:
+// another commit holds the tag's name, and nothing was recorded. A tag
+// call that did not answer leaves the row CUTTING with its SHA: the tag
+// may be out, and the next driver adopts it or cuts it.
 func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead string) (taken bool, err error) {
 	r, err := s.queries().GetRequest(ctx, rel.RequestID)
 	if err != nil {
 		return false, err
 	}
-	var box outbox
-	var refusal string
-	var retryable, released bool
+	var stop *halt
+	var wait string
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, why, err := s.checked(ctx, q, &rel, mainHead)
 		if err != nil || why != "" || rel.Stage == StageSuperseded {
-			refusal, retryable = why, true
+			if why != "" {
+				stop = &halt{why, true, FailureGate}
+			}
+			return err
+		}
+		if wait, err = s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
 			return err
 		}
 		p, why, again := s.stamped(ctx, cur, rel)
 		if why != "" {
-			refusal, retryable = why, again
+			stop = githostOr(why, again)
 			return nil
 		}
 		commit, why, again := s.commit(ctx, cur, rel, p)
 		if why != "" {
-			refusal, retryable = why, again
+			stop = githostOr(why, again)
 			return nil
 		}
-		_, err = s.Releases.CreateTag(ctx, cur.RepoID, githost.NewTag{Name: rel.Tag, SHA: commit, Message: p.Message,
-			Author: releaseAuthor, ProjectID: cur.ProjectID, RepoName: text(cur.RepoName)})
-		if errors.Is(err, githost.ErrTagExists) {
-			held, sha, rerr := s.ownTag(ctx, cur, rel)
-			switch {
-			case rerr != nil:
-				refusal, retryable = "the githost did not answer whose the tag "+rel.Tag+" is: "+rerr.Error(), true
-				return nil
-			case held != tagOurs:
-				taken = true
-				return nil
-			}
-			commit, err = sha, nil
-		}
+		from := rel.Stage
+		rel.TaggingSha = &commit
+		return s.saveRelease(ctx, q, from, rel)
+	})
+	switch {
+	case err != nil || rel.Stage == StageSuperseded:
+		return false, err
+	case stop != nil:
+		return false, s.failRelease(ctx, rel, *stop)
+	case wait != "":
+		return false, s.waitRelease(ctx, rel, wait)
+	}
+	var box outbox
+	released := false
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		stored, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: rel.RequestID, FoldSha: rel.FoldSha})
 		if err != nil {
-			refusal, retryable = "the githost did not cut the tag: "+err.Error(), true
+			return err
+		}
+		if stored.Stage != StageCutting || text(stored.TaggingSha) != text(rel.TaggingSha) {
+			return errMoved
+		}
+		cur, why, err := s.checked(ctx, q, &rel, mainHead)
+		if err != nil || why != "" || rel.Stage == StageSuperseded {
+			if why != "" {
+				stop = &halt{why, true, FailureGate}
+			}
+			return err
+		}
+		if wait, err = s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
+			return err
+		}
+		_, err = s.Releases.CreateTag(ctx, cur.RepoID, githost.NewTag{Name: rel.Tag, SHA: *rel.TaggingSha, Message: planOf(rel).Message,
+			Author: releaseAuthor, ProjectID: cur.ProjectID, RepoName: text(cur.RepoName)})
+		switch {
+		case errors.Is(err, githost.ErrTagExists):
+			// The name was taken before this call: never ours.
+			taken = true
+			return nil
+		case err != nil:
+			wait = "The githost did not answer the tag " + rel.Tag + " at " + short(*rel.TaggingSha) + "; the next pass adopts it if it is out, or cuts it: " + err.Error()
 			return nil
 		}
 		released = true
-		return s.release(ctx, q, cur, rel, commit, &box)
+		return s.release(ctx, q, cur, rel, *rel.TaggingSha, &box)
 	})
-	if err != nil || taken {
+	switch {
+	case errors.Is(err, errMoved):
+		return false, err
+	case err != nil || taken || rel.Stage == StageSuperseded:
 		return taken, err
-	}
-	if refusal != "" {
-		return false, s.failRelease(ctx, rel, refusal, retryable)
+	case stop != nil:
+		return false, s.failRelease(ctx, rel, *stop)
+	case wait != "":
+		return false, s.waitRelease(ctx, rel, wait)
 	}
 	box.send(ctx)
 	if released {
@@ -505,33 +579,49 @@ func (s *Service) release(ctx context.Context, q *store.Queries, cur store.Relea
 		return err
 	}
 	from := rel.Stage
-	rel.Stage, rel.ReleaseSha, rel.TaggedAt, rel.Detail, rel.DueAt = StageTagged, &commit, ptr(now()), nil, nil
+	rel.Stage, rel.ReleaseSha, rel.TaggedAt, rel.Detail, rel.DueAt, rel.Failure = StageTagged, &commit, ptr(now()), nil, nil, nil
 	return s.saveRelease(ctx, q, from, rel)
 }
 
-// tagged adopts the tag this release already cut, found by a driver that
-// stopped before it recorded it.
+// tagged adopts the tag this release cut at its stored SHA, found by a
+// driver after the tag call's answer was lost. The tag went out only from
+// the transaction that checked every gate, but time has passed since: the
+// gates are checked again under the lock, except main moving (main takes
+// the tag by a merge, so a later main strands nothing). A gate that refuses
+// now holds the row at CUTTING, saying so, and a later pass tries again:
+// it is never failed and never stamped again, so a tag of ours that is out
+// is never left behind for a new version, and a person decides (Java: once
+// the tag exists, nothing after it may pretend it does not).
 func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit string) error {
 	r, err := s.queries().GetRequest(ctx, rel.RequestID)
 	if err != nil {
 		return err
 	}
 	var box outbox
+	released := false
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
 		}
+		why := ""
 		if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha {
-			// The tag is out and the request moved on: it is not undone,
-			// and not taken for the new fold. A person decides.
+			why = "the request moved to another fold since"
+		} else if why, err = s.bound(ctx, q, cur, rel, ""); err == nil && why == "" {
+			why, err = s.releaseInFlight(ctx, q, cur)
+		}
+		if err != nil {
+			return err
+		}
+		if why != "" {
 			from := rel.Stage
-			rel.Detail = ptr("The tag " + rel.Tag + " of this release is out, and the request moved to another fold since.")
+			rel.Detail, rel.DueAt = ptr(clip("The tag "+rel.Tag+" of this release is out at "+short(commit)+", and it is not released: "+why+".")), ptr(now().Add(releaseRetry))
 			return s.saveRelease(ctx, q, from, rel)
 		}
+		released = true
 		return s.release(ctx, q, cur, rel, commit, &box)
 	})
-	if err != nil {
+	if err != nil || !released {
 		return err
 	}
 	box.send(ctx)
@@ -540,30 +630,20 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 }
 
 // ownTag says what the githost holds under rel's tag name: nothing, this
-// release's own commit (its SHA), or another commit. Its own commit is the
-// fold itself when the plan edits nothing, else the one commit on the fold
-// whose message and files are exactly the plan's, read back from the
-// githost.
+// release's own tag, or another. Its own tag is one on exactly the commit
+// the row stored before the tag call left (tagging_sha), while the row is
+// CUTTING; content alone never makes a tag ours.
 func (s *Service) ownTag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (int, string, error) {
 	tags, err := s.Releases.TagList(ctx, r.RepoID)
 	if err != nil {
 		return 0, "", err
 	}
 	i := slices.IndexFunc(tags, func(t githost.Tag) bool { return t.Name == rel.Tag })
-	if i < 0 {
+	switch {
+	case i < 0:
 		return tagAbsent, "", nil
-	}
-	sha := tags[i].CommitSha
-	p, why, _ := s.stamped(ctx, r, rel)
-	if why != "" {
-		return 0, "", errors.New(why)
-	}
-	ours, err := s.isOwnCommit(ctx, r, rel, p, sha)
-	if err != nil {
-		return 0, "", err
-	}
-	if ours {
-		return tagOurs, sha, nil
+	case rel.Stage == StageCutting && rel.TaggingSha != nil && tags[i].CommitSha == *rel.TaggingSha:
+		return tagOurs, tags[i].CommitSha, nil
 	}
 	return tagForeign, "", nil
 }
@@ -613,7 +693,8 @@ func (s *Service) isOwnCommit(ctx context.Context, r store.ReleaseRequest, rel s
 
 // bound says why r may not release rel's fold now: it is not READY (or
 // FAILED for a retry), a gate did not pass on the fold, or main moved
-// since the fold took it. "" lets it. r is at rel's fold.
+// since the fold took it (not asked when mainHead is ""). "" lets it. r is
+// at rel's fold.
 func (s *Service) bound(ctx context.Context, q *store.Queries, r store.ReleaseRequest, rel store.ReleaseRelease, mainHead string) (string, error) {
 	if r.State != Ready && r.State != Failed {
 		return "the request is " + r.State + ", not READY", nil
@@ -642,7 +723,7 @@ func (s *Service) bound(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		return "", err
 	}
 	for _, src := range sources {
-		if src.Branch == r.MainBranch && (src.HeadSha == nil || *src.HeadSha != mainHead) {
+		if mainHead != "" && src.Branch == r.MainBranch && (src.HeadSha == nil || *src.HeadSha != mainHead) {
 			return "main moved since the fold took it; the request folds again", nil
 		}
 	}
@@ -915,7 +996,8 @@ func (s *Service) waitRelease(ctx context.Context, rel store.ReleaseRelease, why
 // FAILED and the request FAILED with the reason. retryable lets a later
 // pass try again at the same fold; a new fold re-arms the request anyway.
 // A row that reached its tag never goes back: it is left as it is.
-func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, why string, retryable bool) error {
+func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, stop halt) error {
+	why, retryable := stop.why, stop.retryable
 	if rel.TaggedAt != nil || rel.ReleaseSha != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed}, rel.Stage) {
 		s.log().Error("a release past its tag is not failed", "release", rel.ID, "stage", rel.Stage, "reason", why)
 		return nil
@@ -931,7 +1013,7 @@ func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, why
 			return err
 		}
 		from := rel.Stage
-		rel.Stage, rel.Detail = StageFailed, ptr(clip(why))
+		rel.Stage, rel.Detail, rel.Failure, rel.TaggingSha = StageFailed, ptr(clip(why)), &stop.kind, nil
 		rel.DueAt = nil
 		if retryable {
 			rel.DueAt = ptr(now().Add(releaseRetry))
@@ -962,7 +1044,8 @@ func (s *Service) saveRelease(ctx context.Context, q *store.Queries, from string
 	n, err := q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
 		Tag: rel.Tag, Plan: rel.Plan, Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: rel.TaggedAt,
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
-		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: now(), FromStage: from})
+		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: now(),
+		TaggingSha: rel.TaggingSha, Failure: rel.Failure, FromStage: from})
 	if err == nil && n == 0 {
 		err = errMoved
 	}

@@ -300,7 +300,7 @@ func TestACuttingReleaseOfAnOldFold(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel, err := store.New(s.DB).GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: v.ID, FoldSha: *v.MergedSha})
-	if err != nil || rel.Stage != requests.StageCutting || !strings.Contains(text(rel.Detail), "is out, and the request moved") {
+	if err != nil || rel.Stage != requests.StageCutting || !strings.Contains(text(rel.Detail), "and it is not released: the request moved to another fold") {
 		t.Fatalf("%+v %v", rel, err)
 	}
 }
