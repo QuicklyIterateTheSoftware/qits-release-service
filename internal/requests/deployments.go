@@ -31,16 +31,22 @@ type deploymentEvent struct {
 	Variant         string `json:"variant"`
 }
 
-// DeploymentsListener hears the deployment verdicts. A verdict counts
-// once, for the release waiting in DEPLOYING for exactly the application
-// and version (the tag) it names, while that release's verdict is
-// PENDING: a replayed or late verdict, one for another version and one
-// with no version change nothing. It is recorded in the listener's own
-// transaction, with the event's claim; the next release pass merges.
-// A variant's verdict is not read: the main deployment decides (Java also
-// waits for every declared variant; not ported). Any environment counts,
-// as in Java (ReleaseFinalization: "any environment counts, and the first
-// one wins").
+// DeploymentsListener hears the deployment verdicts. A verdict counts for
+// the release waiting in DEPLOYING for exactly the application and version
+// (the tag) it names, until one went live, as in Java
+// (qits-projects ReleaseFinalization.java:378-393, 474-481): a failure is
+// recorded while nothing went live, and a live verdict after a failure
+// clears it (qits-1690) and the next release pass merges. After a live
+// verdict nothing counts; one for another version or with no version
+// changes nothing. It is recorded in the listener's own transaction, with
+// the event's claim. A variant's verdict is not read: the main deployment
+// decides (Java also waits for every declared variant; not ported).
+//
+// The environment is not bound. The release names none: qits-deployments
+// deploys a version to its entry tier, and the estate has one standing
+// environment, dev. Java's rule stands (ReleaseFinalization.java:205-208:
+// "Any environment counts, and the first one wins"), because every tier
+// pulls the same immutable coordinate.
 //
 // The names are the plain ones: an event this service publishes in shadow
 // carries the prefix and is another name, and this service never
@@ -73,8 +79,8 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 }
 
 // DeploymentVerdict records the verdict, in q, on every release waiting
-// for that application at that version whose verdict is still PENDING,
-// and asks for a release pass.
+// for that application at that version that has not gone live, and asks
+// for a release pass.
 func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, application, version, state, detail string) error {
 	rows, err := q.ListReleasesDeploying(ctx, store.ListReleasesDeployingParams{Tag: version, Application: &application})
 	if err != nil {

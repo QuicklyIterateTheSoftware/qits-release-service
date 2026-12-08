@@ -567,7 +567,7 @@ func (q *Queries) SetReleaseApplication(ctx context.Context, arg SetReleaseAppli
 
 const setReleaseDeploy = `-- name: SetReleaseDeploy :execrows
 update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
-where id = $1 and stage = 'DEPLOYING' and deploy_state = 'PENDING' and tag = $2 and application = $6
+where id = $1 and stage = 'DEPLOYING' and deploy_state in ('PENDING', 'FAILED') and tag = $2 and application = $6
 `
 
 type SetReleaseDeployParams struct {
@@ -579,8 +579,10 @@ type SetReleaseDeployParams struct {
 	Application  *string
 }
 
-// A deployment verdict counts once, for the release waiting for exactly
-// this application at exactly this version, while its verdict is PENDING.
+// A deployment verdict counts for the release waiting for exactly this
+// application at exactly this version, until one went live (Java
+// ReleaseFinalization.java:378-393 and 474-481): a live verdict clears an
+// earlier failure, and nothing counts after a live one.
 func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setReleaseDeploy,
 		arg.ID,

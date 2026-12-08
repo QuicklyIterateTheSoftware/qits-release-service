@@ -5,11 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
-	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // deployed hands the deployment listener one verdict.
@@ -27,8 +25,9 @@ func deployed(t *testing.T, s *requests.Service, name string, payload map[string
 
 // A tag that deploys waits for qits-deployments' verdict on its application
 // (deployments.yml's application:) at its version. A failed deployment
-// keeps the request RELEASED and retryable; an active one merges the tag
-// into main and finalizes the request. A variant's verdict, another
+// keeps the request RELEASED and retryable; an active one, even after a
+// failure, merges the tag into main and finalizes the request; nothing
+// counts after it. A variant's verdict, another
 // version and a payload that does not decode change nothing.
 func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 	l := (&requests.Service{}).DeploymentsListener()
@@ -60,20 +59,17 @@ func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 	if got = get(t, s, v.ID); got.State != requests.Released || !got.Retryable || text(got.Release.DeployDetail) != "ROLLED_BACK: health check failed" {
 		t.Fatalf("%s %v %+v", got.State, got.Retryable, got.Release)
 	}
-	// A late or replayed verdict after FAILED never counts: only the
-	// DEPLOY rerun re-arms it.
-	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
-	if got = get(t, s, v.ID); got.State != requests.Released || *got.Release.DeployState != requests.PhaseFailed {
-		t.Fatalf("a verdict after FAILED counted: %s %+v", got.State, got.Release)
+	// Java's rule (ReleaseFinalization.java:474-481): a failure counts
+	// while nothing went live, so a second one replaces the first.
+	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "FAILED", "detail": "again"})
+	if got = get(t, s, v.ID); got.State != requests.Released || text(got.Release.DeployDetail) != "FAILED: again" {
+		t.Fatalf("%s %+v", got.State, got.Release)
 	}
-	rel, err := store.New(s.DB).GetLatestRelease(ctx, v.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := store.New(s.DB).RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, UpdatedAt: time.Now()}); err != nil || n != 1 {
-		t.Fatal(n, err)
-	}
-	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
+	// Java's rule (ReleaseFinalization.java:378-393, qits-1690): a redeploy
+	// that went live after a failure clears it, and the tag merges. Any
+	// environment counts (ReleaseFinalization.java:205-208): the event's
+	// environment is not read.
+	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version, "environmentName": "prod"})
 	if got = get(t, s, v.ID); got.State != requests.Finalized || got.MergedToMainAt == nil {
 		t.Fatalf("%s %s %+v", got.State, text(got.Detail), got.Release)
 	}

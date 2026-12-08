@@ -70,10 +70,12 @@ select * from release_release where stage = 'DEPLOYING' and tag = $1 and applica
 update release_release set application = $2 where id = $1;
 
 -- name: SetReleaseDeploy :execrows
--- A deployment verdict counts once, for the release waiting for exactly
--- this application at exactly this version, while its verdict is PENDING.
+-- A deployment verdict counts for the release waiting for exactly this
+-- application at exactly this version, until one went live (Java
+-- ReleaseFinalization.java:378-393 and 474-481): a live verdict clears an
+-- earlier failure, and nothing counts after a live one.
 update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
-where id = $1 and stage = 'DEPLOYING' and deploy_state = 'PENDING' and tag = $2 and application = @application;
+where id = $1 and stage = 'DEPLOYING' and deploy_state in ('PENDING', 'FAILED') and tag = $2 and application = @application;
 
 -- name: RearmReleaseDeploy :execrows
 -- The DEPLOY rerun: a failed deployment waits for a new verdict.

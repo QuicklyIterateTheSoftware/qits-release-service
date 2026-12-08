@@ -256,10 +256,12 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   rename it) hears qits-deployments' `DeploymentActive` and `DeploymentFailed` (unprefixed, Java's
   fields: `applicationName`, `version`, `status`, `detail`, `variant`) and matches the release by
   application (`deployments.yml`'s `application:`, else the repository's name) and version (the
-  tag). A verdict counts once: only while the release's verdict is `PENDING`, written in the
-  listener's own transaction with the event's claim, conditional on application, tag and
-  `PENDING`. A replayed or late verdict, one for another version, and one with no version change
-  nothing; only the DEPLOY rerun re-arms a failed one. Active lets the next release pass merge the
+  tag). A verdict counts until one went live, as in Java (`ReleaseFinalization.java:378-393`,
+  `474-481`): a failure is recorded while nothing went live, and a live verdict after a failure
+  clears it (qits-1690). It is written in the listener's own transaction with the event's claim,
+  conditional on application, tag and a verdict that is not `PASSED`. After a live verdict nothing
+  counts; one for another version or with no version changes nothing. The environment is not bound:
+  the release names none, and Java's rule stands (any environment counts, the first one wins). Active lets the next release pass merge the
   tag into main; failed keeps the request `RELEASED`, `retryable`, with `<status>: <first line of
   detail>`. A variant's verdict is not read (Java also waits for every declared variant). Any
   environment counts, as in Java. The bus does not bind an event's `publisher` to who sent it
