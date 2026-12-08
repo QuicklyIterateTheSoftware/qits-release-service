@@ -150,9 +150,36 @@ func TestTheAPIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: r2.ID, WorktreeID: w.ID, Generation: 1, Phase: "checkout", Step: "checkout",
-		Owner: "platform", Sha: strings.Repeat("a", 40), Digest: "d", State: "QUEUED", CreatedAt: time.Now()}); err != nil {
+	run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: r2.ID, WorktreeID: w.ID, Generation: 1, Phase: "checkout", Step: "checkout",
+		Owner: "platform", Sha: strings.Repeat("a", 40), Digest: "d", State: "QUEUED", CreatedAt: time.Now()})
+	if err != nil {
 		t.Fatal(err)
+	}
+	// GET on the request shows its whole standing checkout: a step's lease
+	// is not placed yet, so its memory and target are null.
+	if code, body = sys.do("GET", base+"/ci-rr-2", ""); code != http.StatusOK || field(body, "request", "qualifiedId") != "ci-rr-2" ||
+		field(body, "checkout", "volume", "workKey") != "rel-ci-rr-2" || len(field(body, "checkout", "worktrees").([]any)) != 1 ||
+		len(field(body, "checkout", "steps").([]any)) != 1 {
+		t.Fatalf("a request with its checkout: %d %v", code, body)
+	}
+	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != nil || step["targetId"] != nil || step["state"] != "QUEUED" {
+		t.Fatalf("a step not placed yet: %v", step)
+	}
+	mb, target := int32(6000), "t-1"
+	if err := q.SetStepMemory(ctx, store.SetStepMemoryParams{ID: run.ID, MemoryMb: &mb}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetStepTarget(ctx, store.SetStepTargetParams{ID: run.ID, TargetID: &target}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests/ci-rr-2", ""); code != http.StatusOK {
+		t.Fatalf("a project's request with its checkout: %d %v", code, body)
+	}
+	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != 6000.0 || step["targetId"] != "t-1" {
+		t.Fatalf("a placed step: %v", step)
+	}
+	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests/ci-rr-9", ""); code != http.StatusNotFound {
+		t.Fatalf("a project's unknown request: %d %v", code, body)
 	}
 	if code, body = sys.do("GET", base+"/ci-rr-2/checkout", ""); code != http.StatusOK || field(body, "volume", "workKey") != "rel-ci-rr-2" ||
 		field(body, "volume", "state") != "COMMISSIONING" || len(body["worktrees"].([]any)) != 1 {

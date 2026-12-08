@@ -131,6 +131,14 @@ limit 1;
 -- A request's step runs, newest first.
 select * from release_step_run where request_id = $1 order by id desc limit 1000;
 
+-- name: SetStepMemory :exec
+-- The release memory, in MB, the step's lease asks for.
+update release_step_run set memory_mb = $2 where id = $1;
+
+-- name: SetStepTarget :exec
+-- The target qits-system placed the step's lease on.
+update release_step_run set target_id = $2 where id = $1;
+
 -- name: SetStepCredential :exec
 -- The commissioned token a step's lease runs with; null when it is gone.
 update release_step_run set credential_id = $2 where id = $1;

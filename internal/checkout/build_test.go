@@ -128,6 +128,27 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 			t.Fatalf("a build lease of %d MB", l.MemoryMB)
 		}
 	}
+	// The step run says what its lease asks and where it was placed; a
+	// checkout step asks 0 MB.
+	if la.MemoryMB == nil || *la.MemoryMB != 100 || la.TargetID == nil || *la.TargetID != "target-1" {
+		t.Fatalf("the build's placement: %v %v", la.MemoryMB, la.TargetID)
+	}
+	if co := f.step(a.ID, checkout.KindFold, "checkout"); co.MemoryMB == nil || *co.MemoryMB != 0 || co.TargetID == nil {
+		t.Fatalf("the checkout's placement: %+v", co)
+	}
+	// A lease qits-system places elsewhere later is read so.
+	f.sys.mu.Lock()
+	f.sys.leases[*la.LeaseID].TargetID = "target-2"
+	f.sys.mu.Unlock()
+	f.pass()
+	if s := f.step(a.ID, checkout.KindFold, "build"); s.TargetID == nil || *s.TargetID != "target-2" {
+		t.Fatalf("the build's target: %v", s.TargetID)
+	}
+	// One read shows it all: the volume, the worktrees and the steps.
+	w, err := f.s.Watch(f.ctx, a.ID)
+	if err != nil || w.Volume == nil || w.Volume.WorkKey == "" || len(w.Worktrees) == 0 || len(w.Steps) != len(f.steps(a.ID)) {
+		t.Fatalf("watch: %+v %v", w, err)
+	}
 	// Queued at qits-system for hours: still waited for, never lost.
 	for range 5 {
 		c.add(time.Hour)

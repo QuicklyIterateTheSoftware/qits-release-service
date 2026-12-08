@@ -108,26 +108,42 @@ components:
         steps:
           type: array
           items:
-            type: object
-            required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt, createdAt]
-            properties:
-              id: {type: integer, format: int64}
-              worktreeId: {type: integer, format: int64}
-              generation: {type: integer, format: int64}
-              position: {type: integer, format: int32}
-              phase: {type: string}
-              step: {type: string}
-              owner: {type: string}
-              sha: {type: string}
-              state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
-              attempt: {type: integer, format: int32}
-              leaseId: {type: string, nullable: true}
-              exitCode: {type: integer, format: int32, nullable: true}
-              oomKilled: {type: boolean, nullable: true}
-              detail: {type: string, nullable: true}
-              createdAt: {type: string, format: date-time}
-              startedAt: {type: string, format: date-time, nullable: true}
-              finishedAt: {type: string, format: date-time, nullable: true}
+            $ref: "#/components/schemas/ReleaseStepRunDto"
+    ReleaseStepRunDto:
+      description: "One step run. memoryMb is the release memory its lease asks for (0 for a checkout or dependency step) and targetId the target qits-system placed the lease on; both are null until the step asks for its lease, or is placed."
+      type: object
+      required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt, createdAt]
+      properties:
+        id: {type: integer, format: int64}
+        worktreeId: {type: integer, format: int64}
+        generation: {type: integer, format: int64}
+        position: {type: integer, format: int32}
+        phase: {type: string}
+        step: {type: string}
+        owner: {type: string}
+        sha: {type: string}
+        state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
+        attempt: {type: integer, format: int32}
+        leaseId: {type: string, nullable: true}
+        memoryMb: {type: integer, format: int32, nullable: true}
+        targetId: {type: string, nullable: true}
+        exitCode: {type: integer, format: int32, nullable: true}
+        oomKilled: {type: boolean, nullable: true}
+        detail: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+        startedAt: {type: string, format: date-time, nullable: true}
+        finishedAt: {type: string, format: date-time, nullable: true}
+    ReleaseRequestCheckoutDto:
+      description: "The request's standing checkout as GET on the request shows it (new; Java has no such field): the volume and worktrees of getReleaseRequestCheckout, and every step run of getReleaseRequestSteps, newest first. The fold's verdict is the request's buildVerdict."
+      allOf:
+        - $ref: "#/components/schemas/ReleaseCheckoutDto"
+        - type: object
+          required: [steps]
+          properties:
+            steps:
+              type: array
+              items:
+                $ref: "#/components/schemas/ReleaseStepRunDto"
     AddReleaseRequestSource:
       type: object
       required:
@@ -427,6 +443,8 @@ components:
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
+        checkout:
+          $ref: "#/components/schemas/ReleaseRequestCheckoutDto"
     ReleaseArtifactDto:
       type: object
       properties:
@@ -885,6 +903,8 @@ components:
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
+        checkout:
+          $ref: "#/components/schemas/ReleaseRequestCheckoutDto"
     Response20:
       type: object
       properties:
@@ -1209,6 +1229,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}:
     get:
       summary: One release request
+      description: "The request, and beside it (new) its standing checkout: the volume, the worktrees and every step run with its state, lease, memory and target. One read follows the whole request."
       operationId: getReleaseRequest
       parameters:
         - name: repoId

@@ -146,7 +146,23 @@ func (h handlers) list(r *http.Request) (int, any, error) {
 
 func (h handlers) get(r *http.Request) (int, any, error) {
 	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, one{v}, err
+	return h.watched(r, v, err)
+}
+
+// watchedBody is GET on one request: Java's envelope, and beside it the
+// request's standing checkout (new), so one read follows the whole request.
+type watchedBody struct {
+	Request  requests.View  `json:"request"`
+	Checkout checkout.Watch `json:"checkout"`
+}
+
+// watched answers v with its standing checkout.
+func (h handlers) watched(r *http.Request, v requests.View, err error) (int, any, error) {
+	if err != nil {
+		return 0, nil, err
+	}
+	w, err := h.c.Watch(r.Context(), v.ID)
+	return http.StatusOK, watchedBody{v, w}, err
 }
 
 func (h handlers) commits(r *http.Request) (int, any, error) {
@@ -352,7 +368,7 @@ func (h handlers) projectList(r *http.Request) (int, any, error) {
 
 func (h handlers) projectGet(r *http.Request) (int, any, error) {
 	v, err := h.s.GetInProject(r.Context(), r.PathValue("projectId"), r.PathValue("ref"))
-	return http.StatusOK, one{v}, err
+	return h.watched(r, v, err)
 }
 
 // serve writes what fn answers: its body, or its refusal as a Problem.

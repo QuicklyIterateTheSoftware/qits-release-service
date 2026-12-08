@@ -43,17 +43,22 @@ type WorktreeView struct {
 
 // StepView is one run of a step.
 type StepView struct {
-	ID         int64      `json:"id"`
-	WorktreeID int64      `json:"worktreeId"`
-	Generation int64      `json:"generation"`
-	Position   int32      `json:"position"`
-	Phase      string     `json:"phase"`
-	Step       string     `json:"step"`
-	Owner      string     `json:"owner"`
-	Sha        string     `json:"sha"`
-	State      string     `json:"state"`
-	Attempt    int32      `json:"attempt"`
-	LeaseID    *string    `json:"leaseId"`
+	ID         int64   `json:"id"`
+	WorktreeID int64   `json:"worktreeId"`
+	Generation int64   `json:"generation"`
+	Position   int32   `json:"position"`
+	Phase      string  `json:"phase"`
+	Step       string  `json:"step"`
+	Owner      string  `json:"owner"`
+	Sha        string  `json:"sha"`
+	State      string  `json:"state"`
+	Attempt    int32   `json:"attempt"`
+	LeaseID    *string `json:"leaseId"`
+	// MemoryMB is the release memory the lease asks for (0: a checkout or
+	// dependency step); TargetID the target qits-system placed it on. Both
+	// are null until the step asks for its lease, or is placed.
+	MemoryMB   *int32     `json:"memoryMb"`
+	TargetID   *string    `json:"targetId"`
 	ExitCode   *int32     `json:"exitCode"`
 	OOMKilled  *bool      `json:"oomKilled"`
 	Detail     *string    `json:"detail"`
@@ -96,8 +101,30 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID,
-			ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMB: r.MemoryMb, TargetID: r.TargetID, ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil
+}
+
+// Watch is what GET on a request shows of its standing checkout, so a
+// person can follow a request with one read: the volume, the worktrees and
+// every step run, newest first, each with its state, lease, memory and
+// target. The fold's verdict is the request's own buildVerdict.
+type Watch struct {
+	View
+	Steps []StepView `json:"steps"`
+}
+
+// Watch answers the standing checkout of a request and its step runs.
+func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
+	view, err := s.Read(ctx, requestID)
+	if err != nil {
+		return Watch{}, err
+	}
+	steps, err := s.Steps(ctx, requestID)
+	if err != nil {
+		return Watch{}, err
+	}
+	return Watch{View: view, Steps: steps}, nil
 }

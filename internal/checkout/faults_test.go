@@ -129,6 +129,7 @@ func TestADatabaseThatFailsMidPass(t *testing.T) {
 						},
 						func(ctx context.Context) { _, _ = f.s.Read(ctx, id) },
 						func(ctx context.Context) { _, _ = f.s.Steps(ctx, id) },
+						func(ctx context.Context) { _, _ = f.s.Watch(ctx, id) },
 						func(ctx context.Context) { _, _ = f.s.StepLog(ctx, id, 1, "") },
 						func(ctx context.Context) { _ = f.s.Rerun(ctx, id) },
 					} {

@@ -283,6 +283,11 @@ Where the served APIs differ from Java:
 - A project's list for an unknown project is an empty list, not 404.
 - A request carries its fold's gates (`qualityGates`), `buildVerdict` (new) and approval fields;
   no release fields yet. The automations are read with `GET …/{requestId}/automations`.
+- `GET` on one request (by the repository or by the project, with its qualified id) also answers
+  `checkout` beside `request`: the volume, the worktrees and every step run, newest first, each with
+  its state, lease id, the MB its lease asks for (`memoryMb`) and the target it was placed on
+  (`targetId`). One read follows a request with no CLI:
+  `GET /release/api/projects/{projectId}/release-requests/qsysl-rr-1`.
 - `POST …/release-requests` takes `changes` (the dependencies a bump moves) from `qits:system`
   only: qits-maintenance asks for a request that carries an owed bump this way; anyone else is 403.
 

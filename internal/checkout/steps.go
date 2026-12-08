@@ -199,6 +199,9 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
 	maps.Copy(l.Env, extra)
+	if err := s.asks(ctx, &run, l.MemoryMB); err != nil {
+		return err
+	}
 	if getsToken(step) {
 		// A token of the step's own, never the service's bearer. One from an
 		// earlier ask is deleted first; the sweep deletes it if that fails.
@@ -229,6 +232,9 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	}
 	switch {
 	case err == nil:
+		if err := s.placed(ctx, &run, got.TargetID); err != nil {
+			return err
+		}
 		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
 		return s.saveStep(ctx, run)
 	case system.Permanent(err):
@@ -237,6 +243,33 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		run.Detail = ptr(clip("qits-system did not answer the lease; it is asked again: " + err.Error()))
 		return s.saveStep(ctx, run)
 	}
+}
+
+// asks records the release memory, in MB, run's lease asks for, so a
+// person reads it on the request.
+func (s *Service) asks(ctx context.Context, run *store.ReleaseStepRun, mb int) error {
+	if run.MemoryMb != nil && int(*run.MemoryMb) == mb {
+		return nil
+	}
+	n := int32(mb)
+	if err := s.queries().SetStepMemory(ctx, store.SetStepMemoryParams{ID: run.ID, MemoryMb: &n}); err != nil {
+		return err
+	}
+	run.MemoryMb = &n
+	return nil
+}
+
+// placed records the target qits-system placed run's lease on, once it
+// names one.
+func (s *Service) placed(ctx context.Context, run *store.ReleaseStepRun, target string) error {
+	if target == "" || run.TargetID != nil && *run.TargetID == target {
+		return nil
+	}
+	if err := s.queries().SetStepTarget(ctx, store.SetStepTargetParams{ID: run.ID, TargetID: &target}); err != nil {
+		return err
+	}
+	run.TargetID = &target
+	return nil
 }
 
 // follow follows a step that holds or asks for a lease. active says it
@@ -266,6 +299,9 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	}
 	if !found {
 		return s.lost(ctx, w, run, "qits-system holds its lease no more")
+	}
+	if err := s.placed(ctx, &run, l.TargetID); err != nil {
+		return true, err
 	}
 	switch l.State {
 	case system.Queued, system.Granted:

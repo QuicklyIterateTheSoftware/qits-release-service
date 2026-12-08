@@ -195,6 +195,8 @@ type ReleaseStepRun struct {
 	CredentialID *string
 	Failure      *string
 	LogTail      *string
+	MemoryMb     *int32
+	TargetID     *string
 }
 
 type ReleaseUpstreamOverride struct {
