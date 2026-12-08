@@ -52,7 +52,8 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 		text = strings.ReplaceAll(text, from, to)
 	}
 	cmd := exec.Command("bash", "-c", text)
-	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token)
+	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token,
+		"QITS_RETRY_DELAYS=0 0 0")
 	for k, val := range env {
 		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(val, "/workspace", v.root))
 	}
@@ -420,5 +421,29 @@ func appendTo(t *testing.T, path, content string) {
 	defer f.Close()
 	if _, err := f.WriteString(content); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A githost that answers 503 for a while (a redeploy) is fetched from
+// again, within the bound; a repository that is not there is not.
+func TestCheckoutOutlastsAGithostRedeploy(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("main", "f", "1\n")
+	v := newVolume(t, srv)
+	srv.Unavailable(2)
+	out, code := v.checkout(repo.URL, "main", sha, "/workspace/fold")
+	if code != 0 || !strings.Contains(out, "a transient network error; trying again") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	srv.Unavailable(100)
+	out, code = v.checkout(repo.URL, "main", strings.Repeat("ab", 20), "/workspace/fold")
+	if code == 0 || strings.Count(out, "trying again") != 3 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	srv.Unavailable(0)
+	out, code = v.checkout(srv.URL+"/git/qits/nothing", "main", sha, "/workspace/fold")
+	if code == 0 || strings.Contains(out, "trying again") {
+		t.Fatalf("(%d):\n%s", code, out)
 	}
 }

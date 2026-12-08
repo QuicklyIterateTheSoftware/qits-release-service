@@ -43,6 +43,15 @@ type Server struct {
 
 	mu     sync.Mutex
 	served []Served
+	down   int
+}
+
+// Unavailable makes the next n requests answer 503, as a githost does while
+// it is redeployed.
+func (s *Server) Unavailable(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down = n
 }
 
 // New starts a server for the test.
@@ -80,7 +89,15 @@ func start(t testing.TB, githost bool) *Server {
 		_, password, ok := r.BasicAuth()
 		authorized := ok && subtle.ConstantTimeCompare([]byte(password), []byte(Token)) == 1
 		counted := &counter{ResponseWriter: w}
-		if authorized || !githost {
+		s.mu.Lock()
+		down := s.down > 0
+		if down {
+			s.down--
+		}
+		s.mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		} else if authorized || !githost {
 			backend.ServeHTTP(counted, r)
 		} else {
 			w.Header().Set("WWW-Authenticate", `Basic realm="githost"`)

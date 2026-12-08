@@ -38,20 +38,19 @@ esac
 work=$(mktemp -d /tmp/qits-deployed-pacts.XXXXXX)
 cd "$work"
 url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
-attempt=1
-while ! curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
-  -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; do
-  if [ "$attempt" -ge 5 ]; then
-    echo "qits-release: could not fetch $package $version" >&2
-    exit 1
-  fi
-  echo "qits-release: could not fetch the qits CLI (attempt $attempt), retrying" >&2
-  attempt=$((attempt + 1))
-  sleep 3
-done
+if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+  -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; then
+  echo "qits-release: could not fetch $package $version" >&2
+  exit 1
+fi
 chmod 755 "$work/qits"
-mkdir "$work/home" "$work/out"
-HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$repo" --out "$work/out" || {
+mkdir "$work/home"
+# Each try starts from an empty output, so no half fetch is kept.
+fetch_pacts() {
+  rm -rf -- "$work/out" && mkdir "$work/out" &&
+    HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$repo" --out "$work/out"
+}
+qits_retry fetch_pacts || {
   echo "qits-release: could not fetch the deployed consumers' pacts for $repo, so its build cannot verify them" >&2
   exit 1
 }

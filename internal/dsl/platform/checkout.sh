@@ -318,7 +318,7 @@ qits_objects() {
   qits_git -C "$1" count-objects -v 2>/dev/null | sed -n 's/^in-pack: //p'
 }
 
-qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
+qits_retry qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
   fetch --quiet --no-tags --no-write-fetch-head -- "$url" "+refs/heads/$branch:refs/fetched" || exit 1
 if [ -n "$mirrored" ] && ! qits_git -C "$fetch" merge-base --is-ancestor "$sha" refs/fetched 2>/dev/null; then
   # The githost's branch does not lead to the commit: the mirror may not answer for it. Its

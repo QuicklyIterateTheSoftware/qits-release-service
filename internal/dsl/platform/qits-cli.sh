@@ -30,18 +30,12 @@ if [ ! -f "$volume/tools/qits/$version/qits" ] || [ ! -x "$volume/tools/qits/$ve
   [ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and the registry reads the qits CLI with one"
   work=$(mktemp -d /tmp/qits-cli.XXXXXX)
   url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
-  attempt=1
-  while ! curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
-    -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; do
-    if [ "$attempt" -ge 5 ]; then
-      rm -rf -- "$work"
-      echo "qits-release: could not fetch $package $version" >&2
-      exit 1
-    fi
-    echo "qits-release: could not fetch the qits CLI (attempt $attempt), retrying" >&2
-    attempt=$((attempt + 1))
-    sleep 3
-  done
+  if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+    -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; then
+    rm -rf -- "$work"
+    echo "qits-release: could not fetch $package $version" >&2
+    exit 1
+  fi
 fi
 unset QITS_TOKEN QITS_TOKEN_SUBJECT
 

@@ -30,6 +30,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$bearer" >> `+f.seen+`/bearer
+echo x >> `+f.seen+`/tries
+if [ "$(wc -l < `+f.seen+`/tries)" -le "${FAKE_CURL_503:-0}" ]; then
+  echo "curl: (22) The requested URL returned error: 503" >&2
+  exit 22
+fi
 [ -z "${FAKE_CURL_FAILS:-}" ]
 `, 0o755)
 	return f
@@ -139,5 +144,25 @@ func TestTheQitsCliIsNotWrittenThroughALink(t *testing.T) {
 				t.Fatalf("written outside the volume: %v", entries)
 			}
 		})
+	}
+}
+
+// A registry that answers 503 for a while (a redeploy) is asked again; one
+// that refuses otherwise is not.
+func TestTheQitsCliFetchOutlastsA503(t *testing.T) {
+	f := newCliFetch(t)
+	out, code := f.run(map[string]string{"FAKE_CURL_503": "2"})
+	if code != 0 || strings.Count(out, "a transient network error; trying again") != 2 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	g := newCliFetch(t)
+	out, code = g.run(map[string]string{"FAKE_CURL_503": "9"})
+	if code == 0 || strings.Count(out, "trying again") != 3 || !strings.Contains(out, "could not fetch") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	h := newCliFetch(t)
+	out, code = h.run(map[string]string{"FAKE_CURL_FAILS": "1"})
+	if code == 0 || strings.Contains(out, "trying again") || h.read("tries") != "x" {
+		t.Fatalf("(%d):\n%s", code, out)
 	}
 }

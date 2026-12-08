@@ -279,6 +279,7 @@ func Render(s PlanStep) string {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}
 	b.WriteString(registryPrologue)
+	b.WriteString(platformScript("retry.sh"))
 	b.WriteString("mkdir -p \"$HOME\" " + CacheDir + "/m2/repository " + CacheDir + "/npm " + CacheDir + "/pnpm " + CacheDir + "/go/mod " + CacheDir + "/go/build " + StateDir + "\n")
 	if GitCredential(s) {
 		b.WriteString(gitCredentialPrologue)
