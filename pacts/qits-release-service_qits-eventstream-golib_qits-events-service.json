@@ -85,6 +85,78 @@
           "qits-trigger": {
             "app": "qits-release-service",
             "kind": "schedule",
+            "schedule": "eventstream.Bus.CatchUp(release-deployments)"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261207.155929"
+          }
+        }
+      },
+      "description": "eventstream.Bus.CatchUp(release-deployments): listEvents (2 names)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no events"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/events/api/events",
+        "query": {
+          "limit": [
+            "200"
+          ],
+          "name": [
+            "DeploymentActive,DeploymentFailed"
+          ],
+          "order": [
+            "asc"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "events": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "listEvents"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
             "schedule": "eventstream.Bus.CatchUp(release-shadow)"
           },
           "qits-via": {
@@ -332,6 +404,75 @@
           ],
           "name": [
             "SCMDeleteBranch,SCMPublishCommit"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "events": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "listEvents"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "eventstream.Bus.initialize(release-deployments)"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261207.155929"
+          }
+        }
+      },
+      "description": "eventstream.Bus.initialize(release-deployments): listEvents (2 names)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no events"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/events/api/events",
+        "query": {
+          "limit": [
+            "1"
+          ],
+          "name": [
+            "DeploymentActive,DeploymentFailed"
           ]
         }
       },

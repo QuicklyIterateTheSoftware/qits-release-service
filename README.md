@@ -164,8 +164,12 @@ roles.
   decision bound to one fold by `mergedSha`, a decline lifted by its own approver. Where this
   service is stricter: an approval needs the fold's verdict `GREEN`, read in the transaction that
   records it; `{repoId}` is checked; a bound agent of another project is refused first.
-- **One replica.** One pass at a time runs in a process. A second replica needs a lock around the
-  pass (a Postgres advisory lock), and the fold's per-request lock and the plan cache made shared.
+- **One driver at a time, across replicas.** `internal/pglock` keeps Postgres session advisory
+  locks (keyed by schema and name, never waited for): the checkout pass (`checkout-pass`), the
+  automations pass (`automations-pass`), the release pass (`release-pass`), each release
+  (`release:<request id>`) and each fold (`fold:<request id>`, beside the in-process lock). Work
+  whose lock another holds is left to it. The plan cache needs no sharing: a commit's plan never
+  changes. The locks of one pool share one connection, held only while a lock is.
 
 ## The release (qits-3379)
 
@@ -180,7 +184,7 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   yet). A request keeps its volume while it is open or `RELEASED`. `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
 - **The release row** (`release_release`, one per request and fold): mode (`SHADOW` or `REAL`),
-  stage (`PLANNED`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,
+  stage (`PLANNED`, `CUTTING`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,
   `SUPERSEDED`), version, Go version, tag, the plan, attempts, the release commit, when it was
   tagged, the publish and deploy gates, main's merge commit. `GET` on a request answers it as
   `release`, beside Java's `version`, `releasedSha`, `mergedToMainAt`, `retryable` and the deploy
@@ -215,6 +219,19 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   The tag (`POST …/tags`) is annotated, named the version, with the commit's message. A taken tag
   stamps a new version, three times at most (Java). The request is `RELEASED` and `SCMRelease`
   goes out.
+- **Safe against two drivers and a stale read.** Each release is driven under its advisory lock,
+  and the row is read again under it. Every write of a release row is conditional on the stage
+  its writer read, and every state change of the request on the state it read; a write that finds
+  either moved writes nothing, and its driver stops. The version is stored first (`CUTTING`, in its
+  own transaction, after the checks) and only then do the commit and the tag leave the service,
+  in a second transaction that checks everything again. A driver that stopped in between finds
+  the stored version: a tag of that name on this release's own commit (the fold when nothing is
+  edited, else one commit on the fold whose message, paths and content are the plan's, read back
+  from the githost) is adopted; a tag on another commit is never moved, and a new version is
+  stamped; a fold branch already at this plan's own commit is taken as it is. Once a tag is out a
+  release only goes forward (Java): a row at `TAGGED` or later is never failed, and a failed
+  publish or deployment keeps the request `RELEASED` for a rerun. The merge into main is safe to
+  ask twice (a commit main holds merges as unchanged).
 - **The publish gate.** A release with artifacts asks the publish phase (`requests.PublishPhase`).
   Until the publish split is built, the stand-in `PublishOwed` keeps it `PUBLISHING`, saying so. A
   release with no artifact passes.
@@ -223,9 +240,17 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   rename it) hears qits-deployments' `DeploymentActive` and `DeploymentFailed` (unprefixed, Java's
   fields: `applicationName`, `version`, `status`, `detail`, `variant`) and matches the release by
   application (`deployments.yml`'s `application:`, else the repository's name) and version (the
-  tag). Active merges the tag into main; failed keeps the request `RELEASED`, `retryable`, with
-  `<status>: <first line of detail>`. A variant's verdict is not read (Java also waits for every
-  declared variant).
+  tag). A verdict counts once: only while the release's verdict is `PENDING`, written in the
+  listener's own transaction with the event's claim, conditional on application, tag and
+  `PENDING`. A replayed or late verdict, one for another version, and one with no version change
+  nothing; only the DEPLOY rerun re-arms a failed one. Active lets the next release pass merge the
+  tag into main; failed keeps the request `RELEASED`, `retryable`, with `<status>: <first line of
+  detail>`. A variant's verdict is not read (Java also waits for every declared variant). Any
+  environment counts, as in Java. The bus does not bind an event's `publisher` to who sent it
+  (qits-events takes `PUT` from `qits:system` and `POST` from admins and desks, and the publisher
+  is the sender's own word), so the listener does not trust a publisher name: it trusts the plain
+  name only (this service's shadow events carry the prefix, and it never publishes a deployment
+  verdict) and the exact match on a `PENDING` release.
 - **The merge into main** is the githost's merge API: target main, the release commit as the one
   source, `Release <tag> is deployed; finalizing refs/heads/<main>`. Then the request is
   `FINALIZED`. A merge the githost does not make is tried again.

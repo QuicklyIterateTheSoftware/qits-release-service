@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -956,5 +957,24 @@ func TestAnEndingStepWithoutALease(t *testing.T) {
 				t.Fatalf("%+v", got)
 			}
 		})
+	}
+}
+
+// A pass another replica holds is left to it.
+func TestAHeldPassIsLeft(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	unlock, ok, err := pglock.For(f.s.DB).Try(f.ctx, "checkout-pass")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	f.pass()
+	if f.view(r.ID).Volume != nil {
+		t.Fatal("a volume asked for under another's lock")
+	}
+	unlock()
+	f.pass()
+	if f.view(r.ID).Volume == nil {
+		t.Fatal("no volume")
 	}
 }

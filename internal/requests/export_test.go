@@ -1,0 +1,49 @@
+package requests
+
+import (
+	"context"
+
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// ErrMoved is errMoved, for the race tests.
+var ErrMoved = errMoved
+
+// PlanRelease plans the release of request id's fold, without driving it.
+func (s *Service) PlanRelease(ctx context.Context, id string) error {
+	r, err := s.queries().GetRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.planRelease(ctx, r)
+}
+
+// Drive drives a release under its lock, as a pass does.
+func (s *Service) Drive(ctx context.Context, requestID, fold string) error {
+	return s.drive(ctx, requestID, fold)
+}
+
+// Advance moves a release as read, with no lock: a stale driver.
+func (s *Service) Advance(ctx context.Context, rel store.ReleaseRelease) error {
+	return s.advance(ctx, rel)
+}
+
+// FailRelease fails a release as read.
+func (s *Service) FailRelease(ctx context.Context, rel store.ReleaseRelease, why string) error {
+	return s.failRelease(ctx, rel, why, true)
+}
+
+// ReadyNow is the hand-over at READY.
+func (s *Service) ReadyNow(ctx context.Context) { passAtReady{s}.Ready(ctx, View{}) }
+
+// MoveState moves request id from the state from to to, as the release does.
+func (s *Service) MoveState(ctx context.Context, id, from, to string) error {
+	r, err := s.queries().GetRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	before, after := r, r
+	before.State, after.State = from, to
+	var box outbox
+	return s.moveState(ctx, s.queries(), before, after, &box)
+}

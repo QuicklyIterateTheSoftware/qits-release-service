@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -181,7 +182,15 @@ func (s *Service) maxAttempts() int32 {
 // Pass does one round of everything owed: volumes, worktrees, plans and
 // steps. It answers the first error the database gave; every other failure
 // is stored on its row and tried again on a later pass.
+//
+// One pass runs at a time across replicas (an advisory lock); a pass that
+// finds one running leaves the work to it.
 func (s *Service) Pass(ctx context.Context) error {
+	unlock, ok, err := pglock.For(s.DB).Try(ctx, "checkout-pass")
+	if err != nil || !ok {
+		return err
+	}
+	defer unlock()
 	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.verdicts, s.revoke} {
 		if err := phase(ctx); err != nil {
 			return err

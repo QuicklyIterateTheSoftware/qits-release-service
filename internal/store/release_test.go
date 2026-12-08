@@ -41,9 +41,14 @@ func TestReleaseRows(t *testing.T) {
 		t.Fatalf("%v %v", live, err)
 	}
 	rel.Stage, rel.DueAt, rel.Attempts, rel.ReleaseSha = "FAILED", ptr(at(10)), 2, ptr("s1")
-	if err := q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, Tag: rel.Tag, Plan: rel.Plan,
-		Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, DueAt: rel.DueAt, UpdatedAt: at(4)}); err != nil {
-		t.Fatal(err)
+	save := store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, Tag: rel.Tag, Plan: rel.Plan,
+		Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, DueAt: rel.DueAt, UpdatedAt: at(4), FromStage: "TAGGED"}
+	if n, err := q.SaveRelease(ctx, save); err != nil || n != 0 {
+		t.Fatal("saved from a stage it is not at", n, err)
+	}
+	save.FromStage = "PLANNED"
+	if n, err := q.SaveRelease(ctx, save); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 	if live, _ = q.ListLiveReleases(ctx, at(3)); len(live) != 0 {
 		t.Fatalf("a failed release is live: %v", live)
@@ -51,8 +56,14 @@ func TestReleaseRows(t *testing.T) {
 	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: "a", State: "FAILED", UpdatedAt: at(5)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: "a", Version: ptr("2026.1.1"), Retryable: true}); err != nil {
-		t.Fatal(err)
+	if n, err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: "a", Version: ptr("x"), Retryable: true, State: "READY"}); err != nil || n != 0 {
+		t.Fatal("written in a state it is not in", n, err)
+	}
+	if n, err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: "a", Version: ptr("2026.1.1"), Retryable: true, State: "FAILED"}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if n, err := q.SetRequestStateFrom(ctx, store.SetRequestStateFromParams{ID: "a", State: "RELEASED", UpdatedAt: at(5), FromState: "READY"}); err != nil || n != 0 {
+		t.Fatal("moved from a state it is not in", n, err)
 	}
 	if retry, err := q.ListReleasesToRetry(ctx, at(5)); err != nil || len(retry) != 0 {
 		t.Fatalf("retried before due: %v %v", retry, err)
@@ -69,6 +80,35 @@ func TestReleaseRows(t *testing.T) {
 	}
 	if others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: "r", ID: "a"}); err != nil || len(others) != 1 || others[0].ID != "b" {
 		t.Fatalf("%v %v", others, err)
+	}
+	// A request cutting its tag is in flight too.
+	if _, err := pool.Exec(ctx, `update release_release set stage = 'CUTTING' where id = $1`, rel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: "r", ID: "b"}); err != nil || len(others) != 1 || others[0].ID != "a" {
+		t.Fatalf("%v %v", others, err)
+	}
+	// A deployment verdict counts once, for exactly its application and
+	// version, while PENDING; the rerun re-arms a failed one.
+	if _, err := pool.Exec(ctx, `update release_release set stage = 'DEPLOYING', deploy_state = 'PENDING', application = 'app' where id = $1`, rel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if deploying, err := q.ListReleasesDeploying(ctx, store.ListReleasesDeployingParams{Tag: rel.Tag, Application: ptr("app")}); err != nil || len(deploying) != 1 {
+		t.Fatalf("%v %v", deploying, err)
+	}
+	verdict := store.SetReleaseDeployParams{ID: rel.ID, Tag: "1.1.1", Application: ptr("app"), DeployState: ptr("FAILED"), UpdatedAt: at(7)}
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 0 {
+		t.Fatal("another version counted")
+	}
+	verdict.Tag = rel.Tag
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
+		t.Fatal("the verdict did not count")
+	}
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 0 {
+		t.Fatal("a verdict counted twice")
+	}
+	if n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, UpdatedAt: at(8)}); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 	if mirror, err := q.IsShadowMirror(ctx, ptr("a")); err != nil || mirror {
 		t.Fatalf("%v %v", mirror, err)

@@ -34,3 +34,18 @@ func GoVersion(version string) (string, error) {
 	}
 	return fmt.Sprintf("v0.%s%02d%02d.%s", m[1], month, day, m[3]), nil
 }
+
+// TimeOf is the moment a version was stamped at, the inverse of Stamp: a
+// stored version re-made into the same plan. false when version is no
+// stamp of a real moment.
+func TimeOf(version string) (time.Time, bool) {
+	m := stampRule.FindStringSubmatch(version)
+	if m == nil {
+		return time.Time{}, false
+	}
+	year, _ := strconv.Atoi(m[1])
+	md, _ := strconv.Atoi(m[2])
+	hms, _ := strconv.Atoi(m[3])
+	t := time.Date(year, time.Month(md/100), md%100, hms/10000, hms/100%100, hms%100, 0, time.UTC)
+	return t, Stamp(t) == version
+}

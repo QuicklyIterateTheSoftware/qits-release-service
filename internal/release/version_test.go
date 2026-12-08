@@ -34,3 +34,16 @@ func TestGoVersion(t *testing.T) {
 		}
 	}
 }
+
+// TimeOf is Stamp's inverse; a version of no real moment is none.
+func TestTimeOf(t *testing.T) {
+	at := time.Date(2026, 7, 31, 9, 30, 59, 0, time.UTC)
+	if got, ok := release.TimeOf(release.Stamp(at)); !ok || !got.Equal(at) {
+		t.Fatal(got, ok)
+	}
+	for _, v := range []string{"2026.1332.0", "2026.231.0", "2026.101.250000", "1.2", "2026.101.06"} {
+		if _, ok := release.TimeOf(v); ok {
+			t.Error(v)
+		}
+	}
+}

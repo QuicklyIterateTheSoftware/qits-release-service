@@ -158,7 +158,10 @@ func (q *Queries) IsShadowMirror(ctx context.Context, releaseRequestID *string) 
 }
 
 const listInFlightReleasesOfRepository = `-- name: ListInFlightReleasesOfRepository :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where repo_id = $1 and state = 'RELEASED' and id <> $2 order by created_at
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_request r where r.repo_id = $1 and r.id <> $2
+  and (r.state = 'RELEASED' or exists (select 1 from release_release rr
+       where rr.request_id = r.id and rr.fold_sha = r.merged_sha and rr.stage = 'CUTTING'))
+order by r.created_at
 `
 
 type ListInFlightReleasesOfRepositoryParams struct {
@@ -166,8 +169,8 @@ type ListInFlightReleasesOfRepositoryParams struct {
 	ID     string
 }
 
-// The released requests of a repository that are not finalized: one
-// release at a time (Java inFlightReleasesOf).
+// The other requests of a repository whose release is under way: RELEASED
+// and not finalized (Java inFlightReleasesOf), or cutting its tag.
 func (q *Queries) ListInFlightReleasesOfRepository(ctx context.Context, arg ListInFlightReleasesOfRepositoryParams) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, listInFlightReleasesOfRepository, arg.RepoID, arg.ID)
 	if err != nil {
@@ -429,11 +432,31 @@ func (q *Queries) ListReleasesToRetry(ctx context.Context, now time.Time) ([]Rel
 	return items, nil
 }
 
-const saveRelease = `-- name: SaveRelease :exec
+const rearmReleaseDeploy = `-- name: RearmReleaseDeploy :execrows
+update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
+where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED'
+`
+
+type RearmReleaseDeployParams struct {
+	ID           int64
+	DeployDetail *string
+	UpdatedAt    time.Time
+}
+
+// The DEPLOY rerun: a failed deployment waits for a new verdict.
+func (q *Queries) RearmReleaseDeploy(ctx context.Context, arg RearmReleaseDeployParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rearmReleaseDeploy, arg.ID, arg.DeployDetail, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveRelease = `-- name: SaveRelease :execrows
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
     deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18
-where id = $1
+where id = $1 and stage = $19
 `
 
 type SaveReleaseParams struct {
@@ -455,10 +478,13 @@ type SaveReleaseParams struct {
 	Detail        *string
 	DueAt         *time.Time
 	UpdatedAt     time.Time
+	FromStage     string
 }
 
-func (q *Queries) SaveRelease(ctx context.Context, arg SaveReleaseParams) error {
-	_, err := q.db.Exec(ctx, saveRelease,
+// Saves a release row only while it stands at the stage its writer read
+// (@from): no row means another driver moved it.
+func (q *Queries) SaveRelease(ctx context.Context, arg SaveReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveRelease,
 		arg.ID,
 		arg.Stage,
 		arg.Version,
@@ -477,8 +503,12 @@ func (q *Queries) SaveRelease(ctx context.Context, arg SaveReleaseParams) error 
 		arg.Detail,
 		arg.DueAt,
 		arg.UpdatedAt,
+		arg.FromStage,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setDeployHold = `-- name: SetDeployHold :exec
@@ -518,38 +548,85 @@ func (q *Queries) SetReleaseApplication(ctx context.Context, arg SetReleaseAppli
 	return err
 }
 
-const setReleaseDeploy = `-- name: SetReleaseDeploy :exec
-update release_release set deploy_state = $2, deploy_detail = $3, due_at = null, updated_at = $4 where id = $1
+const setReleaseDeploy = `-- name: SetReleaseDeploy :execrows
+update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
+where id = $1 and stage = 'DEPLOYING' and deploy_state = 'PENDING' and tag = $2 and application = $6
 `
 
 type SetReleaseDeployParams struct {
 	ID           int64
+	Tag          string
 	DeployState  *string
 	DeployDetail *string
 	UpdatedAt    time.Time
+	Application  *string
 }
 
-func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployParams) error {
-	_, err := q.db.Exec(ctx, setReleaseDeploy,
+// A deployment verdict counts once, for the release waiting for exactly
+// this application at exactly this version, while its verdict is PENDING.
+func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setReleaseDeploy,
 		arg.ID,
+		arg.Tag,
 		arg.DeployState,
 		arg.DeployDetail,
 		arg.UpdatedAt,
+		arg.Application,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const setRequestRelease = `-- name: SetRequestRelease :exec
-update release_request set version = $2, retryable = $3 where id = $1
+const setRequestRelease = `-- name: SetRequestRelease :execrows
+update release_request set version = $2, retryable = $3 where id = $1 and state = $4
 `
 
 type SetRequestReleaseParams struct {
 	ID        string
 	Version   *string
 	Retryable bool
+	State     string
 }
 
-func (q *Queries) SetRequestRelease(ctx context.Context, arg SetRequestReleaseParams) error {
-	_, err := q.db.Exec(ctx, setRequestRelease, arg.ID, arg.Version, arg.Retryable)
-	return err
+// Only while the request stands in the state its writer read.
+func (q *Queries) SetRequestRelease(ctx context.Context, arg SetRequestReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setRequestRelease,
+		arg.ID,
+		arg.Version,
+		arg.Retryable,
+		arg.State,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setRequestStateFrom = `-- name: SetRequestStateFrom :execrows
+update release_request set state = $2, detail = $3, updated_at = $4 where id = $1 and state = $5
+`
+
+type SetRequestStateFromParams struct {
+	ID        string
+	State     string
+	Detail    *string
+	UpdatedAt time.Time
+	FromState string
+}
+
+// A state change of the release, only from the state its writer read.
+func (q *Queries) SetRequestStateFrom(ctx context.Context, arg SetRequestStateFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setRequestStateFrom,
+		arg.ID,
+		arg.State,
+		arg.Detail,
+		arg.UpdatedAt,
+		arg.FromState,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

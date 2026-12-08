@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -158,6 +159,11 @@ func (s *Service) log() *slog.Logger {
 // Pass decides the folds that have no decision yet and drives every kind
 // under way. A githost that does not answer leaves a fold to a later pass.
 func (s *Service) Pass(ctx context.Context) error {
+	unlock, ok, err := pglock.For(s.DB).Try(ctx, "automations-pass")
+	if err != nil || !ok {
+		return err
+	}
+	defer unlock()
 	todo, err := s.q().ListFoldsToDecide(ctx, s.States)
 	if err != nil {
 		return err

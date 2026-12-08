@@ -241,6 +241,14 @@ func (g *Githost) Tag(repo, name string) string {
 	return g.tags[repo][name]
 }
 
+// MoveTag points a tag at another commit, as someone else's tag of that
+// name would.
+func (g *Githost) MoveTag(repo, name, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tags[repo][name] = sha
+}
+
 // Committed are the files a commit API call wrote in commit sha.
 func (g *Githost) Committed(sha string) map[string]string {
 	g.mu.Lock()
@@ -297,7 +305,12 @@ func (g *Githost) file(w http.ResponseWriter, r *http.Request) {
 	if g.fixed(w, ReadFile) {
 		return
 	}
-	content, ok := g.files[r.PathValue("id")][r.URL.Query().Get("path")]
+	repo, path := r.PathValue("id"), r.URL.Query().Get("path")
+	content, ok := g.files[repo][path]
+	// A file a commit written through the fake wrote reads as written there.
+	if written, at := g.committed[g.rev(repo, r.URL.Query().Get("rev"))][path]; at {
+		content, ok = written, true
+	}
 	if !ok {
 		answer(w, http.StatusNotFound, map[string]string{"error": "not-found"})
 		return

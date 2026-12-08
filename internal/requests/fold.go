@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -46,6 +47,12 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	mu, _ := s.folding.LoadOrStore(id, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
+	// Across replicas: a fold another process is making stays owed here.
+	unlock, held, err := pglock.For(s.DB).Try(ctx, "fold:"+id)
+	if err != nil || !held {
+		return err == nil, err
+	}
+	defer unlock()
 
 	q := s.queries()
 	started, err := q.Clock(ctx)

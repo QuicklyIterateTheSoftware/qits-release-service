@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -34,6 +35,7 @@ const (
 	ModeReal   = "REAL"
 
 	StagePlanned    = "PLANNED"
+	StageCutting    = "CUTTING"
 	StageTagged     = "TAGGED"
 	StagePublishing = "PUBLISHING"
 	StageDeploying  = "DEPLOYING"
@@ -61,6 +63,8 @@ type ReleaseGithost interface {
 	release.Githost
 	Commit(ctx context.Context, repoID string, c githost.CommitFiles) (githost.Committed, error)
 	CreateTag(ctx context.Context, repoID string, t githost.NewTag) (string, error)
+	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
+	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 }
 
 // PublishPhase runs a tagged release's publish phase on the request's
@@ -105,21 +109,32 @@ func (s *Service) publishPhase() PublishPhase {
 	return PublishOwed{}
 }
 
+// errMoved means a release row or its request is no longer where the
+// writer read it: another driver moved it. The write is not made, and the
+// writer does nothing more.
+var errMoved = errors.New("the release moved under its driver")
+
 // ReleasePass drives every release one step: it plans the release of each
-// READY fold that has none, and moves each live release on. A release
-// whose githost does not answer waits for a later pass; only a database
-// failure ends the pass.
+// READY fold that has none, and moves each live release on. One pass runs
+// at a time across replicas (an advisory lock); a pass that finds one
+// running leaves the work to it. A release whose githost does not answer
+// waits for a later pass; only a database failure ends the pass.
 func (s *Service) ReleasePass(ctx context.Context) error {
 	if s.Releases == nil {
 		return nil
 	}
+	unlock, ok, err := pglock.For(s.DB).Try(ctx, "release-pass")
+	if err != nil || !ok {
+		return err
+	}
+	defer unlock()
 	q := s.queries()
 	ready, err := q.ListReadyWithoutRelease(ctx)
 	if err != nil {
 		return err
 	}
 	for _, r := range ready {
-		if err := s.planRelease(ctx, r); err != nil {
+		if err := s.planRelease(ctx, r); err != nil && !errors.Is(err, errMoved) {
 			return err
 		}
 	}
@@ -132,25 +147,43 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 		return err
 	}
 	for _, rel := range append(live, retry...) {
-		if err := s.drive(ctx, rel); err != nil {
+		if err := s.drive(ctx, rel.RequestID, rel.FoldSha); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// drive moves a release on, stage after stage, until it waits: after an
-// approval the release goes on at once.
-func (s *Service) drive(ctx context.Context, rel store.ReleaseRelease) error {
+// drive moves the release of a request's fold on, stage after stage, until
+// it waits: after an approval the release goes on at once. One driver per
+// request at a time, across replicas: a release another driver holds is
+// left to it. The row is read again under the lock, never trusted from a
+// listing.
+func (s *Service) drive(ctx context.Context, requestID, fold string) error {
+	unlock, ok, err := pglock.For(s.DB).Try(ctx, "release:"+requestID)
+	if err != nil || !ok {
+		return err
+	}
+	defer unlock()
+	q := s.queries()
+	rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: requestID, FoldSha: fold})
+	if err != nil {
+		return err
+	}
 	for range 8 {
-		if err := s.advance(ctx, rel); err != nil {
-			return err
+		err := s.advance(ctx, rel)
+		if errors.Is(err, errMoved) {
+			s.log().Info("a release moved under its driver; it is left where it is", "request", requestID)
+			return nil
 		}
-		next, err := s.queries().GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: rel.RequestID, FoldSha: rel.FoldSha})
 		if err != nil {
 			return err
 		}
-		if next.Stage == rel.Stage || next.Stage == StageFailed || next.DueAt != nil && next.DueAt.After(now()) {
+		next, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: requestID, FoldSha: fold})
+		if err != nil {
+			return err
+		}
+		if next.Stage == rel.Stage && next.Attempts == rel.Attempts || next.Stage == StageFailed || next.DueAt != nil && next.DueAt.After(now()) {
 			return nil
 		}
 		rel = next
@@ -191,7 +224,7 @@ func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error
 	}
 	if detail != "" {
 		rel.Detail = ptr(detail)
-		if err := s.saveRelease(ctx, q, rel); err != nil {
+		if err := s.saveRelease(ctx, q, stage, rel); err != nil {
 			return err
 		}
 	}
@@ -224,7 +257,7 @@ func (s *Service) advance(ctx context.Context, rel store.ReleaseRelease) error {
 		return nil
 	}
 	switch rel.Stage {
-	case StagePlanned, StageFailed:
+	case StagePlanned, StageCutting, StageFailed:
 		return s.tag(ctx, r, rel)
 	case StageTagged, StagePublishing:
 		return s.publish(ctx, r, rel)
@@ -243,74 +276,339 @@ func planOf(rel store.ReleaseRelease) release.Plan {
 	return p
 }
 
-// tag makes the release commit and cuts the tag, under the repository's
-// lock, after checking again in the same transaction that the request is
-// READY at exactly this fold, that every gate passed on it, that main has
-// not moved since the fold took it, and that no other release of the
-// repository is in flight. The request is RELEASED once the tag is cut.
+// What the githost holds under a release's tag name.
+const (
+	tagAbsent = iota
+	tagOurs
+	tagForeign
+)
+
+// tag makes the release commit and cuts the tag in two steps, each under
+// the repository's lock and with every check made again in its own
+// transaction: that the request is READY (or FAILED, for a retry) at
+// exactly this fold, that every gate passed on it, that main has not moved
+// since the fold took it, and that no other release of the repository is
+// under way.
+//
+// First the version is stamped and stored (CUTTING), before anything
+// leaves the service. Then the commit and the tag are made and the request
+// is RELEASED. A driver that stopped between the two finds the stored
+// version: a tag of that name on this release's own commit is adopted, as
+// the release it is (Java: once the tag exists, nothing after it may
+// pretend it does not); a tag on another commit is never moved, and a new
+// version is stamped instead.
 func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.Stage == StageFailed && r.State != Failed {
 		return nil
+	}
+	restamp := false
+	if rel.Attempts > 0 {
+		held, sha, err := s.ownTag(ctx, r, rel)
+		switch {
+		case err != nil:
+			return s.waitRelease(ctx, rel, "The githost did not answer whether the tag "+rel.Tag+" is out: "+err.Error())
+		case held == tagOurs:
+			return s.tagged(ctx, rel, sha)
+		case held == tagForeign:
+			restamp = true
+		}
 	}
 	mainHead, err := s.Githost.Branch(ctx, r.RepoID, r.MainBranch)
 	if err != nil {
 		return s.waitRelease(ctx, rel, "The githost did not answer where main stands: "+err.Error())
 	}
+	for stamps := 0; ; {
+		if rel.Stage != StageCutting || restamp {
+			if stamps == releaseAttempts {
+				return s.failRelease(ctx, rel, fmt.Sprintf("every one of %d stamped versions was already tagged", releaseAttempts), true)
+			}
+			stamps++
+			refusal, retryable, err := s.stamp(ctx, &rel, mainHead.SHA)
+			if err != nil || refusal != "" {
+				if err == nil {
+					err = s.failRelease(ctx, rel, refusal, retryable)
+				}
+				return err
+			}
+			if rel.Stage != StageCutting {
+				return nil
+			}
+		}
+		// A name another commit holds: someone released this second. A
+		// new version is stamped (at most releaseAttempts); the tag that
+		// is out is never moved.
+		taken, err := s.cut(ctx, rel, mainHead.SHA)
+		if err != nil || !taken {
+			return err
+		}
+		restamp = true
+	}
+}
+
+// stamp checks that rel may release now and stores its version, CUTTING.
+// A release that waits or was superseded is saved as such, with no
+// refusal.
+func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead string) (refusal string, retryable bool, err error) {
+	r, err := s.queries().GetRequest(ctx, rel.RequestID)
+	if err != nil {
+		return "", false, err
+	}
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, why, err := s.checked(ctx, q, rel, mainHead)
+		if err != nil || why != "" {
+			refusal, retryable = why, true
+			return err
+		}
+		if wait, err := s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
+			if wait != "" {
+				from := rel.Stage
+				rel.Detail, rel.DueAt = ptr(wait), ptr(now().Add(releaseRetry))
+				return s.saveRelease(ctx, q, from, *rel)
+			}
+			return err
+		}
+		in := release.Input{RepoID: cur.RepoID, QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: now()}
+		if rel.Attempts > 0 || rel.Stage == StageFailed {
+			in.At = laterThan(rel.Version, now())
+		}
+		fresh, err := release.Make(ctx, s.Releases, in)
+		switch {
+		case errors.Is(err, release.ErrRead):
+			refusal, retryable = "the githost could not be read: "+err.Error(), true
+			return nil
+		case err != nil:
+			refusal = err.Error()
+			return nil
+		case !sameEdits(planOf(*rel), fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
+			refusal = "the fold's manifests read differently than when the release was planned"
+			return nil
+		}
+		from := rel.Stage
+		rel.Stage, rel.Attempts, rel.Detail, rel.DueAt = StageCutting, rel.Attempts+1, nil, nil
+		rel.Version, rel.Tag, rel.GoVersion = fresh.Version, fresh.Tag, ptr(fresh.GoVersion)
+		rel.Plan, _ = json.Marshal(fresh)
+		return s.saveRelease(ctx, q, from, *rel)
+	})
+	return refusal, retryable, err
+}
+
+// checked reads the request in q and says why rel may not release now; ""
+// lets it. A request that moved to another fold supersedes rel (saved).
+func (s *Service) checked(ctx context.Context, q *store.Queries, rel *store.ReleaseRelease, mainHead string) (store.ReleaseRequest, string, error) {
+	cur, err := q.GetRequest(ctx, rel.RequestID)
+	if err != nil {
+		return cur, "", err
+	}
+	if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha {
+		from := rel.Stage
+		rel.Stage, rel.Detail = StageSuperseded, ptr("The request moved to another fold before the tag.")
+		return cur, "", s.saveRelease(ctx, q, from, *rel)
+	}
+	why, err := s.bound(ctx, q, cur, *rel, mainHead)
+	return cur, why, err
+}
+
+// cut writes the release commit and the tag of a CUTTING release, after
+// checking again, and makes the request RELEASED. taken: another commit
+// holds the tag's name, and nothing was recorded.
+func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead string) (taken bool, err error) {
+	r, err := s.queries().GetRequest(ctx, rel.RequestID)
+	if err != nil {
+		return false, err
+	}
 	var box outbox
-	var released *store.ReleaseRequest
 	var refusal string
-	var retryable bool
+	var retryable, released bool
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, why, err := s.checked(ctx, q, &rel, mainHead)
+		if err != nil || why != "" || rel.Stage == StageSuperseded {
+			refusal, retryable = why, true
+			return err
+		}
+		p, why, again := s.stamped(ctx, cur, rel)
+		if why != "" {
+			refusal, retryable = why, again
+			return nil
+		}
+		commit, why, again := s.commit(ctx, cur, rel, p)
+		if why != "" {
+			refusal, retryable = why, again
+			return nil
+		}
+		_, err = s.Releases.CreateTag(ctx, cur.RepoID, githost.NewTag{Name: rel.Tag, SHA: commit, Message: p.Message,
+			Author: releaseAuthor, ProjectID: cur.ProjectID, RepoName: text(cur.RepoName)})
+		if errors.Is(err, githost.ErrTagExists) {
+			held, sha, rerr := s.ownTag(ctx, cur, rel)
+			switch {
+			case rerr != nil:
+				refusal, retryable = "the githost did not answer whose the tag "+rel.Tag+" is: "+rerr.Error(), true
+				return nil
+			case held != tagOurs:
+				taken = true
+				return nil
+			}
+			commit, err = sha, nil
+		}
+		if err != nil {
+			refusal, retryable = "the githost did not cut the tag: "+err.Error(), true
+			return nil
+		}
+		released = true
+		return s.release(ctx, q, cur, rel, commit, &box)
+	})
+	if err != nil || taken {
+		return taken, err
+	}
+	if refusal != "" {
+		return false, s.failRelease(ctx, rel, refusal, retryable)
+	}
+	box.send(ctx)
+	if released {
+		s.announceTagged(ctx, rel.RequestID, rel.FoldSha)
+	}
+	return false, nil
+}
+
+// stamped is the plan rel stored its version for, made again from the
+// fold at the moment the version names, with the content to commit (the
+// stored plan keeps only each edit's size and hash). It must be the stored
+// plan exactly; why says why not, again whether a later pass may try.
+func (s *Service) stamped(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (release.Plan, string, bool) {
+	at, ok := release.TimeOf(rel.Version)
+	if !ok {
+		return release.Plan{}, "the stored version " + rel.Version + " is no release version", false
+	}
+	p, err := release.Make(ctx, s.Releases, release.Input{RepoID: r.RepoID, QualifiedID: r.QualifiedID, FoldSha: rel.FoldSha, At: at})
+	switch {
+	case errors.Is(err, release.ErrRead):
+		return p, "the githost could not be read: " + err.Error(), true
+	case err != nil:
+		return p, err.Error(), false
+	case p.Version != rel.Version || p.Tag != rel.Tag || !slices.Equal(p.Edits, planOf(rel).Edits):
+		return p, "the fold's manifests read differently than when the version " + rel.Version + " was stamped", false
+	}
+	return p, "", false
+}
+
+// release records in q that cur's release rel is out at commit: the
+// request RELEASED with the version, the row TAGGED.
+func (s *Service) release(ctx context.Context, q *store.Queries, cur store.ReleaseRequest, rel store.ReleaseRelease, commit string, box *outbox) error {
+	if cur.State != Ready && cur.State != Failed {
+		return errMoved
+	}
+	if err := s.setRequestRelease(ctx, q, cur, &rel.Version, false); err != nil {
+		return err
+	}
+	after := cur
+	after.State, after.Detail, after.Version, after.Retryable = Released, nil, &rel.Version, false
+	if err := s.moveState(ctx, q, cur, after, box); err != nil {
+		return err
+	}
+	from := rel.Stage
+	rel.Stage, rel.ReleaseSha, rel.TaggedAt, rel.Detail, rel.DueAt = StageTagged, &commit, ptr(now()), nil, nil
+	return s.saveRelease(ctx, q, from, rel)
+}
+
+// tagged adopts the tag this release already cut, found by a driver that
+// stopped before it recorded it.
+func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit string) error {
+	r, err := s.queries().GetRequest(ctx, rel.RequestID)
+	if err != nil {
+		return err
+	}
+	var box outbox
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
 		}
 		if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha {
-			rel.Stage, rel.Detail = StageSuperseded, ptr("The request moved to another fold before the tag.")
-			return s.saveRelease(ctx, q, rel)
+			// The tag is out and the request moved on: it is not undone,
+			// and not taken for the new fold. A person decides.
+			from := rel.Stage
+			rel.Detail = ptr("The tag " + rel.Tag + " of this release is out, and the request moved to another fold since.")
+			return s.saveRelease(ctx, q, from, rel)
 		}
-		if why, err := s.bound(ctx, q, cur, rel, mainHead.SHA); err != nil || why != "" {
-			refusal, retryable = why, true
-			return err
-		}
-		if wait, err := s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
-			if wait != "" {
-				rel.Detail, rel.DueAt = ptr(wait), ptr(now().Add(releaseRetry))
-				return s.saveRelease(ctx, q, rel)
-			}
-			return err
-		}
-		sha, version, why, again, err := s.cut(ctx, cur, &rel)
-		if err != nil || why != "" {
-			refusal, retryable = why, again
-			return err
-		}
-		after := cur
-		after.State, after.Detail, after.Version, after.Retryable = Released, nil, &version, false
-		if err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: cur.ID, Version: &version, Retryable: false}); err != nil {
-			return err
-		}
-		if err := s.saveState(ctx, q, cur, after, &box); err != nil {
-			return err
-		}
-		rel.Stage, rel.ReleaseSha, rel.TaggedAt, rel.Detail, rel.DueAt = StageTagged, &sha, ptr(now()), nil, nil
-		if err := s.saveRelease(ctx, q, rel); err != nil {
-			return err
-		}
-		released = &after
-		return nil
+		return s.release(ctx, q, cur, rel, commit, &box)
 	})
 	if err != nil {
 		return err
 	}
-	if refusal != "" {
-		return s.failRelease(ctx, rel, refusal, retryable)
-	}
 	box.send(ctx)
-	if released != nil {
-		s.announceRelease(ctx, *released, rel)
-	}
+	s.announceTagged(ctx, rel.RequestID, rel.FoldSha)
 	return nil
+}
+
+// ownTag says what the githost holds under rel's tag name: nothing, this
+// release's own commit (its SHA), or another commit. Its own commit is the
+// fold itself when the plan edits nothing, else the one commit on the fold
+// whose message and files are exactly the plan's, read back from the
+// githost.
+func (s *Service) ownTag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (int, string, error) {
+	tags, err := s.Releases.TagList(ctx, r.RepoID)
+	if err != nil {
+		return 0, "", err
+	}
+	i := slices.IndexFunc(tags, func(t githost.Tag) bool { return t.Name == rel.Tag })
+	if i < 0 {
+		return tagAbsent, "", nil
+	}
+	sha := tags[i].CommitSha
+	p, why, _ := s.stamped(ctx, r, rel)
+	if why != "" {
+		return 0, "", errors.New(why)
+	}
+	ours, err := s.isOwnCommit(ctx, r, rel, p, sha)
+	if err != nil {
+		return 0, "", err
+	}
+	if ours {
+		return tagOurs, sha, nil
+	}
+	return tagForeign, "", nil
+}
+
+// isOwnCommit says whether sha is the release commit of plan p on rel's
+// fold: the fold when p edits nothing; else one commit whose one parent is
+// the fold, whose message is p's, and whose changed files are p's, with
+// p's content.
+func (s *Service) isOwnCommit(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan, sha string) (bool, error) {
+	if len(p.Edits) == 0 {
+		return sha == rel.FoldSha, nil
+	}
+	log, err := s.Releases.Log(ctx, r.RepoID, sha, rel.FoldSha)
+	if err != nil {
+		return false, err
+	}
+	if log.Truncated || len(log.Commits) != 1 || log.Commits[0].Hash != sha ||
+		!slices.Equal(log.Commits[0].Parents, []string{rel.FoldSha}) || strings.TrimSpace(log.Commits[0].Message) != strings.TrimSpace(p.Message) {
+		return false, nil
+	}
+	changes, err := s.Githost.Changes(ctx, r.RepoID, sha, rel.FoldSha)
+	if err != nil {
+		return false, err
+	}
+	var paths, want []string
+	for _, f := range changes.Files {
+		paths = append(paths, f.Path)
+	}
+	for _, e := range p.Edits {
+		want = append(want, e.Path)
+	}
+	slices.Sort(paths)
+	if changes.Truncated || !slices.Equal(paths, want) {
+		return false, nil
+	}
+	for path, content := range p.Content() {
+		got, err := s.Githost.File(ctx, r.RepoID, sha, path)
+		if err != nil {
+			return false, err
+		}
+		if got != content {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // bound says why r may not release rel's fold now: it is not READY (or
@@ -351,8 +649,9 @@ func (s *Service) bound(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	return "", nil
 }
 
-// releaseInFlight says what r waits for: another release of the repository that
-// is not finalized (Java inFlightReleasesOf). "" when none.
+// releaseInFlight says what r waits for: another release of the
+// repository that is cutting its tag or not finalized (Java
+// inFlightReleasesOf). "" when none.
 func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (string, error) {
 	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: r.RepoID, ID: r.ID})
 	if err != nil || len(others) == 0 {
@@ -361,52 +660,13 @@ func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store
 	return fmt.Sprintf("Waiting for %s (%s) to finalize", others[0].QualifiedID, text(others[0].Version)), nil
 }
 
-// cut writes the release commit onto the fold branch and the tag. A taken
-// tag stamps a new version, up to releaseAttempts times. why says why it
-// did not happen; again whether a later pass may try.
-func (s *Service) cut(ctx context.Context, r store.ReleaseRequest, rel *store.ReleaseRelease) (sha, version, why string, again bool, err error) {
-	for {
-		p := planOf(*rel)
-		in := release.Input{RepoID: r.RepoID, QualifiedID: r.QualifiedID, FoldSha: rel.FoldSha, At: now()}
-		if rel.Attempts > 0 || rel.Stage == StageFailed {
-			in.At = laterThan(rel.Version, now())
-		}
-		fresh, err := release.Make(ctx, s.Releases, in)
-		switch {
-		case errors.Is(err, release.ErrRead):
-			return "", "", "the githost could not be read: " + err.Error(), true, nil
-		case err != nil:
-			return "", "", err.Error(), false, nil
-		case !sameEdits(p, fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
-			return "", "", "the fold's manifests read differently than when the release was planned", false, nil
-		}
-		rel.Attempts++
-		rel.Version, rel.Tag, rel.GoVersion = fresh.Version, fresh.Tag, ptr(fresh.GoVersion)
-		rel.Plan, _ = json.Marshal(fresh)
-		commit, why, again := s.commit(ctx, r, *rel, fresh)
-		if why != "" {
-			return "", "", why, again, nil
-		}
-		rel.ReleaseSha = &commit
-		_, err = s.Releases.CreateTag(ctx, r.RepoID, githost.NewTag{Name: fresh.Tag, SHA: commit, Message: fresh.Message,
-			Author: releaseAuthor, ProjectID: r.ProjectID, RepoName: text(r.RepoName)})
-		switch {
-		case err == nil:
-			return commit, fresh.Version, "", false, nil
-		case errors.Is(err, githost.ErrTagExists) && rel.Attempts < releaseAttempts:
-			continue
-		case errors.Is(err, githost.ErrTagExists):
-			return "", "", fmt.Sprintf("every one of %d stamped versions was already tagged", releaseAttempts), true, nil
-		}
-		return "", "", "the githost did not cut the tag: " + err.Error(), true, nil
-	}
-}
-
 // commit writes the release commit: the plan's edits onto the fold, as one
 // commit whose parent is the fold, while the fold branch stands at the
-// fold or at this release's own earlier commit. Then it proves it: the
-// branch stands at the commit, the commit's one parent is the fold, and it
-// changes exactly the planned paths. A fold with no edit is tagged itself.
+// fold or at this release's own earlier commit. A branch that already
+// stands at this plan's own commit (a driver stopped after writing it) is
+// taken as it is. Then it proves it: the branch stands at the commit, the
+// commit's one parent is the fold, and it changes exactly the planned
+// paths. A fold with no edit is tagged itself.
 func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) (sha, why string, again bool) {
 	if len(p.Edits) == 0 {
 		return rel.FoldSha, "", false
@@ -419,6 +679,13 @@ func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.
 	if head.SHA != rel.FoldSha {
 		if !ownCommit(head, rel.FoldSha) {
 			return "", "the fold branch moved past the gated fold " + short(rel.FoldSha) + ", so it is not released; the request re-gates on the new fold", true
+		}
+		ours, err := s.isOwnCommit(ctx, r, rel, p, head.SHA)
+		if err != nil {
+			return "", "the githost did not answer what the fold branch holds: " + err.Error(), true
+		}
+		if ours {
+			return head.SHA, "", false
 		}
 		expected = head.SHA
 	}
@@ -484,6 +751,21 @@ func laterThan(version string, at time.Time) time.Time {
 	return at
 }
 
+// announceTagged publishes SCMRelease for the tag a release just cut, as
+// recorded.
+func (s *Service) announceTagged(ctx context.Context, requestID, fold string) {
+	q := s.queries()
+	r, err := q.GetRequest(ctx, requestID)
+	if err != nil {
+		return
+	}
+	rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: requestID, FoldSha: fold})
+	if err != nil || rel.TaggedAt == nil {
+		return
+	}
+	s.announceRelease(ctx, r, rel)
+}
+
 // announceRelease publishes SCMRelease for a tag just cut.
 func (s *Service) announceRelease(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) {
 	project := r.ProjectID
@@ -513,8 +795,11 @@ func (s *Service) priorityOf(ctx context.Context, id string) (string, error) {
 }
 
 // publish asks the publish phase how the tagged release stands, and moves
-// it to the deploy gate once every artifact is published.
+// it to the deploy gate once every artifact is published. A failed publish
+// keeps the release TAGGED and the request RELEASED: the tag is out, so
+// the release only goes forward (a PUBLISH rerun).
 func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
+	from := rel.Stage
 	p := planOf(rel)
 	state, detail := PhasePassed, "Nothing to publish: release.yml declares no artifact."
 	if len(p.Artifacts) > 0 {
@@ -529,7 +814,7 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		deployments, deploys, err := s.deploys(ctx, r, rel)
 		if err != nil {
 			rel.Detail, rel.DueAt = ptr(clip("The githost did not answer whether the tag deploys: "+err.Error())), ptr(now().Add(releaseRetry))
-			return s.saveRelease(ctx, s.queries(), rel)
+			return s.saveRelease(ctx, s.queries(), from, rel)
 		}
 		rel.Stage, rel.Detail, rel.DueAt = StageMerging, nil, nil
 		if deploys {
@@ -544,7 +829,7 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	default:
 		rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
 	}
-	return s.saveRelease(ctx, s.queries(), rel)
+	return s.saveRelease(ctx, s.queries(), from, rel)
 }
 
 // deploys says whether the tag declares a deployment (Java: the deploy gate
@@ -562,15 +847,16 @@ func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store
 // DEPLOY rerun (Java).
 func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.DeployState == nil || *rel.DeployState != PhasePassed {
-		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && !r.Retryable {
+		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && !r.Retryable && r.State == Released {
 			// The request stays RELEASED with the reason; a DEPLOY rerun
 			// is the way on (Java).
-			return s.queries().SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: r.ID, Version: r.Version, Retryable: true})
+			return s.setRequestRelease(ctx, s.queries(), r, r.Version, true)
 		}
 		return nil
 	}
+	from := rel.Stage
 	rel.Stage = StageMerging
-	if err := s.saveRelease(ctx, s.queries(), rel); err != nil {
+	if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
 		return err
 	}
 	return s.mergeToMain(ctx, r, rel)
@@ -578,7 +864,8 @@ func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel sto
 
 // mergeToMain merges the tagged commit into main through the githost and
 // finalizes the request (Java ReleaseFinalization.merge). A merge the
-// githost does not make waits for a later pass.
+// githost does not make waits for a later pass. The merge is safe to ask
+// twice: a commit main already holds merges as unchanged.
 func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	var box outbox
 	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
@@ -589,6 +876,7 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 		if cur.State != Released || rel.ReleaseSha == nil {
 			return nil
 		}
+		from := rel.Stage
 		target := "refs/heads/" + cur.MainBranch
 		m, err := s.Githost.Merge(ctx, cur.RepoID, githost.Merge{Target: target, Sources: []string{*rel.ReleaseSha},
 			Message: "Release " + rel.Tag + " is deployed; finalizing " + target, Author: releaseAuthor,
@@ -599,15 +887,15 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 				why = "the githost did not merge " + rel.Tag + " into main: " + err.Error()
 			}
 			rel.Detail, rel.DueAt = ptr(clip(why)), ptr(now().Add(releaseRetry))
-			return s.saveRelease(ctx, q, rel)
+			return s.saveRelease(ctx, q, from, rel)
 		}
 		rel.Stage, rel.MergedSha, rel.MergedAt, rel.Detail, rel.DueAt = StageFinalized, &m.SHA, ptr(now()), nil, nil
-		if err := s.saveRelease(ctx, q, rel); err != nil {
+		if err := s.saveRelease(ctx, q, from, rel); err != nil {
 			return err
 		}
 		after := cur
 		after.State, after.Detail = Finalized, nil
-		return s.saveState(ctx, q, cur, after, &box)
+		return s.moveState(ctx, q, cur, after, &box)
 	})
 	if err != nil {
 		return err
@@ -618,14 +906,20 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 
 // waitRelease keeps a release where it is, saying why, until a later pass.
 func (s *Service) waitRelease(ctx context.Context, rel store.ReleaseRelease, why string) error {
+	from := rel.Stage
 	rel.Detail, rel.DueAt = ptr(clip(why)), ptr(now().Add(releaseRetry))
-	return s.saveRelease(ctx, s.queries(), rel)
+	return s.saveRelease(ctx, s.queries(), from, rel)
 }
 
 // failRelease ends a release attempt that did not tag: the release row is
 // FAILED and the request FAILED with the reason. retryable lets a later
 // pass try again at the same fold; a new fold re-arms the request anyway.
+// A row that reached its tag never goes back: it is left as it is.
 func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, why string, retryable bool) error {
+	if rel.TaggedAt != nil || rel.ReleaseSha != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed}, rel.Stage) {
+		s.log().Error("a release past its tag is not failed", "release", rel.ID, "stage", rel.Stage, "reason", why)
+		return nil
+	}
 	var box outbox
 	r, err := s.queries().GetRequest(ctx, rel.RequestID)
 	if err != nil {
@@ -636,23 +930,24 @@ func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, why
 		if err != nil {
 			return err
 		}
+		from := rel.Stage
 		rel.Stage, rel.Detail = StageFailed, ptr(clip(why))
 		rel.DueAt = nil
 		if retryable {
 			rel.DueAt = ptr(now().Add(releaseRetry))
 		}
-		if err := s.saveRelease(ctx, q, rel); err != nil {
+		if err := s.saveRelease(ctx, q, from, rel); err != nil {
 			return err
 		}
 		if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha || (cur.State != Ready && cur.State != Failed) {
 			return nil
 		}
-		if err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: cur.ID, Version: cur.Version, Retryable: retryable}); err != nil {
+		if err := s.setRequestRelease(ctx, q, cur, cur.Version, retryable); err != nil {
 			return err
 		}
 		after := cur
 		after.State, after.Detail = Failed, ptr(clip(why))
-		return s.saveState(ctx, q, cur, after, &box)
+		return s.moveState(ctx, q, cur, after, &box)
 	})
 	if err != nil {
 		return err
@@ -661,9 +956,46 @@ func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, why
 	return nil
 }
 
-func (s *Service) saveRelease(ctx context.Context, q *store.Queries, rel store.ReleaseRelease) error {
-	return q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
+// saveRelease writes rel while its row stands at stage from; errMoved when
+// another driver moved it.
+func (s *Service) saveRelease(ctx context.Context, q *store.Queries, from string, rel store.ReleaseRelease) error {
+	n, err := q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
 		Tag: rel.Tag, Plan: rel.Plan, Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: rel.TaggedAt,
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
-		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: now()})
+		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: now(), FromStage: from})
+	if err == nil && n == 0 {
+		err = errMoved
+	}
+	return err
+}
+
+// setRequestRelease writes the request's version and retryable while it
+// stands in the state r was read in; errMoved when it moved.
+func (s *Service) setRequestRelease(ctx context.Context, q *store.Queries, r store.ReleaseRequest, version *string, retryable bool) error {
+	n, err := q.SetRequestRelease(ctx, store.SetRequestReleaseParams{ID: r.ID, Version: version, Retryable: retryable, State: r.State})
+	if err == nil && n == 0 {
+		err = errMoved
+	}
+	return err
+}
+
+// moveState is saveState for the release: the request moves only from the
+// state before was read in; errMoved when it moved.
+func (s *Service) moveState(ctx context.Context, q *store.Queries, before, after store.ReleaseRequest, box *outbox) error {
+	if before.State == after.State && text(before.Detail) == text(after.Detail) {
+		return nil
+	}
+	after.UpdatedAt = now()
+	n, err := q.SetRequestStateFrom(ctx, store.SetRequestStateFromParams{ID: after.ID, State: after.State, Detail: after.Detail,
+		UpdatedAt: after.UpdatedAt, FromState: before.State})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errMoved
+	}
+	if before.State == after.State {
+		return nil
+	}
+	return s.announceState(ctx, q, after, before.State, box)
 }

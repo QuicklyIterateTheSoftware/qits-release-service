@@ -23,19 +23,29 @@ where rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable and r.merged_sh
   and (rr.due_at is null or rr.due_at <= @now::timestamptz)
 order by rr.id limit 100;
 
--- name: SaveRelease :exec
+-- name: SaveRelease :execrows
+-- Saves a release row only while it stands at the stage its writer read
+-- (@from): no row means another driver moved it.
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
     deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18
-where id = $1;
+where id = $1 and stage = @from_stage;
 
 -- name: ListInFlightReleasesOfRepository :many
--- The released requests of a repository that are not finalized: one
--- release at a time (Java inFlightReleasesOf).
-select * from release_request where repo_id = $1 and state = 'RELEASED' and id <> $2 order by created_at;
+-- The other requests of a repository whose release is under way: RELEASED
+-- and not finalized (Java inFlightReleasesOf), or cutting its tag.
+select r.* from release_request r where r.repo_id = $1 and r.id <> $2
+  and (r.state = 'RELEASED' or exists (select 1 from release_release rr
+       where rr.request_id = r.id and rr.fold_sha = r.merged_sha and rr.stage = 'CUTTING'))
+order by r.created_at;
 
--- name: SetRequestRelease :exec
-update release_request set version = $2, retryable = $3 where id = $1;
+-- name: SetRequestRelease :execrows
+-- Only while the request stands in the state its writer read.
+update release_request set version = $2, retryable = $3 where id = $1 and state = @state;
+
+-- name: SetRequestStateFrom :execrows
+-- A state change of the release, only from the state its writer read.
+update release_request set state = $2, detail = $3, updated_at = $4 where id = $1 and state = @from_state;
 
 -- name: SetDeployHold :exec
 update release_request set deploy_hold = $2, deploy_hold_by = $3, deploy_hold_at = $4, deploy_hold_reason = $5 where id = $1;
@@ -58,5 +68,13 @@ select * from release_release where stage = 'DEPLOYING' and tag = $1 and applica
 -- name: SetReleaseApplication :exec
 update release_release set application = $2 where id = $1;
 
--- name: SetReleaseDeploy :exec
-update release_release set deploy_state = $2, deploy_detail = $3, due_at = null, updated_at = $4 where id = $1;
+-- name: SetReleaseDeploy :execrows
+-- A deployment verdict counts once, for the release waiting for exactly
+-- this application at exactly this version, while its verdict is PENDING.
+update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
+where id = $1 and stage = 'DEPLOYING' and deploy_state = 'PENDING' and tag = $2 and application = @application;
+
+-- name: RearmReleaseDeploy :execrows
+-- The DEPLOY rerun: a failed deployment waits for a new verdict.
+update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
+where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED';

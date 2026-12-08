@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/testdb"
 )
@@ -607,5 +608,23 @@ func TestBaselinesInTheBlobStoreAreNotUploaded(t *testing.T) {
 	row := w.row(sha1Fold, "screenshot-baselines")
 	if row.State != Failed || *row.Detail != BaselinesUnsupported || w.run.runs["screenshot-baselines"] != 0 {
 		t.Fatalf("%+v %v", row, w.run.runs)
+	}
+}
+
+// A pass another replica holds is left to it.
+func TestAHeldPassIsLeft(t *testing.T) {
+	w := newWorld(t)
+	unlock, ok, err := pglock.For(w.s.DB).Try(ctx, "automations-pass")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	w.fold(sha1Fold, map[string]string{})
+	if len(w.states(sha1Fold)) != 0 {
+		t.Fatal("decided under another's lock")
+	}
+	unlock()
+	w.pass()
+	if len(w.states(sha1Fold)) != len(Kinds) {
+		t.Fatal("not decided")
 	}
 }

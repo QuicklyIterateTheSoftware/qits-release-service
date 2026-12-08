@@ -41,6 +41,7 @@ func TestTheFakeGithostsWrites(t *testing.T) {
 	if _, err := c.CreateTag(ctx, "r1", githost.NewTag{Name: "2", SHA: "nope"}); !errors.Is(err, githost.ErrNotFound) {
 		t.Fatalf("no commit: %v", err)
 	}
+	gh.MoveTag("r1", "1.1.1", got.SHA)
 	if tags, err := c.Tags(ctx, "r1"); err != nil || !slices.Equal(tags, []string{"1.1.1"}) {
 		t.Fatalf("%v %v", tags, err)
 	}

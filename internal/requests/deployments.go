@@ -31,21 +31,31 @@ type deploymentEvent struct {
 	Variant         string `json:"variant"`
 }
 
-// DeploymentsListener hears the deployment verdicts. A release waiting in
-// DEPLOYING whose application and tag the verdict names passes or fails
-// its deploy gate. A variant's verdict is not read: the main deployment
-// decides (Java also waits for every declared variant; not ported).
+// DeploymentsListener hears the deployment verdicts. A verdict counts
+// once, for the release waiting in DEPLOYING for exactly the application
+// and version (the tag) it names, while that release's verdict is
+// PENDING: a replayed or late verdict, one for another version and one
+// with no version change nothing. It is recorded in the listener's own
+// transaction, with the event's claim; the next release pass merges.
+// A variant's verdict is not read: the main deployment decides (Java also
+// waits for every declared variant; not ported). Any environment counts,
+// as in Java (ReleaseFinalization: "any environment counts, and the first
+// one wins").
+//
+// The names are the plain ones: an event this service publishes in shadow
+// carries the prefix and is another name, and this service never
+// publishes a deployment verdict itself.
 func (s *Service) DeploymentsListener() eventstream.Listener {
 	return eventstream.Listener{
 		ConsumerID: DeploymentsListenerID,
 		Names:      []string{NameDeploymentActive, NameDeploymentFailed},
-		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+		Handle: func(ctx context.Context, tx pgx.Tx, f eventstream.Frame) error {
 			var e deploymentEvent
 			if err := f.Decode(&e); err != nil {
 				s.log().Warn("a deployment event that does not decode is skipped", "event", f.ID, "error", err)
 				return nil
 			}
-			if e.ApplicationName == "" || e.Version == "" || e.Variant != "" {
+			if strings.TrimSpace(e.ApplicationName) == "" || strings.TrimSpace(e.Version) == "" || e.Variant != "" {
 				return nil
 			}
 			state, detail := PhasePassed, "Deployed: "+e.ApplicationName+" "+e.Version+" is active."
@@ -53,28 +63,37 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 				first, _, _ := strings.Cut(strings.TrimSpace(e.Detail), "\n")
 				state, detail = PhaseFailed, clip(e.Status+": "+first)
 			}
-			return s.DeploymentVerdict(ctx, e.ApplicationName, e.Version, state, detail)
+			q := s.queries()
+			if tx != nil {
+				q = store.New(tx)
+			}
+			return s.DeploymentVerdict(ctx, q, e.ApplicationName, e.Version, state, detail)
 		},
 	}
 }
 
-// DeploymentVerdict records the verdict on every release waiting for that
-// application at that version, and moves a passed one on to main.
-func (s *Service) DeploymentVerdict(ctx context.Context, application, version, state, detail string) error {
-	q := s.queries()
+// DeploymentVerdict records the verdict, in q, on every release waiting
+// for that application at that version whose verdict is still PENDING,
+// and asks for a release pass.
+func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, application, version, state, detail string) error {
 	rows, err := q.ListReleasesDeploying(ctx, store.ListReleasesDeployingParams{Tag: version, Application: &application})
 	if err != nil {
 		return err
 	}
+	counted := 0
 	for _, rel := range rows {
-		if err := q.SetReleaseDeploy(ctx, store.SetReleaseDeployParams{ID: rel.ID, DeployState: &state, DeployDetail: &detail, UpdatedAt: now()}); err != nil {
+		n, err := q.SetReleaseDeploy(ctx, store.SetReleaseDeployParams{ID: rel.ID, Tag: version, Application: &application,
+			DeployState: &state, DeployDetail: &detail, UpdatedAt: now()})
+		if err != nil {
 			return err
 		}
-		rel.DeployState, rel.DeployDetail, rel.DueAt = &state, &detail, nil
-		if err := s.drive(ctx, rel); err != nil {
-			return err
-		}
+		counted += int(n)
 	}
+	if counted == 0 {
+		s.log().Info("a deployment verdict no release waits for is dropped", "application", application, "version", version, "verdict", state)
+		return nil
+	}
+	s.Kick()
 	return nil
 }
 
