@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -303,7 +304,7 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 			f.pass()
 			f.pass()
 			s := f.step(r.ID, checkout.KindFold, "checkout")
-			f.sys.logs[*s.LeaseID] = "fetching\nfatal: no\n" + gitserver.Token + "\n"
+			f.sys.logs[*s.LeaseID] = "fetching\nfatal: no\n" + gitserver.Token + "\nauth qits_tok_s3cr3t-value failed\n"
 			f.sys.logErr = c.logErr
 			f.exit(r.ID, checkout.KindFold, "checkout", c.exit, c.oom)
 			s = f.step(r.ID, checkout.KindFold, "checkout")
@@ -315,6 +316,7 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 			if w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "checkout/checkout failed") {
 				t.Fatalf("%+v", w)
 			}
+			f.noSecrets(r.ID)
 			if d := f.step(r.ID, checkout.KindFold, "fetch"); d.State != checkout.StepSkipped {
 				t.Fatalf("%+v", d)
 			}
@@ -326,6 +328,40 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noSecrets fails when a token-looking string from a step's log or an
+// error reached a detail, an event or an API answer.
+func (f *fixture) noSecrets(id string) {
+	f.t.Helper()
+	view, _ := json.Marshal(f.view(id))
+	steps, _ := json.Marshal(f.steps(id))
+	f.bus.mu.Lock()
+	published, _ := json.Marshal(f.bus.events)
+	f.bus.mu.Unlock()
+	for what, text := range map[string]string{"the checkout answer": string(view), "the steps answer": string(steps), "an event": string(published)} {
+		for _, secret := range []string{gitserver.Token, "qits_tok_s3cr3t-value"} {
+			if strings.Contains(text, secret) {
+				f.t.Fatalf("%s carries a token: %s", what, text)
+			}
+		}
+	}
+}
+
+// An error that carries a token reaches no volume detail.
+func TestAnErrorWithATokenIsRedacted(t *testing.T) {
+	f := newFixture(t)
+	f.sys.holdErr = errors.New("qits-system refused Bearer " + gitserver.Token + " and qits_tok_s3cr3t-value")
+	f.sys.startErr = errors.New("refused qits_tok_s3cr3t-value")
+	r, _ := f.folded()
+	f.pass()
+	if v := f.view(r.ID).Volume; !strings.Contains(detail(v.Detail), "<redacted>") || strings.Contains(detail(v.Detail), "qits_tok_") {
+		t.Fatalf("%+v", v)
+	}
+	f.sys.holdErr = nil
+	f.s.Now = func() time.Time { return time.Now().Add(time.Hour) }
+	f.pass()
+	f.noSecrets(r.ID)
 }
 
 // A lease qits-system refuses for good fails the step; one it did not

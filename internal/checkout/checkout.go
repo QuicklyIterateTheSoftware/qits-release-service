@@ -280,12 +280,12 @@ func (s *Service) volumes(ctx context.Context) error {
 // hold asks qits-system for the volume. A failure is stored and tried again.
 func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
 	if !workKeyRule.MatchString(v.WorkKey) {
-		detail := "The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps."
+		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
 		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
 	if err != nil {
-		detail := "qits-system did not hold the volume; it is asked again: " + err.Error()
+		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
 		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
@@ -315,7 +315,7 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts, s.now().Add(retryAfter))
 	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
-		detail := "qits-system did not let the volume go; it is asked again: " + err.Error()
+		detail := clip("qits-system did not let the volume go; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
@@ -324,6 +324,7 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 
 // setVolume stores the volume's state and announces a change.
 func (s *Service) setVolume(ctx context.Context, v store.ReleaseVolume, state string, detail *string, attempts int32, due time.Time) error {
+	detail = safe(detail)
 	changed := v.State != state || !sameText(v.Detail, detail)
 	v.State, v.Detail, v.Attempts, v.DueAt, v.UpdatedAt = state, detail, attempts, due, s.now()
 	if err := s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
@@ -344,7 +345,20 @@ func sameText(a, b *string) bool {
 
 func ptr[T any](v T) *T { return &v }
 
+// safe is a detail as it may be stored: through clip. Every store of a
+// detail goes through it, whatever made the text.
+func safe(detail *string) *string {
+	if detail == nil {
+		return nil
+	}
+	return ptr(clip(*detail))
+}
+
+// clip makes text fit for a detail: every bearer in it redacted, at most
+// 1000 bytes. Every detail is stored through it, so a token in a step's log
+// or an error never reaches a detail, an event or an API answer.
 func clip(s string) string {
+	s = redact(s)
 	if len(s) > 1000 {
 		return s[:1000] + "…"
 	}

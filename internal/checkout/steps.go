@@ -321,7 +321,7 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 		return nil
 	}
 	skipped, err := s.queries().SkipQueued(ctx, store.SkipQueuedParams{
-		WorktreeID: w.ID, Generation: w.Generation, Detail: "Skipped: " + run.Phase + "/" + run.Step + " failed.", At: s.now(),
+		WorktreeID: w.ID, Generation: w.Generation, Detail: clip("Skipped: " + run.Phase + "/" + run.Step + " failed."), At: s.now(),
 	})
 	if err != nil {
 		return err
@@ -338,14 +338,14 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 	run.State, run.FinishedAt = state, ptr(s.now())
 	run.Detail = nil
 	if detail != "" {
-		run.Detail = ptr(clip(redact(detail)))
+		run.Detail = ptr(clip(detail))
 	}
 	return s.saveStep(ctx, run)
 }
 
 // saveStep stores a step run and announces it.
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
-	run.UpdatedAt = s.now()
+	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if err := s.queries().UpdateStepRun(ctx, store.UpdateStepRunParams{
 		ID: run.ID, State: run.State, OwnerRef: run.OwnerRef, LeaseID: run.LeaseID, Attempt: run.Attempt,
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
@@ -445,9 +445,9 @@ func owedDetail(step dsl.PlanStep) string {
 	return "Owed: a builtin qits-release does itself; " + step.Feature + " brings it."
 }
 
-// bearer is anything shaped like a JWT: a log line never carries one into
-// a step's detail.
-var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`)
+// bearer is anything shaped like a JWT or a commissioned qits-idp token: a
+// log line or an error never carries one into a detail.
+var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*|qits_tok_[A-Za-z0-9_-]+`)
 
 func redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
 

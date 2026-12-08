@@ -267,7 +267,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		w.State = Ready
 	}
 	if failure != nil {
-		w.State, w.Detail = Failed, ptr(clip(failure.Error()))
+		w.State, w.Detail = Failed, safe(ptr(failure.Error()))
 	}
 	if err := q.SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: at}); err != nil {
 		return err
@@ -343,7 +343,7 @@ func (s *Service) file(ctx context.Context, repoID, sha, path string) ([]byte, e
 
 // setWorktree stores the worktree's state and announces it.
 func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) error {
-	w.UpdatedAt = s.now()
+	w.UpdatedAt, w.Detail = s.now(), safe(w.Detail)
 	if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: w.UpdatedAt}); err != nil {
 		return err
 	}
