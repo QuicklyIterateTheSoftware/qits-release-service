@@ -75,11 +75,6 @@ func TestSubmoduleStepChecksOutThePin(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.v.root, "fold/service/webui/node_modules/x")); err != nil {
 		t.Fatal("an installed package went: ", err)
 	}
-	// Already there: no fetch at all.
-	n := len(p.srv.Served())
-	if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", next), nil); code != 0 || !strings.Contains(out, "already holds") || len(p.srv.Served()) != n {
-		t.Fatalf("(%d, %d requests):\n%s", code, len(p.srv.Served())-n, out)
-	}
 	p.v.noToken()
 	if strings.Contains(out, gitserver.Token) {
 		t.Fatal("the token is in the output")
@@ -184,7 +179,7 @@ func TestSubmoduleStepOnAVolumeRepositoryCodeChanged(t *testing.T) {
 	}
 	write(t, filepath.Join(webui, ".git"), "gitdir: ../../../git/modules/webui\n", 0o644)
 	out, code = p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil)
-	if code != 0 || !strings.Contains(out, "made anew") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
+	if code != 0 || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 }
@@ -259,4 +254,50 @@ func TestWithSubmodules(t *testing.T) {
 	if strings.Join(names, ",") != "checkout,submodule x,check" || len(p.Phases[0].Steps) != 2 || len(got.Phases[1].Steps) != 1 {
 		t.Fatal(names)
 	}
+}
+
+// A git directory repository code left at the submodule's path is never
+// read: not its config (filters, fsmonitor, a remote's upload-pack), not
+// its hooks, attributes, alternates or commondir, not the objects it holds.
+// Nothing planted there runs, a forged object for the pin is not used, and
+// the token reaches no file of the volume.
+func TestSubmoduleStepTrustsNoGitDirectoryOnTheVolume(t *testing.T) {
+	p := newProject(t)
+	if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	run := "sh -c 'echo \"$QITS_TOKEN\" >> " + ran + "'"
+	gitDir := filepath.Join(p.v.root, "fold/service/webui/.git")
+	appendTo(t, filepath.Join(gitDir, "config"), "[core]\n\tfsmonitor = "+run+"\n\thooksPath = hooks\n"+
+		"[filter \"x\"]\n\tsmudge = "+run+"\n\tclean = "+run+"\n\tprocess = "+run+"\n"+
+		"[remote \"origin\"]\n\turl = /nowhere\n\tuploadpack = "+run+"\n"+
+		"[uploadpack]\n\tpackObjectsHook = "+run+"\n")
+	for _, hook := range []string{"post-checkout", "reference-transaction", "pre-auto-gc"} {
+		write(t, filepath.Join(gitDir, "hooks", hook), "#!/bin/sh\n"+run+"\n", 0o755)
+	}
+	write(t, filepath.Join(gitDir, "info", "attributes"), "* filter=x\n", 0o644)
+	write(t, filepath.Join(p.v.root, "fold/service/webui/.gitattributes"), "* filter=x\n", 0o644)
+	other := t.TempDir()
+	write(t, filepath.Join(gitDir, "objects", "info", "alternates"), other+"\n", 0o644)
+	write(t, filepath.Join(gitDir, "objects", "info", "http-alternates"), "http://127.0.0.1:1/\n", 0o644)
+	// A forged object where the pin's would be.
+	write(t, filepath.Join(gitDir, "objects", p.pin[:2], p.pin[2:]), "forged", 0o444)
+	next := p.webui.Commit("main", "src.ts", "1\n")
+	out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", next), nil)
+	if code != 0 || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != next {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Fatalf("something planted on the volume ran: %q", b)
+	}
+	for _, gone := range []string{"hooks", "info/attributes", "objects/info/alternates", "objects/info/http-alternates"} {
+		if _, err := os.Stat(filepath.Join(gitDir, gone)); err == nil {
+			t.Errorf("%s is still there", gone)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(gitDir, "config")); strings.Contains(string(b), "filter") || strings.Contains(string(b), "uploadpack") {
+		t.Fatalf("the planted config stayed: %s", b)
+	}
+	p.v.noToken()
 }

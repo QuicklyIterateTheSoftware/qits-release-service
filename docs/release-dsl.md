@@ -134,7 +134,7 @@ registry answers a read without a bearer with 401; the CLI is downloaded into th
 `/tmp` and copied onto the volume by a process without the token). A submodule step's token names
 the submodule's repository in its `repository` claim, not the request's, so it reads that one
 repository and no other. Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
-(context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute, at most 24 hours; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure; an idp older than the `repository` claim refuses it, and the token is then asked once more without it; an idp older than `expiresIn` ignores it) and deletes it when the lease
+(context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute, at most 24 hours; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure; an idp older than the `repository` claim refuses it, and the token is then asked once more without it, except for a submodule step, which fails instead: its token never reaches the whole project; an idp older than `expiresIn` ignores it) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
 step, a repository's own checkout steps included, gets no token.
 
@@ -220,19 +220,34 @@ answer 401 to a step with no token.
 qits-release reads the `.gitmodules` at the worktree's commit when it plans the move. For each path
 there that the commit pins with a gitlink, the plan gets a step `submodule <path>` right after
 `checkout`. The submodule's name (its url's last segment without `.git`, else its path's) must be a
-repository of the request's project; the githost resolves it the same way. A path declared without
-a gitlink gets no step, as git skips it. A name that is no repository of the project, or a path,
-name or pin the step does not take, gives a step that fails and says why. The submodules of a
-submodule follow, at its pin, three levels deep and 20 steps in all; one more fails and says so.
+repository of the request's project that is not archived; the githost resolves it the same way. A
+path declared without a gitlink gets no step, as git skips it. The submodules of a submodule follow,
+at its pin, three levels deep and 20 steps in all. qits-release looks at no more than 40
+`.gitmodules` entries in all levels and reads no `.gitmodules` over 64 KiB.
+
+The fold's `.gitmodules` is the source branch's to write, so it alone trusts nothing. A submodule is
+checked out only when the head of the target branch declares the same path and repository too:
+in its `.gitmodules` (for a submodule of a submodule, the `.gitmodules` at the head of that
+submodule's main branch), or in `.config/qits/release-steps.yml` on the target branch:
+
+```yaml
+submodules:
+  service/src/main/webui: qits-idp-frontend   # path from the repository's root: repository
+```
+
+The key lives in `release-steps.yml`, not `release.yml`, because qits-ci refuses an unknown key
+there. A pair that is new at the fold, a name that is no repository of the project, too many
+submodules, or a path, name or pin the step does not take, gives a step that fails and says why.
 
 The path, the repository and the pin are part of the step's script, so its digest covers them. The
-step's token is bound to the submodule's repository. With it, git fetches the pin into the
-container's `/tmp`: from the node mirror first (no token, every object checked; a commit's id is
-the hash of its content), then from the githost only for what is missing. The submodule's objects
-already on the volume are read as data, and a pin they hold costs no fetch. Then, without the token,
-the submodule's own repository at `<worktree>/<path>/.git` takes the commit and checks it out. Files
-it does not track (installed packages) stay. A link on the way to the path stops the step. A `.git`
-that is not a directory (the file `git submodule update` wrote) is made anew.
+step's token is bound to the submodule's repository; an idp that does not take that claim gets the
+step failed, never a token for the whole project. With the token, git fetches the pin into a new
+repository in the container's `/tmp`: from the node mirror first (no token), then from the githost
+only for what is missing. It reads nothing of the volume. Every object is hashed and checked, and
+the pin must be a commit with all its objects. Then, without the token, the submodule's repository
+at `<worktree>/<path>/.git` is made anew, whatever repository code left there, takes the objects
+and checks the pin out. Files it does not track (installed packages) stay. A link on the way to the
+path stops the step.
 
 The composer adds these around the declared steps. A **builtin** is a duty qits-release does
 itself, with no container; it names the feature that brings it.

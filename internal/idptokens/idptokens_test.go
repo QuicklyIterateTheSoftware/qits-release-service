@@ -164,6 +164,14 @@ func TestCommissionLifeAndRepository(t *testing.T) {
 	if _, ok := bodies[1]["claims"].(map[string]any)["repository"]; ok {
 		t.Fatal("asked again with the claim the idp refused", bodies[1])
 	}
+	// A bound token is never asked again without its repository.
+	calls = 0
+	if _, err := c.CommissionBound(bg, "ci-run", "7", map[string]string{"project": "p", "repository": "r"}, nil, time.Hour); !errors.Is(err, idptokens.ErrRepositoryRefused) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	if _, err := idptokens.New(srv.URL, "qits", "").CommissionBound(bg, "k", "1", nil, nil, 0); !errors.Is(err, idptokens.ErrNotWired) {
+		t.Fatal(err)
+	}
 
 	f := &idp{status: 400, body: `{"error":"invalid_request","error_description":"expiresIn must be between 1 and 86400 seconds"}`}
 	if _, err := f.start(t).Commission(bg, "ci-run", "7", map[string]string{"repository": "r"}, nil, time.Hour); err == nil {

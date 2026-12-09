@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -190,6 +191,10 @@ func TestParseOverridesErrors(t *testing.T) {
 		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "a key twice in one mapping"},
 		"both anchors":      {"build:\n  - name: b\n    before: x\n    after: y\n    script: s\n", "names both before: and after:"},
 		"bad step":          {"build:\n  - name: b\n", "needs a script"},
+		"submodules list":   {"submodules: [a]\n", "submodules: is a mapping"},
+		"submodules nested": {"submodules:\n  a: {b: c}\n", "submodules: is a mapping"},
+		"submodules path":   {"submodules:\n  ../a: b\n", "inside the worktree"},
+		"submodules many":   {"submodules:\n" + strings.Repeat("  x: y\n", 1) + manySubmodules(), "names more than 20"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -227,4 +232,32 @@ func TestParseRefusesAnchors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "anchor") {
 		t.Fatal(err)
 	}
+}
+
+func manySubmodules() string {
+	var b strings.Builder
+	for i := 0; i < 21; i++ {
+		fmt.Fprintf(&b, "  p%d: r\n", i)
+	}
+	return b.String()
+}
+
+// submodules: maps paths to repository names; a path named twice is refused.
+func TestParseOverridesSubmodules(t *testing.T) {
+	o, err := ParseOverrides(OverridesPath, []byte("submodules:\n  service/webui: qits-x-frontend\n"))
+	if err != nil || o.Submodules["service/webui"] != "qits-x-frontend" {
+		t.Fatal(o, err)
+	}
+	if _, err := parseSubmodulesOf("submodules:\n  a: b\n  a: c\n"); err == nil {
+		t.Fatal("a path named twice parsed")
+	}
+}
+
+func parseSubmodulesOf(src string) (map[string]string, error) {
+	root, err := load(OverridesPath, []byte(src))
+	if err != nil {
+		return nil, err
+	}
+	into := map[string]string{}
+	return into, parseSubmodules(OverridesPath, root.Content[1], into)
 }

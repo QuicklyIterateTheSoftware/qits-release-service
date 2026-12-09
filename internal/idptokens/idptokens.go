@@ -79,8 +79,8 @@ func (c *Client) Commission(ctx context.Context, kind, contextID string, claims 
 	if !c.enabled() {
 		return Issued{}, ErrNotWired
 	}
-	issued, status, answer, err := c.commission(ctx, kind, contextID, claims, gitRefs, expiresIn)
-	if status == http.StatusBadRequest && claims["repository"] != "" && strings.Contains(string(answer), "repository") {
+	issued, err := c.CommissionBound(ctx, kind, contextID, claims, gitRefs, expiresIn)
+	if errors.Is(err, ErrRepositoryRefused) {
 		without := map[string]string{}
 		for k, v := range claims {
 			if k != "repository" {
@@ -88,6 +88,25 @@ func (c *Client) Commission(ctx context.Context, kind, contextID string, claims 
 			}
 		}
 		issued, _, _, err = c.commission(ctx, kind, contextID, without, gitRefs, expiresIn)
+	}
+	return issued, err
+}
+
+// ErrRepositoryRefused: qits-idp does not take the repository claim (it is
+// older than that claim).
+var ErrRepositoryRefused = errors.New("idptokens: qits-idp does not take the repository claim")
+
+// CommissionBound is Commission without the fallback: a token whose
+// repository claim the idp refuses is not issued at all, and the error is
+// ErrRepositoryRefused. A token that must never reach more than its one
+// repository (a submodule step's) is asked for this way.
+func (c *Client) CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (Issued, error) {
+	if !c.enabled() {
+		return Issued{}, ErrNotWired
+	}
+	issued, status, answer, err := c.commission(ctx, kind, contextID, claims, gitRefs, expiresIn)
+	if status == http.StatusBadRequest && claims["repository"] != "" && strings.Contains(string(answer), "repository") {
+		return Issued{}, fmt.Errorf("%w: %v", ErrRepositoryRefused, err)
 	}
 	return issued, err
 }

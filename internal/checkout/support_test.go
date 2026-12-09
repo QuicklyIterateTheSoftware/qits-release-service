@@ -38,10 +38,11 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 type gitGithost struct {
 	repo *gitserver.Repo
 	// siblings are the project's other repositories, by githost id.
-	siblings map[string]sibling
-	t        testing.TB
-	mu       sync.Mutex
-	down     bool
+	siblings       map[string]sibling
+	t              testing.TB
+	mu             sync.Mutex
+	down           bool
+	submoduleReads int
 	// truncated makes every list of changes cut off.
 	truncated bool
 	reads     int
@@ -65,8 +66,9 @@ func (g *gitGithost) setDown(on bool) {
 
 // sibling is another repository of the project on the git server.
 type sibling struct {
-	name string
-	repo *gitserver.Repo
+	name     string
+	repo     *gitserver.Repo
+	archived bool
 }
 
 func (g *gitGithost) git(args ...string) (string, error) {
@@ -98,11 +100,11 @@ func (g *gitGithost) File(_ context.Context, repoID, rev, path string) (string, 
 	return out + "\n", nil
 }
 
-func (g *gitGithost) Branch(_ context.Context, _, name string) (githost.Branch, error) {
+func (g *gitGithost) Branch(_ context.Context, repoID, name string) (githost.Branch, error) {
 	if err := g.fail(); err != nil {
 		return githost.Branch{}, err
 	}
-	sha, err := g.git("rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	sha, err := g.gitIn(repoID, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
 	if err != nil {
 		return githost.Branch{}, githost.ErrNotFound
 	}
@@ -148,7 +150,7 @@ func (g *gitGithost) ProjectRepositories(context.Context, string) ([]githost.Rep
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(g.siblings)) {
-		out = append(out, githost.Repository{ID: id, Name: &[]string{g.siblings[id].name}[0]})
+		out = append(out, githost.Repository{ID: id, Name: &[]string{g.siblings[id].name}[0], Archived: g.siblings[id].archived})
 	}
 	return out, nil
 }
@@ -162,6 +164,9 @@ func (g *gitGithost) Submodule(_ context.Context, repoID, commit, base, path str
 	if base != githost.EmptyTree {
 		g.t.Errorf("the submodule read is against %s, not the empty tree", base)
 	}
+	g.mu.Lock()
+	g.submoduleReads++
+	g.mu.Unlock()
 	out, err := g.gitIn(repoID, "ls-tree", commit, "--", path)
 	if err != nil {
 		return githost.Submodule{}, err
@@ -556,6 +561,19 @@ type creds struct {
 	// bound are the tokens of the repositories that have one of their
 	// own, by githost id; any other claim gets gitserver.Token.
 	bound map[string]string
+	// oldIdp refuses the repository claim, as an idp older than it does.
+	oldIdp bool
+}
+
+// CommissionBound is Commission, refused as an old idp refuses it.
+func (c *creds) CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
+	c.mu.Lock()
+	old := c.oldIdp
+	c.mu.Unlock()
+	if old {
+		return idptokens.Issued{}, idptokens.ErrRepositoryRefused
+	}
+	return c.Commission(ctx, kind, contextID, claims, gitRefs, expiresIn)
 }
 
 func newCreds() *creds {

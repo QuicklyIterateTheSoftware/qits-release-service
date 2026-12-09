@@ -19,8 +19,13 @@ func lastSegment(s string) string {
 	return strings.TrimSpace(s[strings.LastIndexByte(s, '/')+1:])
 }
 
+// MaxGitmodulesSections bounds the sections ParseGitmodules reads; the rest
+// are not read.
+const MaxGitmodulesSections = 100
+
 // ParseGitmodules maps each path a .gitmodules declares to its section;
-// the first section that claims a path wins.
+// the first section that claims a path wins. At most MaxGitmodulesSections
+// sections are read.
 func ParseGitmodules(content string) map[string]Gitmodule {
 	out := map[string]Gitmodule{}
 	var sections []*Gitmodule
@@ -29,6 +34,10 @@ func ParseGitmodules(content string) map[string]Gitmodule {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "[submodule"):
+			if len(sections) >= MaxGitmodulesSections {
+				at = nil
+				continue
+			}
 			at = &Gitmodule{}
 			sections = append(sections, at)
 		case strings.HasPrefix(line, "["):

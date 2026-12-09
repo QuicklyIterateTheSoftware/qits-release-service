@@ -327,8 +327,17 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// Bound to the request's project and repository, and living as
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
-		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
+		commission := s.Credentials.Commission
+		if step.Repository != "" {
+			// A submodule's token reads its one repository, or there is none.
+			commission = s.Credentials.CommissionBound
+		}
+		issued, err := commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
 			map[string]string{"project": r.ProjectID, "repository": tokenRepository(r, step)}, gitRefsOf(r, step), life)
+		if errors.Is(err, idptokens.ErrRepositoryRefused) {
+			return s.fail(ctx, w, run, FailPlan, "qits-idp does not take the repository claim, so this submodule's token "+
+				"would reach every repository of the project; the step does not run without a token bound to "+step.Repository)
+		}
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)

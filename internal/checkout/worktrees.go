@@ -479,21 +479,35 @@ func (s *Service) replanStale(ctx context.Context) error {
 	return nil
 }
 
+// maxGitmodulesBytes bounds a .gitmodules qits-release reads; a larger one
+// gives a step that fails. maxSubmoduleEntries bounds the .gitmodules
+// entries looked at in all levels: each costs a githost read.
+const (
+	maxGitmodulesBytes  = 64 << 10
+	maxSubmoduleEntries = 2 * dsl.MaxSubmodules
+)
+
 // submodules are the plan's submodule steps (qits-3376): one for each
 // path the .gitmodules at sha declares and the commit pins with a
 // gitlink, then the submodules those declare at their pins, down to
 // dsl.MaxSubmoduleDepth levels and dsl.MaxSubmodules steps. A submodule's
-// name resolves among the project's repositories, as the githost resolves
-// it. A path git would skip (declared without a gitlink) has no step; one
-// that names no repository of the project has a step that fails and says
-// so.
+// name resolves among the project's repositories that are not archived,
+// as the githost resolves it. A path git would skip (declared without a
+// gitlink) has no step.
+//
+// The fold's .gitmodules is the source branch's to write, so it alone
+// trusts nothing: a pair of path and repository is checked out only when
+// the head of the target branch declares it too (trusted). Every other
+// pair, and one that names no repository of the project, has a step that
+// fails and says why.
 func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha string) ([]dsl.PlanStep, error) {
 	type level struct {
 		repoID, sha, prefix string
 		depth               int
 	}
 	var out []dsl.PlanStep
-	var repos map[string]string
+	var repos map[string]githost.Repository
+	var trust *submoduleTrust
 	names := map[string]bool{}
 	add := func(step dsl.PlanStep) {
 		for n := 2; names[step.Name]; n++ {
@@ -502,34 +516,48 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 		names[step.Name] = true
 		out = append(out, step)
 	}
+	looked := 0
 	queue := []level{{r.RepoID, sha, "", 1}}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
+		where := strings.TrimSuffix(at.prefix, "/")
 		content, err := s.file(ctx, at.repoID, at.sha, ".gitmodules")
 		if err != nil {
 			return nil, err
+		}
+		if len(content) > maxGitmodulesBytes {
+			add(dsl.SubmoduleRefusal(where, fmt.Sprintf("the .gitmodules of %s is larger than %d KiB; its submodules are not checked out",
+				orRoot(where), maxGitmodulesBytes>>10)))
+			continue
 		}
 		manifest := githost.ParseGitmodules(string(content))
 		if len(manifest) == 0 {
 			continue
 		}
 		if repos == nil {
-			rows, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
-			if err != nil {
-				return nil, fmt.Errorf("%w: the project's repositories: %v", errUnreachable, err)
+			if repos, err = s.liveRepositories(ctx, r); err != nil {
+				return nil, err
 			}
-			repos = map[string]string{}
-			for _, row := range rows {
-				if row.Name != nil && (!row.Archived || repos[*row.Name] == "") {
-					repos[*row.Name] = row.ID
-				}
+			if trust, err = s.trustOf(ctx, r); err != nil {
+				return nil, err
 			}
+		}
+		branch := r.MainBranch
+		for _, row := range repos {
+			if at.prefix != "" && row.ID == at.repoID {
+				branch = row.Main()
+			}
+		}
+		heads, err := s.gitmodulesAtHead(ctx, at.repoID, branch)
+		if err != nil {
+			return nil, err
 		}
 		for _, path := range slices.Sorted(maps.Keys(manifest)) {
 			full := at.prefix + path
-			if len(out) >= dsl.MaxSubmodules {
-				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("this commit has more than %d submodules; the platform checks out at most %d", dsl.MaxSubmodules, dsl.MaxSubmodules)))
+			looked++
+			if looked > maxSubmoduleEntries || len(out) >= dsl.MaxSubmodules {
+				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("this commit declares more than %d submodules; the platform checks out at most %d", dsl.MaxSubmodules, dsl.MaxSubmodules)))
 				return out, nil
 			}
 			pin, err := s.Githost.Submodule(ctx, at.repoID, at.sha, githost.EmptyTree, path)
@@ -540,16 +568,103 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 				continue
 			}
 			name := manifest[path].Name()
-			id, ok := repos[name]
-			if !ok {
-				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which is not a repository of this project", full, name)))
+			row, ok := repos[name]
+			switch {
+			case !ok:
+				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which is not a repository of this project (or is archived)", full, name)))
+				continue
+			case heads[path] != name && trust.declared[full] != name:
+				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which the head of %s does not declare; "+
+					"it is trusted once the .gitmodules of %s on %s, or %s (submodules:) on %s, names it",
+					full, name, branch, orRoot(where), branch, dsl.OverridesPath, r.MainBranch)))
 				continue
 			}
-			add(dsl.SubmoduleStep(full, name, id, *pin.NewSha))
+			add(dsl.SubmoduleStep(full, name, row.ID, *pin.NewSha))
 			if at.depth < dsl.MaxSubmoduleDepth {
-				queue = append(queue, level{id, *pin.NewSha, full + "/", at.depth + 1})
+				queue = append(queue, level{row.ID, *pin.NewSha, full + "/", at.depth + 1})
 			}
 		}
 	}
 	return out, nil
+}
+
+func orRoot(path string) string {
+	if path == "" {
+		return "the repository"
+	}
+	return path
+}
+
+// liveRepositories are the project's repositories that are not archived,
+// by name.
+func (s *Service) liveRepositories(ctx context.Context, r store.ReleaseRequest) (map[string]githost.Repository, error) {
+	rows, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the project's repositories: %v", errUnreachable, err)
+	}
+	repos := map[string]githost.Repository{}
+	for _, row := range rows {
+		if row.Name != nil && !row.Archived {
+			repos[*row.Name] = row
+		}
+	}
+	return repos, nil
+}
+
+// submoduleTrust is what the head of the request's target branch trusts:
+// the submodules its release-steps.yml declares, by full path.
+type submoduleTrust struct {
+	declared map[string]string
+}
+
+// trustOf reads the declarations of release-steps.yml at the head of the
+// target branch. A file that does not parse declares nothing.
+func (s *Service) trustOf(ctx context.Context, r store.ReleaseRequest) (*submoduleTrust, error) {
+	t := &submoduleTrust{declared: map[string]string{}}
+	head, err := s.headSha(ctx, r.RepoID, r.MainBranch)
+	if err != nil || head == "" {
+		return t, err
+	}
+	content, err := s.file(ctx, r.RepoID, head, dsl.OverridesPath)
+	if err != nil || content == nil {
+		return t, err
+	}
+	o, err := dsl.ParseOverrides(dsl.OverridesPath, content)
+	if err != nil {
+		s.log().Warn("the target branch's release-steps.yml does not parse; it trusts no submodule", "request", r.ID, "error", err)
+		return t, nil
+	}
+	t.declared = o.Submodules
+	return t, nil
+}
+
+// gitmodulesAtHead reads the .gitmodules at the head of branch: the
+// request's target branch at the top, a submodule's own main branch below
+// it. Path to name; empty when there is none.
+func (s *Service) gitmodulesAtHead(ctx context.Context, repoID, branch string) (map[string]string, error) {
+	heads := map[string]string{}
+	head, err := s.headSha(ctx, repoID, branch)
+	if err != nil || head == "" {
+		return heads, err
+	}
+	content, err := s.file(ctx, repoID, head, ".gitmodules")
+	if err != nil || len(content) > maxGitmodulesBytes {
+		return heads, err
+	}
+	for path, g := range githost.ParseGitmodules(string(content)) {
+		heads[path] = g.Name()
+	}
+	return heads, nil
+}
+
+// headSha is the head of branch; "" when there is no such branch.
+func (s *Service) headSha(ctx context.Context, repoID, branch string) (string, error) {
+	b, err := s.Githost.Branch(ctx, repoID, branch)
+	if errors.Is(err, githost.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %s of the repository: %v", errUnreachable, branch, err)
+	}
+	return b.SHA, nil
 }

@@ -3,17 +3,18 @@
 # repository of the worktree's project, beside $QITS_CI_REPOSITORY_URL) and qits_sub_sha.
 # qits-release read them from the githost at the worktree's commit.
 #
-# The step's token is bound to that one repository: it reads nothing else on the githost. As
-# in the checkout, nothing on the volume is trusted while the token is in reach:
-# 1. With the token, git fetches into a new repository in this container's /tmp. It reads the
-#    submodule's objects already on the volume as data (an alternate) and runs nothing from the
-#    volume. Where the runner names the node's git mirror (QITS_NODE_GIT_URL), git asks it
-#    first, in a clean environment with no token, every object checked (fsck). A commit's id is
-#    the hash of its content, so a commit the mirror serves is the commit the gitlink pins. Only
-#    what is still missing comes from the githost.
-# 2. Without the token (a new process with a clean environment), the submodule's own
-#    repository at <worktree>/<path>/.git takes the objects and checks the commit out. Files it
-#    does not track (installed packages) stay. No directory on the way may be a link.
+# The step's token is bound to that one repository: it reads nothing else on the githost. No
+# git directory from the volume is read or trusted, with the token or without it:
+# 1. With the token, git fetches into a new repository in this container's /tmp. It reads
+#    nothing of the volume. Where the runner names the node's git mirror (QITS_NODE_GIT_URL),
+#    git asks it first, in a clean environment with no token. Only what is still missing comes
+#    from the githost. Every object received is hashed and checked (fsck), and the pinned
+#    commit must be a commit with all its objects there: a commit's id is the hash of its
+#    content, so it is the commit the gitlink pins, wherever it came from.
+# 2. Without the token (a new process with a clean environment), the submodule's repository at
+#    <worktree>/<path>/.git is made anew, whatever was there: repository code may have changed
+#    it. It takes the objects from the /tmp repository and checks the commit out. Files it does
+#    not track (installed packages) stay. No directory on the way may be a link.
 volume=/workspace
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -93,7 +94,8 @@ qits_git() {
   git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false \
     -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow=never -c protocol.ext.allow=never \
     -c core.alternateRefsCommand=true -c credential.helper= -c gc.auto=0 -c maintenance.auto=false \
-    -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c core.symlinks=true "$@"
+    -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c core.symlinks=true \
+    -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null "$@"
 }
 qits_has() {
   qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null
@@ -103,14 +105,7 @@ qits_has() {
 fetch=/tmp/qits-sub-fetch
 rm -rf -- "$fetch"
 qits_git init --quiet --bare --template= -- "$fetch" || exit 1
-mkdir -p -- "$fetch/objects/info"
-# The submodule's objects on the volume, read as data, never written here.
-if [ -d "$dir/.git/objects" ] && [ ! -L "$dir/.git" ] && [ ! -L "$dir/.git/objects" ]; then
-  printf '%s\n' "$dir/.git/objects" > "$fetch/objects/info/alternates"
-fi
-if qits_has; then
-  echo "qits-release: $path already holds $sha"
-else
+{
   if [ -n "$qits_mirror_url" ]; then
     qits_mirror_timeout=
     command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
@@ -132,11 +127,14 @@ qits_git -c protocol.http.allow=always -c http.followRedirects=false -c http.low
       qits_refuse "the git host did not serve $sha of $repo for $path"
   fi
   qits_has || qits_refuse "the git host did not serve $sha of $repo for $path"
-fi
+}
+[ "$(qits_git -C "$fetch" cat-file -t "$sha")" = commit ] || qits_refuse "$sha of $repo is not a commit"
 qits_git -C "$fetch" update-ref refs/qits/pin "$sha"
+qits_git -C "$fetch" fsck --connectivity-only --no-dangling --no-progress refs/qits/pin ||
+  qits_refuse "$sha of $repo came without all its objects"
 unset QITS_TOKEN
 
-# --- 2. Without the token: the submodule's repository on the volume takes the commit. ---
+# --- 2. Without the token: the submodule's repository on the volume, made anew, takes the commit. ---
 stage2=$(declare -f qits_refuse qits_git)'
 # No directory from the worktree down to the submodule may be a link: this step writes there.
 at=$wt
@@ -149,19 +147,15 @@ while :; do
 done
 [ -d "$wt" ] || qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"
 mkdir -p -- "$dir" || exit 1
-if [ -e "$dir/.git" ] && { [ -L "$dir/.git" ] || [ ! -d "$dir/.git" ]; }; then
-  echo "qits-release: $dir/.git is no repository of this step; it is made anew"
-  rm -rf -- "$dir/.git"
+if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
+  rm -rf -- "$dir/.git" || exit 1
 fi
+qits_git init --quiet --template= -- "$dir" || exit 1
 sub() {
-  qits_git -c protocol.file.allow=always --git-dir="$dir/.git" --work-tree="$dir" "$@"
+  qits_git --git-dir="$dir/.git" --work-tree="$dir" "$@"
 }
-if [ ! -d "$dir/.git" ]; then
-  qits_git init --quiet --template= -- "$dir" || exit 1
-fi
-if ! sub cat-file -e "$sha^{commit}" 2>/dev/null; then
-  sub fetch --quiet --no-tags --no-write-fetch-head -- "$fetch" refs/qits/pin || exit 1
-fi
+sub -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head --upload-pack=git-upload-pack \
+  -- "$fetch" refs/qits/pin:refs/qits/pin || exit 1
 rm -rf -- "$fetch"
 sub checkout --quiet --force --detach "$sha" -- || exit 1
 head=$(sub rev-parse HEAD)

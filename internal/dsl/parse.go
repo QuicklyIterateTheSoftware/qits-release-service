@@ -98,9 +98,12 @@ func ParseOverrides(source string, content []byte) (Overrides, error) {
 	if err != nil {
 		return Overrides{}, err
 	}
-	o := Overrides{Source: source, Memory: map[StepRef]int{}, Steps: map[Phase][]Step{}}
-	allowed := []string{"memory", "checkout", "dependencies", "build", "publish"}
+	o := Overrides{Source: source, Memory: map[StepRef]int{}, Steps: map[Phase][]Step{}, Submodules: map[string]string{}}
+	allowed := []string{"memory", "submodules", "checkout", "dependencies", "build", "publish"}
 	err = eachKey(source, root, allowed, func(key string, k, v *yaml.Node) error {
+		if key == "submodules" {
+			return parseSubmodules(source, v, o.Submodules)
+		}
 		if key != "memory" {
 			steps, err := parseSteps(source, Phase(key), v, true)
 			if err != nil {
@@ -438,6 +441,30 @@ func ValidGlob(g string) error {
 				return fmt.Errorf("%q: %v", g, err)
 			}
 		}
+	}
+	return nil
+}
+
+// parseSubmodules reads submodules:, a mapping of path to repository name.
+func parseSubmodules(source string, v *yaml.Node, into map[string]string) error {
+	if v.Kind != yaml.MappingNode {
+		return errAt(source, v, "submodules: is a mapping of <path>: <repository>, for example \"service/src/main/webui: qits-idp-frontend\"")
+	}
+	if len(v.Content)/2 > MaxSubmodules {
+		return errAt(source, v, "submodules: names more than %d", MaxSubmodules)
+	}
+	for i := 0; i < len(v.Content); i += 2 {
+		pk, pv := v.Content[i], v.Content[i+1]
+		if pk.Kind != yaml.ScalarNode || pv.Kind != yaml.ScalarNode {
+			return errAt(source, pk, "submodules: is a mapping of <path>: <repository>")
+		}
+		if why := submoduleRefused(pk.Value, pv.Value, strings.Repeat("0", 40)); why != "" {
+			return errAt(source, pk, "submodules: %s", why)
+		}
+		if _, dup := into[pk.Value]; dup {
+			return errAt(source, pk, "submodules: names %s twice", pk.Value)
+		}
+		into[pk.Value] = pv.Value
 	}
 	return nil
 }
