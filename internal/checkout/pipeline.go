@@ -230,6 +230,12 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
 		return out, nil
 	}
+	if errors.Is(err, target.ErrNotReady) {
+		// The runner has not made the request's directory yet: this one
+		// waits, and is not counted as lost.
+		out.Detail = clip("the target cannot start the command yet; it waits: " + err.Error())
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}

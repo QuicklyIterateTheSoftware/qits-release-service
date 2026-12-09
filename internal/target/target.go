@@ -45,6 +45,11 @@ var ErrNotFound = errors.New("target: no such container or exec")
 // request already; the command waits and is run again later.
 var ErrBusy = errors.New("target: the container runs as many commands as it may")
 
+// ErrNotReady: the target refused to start the command for now (a
+// preparer whose runner has not made the request's directory yet); the
+// command waits and is run again later.
+var ErrNotReady = errors.New("target: the command cannot start yet")
+
 // Container is a preparer or a request's container.
 type Container struct {
 	ID       string

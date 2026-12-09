@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -118,7 +119,9 @@ func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (le
 		keys = append(keys, k)
 	}
 	f.n++
-	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, Key: req.Key, State: leases.ExecRunning}
+	// Started: qits-system answers a start its runner took with its time.
+	now := time.Now()
+	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, Key: req.Key, State: leases.ExecRunning, StartedAt: &now}
 	f.execs[id] = append(f.execs[id], x)
 	return x, nil
 }
@@ -338,6 +341,14 @@ func TestRefusals(t *testing.T) {
 	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil || errors.Is(err, target.ErrBusy) {
 		t.Fatal(err)
 	}
+	// qits-3601: the runner refuses a preparer command until it made the
+	// request's directory: the command waits.
+	f.err["StartExec"] = &leases.Refused{Op: "start", Status: 409, Code: leases.CodeExecRefused,
+		Message: "the work volume of rel-a is not held on this target"}
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); !errors.Is(err, target.ErrNotReady) ||
+		!strings.Contains(err.Error(), "not held") {
+		t.Fatal(err)
+	}
 	for _, op := range []string{"ListExecs"} {
 		f.err[op] = errors.New("down")
 		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil {
@@ -387,5 +398,34 @@ func TestRefusals(t *testing.T) {
 	f.err["CreateLease"] = &leases.Refused{Status: 409, Code: leases.CodeLeaseExists}
 	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "q"}); err == nil || !strings.Contains(err.Error(), "lists none") {
 		t.Fatal(err)
+	}
+}
+
+// qits-3601: qits-system keeps a refused start as a FAILED command with no
+// start time and gives its key to the next start. It ran nothing: it is no
+// command of the caller's id, so it is neither read as lost nor kept.
+func TestARefusedStartIsNoCommand(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	c, _ := tg.Start(ctx, target.Spec{OwnerRef: "o", WorkKey: "rel-a"})
+	f.leases[c.ID].State = leases.StateRunning
+	refused := leases.Exec{ID: "x-refused", LeaseID: c.ID, Key: execKey("step-1-1"), State: leases.ExecFailed,
+		Detail: "the work volume of rel-a is not held on this target"}
+	f.execs[c.ID] = append(f.execs[c.ID], refused)
+	if _, err := tg.State(ctx, c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatalf("a refused start read as a command: %v", err)
+	}
+	s, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-1-1", Script: "x"})
+	if err != nil || s.State != target.ExecRunning || len(f.started) != 1 {
+		t.Fatalf("not started again: %+v %v %d", s, err, len(f.started))
+	}
+	// Remembered, then refused again on a later read: still no command.
+	f.mu.Lock()
+	list := f.execs[c.ID]
+	list[len(list)-1].State, list[len(list)-1].StartedAt = leases.ExecFailed, nil
+	f.mu.Unlock()
+	if _, err := tg.State(ctx, c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatalf("a remembered refused start read as a command: %v", err)
 	}
 }

@@ -454,6 +454,20 @@ func TestABusyTargetKeepsTheCommandWaiting(t *testing.T) {
 	}
 }
 
+// A target that refuses a command for now (qits-3601: the runner has not
+// made the request's directory yet) keeps it waiting, in the same attempt:
+// it is never read as lost.
+func TestATargetNotReadyKeepsTheCommandWaiting(t *testing.T) {
+	f, _, id := pipelined(t, 2, "true")
+	f.broken.breakNext("RunNotReady", 3)
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	for _, s := range f.steps(id) {
+		if s.Attempt != 1 {
+			t.Fatalf("%+v", s)
+		}
+	}
+}
+
 // A step of another image gets a container of its own: the request's
 // container goes once nothing runs in it, and the next one is made.
 func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {

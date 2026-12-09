@@ -15,6 +15,12 @@
 //   - FAILED (its shell died, its container was recreated, its lease
 //     stopped) is target.ExecLost.
 //   - EXEC_BUSY and EXEC_LIMIT are target.ErrBusy: the command waits.
+//   - EXEC_REFUSED is target.ErrNotReady: the command waits. The runner
+//     refuses a preparer command until it has made the request's
+//     directory; qits-release's own values never draw any other refusal.
+//   - A command qits-system marked FAILED that never reached its runner
+//     (a refused start: no start time) is no command: qits-system gives
+//     its key to the next start, and it is run again.
 package systemtarget
 
 import (
@@ -220,6 +226,9 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if errors.Is(err, leases.ErrExecBusy) || errors.Is(err, leases.ErrExecLimit) {
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrBusy, err)
 	}
+	if leases.HasCode(err, leases.CodeExecRefused) {
+		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
+	}
 	if err != nil {
 		return target.ExecState{}, err
 	}
@@ -243,8 +252,8 @@ func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec,
 	t.mu.Unlock()
 	if ok {
 		x, found, err := t.L.GetExec(ctx, containerID, execID)
-		if err != nil || found {
-			return x, found, err
+		if err != nil || found && !neverStarted(x) {
+			return x, found && !neverStarted(x), err
 		}
 	}
 	list, err := t.L.ListExecs(ctx, containerID)
@@ -253,13 +262,17 @@ func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec,
 	}
 	want := execKey(id)
 	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].Key == want {
+		if list[i].Key == want && !neverStarted(list[i]) {
 			t.remember(containerID, id, list[i].ID)
 			return list[i], true, nil
 		}
 	}
 	return leases.Exec{}, false, nil
 }
+
+// neverStarted says whether x is a start its runner refused or never
+// answered: FAILED with no start time. It ran nothing.
+func neverStarted(x leases.Exec) bool { return x.State == leases.ExecFailed && x.StartedAt == nil }
 
 // stateOf maps a command onto an exec state, under the caller's id.
 func stateOf(id string, x leases.Exec) target.ExecState {

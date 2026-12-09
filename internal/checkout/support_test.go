@@ -753,6 +753,9 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 	if err := b.err("RunBusy"); err != nil {
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrBusy, err)
 	}
+	if err := b.err("RunNotReady"); err != nil {
+		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
+	}
 	return b.Target.Run(ctx, id, e)
 }
 
