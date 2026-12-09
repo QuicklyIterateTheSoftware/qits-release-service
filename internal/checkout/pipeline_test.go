@@ -86,7 +86,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			continue
 		}
 		inContainer++
-		if token || root != "/workspace" {
+		if token || root != "/work/"+ran.WorkKey {
 			t.Fatalf("a container command: %+v", ran)
 		}
 		if !strings.Contains(ran.Script, "prologue: build/") {

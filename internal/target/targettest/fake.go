@@ -128,7 +128,7 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	case f.Hold:
 		state = target.Starting
 	}
-	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: "/workspace"}, false, s.WorkKey, s.OwnerRef)
+	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
 	f.byRef[s.OwnerRef] = b.ID
 	return b.Container, nil
 }
@@ -273,7 +273,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	}
 	volume := f.Volume(workKey)
 	// The preparer shows each request's volume at PreparerRoot/<work key>,
-	// a request's container its own at /workspace, as the runner does.
+	// a request's container its own at /work/<work key> and /workspace, as the runner does.
 	paths := strings.NewReplacer(PreparerRoot+"/"+workKey, volume, "/workspace", volume)
 	text := paths.Replace(e.Script)
 	// A request's container has one /tmp; each command in the preparer

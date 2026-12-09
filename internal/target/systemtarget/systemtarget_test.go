@@ -116,7 +116,7 @@ func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (le
 		keys = append(keys, k)
 	}
 	f.n++
-	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, State: leases.ExecRunning}
+	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, Key: req.Key, State: leases.ExecRunning}
 	f.execs[id] = append(f.execs[id], x)
 	return x, nil
 }
@@ -219,7 +219,7 @@ func TestThePreparer(t *testing.T) {
 	if err != nil || s.ID != "step-1-1" || s.State != target.ExecRunning {
 		t.Fatal(s, err)
 	}
-	if got := f.started[0]; got.WorkKey != "rel-a" || got.Workdir != "/work/rel-a" || got.Env[MarkerPrefix+"step_1_1"] != "1" || got.Env["A"] != "b" {
+	if got := f.started[0]; got.WorkKey != "rel-a" || got.Workdir != "/work/rel-a" || got.Key != "step-1-1" || got.Env["A"] != "b" {
 		t.Fatalf("%+v", got)
 	}
 	// Asked again, after a restart too: the command already started.

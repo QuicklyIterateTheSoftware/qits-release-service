@@ -191,7 +191,8 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		}
 	}
 	root := c.Root
-	if l.Place == PlacePreparer && root != "" {
+	// Both containers show the request's directory at <root>/<work key>.
+	if root != "" && l.WorkKey != "" {
 		root = path.Join(root, l.WorkKey)
 	}
 	if !path.IsAbs(root) {

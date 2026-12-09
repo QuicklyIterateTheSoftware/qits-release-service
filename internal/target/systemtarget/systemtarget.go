@@ -5,9 +5,8 @@
 // that is resized in place, and a command is an exec in either.
 //
 // What does not map one to one:
-//   - An exec's id is qits-system's. The caller's id rides as the name of
-//     an environment variable (MarkerPrefix + id), which ListExecs shows
-//     among envKeys: running the same id again finds the command already
+//   - An exec's id is qits-system's. The caller's id rides as the start's
+//     key (execKey): running the same id again finds the command already
 //     started, also after a restart.
 //   - A command has no user of its own: it runs as its lease's user (the
 //     preparer's spec, a request lease's spec). Exec.User and
@@ -20,9 +19,10 @@ package systemtarget
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,17 +31,15 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
-// The roots of a request's volume, as qits-system's runner mounts it.
+// The roots of a request's volume, as qits-system's runner mounts it. Both
+// containers see the request's directory at <root>/<work key>, so a path
+// written in the preparer is the same path in the request's lease.
 const (
 	// PreparerRoot holds one directory per work key in a preparer.
 	PreparerRoot = "/work"
-	// RequestRoot is the volume in a request's lease.
-	RequestRoot = "/workspace"
+	// RequestRoot holds the request's own directory in its lease.
+	RequestRoot = "/work"
 )
-
-// MarkerPrefix starts the name of the variable that carries the caller's
-// exec id.
-const MarkerPrefix = "QITS_RELEASE_EXEC_"
 
 // Leases is the part of the leases client the target calls.
 type Leases interface {
@@ -158,12 +156,17 @@ func (t *Target) Get(ctx context.Context, id string) (target.Container, error) {
 }
 
 func (t *Target) root(leaseID string) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.preparers[leaseID] {
+	if t.isPreparer(leaseID) {
 		return PreparerRoot
 	}
 	return RequestRoot
+}
+
+// isPreparer says whether leaseID is a standing preparer's lease.
+func (t *Target) isPreparer(leaseID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.preparers[leaseID]
 }
 
 // containerOf maps a lease onto a container.
@@ -192,22 +195,23 @@ func containerOf(l leases.Lease, root string) target.Container {
 	return c
 }
 
-var unsafeKey = regexp.MustCompile(`[^A-Za-z0-9_]`)
-
-// marker is the variable name that carries id.
-func marker(id string) string { return MarkerPrefix + unsafeKey.ReplaceAllString(id, "_") }
+// execKey is the start key of the caller's id: the id itself when
+// qits-system takes it, else a digest of it.
+func execKey(id string) string {
+	if leases.CheckExecKey(id) == nil {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "h-" + hex.EncodeToString(sum[:])
+}
 
 // Run starts a command, or answers the one of the same id.
 func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
 	if x, found, err := t.find(ctx, containerID, e.ID); err != nil || found {
 		return stateOf(e.ID, x), err
 	}
-	env := map[string]string{marker(e.ID): "1"}
-	for k, v := range e.Env {
-		env[k] = v
-	}
-	req := leases.StartExec{Script: e.Script, Env: env, Workdir: e.Workdir}
-	if t.root(containerID) == PreparerRoot {
+	req := leases.StartExec{Script: e.Script, Env: e.Env, Workdir: e.Workdir, Key: execKey(e.ID)}
+	if t.isPreparer(containerID) {
 		req.WorkKey = e.WorkKey
 	}
 	x, err := t.L.StartExec(ctx, containerID, req)
@@ -245,13 +249,11 @@ func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec,
 	if err != nil {
 		return leases.Exec{}, false, err
 	}
-	want := marker(id)
+	want := execKey(id)
 	for i := len(list) - 1; i >= 0; i-- {
-		for _, k := range list[i].EnvKeys {
-			if k == want {
-				t.remember(containerID, id, list[i].ID)
-				return list[i], true, nil
-			}
+		if list[i].Key == want {
+			t.remember(containerID, id, list[i].ID)
+			return list[i], true, nil
 		}
 	}
 	return leases.Exec{}, false, nil

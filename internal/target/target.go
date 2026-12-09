@@ -57,10 +57,10 @@ type Container struct {
 	GrantedMB   int
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
-	// Root is where a command in it finds a request's volume: in a
-	// request's container the volume itself (/workspace); in a preparer
-	// the directory that holds one per work key (Root/<work key>; /work on
-	// qits-system-runner-daemon). Commands are told it, never assume it.
+	// Root holds a request's directory at Root/<work key>, in a preparer
+	// and in a request's container alike (/work on
+	// qits-system-runner-daemon), so a path is the same in both. Commands
+	// are told it, never assume it.
 	Root string
 }
 
