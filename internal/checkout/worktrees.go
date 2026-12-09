@@ -2,6 +2,8 @@ package checkout
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -207,7 +209,13 @@ func (s *Service) plan(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := s.planned(ctx, w, steps, err); err != nil {
+		var source *string
+		if err == nil {
+			if src, serr := s.sourceOf(ctx, r, *w.WantedSha); serr == nil {
+				source = &src
+			}
+		}
+		if err := s.planned(ctx, w, steps, source, err); err != nil {
 			return err
 		}
 	}
@@ -216,7 +224,7 @@ func (s *Service) plan(ctx context.Context) error {
 
 // planned stores the steps of w's newest move, or its failure, in one
 // transaction.
-func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []dsl.PlanStep, failure error) error {
+func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []dsl.PlanStep, source *string, failure error) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -224,11 +232,34 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := store.New(tx)
 	at := s.now()
+	// A replan keeps what already succeeded at this commit, doing what it
+	// does now: the service changed, not the work.
+	replan := w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1
+	kept := 0
 	for i, step := range steps {
-		if _, err := q.InsertStepRun(ctx, store.InsertStepRunParams{
+		run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{
 			RequestID: w.RequestID, WorktreeID: w.ID, Generation: w.Generation, Position: int32(i),
 			Phase: string(step.Phase), Step: step.Name, Owner: string(step.Owner), Sha: *w.WantedSha,
-			Digest: dsl.StepDigest(step), State: StepQueued, CreatedAt: at,
+			Digest: dsl.StepDigest(step), State: StepQueued, CreatedAt: at, SourceDigest: source,
+		})
+		if err != nil {
+			return err
+		}
+		if !replan {
+			continue
+		}
+		last, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest})
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && last.Sha != run.Sha {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		kept++
+		if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{
+			ID: run.ID, State: StepSucceeded, Attempt: run.Attempt, ExitCode: last.ExitCode, OomKilled: last.OomKilled,
+			Detail:    ptr(fmt.Sprintf("Kept: it succeeded at this commit in move %d, doing what it does now; this service's plan changed, not the step.", last.Generation)),
+			StartedAt: last.StartedAt, FinishedAt: last.FinishedAt, UpdatedAt: at,
 		}); err != nil {
 			return err
 		}
@@ -237,7 +268,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		return err
 	}
 	w.State, w.Detail = InCheckout, nil
-	if len(steps) == 0 {
+	if len(steps) == kept {
 		w.State = Ready
 	}
 	if failure != nil {
@@ -279,38 +310,75 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 	return steps, nil
 }
 
+// cachedPlan is a commit's plan and the digest of the repository's files
+// it was composed from.
+type cachedPlan struct {
+	plan   dsl.Plan
+	source string
+}
+
 // planOf composes the plan of r's repository at sha from its release.yml
-// and release-steps.yml there, and keeps it: a commit's plan never changes.
+// and release-steps.yml there, and keeps it: a commit's plan never changes
+// while this service runs.
 func (s *Service) planOf(ctx context.Context, r store.ReleaseRequest, sha string) (dsl.Plan, error) {
+	c, err := s.cached(ctx, r, sha)
+	return c.plan, err
+}
+
+// sourceOf is the digest of the repository's release files at sha: what a
+// repository can change of its plan. A step whose plan changed while this
+// stayed the same changed because this service did.
+func (s *Service) sourceOf(ctx context.Context, r store.ReleaseRequest, sha string) (string, error) {
+	c, err := s.cached(ctx, r, sha)
+	return c.source, err
+}
+
+func (s *Service) cached(ctx context.Context, r store.ReleaseRequest, sha string) (cachedPlan, error) {
 	key := r.RepoID + "@" + sha
 	s.mu.Lock()
-	plan, ok := s.plans[key]
+	c, ok := s.plans[key]
 	s.mu.Unlock()
 	if ok {
-		return plan, nil
+		return c, nil
 	}
+	plan, source, err := s.compose(ctx, r, sha)
+	if err != nil {
+		return cachedPlan{}, err
+	}
+	c = cachedPlan{plan: plan, source: source}
+	s.mu.Lock()
+	if s.plans == nil || len(s.plans) >= 256 {
+		s.plans = map[string]cachedPlan{}
+	}
+	s.plans[key] = c
+	s.mu.Unlock()
+	return c, nil
+}
+
+// compose reads and composes the plan at sha, and digests its sources.
+func (s *Service) compose(ctx context.Context, r store.ReleaseRequest, sha string) (dsl.Plan, string, error) {
 	release, err := s.file(ctx, r.RepoID, sha, dsl.ReleasePath)
 	if err != nil {
-		return dsl.Plan{}, err
+		return dsl.Plan{}, "", err
 	}
 	overrides, err := s.file(ctx, r.RepoID, sha, dsl.OverridesPath)
 	if err != nil {
-		return dsl.Plan{}, err
+		return dsl.Plan{}, "", err
 	}
 	if release == nil {
-		return dsl.Plan{}, fmt.Errorf("%s is not in the repository at %s, so it names no archetype and no steps", dsl.ReleasePath, sha)
+		return dsl.Plan{}, "", fmt.Errorf("%s is not in the repository at %s, so it names no archetype and no steps", dsl.ReleasePath, sha)
 	}
-	plan, err = archetypes.Plan(release, overrides, false)
+	plan, err := archetypes.Plan(release, overrides, false)
 	if err != nil {
-		return dsl.Plan{}, err
+		return dsl.Plan{}, "", err
 	}
-	s.mu.Lock()
-	if s.plans == nil || len(s.plans) >= 256 {
-		s.plans = map[string]dsl.Plan{}
+	h := sha256.New()
+	h.Write(release)
+	if overrides != nil {
+		h.Write([]byte{0})
+		h.Write(overrides)
 	}
-	s.plans[key] = plan
-	s.mu.Unlock()
-	return plan, nil
+	return plan, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // file reads a file at a commit; nil when it is not there.
@@ -332,5 +400,74 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 		return err
 	}
 	s.worktreeChanged(ctx, w)
+	return nil
+}
+
+// replan plans the worktree's move again at the same commit: this
+// service's own steps changed since it was planned. The new move keeps the
+// steps that succeeded at this commit doing what they do now; the rest run
+// (planned).
+func (s *Service) replan(ctx context.Context, w store.ReleaseWorktree, why string) error {
+	q := s.queries()
+	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
+	if err != nil {
+		return err
+	}
+	if err := q.SetWorktreeReplanned(ctx, store.SetWorktreeReplannedParams{ID: moved.ID, ReplannedFrom: &w.Generation}); err != nil {
+		return err
+	}
+	s.log().Info("a worktree is planned again: this service's steps changed since its plan", "request", w.RequestID, "worktree", w.Name, "why", why)
+	s.worktreeChanged(ctx, moved)
+	if err := s.supersede(ctx, moved, false); err != nil {
+		return err
+	}
+	s.Kick()
+	return nil
+}
+
+// stalePlan says whether run's step left the plan of its commit because
+// this service changed: the repository's release files there are what the
+// step was planned from. A run planned before the digest was kept counts
+// as stale too: a commit's files do not change.
+func (s *Service) stalePlan(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun) (bool, error) {
+	source, err := s.sourceOf(ctx, r, run.Sha)
+	if err != nil {
+		return false, err
+	}
+	return run.SourceDigest == nil || *run.SourceDigest == source, nil
+}
+
+// replanStale plans again the moves an older version of this service
+// failed because a step was no longer in the plan.
+func (s *Service) replanStale(ctx context.Context) error {
+	q := s.queries()
+	runs, err := q.ListStalePlanFailures(ctx)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		r, err := q.GetRequest(ctx, run.RequestID)
+		if err != nil {
+			return err
+		}
+		stale, err := s.stalePlan(ctx, r, run)
+		if errors.Is(err, errUnreachable) {
+			continue
+		}
+		if err != nil || !stale {
+			// Not ours: it stays failed (the tamper check).
+			continue
+		}
+		w, err := q.GetWorktree(ctx, run.WorktreeID)
+		if err != nil {
+			return err
+		}
+		if w.Generation != run.Generation {
+			continue
+		}
+		if err := s.replan(ctx, w, text(run.Detail)); err != nil {
+			return err
+		}
+	}
 	return nil
 }

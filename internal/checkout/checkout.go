@@ -166,7 +166,7 @@ type Service struct {
 	Now func() time.Time
 
 	mu    sync.Mutex
-	plans map[string]dsl.Plan
+	plans map[string]cachedPlan
 	// pins are the digests of a request's step images, by request id and
 	// then image as named: one digest for every step of a request.
 	pins map[string]map[string]string
@@ -210,7 +210,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.plan, s.steps, s.sweep, s.verdicts, s.revoke} {
+	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan, s.steps, s.sweep, s.verdicts, s.revoke} {
 		if err := phase(ctx); err != nil {
 			return err
 		}

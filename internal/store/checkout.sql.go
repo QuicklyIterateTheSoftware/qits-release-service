@@ -54,7 +54,7 @@ func (q *Queries) EnsureVolumes(ctx context.Context, states []string) ([]Release
 }
 
 const getStepRun = `-- name: GetStepRun :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run where id = $1
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run where id = $1
 `
 
 func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, error) {
@@ -94,6 +94,7 @@ func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, err
 		&i.TokenExpiresAt,
 		&i.TokenRenewals,
 		&i.ExitedAt,
+		&i.SourceDigest,
 	)
 	return i, err
 }
@@ -122,7 +123,7 @@ func (q *Queries) GetVolume(ctx context.Context, requestID string) (ReleaseVolum
 }
 
 const getWorktree = `-- name: GetWorktree :one
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at from release_worktree where id = $1
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where id = $1
 `
 
 func (q *Queries) GetWorktree(ctx context.Context, id int64) (ReleaseWorktree, error) {
@@ -142,12 +143,13 @@ func (q *Queries) GetWorktree(ctx context.Context, id int64) (ReleaseWorktree, e
 		&i.State,
 		&i.Detail,
 		&i.UpdatedAt,
+		&i.ReplannedFrom,
 	)
 	return i, err
 }
 
 const getWorktreeByName = `-- name: GetWorktreeByName :one
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at from release_worktree where request_id = $1 and kind = $2 and name = $3
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 and kind = $2 and name = $3
 `
 
 type GetWorktreeByNameParams struct {
@@ -173,30 +175,32 @@ func (q *Queries) GetWorktreeByName(ctx context.Context, arg GetWorktreeByNamePa
 		&i.State,
 		&i.Detail,
 		&i.UpdatedAt,
+		&i.ReplannedFrom,
 	)
 	return i, err
 }
 
 const insertStepRun = `-- name: InsertStepRun :one
 insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
-                              detail, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at
+                              detail, created_at, updated_at, source_digest)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest
 `
 
 type InsertStepRunParams struct {
-	RequestID  string
-	WorktreeID int64
-	Generation int64
-	Position   int32
-	Phase      string
-	Step       string
-	Owner      string
-	Sha        string
-	Digest     string
-	State      string
-	Detail     *string
-	CreatedAt  time.Time
+	RequestID    string
+	WorktreeID   int64
+	Generation   int64
+	Position     int32
+	Phase        string
+	Step         string
+	Owner        string
+	Sha          string
+	Digest       string
+	State        string
+	Detail       *string
+	CreatedAt    time.Time
+	SourceDigest *string
 }
 
 func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (ReleaseStepRun, error) {
@@ -213,6 +217,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 		arg.State,
 		arg.Detail,
 		arg.CreatedAt,
+		arg.SourceDigest,
 	)
 	var i ReleaseStepRun
 	err := row.Scan(
@@ -249,6 +254,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 		&i.TokenExpiresAt,
 		&i.TokenRenewals,
 		&i.ExitedAt,
+		&i.SourceDigest,
 	)
 	return i, err
 }
@@ -256,7 +262,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 const insertWorktree = `-- name: InsertWorktree :one
 insert into release_worktree (request_id, kind, name, path, branch, state, updated_at)
 values ($1, $2, $3, $4, $5, 'WAITING', $6)
-returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from
 `
 
 type InsertWorktreeParams struct {
@@ -292,12 +298,13 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 		&i.State,
 		&i.Detail,
 		&i.UpdatedAt,
+		&i.ReplannedFrom,
 	)
 	return i, err
 }
 
 const lastGoodStep = `-- name: LastGoodStep :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 'SUCCEEDED'
 order by id desc
 limit 1
@@ -353,6 +360,7 @@ func (q *Queries) LastGoodStep(ctx context.Context, arg LastGoodStepParams) (Rel
 		&i.TokenExpiresAt,
 		&i.TokenRenewals,
 		&i.ExitedAt,
+		&i.SourceDigest,
 	)
 	return i, err
 }
@@ -496,7 +504,7 @@ func (q *Queries) ListLiveCredentials(ctx context.Context) ([]string, error) {
 }
 
 const listLiveSteps = `-- name: ListLiveSteps :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
 where state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by worktree_id, generation, position, id
 limit 1000
@@ -546,6 +554,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}
@@ -558,7 +567,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 }
 
 const listLiveStepsOfRequest = `-- name: ListLiveStepsOfRequest :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
 where request_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by id
 `
@@ -606,6 +615,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}
@@ -618,7 +628,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 }
 
 const listLiveStepsOfWorktree = `-- name: ListLiveStepsOfWorktree :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
 where worktree_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by generation, position, id
 `
@@ -666,6 +676,74 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStalePlanFailures = `-- name: ListStalePlanFailures :many
+select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest from release_step_run r
+join release_worktree w on w.id = r.worktree_id and w.generation = r.generation
+join release_volume v on v.request_id = w.request_id
+where w.state = 'FAILED' and v.state = 'HELD' and r.state = 'FAILED' and r.failure = 'PLAN'
+  and r.detail like 'the plan at % has no step % doing what it did when it was planned'
+order by r.id
+limit 50
+`
+
+// The newest moves that failed because a step was no longer in the plan of
+// its commit: planned by an older version of this service.
+func (q *Queries) ListStalePlanFailures(ctx context.Context) ([]ReleaseStepRun, error) {
+	rows, err := q.db.Query(ctx, listStalePlanFailures)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseStepRun
+	for rows.Next() {
+		var i ReleaseStepRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.WorktreeID,
+			&i.Generation,
+			&i.Position,
+			&i.Phase,
+			&i.Step,
+			&i.Owner,
+			&i.Sha,
+			&i.Digest,
+			&i.State,
+			&i.OwnerRef,
+			&i.LeaseID,
+			&i.Attempt,
+			&i.ExitCode,
+			&i.OomKilled,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.UpdatedAt,
+			&i.CredentialID,
+			&i.Failure,
+			&i.LogTail,
+			&i.MemoryMb,
+			&i.TargetID,
+			&i.Nonce,
+			&i.GrantedAt,
+			&i.StartTimeouts,
+			&i.TimeoutSeconds,
+			&i.TokenExpiresAt,
+			&i.TokenRenewals,
+			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}
@@ -678,7 +756,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 }
 
 const listStepRuns = `-- name: ListStepRuns :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run where request_id = $1 order by id desc limit 1000
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run where request_id = $1 order by id desc limit 1000
 `
 
 // A request's step runs, newest first.
@@ -725,6 +803,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}
@@ -737,7 +816,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 }
 
 const listUnplannedWorktrees = `-- name: ListUnplannedWorktrees :many
-select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at from release_worktree w
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from from release_worktree w
 join release_volume v on v.request_id = w.request_id
 where v.state = 'HELD' and w.generation > w.planned and w.state <> 'LEFT' and w.wanted_sha is not null
 order by w.id
@@ -768,6 +847,7 @@ func (q *Queries) ListUnplannedWorktrees(ctx context.Context) ([]ReleaseWorktree
 			&i.State,
 			&i.Detail,
 			&i.UpdatedAt,
+			&i.ReplannedFrom,
 		); err != nil {
 			return nil, err
 		}
@@ -896,7 +976,7 @@ func (q *Queries) ListVolumesToSync(ctx context.Context, states []string) ([]Lis
 }
 
 const listWorktrees = `-- name: ListWorktrees :many
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at from release_worktree where request_id = $1 order by kind, name
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 order by kind, name
 `
 
 func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]ReleaseWorktree, error) {
@@ -922,6 +1002,7 @@ func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]Releas
 			&i.State,
 			&i.Detail,
 			&i.UpdatedAt,
+			&i.ReplannedFrom,
 		); err != nil {
 			return nil, err
 		}
@@ -937,7 +1018,7 @@ const moveWorktree = `-- name: MoveWorktree :one
 update release_worktree
 set wanted_sha = $2, generation = generation + 1, state = 'WAITING', detail = null, updated_at = $3
 where id = $1
-returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from
 `
 
 type MoveWorktreeParams struct {
@@ -964,6 +1045,7 @@ func (q *Queries) MoveWorktree(ctx context.Context, arg MoveWorktreeParams) (Rel
 		&i.State,
 		&i.Detail,
 		&i.UpdatedAt,
+		&i.ReplannedFrom,
 	)
 	return i, err
 }
@@ -1041,6 +1123,21 @@ func (q *Queries) SetWorktreePlanned(ctx context.Context, arg SetWorktreePlanned
 	return err
 }
 
+const setWorktreeReplanned = `-- name: SetWorktreeReplanned :exec
+update release_worktree set replanned_from = $2 where id = $1
+`
+
+type SetWorktreeReplannedParams struct {
+	ID            int64
+	ReplannedFrom *int64
+}
+
+// The move is a replan: its plan keeps the succeeded steps of generation from.
+func (q *Queries) SetWorktreeReplanned(ctx context.Context, arg SetWorktreeReplannedParams) error {
+	_, err := q.db.Exec(ctx, setWorktreeReplanned, arg.ID, arg.ReplannedFrom)
+	return err
+}
+
 const setWorktreeSha = `-- name: SetWorktreeSha :exec
 update release_worktree set sha = $2 where id = $1
 `
@@ -1079,7 +1176,7 @@ func (q *Queries) SetWorktreeState(ctx context.Context, arg SetWorktreeStatePara
 const skipQueued = `-- name: SkipQueued :many
 update release_step_run set state = 'SKIPPED', detail = $3::text, updated_at = $4::timestamptz
 where worktree_id = $1 and generation = $2 and state = 'QUEUED'
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest
 `
 
 type SkipQueuedParams struct {
@@ -1138,6 +1235,7 @@ func (q *Queries) SkipQueued(ctx context.Context, arg SkipQueuedParams) ([]Relea
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}

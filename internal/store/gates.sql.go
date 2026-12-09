@@ -223,7 +223,7 @@ func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams
 }
 
 const listFoldWorktrees = `-- name: ListFoldWorktrees :many
-select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_worktree w
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_worktree w
 join release_request r on r.id = w.request_id
 where w.kind = 'FOLD' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
 order by w.id
@@ -259,6 +259,7 @@ func (q *Queries) ListFoldWorktrees(ctx context.Context) ([]ListFoldWorktreesRow
 			&i.ReleaseWorktree.State,
 			&i.ReleaseWorktree.Detail,
 			&i.ReleaseWorktree.UpdatedAt,
+			&i.ReleaseWorktree.ReplannedFrom,
 			&i.ReleaseRequest.ID,
 			&i.ReleaseRequest.RepoID,
 			&i.ReleaseRequest.ProjectID,
@@ -584,7 +585,7 @@ func (q *Queries) ListRequirements(ctx context.Context, arg ListRequirementsPara
 }
 
 const listStepsOfMove = `-- name: ListStepsOfMove :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at from release_step_run where worktree_id = $1 and generation = $2 order by position, id
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run where worktree_id = $1 and generation = $2 order by position, id
 `
 
 type ListStepsOfMoveParams struct {
@@ -636,6 +637,7 @@ func (q *Queries) ListStepsOfMove(ctx context.Context, arg ListStepsOfMoveParams
 			&i.TokenExpiresAt,
 			&i.TokenRenewals,
 			&i.ExitedAt,
+			&i.SourceDigest,
 		); err != nil {
 			return nil, err
 		}

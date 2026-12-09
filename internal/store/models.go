@@ -241,6 +241,7 @@ type ReleaseStepRun struct {
 	TokenExpiresAt *time.Time
 	TokenRenewals  int32
 	ExitedAt       *time.Time
+	SourceDigest   *string
 }
 
 type ReleaseUpstreamOverride struct {
@@ -266,19 +267,20 @@ type ReleaseVolume struct {
 }
 
 type ReleaseWorktree struct {
-	ID         int64
-	RequestID  string
-	Kind       string
-	Name       string
-	Path       string
-	Branch     string
-	WantedSha  *string
-	Generation int64
-	Planned    int64
-	Sha        *string
-	State      string
-	Detail     *string
-	UpdatedAt  time.Time
+	ID            int64
+	RequestID     string
+	Kind          string
+	Name          string
+	Path          string
+	Branch        string
+	WantedSha     *string
+	Generation    int64
+	Planned       int64
+	Sha           *string
+	State         string
+	Detail        *string
+	UpdatedAt     time.Time
+	ReplannedFrom *int64
 }
 
 type RepositoryCounter struct {

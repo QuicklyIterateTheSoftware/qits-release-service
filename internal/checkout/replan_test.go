@@ -1,0 +1,119 @@
+package checkout_test
+
+import (
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+)
+
+// sqlExec runs one statement on the fixture's database.
+func (f *fixture) sqlExec(q string, args ...any) {
+	f.t.Helper()
+	if _, err := f.s.DB.Exec(f.ctx, q, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// stepOfGen is the run of a step in the worktree of kind, at generation gen.
+func (f *fixture) stepOfGen(id, kind, name string, gen int64) checkout.StepView {
+	f.t.Helper()
+	w := f.worktree(id, kind)
+	for _, s := range f.steps(id) {
+		if s.WorktreeID == w.ID && s.Step == name && s.Generation == gen {
+			return s
+		}
+	}
+	f.t.Fatalf("no %s at generation %d", name, gen)
+	return checkout.StepView{}
+}
+
+// A step whose plan changed because this service changed (its digest is an
+// older version's, the repository's files are the same) makes the move
+// planned again: the steps that succeeded doing what they do now are
+// kept, the rest run.
+func TestAStalePlanIsPlannedAgain(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
+	// The older version planned the next step otherwise.
+	queued := f.step(r.ID, checkout.KindFold, "check go module origins")
+	f.sqlExec("update release_step_run set digest = 'older' where id = $1", queued.ID)
+	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindFold)
+	if w.Generation != 2 {
+		t.Fatalf("not planned again: %+v", w)
+	}
+	kept := f.stepOfGen(r.ID, checkout.KindFold, "checkout", 2)
+	if kept.State != checkout.StepSucceeded || !strings.Contains(detail(kept.Detail), "Kept:") {
+		t.Fatalf("%+v %s", kept, detail(kept.Detail))
+	}
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check lockfile origins", 2); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check migration versions", 2); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check go module origins", 1); s.State != checkout.StepSuperseded {
+		t.Fatalf("%+v", s)
+	}
+	if w.State == checkout.Failed {
+		t.Fatalf("%+v", w)
+	}
+}
+
+// A step whose repository files changed under the same commit is still
+// refused: that is no change of this service.
+func TestAPlanWhoseSourcesChangedStillFails(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	queued := f.step(r.ID, checkout.KindFold, "check go module origins")
+	f.sqlExec("update release_step_run set digest = 'older', source_digest = 'other files' where id = $1", queued.ID)
+	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
+	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+	for range 2 {
+		f.pass()
+	}
+	w := f.worktree(r.ID, checkout.KindFold)
+	if w.Generation != 1 || w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "doing what it did when it was planned") {
+		t.Fatalf("%+v %s", w, detail(w.Detail))
+	}
+}
+
+// A move an older version failed for a stale plan is planned again on the
+// next pass, after a restart too.
+func TestAnOlderVersionsStaleFailureIsPlannedAgain(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	queued := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	f.sqlExec("update release_step_run set source_digest = null where worktree_id = $1", queued.WorktreeID)
+	f.sqlExec(`update release_step_run set state = 'FAILED', failure = 'PLAN',
+		detail = 'the plan at 1234567 has no step checkout/check lockfile origins doing what it did when it was planned' where id = $1`, queued.ID)
+	f.sqlExec("update release_step_run set state = 'SKIPPED' where worktree_id = $1 and state = 'QUEUED'", queued.WorktreeID)
+	f.sqlExec("update release_worktree set state = 'FAILED' where id = $1", queued.WorktreeID)
+	f.restart()
+	f.pass()
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindFold)
+	if w.Generation != 2 || w.State == checkout.Failed {
+		t.Fatalf("%+v", w)
+	}
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "checkout", 2); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	// Planned again once: the next passes leave it.
+	f.pass()
+	if w := f.worktree(r.ID, checkout.KindFold); w.Generation != 2 {
+		t.Fatalf("%+v", w)
+	}
+}

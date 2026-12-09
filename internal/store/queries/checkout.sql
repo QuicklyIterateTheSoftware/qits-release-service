@@ -84,8 +84,8 @@ limit 100;
 
 -- name: InsertStepRun :one
 insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
-                              detail, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
+                              detail, created_at, updated_at, source_digest)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, sqlc.narg(source_digest))
 returning *;
 
 -- name: GetStepRun :one
@@ -163,3 +163,18 @@ select id, step from release_step_run
 where request_id = $1 and sha = $2 and phase = 'automation'
 order by id
 limit 1000;
+
+-- name: SetWorktreeReplanned :exec
+-- The move is a replan: its plan keeps the succeeded steps of generation from.
+update release_worktree set replanned_from = $2 where id = $1;
+
+-- name: ListStalePlanFailures :many
+-- The newest moves that failed because a step was no longer in the plan of
+-- its commit: planned by an older version of this service.
+select r.* from release_step_run r
+join release_worktree w on w.id = r.worktree_id and w.generation = r.generation
+join release_volume v on v.request_id = w.request_id
+where w.state = 'FAILED' and v.state = 'HELD' and r.state = 'FAILED' and r.failure = 'PLAN'
+  and r.detail like 'the plan at % has no step % doing what it did when it was planned'
+order by r.id
+limit 50;

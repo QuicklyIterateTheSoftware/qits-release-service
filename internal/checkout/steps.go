@@ -194,6 +194,17 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		run.Detail = ptr(clip("Waiting for the githost to read the plan: " + err.Error()))
 		return true, s.saveStep(ctx, run)
 	}
+	var stale notInPlan
+	if errors.As(err, &stale) {
+		ours, serr := s.stalePlan(ctx, r, run)
+		if errors.Is(serr, errUnreachable) {
+			run.Detail = ptr(clip("Waiting for the githost to read the plan: " + serr.Error()))
+			return true, s.saveStep(ctx, run)
+		}
+		if serr == nil && ours {
+			return true, s.replan(ctx, *w, string(stale))
+		}
+	}
 	if err != nil {
 		return false, s.fail(ctx, w, run, FailPlan, err.Error())
 	}
@@ -794,8 +805,13 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 			}
 		}
 	}
-	return dsl.PlanStep{}, fmt.Errorf("the plan at %s has no step %s/%s doing what it did when it was planned", short(run.Sha), run.Phase, run.Step)
+	return dsl.PlanStep{}, notInPlan(fmt.Sprintf("the plan at %s has no step %s/%s doing what it did when it was planned", short(run.Sha), run.Phase, run.Step))
 }
+
+// notInPlan is stepOf's error for a step its commit's plan no longer has.
+type notInPlan string
+
+func (e notInPlan) Error() string { return string(e) }
 
 // buildkitDetail is why a build step that builds images does not run.
 const buildkitDetail = "Owed: this step builds an image through BuildKit (buildctl). It needs BUILDKIT_HOST, and a builder " +

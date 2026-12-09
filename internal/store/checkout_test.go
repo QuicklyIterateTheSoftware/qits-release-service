@@ -392,3 +392,45 @@ func TestACheckoutListTheDatabaseStopsIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// A move that failed for a stale plan is listed while it is the newest
+// move on a held volume; a replanned move names the generation it keeps.
+func TestStalePlanFailures(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	_, _ = q.EnsureVolumes(ctx, open)
+	_ = q.UpdateVolume(ctx, store.UpdateVolumeParams{RequestID: "1", State: "HELD", DueAt: at(0), UpdatedAt: at(0)})
+	w := worktree(t, q, "1", "FOLD", "f")
+	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("s"), UpdatedAt: at(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := step(t, q, moved, moved.Generation, 0, "checkout", "QUEUED")
+	if err := q.SetStepFailure(ctx, store.SetStepFailureParams{ID: s.ID, Failure: ptr("PLAN")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: s.ID, State: "FAILED", Attempt: 1, UpdatedAt: at(2),
+		Detail: ptr("the plan at 1234567 has no step dependencies/checkout doing what it did when it was planned")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: "FAILED", UpdatedAt: at(2)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.ListStalePlanFailures(ctx)
+	if err != nil || len(got) != 1 || got[0].ID != s.ID {
+		t.Fatalf("%v %+v", err, got)
+	}
+	again, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("s"), UpdatedAt: at(3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetWorktreeReplanned(ctx, store.SetWorktreeReplannedParams{ID: w.ID, ReplannedFrom: &moved.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = q.ListStalePlanFailures(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("an older move is listed: %v %+v", err, got)
+	}
+	if w, err = q.GetWorktree(ctx, w.ID); err != nil || w.ReplannedFrom == nil || *w.ReplannedFrom != again.Generation-1 {
+		t.Fatalf("%v %+v", err, w)
+	}
+}
