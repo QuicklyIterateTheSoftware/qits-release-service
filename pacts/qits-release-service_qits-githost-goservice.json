@@ -21,13 +21,14 @@
       "pending": false,
       "providerStates": [
         {
-          "name": "a repository with a branch that conflicts with main",
+          "name": "a repository whose fold target moved on",
           "params": {
             "projectId": "00000000-0000-4000-8000-000000000001",
             "repoName": "contract-service",
             "repositoryId": "00000000-0000-4000-8000-000000000002",
             "source": "feature/contract",
-            "target": "refs/heads/main"
+            "target": "refs/heads/main",
+            "targetSha": "0000000000000000000000000000000000000001"
           }
         }
       ],
@@ -38,6 +39,7 @@
               "email": "qits-release@qits.internal",
               "name": "qits-release"
             },
+            "expectedTargetSha": "0000000000000000000000000000000000000001",
             "gitlinkPins": true,
             "message": "Release request c-rr-1: feature/contract",
             "projectId": "00000000-0000-4000-8000-000000000001",
@@ -54,6 +56,12 @@
           "encoded": false
         },
         "generators": {
+          "body": {
+            "$.expectedTargetSha": {
+              "expression": "${targetSha}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "expression": "/githost/api/repositories/${repositoryId}/merges",
             "type": "ProviderState"
@@ -65,6 +73,139 @@
           ]
         },
         "matchingRules": {
+          "body": {
+            "$.expectedTargetSha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/merges"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "error": "ref-moved"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "mergeBranches"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "event": "SCMPublishCommit",
+            "kind": "event"
+          }
+        }
+      },
+      "description": "SCMPublishCommit: mergeBranches",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with a branch that conflicts with main",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "source": "feature/contract",
+            "target": "refs/heads/main",
+            "targetSha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "author": {
+              "email": "qits-release@qits.internal",
+              "name": "qits-release"
+            },
+            "expectedTargetSha": "0000000000000000000000000000000000000001",
+            "gitlinkPins": true,
+            "message": "Release request c-rr-1: feature/contract",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "rebuild": true,
+            "repoName": "contract-service",
+            "sources": [
+              "refs/heads/main",
+              "refs/heads/feature/contract"
+            ],
+            "target": "refs/heads/main",
+            "versionPins": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.expectedTargetSha": {
+              "expression": "${targetSha}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/merges",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.expectedTargetSha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
           "path": {
             "combine": "AND",
             "matchers": [
@@ -82,14 +223,14 @@
           "content": {
             "conflicts": [
               {
-                "base": "0000000000000000000000000000000000000002",
+                "base": "0000000000000000000000000000000000000003",
                 "head": "feature/contract",
-                "headSha": "0000000000000000000000000000000000000001",
+                "headSha": "0000000000000000000000000000000000000002",
                 "kind": "file",
-                "ours": "0000000000000000000000000000000000000003",
+                "ours": "0000000000000000000000000000000000000004",
                 "path": "README.md",
                 "reason": "content",
-                "theirs": "0000000000000000000000000000000000000004"
+                "theirs": "0000000000000000000000000000000000000005"
               }
             ],
             "error": "merge-conflict",
@@ -229,7 +370,8 @@
             "repoName": "contract-service",
             "repositoryId": "00000000-0000-4000-8000-000000000002",
             "source": "feature/contract",
-            "target": "refs/heads/main"
+            "target": "refs/heads/main",
+            "targetSha": "0000000000000000000000000000000000000001"
           }
         }
       ],
@@ -240,6 +382,7 @@
               "email": "qits-release@qits.internal",
               "name": "qits-release"
             },
+            "expectedTargetSha": "0000000000000000000000000000000000000001",
             "gitlinkPins": true,
             "message": "Release request c-rr-1: feature/contract",
             "projectId": "00000000-0000-4000-8000-000000000001",
@@ -256,6 +399,12 @@
           "encoded": false
         },
         "generators": {
+          "body": {
+            "$.expectedTargetSha": {
+              "expression": "${targetSha}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "expression": "/githost/api/repositories/${repositoryId}/merges",
             "type": "ProviderState"
@@ -267,6 +416,16 @@
           ]
         },
         "matchingRules": {
+          "body": {
+            "$.expectedTargetSha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
           "path": {
             "combine": "AND",
             "matchers": [
@@ -284,10 +443,10 @@
           "content": {
             "outcome": "merged",
             "parents": [
-              "0000000000000000000000000000000000000002",
-              "0000000000000000000000000000000000000002"
+              "0000000000000000000000000000000000000001",
+              "0000000000000000000000000000000000000001"
             ],
-            "sha": "0000000000000000000000000000000000000001",
+            "sha": "0000000000000000000000000000000000000002",
             "skipped": []
           },
           "contentType": "application/json",
@@ -371,7 +530,8 @@
             "repoName": "contract-service",
             "repositoryId": "00000000-0000-4000-8000-000000000002",
             "source": "feature/contract",
-            "target": "refs/heads/main"
+            "target": "refs/heads/main",
+            "targetSha": "0000000000000000000000000000000000000001"
           }
         }
       ],
@@ -382,6 +542,7 @@
               "email": "qits-release@qits.internal",
               "name": "qits-release"
             },
+            "expectedTargetSha": "0000000000000000000000000000000000000001",
             "gitlinkPins": true,
             "message": "Release request c-rr-1: feature/contract",
             "projectId": "00000000-0000-4000-8000-000000000001",
@@ -398,6 +559,12 @@
           "encoded": false
         },
         "generators": {
+          "body": {
+            "$.expectedTargetSha": {
+              "expression": "${targetSha}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "expression": "/githost/api/repositories/${repositoryId}/merges",
             "type": "ProviderState"
@@ -409,6 +576,16 @@
           ]
         },
         "matchingRules": {
+          "body": {
+            "$.expectedTargetSha": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
           "path": {
             "combine": "AND",
             "matchers": [

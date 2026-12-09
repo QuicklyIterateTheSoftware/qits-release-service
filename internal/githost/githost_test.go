@@ -256,7 +256,31 @@ func TestMerge(t *testing.T) {
 			if _, ok := sent["projectId"]; ok {
 				t.Errorf("an empty projectId is sent: %s", f.sent)
 			}
+			if _, ok := sent["expectedTargetSha"]; ok {
+				t.Errorf("an empty expectedTargetSha is sent: %s", f.sent)
+			}
 		})
+	}
+}
+
+// A merge sends the target head the caller read, and a target that moved
+// past it (409 ref-moved) is ErrRefMoved; a merge conflict is not.
+func TestMergeExpectsTheTargetHead(t *testing.T) {
+	for _, head := range []string{strings.Repeat("a", 40), githost.NoSha} {
+		m := githost.Merge{Target: "refs/heads/rel/q-rr-1/fold", Sources: []string{"main"}, ExpectedTargetSha: head}
+		f := &fake{status: 409, body: `{"error":"ref-moved","detail":"refs/heads/rel/q-rr-1/fold is at b, not a"}`}
+		_, err := f.client(t).Merge(ctx, "r1", m)
+		if !errors.Is(err, githost.ErrRefMoved) {
+			t.Fatalf("err = %v, want ErrRefMoved", err)
+		}
+		var sent map[string]any
+		if json.Unmarshal([]byte(f.sent), &sent) != nil || sent["expectedTargetSha"] != head {
+			t.Errorf("sent %s", f.sent)
+		}
+	}
+	f := &fake{status: 409, body: `{"error":"merge-conflict","conflicts":[]}`}
+	if _, err := f.client(t).Merge(ctx, "r1", githost.Merge{ExpectedTargetSha: githost.NoSha}); errors.Is(err, githost.ErrRefMoved) {
+		t.Fatalf("a merge conflict is ErrRefMoved: %v", err)
 	}
 }
 
