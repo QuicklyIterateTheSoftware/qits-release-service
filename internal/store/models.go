@@ -277,6 +277,44 @@ type ReleaseStepRun struct {
 	JobID          *int64
 }
 
+type ReleaseThread struct {
+	ID                string
+	RequestID         string
+	StartedBy         string
+	StartedAt         time.Time
+	Resolved          bool
+	ResolvedBy        *string
+	ResolvedAt        *time.Time
+	AnchorPath        *string
+	AnchorLineStart   *int32
+	AnchorLineEnd     *int32
+	AnchorSha         *string
+	AnchorOutdated    bool
+	OriginalPath      *string
+	OriginalLineStart *int32
+	OriginalLineEnd   *int32
+	OriginalSha       *string
+	UnattendedTicket  *string
+	UnattendedLast    *string
+}
+
+type ReleaseThreadComment struct {
+	ID        string
+	ThreadID  string
+	Author    string
+	Body      string
+	CreatedAt time.Time
+	EditedAt  *time.Time
+	Revision  int32
+}
+
+type ReleaseThreadCommentRead struct {
+	CommentID string
+	Reader    string
+	Revision  int32
+	ReadAt    time.Time
+}
+
 type ReleaseUpstreamOverride struct {
 	RequestID         string
 	UpstreamRequestID string
