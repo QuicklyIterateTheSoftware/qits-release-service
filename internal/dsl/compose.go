@@ -62,6 +62,9 @@ type PlanStep struct {
 	Script       string
 	// ScriptFile names the embedded file of a platform script.
 	ScriptFile string
+	// Repository is the githost id of the one repository a submodule
+	// step's token is bound to; "" for every other step.
+	Repository string
 }
 
 // Ref names the step.

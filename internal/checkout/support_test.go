@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -35,9 +37,11 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 // commits differ in.
 type gitGithost struct {
 	repo *gitserver.Repo
-	t    testing.TB
-	mu   sync.Mutex
-	down bool
+	// siblings are the project's other repositories, by githost id.
+	siblings map[string]sibling
+	t        testing.TB
+	mu       sync.Mutex
+	down     bool
 	// truncated makes every list of changes cut off.
 	truncated bool
 	reads     int
@@ -59,18 +63,35 @@ func (g *gitGithost) setDown(on bool) {
 	g.mu.Unlock()
 }
 
+// sibling is another repository of the project on the git server.
+type sibling struct {
+	name string
+	repo *gitserver.Repo
+}
+
 func (g *gitGithost) git(args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", g.repo.Bare()}, args...)...)
+	return g.gitIn("", args...)
+}
+
+// gitIn runs git in the repository repoID: a sibling's, else the one.
+func (g *gitGithost) gitIn(repoID string, args ...string) (string, error) {
+	bare := g.repo.Bare()
+	g.mu.Lock()
+	if sib, ok := g.siblings[repoID]; ok {
+		bare = sib.repo.Bare()
+	}
+	g.mu.Unlock()
+	cmd := exec.Command("git", append([]string{"-C", bare}, args...)...)
 	cmd.Env = gitserver.Env(g.t)
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
 
-func (g *gitGithost) File(_ context.Context, _, rev, path string) (string, error) {
+func (g *gitGithost) File(_ context.Context, repoID, rev, path string) (string, error) {
 	if err := g.fail(); err != nil {
 		return "", err
 	}
-	out, err := g.git("show", rev+":"+path)
+	out, err := g.gitIn(repoID, "show", rev+":"+path)
 	if err != nil {
 		return "", githost.ErrNotFound
 	}
@@ -123,7 +144,33 @@ func (g *gitGithost) ProjectRepositories(context.Context, string) ([]githost.Rep
 		return nil, err
 	}
 	name := "qits-x"
-	return []githost.Repository{{ID: "repo-old", Name: &name, Archived: true}, {ID: "repo-1", Name: &name}}, nil
+	out := []githost.Repository{{ID: "repo-old", Name: &name, Archived: true}, {ID: "repo-1", Name: &name}}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, id := range slices.Sorted(maps.Keys(g.siblings)) {
+		out = append(out, githost.Repository{ID: id, Name: &[]string{g.siblings[id].name}[0]})
+	}
+	return out, nil
+}
+
+// Submodule answers the gitlink at path, read against the empty tree as
+// the githost does: the pin, or none where path holds no gitlink.
+func (g *gitGithost) Submodule(_ context.Context, repoID, commit, base, path string) (githost.Submodule, error) {
+	if err := g.fail(); err != nil {
+		return githost.Submodule{}, err
+	}
+	if base != githost.EmptyTree {
+		g.t.Errorf("the submodule read is against %s, not the empty tree", base)
+	}
+	out, err := g.gitIn(repoID, "ls-tree", commit, "--", path)
+	if err != nil {
+		return githost.Submodule{}, err
+	}
+	sm := githost.Submodule{Path: path, Commits: []githost.Commit{}, Files: []githost.FileChange{}}
+	if f := strings.Fields(out); len(f) >= 3 && f[0] == "160000" {
+		sm.NewSha = &f[2]
+	}
+	return sm, nil
 }
 
 // Tags answers the repository's tags.
@@ -506,9 +553,33 @@ type creds struct {
 	live      map[string]idptokens.Live
 	deleted   []string
 	listOK    bool
+	// bound are the tokens of the repositories that have one of their
+	// own, by githost id; any other claim gets gitserver.Token.
+	bound map[string]string
 }
 
-func newCreds() *creds { return &creds{live: map[string]idptokens.Live{}, listOK: true} }
+func newCreds() *creds {
+	return &creds{live: map[string]idptokens.Live{}, listOK: true, bound: map[string]string{}}
+}
+
+// sibling makes another repository of the project, qits/<name> with the
+// githost id id, whose step tokens reach it alone.
+func (f *fixture) sibling(id, name string) *gitserver.Repo {
+	f.t.Helper()
+	repo := f.srv.Repo(f.t, "qits", name)
+	token := gitserver.Token + "-" + name
+	f.srv.Bind(token, "qits", name)
+	f.gh.mu.Lock()
+	if f.gh.siblings == nil {
+		f.gh.siblings = map[string]sibling{}
+	}
+	f.gh.siblings[id] = sibling{name: name, repo: repo}
+	f.gh.mu.Unlock()
+	f.creds.mu.Lock()
+	f.creds.bound[id] = token
+	f.creds.mu.Unlock()
+	return repo
+}
 
 func (c *creds) Commission(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
 	c.mu.Lock()
@@ -520,7 +591,11 @@ func (c *creds) Commission(_ context.Context, kind, contextID string, claims map
 	id := fmt.Sprintf("tok-%d", c.n)
 	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs, "expiresIn": expiresIn})
 	c.live[id] = idptokens.Live{TokenID: id, ContextKind: kind, ContextID: contextID, CreatedAt: time.Now().UTC()}
-	return idptokens.Issued{TokenID: id, Token: gitserver.Token, Subject: "tok-subject"}, nil
+	token := gitserver.Token
+	if b, ok := c.bound[claims["repository"]]; ok {
+		token = b
+	}
+	return idptokens.Issued{TokenID: id, Token: token, Subject: "tok-subject"}, nil
 }
 
 func (c *creds) Delete(_ context.Context, id string) bool {

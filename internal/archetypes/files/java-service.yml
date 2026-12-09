@@ -7,20 +7,8 @@
 # above each build and publish step.
 archetype: java-service
 
-checkout:
-  # The submodules (the frontend in service/src/main/webui), at the gitlinks of this commit. The
-  # url is the sibling next to this repository's own, named by the entry's name.
-  - name: submodules
-    script: |
-      origin_parent="${QITS_CI_REPOSITORY_URL%/*}"
-      if [ -f .gitmodules ]; then
-        for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
-          name=${key#submodule.}
-          name=${name%.path}
-          path=$(git config -f .gitmodules --get "$key")
-          git -c "submodule.$name.url=$origin_parent/$name" submodule update --init "$path"
-        done
-      fi
+# The submodules (the frontend in service/src/main/webui) are the platform's: one checkout step
+# each, with a token bound to that repository (qits-3376).
 
 dependencies:
   - name: frontend packages

@@ -328,7 +328,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
 		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
-			map[string]string{"project": r.ProjectID, "repository": r.RepoID}, gitRefsOf(r, step), life)
+			map[string]string{"project": r.ProjectID, "repository": tokenRepository(r, step)}, gitRefsOf(r, step), life)
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)

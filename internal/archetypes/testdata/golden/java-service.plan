@@ -1,6 +1,6 @@
 # plan of archetype "java-service"
 
-## phase checkout (5 steps)
+## phase checkout (4 steps)
 
 ### checkout 1: checkout
 owner: platform
@@ -11,29 +11,11 @@ timeout: 900s
 lease: 0 MB, limit 1000 MB
 script: platform/checkout.sh
 
-### checkout 2: submodules
-owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
-runs on: each
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 1800s
-lease: 0 MB, limit 1000 MB
-script:
-  origin_parent="${QITS_CI_REPOSITORY_URL%/*}"
-  if [ -f .gitmodules ]; then
-    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
-      name=${key#submodule.}
-      name=${name%.path}
-      path=$(git config -f .gitmodules --get "$key")
-      git -c "submodule.$name.url=$origin_parent/$name" submodule update --init "$path"
-    done
-  fi
-
-### checkout 3: check lockfile origins
+### checkout 2: check lockfile origins
 owner: platform
 builtin: check-lockfile-origins, brought by qits-3376
 
-### checkout 4: check migration versions
+### checkout 3: check migration versions
 owner: platform
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -42,7 +24,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/migration-versions.sh
 
-### checkout 5: check go module origins
+### checkout 4: check go module origins
 owner: platform
 runs on: each
 image: qits/build-images/ci-slot:latest

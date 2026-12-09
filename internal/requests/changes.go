@@ -300,7 +300,7 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 // .gitmodules is read once, and only when a gitlink is there.
 func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange) ([]FileChange, error) {
 	out := make([]FileChange, 0, len(files))
-	var manifest map[string]gitmodule
+	var manifest map[string]githost.Gitmodule
 	var repos map[string]string
 	for _, file := range files {
 		fc := FileChange{FileChange: file}
@@ -316,7 +316,7 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 		}
 		ref := &SubmoduleRef{OldSha: file.OldSha, NewSha: file.NewSha}
 		entry, declared := manifest[file.Path]
-		name := entry.name()
+		name := entry.Name()
 		switch {
 		case !declared:
 			ref.Detail = ptr("The fold does not declare this path as a submodule")
@@ -339,7 +339,7 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 // manifestOf reads the fold's .gitmodules by path, and the project's
 // repositories by name. A .gitmodules that is not there, or cannot be read,
 // declares nothing, as in Java.
-func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]gitmodule, map[string]string, error) {
+func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]githost.Gitmodule, map[string]string, error) {
 	content, err := s.Githost.File(ctx, f.r.RepoID, f.sha(), ".gitmodules")
 	if err != nil && !errors.Is(err, githost.ErrNotFound) {
 		s.log().Warn("the fold's .gitmodules could not be read", "request", f.r.QualifiedID, "error", err)
@@ -354,7 +354,7 @@ func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]gitmodule,
 			repos[*row.Name] = row.ID
 		}
 	}
-	return parseGitmodules(content), repos, nil
+	return githost.ParseGitmodules(content), repos, nil
 }
 
 // expandability is nil when a gitlink moves from one pin to another, else
@@ -369,55 +369,6 @@ func expandability(f githost.FileChange) *string {
 		return ptr("Added by this release")
 	}
 	return ptr("Removed by this release")
-}
-
-// gitmodule is one section of a .gitmodules.
-type gitmodule struct{ path, url string }
-
-// name is the url's last segment without .git, else the path's last
-// segment: Java's submoduleName.
-func (g gitmodule) name() string {
-	if tail := strings.TrimSuffix(lastSegment(g.url), ".git"); strings.TrimSpace(tail) != "" {
-		return strings.TrimSpace(tail)
-	}
-	return lastSegment(g.path)
-}
-
-func lastSegment(s string) string {
-	s = strings.TrimSpace(s)
-	return strings.TrimSpace(s[strings.LastIndexByte(s, '/')+1:])
-}
-
-// parseGitmodules maps each path a .gitmodules declares to its section;
-// the first section that claims a path wins.
-func parseGitmodules(content string) map[string]gitmodule {
-	out := map[string]gitmodule{}
-	var sections []*gitmodule
-	var at *gitmodule
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "[submodule"):
-			at = &gitmodule{}
-			sections = append(sections, at)
-		case strings.HasPrefix(line, "["):
-			at = nil
-		case at != nil:
-			key, value, _ := strings.Cut(line, "=")
-			switch strings.ToLower(strings.TrimSpace(key)) {
-			case "path":
-				at.path = strings.TrimSpace(value)
-			case "url":
-				at.url = strings.TrimSpace(value)
-			}
-		}
-	}
-	for _, sec := range sections {
-		if _, taken := out[sec.path]; sec.path != "" && !taken {
-			out[sec.path] = *sec
-		}
-	}
-	return out
 }
 
 // DiffOf reads the patch of path in the request's fold against its base.

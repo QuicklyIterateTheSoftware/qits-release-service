@@ -1,0 +1,173 @@
+# qits-release: one submodule of the worktree $QITS_WORKTREE, at the commit its gitlink pins
+# (qits-3376). The lines above name it: qits_sub_path (inside the worktree), qits_sub_repo (the
+# repository of the worktree's project, beside $QITS_CI_REPOSITORY_URL) and qits_sub_sha.
+# qits-release read them from the githost at the worktree's commit.
+#
+# The step's token is bound to that one repository: it reads nothing else on the githost. As
+# in the checkout, nothing on the volume is trusted while the token is in reach:
+# 1. With the token, git fetches into a new repository in this container's /tmp. It reads the
+#    submodule's objects already on the volume as data (an alternate) and runs nothing from the
+#    volume. Where the runner names the node's git mirror (QITS_NODE_GIT_URL), git asks it
+#    first, in a clean environment with no token, every object checked (fsck). A commit's id is
+#    the hash of its content, so a commit the mirror serves is the commit the gitlink pins. Only
+#    what is still missing comes from the githost.
+# 2. Without the token (a new process with a clean environment), the submodule's own
+#    repository at <worktree>/<path>/.git takes the objects and checks the commit out. Files it
+#    does not track (installed packages) stay. No directory on the way may be a link.
+volume=/workspace
+qits_refuse() {
+  echo "qits-release: $1" >&2
+  exit 2
+}
+url=${QITS_CI_REPOSITORY_URL:-}
+wt=${QITS_WORKTREE:-}
+node_git=${QITS_NODE_GIT_URL:-}
+path=${qits_sub_path:-}
+repo=${qits_sub_repo:-}
+sha=${qits_sub_sha:-}
+
+case "$url" in
+  https://?*) ;;
+  *) qits_refuse "QITS_CI_REPOSITORY_URL is not an https:// address" ;;
+esac
+case "${url#https://}" in
+  *[!A-Za-z0-9._~:/%-]* | *//* | */./* | */../* | */. | */..)
+    qits_refuse "QITS_CI_REPOSITORY_URL holds what a githost address never holds" ;;
+esac
+case "$wt" in
+  "$volume"/fold) ;;
+  "$volume"/src/?* | "$volume"/auto/?* | "$volume"/rel/?*)
+    case "${wt#"$volume"/*/}" in
+      .* | *..* | *.lock | *[!A-Za-z0-9._-]*) qits_refuse "QITS_WORKTREE is not a worktree of the volume" ;;
+    esac ;;
+  *) qits_refuse "QITS_WORKTREE is not a worktree of the volume" ;;
+esac
+case "$path" in
+  '' | /* | */ | *//* | *[!A-Za-z0-9._/-]*) qits_refuse "the submodule path $path is not one this step takes" ;;
+esac
+case "/$path/" in
+  */./* | */../* | */.[gG][iI][tT]/*) qits_refuse "the submodule path $path is not inside the worktree" ;;
+esac
+case "$repo" in
+  '' | .* | *[!A-Za-z0-9._-]*) qits_refuse "the submodule's repository $repo is not a name this step takes" ;;
+esac
+case "$sha" in
+  *[!0-9a-f]*) qits_refuse "the submodule's pin $sha is not a commit id" ;;
+esac
+[ "${#sha}" -eq 40 ] || qits_refuse "the submodule's pin $sha is not a commit id"
+
+sub_url=${url%/*}/$repo
+dir=$wt/$path
+
+# The node's git mirror, only as the runner sets it (see the checkout): the same
+# <project>/<name> under its /git/ as under the githost's.
+qits_mirror_url=
+qits_nl=$(printf '\nx')
+qits_nl=${qits_nl%x}
+if [ -n "$node_git" ]; then
+  repo_path=${sub_url#https://*/}
+  case "$node_git" in
+    *"$qits_nl"*) ;;
+    *)
+      case "$repo_path" in
+        git/*/*/*) ;;
+        git/?*/?*)
+          if printf '%s\n' "$node_git" | LC_ALL=C grep -Eqx 'http://[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}/git/?'; then
+            qits_mirror_url=${node_git%/}/${repo_path#git/}
+          fi ;;
+      esac ;;
+  esac
+  [ -n "$qits_mirror_url" ] || echo "qits-release: QITS_NODE_GIT_URL is no node mirror address; fetching from the git host alone"
+fi
+qits_mirror_seconds=120
+qits_mirror_stall=10
+
+# The only git configuration any git call here reads (see the checkout).
+qits_git_helper=
+[ -x /tmp/qits-git-credential ] && [ -n "${qits_githost:-}" ] && qits_git_helper=/tmp/qits-git-credential
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_ASKPASS SSH_ASKPASS GIT_SSH GIT_SSH_COMMAND GIT_PROXY_COMMAND GIT_EXEC_PATH GIT_DIR GIT_WORK_TREE \
+  GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG \
+  GIT_EXTERNAL_DIFF GIT_PAGER GIT_EDITOR
+qits_git() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false \
+    -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow=never -c protocol.ext.allow=never \
+    -c core.alternateRefsCommand=true -c credential.helper= -c gc.auto=0 -c maintenance.auto=false \
+    -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c core.symlinks=true "$@"
+}
+qits_has() {
+  qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null
+}
+
+# --- 1. With the token: the commit, in a repository of this container. ---
+fetch=/tmp/qits-sub-fetch
+rm -rf -- "$fetch"
+qits_git init --quiet --bare --template= -- "$fetch" || exit 1
+mkdir -p -- "$fetch/objects/info"
+# The submodule's objects on the volume, read as data, never written here.
+if [ -d "$dir/.git/objects" ] && [ ! -L "$dir/.git" ] && [ ! -L "$dir/.git/objects" ]; then
+  printf '%s\n' "$dir/.git/objects" > "$fetch/objects/info/alternates"
+fi
+if qits_has; then
+  echo "qits-release: $path already holds $sha"
+else
+  if [ -n "$qits_mirror_url" ]; then
+    qits_mirror_timeout=
+    command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
+    # shellcheck disable=SC2086 # the timeout prefix is two words or none
+    if env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+      $qits_mirror_timeout bash -c "$(declare -f qits_git)"'
+qits_git -c protocol.http.allow=always -c http.followRedirects=false -c http.lowSpeedLimit=1000 \
+  -c "http.lowSpeedTime=$0" -C "$1" fetch --quiet --no-tags --no-write-fetch-head -- "$2" "+refs/heads/*:refs/mirror/*"' \
+      "$qits_mirror_stall" "$fetch" "$qits_mirror_url" 2>&1; then
+      qits_has && echo "qits-release: $path came from the node mirror"
+    else
+      echo "qits-release: the node mirror did not serve ${qits_mirror_url##*/git/} in time or in order; fetching from the git host"
+    fi
+  fi
+  if ! qits_has; then
+    # The pinned commit alone; the mirror's branches tell the githost what is here already.
+    qits_retry qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
+      fetch --quiet --no-tags --no-write-fetch-head -- "$sub_url" "$sha" ||
+      qits_refuse "the git host did not serve $sha of $repo for $path"
+  fi
+  qits_has || qits_refuse "the git host did not serve $sha of $repo for $path"
+fi
+qits_git -C "$fetch" update-ref refs/qits/pin "$sha"
+unset QITS_TOKEN
+
+# --- 2. Without the token: the submodule's repository on the volume takes the commit. ---
+stage2=$(declare -f qits_refuse qits_git)'
+# No directory from the worktree down to the submodule may be a link: this step writes there.
+at=$wt
+rest=$path/
+while :; do
+  [ -L "$at" ] && qits_refuse "$at is a link; the submodule is not checked out through it"
+  [ -n "$rest" ] || break
+  at=$at/${rest%%/*}
+  rest=${rest#*/}
+done
+[ -d "$wt" ] || qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"
+mkdir -p -- "$dir" || exit 1
+if [ -e "$dir/.git" ] && { [ -L "$dir/.git" ] || [ ! -d "$dir/.git" ]; }; then
+  echo "qits-release: $dir/.git is no repository of this step; it is made anew"
+  rm -rf -- "$dir/.git"
+fi
+sub() {
+  qits_git -c protocol.file.allow=always --git-dir="$dir/.git" --work-tree="$dir" "$@"
+}
+if [ ! -d "$dir/.git" ]; then
+  qits_git init --quiet --template= -- "$dir" || exit 1
+fi
+if ! sub cat-file -e "$sha^{commit}" 2>/dev/null; then
+  sub fetch --quiet --no-tags --no-write-fetch-head -- "$fetch" refs/qits/pin || exit 1
+fi
+rm -rf -- "$fetch"
+sub checkout --quiet --force --detach "$sha" -- || exit 1
+head=$(sub rev-parse HEAD)
+[ "$head" = "$sha" ] || qits_refuse "$dir is at $head after the checkout, not at $sha"
+echo "qits-release: $dir is at $sha ($repo)"
+'
+exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+  wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" \
+  bash -c "$stage2"

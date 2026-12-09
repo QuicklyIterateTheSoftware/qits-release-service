@@ -46,6 +46,9 @@ type Githost interface {
 	// counterpart and its newest release.
 	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
 	Tags(ctx context.Context, repoID string) ([]string, error)
+	// Submodule reads the gitlink a submodule step checks out: against
+	// the empty tree, the pin at the commit (qits-3376).
+	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
 }
 
 // The volume states.

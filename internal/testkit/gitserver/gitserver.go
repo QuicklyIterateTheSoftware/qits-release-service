@@ -44,6 +44,20 @@ type Server struct {
 	mu     sync.Mutex
 	served []Served
 	down   int
+	// bound are tokens that reach one repository each: token to
+	// <project>/<name>.
+	bound map[string]string
+}
+
+// Bind admits token for project/name alone, as the githost admits a token
+// bound to one repository.
+func (s *Server) Bind(token, project, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bound == nil {
+		s.bound = map[string]string{}
+	}
+	s.bound[token] = project + "/" + name
 }
 
 // Unavailable makes the next n requests answer 503, as a githost does while
@@ -90,6 +104,9 @@ func start(t testing.TB, githost bool) *Server {
 		authorized := ok && subtle.ConstantTimeCompare([]byte(password), []byte(Token)) == 1
 		counted := &counter{ResponseWriter: w}
 		s.mu.Lock()
+		if repo, bound := s.bound[password]; ok && bound && strings.HasPrefix(r.URL.Path, "/git/"+repo+"/") {
+			authorized = true
+		}
 		down := s.down > 0
 		if down {
 			s.down--
@@ -191,6 +208,22 @@ func (r *Repo) CommitMode(branch, path, content string, mode os.FileMode) string
 	}
 	Git(r.t, r.work, "add", "--", path)
 	Git(r.t, r.work, "commit", "--quiet", "-m", "change "+path)
+	Git(r.t, r.work, "push", "--quiet", "--force", r.bare, "HEAD:refs/heads/"+branch)
+	return Git(r.t, r.work, "rev-parse", "HEAD")
+}
+
+// Gitlink pins path on branch to the commit sha of another repository, as
+// a submodule, commits and pushes it, and answers the commit. The
+// .gitmodules entry is the caller's (Commit).
+func (r *Repo) Gitlink(branch, path, sha string) string {
+	r.t.Helper()
+	if Git(r.t, r.work, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch) != "" {
+		Git(r.t, r.work, "checkout", "--quiet", branch)
+	} else {
+		Git(r.t, r.work, "checkout", "--quiet", "-b", branch, "main")
+	}
+	Git(r.t, r.work, "update-index", "--add", "--cacheinfo", "160000,"+sha+","+path)
+	Git(r.t, r.work, "commit", "--quiet", "-m", "pin "+path)
 	Git(r.t, r.work, "push", "--quiet", "--force", r.bare, "HEAD:refs/heads/"+branch)
 	return Git(r.t, r.work, "rev-parse", "HEAD")
 }

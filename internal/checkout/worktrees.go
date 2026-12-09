@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/archetypes"
@@ -372,6 +374,11 @@ func (s *Service) compose(ctx context.Context, r store.ReleaseRequest, sha strin
 	if err != nil {
 		return dsl.Plan{}, "", err
 	}
+	subs, err := s.submodules(ctx, r, sha)
+	if err != nil {
+		return dsl.Plan{}, "", err
+	}
+	plan = dsl.WithSubmodules(plan, subs)
 	h := sha256.New()
 	h.Write(release)
 	if overrides != nil {
@@ -470,4 +477,79 @@ func (s *Service) replanStale(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// submodules are the plan's submodule steps (qits-3376): one for each
+// path the .gitmodules at sha declares and the commit pins with a
+// gitlink, then the submodules those declare at their pins, down to
+// dsl.MaxSubmoduleDepth levels and dsl.MaxSubmodules steps. A submodule's
+// name resolves among the project's repositories, as the githost resolves
+// it. A path git would skip (declared without a gitlink) has no step; one
+// that names no repository of the project has a step that fails and says
+// so.
+func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha string) ([]dsl.PlanStep, error) {
+	type level struct {
+		repoID, sha, prefix string
+		depth               int
+	}
+	var out []dsl.PlanStep
+	var repos map[string]string
+	names := map[string]bool{}
+	add := func(step dsl.PlanStep) {
+		for n := 2; names[step.Name]; n++ {
+			step.Name = fmt.Sprintf("%s%s (%d)", dsl.SubmoduleStepPrefix, strings.TrimPrefix(step.Name, dsl.SubmoduleStepPrefix), n)
+		}
+		names[step.Name] = true
+		out = append(out, step)
+	}
+	queue := []level{{r.RepoID, sha, "", 1}}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		content, err := s.file(ctx, at.repoID, at.sha, ".gitmodules")
+		if err != nil {
+			return nil, err
+		}
+		manifest := githost.ParseGitmodules(string(content))
+		if len(manifest) == 0 {
+			continue
+		}
+		if repos == nil {
+			rows, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+			if err != nil {
+				return nil, fmt.Errorf("%w: the project's repositories: %v", errUnreachable, err)
+			}
+			repos = map[string]string{}
+			for _, row := range rows {
+				if row.Name != nil && (!row.Archived || repos[*row.Name] == "") {
+					repos[*row.Name] = row.ID
+				}
+			}
+		}
+		for _, path := range slices.Sorted(maps.Keys(manifest)) {
+			full := at.prefix + path
+			if len(out) >= dsl.MaxSubmodules {
+				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("this commit has more than %d submodules; the platform checks out at most %d", dsl.MaxSubmodules, dsl.MaxSubmodules)))
+				return out, nil
+			}
+			pin, err := s.Githost.Submodule(ctx, at.repoID, at.sha, githost.EmptyTree, path)
+			if err != nil {
+				return nil, fmt.Errorf("%w: the submodule %s at %s: %v", errUnreachable, full, short(at.sha), err)
+			}
+			if pin.NewSha == nil {
+				continue
+			}
+			name := manifest[path].Name()
+			id, ok := repos[name]
+			if !ok {
+				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which is not a repository of this project", full, name)))
+				continue
+			}
+			add(dsl.SubmoduleStep(full, name, id, *pin.NewSha))
+			if at.depth < dsl.MaxSubmoduleDepth {
+				queue = append(queue, level{id, *pin.NewSha, full + "/", at.depth + 1})
+			}
+		}
+	}
+	return out, nil
 }

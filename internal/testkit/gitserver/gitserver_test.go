@@ -142,3 +142,28 @@ func TestTheMirrorServesWithoutACredentialAndTakesNoPush(t *testing.T) {
 		t.Fatal("a credential went unrecorded")
 	}
 }
+
+// A bound token reaches its own repository and no other; a gitlink commit
+// pins a path to a commit.
+func TestABoundTokenAndAGitlink(t *testing.T) {
+	srv := gitserver.New(t)
+	own := srv.Repo(t, "qits", "own")
+	other := srv.Repo(t, "qits", "other")
+	srv.Bind("bound", "qits", "own")
+	ls := func(url string) error {
+		cmd := exec.Command("git", "-c", "http.sslCAInfo="+srv.CAFile, "ls-remote", strings.Replace(url, "https://", "https://x:bound@", 1))
+		cmd.Env = gitserver.Env(t)
+		return cmd.Run()
+	}
+	if ls(own.URL) != nil || ls(other.URL) == nil {
+		t.Fatal("the bound token reached the wrong repository")
+	}
+	pin := other.Head("main")
+	own.Commit("ticket/a", "f", "1\n")
+	for _, branch := range []string{"ticket/a", "ticket/b"} {
+		sha := own.Gitlink(branch, "sub", pin)
+		if got := gitserver.Git(t, own.Bare(), "ls-tree", sha, "sub"); !strings.HasPrefix(got, "160000 commit "+pin) {
+			t.Fatalf("%s: %q", branch, got)
+		}
+	}
+}

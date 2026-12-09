@@ -128,7 +128,17 @@ func getsToken(s dsl.PlanStep) bool {
 	_, publish := automations.KindOfStep(s.Name)
 	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
 		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
-		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep
+		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep ||
+		dsl.IsSubmoduleStep(s) && s.Repository != ""
+}
+
+// tokenRepository is the repository a step's token is bound to: a
+// submodule step's own, else the request's.
+func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
+	if s.Repository != "" {
+		return s.Repository
+	}
+	return r.RepoID
 }
 
 // lease builds the lease of one step run: the rendered script and its
