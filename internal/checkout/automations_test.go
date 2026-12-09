@@ -2,6 +2,9 @@ package checkout_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -205,4 +208,42 @@ func TestTheQitsCliStepHasAToken(t *testing.T) {
 	if _, ok := next.Env["QITS_TOKEN"]; ok {
 		t.Fatal("the kind's own step got a token")
 	}
+}
+
+// A step still running when its test ends is killed, with what it started,
+// and waited for before the temp directories go (the CI flake of
+// TestAnAutomationThatFails: "directory not empty").
+func TestTheHarnessOutlivesNoStep(t *testing.T) {
+	marker := fmt.Sprintf("qits-harness-marker-%d", time.Now().UnixNano())
+	start := time.Now()
+	t.Run("step", func(t *testing.T) {
+		f := newFixture(t)
+		f.sys.run = true
+		if _, err := f.sys.StartStep(f.ctx, system.StepLease{OwnerRef: "x", Env: map[string]string{
+			"QITS_RELEASE_STEP": "(sleep 60; echo " + marker + ") & sleep 60 # " + marker}}); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !running(marker); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the step never started")
+			}
+		}
+	})
+	if time.Since(start) > 30*time.Second {
+		t.Fatal("the test waited for the step to end by itself")
+	}
+	if running(marker) {
+		t.Fatal("a step process outlived its test")
+	}
+}
+
+// running says whether a process whose command line holds marker runs.
+func running(marker string) bool {
+	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, p := range procs {
+		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), marker) {
+			return true
+		}
+	}
+	return false
 }

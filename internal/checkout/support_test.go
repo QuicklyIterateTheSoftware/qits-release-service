@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -168,7 +169,12 @@ type fakeSystem struct {
 	// stores and storesMost count the checkout-phase steps that run at
 	// once, as the runner would run them.
 	stores, storesMost int
-	n                  int
+	// steps counts the step processes still running; procs are they, by
+	// lease; closed refuses new ones once the test ends.
+	steps  sync.WaitGroup
+	procs  map[string]*exec.Cmd
+	closed bool
+	n      int
 }
 
 var (
@@ -263,6 +269,7 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 			f.stores++
 			f.storesMost = max(f.storesMost, f.stores)
 		}
+		f.steps.Add(1)
 		go f.exec(lease.ID, l)
 	}
 	if f.existing {
@@ -270,6 +277,19 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 		return system.Lease{}, system.Refusal("createLease", 409, "LEASE_EXISTS")
 	}
 	return *lease, nil
+}
+
+// stop kills every step process still running, with all it started, and
+// waits for them: a step the test no longer follows (a newer move's, one
+// started by the last pass) must not outlive it.
+func (f *fakeSystem) stop() {
+	f.mu.Lock()
+	f.closed = true
+	for _, cmd := range f.procs {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	f.mu.Unlock()
+	f.steps.Wait()
 }
 
 // writesStore says whether l runs a step of the checkout phase.
@@ -301,7 +321,26 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	// A group of its own, so the end of the test kills the step and every
+	// process it started (git, go), as a runner removes the container.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	defer f.steps.Done()
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return
+	}
+	err := cmd.Start()
+	if err == nil {
+		if f.procs == nil {
+			f.procs = map[string]*exec.Cmd{}
+		}
+		f.procs[id] = cmd
+	}
+	f.mu.Unlock()
+	if err == nil {
+		err = cmd.Wait()
+	}
 	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -311,6 +350,7 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	delete(f.procs, id)
 	f.running--
 	if writesStore(l) {
 		f.stores--
@@ -557,6 +597,9 @@ func newFixture(t *testing.T) *fixture {
 	pool := testkit.Database(t)
 	sys := newSystem(t)
 	sys.volume, sys.tmp, sys.caFile = t.TempDir(), t.TempDir(), srv.CAFile
+	// Runs before the temp directories are removed (cleanups run last
+	// first): no step process may still write into them.
+	t.Cleanup(sys.stop)
 	b := &bus{}
 	cr := newCreds()
 	gh := &gitGithost{repo: repo, t: t}
