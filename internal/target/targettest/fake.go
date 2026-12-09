@@ -49,6 +49,9 @@ type Fake struct {
 	Hold bool
 	// Queue keeps new request containers QUEUED until Release.
 	Queue bool
+	// PreparerEnv is the preparer's own environment, as a request
+	// container's is its Spec.Env: a command's Env is added on top.
+	PreparerEnv map[string]string
 
 	mu         sync.Mutex
 	n          int
@@ -74,6 +77,7 @@ type box struct {
 	ownerRef string
 	execs    map[string]*run
 	tmp      string
+	env      map[string]string
 }
 
 type run struct {
@@ -107,6 +111,7 @@ func (f *Fake) Preparer(_ context.Context, targetID string) (target.Container, e
 		return f.containers[id].Container, nil
 	}
 	b := f.newBox(target.Container{TargetID: targetID, State: target.Running, Root: PreparerRoot}, true, "", ref)
+	b.env = f.PreparerEnv
 	f.byRef[ref] = b.ID
 	return b.Container, nil
 }
@@ -129,6 +134,7 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 		state = target.Starting
 	}
 	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
+	b.env = s.Env
 	f.byRef[s.OwnerRef] = b.ID
 	return b.Container, nil
 }
@@ -286,6 +292,9 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(tmp, "qits-"))
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append([]string{}, f.Env...)
+	for k, v := range b.env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	for k, v := range e.Env {
 		cmd.Env = append(cmd.Env, k+"="+paths.Replace(v))
 	}
@@ -408,6 +417,18 @@ func (f *Fake) Ran() []Ran {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Ran(nil), f.ran...)
+}
+
+// EnvOf is the own environment of container id: its spec's, or the
+// preparer's.
+func (f *Fake) EnvOf(id string) map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	if b, ok := f.containers[id]; ok {
+		return b.env
+	}
+	return nil
 }
 
 // Starts counts the request containers asked for.

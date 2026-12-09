@@ -207,7 +207,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		// qits-3601: a fold's preparation runs in the target's standing
 		// preparer, the rest in one RELEASE lease per request, as commands.
 		// The preparer runs the tools image (ci-slot with this binary).
-		co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser}),
+		// The registries' addresses are in the spec, so the runner puts its
+		// node's in their place (checkout.Platform.Registries).
+		co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
+			Env: platform.Registries()}),
 			cfg.PreparerExecs)
 	}
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage

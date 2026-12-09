@@ -89,10 +89,15 @@ func (p Platform) RepositoryURL(project, name string) (string, error) {
 	return strings.TrimRight(p.GithostURL, "/") + "/git/" + project + "/" + name, nil
 }
 
-// registries are the read addresses every step gets, as a CI step does.
-func (p Platform) registries() map[string]string {
+// Registries are the read addresses of the platform's registries. Each
+// needs a bearer, and a step has none: on a target whose node mirror routes
+// them, qits-system's runner puts the node's addresses (which add the
+// node's bearer) in place of a lease spec's own (qits-3377). So they go in
+// a container's spec, never in a command's environment, which would
+// override the node's (pipeline.try).
+func (p Platform) Registries() map[string]string {
 	registry, mirror := "https://registry.qits."+p.Domain, "https://mirror.qits."+p.Domain
-	env := map[string]string{
+	return map[string]string{
 		"QITS_MAVEN_REPOSITORY_URL": registry + "/artifacts/maven/maven",
 		"QITS_MAVEN_CENTRAL_URL":    mirror + "/mirror/maven/central",
 		"QITS_NPM_REGISTRY_URL":     registry + "/artifacts/npm/npm/",
@@ -100,6 +105,12 @@ func (p Platform) registries() map[string]string {
 		"GOPROXY":                   registry + "/artifacts/go/go," + mirror + "/mirror/go/golang,off",
 		"GONOSUMDB":                 "qits." + p.Domain,
 	}
+}
+
+// registries are the read addresses every step gets, as a CI step does,
+// and the pinned qits CLI.
+func (p Platform) registries() map[string]string {
+	env := p.Registries()
 	if p.CLIPackage != "" && p.CLIVersion != "" {
 		env["QITS_ARTIFACTS_CLI_PACKAGE"], env["QITS_ARTIFACTS_CLI_VERSION"] = p.CLIPackage, p.CLIVersion
 	}

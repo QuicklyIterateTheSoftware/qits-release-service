@@ -246,6 +246,11 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
     repository's own script reads the variable too.
+  - The registries' read addresses (`QITS_MAVEN_*`, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in
+    the spec of the preparer and of each request's container, never in a command's environment.
+    The runner puts its node mirror's addresses in place of a spec's, and the node adds its own
+    bearer. A command that named the public addresses would override the node's, and get 401: a
+    step has no token for the registries.
   - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
     its target. A command waits for its turn; that wait has no limit. A dependency step's
     `memory:` (pnpm install: 3000 MB) is meant as its own command's limit in the preparer; until

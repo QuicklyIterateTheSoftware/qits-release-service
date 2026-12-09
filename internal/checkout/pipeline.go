@@ -118,7 +118,10 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		}
 		return p.container(ctx, l)
 	}
-	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User, LimitMB: dsl.FixedLimitMB})
+	// The registries' addresses go in the container's spec, where the
+	// runner puts its node's in their place (Platform.Registries).
+	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
+		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB})
 	if err != nil {
 		return target.Container{}, err
 	}
@@ -198,9 +201,15 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if !path.IsAbs(root) {
 		return out, fmt.Errorf("the target names no root of the volume in its container %s", c.ID)
 	}
+	// The registries' addresses are the container's own (its spec's), never
+	// the command's: on a target whose node mirror routes them, the runner
+	// put the node's addresses there, which add the node's bearer; the
+	// public ones a command would override them with answer 401, as a step
+	// has no token for them (Platform.Registries).
+	registries := p.s.Platform.Registries()
 	env := map[string]string{}
 	for k, v := range l.Env {
-		if k != "QITS_RELEASE_STEP" {
+		if _, own := registries[k]; k != "QITS_RELEASE_STEP" && !own {
 			env[k] = v
 		}
 	}

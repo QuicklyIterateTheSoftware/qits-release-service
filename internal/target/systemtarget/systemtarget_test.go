@@ -238,9 +238,15 @@ func TestARequestLease(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
 	tg := New(f, leases.LeaseSpec{})
-	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", User: "1000"})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", User: "1000",
+		Env: map[string]string{"GOPROXY": "https://registry.test/go"}})
 	if err != nil || c.State != target.Queued || c.Root != RequestRoot || f.leases[c.ID].Spec.User != "1000" {
 		t.Fatalf("%+v %v", c, err)
+	}
+	// The spec carries the container's own environment: the runner puts
+	// its node's registries in place of a spec's (qits-3601).
+	if got := f.leases[c.ID].Spec.Env["GOPROXY"]; got != "https://registry.test/go" {
+		t.Fatalf("the lease's spec env: %q", got)
 	}
 	if again, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img"}); err != nil || again.ID != c.ID {
 		t.Fatal(again, err)

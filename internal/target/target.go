@@ -76,6 +76,9 @@ type Spec struct {
 	Image string
 	// User is the uid:gid its commands run as; "" the image's.
 	User string
+	// Env is the container's own environment; a command's Env is added on
+	// top of it, and wins.
+	Env map[string]string
 	// LimitMB is the memory limit the container starts with: no release
 	// memory is asked for (0 MB requested).
 	LimitMB int

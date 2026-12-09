@@ -637,3 +637,54 @@ func TestTheBarrierPassBearsWhatTheTargetDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The registries' addresses are a container's own, never a command's: the
+// runner puts its node's in place of a spec's (which add the node's
+// bearer), and a command that named the public ones overrode them and got
+// 401, as a step has no token for them (qits-3601).
+func TestTheRegistriesAreTheContainersOwn(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	node := map[string]string{"GOPROXY": "http://node.test/go", "QITS_MAVEN_CENTRAL_URL": "http://node.test/central"}
+	tgt.PreparerEnv = node
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: |
+      echo "goproxy: $GOPROXY central: $QITS_MAVEN_CENTRAL_URL"
+build:
+  - name: build
+    memory: 100
+    script: 'echo "goproxy: $GOPROXY"'
+`)
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+
+	registries := f.s.Platform.Registries()
+	fetched, built := 0, 0
+	for _, ran := range tgt.Ran() {
+		for k := range registries {
+			if _, ok := ran.Env[k]; ok {
+				t.Fatalf("%s names %s itself", ran.ExecID, k)
+			}
+		}
+		switch log := logOfRun(t, tgt, ran); {
+		case strings.Contains(ran.Script, "prologue: dependencies/fetch"):
+			fetched++
+			if !strings.Contains(log, "goproxy: http://node.test/go central: http://node.test/central") {
+				t.Fatalf("the preparer's command did not read its container's addresses:\n%s", log)
+			}
+		case strings.Contains(ran.Script, "prologue: build/build"):
+			built++
+			if !strings.Contains(log, "goproxy: "+registries["GOPROXY"]) {
+				t.Fatalf("the container's command did not read its container's addresses:\n%s", log)
+			}
+			if got := tgt.EnvOf(ran.ContainerID); len(got) != len(registries) || got["GOPROXY"] != registries["GOPROXY"] {
+				t.Fatalf("the request container's spec: %v", got)
+			}
+		}
+	}
+	if fetched == 0 || built == 0 {
+		t.Fatalf("%d fetched, %d built", fetched, built)
+	}
+}
