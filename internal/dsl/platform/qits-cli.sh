@@ -8,7 +8,7 @@
 #    volume is read but whether the CLI is there already.
 # 2. Without the token (a new process with a clean environment): the download is copied onto
 #    the volume. A link planted on the way is refused.
-volume=/workspace
+volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2

@@ -137,6 +137,7 @@ type ReleasePipeline struct {
 	Generation int64
 	Sha        string
 	CreatedAt  time.Time
+	CliVersion *string
 }
 
 type ReleaseRelease struct {

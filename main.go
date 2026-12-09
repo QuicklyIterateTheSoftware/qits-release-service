@@ -32,6 +32,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -213,6 +214,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// Every step image by digest (qits-3377): a runner never pulls a tag
 	// it has again, so a lease naming ci-slot:latest ran a stale image.
 	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
+	// The newest released qits CLI, read once per fold's plan when no
+	// version is pinned (qits-3601).
+	co.CLIReleases = clireleases.New("https://registry.qits."+cfg.Domain, tokens)
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log,

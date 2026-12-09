@@ -52,10 +52,10 @@ func (q *Queries) EndContainerByID(ctx context.Context, arg EndContainerByIDPara
 }
 
 const ensurePipeline = `-- name: EnsurePipeline :one
-insert into release_pipeline (request_id, worktree_id, generation, sha, created_at)
-values ($1, $2, $3, $4, $5)
+insert into release_pipeline (request_id, worktree_id, generation, sha, created_at, cli_version)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
-returning id, request_id, worktree_id, generation, sha, created_at
+returning id, request_id, worktree_id, generation, sha, created_at, cli_version
 `
 
 type EnsurePipelineParams struct {
@@ -64,9 +64,11 @@ type EnsurePipelineParams struct {
 	Generation int64
 	Sha        string
 	CreatedAt  time.Time
+	CliVersion *string
 }
 
 // The pipeline of a worktree's move; asking again answers it.
+// The CLI version of the first ask stays: a rerun uses the same CLI.
 func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (ReleasePipeline, error) {
 	row := q.db.QueryRow(ctx, ensurePipeline,
 		arg.RequestID,
@@ -74,6 +76,7 @@ func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) 
 		arg.Generation,
 		arg.Sha,
 		arg.CreatedAt,
+		arg.CliVersion,
 	)
 	var i ReleasePipeline
 	err := row.Scan(
@@ -83,6 +86,7 @@ func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) 
 		&i.Generation,
 		&i.Sha,
 		&i.CreatedAt,
+		&i.CliVersion,
 	)
 	return i, err
 }
@@ -192,6 +196,25 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (ReleaseJob, error) {
 		&i.Position,
 		&i.Name,
 		&i.Place,
+	)
+	return i, err
+}
+
+const getPipeline = `-- name: GetPipeline :one
+select id, request_id, worktree_id, generation, sha, created_at, cli_version from release_pipeline where id = $1
+`
+
+func (q *Queries) GetPipeline(ctx context.Context, id int64) (ReleasePipeline, error) {
+	row := q.db.QueryRow(ctx, getPipeline, id)
+	var i ReleasePipeline
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Sha,
+		&i.CreatedAt,
+		&i.CliVersion,
 	)
 	return i, err
 }
@@ -1035,7 +1058,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 }
 
 const listPipelines = `-- name: ListPipelines :many
-select id, request_id, worktree_id, generation, sha, created_at from release_pipeline where request_id = $1 order by id desc limit 200
+select id, request_id, worktree_id, generation, sha, created_at, cli_version from release_pipeline where request_id = $1 order by id desc limit 200
 `
 
 // A request's pipelines, newest first.
@@ -1055,6 +1078,7 @@ func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]Releas
 			&i.Generation,
 			&i.Sha,
 			&i.CreatedAt,
+			&i.CliVersion,
 		); err != nil {
 			return nil, err
 		}

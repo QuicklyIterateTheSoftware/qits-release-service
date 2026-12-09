@@ -133,10 +133,10 @@ func TestTooManySubmodules(t *testing.T) {
 	}
 }
 
-// An idp that does not take the repository claim gets no second ask
-// without it: the submodule step fails and says why, and no token that
-// reaches the whole project is made.
-func TestASubmoduleTokenNeverWidens(t *testing.T) {
+// An idp that does not take the repository claim gives the project's
+// token, and the submodule is checked out with it (owner ruling
+// 2026-12-09).
+func TestASubmoduleTokenFallsBackToTheProject(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
 	f.creds.oldIdp = true
@@ -144,14 +144,13 @@ func TestASubmoduleTokenNeverWidens(t *testing.T) {
 	f.repo.Commit("main", ".gitmodules", gitmodules("webui", "webui"))
 	f.repo.Gitlink("main", "webui", webui.Head("main"))
 	r, _ := f.folded()
-	f.until("the fold fails", f.foldIs(r.ID, checkout.Failed))
-	s := f.step(r.ID, checkout.KindFold, "submodule webui")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "would reach every repository of the project") {
+	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
+	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State != checkout.StepSucceeded {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	for _, asked := range f.creds.asked {
-		if asked["claims"].(map[string]string)["repository"] == "repo-webui" {
-			t.Fatalf("a token for the submodule: %v", asked)
+		if _, bound := asked["claims"].(map[string]string)["repository"]; bound {
+			t.Fatalf("a token with the repository claim from an old idp: %v", asked)
 		}
 	}
 }
@@ -163,33 +162,25 @@ func (f *fixture) subStep(id, name string) (checkout.StepView, string) {
 	return f.step(id, checkout.KindFold, name), f.logOf(id, checkout.KindFold, name)
 }
 
-// A submodule the source branch adds is not trusted until the target
-// branch declares it: by its .gitmodules, or by submodules: in its
-// release-steps.yml. An archived repository is never one.
-func TestASubmoduleIsTrustedOnlyFromTheTargetBranch(t *testing.T) {
+// A submodule the source branch adds is checked out in the same release
+// (owner ruling 2026-12-09); an archived repository is never one.
+func TestANewSubmoduleIsCheckedOutAtOnce(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
-	secret := f.sibling("repo-secret", "secret")
-	declared := f.sibling("repo-declared", "declared")
+	added := f.sibling("repo-added", "added")
 	old := f.sibling("repo-old-ui", "old-ui")
 	f.gh.mu.Lock()
 	sib := f.gh.siblings["repo-old-ui"]
 	sib.archived = true
 	f.gh.siblings["repo-old-ui"] = sib
 	f.gh.mu.Unlock()
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsYML+"submodules:\n  a/declared: declared\n  c/old: old-ui\n")
 	r := f.open(requests.Pending)
-	f.repo.Commit(r.FoldBranch, ".gitmodules", gitmodules("b/secret", "secret", "a/declared", "declared"))
-	f.repo.Gitlink(r.FoldBranch, "b/secret", secret.Head("main"))
-	f.repo.Gitlink(r.FoldBranch, "a/declared", declared.Head("main"))
+	f.repo.Commit(r.FoldBranch, ".gitmodules", gitmodules("b/added", "added"))
+	f.repo.Gitlink(r.FoldBranch, "b/added", added.Head("main"))
 	f.fold(r, requests.Folded, nil)
-	f.until("the fold fails", f.foldIs(r.ID, checkout.Failed))
-	if s, _ := f.subStep(r.ID, "submodule a/declared"); s.State != checkout.StepSucceeded {
-		t.Fatalf("the declared submodule: %+v", s)
-	}
-	_, log := f.subStep(r.ID, "submodule b/secret")
-	if !strings.Contains(log, "which the head of main does not declare") || !strings.Contains(log, "(submodules:) on main, names it") {
-		t.Fatalf("the new submodule:\n%s", log)
+	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
+	if s, _ := f.subStep(r.ID, "submodule b/added"); s.State != checkout.StepSucceeded {
+		t.Fatalf("the added submodule: %+v", s)
 	}
 	r2 := f.open(requests.Pending)
 	f.repo.Commit(r2.FoldBranch, ".gitmodules", gitmodules("c/old", "old-ui"))
@@ -200,7 +191,7 @@ func TestASubmoduleIsTrustedOnlyFromTheTargetBranch(t *testing.T) {
 		t.Fatalf("the archived submodule:\n%s", log)
 	}
 	for _, asked := range f.creds.asked {
-		if id := asked["claims"].(map[string]string)["repository"]; id == "repo-secret" || id == "repo-old-ui" {
+		if id := asked["claims"].(map[string]string)["repository"]; id == "repo-old-ui" {
 			t.Fatalf("a token for %s", id)
 		}
 	}

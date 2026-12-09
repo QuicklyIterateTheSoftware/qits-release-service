@@ -16,7 +16,7 @@ func renderedCredential(t *testing.T, repoURL, probe string) (string, error) {
 	text = strings.ReplaceAll(text, GitCredentialHelper, tmp+"/helper")
 	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
 	cmd := exec.Command("bash", "-c", text)
-	cmd.Env = []string{"QITS_DOMAIN=example.org", "QITS_WORKTREE=" + tmp + "/volume/fold", "QITS_TOKEN=tok",
+	cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + tmp + "/volume", "QITS_WORKTREE=" + tmp + "/volume/fold", "QITS_TOKEN=tok",
 		"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "HELPER=" + tmp + "/helper"}
 	if repoURL != "" {
 		cmd.Env = append(cmd.Env, "QITS_CI_REPOSITORY_URL="+repoURL)
@@ -132,7 +132,7 @@ func TestGitCredentialOnlyWhereGitReachesTheGithost(t *testing.T) {
 	text := strings.ReplaceAll(Render(PlanStep{Phase: Build, Owner: OwnerArchetype, Name: "b", Script: "echo ran"}), "/workspace", tmp)
 	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
 	cmd := exec.Command("bash", "-c", text)
-	cmd.Env = []string{"QITS_DOMAIN=example.org", "QITS_WORKTREE=" + tmp + "/fold", "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + tmp, "QITS_WORKTREE=" + tmp + "/fold", "PATH=/usr/bin:/bin"}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "ran") {
 		t.Errorf("build step: %v\n%s", err, out)
 	}
@@ -161,5 +161,26 @@ func TestToolStep(t *testing.T) {
 	other := PlanStep{Phase: Publish, Name: "unknown", Builtin: "no-such-builtin"}
 	if s := ToolStep(other, "qits/build-images/release-tools:1"); s.Builtin != "no-such-builtin" || s.Image != "" {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A step takes the root of its volume from QITS_RELEASE_ROOT alone, and
+// refuses one it does not take; no script names a root of its own.
+func TestTheRootComesFromItsVariable(t *testing.T) {
+	text := Render(PlanStep{Phase: Build, Owner: OwnerArchetype, Name: "b", Script: "echo ran"})
+	if strings.Contains(text, "/workspace") {
+		t.Fatalf("a rendered step names a root:\n%s", text)
+	}
+	for _, name := range []string{"checkout.sh", "submodule.sh", "qits-cli.sh", "deployed-pacts.sh"} {
+		if strings.Contains(strings.ReplaceAll(platformScript(name), "QITS_RELEASE_ROOT", ""), "/workspace") {
+			t.Errorf("%s names a root of its own", name)
+		}
+	}
+	for _, root := range []string{"", "work", "/", "/work/", "/work/../x", "/work/.a", "/wo rk"} {
+		cmd := exec.Command("bash", "-c", text)
+		cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + root, "QITS_WORKTREE=" + root + "/fold", "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), RootEnv) {
+			t.Errorf("the root %q: %v %s", root, err, out)
+		}
 	}
 }

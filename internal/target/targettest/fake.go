@@ -27,7 +27,13 @@ type Ran struct {
 	ExecID      string
 	Env         map[string]string
 	Script      string
+	Workdir     string
+	MemoryMB    int
 }
+
+// PreparerRoot is where the fake's preparer shows the volumes: one
+// directory per work key, as qits-system-runner-daemon's /work.
+const PreparerRoot = "/work"
 
 // Fake is a target. Volume maps a work key to its directory; Env is the
 // environment every process starts with (PATH first); Tmp holds each
@@ -50,6 +56,7 @@ type Fake struct {
 	byRef      map[string]string
 	ran        []Ran
 	starts     int
+	images     []string
 	procs      map[string]*exec.Cmd
 	wg         sync.WaitGroup
 	closed     bool
@@ -99,7 +106,7 @@ func (f *Fake) Preparer(_ context.Context, targetID string) (target.Container, e
 	if id, ok := f.byRef[ref]; ok && f.containers[id].State != target.Ended {
 		return f.containers[id].Container, nil
 	}
-	b := f.newBox(target.Container{TargetID: targetID, State: target.Running}, true, "", ref)
+	b := f.newBox(target.Container{TargetID: targetID, State: target.Running, Root: PreparerRoot}, true, "", ref)
 	f.byRef[ref] = b.ID
 	return b.Container, nil
 }
@@ -113,6 +120,7 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 		return f.containers[id].Container, nil
 	}
 	f.starts++
+	f.images = append(f.images, s.Image)
 	state := target.Running
 	switch {
 	case f.Queue:
@@ -120,9 +128,16 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	case f.Hold:
 		state = target.Starting
 	}
-	b := f.newBox(target.Container{TargetID: "target-1", State: state}, false, s.WorkKey, s.OwnerRef)
+	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: "/workspace"}, false, s.WorkKey, s.OwnerRef)
 	f.byRef[s.OwnerRef] = b.ID
 	return b.Container, nil
+}
+
+// Images are the images of the request containers asked for, in order.
+func (f *Fake) Images() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.images...)
 }
 
 // Release lets every held or queued container run.
@@ -251,12 +266,16 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	for k, v := range e.Env {
 		env[k] = v
 	}
-	f.ran = append(f.ran, Ran{ContainerID: id, Preparer: b.preparer, WorkKey: workKey, ExecID: e.ID, Env: env, Script: e.Script})
+	f.ran = append(f.ran, Ran{ContainerID: id, Preparer: b.preparer, WorkKey: workKey, ExecID: e.ID, Env: env, Script: e.Script,
+		Workdir: e.Workdir, MemoryMB: e.MemoryMB})
 	if f.closed {
 		return r.state, nil
 	}
 	volume := f.Volume(workKey)
-	text := strings.ReplaceAll(e.Script, "/workspace", volume)
+	// The preparer shows each request's volume at PreparerRoot/<work key>,
+	// a request's container its own at /workspace, as the runner does.
+	paths := strings.NewReplacer(PreparerRoot+"/"+workKey, volume, "/workspace", volume)
+	text := paths.Replace(e.Script)
 	// A request's container has one /tmp; each command in the preparer
 	// has its own, as several requests' commands run there at once.
 	tmp := b.tmp
@@ -268,10 +287,10 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append([]string{}, f.Env...)
 	for k, v := range e.Env {
-		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", volume))
+		cmd.Env = append(cmd.Env, k+"="+paths.Replace(v))
 	}
 	if e.Workdir != "" {
-		cmd.Dir = strings.Replace(e.Workdir, "/workspace", volume, 1)
+		cmd.Dir = paths.Replace(e.Workdir)
 	}
 	out := &locked{mu: &f.mu, b: &r.log}
 	cmd.Stdout, cmd.Stderr = out, out

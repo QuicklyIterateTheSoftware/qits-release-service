@@ -181,10 +181,14 @@ limit 50;
 
 -- name: EnsurePipeline :one
 -- The pipeline of a worktree's move; asking again answers it.
-insert into release_pipeline (request_id, worktree_id, generation, sha, created_at)
-values ($1, $2, $3, $4, $5)
+-- The CLI version of the first ask stays: a rerun uses the same CLI.
+insert into release_pipeline (request_id, worktree_id, generation, sha, created_at, cli_version)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
 returning *;
+
+-- name: GetPipeline :one
+select * from release_pipeline where id = $1;
 
 -- name: InsertJob :one
 insert into release_job (pipeline_id, position, name, place)

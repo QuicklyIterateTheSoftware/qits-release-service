@@ -7,10 +7,10 @@
 # 1. With the token, in this container's /tmp: the pinned qits CLI is downloaded there (never
 #    the copy on the volume), and it writes the pacts there, run from there.
 # 2. Without the token (a new process with a clean environment): every file the CLI wrote is
-#    checked (names, kinds, sizes) and copied to /workspace/state/deployed-pacts/<sha>, which
+#    checked (names, kinds, sizes) and copied to $QITS_RELEASE_ROOT/state/deployed-pacts/<sha>, which
 #    the build reads through QITS_DEPLOYED_PACTS_DIR. A link planted on the way is refused.
 # The pacts are data from other repositories: nothing here reads or runs what they hold.
-volume=/workspace
+volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2

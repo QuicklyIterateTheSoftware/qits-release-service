@@ -95,10 +95,6 @@ type Step struct {
 	Buildkit bool
 	// QitsCli: the pinned qits CLI is on PATH.
 	QitsCli bool
-	// Preparer: a dependency step of an archetype whose command runs no
-	// code of the repository (go mod download), so the target's preparer
-	// runs it (qits-3601). A repository's own step never is one.
-	Preparer bool
 	// CheckOutputs names outputs checked after the step (OutputKinds).
 	// Build steps only.
 	CheckOutputs []string
@@ -143,10 +139,6 @@ type Overrides struct {
 	// Steps per phase. A step named like one of the archetype's replaces
 	// it; any other is added.
 	Steps map[Phase][]Step
-	// Submodules are the submodules the repository trusts beyond its
-	// .gitmodules: path (from the repository's root, nested ones too) to
-	// the repository's name. Only the target branch's copy counts.
-	Submodules map[string]string
 }
 
 // OverridesPath is where a repository keeps its overrides. It is not

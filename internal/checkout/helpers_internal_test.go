@@ -120,12 +120,16 @@ func TestPlaceOf(t *testing.T) {
 		want string
 	}{
 		{dsl.PlanStep{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Automation, Name: "run openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype, Preparer: true}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "b", Owner: dsl.OwnerArchetype, Preparer: true}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository, Preparer: true}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Checkout, Name: "c", Owner: dsl.OwnerRepository}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "b", Owner: dsl.OwnerArchetype}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: "p", Owner: dsl.OwnerRepository}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: "stage artifacts", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "submit reports", Owner: dsl.OwnerPlatform}, PlaceContainer},
 	} {
 		if got := placeOf(c.step); got != c.want {
 			t.Errorf("%s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)

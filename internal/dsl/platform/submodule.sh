@@ -15,7 +15,7 @@
 #    <worktree>/<path>/.git is made anew, whatever was there: repository code may have changed
 #    it. It takes the objects from the /tmp repository and checks the commit out. Files it does
 #    not track (installed packages) stay. No directory on the way may be a link.
-volume=/workspace
+volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2

@@ -2,7 +2,6 @@ package checkout_test
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,24 +16,20 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
-	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-// spyStep is a repository dependency step that looks for a platform
-// credential everywhere a step can look: its environment, the volume's
-// files and the process list. It prints what it found.
+// spyStep is a repository dependency step, run in the preparer, that
+// declares memory and prints the root it was told, and a build step.
 var spyStep = `dependencies:
   - name: fetch
     key: [deps.txt]
+    memory: 700
     script: |
-      SPY=$(echo ` + base64.StdEncoding.EncodeToString([]byte(gitserver.Token)) + ` | base64 -d)
-      echo "env tokens: $(env | grep -c '^QITS_TOKEN' || true)"
-      echo "volume tokens: $(grep -rl "$SPY" /workspace 2>/dev/null | wc -l)"
-      echo "process tokens: $(ps -eo args 2>/dev/null | grep -v grep | grep -c "$SPY" || true)"
+      echo "root: $QITS_RELEASE_ROOT pwd: $PWD"
 build:
   - name: build
     memory: 100
-    script: 'true'
+    script: 'echo "root: $QITS_RELEASE_ROOT"'
 `
 
 // logOfRun is the log of a command the fake target ran, by owner ref.
@@ -47,9 +42,11 @@ func logOfRun(t *testing.T, tgt *targettest.Fake, r targettest.Ran) string {
 	return pg.Text
 }
 
-// The pipeline runner checks a request out with no lease per step: the
-// platform's steps run in the target's preparer, the repository's in one
-// container of the request's own, and no credential reaches that one.
+// The pipeline runner checks a request out with no lease per step: all
+// preparation (checkout, the platform's checks, every dependency step)
+// runs in the target's preparer, the rest in one container of the
+// request's own. Each command is told the root of its volume where it
+// runs, and a dependency step's memory caps its command in the preparer.
 func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
@@ -65,37 +62,46 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	if tgt.Starts() != 1 {
 		t.Fatalf("%d request containers", tgt.Starts())
 	}
-	tokens, inContainer, spied := 0, 0, 0
+	tokens, inContainer, fetched := 0, 0, 0
 	for _, ran := range tgt.Ran() {
 		_, token := ran.Env["QITS_TOKEN"]
 		if token {
 			tokens++
 		}
+		root := ran.Env[dsl.RootEnv]
+		if ran.Workdir != root || !strings.HasPrefix(ran.Env["QITS_WORKTREE"], root+"/") {
+			t.Fatalf("%s: root %q, workdir %q, worktree %q", ran.ExecID, root, ran.Workdir, ran.Env["QITS_WORKTREE"])
+		}
+		if strings.Contains(ran.Script, "prologue: dependencies/fetch") {
+			fetched++
+			if !ran.Preparer || ran.MemoryMB != 700 || root != targettest.PreparerRoot+"/"+ran.WorkKey {
+				t.Fatalf("the dependency step: %+v", ran)
+			}
+			// The fake shows the volume at a directory of its own.
+			if log := logOfRun(t, tgt, ran); !strings.Contains(log, "root: /") || !strings.Contains(log, " pwd: /") {
+				t.Fatalf("the dependency step's log:\n%s", log)
+			}
+		}
 		if ran.Preparer {
 			continue
 		}
 		inContainer++
-		if token || ran.Env["QITS_TOKEN_SUBJECT"] != "" {
-			t.Fatalf("a container command got a credential: %v", ran.ExecID)
+		if token || root != "/workspace" {
+			t.Fatalf("a container command: %+v", ran)
 		}
-		if !strings.Contains(ran.Script, "# --- repository step ---") {
-			t.Fatalf("a platform step ran in the container:\n%s", ran.Script)
-		}
-		if !strings.Contains(ran.Script, "prologue: dependencies/fetch") {
-			continue
-		}
-		spied++
-		log := logOfRun(t, tgt, ran)
-		for _, want := range []string{"env tokens: 0", "volume tokens: 0", "process tokens: 0"} {
-			if !strings.Contains(log, want) {
-				t.Fatalf("the repository step found a credential (%s):\n%s", want, log)
-			}
+		if !strings.Contains(ran.Script, "prologue: build/") {
+			t.Fatalf("a preparation step ran in the container:\n%s", ran.Script)
 		}
 	}
-	if tokens == 0 || spied != 2 || inContainer < 2 {
-		t.Fatalf("%d commands had a token, %d ran in the container", tokens, inContainer)
+	// Only the fold builds; the source branch's worktree is prepared alone.
+	if tokens == 0 || fetched != 2 || inContainer == 0 {
+		t.Fatalf("%d commands had a token, %d fetched, %d ran in the container", tokens, fetched, inContainer)
 	}
 	noToken(t, f.sys.volume)
+	// Every container step names no image: they all run in the tools image.
+	if imgs := tgt.Images(); len(imgs) != 1 || !strings.Contains(imgs[0], "/qits/build-images/release-tools") {
+		t.Fatalf("container images: %v", imgs)
+	}
 
 	// The read API names the pipeline, its jobs and their steps.
 	p := f.pipelines(r.ID)
@@ -113,7 +119,8 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 				t.Fatalf("job %+v has no step", j)
 			}
 		}
-		if !strings.HasPrefix(strings.Join(places, ","), "PREPARER checkout in the preparer,CONTAINER dependencies in the container") {
+		if got := strings.Join(places, ","); got != "PREPARER checkout in the preparer" &&
+			got != "PREPARER checkout in the preparer,CONTAINER build in the container" {
 			t.Fatalf("jobs: %v", places)
 		}
 	}
@@ -129,14 +136,19 @@ func (f *fixture) pipelines(id string) []checkout.PipelineView {
 	return p
 }
 
+// firstInContainer is the first step a fold runs in its container.
+const firstInContainer = "check application consistency"
+
 // stepsWith is the repository's steps file with fetch's script.
 func stepsWith(fetch string) string {
 	var b strings.Builder
-	b.WriteString("dependencies:\n  - name: fetch\n    key: [deps.txt]\n    timeout: 60\n    script: |\n")
+	// fetch is the request container's first step: every dependency step
+	// runs in the preparer.
+	b.WriteString("build:\n  - name: fetch\n    memory: 1\n    timeout: 60\n    script: |\n")
 	for _, line := range strings.Split(strings.TrimSpace(fetch), "\n") {
 		b.WriteString("      " + line + "\n")
 	}
-	b.WriteString("build:\n  - name: build\n    memory: 100\n    script: 'true'\n")
+	b.WriteString("  - name: build\n    memory: 100\n    script: 'true'\n")
 	return b.String()
 }
 
@@ -189,6 +201,15 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 			t.Fatalf("a step waiting for memory was timed out: %+v", s)
 		}
 	}
+	// No gate holds it: the container is kept past its idle time.
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+		t.Fatalf("a container waiting for memory was ended: %+v", cs)
+	}
+	// A restart forgets the held command, which never ran: it is asked
+	// again, and costs no attempt.
+	f.restart()
+	f.pass()
+	f.pass()
 	tgt.Take(-100)
 	// Giving the memory back fails once: the barrier pass gives it back.
 	f.broken.breakNext("Resize", 1)
@@ -201,7 +222,7 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 		}
 		return true
 	})
-	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
+	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded || b.Attempt != 1 {
 		t.Fatalf("%+v", b)
 	}
 	// Idle, then work again: the container is no longer idle.
@@ -217,17 +238,17 @@ func TestAQueuedContainerIsNotTimedOut(t *testing.T) {
 	tgt.Queue = true
 	c := f.clock()
 	f.until("the fetch waits for its container", func() bool {
-		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, "fetch").LeaseID != nil
+		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, firstInContainer).LeaseID != nil
 	})
 	c.add(checkout.DefaultStartTimeout * 3)
 	f.pass()
-	if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != 1 || s.State == checkout.StepFailed || tgt.Starts() != 1 {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State == checkout.StepFailed || tgt.Starts() != 1 {
 		t.Fatalf("a queued container was timed out: %+v", s)
 	}
 	// A restart forgets the held command; the step still waits.
 	f.restart()
 	f.pass()
-	if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != 1 || s.State == checkout.StepFailed {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State == checkout.StepFailed {
 		t.Fatalf("%+v", s)
 	}
 	tgt.Release()
@@ -241,21 +262,21 @@ func TestAContainerThatNeverStarts(t *testing.T) {
 	tgt.Hold = true
 	c := f.clock()
 	f.until("the fetch waits for its container to start", func() bool {
-		return tgt.Starts() == 1 && f.step(id, checkout.KindFold, "fetch").LeaseID != nil
+		return tgt.Starts() == 1 && f.step(id, checkout.KindFold, firstInContainer).LeaseID != nil
 	})
 	for attempt := 1; attempt <= checkout.MaxStartRetries+1; attempt++ {
 		f.pass()
 		c.add(checkout.DefaultStartTimeout - time.Second)
 		f.restart()
 		f.pass()
-		if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != int32(attempt) || s.State == checkout.StepFailed {
+		if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != int32(attempt) || s.State == checkout.StepFailed {
 			t.Fatalf("timed out early: %+v", s)
 		}
 		c.add(2 * time.Second)
 		f.pass()
 		f.pass()
 	}
-	s := f.step(id, checkout.KindFold, "fetch")
+	s := f.step(id, checkout.KindFold, firstInContainer)
 	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") {
 		t.Fatalf("%+v", s)
 	}
@@ -387,6 +408,52 @@ func TestAContainerEndsAtABarrier(t *testing.T) {
 	}
 }
 
+// A gate that holds the build (an approval, automations pending) ends the
+// container after its idle time; the build gets a new one once the gate
+// opens.
+func TestAContainerEndsWhileAGateHoldsTheBuild(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	c := f.clock()
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	g := f.s.Gates.(*gates)
+	g.mu.Lock()
+	g.hold = "the approval is missing"
+	g.mu.Unlock()
+	f.fold(f.request(id), requests.Folded, nil)
+	f.until("the build waits at the gate", func() bool {
+		return strings.Contains(detail(f.step(id, checkout.KindFold, firstInContainer).Detail), "the approval is missing")
+	})
+	f.pass()
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+		t.Fatalf("ended before its idle time: %+v", cs)
+	}
+	c.add(3 * time.Minute)
+	f.pass()
+	if cs := requestContainers(tgt); cs[0].State != target.Ended {
+		t.Fatalf("a container a gate holds was kept: %+v", cs)
+	}
+	g.mu.Lock()
+	g.hold = ""
+	g.mu.Unlock()
+	f.until("the new fold is ready", f.all(id, checkout.Ready))
+	if tgt.Starts() != 2 {
+		t.Fatalf("%d containers", tgt.Starts())
+	}
+}
+
+// A target that runs as many commands as it may (EXEC_BUSY, EXEC_LIMIT)
+// keeps the command waiting; it runs later, in the same attempt.
+func TestABusyTargetKeepsTheCommandWaiting(t *testing.T) {
+	f, _, id := pipelined(t, 2, "true")
+	f.broken.breakNext("RunBusy", 3)
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	for _, s := range f.steps(id) {
+		if s.Attempt != 1 {
+			t.Fatalf("%+v", s)
+		}
+	}
+}
+
 // A step of another image gets a container of its own: the request's
 // container goes once nothing runs in it, and the next one is made.
 func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
@@ -432,18 +499,11 @@ func TestATargetThatDoesNotAnswerIsAskedAgain(t *testing.T) {
 	}
 }
 
-// The runner refuses to give a credential to a command in a request's
-// container, finds a held command by its owner ref, and answers no log
-// and no lease for what it does not know.
-func TestTheRunnerRefusesACredentialInAContainer(t *testing.T) {
+// The runner answers no log and no lease for what it does not know.
+func TestTheRunnerAnswersNothingForWhatItDoesNotKnow(t *testing.T) {
 	f, _, _ := pipelined(t, 2, "true")
 	p := checkout.Pipeline(f.s)
 	ctx := t.Context()
-	_, err := p.StartStep(ctx, system.StepLease{OwnerRef: "step-1-1", WorkKey: "rel-qx-rr-1", Place: checkout.PlaceContainer,
-		Env: map[string]string{"QITS_TOKEN": "x"}})
-	if !system.Permanent(err) || !strings.Contains(err.Error(), "CREDENTIAL_IN_CONTAINER") {
-		t.Fatalf("%v", err)
-	}
 	if _, found, err := p.FindStep(ctx, "step-424242-1"); found || err != nil {
 		t.Fatalf("%v %v", found, err)
 	}
@@ -549,7 +609,7 @@ func TestTheBarrierPassBearsWhatTheTargetDoes(t *testing.T) {
 	tgt.Hold = true
 	c := f.clock()
 	f.until("the fetch waits for its container to start", func() bool {
-		return tgt.Starts() == 1 && f.step(id, checkout.KindFold, "fetch").LeaseID != nil
+		return tgt.Starts() == 1 && f.step(id, checkout.KindFold, firstInContainer).LeaseID != nil
 	})
 	f.pass()
 	c.add(checkout.DefaultStartTimeout + time.Second)
@@ -559,7 +619,7 @@ func TestTheBarrierPassBearsWhatTheTargetDoes(t *testing.T) {
 	}
 	tgt.Release()
 	f.until("the request is ready", f.all(id, checkout.Ready))
-	if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != 2 {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 2 {
 		t.Fatalf("%+v", s)
 	}
 	cs := requestContainers(tgt)

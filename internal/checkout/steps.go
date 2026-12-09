@@ -229,7 +229,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return true, err
 		}
 		if !ok {
-			return true, s.wait(ctx, run, clip("Waiting for the gates before the build: "+why))
+			return true, s.wait(ctx, run, clip(gateWait+why))
 		}
 	}
 	if why, err := s.volumeWindow(ctx, r, *w, run); err != nil || why != "" {
@@ -246,6 +246,11 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
 }
+
+// gateWait starts the detail of a step a gate holds back (an approval,
+// automations or upstream work pending). The pipeline's barrier pass reads
+// it: only such a wait lets a request's container end.
+const gateWait = "Waiting for the gates before the build: "
 
 // wait keeps run queued, saying why.
 func (s *Service) wait(ctx context.Context, run store.ReleaseStepRun, why string) error {
@@ -288,6 +293,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	if s.pipe != nil && s.ToolsImage != "" && step.Image == dsl.DefaultImage {
+		// One image per request container: the tools image is ci-slot with
+		// this service's binary, so every step that names no image of its
+		// own runs in it, pinned once per request (s.pin). Only an image a
+		// step names costs a container of its own (pipeline.container).
+		step.Image = s.ToolsImage
+	}
 	if step.Image, err = s.pin(ctx, r, step.Image); errors.Is(err, imagepins.ErrNoImage) {
 		// A tag that is gone (a pin in the settings the registry no longer
 		// keeps) never comes back by waiting: the step fails, loud.
@@ -302,6 +314,11 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
 	maps.Copy(l.Env, extra)
+	if cli, err := s.cliOf(ctx, run); err != nil {
+		return err
+	} else if cli != "" {
+		l.Env["QITS_ARTIFACTS_CLI_PACKAGE"], l.Env["QITS_ARTIFACTS_CLI_VERSION"] = s.Platform.CLIPackage, cli
+	}
 	if step.Owner == dsl.OwnerPlatform {
 		// A nonce of the run's own: only a summary line carrying it is
 		// read as the step's (tool.BoundLines).
@@ -327,17 +344,12 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// Bound to the request's project and repository, and living as
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
-		commission := s.Credentials.Commission
-		if step.Repository != "" {
-			// A submodule's token reads its one repository, or there is none.
-			commission = s.Credentials.CommissionBound
-		}
-		issued, err := commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef,
-			map[string]string{"project": r.ProjectID, "repository": tokenRepository(r, step)}, gitRefsOf(r, step), life)
-		if errors.Is(err, idptokens.ErrRepositoryRefused) {
-			return s.fail(ctx, w, run, FailPlan, "qits-idp does not take the repository claim, so this submodule's token "+
-				"would reach every repository of the project; the step does not run without a token bound to "+step.Repository)
-		}
+		// A submodule's token is bound to its one repository where the idp
+		// takes the claim; an idp that does not gives the project's token,
+		// as it gives every other step (owner ruling 2026-12-09;
+		// idptokens.Client.Commission).
+		claims := map[string]string{"project": r.ProjectID, "repository": tokenRepository(r, step)}
+		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, claims, gitRefsOf(r, step), life)
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
@@ -431,6 +443,15 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, nil
 	}
 	if !found {
+		if s.pipe != nil && run.StartedAt == nil {
+			// A command the pipeline held in a process that restarted never
+			// ran: it is asked again under the same owner ref, and costs no
+			// attempt. Only a command that started counts (the store's
+			// started_at).
+			run.State, run.LeaseID = StepStarting, nil
+			run.Detail = ptr("The service restarted before the step's command started; it is asked again.")
+			return true, s.saveStep(ctx, run)
+		}
 		return s.lost(ctx, w, run, "qits-system holds its lease no more")
 	}
 	if err := s.placed(ctx, &run, l.TargetID); err != nil {
