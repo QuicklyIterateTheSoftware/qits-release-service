@@ -263,7 +263,8 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
-		releaseCommitRow(t, gm, client, on),
+		releaseCommitRow(t, gm, client, on, "a repository with files on main", nil),
+		releaseCommitRow(t, gm, client, on, "a repository whose main moved on", githost.ErrRefMoved),
 		tagRow(t, gm, client, on, "a repository with files on main", nil),
 		tagRow(t, gm, client, on, "a repository with the release tag", githost.ErrTagExists),
 		contracts.GoldenRow{
@@ -463,11 +464,10 @@ func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 }
 
 // releaseCommitRow is the release commit (requests.Service.ReleasePass):
-// the stamped manifests onto a branch. The githost recorded commitFiles
-// without parent and expectedOld, which the release always sends, so this
-// row cannot bind them: a recording with both is owed by the githost.
-func releaseCommitRow(t *testing.T, gm *contracts.GoldenMasters, client string, on func(string) *githost.Client) contracts.GoldenRow {
-	const state = "a repository with files on main"
+// the stamped manifests onto a branch, guarded by the main the release read:
+// parent and expectedOld are the state's sha, as in the recording. want is
+// the error a main that moved on answers (409 ref-moved); nil, the commit.
+func releaseCommitRow(t *testing.T, gm *contracts.GoldenMasters, client string, on func(string) *githost.Client, state string, want error) contracts.GoldenRow {
 	op, err := gm.Operation(state, "commitFiles")
 	if err != nil {
 		t.Fatal(err)
@@ -476,14 +476,32 @@ func releaseCommitRow(t *testing.T, gm *contracts.GoldenMasters, client string, 
 		return githost.CommitFiles{Ref: "refs/heads/main", Message: "release(2026.101.120000): stamp the version",
 			Files:  map[string]string{"pom.xml": "<project>\n  <version>2026.101.120000</version>\n</project>\n"},
 			Author: githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}, ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"],
+			Parent: op.Params["sha"], ExpectedOld: op.Params["sha"],
 		}
 	}
-	body, _ := json.Marshal(commit(op))
+	// The sha comes from the provider state, as in the recording: the state
+	// builds a new repository, so the recorded commit is not in it.
+	sha := matchers.FromProviderState(op.Expression("{sha}"), op.Params["sha"])
+	c0 := commit(op)
+	body, err := json.Marshal(map[string]any{"ref": c0.Ref, "message": c0.Message, "files": c0.Files, "author": c0.Author,
+		"projectId": c0.ProjectID, "repoName": c0.RepoName, "parent": sha, "expectedOld": sha})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumes, exact := []string{"sha", "parent"}, []string(nil)
+	if want != nil {
+		consumes, exact = []string{"error"}, []string{"error"}
+	}
 	return contracts.GoldenRow{
 		Trigger: contracts.OnSchedule("requests.Service.ReleasePass"), State: state, OperationID: "commitFiles", Client: client,
-		Consumes: []string{"sha", "parent"}, Body: body, BodyType: "application/json",
+		Consumes: consumes, Exact: exact, Body: body, BodyType: "application/json",
 		Call: func(ctx context.Context, base string, op contracts.Operation) error {
 			_, err := on(base).Commit(ctx, op.Params["repositoryId"], commit(op))
+			if want != nil && !errors.Is(err, want) {
+				return fmt.Errorf("got %v, want %v", err, want)
+			} else if want != nil {
+				return nil
+			}
 			return err
 		},
 	}
