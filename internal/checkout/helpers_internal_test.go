@@ -43,8 +43,17 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
 	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
 	step := dsl.PlanStep{Image: dsl.ImagePrefix + "go"}
-	if _, err := s.lease(r, v, w, run, step, "o"); err != nil {
+	l, err := s.lease(r, v, w, run, step, "o")
+	if err != nil {
 		t.Fatal(err)
+	}
+	// Only a UUID names the node git mirror's directory of the project (qits-3545).
+	if _, ok := l.Env["QITS_CI_PROJECT_ID"]; ok || l.Repository != name {
+		t.Fatalf("a project id that is no UUID reached the step: %v %q", l.Env, l.Repository)
+	}
+	uuid := store.ReleaseRequest{ProjectID: "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e", ProjectSlug: &slug, RepoName: &name}
+	if l, err := s.lease(uuid, v, w, run, step, "o"); err != nil || l.Env["QITS_CI_PROJECT_ID"] != uuid.ProjectID {
+		t.Fatalf("%v %v", err, l.Env)
 	}
 	bad := "$(touch x)"
 	for what, change := range map[string]func(*store.ReleaseRequest, *store.ReleaseVolume, *store.ReleaseWorktree, *store.ReleaseStepRun, *dsl.PlanStep){

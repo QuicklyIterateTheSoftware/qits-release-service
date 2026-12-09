@@ -16,6 +16,10 @@
 #    that follows sends only what the mirror lacked, and stays the source of truth: the commit
 #    checked out must lie in the history of the branch the githost names, else the mirror's
 #    objects are dropped. A mirror that is down, slow, wrong or absent costs only time.
+#    Where the runner mounts the node mirror's objects of this repository read-only at
+#    /qits-node-git/<project id>/<name>.git/objects (qits-3545), the store borrows them: that
+#    path is the store's one alternate, and the githost sends only what the mirror lacks. Nothing
+#    is ever written there.
 # 2. Without the token (a new process with a clean environment), the store is made when there
 #    is none and the new packs are copied into it. The store and the worktrees' links to it are
 #    checked against what qits-release writes. A difference is put back and the step stops with
@@ -36,6 +40,8 @@ branch=${QITS_CI_BRANCH:-}
 sha=${QITS_CI_SHA:-}
 wt=${QITS_WORKTREE:-}
 node_git=${QITS_NODE_GIT_URL:-}
+project_id=${QITS_CI_PROJECT_ID:-}
+repo_name=${QITS_CI_REPO_NAME:-}
 
 case "$url" in
   https://?*) ;;
@@ -91,6 +97,29 @@ if [ -n "$node_git" ]; then
   esac
   [ -n "$qits_mirror_url" ] || echo "qits-release: QITS_NODE_GIT_URL is no node mirror address; fetching from the git host alone"
 fi
+# The node mirror's objects of this repository (qits-3545): the only line the store's
+# objects/info/alternates may hold (qits_trust). They are borrowed only when the path is here:
+# the runner mounts it read-only where its mirror holds the repository, the whole mirror in the
+# preparer and the repository's objects alone in a request's lease, at the same path. Mounts are
+# fixed when a container is made, so the path is looked for in this one.
+qits_borrow_line=
+qits_borrow=
+case "$project_id" in
+  *[!0-9a-f-]*) ;;
+  ????????-????-????-????-????????????)
+    case "$repo_name" in
+      '' | .* | *..* | *[!A-Za-z0-9._-]*) ;;
+      *) [ "${#repo_name}" -gt 100 ] || qits_borrow_line=/qits-node-git/$project_id/$repo_name.git/objects ;;
+    esac ;;
+esac
+if [ -n "$qits_borrow_line" ] && [ -d "$qits_borrow_line" ] && [ ! -L "$qits_borrow_line" ]; then
+  qits_borrow=$qits_borrow_line
+fi
+# The mirror's ref tips, when the whole repository is mounted (the preparer): what the githost
+# need not send, and what the mirror keeps however it prunes.
+qits_tips=/tmp/qits-mirror-tips
+qits_unborrowed=
+
 # How long the mirror may take in all, and how long it may stall, in seconds.
 qits_mirror_seconds=120
 qits_mirror_stall=10
@@ -169,8 +198,11 @@ qits_trust() {
     { qits_changed "its config"; qits_put "$git_dir/config" "$qits_store_config"; }
   qits_is "$git_dir/HEAD" "$qits_store_head" ||
     { qits_changed "its HEAD"; qits_put "$git_dir/HEAD" "$qits_store_head"; }
+  # The one alternate the store may name is the node mirror's objects of this repository, on a
+  # line of its own (qits-3545): a changed or planted line is put back.
   for entry in "$git_dir/objects/info/alternates" "$git_dir/objects/info/http-alternates"; do
     if [ -e "$entry" ] || [ -L "$entry" ]; then
+      [ "${entry##*/}" = alternates ] && [ -n "$qits_borrow_line" ] && qits_is "$entry" "$qits_borrow_line" && continue
       qits_changed "objects/info/${entry##*/}"
       rm -f -- "$entry"
     fi
@@ -246,10 +278,24 @@ fetch=/tmp/qits-fetch
 rm -rf -- "$fetch"
 qits_git init --quiet --bare --template= -- "$fetch" || exit 1
 mkdir -p -- "$fetch/objects/info"
-# The store's objects, when there is a store yet: read as data, never written here.
+# The store's objects, when there is a store yet: read as data, never written here. A store
+# whose alternates file is not the node mirror's line this step borrows is not read: the check
+# in stage 2 puts it back, and this fetch gets what it needs from elsewhere.
 qits_store_objects=
-[ -d "$git_dir/objects" ] && qits_store_objects=$git_dir/objects
-[ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$fetch/objects/info/alternates"
+if [ -d "$git_dir/objects" ]; then
+  if { [ ! -e "$git_dir/objects/info/alternates" ] && [ ! -L "$git_dir/objects/info/alternates" ]; } ||
+    { [ -n "$qits_borrow" ] && qits_is "$git_dir/objects/info/alternates" "$qits_borrow"; }; then
+    qits_store_objects=$git_dir/objects
+  else
+    echo "qits-release: the object store names an alternate this step does not borrow; it is not read"
+  fi
+fi
+# The alternates of a repository of /tmp: the store's objects and the node mirror's, read as data.
+qits_alternates() {
+  [ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects"
+  [ -z "$qits_borrow" ] || printf '%s\n' "$qits_borrow"
+}
+qits_alternates > "$fetch/objects/info/alternates"
 # What the store has, so the githost sends only the rest: the worktrees' refs, read as text.
 n=0
 # One path per line, never word-split or globbed: a ref's name is the volume's.
@@ -264,6 +310,25 @@ while IFS= read -r have; do
   n=$((n + 1))
   qits_git -C "$fetch" update-ref "refs/have/$n" "$have"
 done < "$fetch/have-refs"
+# The mirror's tips, read as text and kept only where they are commits it holds.
+rm -f -- "$qits_tips"
+qits_mirror_repo=${qits_borrow%/objects}
+if [ -n "$qits_borrow" ] && [ -f "$qits_mirror_repo/HEAD" ]; then
+  {
+    [ ! -f "$qits_mirror_repo/packed-refs" ] || head -c 8388608 -- "$qits_mirror_repo/packed-refs" | sed -n 's/^\([0-9a-f]\{40\}\) refs\/.*/\1/p'
+    find "$qits_mirror_repo/refs" -type f 2>/dev/null | head -n 1000 | while IFS= read -r tip; do
+      qits_read "$tip" | head -c 40
+      echo
+    done
+  } | LC_ALL=C grep -Ex '[0-9a-f]{40}' | sort -u | head -n 1000 | sed 's/$/^{commit}/' |
+    qits_git -C "$fetch" cat-file --batch-check='%(objectname)' 2>/dev/null | LC_ALL=C grep -Ex '[0-9a-f]{40}' | sort -u > "$qits_tips"
+fi
+if [ -s "$qits_tips" ]; then
+  awk '{ printf "create refs/have/mirror-%d %s\n", NR, $1 }' "$qits_tips" | qits_git -C "$fetch" update-ref --stdin || exit 1
+  echo "qits-release: borrowing the node mirror's objects of $repo_name; the git host sends only what the mirror lacks"
+elif [ -n "$qits_borrow" ]; then
+  echo "qits-release: borrowing the node mirror's objects of $repo_name"
+fi
 
 # The node's mirror first, into a repository of its own in /tmp, so a fetch that is cut off
 # leaves nothing the githost fetch reads. It runs in a clean environment (env -i): no
@@ -280,11 +345,12 @@ qits_mirror_git() {
 qits_git -c protocol.http.allow=always -c http.followRedirects=false -c fetch.fsckObjects=true \
   -c transfer.fsckObjects=true -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$0" "$@"' "$qits_mirror_stall" "$@"
 }
-if [ -n "$qits_mirror_url" ]; then
+# Skipped where the mirror's tips are read here: its objects are borrowed already.
+if [ -n "$qits_mirror_url" ] && [ ! -s "$qits_tips" ]; then
   rm -rf -- "$mirror"
   if qits_git init --quiet --bare --template= -- "$mirror"; then
     mkdir -p -- "$mirror/objects/info"
-    [ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$mirror/objects/info/alternates"
+    qits_alternates > "$mirror/objects/info/alternates"
     qits_git -C "$fetch" for-each-ref --format='%(objectname)' refs/have/ |
       while read -r have; do qits_git -C "$mirror" update-ref "refs/have/${have}" "$have"; done
     # The worktree's branch where the mirror has it, else its default branch, which holds most of
@@ -307,7 +373,7 @@ if [ -n "$qits_mirror_url" ]; then
     elif qits_mirror_git -C "$mirror" fetch --quiet --no-tags --no-write-fetch-head -- "$qits_mirror_url" "+$mirror_from:refs/mirror" 2>&1 &&
       mirror_tip=$(qits_git -C "$mirror" rev-parse --verify --quiet "refs/mirror^{commit}"); then
       mirrored=1
-      printf '%s\n' ${qits_store_objects:+"$qits_store_objects"} "$mirror/objects" > "$fetch/objects/info/alternates"
+      { qits_alternates; printf '%s\n' "$mirror/objects"; } > "$fetch/objects/info/alternates"
       qits_git -C "$fetch" update-ref refs/have/mirror "$mirror_tip"
     else
       echo "qits-release: the node mirror did not serve ${qits_mirror_url##*/git/} in time or in order; fetching from the git host alone"
@@ -327,13 +393,49 @@ if [ -n "$mirrored" ] && ! qits_git -C "$fetch" merge-base --is-ancestor "$sha" 
   mirrored=
   qits_git -C "$fetch" update-ref -d refs/have/mirror
   qits_git -C "$fetch" update-ref -d refs/fetched
-  : > "$fetch/objects/info/alternates"
-  [ -z "$qits_store_objects" ] || printf '%s\n' "$qits_store_objects" > "$fetch/objects/info/alternates"
+  qits_alternates > "$fetch/objects/info/alternates"
   rm -rf -- "$mirror"
+fi
+if [ -n "$qits_borrow" ] && [ -z "$mirrored" ] && ! qits_git -C "$fetch" merge-base --is-ancestor "$sha" refs/fetched 2>/dev/null; then
+  # The githost decides which commit is checked out: one its branch does not lead to is fetched
+  # from it alone, into a repository that borrows nothing, as without a mirror.
+  echo "qits-release: $sha is not in the history the git host names for $branch; it is fetched from the git host alone"
+  qits_unborrowed=1
+  rm -rf -- "$fetch" "$mirror"
+  mirrored=
+  qits_git init --quiet --bare --template= -- "$fetch" || exit 1
+  qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
+    fetch --quiet --no-tags --no-write-fetch-head -- "$url" "$sha" ||
+    qits_refuse "the githost no longer has $sha of $branch; a newer move checks out its new commit"
 fi
 if [ -n "$mirrored" ]; then
   echo "qits-release: fetched $(qits_objects "$mirror") objects from the node mirror, then $(qits_objects "$fetch") from the git host"
+elif [ -n "$qits_borrow" ] && [ -z "$qits_unborrowed" ]; then
+  echo "qits-release: fetched $(qits_objects "$fetch") objects from the git host"
 fi
+# The mirror prunes what its refs no longer reach (a deleted or rewritten branch). So what the
+# commit needs that no tip of the mirror or of the store reaches, and that did not come from the
+# githost now, is copied into the store from the mirror: as a rule nothing, and the whole history
+# where the mirror's refs are not mounted here (a request's lease). Only /tmp is written.
+qits_local=/tmp/qits-local
+rm -rf -- "$qits_local"
+if [ -n "$qits_borrow" ] && [ -z "$qits_unborrowed" ] && qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null; then
+  mkdir -p -- "$qits_local" || exit 1
+  for pack in "$fetch"/objects/pack/pack-*.pack; do
+    [ ! -f "$pack" ] || : > "${pack%.pack}.keep"
+  done
+  { echo "$sha"; qits_git -C "$fetch" for-each-ref --format='^%(objectname)' refs/have/; } |
+    qits_git -C "$fetch" pack-objects --revs --honor-pack-keep --quiet "$qits_local/pack" > /dev/null || exit 1
+  for idx in "$qits_local"/pack-*.idx; do
+    [ -f "$idx" ] || continue
+    if [ -z "$(qits_git show-index < "$idx" | head -n 1)" ]; then
+      rm -f -- "${idx%.idx}".*
+    else
+      echo "qits-release: copying $(qits_git show-index < "$idx" | wc -l) objects into the store that no tip of the node mirror keeps"
+    fi
+  done
+fi
+
 if ! qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null; then
   echo "qits-release: $branch moved past $sha; fetching the commit itself"
   qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
@@ -341,32 +443,48 @@ if ! qits_git -C "$fetch" cat-file -e "$sha^{commit}" 2>/dev/null; then
     qits_refuse "the githost no longer has $sha of $branch; a newer move checks out its new commit"
 fi
 
+rm -f -- "$qits_tips"
+
 # --- 2. Without the token: check the store, then move the worktree. ---
-stage2=$(declare -f qits_refuse qits_git qits_read qits_is qits_put qits_trust)'
+# qits_copy_packs copies the packs of the index files $1 names (globs) into the store. A pack's
+# name is the hash of its content: one the store has already (a checkout beside this one fetched
+# the same objects) is not copied again. The index goes last, so git never sees a pack whose
+# index is half written.
+qits_copy_packs() {
+  # shellcheck disable=SC2086 # globs, each path without a space
+  for idx in $1; do
+    [ -f "$idx" ] || continue
+    pack=${idx%.idx}.pack
+    base=${pack##*/}
+    base=${base%.pack}
+    into=$git_dir/objects/pack
+    [ -f "$into/$base.idx" ] && continue
+    cp -- "$pack" "$into/.$base.pack.$$" && mv -f -- "$into/.$base.pack.$$" "$into/$base.pack" &&
+      cp -- "$idx" "$into/.$base.idx.$$" && mv -f -- "$into/.$base.idx.$$" "$into/$base.idx" || return 1
+  done
+}
+
+stage2=$(declare -f qits_refuse qits_git qits_read qits_is qits_put qits_trust qits_copy_packs)'
 if [ -n "$made" ] && [ ! -f "$git_dir/HEAD" ]; then
   mkdir -p -- "$git_dir/objects/pack" "$git_dir/objects/info" "$git_dir/refs/heads" "$git_dir/refs/qits" || exit 1
   qits_put "$git_dir/config" "$qits_store_config" && qits_put "$git_dir/HEAD" "$qits_store_head" || exit 1
 fi
-mkdir -p -- "$git_dir/objects/pack" || exit 1
-# A pack'"'"'s name is the hash of its content: one the store has already (a checkout beside this
-# one fetched the same objects) is not copied again. The index goes last, so git never sees a
-# pack whose index is half written. The mirror'"'"'s packs go along only when the githost'"'"'s branch
-# led to the commit through them.
+mkdir -p -- "$git_dir/objects/pack" "$git_dir/objects/info" || exit 1
+# The mirror'"'"'s packs go along only when the githost'"'"'s branch led to the commit through them.
 qits_packs="$fetch/objects/pack/pack-*.idx"
 [ -z "$mirrored" ] || qits_packs="$qits_packs $mirror/objects/pack/pack-*.idx"
-# shellcheck disable=SC2086 # two globs, each path without a space
-for idx in $qits_packs; do
-  [ -f "$idx" ] || continue
-  pack=${idx%.idx}.pack
-  base=${pack##*/}
-  base=${base%.pack}
-  into=$git_dir/objects/pack
-  [ -f "$into/$base.idx" ] && continue
-  cp -- "$pack" "$into/.$base.pack.$$" && mv -f -- "$into/.$base.pack.$$" "$into/$base.pack" &&
-    cp -- "$idx" "$into/.$base.idx.$$" && mv -f -- "$into/.$base.idx.$$" "$into/$base.idx" || exit 1
-done
+qits_copy_packs "$qits_packs" || exit 1
 rm -rf -- "$fetch" "$mirror"
 qits_trust || exit 3
+# The store borrows the node mirror'"'"'s objects where they are here, and names no alternate where
+# they are not: its line goes, and this checkout fetched without it.
+if [ -n "$qits_borrow" ]; then
+  qits_is "$git_dir/objects/info/alternates" "$qits_borrow" || qits_put "$git_dir/objects/info/alternates" "$qits_borrow" || exit 1
+else
+  rm -f -- "$git_dir/objects/info/alternates"
+fi
+qits_copy_packs "$qits_local/pack-*.idx" || exit 1
+rm -rf -- "$qits_local"
 qits_git -C "$git_dir" cat-file -e "$sha^{commit}" || qits_refuse "the store lacks $sha after the fetch"
 qits_git -C "$git_dir" update-ref "$ref" "$sha"
 cd "$volume"
@@ -388,5 +506,6 @@ echo "qits-release: $wt is at $sha ($branch)"
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
   volume="$volume" git_dir="$git_dir" wt="$wt" sha="$sha" branch="$branch" ref="$ref" \
   made="$made" mirrored="$mirrored" fetch="$fetch" mirror="$mirror" qits_nl="$qits_nl" \
+  qits_borrow="$qits_borrow" qits_borrow_line="$qits_borrow_line" qits_local="$qits_local" \
   qits_store_config="$qits_store_config" qits_store_head="$qits_store_head" \
   bash -c "$stage2"

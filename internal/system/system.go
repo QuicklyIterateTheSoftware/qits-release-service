@@ -42,10 +42,14 @@ type StepLease struct {
 	OwnerRef  string
 	WorkKey   string
 	ProjectID string
-	Image     string
-	User      string
-	Env       map[string]string
-	MemoryMB  int
+	// Repository is the request's repository's name in ProjectID: the
+	// runner mounts its node git mirror's objects into the lease
+	// (qits-3545).
+	Repository string
+	Image      string
+	User       string
+	Env        map[string]string
+	MemoryMB   int
 	// Place and TargetID are for the pipeline runner (qits-3601): where
 	// the step runs, and the target that holds the request's volume.
 	// qits-system's lease API reads neither.
@@ -189,6 +193,7 @@ func (c *Client) StartStep(ctx context.Context, l StepLease) (Lease, error) {
 		SlotType: leases.SlotRelease, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
 		Spec:          leases.LeaseSpec{Image: l.Image, Env: l.Env, User: l.User},
 		ReleaseMemory: leases.ReleaseMB(l.MemoryMB),
+		Repository:    LeaseRepository(l.ProjectID, l.Repository),
 	})
 	if err != nil {
 		return Lease{}, err
@@ -262,4 +267,13 @@ func leaseOf(l leases.Lease) Lease {
 		SlotType: string(l.SlotType), ExitCode: l.ExitCode,
 		OOMKilled: l.OOMKilled != nil && *l.OOMKilled, Detail: l.Detail,
 	}
+}
+
+// LeaseRepository is the repository a RELEASE lease names (qits-3545): nil
+// when the project or the name is unknown, so qits-system mounts nothing.
+func LeaseRepository(projectID, name string) *leases.LeaseRepository {
+	if projectID == "" || name == "" {
+		return nil
+	}
+	return &leases.LeaseRepository{ProjectID: projectID, Name: name}
 }

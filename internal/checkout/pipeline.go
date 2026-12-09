@@ -121,7 +121,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// The registries' addresses go in the container's spec, where the
 	// runner puts its node's in their place (Platform.Registries).
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
-		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB})
+		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository})
 	if err != nil {
 		return target.Container{}, err
 	}

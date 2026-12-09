@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
@@ -116,6 +117,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
 	zero := 0
 	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &zero,
+		ProjectID: s.ProjectID, Repository: system.LeaseRepository(s.ProjectID, s.Repository),
 		Spec: leases.LeaseSpec{Image: s.Image, User: s.User, Env: s.Env}}
 	l, err := t.L.CreateLease(ctx, req)
 	if r, ok := leases.AsRefused(err); ok && r.Code == leases.CodeLeaseExists {

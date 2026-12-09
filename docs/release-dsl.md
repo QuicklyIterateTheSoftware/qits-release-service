@@ -148,7 +148,7 @@ The volume is written by steps that run the repository's code, so the checkout t
 it while the token is in reach. It fetches into a new repository in the container's `/tmp`, which
 reads the object store as data only (an alternate) and runs nothing from the volume, then copies
 the new packs into the store. Then, in a new process without the token, it checks the store
-(`config`, `HEAD`, no `hooks` or `info`, no alternates, the `worktrees/*` admin files) and the
+(`config`, `HEAD`, no `hooks` or `info`, no alternate but the node mirror's line below, the `worktrees/*` admin files) and the
 worktrees' `.git` links against what qits-release writes. A difference is put back and the step
 stops with exit 3; qits-release runs it again. Every git call runs with no system or user config,
 hooks, fsmonitor and ssh off, the `file` and `ext` protocols refused and every credential helper
@@ -168,6 +168,36 @@ mirror, then M from the git host". The githost stays the source of truth: when i
 lead to the commit asked for, the mirror's objects are dropped and the commit is fetched from the
 githost, or refused. A mirror that is down, slow, lacks the repository or answers garbage costs
 only time. The mirror's packs are copied into the store only when they were used.
+
+**The store borrows the node mirror's objects** (qits-3545). A RELEASE lease names its repository
+(`repository: {projectId, name}`), and the runner mounts that repository's objects from the node git
+mirror read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
+preparer gets the whole mirror at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`), so the path is the same
+in both. The step is told the project's UUID in `QITS_CI_PROJECT_ID`. Where that path is a directory
+in the container, the checkout:
+
+- names it as the store's one alternate: `objects/info/alternates` holds exactly that line. The
+  store check refuses any other content (a changed line, a second line, a tail, a link), and a
+  line in a store that borrows nothing; it is put back and the step stops with exit 3. Where the
+  path is not there (a node without the mirror, a lease made before the mirror held the
+  repository), the line is taken away and the step fetches without it;
+- reads the mirror's ref tips as text where the whole repository is mounted, and gives them to the
+  githost as "haves": the githost sends only the fold and what the mirror lacks. The HTTP mirror
+  fetch above is skipped then;
+- writes nothing to the mirror: every write (packs, refs, worktrees, commits, a derived branch, a
+  push) goes to the store, and the mount is read-only;
+- keeps the githost the judge: a commit its branch does not lead to is fetched from the githost
+  alone, into a repository that borrows nothing, or refused.
+
+The mirror prunes what its refs no longer reach (`fetch --prune` and git's gc). So each checkout
+copies into the store what its commit needs that no tip of the mirror or of the store reaches and
+that the githost did not send just now (`pack-objects --revs --honor-pack-keep` in `/tmp`, the
+fetched packs kept). As a rule that is nothing. Where the mirror's refs are not mounted (a
+request's own lease), no tip is known, and the commit's whole history is copied: correct, but not
+small.
+
+Automation commits and the release commit are not made in the store: they are built in a
+repository of the container's `/tmp` and pushed from there (`internal/automations`).
 
 qits-release runs one step that writes a request's object store at a time: every step of the
 checkout phase, the release worktree's included. The first checkout makes the store and fetches the history;

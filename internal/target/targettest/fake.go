@@ -60,6 +60,7 @@ type Fake struct {
 	ran        []Ran
 	starts     int
 	images     []string
+	specs      []target.Spec
 	procs      map[string]*exec.Cmd
 	wg         sync.WaitGroup
 	closed     bool
@@ -126,6 +127,7 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	}
 	f.starts++
 	f.images = append(f.images, s.Image)
+	f.specs = append(f.specs, s)
 	state := target.Running
 	switch {
 	case f.Queue:
@@ -429,6 +431,13 @@ func (f *Fake) EnvOf(id string) map[string]string {
 		return b.env
 	}
 	return nil
+}
+
+// Specs answers the spec of every request container asked for.
+func (f *Fake) Specs() []target.Spec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]target.Spec(nil), f.specs...)
 }
 
 // Starts counts the request containers asked for.
