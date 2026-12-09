@@ -821,6 +821,8 @@ components:
           type: string
         detail:
           type: string
+        buildVerdict:
+          $ref: "#/components/schemas/ReleaseBuildVerdictDto"
         approvalRequired:
           type: boolean
         approvalState:
@@ -900,6 +902,24 @@ components:
           $ref: "#/components/schemas/Instant"
         deployHoldReason:
           type: string
+    ReleaseBuildVerdictDto:
+      description: "The build verdict of the request's fold (new; Java reads qits-ci's): the fold commit, GREEN or RED, why, the step run that decided it, and when it was last set. Null until the fold has a verdict."
+      type: object
+      required: [sha, state, updatedAt]
+      properties:
+        sha:
+          type: string
+        state:
+          type: string
+        reason:
+          type: string
+        stepRunId:
+          type: integer
+          format: int64
+        detail:
+          type: string
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
     ReleaseRequestItemDto:
       type: object
       properties:
