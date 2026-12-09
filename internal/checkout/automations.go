@@ -207,10 +207,14 @@ func autoRef(r store.ReleaseRequest, kind string) string {
 }
 
 // gitRefsOf are the refs a step's token may push: the publish step's own
-// branch, and nothing for any other step.
+// branch, the fold branch for the release commit step (qits-3545), and
+// nothing for any other step.
 func gitRefsOf(r store.ReleaseRequest, step dsl.PlanStep) []string {
 	if kind, publish := automations.KindOfStep(step.Name); step.Phase == dsl.Automation && publish {
 		return []string{autoRef(r, kind)}
+	}
+	if isReleaseCommit(step) {
+		return []string{"refs/heads/" + r.FoldBranch}
 	}
 	return []string{}
 }

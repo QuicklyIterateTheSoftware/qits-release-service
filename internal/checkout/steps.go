@@ -272,7 +272,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -829,8 +829,15 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 			}
 		}
 	}
-	if w, err := s.queries().GetWorktree(ctx, run.WorktreeID); err == nil && w.Kind == KindAutomation {
-		if extra, err := s.automationSteps(w.Name, nil); err == nil {
+	if w, err := s.queries().GetWorktree(ctx, run.WorktreeID); err == nil {
+		var extra []dsl.PlanStep
+		switch w.Kind {
+		case KindAutomation:
+			extra, err = s.automationSteps(w.Name, nil)
+		case KindReleaseCommit:
+			extra = s.releaseCommitSteps()
+		}
+		if err == nil {
 			for _, step := range extra {
 				if string(step.Phase) == run.Phase && step.Name == run.Step && dsl.StepDigest(step) == run.Digest {
 					return step, nil

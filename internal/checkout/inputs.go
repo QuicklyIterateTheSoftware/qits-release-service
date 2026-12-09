@@ -140,7 +140,7 @@ func getsToken(s dsl.PlanStep) bool {
 	_, publish := automations.KindOfStep(s.Name)
 	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
 		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
-		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep ||
+		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep || isReleaseCommit(s) ||
 		dsl.IsSubmoduleStep(s) && s.Repository != ""
 }
 

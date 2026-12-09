@@ -66,16 +66,17 @@ func main() {
 // container with no token (feature qits-3377), by the name dsl.ToolCommand
 // gives it.
 var tools = map[string]tool.Main{
-	origins.Command:            origins.Main,
-	consistency.Command:        consistency.Main,
-	parity.Command:             parity.Main,
-	reports.Command:            reports.Main,
-	automations.PublishCommand: automations.PublishMain,
-	automations.StageCommand:   automations.StageMain,
-	automations.CheckCommand:   automations.CheckMain,
-	publish.StageCommand:       publish.StageMain,
-	publish.PublishCommand:     publish.PublishMain,
-	publish.CheckCommand:       publish.CheckMain,
+	origins.Command:                  origins.Main,
+	consistency.Command:              consistency.Main,
+	parity.Command:                   parity.Main,
+	reports.Command:                  reports.Main,
+	automations.PublishCommand:       automations.PublishMain,
+	automations.StageCommand:         automations.StageMain,
+	automations.ReleaseCommitCommand: automations.ReleaseCommitMain,
+	automations.CheckCommand:         automations.CheckMain,
+	publish.StageCommand:             publish.StageMain,
+	publish.PublishCommand:           publish.PublishMain,
+	publish.CheckCommand:             publish.CheckMain,
 }
 
 // command runs the binary's command args names, when it names one. ok says
@@ -212,6 +213,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
 			Env: platform.Registries()}),
 			cfg.PreparerExecs)
+		// qits-3545: the release commit is made by a step in the
+		// request's object store and pushed from there.
+		rr.Committer = co
 	}
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	// The publish phase (qits-3379) runs in a release worktree of the

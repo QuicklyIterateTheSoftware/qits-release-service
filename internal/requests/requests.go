@@ -116,6 +116,9 @@ type Service struct {
 	Releases  ReleaseGithost
 	ShadowRun bool
 	Publish   PublishPhase
+	// Committer makes the release commit in the request's store (the
+	// pipeline runner, qits-3545); nil: the githost writes it.
+	Committer ReleaseCommitter
 
 	// folding serialises the folds of one request in this process.
 	folding sync.Map

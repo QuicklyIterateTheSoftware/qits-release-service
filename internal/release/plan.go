@@ -101,7 +101,7 @@ func Make(ctx context.Context, gh Githost, in Input) (Plan, error) {
 	p := Plan{Version: Stamp(in.At)}
 	p.Tag = p.Version
 	p.GoVersion, _ = GoVersion(p.Version)
-	p.Message = "release(" + p.Version + "): release request " + in.QualifiedID
+	p.Message = Message(p.Version, in.QualifiedID)
 	paths, err := gh.Tree(ctx, in.RepoID, in.FoldSha)
 	if err != nil {
 		return p, fmt.Errorf("%w: the fold's tree: %v", ErrRead, err)
@@ -116,7 +116,7 @@ func Make(ctx context.Context, gh Githost, in Input) (Plan, error) {
 	if p.content, err = Bump(paths, read, p.Version); err != nil {
 		return p, err
 	}
-	p.Edits = edits(p.content)
+	p.Edits = Edits(p.content)
 	tags, err := gh.Tags(ctx, in.RepoID)
 	if err != nil {
 		return p, fmt.Errorf("%w: the tags: %v", ErrRead, err)
@@ -126,7 +126,17 @@ func Make(ctx context.Context, gh Githost, in Input) (Plan, error) {
 	return p, err
 }
 
-func edits(content map[string][]byte) []Edit {
+// Author is the release commit's author and committer, and the tag's.
+var Author = githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}
+
+// Message is the release commit's and the tag's message.
+func Message(version, qualifiedID string) string {
+	return "release(" + version + "): release request " + qualifiedID
+}
+
+// Edits are the release commit's files as a plan keeps them: each path's
+// size and SHA-256, by path.
+func Edits(content map[string][]byte) []Edit {
 	out := []Edit{}
 	for p, c := range content {
 		sum := sha256.Sum256(c)

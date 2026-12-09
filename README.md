@@ -221,7 +221,9 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   checks again that the request is `READY` (or `FAILED`, retryable) at exactly this fold, that its
   build verdict is `GREEN` and its automations, build and approval gates `PASSED` on it (upstream
   `PASSED` or `UNKNOWN`), that main stands where the fold took it, and that no other request of the
-  repository is `RELEASED` and not finalized (then it waits). The commit is the githost's
+  repository is `RELEASED` and not finalized (then it waits). On the pipeline runner a step makes
+  the commit in the request's object store and pushes it (`docs/release-dsl.md`, "The release
+  commit"); the release waits at `CUTTING` while it runs. Else the commit is the githost's
   (`POST /githost/api/repositories/{id}/commits`, `qits:system`): the edits this service computed,
   onto the fold branch, its parent the fold, written only while the branch stands at the fold (or
   at this release's own earlier commit). Then it is proven, not reported: the branch stands at it,

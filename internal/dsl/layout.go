@@ -77,6 +77,12 @@ func ReleaseWorktree(version string) string {
 	return ReleasesDir + "/" + version
 }
 
+// ReleaseCommitWorktree is where a release's commit step runs (qits-3545):
+// beside the release's worktree, under the releases.
+func ReleaseCommitWorktree(version string) string {
+	return ReleasesDir + "/" + version + "-commit"
+}
+
 // AutomationWorktree is the worktree of an automation kind.
 func AutomationWorktree(kind string) string {
 	return AutomationsDir + "/" + safeName(kind)
@@ -149,7 +155,7 @@ var StepEnv = []string{
 const NodeGitDir = "/qits-node-git"
 
 // NodeGitObjects is the path of a repository's mirrored objects, which the
-// checkout names as its store's one alternate when the path is there.
+// checkout names as its store's alternate when the path is there.
 func NodeGitObjects(projectID, name string) string {
 	return NodeGitDir + "/" + projectID + "/" + name + ".git/objects"
 }

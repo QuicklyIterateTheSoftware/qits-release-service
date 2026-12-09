@@ -1,0 +1,114 @@
+package checkout
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The release commit's side of the standing checkout (qits-3545, the
+// pipeline runner): a CUTTING release's commit is made in the request's
+// object store by the one step of a worktree of its own,
+// rel/<version>-commit, at the fold (automations.ReleaseCommitStep). Its
+// token may push the fold branch alone. The service then checks the branch
+// at the githost and cuts the tag (requests, commit).
+
+// KindReleaseCommit is a release commit's worktree, named by the version.
+const KindReleaseCommit = "RELEASE_COMMIT"
+
+// CommitRelease runs the release commit step of rel at its fold and says
+// how it stands (requests.ReleaseCommitter): PhasePending while it is
+// planned or runs, PhasePassed once it pushed (or found the release's own
+// commit), PhaseFailed with the reason. A failed step leaves its
+// worktree, so a later ask runs the step anew.
+func (s *Service) CommitRelease(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (requests.CommitOutcome, error) {
+	pending := func(why string) (requests.CommitOutcome, error) {
+		return requests.CommitOutcome{State: requests.PhasePending, Detail: clip(why)}, nil
+	}
+	if s.ToolsImage == "" {
+		return requests.CommitOutcome{State: requests.PhaseFailed,
+			Detail: "the release commit step cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set)"}, nil
+	}
+	if _, ok := release.TimeOf(rel.Version); !ok || !shaRule.MatchString(rel.FoldSha) {
+		return requests.CommitOutcome{State: requests.PhaseFailed, Detail: clip(fmt.Sprintf("%q at %q is no release a step commits", rel.Version, rel.FoldSha))}, nil
+	}
+	w, err := s.worktree(ctx, r.ID, KindReleaseCommit, rel.Version, dsl.ReleaseCommitWorktree(rel.Version), r.FoldBranch)
+	if err != nil {
+		return requests.CommitOutcome{}, err
+	}
+	if w.WantedSha == nil || *w.WantedSha != rel.FoldSha || w.State == Left {
+		if err := s.move(ctx, w, rel.FoldSha); err != nil {
+			return requests.CommitOutcome{}, err
+		}
+		s.Kick()
+		return pending("The release commit step is planned at the fold " + short(rel.FoldSha) + ".")
+	}
+	if w.Planned < w.Generation {
+		return pending("The release commit step is planned.")
+	}
+	runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
+	if err != nil {
+		return requests.CommitOutcome{}, err
+	}
+	failed := func(why string) (requests.CommitOutcome, error) {
+		if err := s.leave(ctx, w, "its release commit step failed"); err != nil {
+			return requests.CommitOutcome{}, err
+		}
+		return requests.CommitOutcome{State: requests.PhaseFailed, Detail: clip(why)}, nil
+	}
+	for _, run := range runs {
+		switch run.State {
+		case StepFailed, StepSuperseded, StepOwed:
+			excerpt := lastLines(text(run.LogTail), 10)
+			if excerpt == "" {
+				excerpt = text(run.Detail)
+			}
+			return failed(run.Phase + "/" + run.Step + " failed: " + excerpt)
+		case StepSucceeded, StepSkipped:
+		default:
+			return pending("The release commit step is " + strings.ToLower(run.State) + ".")
+		}
+	}
+	return requests.CommitOutcome{State: requests.PhasePassed, Detail: "The release commit step pushed the release commit from the request's store."}, nil
+}
+
+// releaseCommitSteps is the step of a release commit worktree.
+func (s *Service) releaseCommitSteps() []dsl.PlanStep {
+	return []dsl.PlanStep{automations.ReleaseCommitStep(s.ToolsImage)}
+}
+
+// isReleaseCommit says whether step is the release commit step.
+func isReleaseCommit(step dsl.PlanStep) bool {
+	return step.Phase == dsl.Checkout && step.Owner == dsl.OwnerPlatform && step.Name == automations.ReleaseCommitStepName && step.Builtin == ""
+}
+
+// releaseCommitEnv is what the release commit step is told: the version,
+// the request, and the plan's edits, read from the release it commits.
+func (s *Service) releaseCommitEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	if !isReleaseCommit(step) {
+		return nil, nil
+	}
+	w, err := s.queries().GetWorktree(ctx, run.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	var p release.Plan
+	_ = json.Unmarshal(rel.Plan, &p)
+	if w.Kind != KindReleaseCommit || rel.Version != w.Name || rel.FoldSha != run.Sha || len(p.Edits) == 0 {
+		return nil, fmt.Errorf("the release commit worktree %s is not the request's release %s at %s, with edits", w.Name, rel.Version, short(run.Sha))
+	}
+	edits, _ := json.Marshal(p.Edits)
+	return map[string]string{"QITS_VERSION": rel.Version, automations.EnvReleaseEdits: string(edits),
+		automations.EnvReleaseRequest: r.QualifiedID}, nil
+}
