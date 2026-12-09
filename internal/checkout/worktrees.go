@@ -238,6 +238,10 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 	// does now: the service changed, not the work.
 	replan := w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1
 	kept := 0
+	jobs, err := planJobs(ctx, q, w, steps, at)
+	if err != nil {
+		return err
+	}
 	for i, step := range steps {
 		run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{
 			RequestID: w.RequestID, WorktreeID: w.ID, Generation: w.Generation, Position: int32(i),
@@ -245,6 +249,9 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 			Digest: dsl.StepDigest(step), State: StepQueued, CreatedAt: at, SourceDigest: source,
 		})
 		if err != nil {
+			return err
+		}
+		if err := q.SetStepJob(ctx, store.SetStepJobParams{ID: run.ID, JobID: &jobs[i]}); err != nil {
 			return err
 		}
 		if !replan {

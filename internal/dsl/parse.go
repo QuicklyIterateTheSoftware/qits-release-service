@@ -121,7 +121,7 @@ func ParseOverrides(source string, content []byte) (Overrides, error) {
 			if err != nil {
 				return err
 			}
-			if !ref.Phase.Leased() {
+			if !ref.Phase.Leased() && ref.Phase != Dependencies {
 				return errAt(source, rk, "memory: %s: a %s step leases no memory; it runs under the fixed %d MB limit", ref, ref.Phase, FixedLimitMB)
 			}
 			mb, err := memory(source, rv, ref.String())
@@ -227,6 +227,8 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 	allowed := []string{"name", "image", "user", "timeout", "memory", "key", "buildkit", "qits-cli", "check-outputs", "script"}
 	if override {
 		allowed = append(allowed, "before", "after")
+	} else if phase == Dependencies {
+		allowed = append(allowed, "preparer")
 	}
 	var memoryNode, keyNode, buildkitNode, checkNode *yaml.Node
 	err := eachKey(source, n, allowed, func(key string, k, v *yaml.Node) error {
@@ -254,6 +256,8 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 			s.Buildkit, err = boolean(source, v, "buildkit")
 		case "qits-cli":
 			s.QitsCli, err = boolean(source, v, "qits-cli")
+		case "preparer":
+			s.Preparer, err = boolean(source, v, "preparer")
 		case "check-outputs":
 			checkNode = k
 			s.CheckOutputs, err = outputKinds(source, v)
@@ -286,8 +290,8 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 			return s, errAt(source, keyNode, "%s: key: is for dependency steps only", where)
 		}
 	} else {
-		if memoryNode != nil {
-			return s, errAt(source, memoryNode, "%s: memory: is for build and publish steps; a %s step leases no memory and runs under the fixed %d MB limit", where, phase, FixedLimitMB)
+		if memoryNode != nil && phase != Dependencies {
+			return s, errAt(source, memoryNode, "%s: memory: is for dependency, build and publish steps; a %s step leases no memory and runs under the fixed %d MB limit", where, phase, FixedLimitMB)
 		}
 		if buildkitNode != nil && s.Buildkit {
 			return s, errAt(source, buildkitNode, "%s: buildkit: is for build and publish steps", where)

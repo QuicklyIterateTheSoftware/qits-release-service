@@ -46,6 +46,13 @@ type StepLease struct {
 	User      string
 	Env       map[string]string
 	MemoryMB  int
+	// Place and TargetID are for the pipeline runner (qits-3601): where
+	// the step runs, and the target that holds the request's volume.
+	// qits-system's lease API reads neither.
+	Place    string
+	TargetID string
+	// TimeoutSeconds is the step's run limit.
+	TimeoutSeconds int
 }
 
 // Lease is a step's lease as this service reads it.

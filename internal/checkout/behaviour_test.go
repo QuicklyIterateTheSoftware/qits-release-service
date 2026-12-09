@@ -320,7 +320,7 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 		logErr error
 		want   string
 	}{
-		{"exit 1", 1, false, nil, "fatal: no\n<redacted>"},
+		{"exit 1", 1, false, nil, "fatal: no\n2026-12-09T01:50:18.552706123Z <redacted>"},
 		{"oom-killed", 137, true, nil, "the kernel killed it for its memory"},
 		{"no log", 2, false, fmt.Errorf("%w: its container is gone", system.ErrNoLog), "its log cannot be read here"},
 	} {

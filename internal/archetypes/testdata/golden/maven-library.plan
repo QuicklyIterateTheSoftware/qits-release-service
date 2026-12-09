@@ -54,11 +54,29 @@ script:
   if [ -f .qits-maven-settings.xml ]; then
     settings="-s .qits-maven-settings.xml"
   fi
-  ./mvnw -B -ntp $settings \
-    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
-    -Dquarkus.quinoa=false \
-    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
-    -DexcludeReactor=true
+  mvn_go_offline() {
+      ./mvnw -B -ntp $settings \
+      -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+      -Dquarkus.quinoa=false \
+      org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
+      -DexcludeReactor=true
+  }
+  # A read through the node mirror can time out (2026-12-09: "Read timed
+  # out" on the playwright driver jar). go-offline fetches only what is
+  # missing, so it runs again, 3 times at most.
+  attempt=1
+  while :; do
+    status=0
+    mvn_go_offline > /tmp/qits-mvn-deps.log 2>&1 || status=$?
+    cat /tmp/qits-mvn-deps.log
+    [ "$status" = 0 ] && break
+    if [ "$attempt" -ge 3 ] || ! grep -Eqi 'read timed out|connect timed out|connection reset|premature end of|status code: 5[0-9][0-9]|transfer failed for' /tmp/qits-mvn-deps.log; then
+      exit "$status"
+    fi
+    echo "qits-release: a Maven download failed for the network (attempt $attempt of 3); trying again in 10s" >&2
+    sleep 10
+    attempt=$((attempt + 1))
+  done
 
 ## phase build (4 steps)
 

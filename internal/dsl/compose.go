@@ -62,6 +62,9 @@ type PlanStep struct {
 	Script       string
 	// ScriptFile names the embedded file of a platform script.
 	ScriptFile string
+	// Preparer: an archetype's dependency step that runs no repository
+	// code (Step.Preparer).
+	Preparer bool
 	// Repository is the githost id of the one repository a submodule
 	// step's token is bound to; "" for every other step.
 	Repository string
@@ -172,9 +175,11 @@ func resolve(phase Phase, s Step, d Defaults, owner Owner, source string) PlanSt
 		Phase: phase, Name: s.Name, Owner: owner, Source: source,
 		Image: first(s.Image, d.Image, DefaultImage), User: first(s.User, d.User, DefaultUser),
 		TimeoutSeconds: firstInt(s.TimeoutSeconds, d.TimeoutSeconds, DefaultTimeoutSeconds),
-		Key:            s.Key, Buildkit: s.Buildkit, QitsCli: s.QitsCli, CheckOutputs: s.CheckOutputs, Script: s.Script,
+		Key:            s.Key, Buildkit: s.Buildkit, QitsCli: s.QitsCli, Preparer: s.Preparer, CheckOutputs: s.CheckOutputs, Script: s.Script,
 	}
-	if phase.Leased() {
+	if phase.Leased() || phase == Dependencies && s.MemoryMB > 0 {
+		// A dependency step may ask for memory (a large pnpm install);
+		// without memory: it runs under the fixed limit.
 		p.MemoryMB, p.LimitMB = s.MemoryMB, s.MemoryMB
 	} else {
 		p.LimitMB = FixedLimitMB

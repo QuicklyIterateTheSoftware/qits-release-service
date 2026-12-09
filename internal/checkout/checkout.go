@@ -35,6 +35,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 // Githost is what the checkout asks the githost. *githost.Client is one.
@@ -172,6 +173,7 @@ type Service struct {
 	Now func() time.Time
 
 	mu    sync.Mutex
+	pipe  *pipeline
 	plans map[string]cachedPlan
 	// pins are the digests of a request's step images, by request id and
 	// then image as named: one digest for every step of a request.
@@ -216,7 +218,11 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	for _, phase := range []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan, s.steps, s.sweep, s.verdicts, s.revoke} {
+	phases := []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan, s.steps, s.sweep, s.verdicts, s.revoke}
+	if s.pipe != nil {
+		phases = append(phases, s.pipe.barriers)
+	}
+	for _, phase := range phases {
 		if err := phase(ctx); err != nil {
 			return err
 		}
@@ -380,6 +386,12 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 		detail := "Waiting for the request's steps to end before the volume goes."
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts, s.now().Add(retryAfter))
 	}
+	if s.pipe != nil {
+		if err := s.pipe.endRequest(ctx, v.RequestID); err != nil {
+			detail := clip("The request's container could not be ended; it is ended again: " + err.Error())
+			return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		}
+	}
 	if !s.endVolumeLeases(ctx, v.WorkKey) {
 		detail := "Waiting to end the request's leases before the volume goes; they are ended again."
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
@@ -434,4 +446,14 @@ func clip(s string) string {
 		return s[:1000] + "…"
 	}
 	return s
+}
+
+// UsePipeline runs the steps as commands in t: in the target's standing
+// preparer and in one container per request (QITS_RELEASE_RUNNER=pipeline,
+// qits-3601), at most execs commands in one preparer at a time. Without
+// it, each step asks qits-system for a lease of its own. Call it before
+// the first pass; volumes stay qits-system's.
+func (s *Service) UsePipeline(t target.Target, execs int) {
+	s.pipe = newPipeline(s, s.System, t, execs)
+	s.System = s.pipe
 }

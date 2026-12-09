@@ -78,7 +78,20 @@ type Config struct {
 	// was released, to reach its own verdict, before it is withdrawn all
 	// the same (QITS_RELEASE_SHADOW_HOLD, default 2h).
 	ShadowHold time.Duration
+	// Runner chooses how a fold's steps run (QITS_RELEASE_RUNNER, qits-3601):
+	// RunnerLeases (the default) asks qits-system for a lease per step;
+	// RunnerPipeline runs them as commands in a target's standing preparer
+	// and in one container per request. PreparerExecs bounds the commands
+	// one preparer runs at a time (QITS_RELEASE_PREPARER_EXECS, default 4).
+	Runner        string
+	PreparerExecs int
 }
+
+// The runners of QITS_RELEASE_RUNNER.
+const (
+	RunnerLeases   = "leases"
+	RunnerPipeline = "pipeline"
+)
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
 // when the deployer sets QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE
@@ -145,6 +158,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.ShadowHold, err = duration("QITS_RELEASE_SHADOW_HOLD", 2*time.Hour); err != nil {
+		return Config{}, err
+	}
+	switch c.Runner = get("QITS_RELEASE_RUNNER", RunnerLeases); c.Runner {
+	case RunnerLeases, RunnerPipeline:
+	default:
+		return Config{}, fmt.Errorf("QITS_RELEASE_RUNNER %q is neither %s nor %s", c.Runner, RunnerLeases, RunnerPipeline)
+	}
+	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")
@@ -218,4 +239,17 @@ func duration(name string, def time.Duration) (time.Duration, error) {
 		return def, fmt.Errorf("%s: %q is not a positive duration such as 15s or 1m", name, v)
 	}
 	return d, nil
+}
+
+// count reads a positive whole number of at most 64.
+func count(name string, def int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 64 {
+		return def, fmt.Errorf("%s: %q is not a whole number from 1 to 64", name, v)
+	}
+	return n, nil
 }

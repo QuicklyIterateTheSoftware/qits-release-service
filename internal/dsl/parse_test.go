@@ -93,8 +93,9 @@ func TestParseArchetypeErrors(t *testing.T) {
 		"blank script":         {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    script: \"  \"\n", "script: is a text"},
 		"duplicate step":       {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    script: s\n  - name: b\n    memory: 1\n    script: s\n", `two steps are named "b"`},
 		"build without memory": {"archetype: x\nbuild:\n  - name: b\n    script: s\n", `build step "b" needs memory: in MB`},
-		"memory on checkout":   {"archetype: x\ncheckout:\n  - name: c\n    memory: 10\n    script: s\n", "memory: is for build and publish steps"},
-		"memory on deps":       {"archetype: x\ndependencies:\n  - name: d\n    key: [a]\n    memory: 10\n    script: s\n", "a dependencies step leases no memory"},
+		"preparer on build":    {"archetype: x\nbuild:\n  - name: b\n    memory: 1\n    preparer: true\n    script: s\n", `unknown key "preparer"`},
+		"preparer not bool":    {"archetype: x\ndependencies:\n  - name: d\n    key: [a]\n    preparer: yes-ish\n    script: s\n", "preparer"},
+		"memory on checkout":   {"archetype: x\ncheckout:\n  - name: c\n    memory: 10\n    script: s\n", "memory: is for dependency, build and publish steps"},
 		"memory zero":          {"archetype: x\nbuild:\n  - name: b\n    memory: 0\n    script: s\n", "0 MB is out of range"},
 		"memory too big":       {"archetype: x\nbuild:\n  - name: b\n    memory: 64001\n    script: s\n", "out of range"},
 		"memory text":          {"archetype: x\nbuild:\n  - name: b\n    memory: 4g\n    script: s\n", `memory in MB, a whole number (4 GB is 4000), got "4g"`},
@@ -155,6 +156,7 @@ func TestParseOverrides(t *testing.T) {
 	src := `memory:
   build/build and test: 8000
   publish/publish image: 2000
+  dependencies/extra: 3000
 build:
   - name: lint
     memory: 1000
@@ -171,7 +173,8 @@ dependencies:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Memory[StepRef{Build, "build and test"}] != 8000 || o.Memory[StepRef{Publish, "publish image"}] != 2000 {
+	if o.Memory[StepRef{Build, "build and test"}] != 8000 || o.Memory[StepRef{Publish, "publish image"}] != 2000 ||
+		o.Memory[StepRef{Dependencies, "extra"}] != 3000 {
 		t.Errorf("memory = %v", o.Memory)
 	}
 	if len(o.Steps[Build]) != 2 || o.Steps[Build][0].Before != "build and test" || o.Steps[Build][1].MemoryMB != 0 {
@@ -194,6 +197,7 @@ func TestParseOverridesErrors(t *testing.T) {
 		"submodules list":   {"submodules: [a]\n", "submodules: is a mapping"},
 		"submodules nested": {"submodules:\n  a: {b: c}\n", "submodules: is a mapping"},
 		"submodules path":   {"submodules:\n  ../a: b\n", "inside the worktree"},
+		"preparer":          {"dependencies:\n  - name: d\n    key: [a]\n    preparer: true\n    script: s\n", `unknown key "preparer"`},
 		"submodules many":   {"submodules:\n" + strings.Repeat("  x: y\n", 1) + manySubmodules(), "names more than 20"},
 	}
 	for name, c := range cases {

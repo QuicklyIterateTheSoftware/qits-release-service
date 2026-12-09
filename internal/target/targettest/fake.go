@@ -1,0 +1,458 @@
+// Package targettest is a release target for tests: a preparer and request
+// containers whose commands run for real, as local bash processes, on
+// directories that stand in for the volumes.
+package targettest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/target"
+)
+
+// Ran is one command a container was given.
+type Ran struct {
+	ContainerID string
+	Preparer    bool
+	WorkKey     string
+	ExecID      string
+	Env         map[string]string
+	Script      string
+}
+
+// Fake is a target. Volume maps a work key to its directory; Env is the
+// environment every process starts with (PATH first); Tmp holds each
+// container's /tmp.
+type Fake struct {
+	Volume func(workKey string) string
+	Env    []string
+	Tmp    string
+	// Capacity is the release memory of the target in MB; a Resize past
+	// what is free is granted later, when it is free.
+	Capacity int
+	// Hold keeps new request containers STARTING until Release.
+	Hold bool
+	// Queue keeps new request containers QUEUED until Release.
+	Queue bool
+
+	mu         sync.Mutex
+	n          int
+	containers map[string]*box
+	byRef      map[string]string
+	ran        []Ran
+	starts     int
+	procs      map[string]*exec.Cmd
+	wg         sync.WaitGroup
+	closed     bool
+	// Most is the most commands that ran at once in a preparer; mostOne
+	// the most of one request's.
+	most, running int
+	mostOne       int
+	runningOf     map[string]int
+}
+
+type box struct {
+	target.Container
+	preparer bool
+	workKey  string
+	ownerRef string
+	execs    map[string]*run
+	tmp      string
+}
+
+type run struct {
+	state target.ExecState
+	log   bytes.Buffer
+}
+
+func (f *Fake) init() {
+	if f.containers == nil {
+		f.containers, f.byRef, f.procs = map[string]*box{}, map[string]string{}, map[string]*exec.Cmd{}
+	}
+}
+
+func (f *Fake) newBox(c target.Container, preparer bool, workKey, ownerRef string) *box {
+	f.n++
+	c.ID = fmt.Sprintf("ctr-%d", f.n)
+	b := &box{Container: c, preparer: preparer, workKey: workKey, ownerRef: ownerRef, execs: map[string]*run{},
+		tmp: filepath.Join(f.Tmp, c.ID)}
+	_ = os.MkdirAll(b.tmp, 0o700)
+	f.containers[c.ID] = b
+	return b
+}
+
+// Preparer answers the target's preparer, made on the first call.
+func (f *Fake) Preparer(_ context.Context, targetID string) (target.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	ref := "preparer-" + targetID
+	if id, ok := f.byRef[ref]; ok && f.containers[id].State != target.Ended {
+		return f.containers[id].Container, nil
+	}
+	b := f.newBox(target.Container{TargetID: targetID, State: target.Running}, true, "", ref)
+	f.byRef[ref] = b.ID
+	return b.Container, nil
+}
+
+// Start makes a request's container, or answers the one of its owner ref.
+func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	if id, ok := f.byRef[s.OwnerRef]; ok && f.containers[id].State != target.Ended {
+		return f.containers[id].Container, nil
+	}
+	f.starts++
+	state := target.Running
+	switch {
+	case f.Queue:
+		state = target.Queued
+	case f.Hold:
+		state = target.Starting
+	}
+	b := f.newBox(target.Container{TargetID: "target-1", State: state}, false, s.WorkKey, s.OwnerRef)
+	f.byRef[s.OwnerRef] = b.ID
+	return b.Container, nil
+}
+
+// Release lets every held or queued container run.
+func (f *Fake) Release() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Hold, f.Queue = false, false
+	for _, b := range f.containers {
+		if b.State == target.Queued || b.State == target.Starting {
+			b.State = target.Running
+		}
+	}
+}
+
+// Get reads a container.
+func (f *Fake) Get(_ context.Context, id string) (target.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return target.Container{}, target.ErrNotFound
+	}
+	f.grant()
+	return b.Container, nil
+}
+
+// grant gives waiting containers their memory while it is free, oldest
+// first.
+func (f *Fake) grant() {
+	for i := 1; i <= f.n; i++ {
+		b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]
+		if !ok || b.preparer || b.State == target.Ended || b.GrantedMB >= b.RequestedMB {
+			continue
+		}
+		if f.Capacity == 0 || f.taken()-b.GrantedMB+b.RequestedMB <= f.Capacity {
+			b.GrantedMB = b.RequestedMB
+		}
+	}
+}
+
+func (f *Fake) taken() int {
+	n := 0
+	for _, b := range f.containers {
+		if b.State != target.Ended {
+			n += b.GrantedMB
+		}
+	}
+	return n
+}
+
+// Resize asks for mb; giving memory back is granted at once.
+func (f *Fake) Resize(_ context.Context, id string, mb int) (target.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok || b.preparer {
+		return target.Container{}, target.ErrNotFound
+	}
+	b.RequestedMB = mb
+	if mb < b.GrantedMB {
+		b.GrantedMB = mb
+	}
+	f.grant()
+	return b.Container, nil
+}
+
+// Take holds mb of the target's memory for something else; Take(-mb)
+// gives it back.
+func (f *Fake) Take(mb int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	f.Capacity -= mb
+	f.grant()
+}
+
+// End ends a container and kills what runs in it.
+func (f *Fake) End(_ context.Context, id, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return nil
+	}
+	b.State, b.GrantedMB, b.RequestedMB = target.Ended, 0, 0
+	for eid, r := range b.execs {
+		if r.state.State == target.ExecRunning {
+			r.state.State = target.ExecLost
+			if cmd := f.procs[id+"/"+eid]; cmd != nil && cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		}
+	}
+	f.grant()
+	return nil
+}
+
+// Run starts a command.
+func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok || b.State == target.Ended {
+		return target.ExecState{}, target.ErrNotFound
+	}
+	if b.State != target.Running {
+		return target.ExecState{}, errors.New("targettest: the container does not run yet")
+	}
+	if r, ok := b.execs[e.ID]; ok {
+		return r.state, nil
+	}
+	workKey := b.workKey
+	if b.preparer {
+		workKey = e.WorkKey
+	} else if e.WorkKey != "" && e.WorkKey != b.workKey {
+		return target.ExecState{}, errors.New("targettest: a request's container sees its own volume alone")
+	}
+	now := time.Now()
+	r := &run{state: target.ExecState{ID: e.ID, State: target.ExecRunning, StartedAt: &now}}
+	b.execs[e.ID] = r
+	env := map[string]string{}
+	for k, v := range e.Env {
+		env[k] = v
+	}
+	f.ran = append(f.ran, Ran{ContainerID: id, Preparer: b.preparer, WorkKey: workKey, ExecID: e.ID, Env: env, Script: e.Script})
+	if f.closed {
+		return r.state, nil
+	}
+	volume := f.Volume(workKey)
+	text := strings.ReplaceAll(e.Script, "/workspace", volume)
+	// A request's container has one /tmp; each command in the preparer
+	// has its own, as several requests' commands run there at once.
+	tmp := b.tmp
+	if b.preparer {
+		tmp = filepath.Join(b.tmp, e.ID)
+		_ = os.MkdirAll(tmp, 0o700)
+	}
+	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(tmp, "qits-"))
+	cmd := exec.Command("bash", "-c", text)
+	cmd.Env = append([]string{}, f.Env...)
+	for k, v := range e.Env {
+		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", volume))
+	}
+	if e.Workdir != "" {
+		cmd.Dir = strings.Replace(e.Workdir, "/workspace", volume, 1)
+	}
+	out := &locked{mu: &f.mu, b: &r.log}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		code := 127
+		r.state.State, r.state.ExitCode = target.ExecExited, &code
+		return r.state, nil
+	}
+	key := id + "/" + e.ID
+	f.procs[key] = cmd
+	if b.preparer {
+		f.running++
+		f.most = max(f.most, f.running)
+		if f.runningOf == nil {
+			f.runningOf = map[string]int{}
+		}
+		f.runningOf[workKey]++
+		f.mostOne = max(f.mostOne, f.runningOf[workKey])
+	}
+	f.wg.Add(1)
+	go f.wait(b, r, key, cmd, workKey)
+	return r.state, nil
+}
+
+func (f *Fake) wait(b *box, r *run, key string, cmd *exec.Cmd, workKey string) {
+	defer f.wg.Done()
+	err := cmd.Wait()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		code = 127
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.procs, key)
+	if b.preparer {
+		f.running--
+		f.runningOf[workKey]--
+	}
+	now := time.Now()
+	r.state.EndedAt = &now
+	if r.state.State == target.ExecRunning {
+		r.state.State, r.state.ExitCode = target.ExecExited, &code
+		// A process the kernel killed for its memory, as the runner reports it.
+		r.state.OOMKilled = code == 137 && strings.Contains(r.log.String(), "qits-test: oom")
+	}
+}
+
+type locked struct {
+	mu *sync.Mutex
+	b  *bytes.Buffer
+}
+
+func (l *locked) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// State reads a command.
+func (f *Fake) State(_ context.Context, id, execID string) (target.ExecState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return target.ExecState{}, target.ErrNotFound
+	}
+	r, ok := b.execs[execID]
+	if !ok {
+		return target.ExecState{}, target.ErrNotFound
+	}
+	return r.state, nil
+}
+
+// Log answers a command's whole log as one page.
+func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return target.LogPage{}, target.ErrNotFound
+	}
+	r, ok := b.execs[execID]
+	if !ok || after != "" {
+		return target.LogPage{}, nil
+	}
+	return target.LogPage{Text: r.log.String()}, nil
+}
+
+// Cancel kills a command.
+func (f *Fake) Cancel(_ context.Context, id, execID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return nil
+	}
+	if r, ok := b.execs[execID]; ok && r.state.State == target.ExecRunning {
+		r.state.State = target.ExecCancelled
+		if cmd := f.procs[id+"/"+execID]; cmd != nil && cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+	}
+	return nil
+}
+
+// Ran answers every command given so far.
+func (f *Fake) Ran() []Ran {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Ran(nil), f.ran...)
+}
+
+// Starts counts the request containers asked for.
+func (f *Fake) Starts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts
+}
+
+// Most is the most commands that ran in a preparer at once.
+func (f *Fake) Most() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.most
+}
+
+// Containers answers every container, the ended ones too.
+func (f *Fake) Containers() []target.Container {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []target.Container
+	for i := 1; i <= f.n; i++ {
+		if b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]; ok {
+			out = append(out, b.Container)
+		}
+	}
+	return out
+}
+
+// MostOfOne is the most commands of one request that ran in a preparer at
+// once.
+func (f *Fake) MostOfOne() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mostOne
+}
+
+// Requests answers the request containers, the ended ones too.
+func (f *Fake) Requests() []target.Container {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []target.Container
+	for i := 1; i <= f.n; i++ {
+		if b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]; ok && !b.preparer {
+			out = append(out, b.Container)
+		}
+	}
+	return out
+}
+
+// Lose ends a container as a target that lost it: its commands are LOST.
+func (f *Fake) Lose(id string) { _ = f.End(context.Background(), id, "lost") }
+
+// Stop kills every command still running and waits for them.
+func (f *Fake) Stop() {
+	f.mu.Lock()
+	f.closed = true
+	for _, cmd := range f.procs {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+	}
+	f.mu.Unlock()
+	f.wg.Wait()
+}
+
+var _ target.Target = (*Fake)(nil)

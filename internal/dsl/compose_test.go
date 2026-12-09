@@ -459,3 +459,28 @@ func TestComposeRefusesAPlatformName(t *testing.T) {
 		}
 	}
 }
+
+// A dependency step may ask for memory; without memory: it runs under the
+// fixed limit. A repository may set it as for a build step.
+func TestADependencyStepMayAskForMemory(t *testing.T) {
+	p, err := Compose(mustArchetype(t, base), nil, Inputs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := step(t, p, Dependencies, "packages"); d.MemoryMB != 0 || d.LimitMB != FixedLimitMB {
+		t.Fatalf("%+v", d)
+	}
+	asked := strings.Replace(base, "    script: npm ci\n", "    memory: 3000\n    script: npm ci\n", 1)
+	if p, err = Compose(mustArchetype(t, asked), nil, Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	if d := step(t, p, Dependencies, "packages"); d.MemoryMB != 3000 || d.LimitMB != 3000 {
+		t.Fatalf("%+v", d)
+	}
+	if p, err = Compose(mustArchetype(t, base), mustOverrides(t, "memory:\n  dependencies/packages: 4000\n"), Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	if d := step(t, p, Dependencies, "packages"); d.MemoryMB != 4000 || d.LimitMB != 4000 {
+		t.Fatalf("%+v", d)
+	}
+}

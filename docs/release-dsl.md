@@ -25,7 +25,7 @@ them as steps in `release-steps.yml`: qits-release does not read the slots.
 | Phase | Runs on | Memory | What it does |
 |---|---|---|---|
 | `checkout` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
-| `dependencies` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | fetches packages into the volume's shared stores |
+| `dependencies` | every source worktree and the fold | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
 | `build` | the fold | the step's `memory:` | QA: compile, test, reports, image build without push |
 | `publish` | the fold at the release tag | the step's `memory:` | builds and pushes what the release ships |
 
@@ -57,10 +57,11 @@ publish:      [ <step>, … ]
 | `image` | optional | An image under `qits/build-images/` with a tag or digest. Default: `ci-slot:latest`, which has every tool the archetypes use. A tag is pinned: the first step of a request asks the registry for the tag's digest, and every step of that request runs that digest. |
 | `user` | optional | Never root. Default: `build`, the image's non-root user. |
 | `timeout` | optional | Seconds, 1 to 7200. Default 1800. |
-| `memory` | build and publish: required | The step's memory lease in MB (4 GB is 4000), 1 to 64000. Refused on checkout and dependency steps. |
+| `memory` | build and publish: required; dependencies: optional | The step's memory lease in MB (4 GB is 4000), 1 to 64000. A dependency step without it runs under the fixed 1000 MB limit; a large pnpm or npm install asks for more (the archetypes ask 3000). Refused on checkout steps. |
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
+| `preparer` | an archetype's dependency step only | `true`: the step's command runs no repository code, so with the `pipeline` runner the target's preparer runs it. Refused in `release-steps.yml`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
 
@@ -205,13 +206,60 @@ answer 401 to a step with no token.
 
 ## Memory
 
-- A checkout or dependency step leases nothing and runs under a 1000 MB limit.
+- A checkout step, and a dependency step without `memory:`, leases nothing and runs under a 1000 MB
+  limit. With the
+  `pipeline` runner, the request's container also starts with this limit and 0 MB of release
+  memory.
 - A build or publish step leases its `memory:`. Its container limit is the same figure.
 - A repository changes a figure in `release-steps.yml` (`memory: { build/build and test: 8000 }`)
   or by replacing the step. A replacing step without `memory:` keeps the archetype's figure.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
   Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
   OWED in the build phase (see "Image builds" below).
+
+## Pipelines, jobs and steps
+
+qits-3601. A fold's move has one **pipeline**. A pipeline has **jobs**. A job has **steps**. A
+job is a run of consecutive steps in one place:
+
+- **PREPARER**: the target's standing preparer. The platform's steps run here: checkout,
+  submodules, the platform checks, the CLI and deployed-pacts fetch, report collection, staging and
+  publishing, and an automation's publish step. Only these get a step token. An archetype's
+  dependency step whose command runs no repository code also runs here; it says so with
+  `preparer: true` (today: `go mod download`). A repository cannot set `preparer:`.
+- **CONTAINER**: the request's own container. Every step that runs repository code runs here: the
+  repository's steps, the archetype's other steps, and an automation's run step. No credential
+  ever enters it; the runner refuses a command in it that carries `QITS_TOKEN`.
+
+`GET …/release-requests/{id}/pipelines` shows the pipelines, newest first, with their jobs and
+steps. `GET …/steps` is unchanged; each step now also names its `jobId`.
+
+Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUNNER`:
+
+- `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.
+- `pipeline`: the steps run as commands.
+  - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
+    its target. A command waits for its turn; that wait has no limit.
+  - A request has one container at a time. It starts at 0 MB on the first container step.
+    Before a step that declares `memory:`, the runner asks for that memory in place; after
+    the step, it gives it back. A step waits, holding nothing, while the memory is not granted.
+    That wait has no limit either.
+  - The container ends at a real barrier:
+    - a new fold;
+    - a step of another image (that step needs a container of its own);
+    - nothing of the request has run for 2 minutes (for example, approval is missing);
+    - the request ends, before its volume goes.
+    An approval that was already given, or not needed, is no barrier: the release worktree's steps
+    run in the same container.
+  - Limits, from the times in the store:
+    - A container granted on a target that does not start within `QITS_RELEASE_STEP_START_TIMEOUT`
+      is ended and asked for again, twice at most. Then the step fails with "its lease was granted
+      and never started on <target>".
+    - A command that runs longer than its step's `timeout:` (plus 1 minute) is cancelled, and the
+      step fails. The container goes on.
+    - A command whose container was lost runs again, as a lost lease does.
+  - A command waiting for its turn, its container or memory waits in this process. After a
+    restart it is asked for again; a running command is found again from the store.
 
 ## The platform's steps
 

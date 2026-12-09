@@ -1,0 +1,192 @@
+package targettest_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+)
+
+func fake(t *testing.T) (*targettest.Fake, string) {
+	vol := t.TempDir()
+	f := &targettest.Fake{Volume: func(key string) string { return filepath.Join(vol, key) },
+		Env: []string{"PATH=/usr/local/bin:/usr/bin:/bin"}, Tmp: t.TempDir()}
+	t.Cleanup(f.Stop)
+	return f, vol
+}
+
+// wait waits for a command to leave RUNNING.
+func wait(t *testing.T, f *targettest.Fake, cid, eid string) target.ExecState {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := f.State(t.Context(), cid, eid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State != target.ExecRunning {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command never ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestThePreparerRunsOnTheVolumeOfEachCommand(t *testing.T) {
+	f, vol := fake(t)
+	ctx := t.Context()
+	_ = os.MkdirAll(filepath.Join(vol, "rel-a"), 0o700)
+	p, err := f.Preparer(ctx, "t-1")
+	if err != nil || p.State != target.Running {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if again, _ := f.Preparer(ctx, "t-1"); again.ID != p.ID {
+		t.Fatal("a second preparer")
+	}
+	e, err := f.Run(ctx, p.ID, target.Exec{ID: "x", Script: "echo $GREETING > /workspace/out; echo /tmp/qits-x", Env: map[string]string{"GREETING": "hi"},
+		Workdir: "/workspace", WorkKey: "rel-a"})
+	if err != nil || e.State != target.ExecRunning {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if again, _ := f.Run(ctx, p.ID, target.Exec{ID: "x", Script: "exit 3"}); again.ID != "x" {
+		t.Fatal("the same exec id ran twice")
+	}
+	st := wait(t, f, p.ID, "x")
+	if st.ExitCode == nil || *st.ExitCode != 0 || st.OOMKilled {
+		t.Fatalf("%+v", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(vol, "rel-a", "out")); string(b) != "hi\n" {
+		t.Fatalf("%q", b)
+	}
+	pg, _ := f.Log(ctx, p.ID, "x", "")
+	if !strings.Contains(pg.Text, filepath.Join(f.Tmp, p.ID, "x", "qits-x")) {
+		t.Fatalf("the preparer's command has no /tmp of its own: %q", pg.Text)
+	}
+	if pg, _ := f.Log(ctx, p.ID, "x", "more"); pg.Text != "" {
+		t.Fatal("a second page")
+	}
+	if pg, _ := f.Log(ctx, p.ID, "nope", ""); pg.Text != "" {
+		t.Fatal("a log of nothing")
+	}
+	if _, err := f.Log(ctx, "nope", "x", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.Resize(ctx, p.ID, 10); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal("the preparer resized")
+	}
+	if f.Most() != 1 || f.MostOfOne() != 1 || len(f.Ran()) != 1 || !f.Ran()[0].Preparer || f.Ran()[0].WorkKey != "rel-a" {
+		t.Fatalf("%d %+v", f.Most(), f.Ran())
+	}
+	if len(f.Requests()) != 0 || len(f.Containers()) != 1 {
+		t.Fatal("containers")
+	}
+}
+
+func TestARequestContainerStartsWaitsAndResizes(t *testing.T) {
+	f, _ := fake(t)
+	ctx := t.Context()
+	f.Queue, f.Capacity = true, 100
+	c, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a"})
+	if c.State != target.Queued {
+		t.Fatalf("%+v", c)
+	}
+	if again, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a"}); again.ID != c.ID || f.Starts() != 1 {
+		t.Fatal("a second container for one owner ref")
+	}
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "x", Script: "true"}); err == nil {
+		t.Fatal("ran in a queued container")
+	}
+	f.Queue, f.Hold = false, true
+	d, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b"})
+	if d.State != target.Starting {
+		t.Fatalf("%+v", d)
+	}
+	f.Release()
+	if c, _ = f.Get(ctx, c.ID); c.State != target.Running {
+		t.Fatalf("%+v", c)
+	}
+	// Memory: what is free is granted, the rest waits; given back at once.
+	if c, _ = f.Resize(ctx, c.ID, 80); c.GrantedMB != 80 {
+		t.Fatalf("%+v", c)
+	}
+	if d, _ = f.Resize(ctx, d.ID, 50); d.GrantedMB != 0 || d.RequestedMB != 50 {
+		t.Fatalf("%+v", d)
+	}
+	if c, _ = f.Resize(ctx, c.ID, 0); c.GrantedMB != 0 {
+		t.Fatalf("%+v", c)
+	}
+	if d, _ = f.Get(ctx, d.ID); d.GrantedMB != 50 {
+		t.Fatalf("not granted once free: %+v", d)
+	}
+	f.Take(60)
+	f.Take(-60)
+	if _, err := f.Resize(ctx, "nope", 1); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.Get(ctx, "nope"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "y", Script: "true", WorkKey: "rel-b"}); err == nil {
+		t.Fatal("a container saw another request's volume")
+	}
+	if len(f.Requests()) != 2 {
+		t.Fatal("requests")
+	}
+}
+
+func TestCommandsEndCancelAndAreLost(t *testing.T) {
+	f, vol := fake(t)
+	ctx := t.Context()
+	_ = os.MkdirAll(filepath.Join(vol, "rel-a"), 0o700)
+	c, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a"})
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "oom", Script: "echo qits-test: oom; exit 137"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := wait(t, f, c.ID, "oom"); !st.OOMKilled || *st.ExitCode != 137 {
+		t.Fatalf("%+v", st)
+	}
+	_, _ = f.Run(ctx, c.ID, target.Exec{ID: "long", Script: "sleep 600"})
+	if err := f.Cancel(ctx, c.ID, "long"); err != nil {
+		t.Fatal(err)
+	}
+	if st := wait(t, f, c.ID, "long"); st.State != target.ExecCancelled {
+		t.Fatalf("%+v", st)
+	}
+	if err := f.Cancel(ctx, "nope", "long"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.State(ctx, "nope", "x"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.State(ctx, c.ID, "x"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	_, _ = f.Run(ctx, c.ID, target.Exec{ID: "lost", Script: "sleep 600"})
+	f.Lose(c.ID)
+	if st := wait(t, f, c.ID, "lost"); st.State != target.ExecLost {
+		t.Fatalf("%+v", st)
+	}
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "z", Script: "true"}); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal("ran in an ended container")
+	}
+	if err := f.End(ctx, "nope", ""); err != nil {
+		t.Fatal(err)
+	}
+	// A new container for the same owner ref once the old one ended.
+	if d, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a"}); d.ID == c.ID {
+		t.Fatal("an ended container answered")
+	}
+	// After Stop no command runs.
+	f.Stop()
+	p, _ := f.Preparer(ctx, "t-1")
+	if st, _ := f.Run(ctx, p.ID, target.Exec{ID: "after", Script: "true"}); st.State != target.ExecRunning {
+		t.Fatalf("%+v", st)
+	}
+}

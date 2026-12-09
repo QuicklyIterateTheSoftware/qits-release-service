@@ -1,0 +1,527 @@
+package checkout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+)
+
+// pipeline runs the steps of QITS_RELEASE_RUNNER=pipeline (qits-3601) behind
+// the lease calls the step pass already makes, so ordering, limits,
+// retries, tokens, logs and verdicts stay one code. A step's "lease" is a
+// command:
+//   - in the target's standing preparer, for the platform's steps: no lease
+//     is asked for a request's preparation, and at most Execs commands run
+//     in one preparer at a time;
+//   - in the request's one container, for every step that runs repository
+//     code. The container lives from its first such step to a real barrier
+//     (barriers), and its memory is resized in place before each step that
+//     declares memory, and given back after.
+//
+// The lease id is the step's owner ref, which is also the exec id, so a
+// command whose answer was lost is found, not run twice. A command that
+// waits (for a preparer slot, its container's start or memory) waits in
+// this process; after a restart the pass finds no lease and asks for the
+// step again (one more attempt). A running command is found again through
+// the store: its job's place, its target, the request's live container.
+type pipeline struct {
+	system.System
+	s     *Service
+	t     target.Target
+	execs int
+
+	mu sync.Mutex
+	// pending are the commands not started yet, by owner ref; started the
+	// container each started command runs in.
+	pending map[string]system.StepLease
+	started map[string]string
+	// busy counts the commands running in each preparer; need is the
+	// memory each command running in a request's container declared.
+	busy map[string]int
+	need map[string]map[string]int
+	// prepping is the command each request runs in a preparer: one at a
+	// time per request, as the runner runs them.
+	prepping map[string]string
+}
+
+func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
+	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
+		started: map[string]string{}, busy: map[string]int{}, need: map[string]map[string]int{}, prepping: map[string]string{}}
+}
+
+// tokenEnv are the environment names that carry a platform credential; no
+// command in a request's container is given one.
+var tokenEnv = []string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT"}
+
+// StartStep starts a step's command, or holds it until it can start.
+func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	if l.Place != PlacePreparer {
+		for _, name := range tokenEnv {
+			if _, has := l.Env[name]; has {
+				return system.Lease{}, system.Refusal("runInContainer", 400, "CREDENTIAL_IN_CONTAINER")
+			}
+		}
+	}
+	p.mu.Lock()
+	p.pending[l.OwnerRef] = l
+	p.mu.Unlock()
+	return p.try(ctx, l)
+}
+
+// container answers the request's live container for l, made when there
+// is none. One with another image waits for that one to end.
+func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Container, error) {
+	q := p.s.queries()
+	v, err := q.GetVolumeByWorkKey(ctx, l.WorkKey)
+	if err != nil {
+		return target.Container{}, err
+	}
+	gen := int64(0)
+	if fold, err := q.GetFoldWorktree(ctx, v.RequestID); err == nil {
+		gen = fold.Generation
+	}
+	row, err := q.LiveContainer(ctx, v.RequestID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		n, err := q.CountContainers(ctx, v.RequestID)
+		if err != nil {
+			return target.Container{}, err
+		}
+		if row, err = q.InsertContainer(ctx, store.InsertContainerParams{RequestID: v.RequestID,
+			OwnerRef: fmt.Sprintf("%s-c%d", l.WorkKey, n+1), Image: l.Image, FoldGeneration: gen, CreatedAt: p.s.now()}); err != nil {
+			return target.Container{}, err
+		}
+	case err != nil:
+		return target.Container{}, err
+	}
+	if row.Image != l.Image || row.FoldGeneration < gen {
+		// A step of another image needs a container of its own, and so
+		// does a new fold (a barrier): the old one goes once nothing runs
+		// in it.
+		p.mu.Lock()
+		busy := row.ContainerID != nil && len(p.need[*row.ContainerID]) > 0
+		p.mu.Unlock()
+		if busy {
+			return target.Container{}, errWaitContainer
+		}
+		why := "a step of another image is next"
+		if row.Image == l.Image {
+			why = "a newer fold replaced the one it built"
+		}
+		if row.ContainerID != nil {
+			err = p.endContainer(ctx, *row.ContainerID, why)
+		} else {
+			err = q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: &why, UpdatedAt: p.s.now()})
+		}
+		if err != nil {
+			return target.Container{}, err
+		}
+		return p.container(ctx, l)
+	}
+	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, LimitMB: dsl.FixedLimitMB})
+	if err != nil {
+		return target.Container{}, err
+	}
+	if row.ContainerID == nil || *row.ContainerID != c.ID {
+		if err := q.SetContainerID(ctx, store.SetContainerIDParams{ID: row.ID, ContainerID: &c.ID, UpdatedAt: p.s.now()}); err != nil {
+			return target.Container{}, err
+		}
+	}
+	return c, nil
+}
+
+// errWaitContainer: the request's container runs another image.
+var errWaitContainer = errors.New("the request's container runs another image; this step waits until it ends")
+
+// try starts a held command when it can start now, and answers its lease.
+func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	out := system.Lease{ID: l.OwnerRef, OwnerRef: l.OwnerRef, WorkKey: l.WorkKey, SlotType: "RELEASE", State: system.Queued}
+	var c target.Container
+	var err error
+	if l.Place == PlacePreparer {
+		c, err = p.t.Preparer(ctx, l.TargetID)
+	} else {
+		c, err = p.container(ctx, l)
+	}
+	if errors.Is(err, errWaitContainer) {
+		out.Detail = err.Error()
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	out.TargetID = c.TargetID
+	switch c.State {
+	case target.Queued, target.Ended:
+		// An ended one: the barrier pass ends its row, and the next ask
+		// starts a new one.
+		out.Detail = "its container waits for a target"
+		return out, nil
+	case target.Starting:
+		out.State = system.Granted
+		return out, nil
+	}
+	p.mu.Lock()
+	if l.Place == PlacePreparer && p.busy[c.ID] >= p.execs {
+		p.mu.Unlock()
+		out.Detail = fmt.Sprintf("the preparer runs %d commands; this one waits for its turn", p.execs)
+		return out, nil
+	}
+	if ref := p.prepping[l.WorkKey]; l.Place == PlacePreparer && ref != "" && ref != l.OwnerRef {
+		p.mu.Unlock()
+		out.Detail = "the preparer runs another command of this request; this one waits for its turn"
+		return out, nil
+	}
+	want := l.MemoryMB
+	for ref, mb := range p.need[c.ID] {
+		if ref != l.OwnerRef {
+			want += mb
+		}
+	}
+	p.mu.Unlock()
+	if l.Place != PlacePreparer && (c.RequestedMB != want || c.GrantedMB < want) {
+		if c.RequestedMB != want {
+			if c, err = p.t.Resize(ctx, c.ID, want); err != nil {
+				return out, err
+			}
+		}
+		if c.GrantedMB < want {
+			out.Detail = fmt.Sprintf("its container waits for %d MB of release memory", want)
+			return out, nil
+		}
+	}
+	env := map[string]string{}
+	for k, v := range l.Env {
+		if k != "QITS_RELEASE_STEP" {
+			env[k] = v
+		}
+	}
+	e, err := p.t.Run(ctx, c.ID, target.Exec{ID: l.OwnerRef, Script: l.Env["QITS_RELEASE_STEP"], Env: env,
+		Workdir: "/workspace", User: l.User, WorkKey: l.WorkKey})
+	if err != nil {
+		return out, err
+	}
+	p.mu.Lock()
+	delete(p.pending, l.OwnerRef)
+	p.started[l.OwnerRef] = c.ID
+	if l.Place == PlacePreparer {
+		p.busy[c.ID]++
+		p.prepping[l.WorkKey] = l.OwnerRef
+	} else {
+		if p.need[c.ID] == nil {
+			p.need[c.ID] = map[string]int{}
+		}
+		p.need[c.ID][l.OwnerRef] = l.MemoryMB
+	}
+	p.mu.Unlock()
+	return leaseOf(l.OwnerRef, c.TargetID, e), nil
+}
+
+// leaseOf maps a command's state onto a lease's.
+func leaseOf(ref, targetID string, e target.ExecState) system.Lease {
+	l := system.Lease{ID: ref, OwnerRef: ref, TargetID: targetID, SlotType: "RELEASE"}
+	switch e.State {
+	case target.ExecRunning:
+		l.State = system.Running
+	case target.ExecExited:
+		l.State, l.ExitCode, l.OOMKilled = system.Exited, e.ExitCode, e.OOMKilled
+	case target.ExecCancelled:
+		l.State, l.Detail = system.Failed, "its command was cancelled"
+	default:
+		l.State, l.Detail = system.Failed, "its container ended while the command ran"
+	}
+	return l
+}
+
+// done forgets what a finished command held: a preparer slot, or the
+// memory it declared, which is given back at once.
+func (p *pipeline) done(ctx context.Context, containerID, ref string) {
+	p.mu.Lock()
+	delete(p.started, ref)
+	for key, r := range p.prepping {
+		if r == ref {
+			delete(p.prepping, key)
+			if n := p.busy[containerID]; n > 0 {
+				p.busy[containerID] = n - 1
+			}
+		}
+	}
+	had, ok := p.need[containerID][ref]
+	delete(p.need[containerID], ref)
+	left := 0
+	for _, mb := range p.need[containerID] {
+		left += mb
+	}
+	p.mu.Unlock()
+	if ok && had > 0 {
+		if _, err := p.t.Resize(ctx, containerID, left); err != nil {
+			p.s.log().Warn("a container's memory could not be given back; the barrier pass gives it back", "container", containerID, "error", err)
+		}
+	}
+}
+
+// where finds the container a started command runs in: from memory, else
+// through the store after a restart. "" when there is none.
+func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
+	p.mu.Lock()
+	cid, ok := p.started[ref]
+	p.mu.Unlock()
+	if ok {
+		return cid, nil
+	}
+	m := stepOwnerRef.FindStringSubmatch(ref)
+	if m == nil {
+		return "", nil
+	}
+	var id int64
+	_, _ = fmt.Sscan(m[1], &id)
+	q := p.s.queries()
+	run, err := q.GetStepRun(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	place := PlaceContainer
+	if run.JobID != nil {
+		job, err := q.GetJob(ctx, *run.JobID)
+		if err != nil {
+			return "", err
+		}
+		place = job.Place
+	}
+	if place == PlacePreparer {
+		c, err := p.t.Preparer(ctx, text(run.TargetID))
+		return c.ID, err
+	}
+	row, err := q.LiveContainer(ctx, run.RequestID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return *row.ContainerID, nil
+}
+
+// FindStep finds a held command by its owner ref.
+func (p *pipeline) FindStep(ctx context.Context, ownerRef string) (system.Lease, bool, error) {
+	l, found, err := p.Step(ctx, ownerRef)
+	return l, found, err
+}
+
+// OwnLeases lists none: the commands end with their step, and the
+// containers are the barrier pass's.
+func (p *pipeline) OwnLeases(context.Context) ([]system.Lease, error) { return nil, nil }
+
+// Step reads a step's command, starting a held one that can start now.
+func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, error) {
+	p.mu.Lock()
+	l, held := p.pending[ref]
+	p.mu.Unlock()
+	if held {
+		out, err := p.try(ctx, l)
+		return out, true, err
+	}
+	cid, err := p.where(ctx, ref)
+	if err != nil || cid == "" {
+		return system.Lease{}, false, err
+	}
+	c, err := p.t.Get(ctx, cid)
+	if errors.Is(err, target.ErrNotFound) {
+		return system.Lease{}, false, nil
+	}
+	if err != nil {
+		return system.Lease{}, false, err
+	}
+	e, err := p.t.State(ctx, cid, ref)
+	if errors.Is(err, target.ErrNotFound) {
+		// A command held in a process that restarted: while its container
+		// has not started, the step still waits for it, and the start
+		// limit, judged from the store, still runs.
+		switch c.State {
+		case target.Starting:
+			return system.Lease{ID: ref, OwnerRef: ref, TargetID: c.TargetID, SlotType: "RELEASE", State: system.Granted}, true, nil
+		case target.Queued:
+			return system.Lease{ID: ref, OwnerRef: ref, TargetID: c.TargetID, SlotType: "RELEASE", State: system.Queued}, true, nil
+		}
+		return system.Lease{}, false, nil
+	}
+	if err != nil {
+		return system.Lease{}, false, err
+	}
+	if e.State != target.ExecRunning {
+		p.done(ctx, cid, ref)
+	}
+	return leaseOf(ref, c.TargetID, e), true, nil
+}
+
+// EndStep stops a step's command. A held command whose container never
+// started ends that container, so the next ask starts a new one.
+func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
+	p.mu.Lock()
+	l, held := p.pending[ref]
+	delete(p.pending, ref)
+	p.mu.Unlock()
+	if held {
+		if l.Place != PlacePreparer && strings.HasPrefix(reason, "its lease was granted and never started") {
+			if c, err := p.container(ctx, l); err == nil && c.State == target.Starting {
+				return p.endContainer(ctx, c.ID, reason)
+			}
+		}
+		return nil
+	}
+	cid, err := p.where(ctx, ref)
+	if err != nil || cid == "" {
+		return err
+	}
+	if strings.HasPrefix(reason, "its lease was granted and never started") {
+		if c, err := p.t.Get(ctx, cid); err == nil && c.State == target.Starting {
+			return p.endContainer(ctx, cid, reason)
+		}
+	}
+	err = p.t.Cancel(ctx, cid, ref)
+	p.done(ctx, cid, ref)
+	if errors.Is(err, target.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// LogPage reads a command's log.
+func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPage, error) {
+	cid, err := p.where(ctx, ref)
+	if err != nil {
+		return system.LogPage{}, err
+	}
+	if cid == "" {
+		return system.LogPage{}, system.ErrNoLog
+	}
+	pg, err := p.t.Log(ctx, cid, ref, after)
+	if errors.Is(err, target.ErrNotFound) {
+		return system.LogPage{}, system.ErrNoLog
+	}
+	if err != nil {
+		return system.LogPage{}, err
+	}
+	return system.LogPage{Text: pg.Text, Truncated: pg.Next != "", Next: pg.Next}, nil
+}
+
+// endContainer ends a request's container and its row.
+func (p *pipeline) endContainer(ctx context.Context, containerID, why string) error {
+	if err := p.t.End(ctx, containerID, why); err != nil && !errors.Is(err, target.ErrNotFound) {
+		return err
+	}
+	p.mu.Lock()
+	delete(p.need, containerID)
+	p.mu.Unlock()
+	return p.s.queries().EndContainerByID(ctx, store.EndContainerByIDParams{ContainerID: &containerID, Detail: &why, UpdatedAt: p.s.now()})
+}
+
+// end ends a container for the barrier pass; a failure is logged, and the
+// next pass ends it.
+func (p *pipeline) end(ctx context.Context, containerID, why string) {
+	if err := p.endContainer(ctx, containerID, why); err != nil {
+		p.s.log().Warn("a request's container could not be ended; a later pass ends it", "container", containerID, "error", err)
+	}
+}
+
+// endRequest ends the request's live container, before its volume goes.
+func (p *pipeline) endRequest(ctx context.Context, requestID string) error {
+	row, err := p.s.queries().LiveContainer(ctx, requestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if row.ContainerID == nil {
+		return p.s.queries().EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr("the request ended"), UpdatedAt: p.s.now()})
+	}
+	return p.endContainer(ctx, *row.ContainerID, "the request ended")
+}
+
+// containerIdle is how long a request's container is kept with nothing of
+// the request to run before it ends: the time between a build and the
+// release worktree's steps after an approval that was given already.
+const containerIdle = 2 * time.Minute
+
+// barriers ends the containers that met a real barrier: nothing of their
+// request can start now (approval missing, the request done or failed),
+// for containerIdle. (A newer fold, or a step of another image, ends the
+// container when its next step asks for one: container.)
+// A container the target ended is marked ended. Memory no command needs is
+// given back.
+func (p *pipeline) barriers(ctx context.Context) error {
+	q := p.s.queries()
+	rows, err := q.ListLiveContainers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ContainerID == nil {
+			continue
+		}
+		c, err := p.t.Get(ctx, *row.ContainerID)
+		if errors.Is(err, target.ErrNotFound) || err == nil && c.State == target.Ended {
+			if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr("the target ended it"), UpdatedAt: p.s.now()}); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			p.s.log().Warn("a request's container could not be read", "container", *row.ContainerID, "error", err)
+			continue
+		}
+		live, err := q.ListLiveStepsOfRequest(ctx, row.RequestID)
+		if err != nil {
+			return err
+		}
+		// Commands running in it, and those waiting to (for memory, say).
+		v, err := q.GetVolume(ctx, row.RequestID)
+		if err != nil {
+			return err
+		}
+		p.mu.Lock()
+		inside := len(p.need[c.ID])
+		for _, l := range p.pending {
+			if l.Place != PlacePreparer && l.WorkKey == v.WorkKey {
+				inside++
+			}
+		}
+		p.mu.Unlock()
+		if inside == 0 && c.RequestedMB > 0 {
+			if _, err := p.t.Resize(ctx, c.ID, 0); err != nil {
+				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)
+			}
+		}
+		if len(live) > 0 {
+			if row.IdleSince != nil {
+				if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: row.ID, UpdatedAt: p.s.now()}); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if row.IdleSince == nil {
+			if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: row.ID, IdleSince: ptr(p.s.now()), UpdatedAt: p.s.now()}); err != nil {
+				return err
+			}
+			continue
+		}
+		if p.s.now().Sub(*row.IdleSince) >= containerIdle {
+			p.end(ctx, *row.ContainerID, "nothing of its request can start now")
+		}
+	}
+	return nil
+}

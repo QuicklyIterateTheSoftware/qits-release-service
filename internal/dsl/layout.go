@@ -81,6 +81,10 @@ var StoreEnv = []EnvVar{
 	{"npm_config_store_dir", CacheDir + "/pnpm"},
 	{"GOMODCACHE", CacheDir + "/go/mod"},
 	{"GOCACHE", CacheDir + "/go/build"},
+	// Every other tool's cache (os.UserCacheDir): pgtest keeps its Postgres
+	// binaries here, so a request fetches them once, not in every step
+	// (2026-12-09: Go tests hung 10 min, downloading them anew).
+	{"XDG_CACHE_HOME", CacheDir + "/xdg"},
 }
 
 // EnvVar is one exported variable. Value is shell text inside double

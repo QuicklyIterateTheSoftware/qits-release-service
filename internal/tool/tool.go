@@ -43,8 +43,13 @@ func Bound(getenv func(string) string) string {
 	return ""
 }
 
+// stamp is the RFC 3339 time docker puts before each line of a step's log
+// (qits-system's log page).
+var stamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2}) `)
+
 // BoundLines keeps the lines of log that carry nonce, without it: only
-// those are the platform step's own. An empty or malformed nonce keeps
+// those are the platform step's own. A line may start with docker's time,
+// as qits-system's log pages have it. An empty or malformed nonce keeps
 // nothing.
 func BoundLines(log, nonce string) string {
 	if !nonceRule.MatchString(nonce) {
@@ -52,7 +57,8 @@ func BoundLines(log, nonce string) string {
 	}
 	var kept []string
 	for _, line := range strings.Split(log, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), nonce+" "); ok {
+		line = stamp.ReplaceAllString(strings.TrimSpace(line), "")
+		if rest, ok := strings.CutPrefix(line, nonce+" "); ok {
 			kept = append(kept, rest)
 		}
 	}

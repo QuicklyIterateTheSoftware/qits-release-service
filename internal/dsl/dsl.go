@@ -34,7 +34,8 @@ const (
 var Phases = []Phase{Checkout, Dependencies, Build, Publish}
 
 // Leased says whether a phase's steps lease memory. Checkout and
-// Dependencies steps run with a 0-MB lease under FixedLimitMB.
+// Dependencies steps run with a 0-MB lease under FixedLimitMB, unless one
+// declares memory:.
 func (p Phase) Leased() bool { return p == Build || p == Publish || p == Automation }
 
 func (p Phase) valid() bool {
@@ -94,6 +95,10 @@ type Step struct {
 	Buildkit bool
 	// QitsCli: the pinned qits CLI is on PATH.
 	QitsCli bool
+	// Preparer: a dependency step of an archetype whose command runs no
+	// code of the repository (go mod download), so the target's preparer
+	// runs it (qits-3601). A repository's own step never is one.
+	Preparer bool
 	// CheckOutputs names outputs checked after the step (OutputKinds).
 	// Build steps only.
 	CheckOutputs []string

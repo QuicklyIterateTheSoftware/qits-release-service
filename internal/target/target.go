@@ -1,0 +1,147 @@
+// Package target is what qits-release needs of a release target to run a
+// fold's pipeline (ticket qits-3601): one standing preparer per target,
+// one container per request, commands run in either, and the memory of a
+// request's container resized in place.
+//
+// qits-system offers this (qits-system-service, qits-system-golib and
+// qits-system-runner-daemon, built beside this). Its API is not fixed yet,
+// so this interface is qits-release's own, kept small and honest: the
+// golib client is meant to be dropped in behind it with no change to the
+// driver. Every call here is assumed to be idempotent by the key the
+// caller gives (an exec id, an owner ref), so a pass that lost an answer
+// asks again and finds what it made.
+package target
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// The states of a container (the preparer and a request's container
+// alike).
+const (
+	// Queued: asked for; no target holds it yet.
+	Queued = "QUEUED"
+	// Starting: placed on a target; its process does not run yet.
+	Starting = "STARTING"
+	// Running: commands may run in it.
+	Running = "RUNNING"
+	// Ended: gone, by End or because the target lost it.
+	Ended = "ENDED"
+)
+
+// The states of an exec.
+const (
+	ExecRunning   = "RUNNING"
+	ExecExited    = "EXITED"
+	ExecCancelled = "CANCELLED"
+	// ExecLost: the container went while the command ran; no exit code.
+	ExecLost = "LOST"
+)
+
+// ErrNotFound: no such container or exec of this service.
+var ErrNotFound = errors.New("target: no such container or exec")
+
+// Container is a preparer or a request's container.
+type Container struct {
+	ID       string
+	TargetID string
+	State    string
+	// RequestedMB is the release memory the container asks for now;
+	// GrantedMB what the target gives it. The preparer has neither: its
+	// fixed limit is not release memory.
+	RequestedMB int
+	GrantedMB   int
+	// Detail says why a container is queued or ended, as the target says.
+	Detail string
+}
+
+// Spec asks for a request's container.
+type Spec struct {
+	// OwnerRef names the container; asking again with the same ref
+	// answers the one already made.
+	OwnerRef string
+	// WorkKey is the request's volume: the container sees that volume
+	// alone, mounted at /workspace.
+	WorkKey string
+	// Image is the container's image, pinned by digest.
+	Image string
+	// LimitMB is the memory limit the container starts with: no release
+	// memory is asked for (0 MB requested).
+	LimitMB int
+}
+
+// Exec runs one command in a running container.
+type Exec struct {
+	// ID is the caller's: running an exec of the same id again answers the
+	// one already started.
+	ID string
+	// Script is run as bash -c with Env added to the container's own
+	// environment; Workdir is its working directory.
+	Script  string
+	Env     map[string]string
+	Workdir string
+	// User is the uid:gid it runs as; "" the image's.
+	User string
+	// WorkKey, in the preparer, is the request whose volume the command
+	// sees at /workspace, and no other: the paths git writes into a
+	// worktree must be the ones the request's container sees. In a
+	// request's container it is that request's own, or "". Each command
+	// in the preparer also has its own /tmp and HOME.
+	//
+	// The runner built beside this (qits-system-runner-daemon 331aea0,
+	// LeaseExecs) differs: it mounts the target's whole release work
+	// volume at /work, runs a request's command as that request's own user
+	// in /work/<work key>, with files under /tmp/qits-exec.<id>/, and one
+	// command at a time per request. A client must map that onto this
+	// contract (or the platform scripts must stop naming /workspace).
+	WorkKey string
+}
+
+// ExecState is what a command did.
+type ExecState struct {
+	ID        string
+	State     string
+	ExitCode  *int
+	OOMKilled bool
+	StartedAt *time.Time
+	EndedAt   *time.Time
+}
+
+// LogPage is one page of an exec's log.
+type LogPage struct {
+	Text string
+	// Next is where the next page starts; "" when there is no more now.
+	Next string
+}
+
+// Target is a release target as qits-release drives it.
+type Target interface {
+	// Preparer makes the standing preparer of a target live and answers
+	// it. It reaches every request's volume on that target (each exec sees
+	// one, Exec.WorkKey), has a small fixed memory limit outside the
+	// release memory, and is the only container a platform credential
+	// enters.
+	Preparer(ctx context.Context, targetID string) (Container, error)
+	// Start asks for a request's container; asking again with the same
+	// OwnerRef answers it.
+	Start(ctx context.Context, s Spec) (Container, error)
+	// Get reads a container; ErrNotFound when there is none.
+	Get(ctx context.Context, id string) (Container, error)
+	// Run starts an exec in a running container.
+	Run(ctx context.Context, containerID string, e Exec) (ExecState, error)
+	// State reads an exec.
+	State(ctx context.Context, containerID, execID string) (ExecState, error)
+	// Log reads one page of an exec's log after after ("" from its start).
+	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
+	// Cancel stops an exec (its process group); one already done is no
+	// error.
+	Cancel(ctx context.Context, containerID, execID string) error
+	// Resize asks for mb of release memory for a request's container, in
+	// place: the container keeps running. The answer says what is
+	// granted now; a grant that waits for memory comes later (Get).
+	Resize(ctx context.Context, containerID string, mb int) (Container, error)
+	// End ends a request's container; one already gone is no error.
+	End(ctx context.Context, containerID, reason string) error
+}

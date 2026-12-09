@@ -112,6 +112,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Runner == config.RunnerPipeline {
+		// qits-3601: the runner is built against an interface of its own
+		// (internal/target); qits-system's preparer and container API has
+		// no client in qits-system-golib yet.
+		return errors.New("QITS_RELEASE_RUNNER=pipeline needs qits-system's preparer and container API, which this build has no client for yet; use leases")
+	}
 	certificate, err := certificateFromEnv(cfg)
 	if err != nil {
 		return err

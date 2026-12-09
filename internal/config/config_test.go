@@ -19,6 +19,8 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_STEP_INTERVAL", "")
 	t.Setenv("QITS_RELEASE_STEP_START_TIMEOUT", "")
 	t.Setenv("QITS_RELEASE_SHADOW_HOLD", "")
+	t.Setenv("QITS_RELEASE_RUNNER", "")
+	t.Setenv("QITS_RELEASE_PREPARER_EXECS", "")
 	t.Setenv("QITS_ARTIFACTS_CLI_PACKAGE", "")
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
@@ -57,6 +59,8 @@ func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
 	t.Setenv("QITS_RELEASE_STEP_INTERVAL", "2s")
 	t.Setenv("QITS_RELEASE_STEP_START_TIMEOUT", "10m")
 	t.Setenv("QITS_RELEASE_SHADOW_HOLD", "30m")
+	t.Setenv("QITS_RELEASE_RUNNER", "pipeline")
+	t.Setenv("QITS_RELEASE_PREPARER_EXECS", "8")
 	t.Setenv("QITS_ARTIFACTS_CLI_PACKAGE", "qits-cli")
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "2026.1208.1")
 	c, err := Load()
@@ -64,7 +68,8 @@ func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.GithostURL != "http://dev-qits-githost:8080" || c.EventPrefix != "shadow." || c.FoldInterval != 5*time.Second ||
-		c.StepInterval != 2*time.Second || c.StepStartTimeout != 10*time.Minute || c.ShadowHold != 30*time.Minute || c.CLIPackage != "qits-cli" || c.CLIVersion != "2026.1208.1" {
+		c.StepInterval != 2*time.Second || c.StepStartTimeout != 10*time.Minute || c.ShadowHold != 30*time.Minute || c.CLIPackage != "qits-cli" || c.CLIVersion != "2026.1208.1" ||
+		c.Runner != RunnerPipeline || c.PreparerExecs != 8 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -100,6 +105,9 @@ func TestLoadRefusesABadGithostOrPrefix(t *testing.T) {
 		{"QITS_RELEASE_STEP_INTERVAL", "never", "QITS_RELEASE_STEP_INTERVAL"},
 		{"QITS_RELEASE_STEP_START_TIMEOUT", "-5s", "QITS_RELEASE_STEP_START_TIMEOUT"},
 		{"QITS_RELEASE_SHADOW_HOLD", "soon", "QITS_RELEASE_SHADOW_HOLD"},
+		{"QITS_RELEASE_RUNNER", "docker", "QITS_RELEASE_RUNNER"},
+		{"QITS_RELEASE_PREPARER_EXECS", "0", "QITS_RELEASE_PREPARER_EXECS"},
+		{"QITS_RELEASE_PREPARER_EXECS", "many", "QITS_RELEASE_PREPARER_EXECS"},
 	} {
 		set(t)
 		t.Setenv(c.name, c.value)

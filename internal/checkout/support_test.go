@@ -26,6 +26,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
@@ -349,23 +351,40 @@ func writesStore(l system.StepLease) bool {
 	return strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: checkout/")
 }
 
+// stepEnv is the environment a step process starts with, as the tools
+// image gives it: this service's binary and go on PATH, the test git
+// server trusted.
+func (f *fakeSystem) stepEnv() []string {
+	env := append(gitserver.Env(f.t), "GIT_SSL_CAINFO="+f.caFile)
+	path := binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
+	if goBin, err := exec.LookPath("go"); err == nil {
+		path += ":" + filepath.Dir(goBin)
+	}
+	env[0] = "PATH=" + path
+	if f.shim != "" {
+		env[0] = "PATH=" + f.shim + ":" + path
+	}
+	return env
+}
+
+// usePipeline runs the steps through the pipeline runner on a fake
+// target: commands in its preparer and in one container per request, on
+// the same volume directory, at most execs at once in the preparer.
+func (f *fixture) usePipeline(execs int) *targettest.Fake {
+	f.tgt = &targettest.Fake{Volume: func(string) string { return f.sys.volume }, Env: f.sys.stepEnv(), Tmp: f.t.TempDir()}
+	f.execs = execs
+	f.broken = &brokenTarget{Target: f.tgt, fail: map[string]int{}}
+	f.t.Cleanup(f.tgt.Stop)
+	f.s.UsePipeline(f.broken, execs)
+	return f.tgt
+}
+
 // exec runs a step as the runner does.
 func (f *fakeSystem) exec(id string, l system.StepLease) {
 	text := strings.ReplaceAll(l.Env["QITS_RELEASE_STEP"], "/workspace", f.volume)
 	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
 	cmd := exec.Command("bash", "-c", text)
-	cmd.Env = append(gitserver.Env(f.t), "GIT_SSL_CAINFO="+f.caFile)
-	// The tools image carries the service's binary on PATH.
-	// It carries go too, wherever this machine keeps it (a CI image keeps
-	// it outside the three standard directories).
-	path := binDir(f.t) + ":/usr/local/bin:/usr/bin:/bin"
-	if goBin, err := exec.LookPath("go"); err == nil {
-		path += ":" + filepath.Dir(goBin)
-	}
-	cmd.Env[0] = "PATH=" + path
-	if f.shim != "" {
-		cmd.Env[0] = "PATH=" + f.shim + ":" + path
-	}
+	cmd.Env = f.stepEnv()
 	for k, v := range l.Env {
 		if k != "QITS_RELEASE_STEP" {
 			cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", f.volume))
@@ -501,7 +520,23 @@ func (f *fakeSystem) LogPage(_ context.Context, id, after string) (system.LogPag
 			return p, nil
 		}
 	}
-	return system.LogPage{Text: f.logs[id]}, nil
+	return system.LogPage{Text: stamped(f.logs[id])}, nil
+}
+
+// stamped is log as qits-system's log page has it: each line led by
+// docker's RFC 3339 time.
+func stamped(log string) string {
+	if log == "" {
+		return ""
+	}
+	lines := strings.SplitAfter(log, "\n")
+	var b strings.Builder
+	for _, l := range lines {
+		if l != "" {
+			b.WriteString("2026-12-09T01:50:18.552706123Z " + l)
+		}
+	}
+	return b.String()
 }
 
 // set changes a lease as the runner would.
@@ -658,6 +693,99 @@ type fixture struct {
 	n    int
 
 	creds *creds
+	// tgt and execs: the pipeline runner's target, when it runs the steps.
+	tgt   *targettest.Fake
+	execs int
+	// broken stands between the runner and tgt, and fails the calls it is
+	// told to.
+	broken *brokenTarget
+}
+
+// brokenTarget is a target whose next calls of a method fail.
+type brokenTarget struct {
+	target.Target
+	mu   sync.Mutex
+	fail map[string]int
+}
+
+// breakNext makes the next n calls of method fail.
+func (b *brokenTarget) breakNext(method string, n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fail[method] += n
+}
+
+func (b *brokenTarget) err(method string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.fail[method] > 0 {
+		b.fail[method]--
+		return errors.New("target unreachable: " + method)
+	}
+	return nil
+}
+
+func (b *brokenTarget) Preparer(ctx context.Context, id string) (target.Container, error) {
+	if err := b.err("Preparer"); err != nil {
+		return target.Container{}, err
+	}
+	return b.Target.Preparer(ctx, id)
+}
+
+func (b *brokenTarget) Start(ctx context.Context, s target.Spec) (target.Container, error) {
+	if err := b.err("Start"); err != nil {
+		return target.Container{}, err
+	}
+	return b.Target.Start(ctx, s)
+}
+
+func (b *brokenTarget) Get(ctx context.Context, id string) (target.Container, error) {
+	if err := b.err("Get"); err != nil {
+		return target.Container{}, err
+	}
+	return b.Target.Get(ctx, id)
+}
+
+func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (target.ExecState, error) {
+	if err := b.err("Run"); err != nil {
+		return target.ExecState{}, err
+	}
+	return b.Target.Run(ctx, id, e)
+}
+
+func (b *brokenTarget) State(ctx context.Context, id, exec string) (target.ExecState, error) {
+	if err := b.err("State"); err != nil {
+		return target.ExecState{}, err
+	}
+	return b.Target.State(ctx, id, exec)
+}
+
+func (b *brokenTarget) Log(ctx context.Context, id, exec, after string) (target.LogPage, error) {
+	if err := b.err("Log"); err != nil {
+		return target.LogPage{}, err
+	}
+	return b.Target.Log(ctx, id, exec, after)
+}
+
+func (b *brokenTarget) Cancel(ctx context.Context, id, exec string) error {
+	if err := b.err("Cancel"); err != nil {
+		return err
+	}
+	return b.Target.Cancel(ctx, id, exec)
+}
+
+func (b *brokenTarget) Resize(ctx context.Context, id string, mb int) (target.Container, error) {
+	if err := b.err("Resize"); err != nil {
+		return target.Container{}, err
+	}
+	return b.Target.Resize(ctx, id, mb)
+}
+
+func (b *brokenTarget) End(ctx context.Context, id, why string) error {
+	if err := b.err("End"); err != nil {
+		return err
+	}
+	return b.Target.End(ctx, id, why)
 }
 
 // The files a repository releases with in the tests: no archetype, a

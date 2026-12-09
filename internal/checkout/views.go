@@ -54,6 +54,9 @@ type StepView struct {
 	State      string  `json:"state"`
 	Attempt    int32   `json:"attempt"`
 	LeaseID    *string `json:"leaseId"`
+	// JobID is the job the step belongs to (qits-3601); null for a step
+	// planned before jobs were.
+	JobID *int64 `json:"jobId"`
 	// MemoryMB is the release memory the lease asks for (0: a checkout or
 	// dependency step); TargetID the target qits-system placed it on. Both
 	// are null until the step asks for its lease, or is placed.
@@ -100,7 +103,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	steps := make([]StepView, 0, len(runs))
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
-			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID,
+			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
 			MemoryMB: r.MemoryMb, TargetID: r.TargetID, ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
@@ -127,4 +130,65 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 		return Watch{}, err
 	}
 	return Watch{View: view, Steps: steps}, nil
+}
+
+// PipelineView is one pipeline of a request: one move of a worktree, its
+// jobs in order, each with its steps in order (qits-3601).
+type PipelineView struct {
+	ID         int64     `json:"id"`
+	WorktreeID int64     `json:"worktreeId"`
+	Generation int64     `json:"generation"`
+	Sha        string    `json:"sha"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Jobs       []JobView `json:"jobs"`
+}
+
+// JobView is a run of consecutive steps in one place: PREPARER, the
+// target's standing preparer, or CONTAINER, the request's own container.
+type JobView struct {
+	ID       int64      `json:"id"`
+	Position int32      `json:"position"`
+	Name     string     `json:"name"`
+	Place    string     `json:"place"`
+	Steps    []StepView `json:"steps"`
+}
+
+// Pipelines answers a request's pipelines, newest first.
+func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineView, error) {
+	q := s.queries()
+	pipes, err := q.ListPipelines(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := q.ListJobsOfRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.Steps(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	byJob := map[int64][]StepView{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		if j := steps[i].JobID; j != nil {
+			byJob[*j] = append(byJob[*j], steps[i])
+		}
+	}
+	byPipe := map[int64][]JobView{}
+	for _, j := range jobs {
+		st := byJob[j.ID]
+		if st == nil {
+			st = []StepView{}
+		}
+		byPipe[j.PipelineID] = append(byPipe[j.PipelineID], JobView{ID: j.ID, Position: j.Position, Name: j.Name, Place: j.Place, Steps: st})
+	}
+	out := make([]PipelineView, 0, len(pipes))
+	for _, p := range pipes {
+		js := byPipe[p.ID]
+		if js == nil {
+			js = []JobView{}
+		}
+		out = append(out, PipelineView{ID: p.ID, WorktreeID: p.WorktreeID, Generation: p.Generation, Sha: p.Sha, CreatedAt: p.CreatedAt, Jobs: js})
+	}
+	return out, nil
 }

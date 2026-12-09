@@ -40,6 +40,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/changes/submodule/diff":         h.serve(h.submoduleDiff),
 		"GET " + request + "/{requestId}/checkout":                       h.serve(h.checkout),
 		"GET " + request + "/{requestId}/steps":                          h.serve(h.steps),
+		"GET " + request + "/{requestId}/pipelines":                      h.serve(h.pipelines),
 		"GET " + request + "/{requestId}/steps/{stepRunId}/log":          h.serve(h.stepLog),
 		"POST " + request + "/{requestId}/approve":                       h.serve(h.decide(requests.DecisionApproved)),
 		"POST " + request + "/{requestId}/decline":                       h.serve(h.decide(requests.DecisionDeclined)),
@@ -222,6 +223,17 @@ func (h handlers) steps(r *http.Request) (int, any, error) {
 	return http.StatusOK, stepsBody{steps}, err
 }
 
+// pipelines answers the request's pipelines, newest first, each with its
+// jobs and their steps.
+func (h handlers) pipelines(r *http.Request) (int, any, error) {
+	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	if err != nil {
+		return 0, nil, err
+	}
+	p, err := h.c.Pipelines(r.Context(), v.ID)
+	return http.StatusOK, pipelinesBody{p}, err
+}
+
 // decisionBody is the body of approve and decline (Java ApprovalDecisionRequest).
 type decisionBody struct {
 	MergedSha string  `json:"mergedSha"`
@@ -369,6 +381,10 @@ func text(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+type pipelinesBody struct {
+	Pipelines []checkout.PipelineView `json:"pipelines"`
 }
 
 type stepsBody struct {

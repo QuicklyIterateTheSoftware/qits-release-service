@@ -91,6 +91,20 @@ type ReleaseBuildVerdict struct {
 	UpdatedAt time.Time
 }
 
+type ReleaseContainer struct {
+	ID             int64
+	RequestID      string
+	OwnerRef       string
+	ContainerID    *string
+	Image          string
+	FoldGeneration int64
+	State          string
+	Detail         *string
+	IdleSince      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type ReleaseDependencyBump struct {
 	RequestID string
 	Changes   []byte
@@ -106,6 +120,23 @@ type ReleaseGate struct {
 	State     string
 	Detail    *string
 	UpdatedAt time.Time
+}
+
+type ReleaseJob struct {
+	ID         int64
+	PipelineID int64
+	Position   int32
+	Name       string
+	Place      string
+}
+
+type ReleasePipeline struct {
+	ID         int64
+	RequestID  string
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	CreatedAt  time.Time
 }
 
 type ReleaseRelease struct {
@@ -242,6 +273,7 @@ type ReleaseStepRun struct {
 	TokenRenewals  int32
 	ExitedAt       *time.Time
 	SourceDigest   *string
+	JobID          *int64
 }
 
 type ReleaseUpstreamOverride struct {

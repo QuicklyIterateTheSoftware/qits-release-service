@@ -50,7 +50,7 @@ runs on: each
 image: qits/build-images/ci-slot:latest
 user: build
 timeout: 1800s
-lease: 0 MB, limit 1000 MB
+lease: 3000 MB, limit 3000 MB
 key: pnpm-lock.yaml
 script:
   mint_publish_token() {

@@ -188,6 +188,12 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("GET", base+"/ci-rr-2/steps", ""); code != http.StatusOK || len(body["steps"].([]any)) != 1 {
 		t.Fatalf("steps: %d %v", code, body)
 	}
+	if code, body = sys.do("GET", base+"/ci-rr-2/pipelines", ""); code != http.StatusOK || len(body["pipelines"].([]any)) != 0 {
+		t.Fatalf("pipelines: %d %v", code, body)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-9/pipelines", ""); code != http.StatusNotFound {
+		t.Fatalf("the pipelines of an unknown request: %d %v", code, body)
+	}
 	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "no-slug"})
 	if code, body = sys.do("POST", "/release/api/repositories/r2/release-requests", `{"branch":"ticket/qits-1"}`); code != http.StatusConflict || body["code"] != "NO_SHORT_SLUG" {
 		t.Fatalf("no short slug: %d %v", code, body)

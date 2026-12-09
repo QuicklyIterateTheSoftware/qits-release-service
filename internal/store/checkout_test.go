@@ -434,3 +434,85 @@ func TestStalePlanFailures(t *testing.T) {
 		t.Fatalf("%v %+v", err, w)
 	}
 }
+
+// A move's pipeline and jobs, and a request's containers (qits-3601).
+func TestPipelinesJobsAndContainers(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
+	_, _ = q.EnsureVolumes(ctx, open)
+	w := worktree(t, q, "1", "FOLD", "f")
+	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("s"), UpdatedAt: at(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "s", CreatedAt: at(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "other", CreatedAt: at(2)}); err != nil || again.ID != p.ID || again.Sha != "s" {
+		t.Fatalf("%v %+v", err, again)
+	}
+	j, err := q.InsertJob(ctx, store.InsertJobParams{PipelineID: p.ID, Position: 1, Name: "checkout in the preparer", Place: "PREPARER"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := step(t, q, moved, moved.Generation, 0, "checkout", "QUEUED")
+	if err := q.SetStepJob(ctx, store.SetStepJobParams{ID: s.ID, JobID: &j.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.GetJob(ctx, j.ID); err != nil || got.Place != "PREPARER" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if ps, err := q.ListPipelines(ctx, "1"); err != nil || len(ps) != 1 {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	if js, err := q.ListJobsOfRequest(ctx, "1"); err != nil || len(js) != 1 {
+		t.Fatalf("%v %+v", err, js)
+	}
+	v, err := q.GetVolume(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.GetVolumeByWorkKey(ctx, v.WorkKey); err != nil || got.RequestID != "1" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if got, err := q.GetFoldWorktree(ctx, "1"); err != nil || got.ID != w.ID {
+		t.Fatalf("%v %+v", err, got)
+	}
+	c, err := q.InsertContainer(ctx, store.InsertContainerParams{RequestID: "1", OwnerRef: "rel-a-c1", Image: "i", FoldGeneration: 1, CreatedAt: at(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.InsertContainer(ctx, store.InsertContainerParams{RequestID: "1", OwnerRef: "rel-a-c2", Image: "i", CreatedAt: at(1)}); err == nil {
+		t.Fatal("two live containers for one request")
+	}
+	id := "ctr-1"
+	if err := q.SetContainerID(ctx, store.SetContainerIDParams{ID: c.ID, ContainerID: &id, UpdatedAt: at(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: c.ID, IdleSince: ptr(at(3)), UpdatedAt: at(3)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.LiveContainer(ctx, "1"); err != nil || got.IdleSince == nil || *got.ContainerID != id {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if got, err := q.GetContainerByRef(ctx, "rel-a-c1"); err != nil || got.ID != c.ID {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if live, err := q.ListLiveContainers(ctx); err != nil || len(live) != 1 {
+		t.Fatalf("%v %+v", err, live)
+	}
+	if err := q.EndContainerByID(ctx, store.EndContainerByIDParams{ContainerID: &id, Detail: ptr("done"), UpdatedAt: at(4)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.EndContainer(ctx, store.EndContainerParams{ID: c.ID, Detail: ptr("again"), UpdatedAt: at(5)}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := q.ListContainersOfRequest(ctx, "1")
+	if err != nil || len(all) != 1 || all[0].State != "ENDED" || *all[0].Detail != "done" {
+		t.Fatalf("%v %+v", err, all)
+	}
+	if n, err := q.CountContainers(ctx, "1"); err != nil || n != 1 {
+		t.Fatalf("%v %d", err, n)
+	}
+}

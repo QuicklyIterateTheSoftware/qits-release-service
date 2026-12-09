@@ -260,6 +260,9 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "a shadow trigger that is neither on nor off", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_SHADOW_TRIGGER": "yes"}
 		}, want: "QITS_RELEASE_SHADOW_TRIGGER"},
+		{name: "the pipeline runner, which has no qits-system client yet", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_RELEASE_RUNNER": "pipeline"}
+		}, want: "QITS_RELEASE_RUNNER=pipeline"},
 		{name: "a bad retry deadline", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_DB_RETRY_DEADLINE": "soon"}
 		}, want: "QITS_RELEASE_DB_RETRY_DEADLINE"},

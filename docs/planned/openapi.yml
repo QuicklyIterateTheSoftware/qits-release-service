@@ -180,6 +180,7 @@ components:
         state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
         attempt: {type: integer, format: int32}
         leaseId: {type: string, nullable: true}
+        jobId: {type: integer, format: int64, nullable: true, description: "The job the step belongs to (qits-3601); null for a step planned before jobs were."}
         memoryMb: {type: integer, format: int32, nullable: true}
         targetId: {type: string, nullable: true}
         exitCode: {type: integer, format: int32, nullable: true}
@@ -188,6 +189,41 @@ components:
         createdAt: {type: string, format: date-time}
         startedAt: {type: string, format: date-time, nullable: true}
         finishedAt: {type: string, format: date-time, nullable: true}
+    ReleaseCheckoutPipelinesDto:
+      type: object
+      required: [pipelines]
+      properties:
+        pipelines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseCheckoutPipelineDto"
+    ReleaseCheckoutPipelineDto:
+      description: "One move of a worktree (its generation): its jobs in order."
+      type: object
+      required: [id, worktreeId, generation, sha, createdAt, jobs]
+      properties:
+        id: {type: integer, format: int64}
+        worktreeId: {type: integer, format: int64}
+        generation: {type: integer, format: int64}
+        sha: {type: string}
+        createdAt: {type: string, format: date-time}
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseCheckoutJobDto"
+    ReleaseCheckoutJobDto:
+      description: "A run of consecutive steps in one place: PREPARER, the target's standing preparer (the platform's steps, which may hold a credential), or CONTAINER, the request's own container (every step that runs repository code; no credential)."
+      type: object
+      required: [id, position, name, place, steps]
+      properties:
+        id: {type: integer, format: int64}
+        position: {type: integer, format: int32}
+        name: {type: string}
+        place: {type: string, enum: [PREPARER, CONTAINER]}
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepRunDto"
     ReleaseRequestCheckoutDto:
       description: "The request's standing checkout as GET on the request shows it (new; Java has no such field): the volume and worktrees of getReleaseRequestCheckout, and every step run of getReleaseRequestSteps, newest first. The fold's verdict is the request's buildVerdict."
       allOf:
@@ -1733,6 +1769,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseCheckoutDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request in the repository
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/pipelines:
+    get:
+      summary: The pipelines of the request, with their jobs and steps
+      description: "One pipeline per move of a worktree, newest first, at most 200: its jobs in order, each with its steps in order. A job is a run of consecutive steps in one place: PREPARER (the target's standing preparer) or CONTAINER (the request's own container). The steps are those of getReleaseRequestSteps, which stays as it is. New with qits-3601."
+      operationId: getReleaseRequestPipelines
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseCheckoutPipelinesDto"
         "401":
           description: Not Authorized
         "403":

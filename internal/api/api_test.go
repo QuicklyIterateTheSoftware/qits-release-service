@@ -19,7 +19,7 @@ import (
 // The number of routes per Java controller. A route added or lost in a
 // table fails here first.
 var wantCounts = map[string]int{
-	"ReleaseRequestController":         27, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read)
+	"ReleaseRequestController":         28, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601
 	"ProjectReleaseRequestsController": 2,
 	"BranchDeliveriesController":       1,
 	"ShadowComparison":                 2, // new with qits-3380
@@ -46,12 +46,12 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 32 {
-		t.Errorf("%d tables and %d routes, want %d and 32", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 33 {
+		t.Errorf("%d tables and %d routes, want %d and 33", len(api.Tables), total, len(wantCounts))
 	}
 }
 
-var task = regexp.MustCompile(`^qits-33(7[5-9]|8[0-2])$`)
+var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601)$`)
 
 // Every route has a feature of the epic, roles the Java controllers know, a
 // pattern no other route has, and a path under /release/api.
@@ -99,15 +99,15 @@ func stubs() map[string]http.Handler {
 	return out
 }
 
-// The implemented routes are exactly those of qits-3375 to qits-3378 and
-// qits-3380, and of qits-3379 all but the branch deliveries.
+// The implemented routes are exactly those of qits-3375 to qits-3378,
+// qits-3380 and qits-3601, and of qits-3379 all but the branch deliveries.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	handlers := api.Handlers(nil, nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377" || r.Task == "qits-3378" || r.Task == "qits-3380" ||
+			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377" || r.Task == "qits-3378" || r.Task == "qits-3380" || r.Task == "qits-3601" ||
 				r.Task == "qits-3379" && !strings.Contains(r.Path, "branch-deliveries"); ok != want {
 				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
 			}

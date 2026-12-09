@@ -10,6 +10,83 @@ import (
 	"time"
 )
 
+const countContainers = `-- name: CountContainers :one
+select count(*) from release_container where request_id = $1
+`
+
+func (q *Queries) CountContainers(ctx context.Context, requestID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countContainers, requestID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const endContainer = `-- name: EndContainer :exec
+update release_container set state = 'ENDED', detail = $2, updated_at = $3 where id = $1 and state = 'LIVE'
+`
+
+type EndContainerParams struct {
+	ID        int64
+	Detail    *string
+	UpdatedAt time.Time
+}
+
+func (q *Queries) EndContainer(ctx context.Context, arg EndContainerParams) error {
+	_, err := q.db.Exec(ctx, endContainer, arg.ID, arg.Detail, arg.UpdatedAt)
+	return err
+}
+
+const endContainerByID = `-- name: EndContainerByID :exec
+update release_container set state = 'ENDED', detail = $2, updated_at = $3 where container_id = $1 and state = 'LIVE'
+`
+
+type EndContainerByIDParams struct {
+	ContainerID *string
+	Detail      *string
+	UpdatedAt   time.Time
+}
+
+func (q *Queries) EndContainerByID(ctx context.Context, arg EndContainerByIDParams) error {
+	_, err := q.db.Exec(ctx, endContainerByID, arg.ContainerID, arg.Detail, arg.UpdatedAt)
+	return err
+}
+
+const ensurePipeline = `-- name: EnsurePipeline :one
+insert into release_pipeline (request_id, worktree_id, generation, sha, created_at)
+values ($1, $2, $3, $4, $5)
+on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
+returning id, request_id, worktree_id, generation, sha, created_at
+`
+
+type EnsurePipelineParams struct {
+	RequestID  string
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	CreatedAt  time.Time
+}
+
+// The pipeline of a worktree's move; asking again answers it.
+func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (ReleasePipeline, error) {
+	row := q.db.QueryRow(ctx, ensurePipeline,
+		arg.RequestID,
+		arg.WorktreeID,
+		arg.Generation,
+		arg.Sha,
+		arg.CreatedAt,
+	)
+	var i ReleasePipeline
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Sha,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const ensureVolumes = `-- name: EnsureVolumes :many
 insert into release_volume (request_id, work_key, state, due_at, created_at, updated_at)
 select r.id, 'rel-' || lower(r.qualified_id), 'COMMISSIONING', clock_timestamp(), clock_timestamp(), clock_timestamp()
@@ -53,8 +130,74 @@ func (q *Queries) EnsureVolumes(ctx context.Context, states []string) ([]Release
 	return items, nil
 }
 
+const getContainerByRef = `-- name: GetContainerByRef :one
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where owner_ref = $1
+`
+
+func (q *Queries) GetContainerByRef(ctx context.Context, ownerRef string) (ReleaseContainer, error) {
+	row := q.db.QueryRow(ctx, getContainerByRef, ownerRef)
+	var i ReleaseContainer
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.OwnerRef,
+		&i.ContainerID,
+		&i.Image,
+		&i.FoldGeneration,
+		&i.State,
+		&i.Detail,
+		&i.IdleSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getFoldWorktree = `-- name: GetFoldWorktree :one
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 and kind = 'FOLD'
+`
+
+func (q *Queries) GetFoldWorktree(ctx context.Context, requestID string) (ReleaseWorktree, error) {
+	row := q.db.QueryRow(ctx, getFoldWorktree, requestID)
+	var i ReleaseWorktree
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Kind,
+		&i.Name,
+		&i.Path,
+		&i.Branch,
+		&i.WantedSha,
+		&i.Generation,
+		&i.Planned,
+		&i.Sha,
+		&i.State,
+		&i.Detail,
+		&i.UpdatedAt,
+		&i.ReplannedFrom,
+	)
+	return i, err
+}
+
+const getJob = `-- name: GetJob :one
+select id, pipeline_id, position, name, place from release_job where id = $1
+`
+
+func (q *Queries) GetJob(ctx context.Context, id int64) (ReleaseJob, error) {
+	row := q.db.QueryRow(ctx, getJob, id)
+	var i ReleaseJob
+	err := row.Scan(
+		&i.ID,
+		&i.PipelineID,
+		&i.Position,
+		&i.Name,
+		&i.Place,
+	)
+	return i, err
+}
+
 const getStepRun = `-- name: GetStepRun :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run where id = $1
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run where id = $1
 `
 
 func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, error) {
@@ -95,6 +238,7 @@ func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, err
 		&i.TokenRenewals,
 		&i.ExitedAt,
 		&i.SourceDigest,
+		&i.JobID,
 	)
 	return i, err
 }
@@ -105,6 +249,29 @@ select request_id, work_key, state, target_id, volume_name, synced_sha, attempts
 
 func (q *Queries) GetVolume(ctx context.Context, requestID string) (ReleaseVolume, error) {
 	row := q.db.QueryRow(ctx, getVolume, requestID)
+	var i ReleaseVolume
+	err := row.Scan(
+		&i.RequestID,
+		&i.WorkKey,
+		&i.State,
+		&i.TargetID,
+		&i.VolumeName,
+		&i.SyncedSha,
+		&i.Attempts,
+		&i.Detail,
+		&i.DueAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getVolumeByWorkKey = `-- name: GetVolumeByWorkKey :one
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at from release_volume where work_key = $1
+`
+
+func (q *Queries) GetVolumeByWorkKey(ctx context.Context, workKey string) (ReleaseVolume, error) {
+	row := q.db.QueryRow(ctx, getVolumeByWorkKey, workKey)
 	var i ReleaseVolume
 	err := row.Scan(
 		&i.RequestID,
@@ -180,11 +347,82 @@ func (q *Queries) GetWorktreeByName(ctx context.Context, arg GetWorktreeByNamePa
 	return i, err
 }
 
+const insertContainer = `-- name: InsertContainer :one
+insert into release_container (request_id, owner_ref, image, fold_generation, state, created_at, updated_at)
+values ($1, $2, $3, $4, 'LIVE', $5, $5)
+returning id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at
+`
+
+type InsertContainerParams struct {
+	RequestID      string
+	OwnerRef       string
+	Image          string
+	FoldGeneration int64
+	CreatedAt      time.Time
+}
+
+func (q *Queries) InsertContainer(ctx context.Context, arg InsertContainerParams) (ReleaseContainer, error) {
+	row := q.db.QueryRow(ctx, insertContainer,
+		arg.RequestID,
+		arg.OwnerRef,
+		arg.Image,
+		arg.FoldGeneration,
+		arg.CreatedAt,
+	)
+	var i ReleaseContainer
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.OwnerRef,
+		&i.ContainerID,
+		&i.Image,
+		&i.FoldGeneration,
+		&i.State,
+		&i.Detail,
+		&i.IdleSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertJob = `-- name: InsertJob :one
+insert into release_job (pipeline_id, position, name, place)
+values ($1, $2, $3, $4)
+on conflict (pipeline_id, position) do update set name = excluded.name, place = excluded.place
+returning id, pipeline_id, position, name, place
+`
+
+type InsertJobParams struct {
+	PipelineID int64
+	Position   int32
+	Name       string
+	Place      string
+}
+
+func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (ReleaseJob, error) {
+	row := q.db.QueryRow(ctx, insertJob,
+		arg.PipelineID,
+		arg.Position,
+		arg.Name,
+		arg.Place,
+	)
+	var i ReleaseJob
+	err := row.Scan(
+		&i.ID,
+		&i.PipelineID,
+		&i.Position,
+		&i.Name,
+		&i.Place,
+	)
+	return i, err
+}
+
 const insertStepRun = `-- name: InsertStepRun :one
 insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
                               detail, created_at, updated_at, source_digest)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id
 `
 
 type InsertStepRunParams struct {
@@ -255,6 +493,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 		&i.TokenRenewals,
 		&i.ExitedAt,
 		&i.SourceDigest,
+		&i.JobID,
 	)
 	return i, err
 }
@@ -304,7 +543,7 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 }
 
 const lastGoodStep = `-- name: LastGoodStep :one
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 'SUCCEEDED'
 order by id desc
 limit 1
@@ -361,6 +600,7 @@ func (q *Queries) LastGoodStep(ctx context.Context, arg LastGoodStepParams) (Rel
 		&i.TokenRenewals,
 		&i.ExitedAt,
 		&i.SourceDigest,
+		&i.JobID,
 	)
 	return i, err
 }
@@ -393,6 +633,42 @@ func (q *Queries) ListAutomationStepRuns(ctx context.Context, arg ListAutomation
 	for rows.Next() {
 		var i ListAutomationStepRunsRow
 		if err := rows.Scan(&i.ID, &i.Step); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContainersOfRequest = `-- name: ListContainersOfRequest :many
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where request_id = $1 order by id desc limit 100
+`
+
+func (q *Queries) ListContainersOfRequest(ctx context.Context, requestID string) ([]ReleaseContainer, error) {
+	rows, err := q.db.Query(ctx, listContainersOfRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseContainer
+	for rows.Next() {
+		var i ReleaseContainer
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.OwnerRef,
+			&i.ContainerID,
+			&i.Image,
+			&i.FoldGeneration,
+			&i.State,
+			&i.Detail,
+			&i.IdleSince,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -478,6 +754,73 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ReleaseV
 	return items, nil
 }
 
+const listJobsOfRequest = `-- name: ListJobsOfRequest :many
+select j.id, j.pipeline_id, j.position, j.name, j.place from release_job j join release_pipeline p on p.id = j.pipeline_id
+where p.request_id = $1 order by j.pipeline_id desc, j.position limit 2000
+`
+
+func (q *Queries) ListJobsOfRequest(ctx context.Context, requestID string) ([]ReleaseJob, error) {
+	rows, err := q.db.Query(ctx, listJobsOfRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseJob
+	for rows.Next() {
+		var i ReleaseJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.PipelineID,
+			&i.Position,
+			&i.Name,
+			&i.Place,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveContainers = `-- name: ListLiveContainers :many
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where state = 'LIVE' order by id limit 500
+`
+
+func (q *Queries) ListLiveContainers(ctx context.Context) ([]ReleaseContainer, error) {
+	rows, err := q.db.Query(ctx, listLiveContainers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseContainer
+	for rows.Next() {
+		var i ReleaseContainer
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.OwnerRef,
+			&i.ContainerID,
+			&i.Image,
+			&i.FoldGeneration,
+			&i.State,
+			&i.Detail,
+			&i.IdleSince,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveCredentials = `-- name: ListLiveCredentials :many
 select credential_id::text as credential_id from release_step_run where credential_id is not null
 `
@@ -504,7 +847,7 @@ func (q *Queries) ListLiveCredentials(ctx context.Context) ([]string, error) {
 }
 
 const listLiveSteps = `-- name: ListLiveSteps :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
 where state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by worktree_id, generation, position, id
 limit 1000
@@ -555,6 +898,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
 		); err != nil {
 			return nil, err
 		}
@@ -567,7 +911,7 @@ func (q *Queries) ListLiveSteps(ctx context.Context) ([]ReleaseStepRun, error) {
 }
 
 const listLiveStepsOfRequest = `-- name: ListLiveStepsOfRequest :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
 where request_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by id
 `
@@ -616,6 +960,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
 		); err != nil {
 			return nil, err
 		}
@@ -628,7 +973,7 @@ func (q *Queries) ListLiveStepsOfRequest(ctx context.Context, requestID string) 
 }
 
 const listLiveStepsOfWorktree = `-- name: ListLiveStepsOfWorktree :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
 where worktree_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by generation, position, id
 `
@@ -677,6 +1022,39 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPipelines = `-- name: ListPipelines :many
+select id, request_id, worktree_id, generation, sha, created_at from release_pipeline where request_id = $1 order by id desc limit 200
+`
+
+// A request's pipelines, newest first.
+func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ReleasePipeline, error) {
+	rows, err := q.db.Query(ctx, listPipelines, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleasePipeline
+	for rows.Next() {
+		var i ReleasePipeline
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.WorktreeID,
+			&i.Generation,
+			&i.Sha,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -689,7 +1067,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 }
 
 const listStalePlanFailures = `-- name: ListStalePlanFailures :many
-select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest from release_step_run r
+select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id from release_step_run r
 join release_worktree w on w.id = r.worktree_id and w.generation = r.generation
 join release_volume v on v.request_id = w.request_id
 where w.state = 'FAILED' and v.state = 'HELD' and r.state = 'FAILED' and r.failure = 'PLAN'
@@ -744,6 +1122,7 @@ func (q *Queries) ListStalePlanFailures(ctx context.Context) ([]ReleaseStepRun, 
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
 		); err != nil {
 			return nil, err
 		}
@@ -756,7 +1135,7 @@ func (q *Queries) ListStalePlanFailures(ctx context.Context) ([]ReleaseStepRun, 
 }
 
 const listStepRuns = `-- name: ListStepRuns :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest from release_step_run where request_id = $1 order by id desc limit 1000
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run where request_id = $1 order by id desc limit 1000
 `
 
 // A request's step runs, newest first.
@@ -804,6 +1183,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
 		); err != nil {
 			return nil, err
 		}
@@ -1014,6 +1394,30 @@ func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]Releas
 	return items, nil
 }
 
+const liveContainer = `-- name: LiveContainer :one
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where request_id = $1 and state = 'LIVE'
+`
+
+// The request's live container.
+func (q *Queries) LiveContainer(ctx context.Context, requestID string) (ReleaseContainer, error) {
+	row := q.db.QueryRow(ctx, liveContainer, requestID)
+	var i ReleaseContainer
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.OwnerRef,
+		&i.ContainerID,
+		&i.Image,
+		&i.FoldGeneration,
+		&i.State,
+		&i.Detail,
+		&i.IdleSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const moveWorktree = `-- name: MoveWorktree :one
 update release_worktree
 set wanted_sha = $2, generation = generation + 1, state = 'WAITING', detail = null, updated_at = $3
@@ -1050,6 +1454,36 @@ func (q *Queries) MoveWorktree(ctx context.Context, arg MoveWorktreeParams) (Rel
 	return i, err
 }
 
+const setContainerID = `-- name: SetContainerID :exec
+update release_container set container_id = $2, updated_at = $3 where id = $1
+`
+
+type SetContainerIDParams struct {
+	ID          int64
+	ContainerID *string
+	UpdatedAt   time.Time
+}
+
+func (q *Queries) SetContainerID(ctx context.Context, arg SetContainerIDParams) error {
+	_, err := q.db.Exec(ctx, setContainerID, arg.ID, arg.ContainerID, arg.UpdatedAt)
+	return err
+}
+
+const setContainerIdle = `-- name: SetContainerIdle :exec
+update release_container set idle_since = $3, updated_at = $2 where id = $1
+`
+
+type SetContainerIdleParams struct {
+	ID        int64
+	UpdatedAt time.Time
+	IdleSince *time.Time
+}
+
+func (q *Queries) SetContainerIdle(ctx context.Context, arg SetContainerIdleParams) error {
+	_, err := q.db.Exec(ctx, setContainerIdle, arg.ID, arg.UpdatedAt, arg.IdleSince)
+	return err
+}
+
 const setStepCredential = `-- name: SetStepCredential :exec
 update release_step_run set credential_id = $2 where id = $1
 `
@@ -1062,6 +1496,20 @@ type SetStepCredentialParams struct {
 // The commissioned token a step's lease runs with; null when it is gone.
 func (q *Queries) SetStepCredential(ctx context.Context, arg SetStepCredentialParams) error {
 	_, err := q.db.Exec(ctx, setStepCredential, arg.ID, arg.CredentialID)
+	return err
+}
+
+const setStepJob = `-- name: SetStepJob :exec
+update release_step_run set job_id = $2 where id = $1
+`
+
+type SetStepJobParams struct {
+	ID    int64
+	JobID *int64
+}
+
+func (q *Queries) SetStepJob(ctx context.Context, arg SetStepJobParams) error {
+	_, err := q.db.Exec(ctx, setStepJob, arg.ID, arg.JobID)
 	return err
 }
 
@@ -1176,7 +1624,7 @@ func (q *Queries) SetWorktreeState(ctx context.Context, arg SetWorktreeStatePara
 const skipQueued = `-- name: SkipQueued :many
 update release_step_run set state = 'SKIPPED', detail = $3::text, updated_at = $4::timestamptz
 where worktree_id = $1 and generation = $2 and state = 'QUEUED'
-returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest
+returning id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id
 `
 
 type SkipQueuedParams struct {
@@ -1236,6 +1684,7 @@ func (q *Queries) SkipQueued(ctx context.Context, arg SkipQueuedParams) ([]Relea
 			&i.TokenRenewals,
 			&i.ExitedAt,
 			&i.SourceDigest,
+			&i.JobID,
 		); err != nil {
 			return nil, err
 		}

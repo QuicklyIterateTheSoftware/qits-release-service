@@ -7,6 +7,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // VolumeWindow is s.volumeWindow, for the tests.
@@ -27,3 +28,25 @@ func PublishOutcome(s *Service, ctx context.Context, w store.ReleaseWorktree) (s
 
 // TokenLife is s.tokenLife, for the tests.
 func TokenLife(s *Service, step dsl.PlanStep) time.Duration { return s.tokenLife(step) }
+
+// Pipeline is the pipeline runner in front of s's System, for the tests;
+// nil without one.
+func Pipeline(s *Service) interface {
+	StartStep(context.Context, system.StepLease) (system.Lease, error)
+	FindStep(context.Context, string) (system.Lease, bool, error)
+	Step(context.Context, string) (system.Lease, bool, error)
+	EndStep(context.Context, string, string) error
+	LogPage(context.Context, string, string) (system.LogPage, error)
+} {
+	if s.pipe == nil {
+		return nil
+	}
+	return s.pipe
+}
+
+// Barriers and EndRequest are the pipeline runner's, for the tests.
+func Barriers(s *Service, ctx context.Context) error { return s.pipe.barriers(ctx) }
+
+func EndRequest(s *Service, ctx context.Context, requestID string) error {
+	return s.pipe.endRequest(ctx, requestID)
+}

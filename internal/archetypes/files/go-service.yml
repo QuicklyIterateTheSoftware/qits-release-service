@@ -10,6 +10,8 @@ archetype: go-service
 dependencies:
   - name: go modules
     key: ["**/go.mod", "**/go.sum"]
+    # go mod download runs no code of the repository: the preparer runs it (qits-3601).
+    preparer: true
     script: |
       # Fills the shared Go module cache on the volume for every module here.
       modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \

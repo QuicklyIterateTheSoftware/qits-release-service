@@ -178,3 +178,69 @@ where w.state = 'FAILED' and v.state = 'HELD' and r.state = 'FAILED' and r.failu
   and r.detail like 'the plan at % has no step % doing what it did when it was planned'
 order by r.id
 limit 50;
+
+-- name: EnsurePipeline :one
+-- The pipeline of a worktree's move; asking again answers it.
+insert into release_pipeline (request_id, worktree_id, generation, sha, created_at)
+values ($1, $2, $3, $4, $5)
+on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
+returning *;
+
+-- name: InsertJob :one
+insert into release_job (pipeline_id, position, name, place)
+values ($1, $2, $3, $4)
+on conflict (pipeline_id, position) do update set name = excluded.name, place = excluded.place
+returning *;
+
+-- name: SetStepJob :exec
+update release_step_run set job_id = $2 where id = $1;
+
+-- name: ListPipelines :many
+-- A request's pipelines, newest first.
+select * from release_pipeline where request_id = $1 order by id desc limit 200;
+
+-- name: ListJobsOfRequest :many
+select j.* from release_job j join release_pipeline p on p.id = j.pipeline_id
+where p.request_id = $1 order by j.pipeline_id desc, j.position limit 2000;
+
+-- name: LiveContainer :one
+-- The request's live container.
+select * from release_container where request_id = $1 and state = 'LIVE';
+
+-- name: CountContainers :one
+select count(*) from release_container where request_id = $1;
+
+-- name: InsertContainer :one
+insert into release_container (request_id, owner_ref, image, fold_generation, state, created_at, updated_at)
+values ($1, $2, $3, $4, 'LIVE', $5, $5)
+returning *;
+
+-- name: SetContainerID :exec
+update release_container set container_id = $2, updated_at = $3 where id = $1;
+
+-- name: SetContainerIdle :exec
+update release_container set idle_since = sqlc.narg(idle_since), updated_at = $2 where id = $1;
+
+-- name: EndContainer :exec
+update release_container set state = 'ENDED', detail = $2, updated_at = $3 where id = $1 and state = 'LIVE';
+
+-- name: ListLiveContainers :many
+select * from release_container where state = 'LIVE' order by id limit 500;
+
+-- name: GetContainerByRef :one
+select * from release_container where owner_ref = $1;
+
+-- name: ListContainersOfRequest :many
+select * from release_container where request_id = $1 order by id desc limit 100;
+
+-- name: GetVolumeByWorkKey :one
+select * from release_volume where work_key = $1;
+
+-- name: GetFoldWorktree :one
+select * from release_worktree where request_id = $1 and kind = 'FOLD';
+
+-- name: EndContainerByID :exec
+update release_container set state = 'ENDED', detail = $2, updated_at = $3 where container_id = $1 and state = 'LIVE';
+
+-- name: GetJob :one
+select * from release_job where id = $1;

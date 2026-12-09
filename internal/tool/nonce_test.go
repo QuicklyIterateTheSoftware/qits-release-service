@@ -12,6 +12,12 @@ func TestNonceBinding(t *testing.T) {
 	if got := BoundLines(log, n); got != "qits-x: 1\nqits-x: 3" {
 		t.Fatalf("%q", got)
 	}
+	// As qits-system's log pages have it: each line led by docker's time
+	// (2026-12-09, qbuio-rr-4: "it printed no report summary").
+	stamped := "2026-12-09T01:50:18.552706123Z " + n + " qits-x: 1\n2026-12-09T01:50:18Z qits-x: 2\n2026-12-09T01:50:19+01:00 " + n + " qits-x: 3\n"
+	if got := BoundLines(stamped, n); got != "qits-x: 1\nqits-x: 3" {
+		t.Fatalf("%q", got)
+	}
 	if BoundLines(log, "") != "" || BoundLines(log, "short") != "" {
 		t.Fatal("a bad nonce kept lines")
 	}

@@ -184,5 +184,6 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 		// Checkout and dependency steps declare none: a lease of 0 MB runs
 		// at once, with qits-system's fixed limit.
 		User: step.User, Env: env, MemoryMB: step.MemoryMB,
+		Place: placeOf(step), TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
 	}, nil
 }

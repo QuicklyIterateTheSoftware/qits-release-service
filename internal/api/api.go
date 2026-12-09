@@ -76,6 +76,7 @@ func notImplemented(task string) http.Handler {
 const (
 	taskRequests   = "qits-3375" // open, join, move, withdraw and fold
 	taskCheckout   = "qits-3376" // the standing checkout and its steps
+	taskPipeline   = "qits-3601" // pipelines, jobs and steps
 	taskGates      = "qits-3377" // build, gates and approval
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
@@ -128,6 +129,7 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	// The standing checkout is new: the Java flow has no such reads.
 	{Method: "GET", Path: request + "/{requestId}/checkout", Roles: callers, Task: taskCheckout},
 	{Method: "GET", Path: request + "/{requestId}/steps", Roles: callers, Task: taskCheckout},
+	{Method: "GET", Path: request + "/{requestId}/pipelines", Roles: callers, Task: taskPipeline},
 	// A step run's log, paged (new with qits-3377).
 	{Method: "GET", Path: request + "/{requestId}/steps/{stepRunId}/log", Roles: callers, Task: taskGates},
 	// The bumps a fold carries are the dependency-bump automation's.

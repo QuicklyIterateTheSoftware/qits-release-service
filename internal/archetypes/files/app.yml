@@ -9,6 +9,9 @@ archetype: app
 
 dependencies:
   - name: npm packages
+    # A pnpm or npm install of a large workspace passes the fixed 1000 MB limit
+    # (exit 137 on 2026-12-09); the step asks for memory instead.
+    memory: 3000
     key: ["package-lock.json"]
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
