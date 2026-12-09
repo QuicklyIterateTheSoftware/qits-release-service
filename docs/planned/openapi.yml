@@ -30,7 +30,7 @@ components:
       properties:
         repoId: {type: string}
         repoName: {type: string, nullable: true}
-        projectId: {type: string, description: "As the Java flow gave it: the project's id or slug."}
+        projectId: {type: string, description: "The project's slug (qits), as the Java flow's release request events carry it; not its id."}
         openedAt: {type: string, format: date-time}
         java: {$ref: "#/components/schemas/ShadowSide"}
         release: {$ref: "#/components/schemas/ShadowReleaseSide"}
@@ -639,17 +639,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseDependencyTicketDto"
-    ReleaseGateCheckDto:
-      type: object
-      properties:
-        name:
-          type: string
-        state:
-          type: string
-        detail:
-          type: string
-        runId:
-          type: string
     ReleaseGateDto:
       type: object
       properties:
@@ -717,8 +706,9 @@ components:
           type: string
         checks:
           type: array
+          description: "The names of the checks the gate holds (qits-release answers names, not Java's check objects)."
           items:
-            $ref: "#/components/schemas/ReleaseGateCheckDto"
+            type: string
         runId:
           type: string
         link:
@@ -799,6 +789,9 @@ components:
           type: string
         qualifiedId:
           type: string
+        projectId:
+          type: string
+          description: "The id of the repository's project (new; Java's DTO has none)."
         repoId:
           type: string
         repoName:
@@ -902,6 +895,33 @@ components:
           $ref: "#/components/schemas/Instant"
         deployHoldReason:
           type: string
+        release:
+          $ref: "#/components/schemas/ReleaseDto"
+    ReleaseDto:
+      description: "The request's newest release (new; Java has no such field): its fold, mode, stage and plan, the tag and the commit it made, and how far publish, deploy and the merge to main got. A shadow release shows here what it would have done. Null until the request has a release."
+      type: object
+      nullable: true
+      required: [foldSha, mode, stage, version, tag, plan, attempts, createdAt, updatedAt]
+      properties:
+        foldSha: {type: string}
+        mode: {type: string}
+        stage: {type: string}
+        version: {type: string}
+        goVersion: {type: string, nullable: true}
+        tag: {type: string}
+        plan: {description: "The release plan, as the release step wrote it."}
+        attempts: {type: integer, format: int32}
+        releaseSha: {type: string, nullable: true}
+        taggedAt: {type: string, format: date-time, nullable: true}
+        publishState: {type: string, nullable: true}
+        publishDetail: {type: string, nullable: true}
+        deployState: {type: string, nullable: true}
+        deployDetail: {type: string, nullable: true}
+        mergedSha: {type: string, nullable: true}
+        mergedAt: {type: string, format: date-time, nullable: true}
+        detail: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
     ReleaseBuildVerdictDto:
       description: "The build verdict of the request's fold (new; Java reads qits-ci's): the fold commit, GREEN or RED, why, the step run that decided it, and when it was last set. Null until the fold has a verdict."
       type: object
