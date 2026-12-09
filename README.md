@@ -82,7 +82,8 @@ cannot be reached.
 `preRun: PENDING`; again with `preRun: DONE` once the gates before the build let it start),
 `ReleaseRequestSourceMoved` and `ApprovalRequirementChanged` (each approval requirement of a fold,
 once per state: `OPEN`, `SATISFIED`, `DECLINED`, and `VOID` when the fold moved on): the Java names
-and fields, with the new ids. All
+and fields, with the new ids. The review threads add `ReleaseRequestThreadCommented` and
+`ReleaseRequestThreadResolved`, which are new (see "Review threads"). All
 go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
 ## The standing checkout
@@ -282,6 +283,59 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   source, `Release <tag> is deployed; finalizing refs/heads/<main>`. Then the request is
   `FINALIZED`. A merge the githost does not make is tried again.
 
+## Review threads (qits-3639)
+
+`internal/requests` (`threads.go`, `anchors.go`, `threadlisten.go`). New: the Java flow has no review
+threads, and nothing of them is ported.
+
+- **A thread** is a list of comments on a request. Any caller of approve's roles comments: the
+  first comment starts a thread (`POST …/{requestId}/threads`), later ones reply in it
+  (`POST …/threads/{threadId}/comments`). A new thread or a reply needs an open request; a bound
+  agent or desk is held to its own project. The author is the caller's principal, never a body field.
+- **An anchor** (`{path, lineStart, lineEnd?}`) is taken on the request's current fold: 400 when the
+  path is no file there or the lines are not in it, 409 with no fold yet. It **follows the folds**:
+  when a fold lands with a new commit (after its own transaction, never inside it), each unresolved,
+  not outdated anchored thread is mapped from the fold it stands on to the new one. The githost's
+  changes between the two give a rename (`oldPath` → `path`) or a deletion; the file's diff
+  (`…/commits/{new}/diff?parent={old}&path=…&oldPath=…`) gives the hunks. Lines before or after
+  every hunk shift by the hunks before them; a hunk that touches them, a deleted file, a truncated
+  diff, or an old fold the githost cannot diff (404) make the thread `outdated` at its last position
+  and fold, the GitHub model. The anchor as it was made stays in `original`. A githost out of reach
+  leaves the thread for the next fold.
+- **Read state** is per reader and comment, at the revision read. `GET …/threads` lists only what the
+  caller has not read (threads with nothing unread are left out), `?includeRead=true` everything, each
+  comment with `read`; what is listed is marked read. An edit (`PATCH …/comments/{commentId}`, its
+  author only) bumps the revision, sets `editedAt` and is unread again for everyone but its author.
+  When an agent is removed (`AgentRemoved` with `tokenSubject`, listener
+  `release-thread-reads-gc`), its read rows go; project agents are never removed, so theirs stay.
+- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, the delivery desk of the
+  request's project, or the thread's starter; anyone else is 403.
+- **An unresolved thread blocks approval.** Approve is 409
+  `{"message": …, "error": "THREADS_UNRESOLVED"}`, naming each thread with its anchor and first
+  line. The request's `approvalRequirements` and `approval-eligibility` show the live requirement
+  `threads-resolved` (with `unresolvedThreads`), read at read time and never stored with the fold's
+  requirements. The approval gate stays PENDING while one is unresolved, a fold that needs no approval
+  too. Starting a thread, resolving and opening one again read the fold's gates again at once (the
+  path a decision takes, in a write of its own), so the last resolve makes a request READY.
+- **Events**, through `internal/events`: `ReleaseRequestThreadCommented` per comment write (start,
+  reply, edit) and `ReleaseRequestThreadResolved` per toggle, and with `requestEnded: true` for every
+  unresolved thread of a request that is WITHDRAWN, FINALIZED or OBSOLETE. A comment's `recipients`
+  are computed in the transaction that writes it, each principal once with every rule that names it,
+  the author never: `starter`, `participant` (earlier authors in the thread), `mention` (a mention,
+  read by qits-integrations-golib `refs`, that is a token subject or a principal the request knows;
+  roster names and `@desk` are left to the consumers, which read `mentions`) and `anchor`.
+  `anchorBranches` are the fold's sources whose own change writes the anchored lines: each source's
+  head is diffed against its merge base with main (the parent of the oldest commit of `main..head`),
+  with the source's `addedBy` and the work item a `ticket/<id>` or `epic/<id>` branch names; its
+  adder is an `anchor` recipient when it is an agent's token subject. The notices themselves are the
+  consumers' (qits-workspaces-goservice, qits-agents-service), not this service's.
+- **No one to tell.** `ReleaseRequestThreadUnattended` (qits-workspaces-goservice; listener
+  `release-thread-unattended`) files one MAINTENANCE ticket per thread through qits-projects' work
+  API (`POST /projects/api/work`, the service's own client) with the comment quoted as untrusted
+  text, and puts later comments on that ticket (`POST /projects/api/work/{qualifiedId}/comments`).
+  The ticket's id shows as the thread's `unattendedTicket`; the same comment and revision twice adds
+  nothing.
+
 ## The release DSL
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
@@ -450,6 +504,7 @@ feature that implements it.
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` (served); `…/branch-deliveries` (501: it needs a delivery ledger) | 3 | qits-3379 |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
+| `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
@@ -543,6 +598,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_INGRESS_TLS_ENABLED`, `QITS_INGRESS_AUTH_ENABLED`, `QITS_INGRESS_CORS_ENABLED` | Turn parts of direct ingress off. Default `true`. |
 | `QITS_RELEASE_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
+| `QITS_RELEASE_PROJECTS_URL` | qits-projects' origin, for the tickets of unattended review threads. Default `https://projects.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
 | `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
@@ -606,8 +662,10 @@ from `internal/contracts`:
   reads of `eventstream`, and the githost calls of `internal/githost`, built from the githost's Go
   golden masters (`qits.<QITS_DOMAIN>/qits-githost-golden-masters`). `TestOwnPacts` writes
   `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers. The githost's file diff
-  (`…/commits/{sha}/diff`) has no row: the githost recorded it only without a parent, and this
-  service always sends one.
+  (`…/commits/{sha}/diff`) has no row: the githost recorded it only without a parent (and without
+  `oldPath`, which the review threads' anchors send for a rename), and this service always sends
+  one. The work API calls of `internal/projects` (an unattended review thread's ticket and comments)
+  are built from qits-projects' Go golden masters (`qits.<QITS_DOMAIN>/qits-projects-golden-masters`).
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`. Served at `/release/q/openapi`. `TestOpenAPI` holds it to the
   routes. It is not `docs/openapi.yml` yet, because qits-ci's golden-master coverage gate
