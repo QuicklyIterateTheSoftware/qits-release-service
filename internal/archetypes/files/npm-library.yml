@@ -38,11 +38,13 @@ dependencies:
           fi )
       }
 
+      # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
+      # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
       pnpm_install() {
         _attempt=1
         while :; do
           _status=0
-          pnpm install --frozen-lockfile > /tmp/pnpm-install.log 2>&1 || _status=$?
+          pnpm install --frozen-lockfile --ignore-scripts > /tmp/pnpm-install.log 2>&1 || _status=$?
           cat /tmp/pnpm-install.log
           [ "$_status" = 0 ] && return 0
           if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN /tmp/pnpm-install.log; then
@@ -67,7 +69,7 @@ dependencies:
         (
           cd "$_scratch" || exit 1
           npm init -y > /dev/null 2>&1 || exit 1
-          "$@" npm install --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+          "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
             "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
         ) && (
           provider=node_modules/@vitest/coverage-v8
