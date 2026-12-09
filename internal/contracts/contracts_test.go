@@ -77,6 +77,9 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 var systemCalls = []leasepact.Call{
 	leasepact.HoldWorkVolume, leasepact.PurgeWorkVolume, leasepact.CreateLease, leasepact.ListLeases,
 	leasepact.GetLease, leasepact.EndLease, leasepact.LeaseLogPage,
+	// The pipeline runner (internal/target/systemtarget, qits-3601).
+	leasepact.StartLeaseExec, leasepact.ListLeaseExecs, leasepact.GetLeaseExec, leasepact.CancelLeaseExec,
+	leasepact.LeaseExecLogPage, leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
 }
 
 // systemPact is this service's calls to qits-system (internal/system), one
@@ -85,6 +88,7 @@ var systemCalls = []leasepact.Call{
 func systemPact(t *testing.T) contracts.ConsumerPact {
 	pass := contracts.OnSchedule("checkout.Service.Pass")
 	const exited = leasepact.ExitedReleaseLease
+	const cmd = leasepact.ReleaseLeaseRunningACommand
 	return leasepact.Pact(t, systemgoldenmasters.FS,
 		// A request's volume, held when it opens; held again is no error.
 		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new"},
@@ -114,6 +118,25 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},
 		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.EndLease, Variant: "exited",
 			Reason: "the step exited; its verdict is read", Reads: []string{"id", "state"}},
+		// The pipeline runner (QITS_RELEASE_RUNNER=pipeline): a step is a
+		// command in the preparer or in the request's lease. The caller's
+		// exec id rides as an environment variable's name: envKeys.
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.StartLeaseExec,
+			Reads: []string{"id", "state"}},
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ListLeaseExecs,
+			Reads: []string{"$[*].id", "$[*].state", "$[*].envKeys"}},
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.GetLeaseExec,
+			Reads: []string{"id", "state"}},
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.CancelLeaseExec,
+			Reads: []string{"id", "state"}},
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.LeaseExecLogPage,
+			Reads: []string{"execId", "text", "cursor", "truncated"}},
+		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ResizeLeaseMemory,
+			Reads: []string{"id", "state", "releaseMemory"}},
+		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
+			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
+			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
 	)
 }
 

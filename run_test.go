@@ -211,6 +211,21 @@ func TestRunWithoutAPrefix(t *testing.T) {
 	}
 }
 
+// With the pipeline runner, the service starts on qits-system's preparer
+// and request leases (qits-3601).
+func TestRunWithThePipelineRunner(t *testing.T) {
+	environment(t)
+	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
+	t.Setenv("QITS_RELEASE_RUNNER", "pipeline")
+	url, stop := serve(t)
+	if code, _ := call(t, "GET", url+"/release/q/health/live", ""); code != http.StatusOK {
+		t.Fatalf("live: %d", code)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // With the shadow trigger on, the service starts with the shadow listener.
 // Its events name the publisher the listener skips.
 func TestRunWithTheShadowTrigger(t *testing.T) {
@@ -260,9 +275,6 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "a shadow trigger that is neither on nor off", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_SHADOW_TRIGGER": "yes"}
 		}, want: "QITS_RELEASE_SHADOW_TRIGGER"},
-		{name: "the pipeline runner, which has no qits-system client yet", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_RELEASE_RUNNER": "pipeline"}
-		}, want: "QITS_RELEASE_RUNNER=pipeline"},
 		{name: "a bad retry deadline", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_DB_RETRY_DEADLINE": "soon"}
 		}, want: "QITS_RELEASE_DB_RETRY_DEADLINE"},

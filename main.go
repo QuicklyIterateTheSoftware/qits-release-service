@@ -35,6 +35,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -48,6 +49,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target/systemtarget"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"qits.wohlben.eu/qits-release-service/migrations"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -112,12 +114,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
-	}
-	if cfg.Runner == config.RunnerPipeline {
-		// qits-3601: the runner is built against an interface of its own
-		// (internal/target); qits-system's preparer and container API has
-		// no client in qits-system-golib yet.
-		return errors.New("QITS_RELEASE_RUNNER=pipeline needs qits-system's preparer and container API, which this build has no client for yet; use leases")
 	}
 	certificate, err := certificateFromEnv(cfg)
 	if err != nil {
@@ -207,6 +203,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
+	if cfg.Runner == config.RunnerPipeline {
+		// qits-3601: a fold's preparation runs in the target's standing
+		// preparer, the rest in one RELEASE lease per request, as commands.
+		// The preparer runs the tools image (ci-slot with this binary).
+		co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser}),
+			cfg.PreparerExecs)
+	}
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	// The publish phase (qits-3379) runs in a release worktree of the
 	// standing checkout.

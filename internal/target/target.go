@@ -3,13 +3,11 @@
 // one container per request, commands run in either, and the memory of a
 // request's container resized in place.
 //
-// qits-system offers this (qits-system-service, qits-system-golib and
-// qits-system-runner-daemon, built beside this). Its API is not fixed yet,
-// so this interface is qits-release's own, kept small and honest: the
-// golib client is meant to be dropped in behind it with no change to the
-// driver. Every call here is assumed to be idempotent by the key the
-// caller gives (an exec id, an owner ref), so a pass that lost an answer
-// asks again and finds what it made.
+// internal/target/systemtarget implements it on qits-system's leases API
+// (qits-system-golib); internal/target/targettest is a fake. Every call here
+// is assumed to be idempotent by the key the caller gives (an exec id, an
+// owner ref), so a pass that lost an answer asks again and finds what it
+// made.
 package target
 
 import (

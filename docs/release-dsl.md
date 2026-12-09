@@ -236,15 +236,20 @@ now also names its `jobId`.
 Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUNNER`:
 
 - `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.
-- `pipeline`: the steps run as commands.
+- `pipeline`: the steps run as commands (internal/target/systemtarget, on qits-system's API). The
+  preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
+  /release-preparer`: the tools image, 6144 MB); a request's container is a RELEASE lease of 0 MB,
+  resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
+  /leases/{id}/execs`), found again after a restart by an environment variable named after the
+  step's attempt.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
     repository's own script reads the variable too.
   - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
-    its target. A command waits for its turn; that wait has no limit. A dependency step that
-    declares `memory:` (pnpm install: 3000 MB) gets that much as its own command's limit in the
-    preparer; one that declares none gets the preparer's share.
+    its target. A command waits for its turn; that wait has no limit. A dependency step's
+    `memory:` (pnpm install: 3000 MB) is meant as its own command's limit in the preparer; until
+    qits-system takes a limit per command, every command shares the preparer's 6144 MB.
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
     with this service's binary), pinned once per request. It starts at 0 MB on the first container
     step. Before a step that declares `memory:`, the runner asks for that memory in place; after

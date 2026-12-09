@@ -1,0 +1,371 @@
+package systemtarget
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-system-golib/leases"
+)
+
+// fake is qits-system's leases API, as far as the target calls it.
+type fake struct {
+	mu        sync.Mutex
+	n         int
+	leases    map[string]*leases.Lease
+	execs     map[string][]leases.Exec
+	preparer  *leases.ReleasePreparer
+	puts      int
+	started   []leases.StartExec
+	err       map[string]error
+	logCursor int64
+	ended     []string
+}
+
+func newFake() *fake {
+	return &fake{leases: map[string]*leases.Lease{}, execs: map[string][]leases.Exec{}, err: map[string]error{}}
+}
+
+func (f *fake) fail(op string) error {
+	err := f.err[op]
+	delete(f.err, op)
+	return err
+}
+
+func (f *fake) CreateLease(_ context.Context, req leases.CreateLease) (leases.Lease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("CreateLease"); err != nil {
+		return leases.Lease{}, err
+	}
+	for _, l := range f.leases {
+		if l.OwnerRef == req.OwnerRef && l.State.Live() {
+			return leases.Lease{}, &leases.Refused{Op: "create", Status: 409, Code: leases.CodeLeaseExists}
+		}
+	}
+	f.n++
+	zero := 0
+	l := &leases.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: req.OwnerRef, WorkKey: req.WorkKey, State: leases.StateQueued,
+		TargetID: "t-1", ReleaseMemory: &zero, Spec: &req.Spec}
+	f.leases[l.ID] = l
+	return *l, nil
+}
+
+func (f *fake) ListLeases(context.Context, leases.ListFilter) ([]leases.Lease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("ListLeases"); err != nil {
+		return nil, err
+	}
+	var out []leases.Lease
+	for _, l := range f.leases {
+		out = append(out, *l)
+	}
+	return out, nil
+}
+
+func (f *fake) GetLease(_ context.Context, id string) (leases.Lease, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("GetLease"); err != nil {
+		return leases.Lease{}, false, err
+	}
+	l, ok := f.leases[id]
+	if !ok {
+		return leases.Lease{}, false, nil
+	}
+	return *l, true, nil
+}
+
+func (f *fake) EndLease(_ context.Context, id, reason string) (leases.Lease, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, id+": "+reason)
+	l, ok := f.leases[id]
+	if !ok {
+		return leases.Lease{}, false, nil
+	}
+	l.State = leases.StateEnded
+	return *l, true, nil
+}
+
+func (f *fake) ResizeLeaseMemory(_ context.Context, id string, mb int) (leases.Lease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l, ok := f.leases[id]
+	if !ok {
+		return leases.Lease{}, &leases.Refused{Op: "resize", Status: 404}
+	}
+	l.ReleaseMemoryRequested = &mb
+	return *l, nil
+}
+
+func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (leases.Exec, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("StartExec"); err != nil {
+		return leases.Exec{}, err
+	}
+	f.started = append(f.started, req)
+	keys := []string{}
+	for k := range req.Env {
+		keys = append(keys, k)
+	}
+	f.n++
+	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, State: leases.ExecRunning}
+	f.execs[id] = append(f.execs[id], x)
+	return x, nil
+}
+
+func (f *fake) ListExecs(_ context.Context, id string) ([]leases.Exec, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("ListExecs"); err != nil {
+		return nil, err
+	}
+	return append([]leases.Exec{}, f.execs[id]...), nil
+}
+
+func (f *fake) GetExec(_ context.Context, id, execID string) (leases.Exec, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, x := range f.execs[id] {
+		if x.ID == execID {
+			return x, true, nil
+		}
+	}
+	return leases.Exec{}, false, nil
+}
+
+func (f *fake) set(id, execID string, state leases.ExecState, code int, oom bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, x := range f.execs[id] {
+		if x.ID == execID {
+			f.execs[id][i].State, f.execs[id][i].ExitCode, f.execs[id][i].OOMKilled = state, &code, &oom
+		}
+	}
+}
+
+func (f *fake) CancelExec(_ context.Context, id, execID string) (leases.Exec, error) {
+	if err := f.fail("CancelExec"); err != nil {
+		return leases.Exec{}, err
+	}
+	f.set(id, execID, leases.ExecCancelled, 143, false)
+	x, _, _ := f.GetExec(context.Background(), id, execID)
+	return x, nil
+}
+
+func (f *fake) ExecLogPage(_ context.Context, id, execID string, cursor int64) (leases.ExecLogPage, error) {
+	if err := f.fail("ExecLogPage"); err != nil {
+		return leases.ExecLogPage{}, err
+	}
+	if cursor == 0 {
+		return leases.ExecLogPage{ExecID: execID, Text: "one\n", Cursor: 4, Truncated: true}, nil
+	}
+	f.logCursor = cursor
+	return leases.ExecLogPage{ExecID: execID, Text: "two\n", Cursor: cursor + 4}, nil
+}
+
+func (f *fake) GetReleasePreparer(context.Context) (leases.ReleasePreparer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("GetReleasePreparer"); err != nil {
+		return leases.ReleasePreparer{}, err
+	}
+	if f.preparer == nil {
+		return leases.ReleasePreparer{}, nil
+	}
+	return *f.preparer, nil
+}
+
+func (f *fake) PutReleasePreparer(_ context.Context, spec leases.LeaseSpec) (leases.ReleasePreparer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.puts++
+	f.preparer = &leases.ReleasePreparer{OwnerApp: "qits-release", Spec: &spec, Leases: []leases.Lease{
+		{ID: "prep-1", TargetID: "t-1", State: leases.StateRunning}}}
+	return *f.preparer, nil
+}
+
+// The preparer is put once, then read; a target with none is queued; its
+// commands name their request and are found again by the caller's id.
+func TestThePreparer(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "img"})
+	c, err := tg.Preparer(ctx, "t-1")
+	if err != nil || c.ID != "prep-1" || c.State != target.Running || c.Root != PreparerRoot || f.puts != 1 {
+		t.Fatalf("%+v %v %d", c, err, f.puts)
+	}
+	if c, err = tg.Preparer(ctx, "t-2"); err != nil || c.State != target.Queued || f.puts != 1 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	// qits-system lost the spec: it is put again.
+	f.preparer = nil
+	if _, err := tg.Preparer(ctx, "t-1"); err != nil || f.puts != 2 {
+		t.Fatal(err, f.puts)
+	}
+	f.err["GetReleasePreparer"] = errors.New("down")
+	if _, err := tg.Preparer(ctx, "t-1"); err == nil {
+		t.Fatal("no error")
+	}
+	e := target.Exec{ID: "step-1-1", Script: "true", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", User: "1000"}
+	s, err := tg.Run(ctx, "prep-1", e)
+	if err != nil || s.ID != "step-1-1" || s.State != target.ExecRunning {
+		t.Fatal(s, err)
+	}
+	if got := f.started[0]; got.WorkKey != "rel-a" || got.Workdir != "/work/rel-a" || got.Env[MarkerPrefix+"step_1_1"] != "1" || got.Env["A"] != "b" {
+		t.Fatalf("%+v", got)
+	}
+	// Asked again, after a restart too: the command already started.
+	fresh := New(f, leases.LeaseSpec{})
+	if _, err := fresh.Preparer(ctx, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := fresh.Run(ctx, "prep-1", e); err != nil || s.State != target.ExecRunning || len(f.started) != 1 {
+		t.Fatal(s, err, len(f.started))
+	}
+}
+
+// A request's lease: made at 0 MB, found by its owner ref when it exists,
+// resized in place, its commands followed to their verdicts, ended.
+func TestARequestLease(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", User: "1000"})
+	if err != nil || c.State != target.Queued || c.Root != RequestRoot || f.leases[c.ID].Spec.User != "1000" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if again, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img"}); err != nil || again.ID != c.ID {
+		t.Fatal(again, err)
+	}
+	f.leases[c.ID].State = leases.StateGranted
+	if got, err := tg.Get(ctx, c.ID); err != nil || got.State != target.Starting {
+		t.Fatal(got, err)
+	}
+	f.leases[c.ID].State = leases.StateRunning
+	if got, err := tg.Resize(ctx, c.ID, 300); err != nil || got.RequestedMB != 300 || got.GrantedMB != 0 {
+		t.Fatal(got, err)
+	}
+	s, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-2-1", Script: "x", WorkKey: "rel-a"})
+	if err != nil || f.started[0].WorkKey != "" {
+		t.Fatal(s, err, f.started[0])
+	}
+	pg, err := tg.Log(ctx, c.ID, "step-2-1", "")
+	if err != nil || pg.Text != "one\n" || pg.Next != "4" {
+		t.Fatal(pg, err)
+	}
+	if pg, err = tg.Log(ctx, c.ID, "step-2-1", pg.Next); err != nil || pg.Text != "two\n" || pg.Next != "" || f.logCursor != 4 {
+		t.Fatal(pg, err)
+	}
+	execID := f.execs[c.ID][0].ID
+	for state, want := range map[leases.ExecState]string{leases.ExecExited: target.ExecExited, leases.ExecFailed: target.ExecLost,
+		leases.ExecCancelled: target.ExecCancelled} {
+		f.set(c.ID, execID, state, 137, true)
+		if s, err := tg.State(ctx, c.ID, "step-2-1"); err != nil || s.State != want || *s.ExitCode != 137 || !s.OOMKilled {
+			t.Fatal(state, s, err)
+		}
+	}
+	if err := tg.Cancel(ctx, c.ID, "step-2-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.End(ctx, c.ID, " done "); err != nil || f.ended[0] != c.ID+": done" {
+		t.Fatal(err, f.ended)
+	}
+	if got, err := tg.Get(ctx, c.ID); err != nil || got.State != target.Ended {
+		t.Fatal(got, err)
+	}
+}
+
+// What qits-system does not know, or refuses, maps onto the target's
+// errors.
+func TestRefusals(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	if _, err := tg.Get(ctx, "none"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := tg.Resize(ctx, "none", 1); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	for _, call := range []func() error{
+		func() error { _, err := tg.State(ctx, "none", "x"); return err },
+		func() error { _, err := tg.Log(ctx, "none", "x", ""); return err },
+		func() error { return tg.Cancel(ctx, "none", "x") },
+	} {
+		if err := call(); !errors.Is(err, target.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tg.Log(ctx, "none", "x", "-1"); err == nil {
+		t.Fatal("a bad cursor")
+	}
+	c, _ := tg.Start(ctx, target.Spec{OwnerRef: "o", WorkKey: "rel-a"})
+	for _, busy := range []error{leases.ErrExecBusy, leases.ErrExecLimit} {
+		f.err["StartExec"] = busy
+		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); !errors.Is(err, target.ErrBusy) {
+			t.Fatal(err)
+		}
+	}
+	f.err["StartExec"] = errors.New("down")
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil || errors.Is(err, target.ErrBusy) {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"ListExecs"} {
+		f.err[op] = errors.New("down")
+		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil {
+			t.Fatal(op)
+		}
+		f.err[op] = errors.New("down")
+		if _, err := tg.State(ctx, c.ID, "e"); err == nil {
+			t.Fatal(op)
+		}
+		f.err[op] = errors.New("down")
+		if _, err := tg.Log(ctx, c.ID, "e", ""); err == nil {
+			t.Fatal(op)
+		}
+		f.err[op] = errors.New("down")
+		if err := tg.Cancel(ctx, c.ID, "e"); err == nil {
+			t.Fatal(op)
+		}
+	}
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	f.err["ExecLogPage"] = &leases.Refused{Status: 404}
+	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	f.err["CancelExec"] = errors.New("down")
+	if err := tg.Cancel(ctx, c.ID, "e"); err == nil {
+		t.Fatal("cancel")
+	}
+	f.err["GetLease"] = errors.New("down")
+	if _, err := tg.Get(ctx, c.ID); err == nil {
+		t.Fatal("get")
+	}
+	f.err["CreateLease"] = errors.New("down")
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "p"}); err == nil {
+		t.Fatal("create")
+	}
+	// A live lease of the owner ref the list does not show, or a list that fails.
+	f.leases["lease-x"] = &leases.Lease{ID: "lease-x", OwnerRef: "q", State: leases.StateEnded}
+	f.leases["lease-y"] = &leases.Lease{ID: "lease-y", OwnerRef: "q", State: leases.StateRunning}
+	f.err["ListLeases"] = errors.New("down")
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "q"}); err == nil {
+		t.Fatal("list")
+	}
+	f.leases["lease-y"].State = leases.StateEnded
+	f.leases["lease-z"] = &leases.Lease{ID: "lease-z", OwnerRef: "r", State: leases.StateRunning}
+	f.err["CreateLease"] = &leases.Refused{Status: 409, Code: leases.CodeLeaseExists}
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "q"}); err == nil || !strings.Contains(err.Error(), "lists none") {
+		t.Fatal(err)
+	}
+}
