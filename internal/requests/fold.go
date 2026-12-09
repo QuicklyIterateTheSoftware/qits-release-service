@@ -109,7 +109,11 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	finished := now()
 
 	var box outbox
+	// landed is the new fold commit, when one landed: the review threads'
+	// anchors follow it once this write committed.
+	var landed string
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		landed = ""
 		cur, err := q.GetRequest(ctx, id)
 		if err != nil {
 			return err
@@ -177,6 +181,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 			return err
 		}
 		if after.MergedSha != nil && (cur.MergedSha == nil || *cur.MergedSha != *after.MergedSha) {
+			landed = *after.MergedSha
 			e := events.Changed{
 				ProjectID: after.ProjectID, RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestID: after.ID,
 				ReleaseRequestQualifiedID: after.QualifiedID, BackingBranch: after.FoldBranch, MergedSha: *after.MergedSha,
@@ -192,6 +197,11 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	box.send(ctx)
 	if mergeErr != nil {
 		s.log().Warn("a fold got no answer from the githost; it is folded again later", "request", r.QualifiedID, "error", mergeErr)
+	}
+	if landed != "" {
+		if err := s.reanchor(ctx, id, landed); err != nil {
+			s.log().Error("the review threads' anchors could not follow the fold; the next fold moves them", "request", r.QualifiedID, "error", err)
+		}
 	}
 	return retry, nil
 }

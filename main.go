@@ -43,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -169,7 +170,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
 		StartTimeout: cfg.StepStartTimeout,
 	}
-	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener()}
+	// The review threads (qits-3639): an unattended thread's ticket goes
+	// through qits-projects' work API with the service's own client.
+	rr.Work = projects.New(cfg.ProjectsURL, tokens)
+	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
 	// The shadow trigger (qits-3380): mirror every Java request, only while
 	// the setting is on.
 	if cfg.ShadowTrigger {

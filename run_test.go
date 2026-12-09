@@ -92,6 +92,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_RELEASE_GITHOST_URL":        "http://127.0.0.1:9",
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:9",
+		"QITS_RELEASE_PROJECTS_URL":       "http://127.0.0.1:9",
 		"QITS_RELEASE_SHADOW_TRIGGER":     "",
 	} {
 		t.Setenv(k, v)

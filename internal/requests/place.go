@@ -603,7 +603,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,
 	}
 	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameStateChanged, at, e) })
-	return nil
+	return s.announceEnded(ctx, q, r, previous, box)
 }
 
 // activeOf is the repository's active request: the oldest open one that is

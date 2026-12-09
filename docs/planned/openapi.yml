@@ -5,6 +5,103 @@
 openapi: 3.1.0
 components:
   schemas:
+    ReleaseThreadsDto:
+      type: object
+      properties:
+        threads:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseThreadDto"
+    ReleaseThreadDto:
+      type: object
+      properties:
+        id:
+          type: string
+        startedBy:
+          type: string
+        startedAt:
+          type: string
+        resolved:
+          type: boolean
+        resolvedBy:
+          type: string
+        resolvedAt:
+          type: string
+        anchor:
+          $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+        original:
+          $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+        unattendedTicket:
+          type: string
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseThreadCommentDto"
+    ReleaseThreadAnchorDto:
+      type: object
+      properties:
+        path:
+          type: string
+        lineStart:
+          type: integer
+        lineEnd:
+          type: integer
+        sha:
+          type: string
+        outdated:
+          type: boolean
+    ReleaseThreadCommentDto:
+      type: object
+      properties:
+        id:
+          type: string
+        author:
+          type: string
+        body:
+          type: string
+        createdAt:
+          type: string
+        editedAt:
+          type: string
+        revision:
+          type: integer
+        read:
+          type: boolean
+    StartReleaseThread:
+      type: object
+      required:
+        - body
+      properties:
+        body:
+          type: string
+        anchor:
+          type: object
+          required:
+            - path
+            - lineStart
+          properties:
+            path:
+              type: string
+            lineStart:
+              type: integer
+              minimum: 1
+            lineEnd:
+              type: integer
+              minimum: 1
+    ReleaseThreadCommentWrite:
+      type: object
+      required:
+        - body
+      properties:
+        body:
+          type: string
+    ReleaseThreadResolve:
+      type: object
+      required:
+        - resolved
+      properties:
+        resolved:
+          type: boolean
     ShadowSide:
       type: object
       description: "One flow's request in a shadow pair. Every field is null while it is not known."
@@ -255,6 +352,10 @@ components:
           items:
             type: string
         eligibleRequirementIds:
+          type: array
+          items:
+            type: string
+        unresolvedThreads:
           type: array
           items:
             type: string
@@ -1448,7 +1549,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/approve:
     post:
       summary: "Approve this request's current fold, satisfying what the caller may satisfy"
-      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person, agent (an agent of the request's own project) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. The fold's build must be green already: a fold whose build has not passed is a 409 (stricter than Java, which takes an approval before the build). The gate is re-asked immediately, so the fold is READY on the click. 409 also for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, and for one whose requirements are all satisfied already. 403 when the caller holds no role an open requirement admits, or is one of the request's authors where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an agent is its own workspace token carrying its project. Asserted identity headers, service clients and qits:system answer 403."
+      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person, agent (an agent of the request's own project) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. The fold's build must be green already: a fold whose build has not passed is a 409 (stricter than Java, which takes an approval before the build). The gate is re-asked immediately, so the fold is READY on the click. 409 also for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, and for one whose requirements are all satisfied already. 403 when the caller holds no role an open requirement admits, or is one of the request's authors where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an agent is its own workspace token carrying its project. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
       operationId: approveReleaseRequest
       parameters:
         - name: repoId
@@ -2312,6 +2413,252 @@ paths:
             - qits:admin-agent
             - qits:desk-admin
             - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/threads:
+    get:
+      summary: "The request's review threads, unread comments only unless includeRead"
+      description: "New with qits-3639; Java has no review threads. Each thread with its anchor (where it stands on the current fold, outdated once its lines were edited), the anchor it was started with (original), and its comments. Without includeRead=true only the comments the caller has not read at their revision are listed, and threads with none are left out; every comment listed is marked read for the caller at its revision. An edited comment shows editedAt and its revision, and is unread again for everyone but its author."
+      operationId: listReleaseRequestThreads
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: includeRead
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseThreadsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+    post:
+      summary: "Start a review thread with its first comment"
+      description: "New with qits-3639. The thread may be anchored to path:lineStart[-lineEnd] of the request's current fold: 400 when the path is no file of that fold or the lines are not in it, 409 when the request has no fold yet or folded again meanwhile, and for a request that is no longer open. An unresolved thread blocks approval (THREADS_UNRESOLVED) and holds the approval gate. ReleaseRequestThreadCommented goes out with its recipients."
+      operationId: startReleaseRequestThread
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartReleaseThread"
+        required: true
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseThreadDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments:
+    post:
+      summary: "Reply on a review thread"
+      description: "New with qits-3639. 409 for a request that is no longer open. ReleaseRequestThreadCommented goes out with its recipients."
+      operationId: addReleaseRequestThreadComment
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: threadId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseThreadCommentWrite"
+        required: true
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseThreadCommentDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments/{commentId}:
+    patch:
+      summary: "Edit a comment of a review thread: its author only"
+      description: "New with qits-3639. 403 for anyone but the comment's author. The revision grows by one, editedAt is set, and the comment is unread again for everyone else; ReleaseRequestThreadCommented goes out with edited true."
+      operationId: editReleaseRequestThreadComment
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: threadId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseThreadCommentWrite"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseThreadCommentDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved:
+    put:
+      summary: "Resolve a review thread, or open it again"
+      description: "New with qits-3639. A person, the delivery desk of the request's project or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
+      operationId: setReleaseRequestThreadResolved
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: threadId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseThreadResolve"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseThreadDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
             - qits:agent
   /release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides:
     post:

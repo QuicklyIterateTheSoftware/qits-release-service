@@ -81,6 +81,7 @@ const (
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
 	taskShadow     = "qits-3380" // the shadow run's comparison
+	taskThreads    = "qits-3639" // review threads on a request
 )
 
 // Prefix is where the REST API is served.
@@ -147,6 +148,14 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "POST", Path: request + "/{requestId}/automations/waivers", Roles: gateKeepers, Task: taskAutomation},
 	{Method: "PUT", Path: request + "/{requestId}/deploy-hold", Roles: holders, Task: taskRelease},
 	{Method: "GET", Path: request + "/{requestId}/artifacts", Roles: callers, Task: taskRelease},
+	// Review threads (qits-3639) have no Java equivalent: no Java
+	// controller serves them, and nothing is ported. They take approve's
+	// roles: people and agents, no machine.
+	{Method: "GET", Path: request + "/{requestId}/threads", Roles: approvers, Task: taskThreads},
+	{Method: "POST", Path: request + "/{requestId}/threads", Roles: approvers, Task: taskThreads},
+	{Method: "POST", Path: request + "/{requestId}/threads/{threadId}/comments", Roles: approvers, Task: taskThreads},
+	{Method: "PATCH", Path: request + "/{requestId}/threads/{threadId}/comments/{commentId}", Roles: approvers, Task: taskThreads},
+	{Method: "PUT", Path: request + "/{requestId}/threads/{threadId}/resolved", Roles: approvers, Task: taskThreads},
 }}
 
 // ProjectReleaseRequestsController: a project's release requests, across

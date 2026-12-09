@@ -88,6 +88,8 @@ type Githost interface {
 	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
 	Diff(ctx context.Context, repoID, commit, base, path string) (githost.FileDiff, error)
+	// DiffFrom is Diff of a file that was oldPath in base (qits-3639).
+	DiffFrom(ctx context.Context, repoID, commit, base, path, oldPath string) (githost.FileDiff, error)
 	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
 	SubmoduleDiff(ctx context.Context, repoID, commit, base, path, file string) (githost.FileDiff, error)
 	// DeleteBranch deletes an ended request's refs.
@@ -107,6 +109,9 @@ type Service struct {
 	Automations Automations
 	Downstream  Downstream
 	Releaser    Releaser
+	// Work files the ticket of a review thread nobody could be told about
+	// (qits-3639); nil files none.
+	Work Work
 
 	// The release (qits-3379). Releases is the githost's release writes;
 	// nil plans no release. ShadowRun says the service runs in shadow (the
@@ -129,6 +134,9 @@ type Problem struct {
 	Status  int
 	Code    string
 	Message string
+	// Error is the code of a refusal the Java services raise as a
+	// CodedRefusalException, answered as {"message", "error"}.
+	ErrorCode string
 }
 
 func (p *Problem) Error() string { return p.Message }

@@ -26,11 +26,13 @@ import (
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
 	"qits.wohlben.eu/qits-release-service/docs"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -64,12 +66,62 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: requests.ListenerID, Names: []string{requests.NamePublishCommit, requests.NameDeleteBranch}},
 				{ConsumerID: requests.DeploymentsListenerID, Names: []string{requests.NameDeploymentActive, requests.NameDeploymentFailed}},
 				{ConsumerID: shadow.ListenerID, Names: shadow.Names},
+				// The review threads (qits-3639).
+				{ConsumerID: requests.UnattendedListenerID, Names: []string{requests.NameThreadUnattended}},
+				{ConsumerID: requests.ReadsGCListenerID, Names: []string{requests.NameAgentRemoved}},
 			},
 		}),
 		githostPact(t),
 		idpTokensPact(t),
 		systemPact(t),
+		projectsPact(t),
 	}
+}
+
+// projectsClient is the call site of the calls to qits-projects' work API.
+const projectsClient = "internal/projects.Client.do"
+
+// projectsPact is this service's calls to qits-projects' work API, from its
+// golden masters (qits-3639): the MAINTENANCE ticket of a review thread no
+// agent could be told about, and a later comment on it. The ticket's body is
+// the one this service sends; the project comes from the provider state.
+func projectsPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
+	on := func(base string) *projects.Client { return &projects.Client{BaseURL: base, HTTP: http.DefaultClient} }
+	trigger := contracts.OnEvent(requests.NameThreadUnattended)
+	const state = "a project exists"
+	op, err := gm.Operation(state, "createWork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := func(project string) projects.Ticket {
+		return projects.Ticket{Archetype: "TICKET", Project: project, TicketType: "MAINTENANCE",
+			Title:       "Review thread on ci-rr-1 reaches no agent (thread 0193b2c4-0000-7000-8000-000000000001)",
+			Impetus:     "tok-workspace-agent-1 commented on review thread 0193b2c4-0000-7000-8000-000000000001 of release request ci-rr-1, and no agent behind the anchored branches could be told.",
+			Description: "Release request ci-rr-1 has an unresolved review thread.\n\n> Is this right?"}
+	}
+	t0 := ticket(op.Params["projectId"])
+	body, err := json.Marshal(map[string]any{"archetype": t0.Archetype,
+		"project":    matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
+		"ticketType": t0.TicketType, "title": t0.Title, "impetus": t0.Impetus, "description": t0.Description})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := "tok-workspace-agent-1 commented on review thread 0193b2c4-0000-7000-8000-000000000001 of ci-rr-1.\n\n> Still open?"
+	commentBody, _ := json.Marshal(map[string]string{"body": comment})
+	return gm.Pact(t, "qits-release-service", nil,
+		contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "createWork", Client: projectsClient,
+			Consumes: []string{"qualifiedId"}, Body: body, BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base).CreateTicket(ctx, ticket(op.Params["projectId"]))
+				return err
+			}},
+		contracts.GoldenRow{Trigger: trigger, State: "a ticket with a comment", OperationID: "addWorkComment", Client: projectsClient,
+			Body: commentBody, BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return on(base).Comment(ctx, op.Params["qualifiedId"], comment)
+			}},
+	)
 }
 
 // systemCalls are the qits-system calls of internal/system, made through

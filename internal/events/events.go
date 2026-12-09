@@ -44,6 +44,14 @@ const (
 	// NameSoftwareRelease is one artifact a release published (feature
 	// qits-3379): qits-ci's SoftwareRelease, one event per artifact.
 	NameSoftwareRelease = "SoftwareRelease"
+
+	// The review threads' events (qits-3639) are new; the Java flow has
+	// none. NameThreadCommented goes out once per comment write (a new
+	// thread, a reply, an edit), NameThreadResolved once per toggle, and
+	// once with requestEnded for every unresolved thread of a request that
+	// ended.
+	NameThreadCommented = "ReleaseRequestThreadCommented"
+	NameThreadResolved  = "ReleaseRequestThreadResolved"
 )
 
 // Names are every name this service publishes. A test holds the list to
@@ -51,6 +59,7 @@ const (
 var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
+	NameThreadCommented, NameThreadResolved,
 }
 
 // Release is SCMRelease, field for field as Java's (qits-projects
@@ -277,6 +286,72 @@ type ApprovalRequirementChanged struct {
 	Authors                   []string `json:"authors"`
 	State                     string   `json:"state"`
 	ChangedAt                 string   `json:"changedAt"`
+}
+
+// ThreadCommented is ReleaseRequestThreadCommented: one comment write on a
+// review thread (qits-3639). Excerpt is the comment's first 200 characters,
+// untrusted text. Recipients are every principal to tell, the author left
+// out, one entry per principal with each rule that names it (starter,
+// participant, mention, anchor); a mention counts there only when it names
+// a principal literally, roster names and @desk are left to the consumers,
+// which read Mentions. AnchorBranches are the fold's sources whose change
+// covers the anchored lines.
+type ThreadCommented struct {
+	ProjectID                 string         `json:"projectId"`
+	RepoID                    string         `json:"repoId"`
+	RepoName                  string         `json:"repoName"`
+	RequestID                 string         `json:"requestId"`
+	ReleaseRequestQualifiedID string         `json:"releaseRequestQualifiedId"`
+	ThreadID                  string         `json:"threadId"`
+	CommentID                 string         `json:"commentId"`
+	Revision                  int            `json:"revision"`
+	First                     bool           `json:"first"`
+	Edited                    bool           `json:"edited"`
+	Author                    string         `json:"author"`
+	StartedBy                 string         `json:"startedBy"`
+	Anchor                    *ThreadAnchor  `json:"anchor"`
+	Excerpt                   string         `json:"excerpt"`
+	Mentions                  []string       `json:"mentions"`
+	Recipients                []Recipient    `json:"recipients"`
+	AnchorBranches            []AnchorBranch `json:"anchorBranches"`
+}
+
+// ThreadAnchor is where a thread stands in the request's current fold.
+type ThreadAnchor struct {
+	Path      string `json:"path"`
+	LineStart int    `json:"lineStart"`
+	LineEnd   int    `json:"lineEnd"`
+	Outdated  bool   `json:"outdated"`
+}
+
+// Recipient is one principal a comment is told to, and why.
+type Recipient struct {
+	Principal string   `json:"principal"`
+	Rules     []string `json:"rules"`
+}
+
+// AnchorBranch is a source of the fold whose change covers the anchored
+// lines: who added it, and the work item a ticket/ or epic/ branch names
+// ("" otherwise).
+type AnchorBranch struct {
+	Branch          string `json:"branch"`
+	AddedBy         string `json:"addedBy"`
+	WorkQualifiedID string `json:"workQualifiedId"`
+}
+
+// ThreadResolved is ReleaseRequestThreadResolved: a thread was resolved or
+// opened again (By is the principal, "" for the platform), or its request
+// ended while it was unresolved (RequestEnded, Resolved false).
+type ThreadResolved struct {
+	ProjectID                 string `json:"projectId"`
+	RepoID                    string `json:"repoId"`
+	RequestID                 string `json:"requestId"`
+	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
+	ThreadID                  string `json:"threadId"`
+	StartedBy                 string `json:"startedBy"`
+	Resolved                  bool   `json:"resolved"`
+	By                        string `json:"by"`
+	RequestEnded              bool   `json:"requestEnded"`
 }
 
 // Instant writes t as Java's Instant.toString does: UTC, and the fraction

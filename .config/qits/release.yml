@@ -22,7 +22,9 @@ artifacts:
 #   githost's Go golden masters. The githost's file diff is not pacted: it is recorded only
 #   without a parent, and this service always sends one. The qits-system calls of internal/system
 #   (the request's work volume and its steps' RELEASE leases), built with qits-system-golib's
-#   leasepact from qits-system's Go golden masters.
+#   leasepact from qits-system's Go golden masters. The work API calls of internal/projects (the
+#   ticket and comments of an unattended review thread, qits-3639), from qits-projects' Go golden
+#   masters.
 contracts:
   application: qits-release
   pacts:
@@ -30,3 +32,4 @@ contracts:
     qits-events-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
     qits-system-service: { packages: [maven] }
+    qits-projects-service: { packages: [maven] }

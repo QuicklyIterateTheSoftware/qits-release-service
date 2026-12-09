@@ -277,11 +277,25 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 		return r, err
 	}
 	gates[KindApproval] = st.gate()
-	switch st.state {
-	case ApprovalDeclined:
+	if st.state == ApprovalDeclined {
 		after.State, after.Detail = Rejected, ptr(st.declined)
 		return after, nil
-	case ApprovalWaiting:
+	}
+	// An unresolved review thread holds the approval gate PENDING, a fold
+	// that needs no approval too (qits-3639).
+	threads, err := q.ListUnresolvedThreads(ctx, r.ID)
+	if err != nil {
+		return r, err
+	}
+	if len(threads) > 0 {
+		why := unresolvedReason(len(threads))
+		if st.state == ApprovalWaiting {
+			why = st.open() + "; " + why
+		}
+		gates[KindApproval] = Gate{GatePending, "Waiting for approval: " + why + "."}
+		return wait("Waiting for approval of " + short(sha) + ": " + why)
+	}
+	if st.state == ApprovalWaiting {
 		return wait("Waiting for approval of " + short(sha) + ": " + st.open())
 	}
 	others, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: r.RepoID, States: []string{Ready}})

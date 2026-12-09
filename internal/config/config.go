@@ -41,6 +41,10 @@ type Config struct {
 	// GithostURL is the githost's origin (QITS_RELEASE_GITHOST_URL, else
 	// https://githost.qits.<QITS_DOMAIN>). Without either the start stops.
 	GithostURL string
+	// ProjectsURL is qits-projects' origin (QITS_RELEASE_PROJECTS_URL, else
+	// https://projects.qits.<QITS_DOMAIN>): the work API the review threads
+	// file their unattended tickets through (qits-3639).
+	ProjectsURL string
 	// FoldInterval is how often the folder retries the folds still owed
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
@@ -174,6 +178,9 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
 	}
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
+		return Config{}, err
+	}
+	if c.ProjectsURL, err = origin("QITS_RELEASE_PROJECTS_URL", "projects"); err != nil {
 		return Config{}, err
 	}
 	c.EventPrefix = ShadowPrefix

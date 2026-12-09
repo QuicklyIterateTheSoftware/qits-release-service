@@ -410,6 +410,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if err := gatesView(ctx, q, r, &v); err != nil {
 			return nil, err
 		}
+		if err := threadsView(ctx, q, r, &v); err != nil {
+			return nil, err
+		}
 		if err := releaseView(ctx, q, r, &v); err != nil {
 			return nil, err
 		}

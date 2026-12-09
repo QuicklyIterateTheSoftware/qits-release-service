@@ -24,6 +24,7 @@ func set(t *testing.T) {
 	t.Setenv("QITS_ARTIFACTS_CLI_PACKAGE", "")
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
+	t.Setenv("QITS_RELEASE_PROJECTS_URL", "")
 	unset(t, "QITS_EVENTSTREAM_NAME_PREFIX")
 	unset(t, "QITS_RELEASE_SHADOW_TRIGGER")
 	t.Setenv("QITS_DOMAIN", "example.test")
@@ -46,7 +47,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
 		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.ShadowHold != 2*time.Hour || c.Domain != "example.test" || c.CLIPackage != "" ||
-		c.GithostURL != "https://githost.qits.example.test" || c.EventPrefix != ShadowPrefix || c.ShadowTrigger {
+		c.GithostURL != "https://githost.qits.example.test" || c.ProjectsURL != "https://projects.qits.example.test" || c.EventPrefix != ShadowPrefix || c.ShadowTrigger {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -54,6 +55,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
 	set(t)
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "http://dev-qits-githost:8080/")
+	t.Setenv("QITS_RELEASE_PROJECTS_URL", "http://dev-qits-projects:8080")
 	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "shadow.")
 	t.Setenv("QITS_RELEASE_FOLD_INTERVAL", "5s")
 	t.Setenv("QITS_RELEASE_STEP_INTERVAL", "2s")
@@ -67,7 +69,7 @@ func TestLoadReadsTheGithostAndThePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.GithostURL != "http://dev-qits-githost:8080" || c.EventPrefix != "shadow." || c.FoldInterval != 5*time.Second ||
+	if c.GithostURL != "http://dev-qits-githost:8080" || c.ProjectsURL != "http://dev-qits-projects:8080" || c.EventPrefix != "shadow." || c.FoldInterval != 5*time.Second ||
 		c.StepInterval != 2*time.Second || c.StepStartTimeout != 10*time.Minute || c.ShadowHold != 30*time.Minute || c.CLIPackage != "qits-cli" || c.CLIVersion != "2026.1208.1" ||
 		c.Runner != RunnerPipeline || c.PreparerExecs != 8 {
 		t.Fatalf("%+v", c)
@@ -99,6 +101,7 @@ func TestLoadRefusesABadGithostOrPrefix(t *testing.T) {
 		{"QITS_DOMAIN", "", "QITS_RELEASE_GITHOST_URL"},
 		{"QITS_RELEASE_GITHOST_URL", "githost:8080", "QITS_RELEASE_GITHOST_URL"},
 		{"QITS_RELEASE_GITHOST_URL", "https://githost/?x=1", "QITS_RELEASE_GITHOST_URL"},
+		{"QITS_RELEASE_PROJECTS_URL", "projects:8080", "QITS_RELEASE_PROJECTS_URL"},
 		{"QITS_EVENTSTREAM_NAME_PREFIX", "1shadow", "QITS_EVENTSTREAM_NAME_PREFIX"},
 		{"QITS_EVENTSTREAM_NAME_PREFIX", "sha dow", "QITS_EVENTSTREAM_NAME_PREFIX"},
 		{"QITS_RELEASE_FOLD_INTERVAL", "never", "QITS_RELEASE_FOLD_INTERVAL"},

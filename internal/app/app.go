@@ -54,6 +54,9 @@ type Deps struct {
 type Problem struct {
 	Message string `json:"message"`
 	Code    string `json:"code,omitempty"`
+	// Error is the code of a coded refusal, as the Java services' ApiError
+	// names it ({"message", "error"}).
+	Error string `json:"error,omitempty"`
 }
 
 // JSON writes v as a JSON response with status.

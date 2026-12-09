@@ -129,7 +129,8 @@ func text(p *string) string {
 // none hears a name this service publishes under the shadow prefix; the
 // shadow listener hears only the Java and qits-ci names.
 func TestNoListenerHearsAShadowEvent(t *testing.T) {
-	own := []eventstream.Listener{(&requests.Service{}).Listener(), (&shadow.Service{}).Listener()}
+	rs := &requests.Service{}
+	own := []eventstream.Listener{rs.Listener(), (&shadow.Service{}).Listener(), rs.DeploymentsListener(), rs.UnattendedListener(), rs.ReadsGCListener()}
 	for _, l := range own {
 		for _, name := range l.Names {
 			if strings.HasPrefix(name, config.ShadowPrefix) || name == "*" {

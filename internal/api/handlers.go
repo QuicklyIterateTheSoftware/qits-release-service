@@ -26,38 +26,43 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		h.shadow.DB = s.DB
 	}
 	return map[string]http.Handler{
-		"POST " + request:                                                h.serve(h.open),
-		"GET " + request:                                                 h.serve(h.list),
-		"GET " + request + "/{requestId}":                                h.serve(h.get),
-		"POST " + request + "/{requestId}/sources":                       h.serve(h.join),
-		"POST " + request + "/{requestId}/sources/priority":              h.serve(h.priority),
-		"POST " + request + "/{requestId}/sources/move":                  h.serve(h.move),
-		"POST " + request + "/{requestId}/withdraw":                      h.serve(h.withdraw),
-		"GET " + request + "/{requestId}/commits":                        h.serve(h.commits),
-		"GET " + request + "/{requestId}/changes":                        h.serve(h.changes),
-		"GET " + request + "/{requestId}/changes/diff":                   h.serve(h.diff),
-		"GET " + request + "/{requestId}/changes/submodule":              h.serve(h.submodule),
-		"GET " + request + "/{requestId}/changes/submodule/diff":         h.serve(h.submoduleDiff),
-		"GET " + request + "/{requestId}/checkout":                       h.serve(h.checkout),
-		"GET " + request + "/{requestId}/steps":                          h.serve(h.steps),
-		"GET " + request + "/{requestId}/pipelines":                      h.serve(h.pipelines),
-		"GET " + request + "/{requestId}/steps/{stepRunId}/log":          h.serve(h.stepLog),
-		"POST " + request + "/{requestId}/approve":                       h.serve(h.decide(requests.DecisionApproved)),
-		"POST " + request + "/{requestId}/decline":                       h.serve(h.decide(requests.DecisionDeclined)),
-		"GET " + request + "/{requestId}/approval-eligibility":           h.serve(h.eligibility),
-		"GET " + request + "/{requestId}/approvals":                      h.serve(h.approvals),
-		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":        h.serve(h.rerun),
-		"PUT " + request + "/{requestId}/deploy-hold":                    h.serve(h.deployHold),
-		"GET " + request + "/{requestId}/artifacts":                      h.serve(h.artifacts),
-		"POST " + request + "/{requestId}/upstream-overrides":            h.serve(h.override),
-		"GET " + request + "/{requestId}/automations":                    h.serve(h.automations),
-		"POST " + request + "/{requestId}/automations/{kind}/runs":       h.serve(h.regenerate),
-		"POST " + request + "/{requestId}/automations/waivers":           h.serve(h.waive),
-		"GET " + request + "/{requestId}/dependency-changes":             h.serve(h.dependencyChanges),
-		"GET " + Prefix + "/projects/{projectId}/release-requests":       h.serve(h.projectList),
-		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}": h.serve(h.projectGet),
-		"GET " + Prefix + "/shadow/requests":                             h.serve(h.shadowPairs),
-		"GET " + Prefix + "/shadow/summary":                              h.serve(h.shadowSummary),
+		"POST " + request:                                                           h.serve(h.open),
+		"GET " + request:                                                            h.serve(h.list),
+		"GET " + request + "/{requestId}":                                           h.serve(h.get),
+		"POST " + request + "/{requestId}/sources":                                  h.serve(h.join),
+		"POST " + request + "/{requestId}/sources/priority":                         h.serve(h.priority),
+		"POST " + request + "/{requestId}/sources/move":                             h.serve(h.move),
+		"POST " + request + "/{requestId}/withdraw":                                 h.serve(h.withdraw),
+		"GET " + request + "/{requestId}/commits":                                   h.serve(h.commits),
+		"GET " + request + "/{requestId}/changes":                                   h.serve(h.changes),
+		"GET " + request + "/{requestId}/changes/diff":                              h.serve(h.diff),
+		"GET " + request + "/{requestId}/changes/submodule":                         h.serve(h.submodule),
+		"GET " + request + "/{requestId}/changes/submodule/diff":                    h.serve(h.submoduleDiff),
+		"GET " + request + "/{requestId}/checkout":                                  h.serve(h.checkout),
+		"GET " + request + "/{requestId}/steps":                                     h.serve(h.steps),
+		"GET " + request + "/{requestId}/pipelines":                                 h.serve(h.pipelines),
+		"GET " + request + "/{requestId}/steps/{stepRunId}/log":                     h.serve(h.stepLog),
+		"POST " + request + "/{requestId}/approve":                                  h.serve(h.decide(requests.DecisionApproved)),
+		"POST " + request + "/{requestId}/decline":                                  h.serve(h.decide(requests.DecisionDeclined)),
+		"GET " + request + "/{requestId}/approval-eligibility":                      h.serve(h.eligibility),
+		"GET " + request + "/{requestId}/approvals":                                 h.serve(h.approvals),
+		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":                   h.serve(h.rerun),
+		"PUT " + request + "/{requestId}/deploy-hold":                               h.serve(h.deployHold),
+		"GET " + request + "/{requestId}/artifacts":                                 h.serve(h.artifacts),
+		"POST " + request + "/{requestId}/upstream-overrides":                       h.serve(h.override),
+		"GET " + request + "/{requestId}/automations":                               h.serve(h.automations),
+		"POST " + request + "/{requestId}/automations/{kind}/runs":                  h.serve(h.regenerate),
+		"POST " + request + "/{requestId}/automations/waivers":                      h.serve(h.waive),
+		"GET " + request + "/{requestId}/dependency-changes":                        h.serve(h.dependencyChanges),
+		"GET " + request + "/{requestId}/threads":                                   h.serve(h.threads),
+		"POST " + request + "/{requestId}/threads":                                  h.serve(h.startThread),
+		"POST " + request + "/{requestId}/threads/{threadId}/comments":              h.serve(h.reply),
+		"PATCH " + request + "/{requestId}/threads/{threadId}/comments/{commentId}": h.serve(h.editComment),
+		"PUT " + request + "/{requestId}/threads/{threadId}/resolved":               h.serve(h.resolved),
+		"GET " + Prefix + "/projects/{projectId}/release-requests":                  h.serve(h.projectList),
+		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
+		"GET " + Prefix + "/shadow/requests":                                        h.serve(h.shadowPairs),
+		"GET " + Prefix + "/shadow/summary":                                         h.serve(h.shadowSummary),
 	}
 }
 
@@ -435,7 +440,7 @@ func (h handlers) serve(fn func(*http.Request) (int, any, error)) http.Handler {
 		var p *requests.Problem
 		switch {
 		case errors.As(err, &p):
-			app.JSON(w, p.Status, app.Problem{Message: p.Message, Code: p.Code})
+			app.JSON(w, p.Status, app.Problem{Message: p.Message, Code: p.Code, Error: p.ErrorCode})
 		case errors.Is(err, requests.ErrGithost):
 			h.log.Warn("the githost could not be read", "path", r.URL.Path, "error", err)
 			app.JSON(w, http.StatusServiceUnavailable, app.Problem{Message: "The githost could not be read; ask again shortly.", Code: "GITHOST_UNAVAILABLE"})
@@ -480,4 +485,75 @@ func (h handlers) deployHold(r *http.Request) (int, any, error) {
 func (h handlers) artifacts(r *http.Request) (int, any, error) {
 	v, err := h.s.Artifacts(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
 	return http.StatusOK, v, err
+}
+
+// The review threads (qits-3639): new, no Java controller serves them.
+type (
+	threadBody struct {
+		Body   string                `json:"body"`
+		Anchor *requests.AnchorAsked `json:"anchor"`
+	}
+	commentBody struct {
+		Body string `json:"body"`
+	}
+	resolvedBody struct {
+		Resolved *bool `json:"resolved"`
+	}
+	threadsAnswer struct {
+		Threads []requests.ThreadView `json:"threads"`
+	}
+)
+
+// threads lists the threads, unread comments only unless includeRead=true,
+// and marks what it lists read for the caller.
+func (h handlers) threads(r *http.Request) (int, any, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("includeRead"))
+	include := false
+	if raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("includeRead is true or false, not %q.", raw)}
+		}
+		include = b
+	}
+	t, err := h.s.Threads(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), include, requests.CallerFrom(r.Context()))
+	return http.StatusOK, threadsAnswer{t}, err
+}
+
+func (h handlers) startThread(r *http.Request) (int, any, error) {
+	var b threadBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	t, err := h.s.StartThread(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Body, b.Anchor, requests.CallerFrom(r.Context()))
+	return http.StatusCreated, t, err
+}
+
+func (h handlers) reply(r *http.Request) (int, any, error) {
+	var b commentBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	c, err := h.s.Reply(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), b.Body, requests.CallerFrom(r.Context()))
+	return http.StatusCreated, c, err
+}
+
+func (h handlers) editComment(r *http.Request) (int, any, error) {
+	var b commentBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	c, err := h.s.EditComment(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), r.PathValue("commentId"),
+		b.Body, requests.CallerFrom(r.Context()))
+	return http.StatusOK, c, err
+}
+
+func (h handlers) resolved(r *http.Request) (int, any, error) {
+	var b resolvedBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	t, err := h.s.SetResolved(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), b.Resolved,
+		requests.CallerFrom(r.Context()))
+	return http.StatusOK, t, err
 }

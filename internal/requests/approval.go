@@ -79,6 +79,18 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 		if cur.MergedSha == nil || *cur.MergedSha != *r.MergedSha {
 			return refuse(http.StatusConflict, "Release request %s moved while its requirements were read; re-read it and %s the fold it is on.", r.QualifiedID, verb)
 		}
+		// An unresolved review thread blocks approval (qits-3639), read
+		// under the lock that resolving takes too.
+		if decision == DecisionApproved {
+			open, err := unresolvedOf(ctx, q, r.ID)
+			if err != nil {
+				return err
+			}
+			if len(open) > 0 {
+				return &Problem{Status: http.StatusConflict, ErrorCode: CodeThreadsUnresolved, Message: fmt.Sprintf(
+					"Release request %s has %s; resolve them before approving: %s.", r.QualifiedID, unresolvedReason(len(open)), strings.Join(open, "; "))}
+			}
+		}
 		if len(reqs) == 0 {
 			return refuse(http.StatusConflict, "Release request %s needs no approval, so there is nothing here to %s.", r.QualifiedID, verb)
 		}
@@ -235,6 +247,11 @@ type Eligibility struct {
 	Viewer                 *string  `json:"viewer"`
 	HeldRoles              []string `json:"heldRoles"`
 	EligibleRequirementIDs []string `json:"eligibleRequirementIds"`
+	// UnresolvedThreads (new, qits-3639) are the request's unresolved
+	// review threads, one sentence each; while there is one, the live
+	// requirement threads-resolved is open, and it is eligible for a
+	// caller who may resolve every one of them.
+	UnresolvedThreads []string `json:"unresolvedThreads"`
 }
 
 // EligibilityOf answers the caller's approval roles on the request and
@@ -247,9 +264,12 @@ func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Calle
 	if err != nil {
 		return Eligibility{}, err
 	}
-	e := Eligibility{HeldRoles: []string{}, EligibleRequirementIDs: []string{}}
+	e := Eligibility{HeldRoles: []string{}, EligibleRequirementIDs: []string{}, UnresolvedThreads: []string{}}
 	if c.Principal != "" {
 		e.Viewer = ptr(c.Principal)
+	}
+	if err := threadsEligibility(ctx, q, r, c, &e); err != nil {
+		return e, err
 	}
 	a, ok := c.approverOf()
 	if !ok {
