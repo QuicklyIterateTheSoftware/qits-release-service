@@ -24,6 +24,7 @@ type fake struct {
 	err       map[string]error
 	logCursor int64
 	ended     []string
+	created   []leases.CreateLease
 }
 
 func newFake() *fake {
@@ -47,6 +48,7 @@ func (f *fake) CreateLease(_ context.Context, req leases.CreateLease) (leases.Le
 			return leases.Lease{}, &leases.Refused{Op: "create", Status: 409, Code: leases.CodeLeaseExists}
 		}
 	}
+	f.created = append(f.created, req)
 	f.n++
 	zero := 0
 	l := &leases.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: req.OwnerRef, WorkKey: req.WorkKey, State: leases.StateQueued,
@@ -250,6 +252,18 @@ func TestARequestLease(t *testing.T) {
 	}
 	if again, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img"}); err != nil || again.ID != c.ID {
 		t.Fatal(again, err)
+	}
+	// The lease names the request's repository, so the runner mounts the
+	// node git mirror's objects of it (qits-3545); without one, none.
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img", ProjectID: "p-1", Repository: "qits-x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.created[len(f.created)-1]; got.ProjectID != "p-1" || got.Repository == nil ||
+		*got.Repository != (leases.LeaseRepository{ProjectID: "p-1", Name: "qits-x"}) {
+		t.Fatalf("created %+v", got)
+	}
+	if f.created[0].Repository != nil || f.created[0].ProjectID != "" {
+		t.Fatalf("a lease without a repository names one: %+v", f.created[0])
 	}
 	f.leases[c.ID].State = leases.StateGranted
 	if got, err := tg.Get(ctx, c.ID); err != nil || got.State != target.Starting {

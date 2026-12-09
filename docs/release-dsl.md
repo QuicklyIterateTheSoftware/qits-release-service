@@ -144,49 +144,55 @@ only), may push nothing, and reaches every other API that admits `qits:ci-run`. 
 one repository needs qits-idp to grant a repository claim and a read-only role, and the githost to
 check them on reads.
 
-The volume is written by steps that run the repository's code, so the checkout trusts nothing on
-it while the token is in reach. It fetches into a new repository in the container's `/tmp`, which
-reads the object store as data only (an alternate) and runs nothing from the volume, then copies
-the new packs into the store. Then, in a new process without the token, it checks the store
-(`config`, `HEAD`, no `hooks` or `info`, no alternates, the `worktrees/*` admin files) and the
-worktrees' `.git` links against what qits-release writes. A difference is put back and the step
-stops with exit 3; qits-release runs it again. Every git call runs with no system or user config,
-hooks, fsmonitor and ssh off, the `file` and `ext` protocols refused and every credential helper
-cleared; the fetch names the step's helper alone.
+The volume, the store and every step are trusted (owner ruling 2026-12-09): the checkout fetches
+straight into the store and moves the worktree there. Hygiene stays: the token reaches git only
+through the prologue's credential helper, which answers for the githost alone, and never lands on a
+command line, in the volume or in a log. Every git call runs with no system or user config.
 
 **The node's git mirror first** (qits-3377). Where the target keeps a git mirror, the runner gives a
 release lease `QITS_NODE_GIT_URL=http://<gateway>:47380/git/` while the mirror's git part is healthy
 and reached from the lease network. The checkout takes it only in that shape (any other value is
 ignored and logged). It then fetches the worktree's branch — or the mirror's default branch where
-the mirror lacks it — from `<mirror>/git/<project>/<name>` into a second repository in `/tmp`,
-before the githost fetch. That fetch runs under `env -i`: no `QITS_TOKEN`, no `GIT_CONFIG_*` naming
-the credential helper, every helper cleared, `http` allowed for that call alone, no redirect
-followed, `fetch.fsckObjects` and `transfer.fsckObjects` on, and a stall limit of 10 s and a total
-limit of 120 s. The githost fetch then names the mirror's objects as a second alternate and its tip
-as a "have", so it sends only what the mirror lacks; the step logs "fetched N objects from the node
-mirror, then M from the git host". The githost stays the source of truth: when its branch does not
-lead to the commit asked for, the mirror's objects are dropped and the commit is fetched from the
-githost, or refused. A mirror that is down, slow, lacks the repository or answers garbage costs
-only time. The mirror's packs are copied into the store only when they were used.
+the mirror lacks it — from `<mirror>/git/<project>/<name>` into the store, before the githost fetch,
+with no credential, no redirect followed, a stall limit of 10 s and a total limit of 120 s. The
+githost fetch that follows sends only what the mirror lacked; the step logs "fetched N objects from
+the node mirror, then M from the git host". A mirror that is down, slow, lacks the repository or
+answers garbage costs only time. Objects are named by their content, so a mirror's extra objects
+change nothing that is checked out.
+
+**The store borrows the node mirror's objects** (qits-3545). A RELEASE lease names its repository
+(`repository: {projectId, name}`), and the runner mounts that repository's objects from the node git
+mirror read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
+preparer gets the whole mirror at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`), so the path is the same
+in both. The step is told the project's UUID in `QITS_CI_PROJECT_ID`. Where that path is a directory
+in the container, the checkout:
+
+- writes it as the store's `objects/info/alternates` line. git then reads the mirror's refs as
+  "haves" where the whole repository is mounted, so the githost sends only the fold and what the
+  mirror lacks. The address mirror fetch above is skipped then;
+- writes nothing to the mirror: every write (packs, refs, worktrees, commits, a derived branch, a
+  push) goes to the store, and the mount is read-only.
+
+Where the path is not there (a node without the mirror, a lease made before the mirror held the
+repository) and the store borrowed before, the line is taken away and the branch is fetched again
+in full (`git fetch --refetch`), so the store holds what it borrowed.
+
+The mirror prunes what its refs no longer reach (`fetch --prune` and git's gc). That is a matter of
+correctness, so each checkout copies into the store's own packs what its commit needs that no tip
+of the mirror reaches and that the store does not hold (`pack-objects --revs --honor-pack-keep`,
+the store's packs kept for that call). As a rule that is nothing. Where the mirror's refs are not
+mounted (a request's own lease), no tip is known, and the commit's whole history is copied:
+correct, but not small.
+
+Automation commits and, on the pipeline runner, the release commit are made in the store and
+pushed from there (below, `publish <kind>` and "The release commit").
 
 qits-release runs one step that writes a request's object store at a time: every step of the
-checkout phase, the release worktree's included. The first checkout makes the store and fetches the history;
-the other worktrees' checkout steps stay `QUEUED` ("Waiting for … which writes the request's object
-store") until its checkout phase ended, then fetch only what the store lacks. If it fails, the next
-one starts and makes the store. So no checkout's check of the store meets another's worktree half
-made. Dependency, build and automation steps are not held back: they make no worktree, and the check
-leaves git's own lock files (`*.lock`, `worktrees/<name>/locked`) where they are.
-
-The checkout takes no lock on the volume and reads none: repository code can write the volume,
-so a lock there could hold or race a checkout. With the token in reach it writes nothing to the
-volume; it only lists and reads the worktrees' refs there (each read bounded to 5 s) and git reads
-the store's objects. Making the store and copying the new packs into it happen in stage 2, without
-the token. There, the store's config and HEAD are put back by writing a new file and renaming it
-over the old path, so a link or a FIFO planted there is replaced, not written through, and every
-read of the volume is bounded.
-
-The runner cannot yet mount `/workspace/git` read-only or run steps of one request as two users
-with a volume root they cannot rename in, so the store is checked, not protected.
+checkout phase, the release worktree's and the release commit's included. The first checkout makes
+the store and fetches the history; the other worktrees' checkout steps stay `QUEUED` ("Waiting for
+… which writes the request's object store") until its checkout phase ended, then fetch only what
+the store lacks. If it fails, the next one starts and makes the store. The checkout takes no lock
+on the volume.
 
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 
@@ -447,9 +453,10 @@ steps of the fold, then two steps:
   kind's memory. It is the repository's code: no token, no credential, like a build step.
 - `publish <kind>`: `qits-release-service automation-publish` in the tools image, 0 MB. Its token
   is commissioned with `git_refs: ["refs/heads/rel/<request>/auto/<kind>"]` and nothing else. It
-  fetches the fold into a fresh repository in the container's own `/tmp`, then runs the stage
-  (`automation-stage`) with an empty environment, so the token never reaches it. The stage reads
-  the worktree only as files, through `os.Root`, never the volume's git. It hashes them, compares
+  fetches the fold into the request's object store (`refs/qits/auto/<kind>/fold`; qits-3545), then
+  runs the stage (`automation-stage`) with an empty environment, so the token never reaches it.
+  The stage reads the worktree only as files, through `os.Root`, never its git; it writes the
+  commit's objects into the store and keeps its copies and index in `/tmp`. It hashes them, compares
   them with the fold, and refuses each of these, naming the path:
   - a changed or new path outside the kind's allowlist;
   - a link;
@@ -457,7 +464,8 @@ steps of the fold, then two steps:
   - a file over the cap.
 
   It copies the files it takes and writes the commit with Java's author and subject.
-  The publish step checks that commit and pushes it with `--force` to the kind's branch only.
+  The publish step checks that commit and pushes it from the store with `--force` to the kind's
+  branch only, then sets the store's own `refs/heads/rel/<request>/auto/<kind>` to it.
 
 | Kind | Memory (MB) | May commit |
 |---|---|---|
@@ -498,6 +506,31 @@ origins`, `check application consistency`, `check pact parity`, `check <kind>`, 
 image (`QITS_RELEASE_TOOLS_IMAGE`); `check golden-master coverage` needs the qits CLI the
 dependencies phase put on the volume; every other step reads only what the dependencies phase
 fetched.
+
+## The release commit
+
+On the pipeline runner (`QITS_RELEASE_RUNNER=pipeline`, qits-3545) the release commit is made in the
+request's object store and pushed from there, as a step: CUTTING, then the release commit step, then
+the tag, then the publish phase. The service asks for it on each pass while the release is
+`CUTTING` (`internal/checkout`, `CommitRelease`): a worktree of kind `RELEASE_COMMIT`, named by the
+version, at the fold (`/workspace/rel/<version>-commit`), whose one step is `release commit`:
+`qits-release-service release-commit` in the tools image, in the checkout phase, so it runs in the
+preparer and is the one step that writes the store at that time. Its token is commissioned with
+`git_refs: ["refs/heads/rel/<request>/fold"]` and nothing else. The step:
+
+1. fetches the fold branch into the store;
+2. takes the branch as it is when it already stands at this release's own commit (one parent, the
+   fold, this release's message): an earlier run pushed it and its answer was lost;
+3. else makes the plan's edits again from the fold's tree in the store (`release.Bump`), refuses
+   unless each file's size and SHA-256 are the plan's, writes the commit with the release author and
+   the plan's message, and pushes it with a lease on where the branch stood
+   (`--force-with-lease`), so a repeat never stacks a second commit.
+
+The step's log, retries and token are the step machinery's. Once it passed, the service reads the
+branch at the githost and takes the commit only when it is this release's own (parent, message,
+paths and content, as it checks an earlier driver's commit), then cuts the tag. A failed step fails
+the attempt, and the next attempt runs the step anew. The per-step runner keeps the githost's
+commits API.
 
 ## The publish phase
 

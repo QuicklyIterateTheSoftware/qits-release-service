@@ -79,7 +79,7 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 	if err != nil || v != (system.Volume{WorkKey: "rel-a-rr-1", TargetID: "t1", VolumeName: "vol-1"}) {
 		t.Fatalf("%v %+v", err, v)
 	}
-	l, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-1-1", WorkKey: "rel-a-rr-1", ProjectID: "p1",
+	l, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-1-1", WorkKey: "rel-a-rr-1", ProjectID: "p1", Repository: "qits-x",
 		Image: "registry.qits.example/qits/build-images/ci-slot:latest", User: "build", Env: map[string]string{"QITS_RELEASE_STEP": "true"}})
 	if err != nil || l.ID != "l1" || l.State != system.Queued {
 		t.Fatalf("%v %+v", err, l)
@@ -89,7 +89,8 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sent.SlotType != leases.SlotRelease || sent.WorkKey != "rel-a-rr-1" || sent.ReleaseMemory == nil || *sent.ReleaseMemory != 0 ||
-		sent.Spec.User != "build" || sent.Spec.Env["QITS_RELEASE_STEP"] != "true" || sent.ProjectID != "p1" {
+		sent.Spec.User != "build" || sent.Spec.Env["QITS_RELEASE_STEP"] != "true" || sent.ProjectID != "p1" ||
+		sent.Repository == nil || *sent.Repository != (leases.LeaseRepository{ProjectID: "p1", Name: "qits-x"}) {
 		t.Fatalf("sent %s", f.bodies[1])
 	}
 	found, ok, err := c.FindStep(ctx, "step-1-1")

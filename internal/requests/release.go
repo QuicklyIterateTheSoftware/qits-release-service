@@ -58,7 +58,7 @@ const (
 
 // The release's githost author: the service's own name, as Java names
 // qits-projects.
-var releaseAuthor = githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}
+var releaseAuthor = release.Author
 
 // ReleaseGithost is what a release asks the githost beyond the fold's
 // reads: the fold's tree and tags, the release commit and the tag.
@@ -85,6 +85,21 @@ type PublishOutcome struct {
 	State, Detail string
 	// Published are the release's artifacts once it passed.
 	Published []publish.Published
+}
+
+// ReleaseCommitter makes a CUTTING release's commit in the request's
+// object store and pushes it to the fold branch (qits-3545, the pipeline
+// runner): PhasePending while it runs, PhasePassed once the fold branch
+// should stand at it, PhaseFailed with the reason. It is asked again on
+// every pass until it passed or failed. Without one, the githost's commits
+// API writes the commit.
+type ReleaseCommitter interface {
+	CommitRelease(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (CommitOutcome, error)
+}
+
+// CommitOutcome is how a release commit step stands.
+type CommitOutcome struct {
+	State, Detail string
 }
 
 // PublishOwed is the stand-in when no publish phase runs (a service with no
@@ -487,7 +502,11 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 			stop = githostOr(why, again)
 			return nil
 		}
-		commit, why, again := s.commit(ctx, cur, rel, p)
+		commit, why, again, waits := s.commit(ctx, cur, rel, p)
+		if waits != "" {
+			wait = waits
+			return nil
+		}
 		if why != "" {
 			stop = githostOr(why, again)
 			return nil
@@ -760,46 +779,55 @@ func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store
 // taken as it is. Then it proves it: the branch stands at the commit, the
 // commit's one parent is the fold, and it changes exactly the planned
 // paths. A fold with no edit is tagged itself.
-func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) (sha, why string, again bool) {
+//
+// With a Committer (the pipeline runner, qits-3545) a step makes the
+// commit in the request's store and pushes it with a lease on what the
+// branch stood at; waits says what the release waits for meanwhile. Once
+// it passed, the branch must stand at this release's own commit, checked
+// as one an earlier driver wrote.
+func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) (sha, why string, again bool, waits string) {
 	if len(p.Edits) == 0 {
-		return rel.FoldSha, "", false
+		return rel.FoldSha, "", false, ""
 	}
 	head, err := s.Githost.Branch(ctx, r.RepoID, r.FoldBranch)
 	if err != nil {
-		return "", "the githost did not answer where the fold branch stands: " + err.Error(), true
+		return "", "the githost did not answer where the fold branch stands: " + err.Error(), true, ""
 	}
 	expected := rel.FoldSha
 	if head.SHA != rel.FoldSha {
 		if !ownCommit(head, rel.FoldSha) {
-			return "", "the fold branch moved past the gated fold " + short(rel.FoldSha) + ", so it is not released; the request re-gates on the new fold", true
+			return "", "the fold branch moved past the gated fold " + short(rel.FoldSha) + ", so it is not released; the request re-gates on the new fold", true, ""
 		}
 		ours, err := s.isOwnCommit(ctx, r, rel, p, head.SHA)
 		if err != nil {
-			return "", "the githost did not answer what the fold branch holds: " + err.Error(), true
+			return "", "the githost did not answer what the fold branch holds: " + err.Error(), true, ""
 		}
 		if ours {
-			return head.SHA, "", false
+			return head.SHA, "", false, ""
 		}
 		expected = head.SHA
+	}
+	if s.Committer != nil {
+		return s.committed(ctx, r, rel, p)
 	}
 	c, err := s.Releases.Commit(ctx, r.RepoID, githost.CommitFiles{Ref: "refs/heads/" + r.FoldBranch, Message: p.Message, Files: p.Content(),
 		Author: releaseAuthor, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Parent: rel.FoldSha, ExpectedOld: expected})
 	if err != nil {
-		return "", "the githost did not write the release commit: " + err.Error(), true
+		return "", "the githost did not write the release commit: " + err.Error(), true, ""
 	}
 	if c.Parent != rel.FoldSha {
-		return "", "the githost wrote the release commit onto " + short(c.Parent) + ", not the fold", false
+		return "", "the githost wrote the release commit onto " + short(c.Parent) + ", not the fold", false, ""
 	}
 	after, err := s.Githost.Branch(ctx, r.RepoID, r.FoldBranch)
 	if err != nil {
-		return "", "the githost did not answer where the release commit stands: " + err.Error(), true
+		return "", "the githost did not answer where the release commit stands: " + err.Error(), true, ""
 	}
 	if after.SHA != c.SHA || !slices.Equal(after.Parents, []string{rel.FoldSha}) {
-		return "", "the fold branch does not stand at the release commit " + short(c.SHA) + " on the fold", true
+		return "", "the fold branch does not stand at the release commit " + short(c.SHA) + " on the fold", true, ""
 	}
 	changes, err := s.Githost.Changes(ctx, r.RepoID, c.SHA, rel.FoldSha)
 	if err != nil {
-		return "", "the githost did not list the release commit's changes: " + err.Error(), true
+		return "", "the githost did not list the release commit's changes: " + err.Error(), true, ""
 	}
 	var paths, want []string
 	for _, f := range changes.Files {
@@ -810,9 +838,35 @@ func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.
 	}
 	slices.Sort(paths)
 	if changes.Truncated || !slices.Equal(paths, want) {
-		return "", fmt.Sprintf("the release commit %s changes %v, and the release planned %v", short(c.SHA), paths, want), false
+		return "", fmt.Sprintf("the release commit %s changes %v, and the release planned %v", short(c.SHA), paths, want), false, ""
 	}
-	return c.SHA, "", false
+	return c.SHA, "", false, ""
+}
+
+// committed asks the Committer's step for the release commit, and once it
+// passed, reads the branch: it must stand at this release's own commit.
+func (s *Service) committed(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) (sha, why string, again bool, waits string) {
+	out, err := s.Committer.CommitRelease(ctx, r, rel)
+	switch {
+	case err != nil:
+		return "", "the release commit step could not be asked for: " + err.Error(), true, ""
+	case out.State == PhasePending:
+		return "", "", false, out.Detail
+	case out.State != PhasePassed:
+		return "", "the release commit step failed: " + out.Detail, true, ""
+	}
+	head, err := s.Githost.Branch(ctx, r.RepoID, r.FoldBranch)
+	if err != nil {
+		return "", "the githost did not answer where the release commit stands: " + err.Error(), true, ""
+	}
+	ours, err := s.isOwnCommit(ctx, r, rel, p, head.SHA)
+	switch {
+	case err != nil:
+		return "", "the githost did not answer what the fold branch holds: " + err.Error(), true, ""
+	case !ours:
+		return "", "the release commit step passed, and the fold branch stands at " + short(head.SHA) + ", not at this release's commit on the fold", true, ""
+	}
+	return head.SHA, "", false, ""
 }
 
 // ownCommit says whether head is an earlier release commit of this fold:

@@ -23,10 +23,12 @@ dependencies:
         *) npm_replace_host=always ;;
       esac
 
+      # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
+      # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
       env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm_config_replace_registry_host="$npm_replace_host" \
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
 
       install_coverage_provider() {
         _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
@@ -38,7 +40,7 @@ dependencies:
         (
           cd "$_scratch" || exit 1
           npm init -y > /dev/null 2>&1 || exit 1
-          "$@" npm install --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+          "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
             "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
         ) && (
           provider=node_modules/@vitest/coverage-v8

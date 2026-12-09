@@ -198,3 +198,17 @@ func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 	})
 	return steps
 }
+
+// ReleaseCommitStepName is the release commit step's name (qits-3545).
+const ReleaseCommitStepName = "release commit"
+
+// ReleaseCommitStep is the one step of a release commit worktree: the
+// release commit made in the request's object store and pushed from there,
+// in the checkout phase, so it runs in the preparer and as the one step
+// that writes the store at a time.
+func ReleaseCommitStep(toolsImage string) dsl.PlanStep {
+	return dsl.PlanStep{
+		Phase: dsl.Checkout, Name: ReleaseCommitStepName, Owner: dsl.OwnerPlatform, Image: toolsImage, User: dsl.DefaultUser,
+		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: "exec qits-release-service " + ReleaseCommitCommand + "\n",
+	}
+}

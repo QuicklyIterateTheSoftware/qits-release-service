@@ -210,6 +210,10 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	var steps []dsl.PlanStep
 	if !SafeBranch(w.Branch) {
 		err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
+	} else if w.Kind == KindReleaseCommit {
+		// A release commit worktree runs its one step: no checkout, no
+		// dependencies; the step works in the store alone (qits-3545).
+		steps = s.releaseCommitSteps()
 	} else {
 		steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
 		if err == nil && w.Kind == KindAutomation {

@@ -43,8 +43,10 @@ func (c *clock) add(d time.Duration) {
 }
 
 func (f *fixture) clock() *clock {
-	// A second ahead: the rows the database stamps are due at once.
-	c := &clock{t: time.Now().UTC().Add(time.Second)}
+	// A minute ahead: the rows the database stamps (clock_timestamp) are due
+	// at once, even when a loaded machine takes seconds to set a test up. A
+	// second was too little in CI: the volume a stage owed was not due yet.
+	c := &clock{t: time.Now().UTC().Add(time.Minute)}
 	f.s.Now = c.now
 	return c
 }

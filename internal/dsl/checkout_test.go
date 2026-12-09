@@ -328,98 +328,12 @@ func TestTwoAutomationsRunAtTheSameTime(t *testing.T) {
 	}
 }
 
-// A step that runs the repository's code can write the whole volume. Each
-// thing it could plant in the object store or a worktree's link to it, to
-// run code with the next checkout's token in reach, does not run: the
-// token's fetch happens outside the volume, and the store is checked and
-// put back before git touches it. The checkout stops once (exit 3), says
-// what was changed, and the next one runs.
-func TestCheckoutRunsNothingPlantedOnTheVolume(t *testing.T) {
-	plants := map[string]func(v *volume, run string){
-		"a hook": func(v *volume, run string) {
-			for _, h := range []string{"post-checkout", "reference-transaction", "pre-auto-gc"} {
-				write(t, v.root+"/git/hooks/"+h, "#!/bin/sh\n"+run+"\n", 0o755)
-			}
-		},
-		"an fsmonitor": func(v *volume, run string) {
-			appendTo(t, v.root+"/git/config", "[core]\n\tfsmonitor = "+run+"\n")
-		},
-		"a credential helper": func(v *volume, run string) {
-			appendTo(t, v.root+"/git/config", "[credential]\n\thelper = !"+run+"\n")
-		},
-		"an insteadOf rewrite": func(v *volume, run string) {
-			appendTo(t, v.root+"/git/config", "[url \"ext::sh -c "+strings.ReplaceAll(run, " ", "% ")+"\"]\n\tinsteadOf = https://\n[protocol \"ext\"]\n\tallow = always\n")
-		},
-		"an attributes filter": func(v *volume, run string) {
-			write(t, v.root+"/git/info/attributes", "* filter=evil\n", 0o644)
-			appendTo(t, v.root+"/git/config", "[filter \"evil\"]\n\tsmudge = "+run+"; cat\n\trequired = true\n")
-		},
-		"a worktree config": func(v *volume, run string) {
-			appendTo(t, v.root+"/git/config", "[extensions]\n\tworktreeConfig = true\n")
-			write(t, v.root+"/git/worktrees/fold/config.worktree", "[core]\n\tfsmonitor = "+run+"\n", 0o644)
-		},
-		"a swapped worktree .git": func(v *volume, run string) {
-			evil := v.root + "/cache/evil"
-			gitserver.Git(t, v.root+"/cache", "init", "-q", evil)
-			write(t, evil+"/.git/hooks/post-checkout", "#!/bin/sh\n"+run+"\n", 0o755)
-			appendTo(t, evil+"/.git/config", "[core]\n\tfsmonitor = "+run+"\n")
-			write(t, v.root+"/fold/.git", "gitdir: "+evil+"/.git\n", 0o644)
-		},
-		"an alternate": func(v *volume, run string) {
-			write(t, v.root+"/git/objects/info/alternates", "/proc/self\n", 0o644)
-		},
-	}
-	for name, plant := range plants {
-		for _, target := range []string{"/workspace/fold", "/workspace/rel/2026.1208.1"} {
-			t.Run(name+" "+target, func(t *testing.T) {
-				srv := gitserver.New(t)
-				repo := srv.Repo(t, "qits", "qits-x")
-				v := newVolume(t, srv)
-				if out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "1\n"), "/workspace/fold"); code != 0 {
-					t.Fatalf("(%d):\n%s", code, out)
-				}
-				marker := filepath.Join(t.TempDir(), "ran")
-				plant(v, "env > "+marker+"; cat /proc/self/environ >> "+marker)
-				served := len(srv.Served())
-
-				out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", repo.Commit("rel/x-rr-1/fold", "f", "2\n"), target)
-				if code != 3 || !strings.Contains(out, "changed by something other than qits-release") {
-					t.Fatalf("a planted store was used (%d):\n%s", code, out)
-				}
-				if len(srv.Served()) == served {
-					t.Fatal("the fetch did not reach the githost")
-				}
-				sha := repo.Commit("rel/x-rr-1/fold", "f", "3\n")
-				if out, code = v.checkout(repo.URL, "rel/x-rr-1/fold", sha, target); code != 0 || v.git(target, "rev-parse", "HEAD") != sha {
-					t.Fatalf("after it was put back (%d):\n%s", code, out)
-				}
-				if b, err := os.ReadFile(marker); err == nil {
-					t.Fatalf("what was planted ran:\n%s", b)
-				}
-				v.noToken()
-			})
-		}
-	}
-}
-
 func write(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func appendTo(t *testing.T, path, content string) {
-	t.Helper()
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString(content); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -445,5 +359,16 @@ func TestCheckoutOutlastsAGithostRedeploy(t *testing.T) {
 	out, code = v.checkout(srv.URL+"/git/qits/nothing", "main", sha, "/workspace/fold")
 	if code == 0 || strings.Contains(out, "trying again") {
 		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+func appendTo(t *testing.T, path, content string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(content); err != nil {
+		t.Fatal(err)
 	}
 }

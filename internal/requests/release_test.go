@@ -402,3 +402,80 @@ func TestReleaseWaitsForTheGithost(t *testing.T) {
 		t.Fatalf("planned without the fold's tree: %+v", got.Release)
 	}
 }
+
+// committer is a release commit step that answers state; on PASSED with
+// write set it first writes the release's commit at the githost, as the
+// step's push does.
+type committer struct {
+	s           *requests.Service
+	state, says string
+	write       bool
+	err         error
+	asked       int
+}
+
+func (c *committer) CommitRelease(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (requests.CommitOutcome, error) {
+	c.asked++
+	if c.err != nil {
+		return requests.CommitOutcome{}, c.err
+	}
+	if c.write {
+		var p release.Plan
+		if err := json.Unmarshal(rel.Plan, &p); err != nil {
+			return requests.CommitOutcome{}, err
+		}
+		if _, err := c.s.Releases.Commit(ctx, r.RepoID, githost.CommitFiles{Ref: "refs/heads/" + r.FoldBranch, Message: p.Message,
+			Files: map[string]string{"pom.xml": strings.Replace(pomOnMain, "0-SNAPSHOT", p.Version, 1)}, Author: release.Author, ProjectID: r.ProjectID, Parent: rel.FoldSha, ExpectedOld: rel.FoldSha}); err != nil {
+			return requests.CommitOutcome{}, err
+		}
+		c.write = false
+	}
+	return requests.CommitOutcome{State: c.state, Detail: c.says}, nil
+}
+
+// On the pipeline runner the release commit is a step's (qits-3545): the
+// release waits at CUTTING while it runs, then takes the commit the step
+// pushed once it is this release's own, and tags it.
+func TestTheReleaseCommitStepMakesTheCommit(t *testing.T) {
+	_, s, gh := releasing(t, false)
+	c := &committer{s: s, state: requests.PhasePending, says: "The release commit step is queued."}
+	s.Committer = c
+	v := toReady(t, s, gh)
+	got := get(t, s, v.ID)
+	if got.State != requests.Ready || got.Release.Stage != requests.StageCutting || text(got.Release.Detail) != "The release commit step is queued." ||
+		gh.Head(repo, "rel/ci-rr-1/fold") != *v.MergedSha || c.asked == 0 {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	c.state, c.write = requests.PhasePassed, true
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	got = get(t, s, v.ID)
+	head := gh.Head(repo, "rel/ci-rr-1/fold")
+	if got.State != requests.Finalized || text(got.ReleasedSha) != head || !slices.Equal(gh.Parents(repo, head), []string{*v.MergedSha}) {
+		t.Fatalf("%s %s %+v", got.State, text(got.Detail), got.Release)
+	}
+}
+
+// A step that failed, passed without moving the branch, or could not be
+// asked for fails the attempt with the reason; no tag is cut.
+func TestAFailedReleaseCommitStep(t *testing.T) {
+	for name, c := range map[string]struct {
+		committer *committer
+		says      string
+	}{
+		"failed":        {&committer{state: requests.PhaseFailed, says: "checkout/release commit failed: refused"}, "the release commit step failed: checkout/release commit failed"},
+		"did not push":  {&committer{state: requests.PhasePassed}, "not at this release's commit"},
+		"not asked for": {&committer{err: context.DeadlineExceeded}, "could not be asked for"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, s, gh := releasing(t, false)
+			c.committer.s = s
+			s.Committer = c.committer
+			v := toReady(t, s, gh)
+			got := get(t, s, v.ID)
+			if got.State != requests.Failed || !strings.Contains(text(got.Detail), c.says) || gh.Tag(repo, got.Release.Version) != "" {
+				t.Fatalf("%s %s", got.State, text(got.Detail))
+			}
+		})
+	}
+}

@@ -687,4 +687,11 @@ build:
 	if fetched == 0 || built == 0 {
 		t.Fatalf("%d fetched, %d built", fetched, built)
 	}
+	// The request's container names its repository, so the target mounts
+	// the node git mirror's objects of it (qits-3545).
+	for _, s := range tgt.Specs() {
+		if s.ProjectID != "project-1" || s.Repository != "qits-x" {
+			t.Fatalf("the request container's spec names %q/%q", s.ProjectID, s.Repository)
+		}
+	}
 }

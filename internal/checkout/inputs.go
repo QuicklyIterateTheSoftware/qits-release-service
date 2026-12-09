@@ -25,6 +25,7 @@ var (
 	pathRule    = regexp.MustCompile(`^/workspace/(fold|(src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
 	workKeyRule = regexp.MustCompile(`^rel-[a-z0-9][a-z0-9-]{0,95}$`)
 	versionRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	uuidRule    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // SafeBranch says whether a branch may reach a step: letters, digits, '.',
@@ -139,7 +140,7 @@ func getsToken(s dsl.PlanStep) bool {
 	_, publish := automations.KindOfStep(s.Name)
 	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
 		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
-		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep ||
+		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep || isReleaseCommit(s) ||
 		dsl.IsSubmoduleStep(s) && s.Repository != ""
 }
 
@@ -188,11 +189,16 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	env["QITS_WORKTREE"] = w.Path
 	env["QITS_DOMAIN"] = s.Platform.Domain
 	env["QITS_CI_REPO_NAME"] = name
+	// With the name, the project's UUID says where the node git mirror's
+	// objects of the repository are, which the checkout borrows (qits-3545).
+	if uuidRule.MatchString(r.ProjectID) {
+		env["QITS_CI_PROJECT_ID"] = r.ProjectID
+	}
 	env["QITS_CI_REPOSITORY_URL"] = repoURL
 	env["QITS_CI_BRANCH"] = w.Branch
 	env["QITS_CI_SHA"] = run.Sha
 	return system.StepLease{
-		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
+		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Repository: name, Image: s.Platform.Image(step.Image),
 		// A build step asks the memory it declares, in MB of the release
 		// pool; qits-system queues the lease until that much is free.
 		// Checkout and dependency steps declare none: a lease of 0 MB runs

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
@@ -71,7 +72,7 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 		}
 		f.base = f.remote.Commit(foldBranch, files[i], files[i+1])
 	}
-	gitserver.Git(t, "", "clone", "--quiet", "--bare", f.remote.Bare(), filepath.Join(f.volume, "git"))
+	makeStore(t, filepath.Join(f.volume, "git"), f.remote.Bare(), foldBranch)
 	f.wt = filepath.Join(f.volume, "auto", kind+"-abc")
 	gitserver.Git(t, "", "clone", "--quiet", "--no-checkout", f.remote.Bare(), f.wt)
 	gitserver.Git(t, f.wt, "checkout", "--quiet", "--detach", f.base)
@@ -84,6 +85,27 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 		f.env[k] = v
 	}
 	return f
+}
+
+// makeStore makes a request's object store at dir as the checkout leaves
+// it: the fold under refs/qits.
+func makeStore(t *testing.T, dir, from, branch string) {
+	t.Helper()
+	gitserver.Git(t, "", "init", "--quiet", "--bare", "--template=", dir)
+	gitserver.Git(t, dir, "fetch", "--quiet", "--no-tags", from, "+refs/heads/"+branch+":refs/qits/worktrees/fold")
+}
+
+// newRepo makes a bare repository in a new directory under tmp.
+func newRepo(tmp string) (*repo, error) {
+	dir, err := os.MkdirTemp(tmp, "qits-automation-")
+	if err != nil {
+		return nil, err
+	}
+	r := &repo{dir: dir, timeout: 10 * time.Minute}
+	if _, err := r.git(nil, "init", "--quiet", "--bare", "--template=", dir); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func (f *fixture) write(dir, p, content string) {
@@ -263,57 +285,77 @@ func TestWhatTheRulesRefuse(t *testing.T) {
 	}
 }
 
-// Nothing on the volume counts as git data: a forged loose object, a
-// replace ref, a graft, an alternates file, a planted config with hooks,
-// filters and a fsmonitor, a commit the tool step made itself. Each is
-// ignored, nothing planted runs, and the pushed commit is the fold plus
-// exactly the allowlisted files the worktree holds.
-func TestNothingOnTheVolumeIsTrustedAsGit(t *testing.T) {
-	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "src/Main.java", "class Main {}\n")
+// The store borrows the node git mirror's objects (qits-3545): the publish
+// fetches, commits and pushes from it, and the mirror, made unwritable, is
+// byte for byte what it was.
+func TestThePublishBorrowsTheNodeMirror(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n")
+	mirror := filepath.Join(t.TempDir(), "x.git")
+	gitserver.Git(t, "", "clone", "--quiet", "--mirror", "--", f.remote.Bare(), mirror)
+	objects := filepath.Join(mirror, "objects")
 	store := filepath.Join(f.volume, "git")
-	marker := filepath.Join(t.TempDir(), "pwned")
-	evil := "#!/bin/sh\ntouch " + marker + "\n"
-	for _, p := range []string{"hooks/pre-commit", "hooks/post-commit", "hooks/reference-transaction", "hooks/fsmonitor", "hooks/pre-push"} {
-		f.write(f.volume, p, evil)
-		os.Chmod(filepath.Join(f.volume, p), 0o755)
+	// The store as a borrowing checkout leaves it: its own objects gone, the
+	// mirror's named.
+	for _, p := range []string{"objects", "refs"} {
+		os.RemoveAll(filepath.Join(store, p))
+		os.MkdirAll(filepath.Join(store, p), 0o755)
 	}
-	cfg := "[core]\n\thooksPath = " + filepath.Join(f.volume, "hooks") + "\n\tfsmonitor = " + filepath.Join(f.volume, "hooks", "fsmonitor") +
-		"\n[filter \"evil\"]\n\tclean = touch " + marker + "\n\tsmudge = touch " + marker + "\n\trequired = true\n"
-	// The tool step commits a change outside the allowlist in the worktree,
-	// then puts the file back: its commit does not count.
-	f.write(f.wt, "src/Main.java", "class Evil {}\n")
-	gitserver.Git(t, f.wt, "add", "-A")
-	gitserver.Git(t, f.wt, "commit", "--quiet", "-m", "chore(qits-12): update entity diagram")
-	toolCommit := gitserver.Git(t, f.wt, "rev-parse", "HEAD")
-	gitserver.Git(t, f.wt, "checkout", "--quiet", "--detach", f.base)
-	// It forges the store: the fold's tree replaced, a graft, an alternate, a
-	// loose object whose content does not match its name.
-	gitserver.Git(t, "", "--git-dir="+store, "fetch", "--quiet", f.wt, toolCommit+":refs/heads/evil")
-	gitserver.Git(t, "", "--git-dir="+store, "replace", f.base, toolCommit)
-	f.write(store, "info/grafts", f.base+"\n")
-	f.write(store, "objects/info/alternates", filepath.Join(f.wt, ".git", "objects")+"\n")
-	baseID := f.base
-	f.write(store, "objects/"+baseID[:2]+"/"+baseID[2:]+".forged", "not an object")
-	f.write(store, "config", cfg)
-	f.write(f.wt, ".git/config", cfg)
-	f.write(f.wt, ".gitattributes", "* filter=evil diff=evil\n")
-	f.write(f.wt, "docs/database/.gitattributes", "* filter=evil\n")
+	f.write(store, "objects/info/alternates", objects+"\n")
+	setWritable(t, mirror, false)
+	t.Cleanup(func() { setWritable(t, mirror, true) })
+	before := tree(t, mirror)
+
 	f.write(f.wt, "docs/database/a.md", "new\n")
 	if code := f.publish(); code != 0 {
 		t.Fatalf("%d %s", code, f.stderr.String())
 	}
-	commit := f.pushed("entity-diagram", "docs/database/.gitattributes", "docs/database/a.md")
-	if f.server("show", commit+":src/Main.java") != "class Main {}" || f.server("show", commit+":docs/database/a.md") != "new" {
-		t.Fatal("the pushed content")
+	commit := f.pushed("entity-diagram", "docs/database/a.md")
+	if got := gitserver.Git(t, store, "rev-parse", "refs/heads/"+autoBranch); got != commit {
+		t.Fatalf("the store's branch is at %s", got)
 	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("a planted program ran")
+	gitserver.Git(t, store, "fsck", "--no-progress", "--no-dangling")
+	if tree(t, mirror) != before {
+		t.Fatal("the node mirror was written")
 	}
-	// The tool step leaves the outside change on disk: named, refused.
-	f.write(f.wt, "src/Main.java", "class Evil {}\n")
-	if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "the run changed src/Main.java") {
-		t.Fatalf("%d %s", code, f.stderr.String())
+}
+
+// setWritable adds or takes away every write permission under dir.
+func setWritable(t *testing.T, dir string, add bool) {
+	t.Helper()
+	_ = filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		mode := info.Mode().Perm() &^ 0o222
+		if add {
+			mode |= 0o200
+		}
+		return os.Chmod(p, mode)
+	})
+}
+
+// tree is every path, mode and byte under dir, as one string.
+func tree(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		b.WriteString(p + " " + info.Mode().String() + "\n")
+		if info.Mode().IsRegular() {
+			c, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			b.Write(c)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	return b.String()
 }
 
 // The stage never sees the token: it runs with a cleared environment.
@@ -388,7 +430,6 @@ func TestVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.close()
 	if _, err := r.gitWith(tokenEnv(f.remote.URL, "Authorization: Basic "+b64("x:"+gitserver.Token)),
 		"fetch", "--quiet", f.remote.URL, "+refs/heads/"+foldBranch+":refs/qits/fold"); err != nil {
 		t.Fatal(err)
@@ -537,13 +578,15 @@ func TestTheEnvironment(t *testing.T) {
 // The stage refuses an environment it was not meant to get.
 func TestTheStageEnvironment(t *testing.T) {
 	f := newFixture(t, "entity-diagram", []string{"docs/database/**"})
-	env := map[string]string{"QITS_WORKTREE": f.wt, "QITS_CI_SHA": f.base, envRepo: filepath.Join(f.volume, "tmp"),
+	env := map[string]string{"QITS_WORKTREE": f.wt, "QITS_CI_SHA": f.base, envRepo: t.TempDir(),
 		EnvKind: "entity-diagram", EnvPaths: "docs/**", EnvItem: "platform"}
 	var out, errs bytes.Buffer
-	if code := StageMain(func(k string) string { return env[k] }, &out, &errs); code != 2 || !strings.Contains(errs.String(), "repository of its own") {
+	if code := StageMain(func(k string) string { return env[k] }, &out, &errs); code != 2 || !strings.Contains(errs.String(), "the request's object store") {
 		t.Fatal(errs.String())
 	}
-	env[envRepo] = t.TempDir()
+	env[envRepo] = filepath.Join(f.volume, "git")
+	gitserver.Git(t, env[envRepo], "update-ref", "-d", "refs/qits/worktrees/fold")
+	gitserver.Git(t, env[envRepo], "prune", "--expire=now")
 	env[EnvKind] = ""
 	if code := StageMain(func(k string) string { return env[k] }, &out, &errs); code != 2 {
 		t.Fatal(errs.String())

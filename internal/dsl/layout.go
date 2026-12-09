@@ -77,6 +77,12 @@ func ReleaseWorktree(version string) string {
 	return ReleasesDir + "/" + version
 }
 
+// ReleaseCommitWorktree is where a release's commit step runs (qits-3545):
+// beside the release's worktree, under the releases.
+func ReleaseCommitWorktree(version string) string {
+	return ReleasesDir + "/" + version + "-commit"
+}
+
 // AutomationWorktree is the worktree of an automation kind.
 func AutomationWorktree(kind string) string {
 	return AutomationsDir + "/" + safeName(kind)
@@ -124,6 +130,7 @@ var StepEnv = []string{
 	"QITS_TOKEN_SUBJECT",                                                                                 // its subject
 	"QITS_PUBLISH_TOKEN_COMMAND",                                                                         // prints a fresh token
 	"QITS_CI_REPO_NAME",                                                                                  // the repository's name
+	"QITS_CI_PROJECT_ID",                                                                                 // its project's UUID: with the name, where the node git mirror keeps its objects
 	"QITS_CI_REPOSITORY_URL",                                                                             // its git URL on the githost
 	"QITS_CI_BRANCH",                                                                                     // the branch of the worktree: the source, or rel/<request>/fold
 	"QITS_CI_SHA",                                                                                        // the commit it is at
@@ -133,8 +140,22 @@ var StepEnv = []string{
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
 	"QITS_NODE_GOPROXY",                                        // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
 	"QITS_NODE_GIT_URL",                                        // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
+	"QITS_NODE_GIT_OBJECTS",                                    // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
+	"QITS_NODE_GIT_MIRROR",                                     // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
 	"QITS_ARTIFACTS_CLI_PACKAGE", "QITS_ARTIFACTS_CLI_VERSION", // the pinned qits CLI
 	// Never BUILDKIT_HOST: qits-system and the runner refuse a release lease
 	// that carries it, so a buildkit step stays OWED (docs/release-dsl.md,
 	// "Image builds").
+}
+
+// NodeGitDir is where the runner mounts its node git mirror, read-only
+// (qits-3545): whole in the preparer (QITS_NODE_GIT_MIRROR), and one
+// repository's objects in a request's lease (QITS_NODE_GIT_OBJECTS), at the
+// same path in both.
+const NodeGitDir = "/qits-node-git"
+
+// NodeGitObjects is the path of a repository's mirrored objects, which the
+// checkout names as its store's alternate when the path is there.
+func NodeGitObjects(projectID, name string) string {
+	return NodeGitDir + "/" + projectID + "/" + name + ".git/objects"
 }
