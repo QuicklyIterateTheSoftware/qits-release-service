@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
@@ -89,21 +88,11 @@ func newFixture(t *testing.T, kind string, paths []string, files ...string) *fix
 }
 
 // makeStore makes a request's object store at dir as the checkout leaves
-// it: qits-release's config and HEAD, the fold under refs/qits.
+// it: the fold under refs/qits.
 func makeStore(t *testing.T, dir, from, branch string) {
 	t.Helper()
 	gitserver.Git(t, "", "init", "--quiet", "--bare", "--template=", dir)
 	gitserver.Git(t, dir, "fetch", "--quiet", "--no-tags", from, "+refs/heads/"+branch+":refs/qits/worktrees/fold")
-	for name, text := range map[string]string{"config": dsl.StoreConfig, "HEAD": dsl.StoreHead} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, p := range []string{"description", "FETCH_HEAD", "info", "hooks", "branches", "logs"} {
-		if err := os.RemoveAll(filepath.Join(dir, p)); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // newRepo makes a bare repository in a new directory under tmp.
@@ -296,98 +285,6 @@ func TestWhatTheRulesRefuse(t *testing.T) {
 	}
 }
 
-// Nothing of the worktree counts as git data, and the store only as the
-// checkout leaves it: a replace ref, a forged loose object, a branch, a
-// planted config and attributes in the worktree, a commit the tool step
-// made itself are each ignored, nothing planted runs, and the pushed commit
-// is the fold plus exactly the allowlisted files the worktree holds. A
-// store whose config, info, hooks or alternates were changed is refused
-// before git runs in it (qits-3545).
-func TestNothingOnTheVolumeIsTrustedAsGit(t *testing.T) {
-	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n", "src/Main.java", "class Main {}\n")
-	store := filepath.Join(f.volume, "git")
-	marker := filepath.Join(t.TempDir(), "pwned")
-	evil := "#!/bin/sh\ntouch " + marker + "\n"
-	for _, p := range []string{"hooks/pre-commit", "hooks/post-commit", "hooks/reference-transaction", "hooks/fsmonitor", "hooks/pre-push"} {
-		f.write(f.volume, p, evil)
-		os.Chmod(filepath.Join(f.volume, p), 0o755)
-	}
-	cfg := "[core]\n\thooksPath = " + filepath.Join(f.volume, "hooks") + "\n\tfsmonitor = " + filepath.Join(f.volume, "hooks", "fsmonitor") +
-		"\n[filter \"evil\"]\n\tclean = touch " + marker + "\n\tsmudge = touch " + marker + "\n\trequired = true\n"
-	// The tool step commits a change outside the allowlist in the worktree,
-	// then puts the file back: its commit does not count.
-	f.write(f.wt, "src/Main.java", "class Evil {}\n")
-	gitserver.Git(t, f.wt, "add", "-A")
-	gitserver.Git(t, f.wt, "commit", "--quiet", "-m", "chore(qits-12): update entity diagram")
-	toolCommit := gitserver.Git(t, f.wt, "rev-parse", "HEAD")
-	gitserver.Git(t, f.wt, "checkout", "--quiet", "--detach", f.base)
-	// It forges the store where the check lets it: the fold's commit
-	// replaced, a branch, a loose object whose content does not match its name.
-	gitserver.Git(t, "", "--git-dir="+store, "fetch", "--quiet", "--no-write-fetch-head", f.wt, toolCommit+":refs/heads/evil")
-	gitserver.Git(t, "", "--git-dir="+store, "replace", f.base, toolCommit)
-	baseID := f.base
-	f.write(store, "objects/"+baseID[:2]+"/"+baseID[2:]+".forged", "not an object")
-	f.write(f.wt, ".git/config", cfg)
-	f.write(f.wt, ".gitattributes", "* filter=evil diff=evil\n")
-	f.write(f.wt, "docs/database/.gitattributes", "* filter=evil\n")
-	f.write(f.wt, "docs/database/a.md", "new\n")
-	if code := f.publish(); code != 0 {
-		t.Fatalf("%d %s", code, f.stderr.String())
-	}
-	commit := f.pushed("entity-diagram", "docs/database/.gitattributes", "docs/database/a.md")
-	if f.server("show", commit+":src/Main.java") != "class Main {}" || f.server("show", commit+":docs/database/a.md") != "new" {
-		t.Fatal("the pushed content")
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("a planted program ran")
-	}
-	// The store keeps the derived branch it pushed; its config and HEAD
-	// are as the checkout wrote them.
-	if got := gitserver.Git(t, store, "rev-parse", "refs/heads/"+autoBranch); got != commit {
-		t.Fatalf("the store's %s is at %s, not %s", autoBranch, got, commit)
-	}
-	if err := dsl.CheckStore(store, ""); err != nil {
-		t.Fatal(err)
-	}
-	// The tool step leaves the outside change on disk: named, refused.
-	f.write(f.wt, "src/Main.java", "class Evil {}\n")
-	if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "the run changed src/Main.java") {
-		t.Fatalf("%d %s", code, f.stderr.String())
-	}
-	f.write(f.wt, "src/Main.java", "class Main {}\n")
-
-	// A store changed where only the checkout writes: refused, nothing runs.
-	keep, err := os.ReadFile(filepath.Join(store, "config"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, plant := range map[string]func(){
-		"a config":       func() { f.write(store, "config", cfg) },
-		"a config tail":  func() { f.write(store, "config", string(keep)+"[core]\n\thooksPath = /x\n") },
-		"a graft":        func() { f.write(store, "info/grafts", f.base+"\n") },
-		"hooks":          func() { f.write(store, "hooks/pre-push", evil) },
-		"an alternate":   func() { f.write(store, "objects/info/alternates", filepath.Join(f.wt, ".git", "objects")+"\n") },
-		"http alternate": func() { f.write(store, "objects/info/http-alternates", "http://127.0.0.1:1/\n") },
-		"a HEAD":         func() { f.write(store, "HEAD", "ref: refs/heads/evil\n") },
-	} {
-		plant()
-		if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "the request's object store") {
-			t.Fatalf("%s: %d %s", name, code, f.stderr.String())
-		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatalf("%s: a planted program ran", name)
-		}
-		for _, p := range []string{"info", "hooks", "objects/info/alternates", "objects/info/http-alternates"} {
-			os.RemoveAll(filepath.Join(store, p))
-		}
-		f.write(store, "config", string(keep))
-		f.write(store, "HEAD", dsl.StoreHead+"\n")
-	}
-	if code := f.publish(); code != 0 {
-		t.Fatalf("after the plants: %d %s", code, f.stderr.String())
-	}
-}
-
 // The store borrows the node git mirror's objects (qits-3545): the publish
 // fetches, commits and pushes from it, and the mirror, made unwritable, is
 // byte for byte what it was.
@@ -396,15 +293,6 @@ func TestThePublishBorrowsTheNodeMirror(t *testing.T) {
 	mirror := filepath.Join(t.TempDir(), "x.git")
 	gitserver.Git(t, "", "clone", "--quiet", "--mirror", "--", f.remote.Bare(), mirror)
 	objects := filepath.Join(mirror, "objects")
-	was := borrowLine
-	defer func() { borrowLine = was }()
-	borrowLine = func(project, name string) string {
-		if project != "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e" || name != "x" {
-			t.Fatalf("borrowLine(%q, %q)", project, name)
-		}
-		return objects
-	}
-	f.env["QITS_CI_PROJECT_ID"], f.env["QITS_CI_REPO_NAME"] = "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e", "x"
 	store := filepath.Join(f.volume, "git")
 	// The store as a borrowing checkout leaves it: its own objects gone, the
 	// mirror's named.
@@ -428,11 +316,6 @@ func TestThePublishBorrowsTheNodeMirror(t *testing.T) {
 	gitserver.Git(t, store, "fsck", "--no-progress", "--no-dangling")
 	if tree(t, mirror) != before {
 		t.Fatal("the node mirror was written")
-	}
-	// Another line is refused.
-	f.write(store, "objects/info/alternates", objects+"\n"+objects+"\n")
-	if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "an alternate other than the node git mirror's") {
-		t.Fatalf("%d %s", code, f.stderr.String())
 	}
 }
 

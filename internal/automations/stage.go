@@ -25,8 +25,7 @@ import (
 // never as a git repository: no object, ref, index, config, hook, replace
 // ref, graft or alternate of the worktree is read. It compares the files
 // with the fold's tree, which the publish step fetched from the githost
-// into the request's object store (qits-3545; checked first, its one
-// alternate the node git mirror's objects), and builds the commit there:
+// into the request's object store (qits-3545), and builds the commit there:
 //
 //   - every file the fold tracks is read and hashed here (git's blob id),
 //     so a change outside the kind's allowlist is seen and refused, named;

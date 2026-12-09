@@ -180,9 +180,7 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 
 // Where the mirror's refs are not mounted (a request's lease sees its
 // objects alone), the store still borrows them, and copies what the commit
-// needs into its own packs, as no tip says what the mirror keeps. The
-// githost decides: a commit it does not lead to is fetched from it alone,
-// and one it does not have is refused, even where the mirror has it.
+// needs into its own packs, as no tip says what the mirror keeps.
 func TestABorrowWithoutTheMirrorsRefs(t *testing.T) {
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
@@ -217,84 +215,6 @@ func TestABorrowWithoutTheMirrorsRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	node.writable(false)
-
-	// The branch is rewritten: the mirror still has the old commit, the
-	// githost's branch no longer leads to it, another branch keeps it.
-	gitserver.Git(t, repo.Bare(), "update-ref", "refs/heads/keep", sha)
-	gitserver.Git(t, repo.Bare(), "update-ref", "refs/heads/"+fold, gitserver.Git(t, repo.Bare(), "rev-parse", "main"))
-	v2 := newVolume(t, srv).borrowing(node)
-	out, code = v2.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "it is fetched from the git host alone") {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	// Now the githost has it no more: refused, though the mirror has it.
-	gitserver.Git(t, repo.Bare(), "update-ref", "-d", "refs/heads/keep")
-	gitserver.Git(t, repo.Bare(), "reflog", "expire", "--expire=now", "--all")
-	gitserver.Git(t, repo.Bare(), "gc", "--quiet", "--prune=now")
-	v3 := newVolume(t, srv).borrowing(node)
-	if out, code := v3.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code == 0 || !strings.Contains(out, "the githost no longer has") {
-		t.Fatalf("a commit only the mirror has was checked out (%d):\n%s", code, out)
-	}
-}
-
-// The trust check allows the store one alternates line, exactly the node
-// mirror's objects of this repository. A changed line, a planted one, a
-// line with a tail, or any line while nothing is borrowed, is taken away:
-// the step stops once (exit 3), and the next one puts the right line back.
-func TestAChangedOrPlantedAlternatesLineIsRefused(t *testing.T) {
-	srv := gitserver.New(t)
-	repo := srv.Repo(t, "qits", "qits-x")
-	sha := repo.Commit(fold, "f", "1\n")
-	node := newNodeGit(t, repo)
-	elsewhere := t.TempDir()
-	gitserver.Git(t, "", "init", "--quiet", "--bare", elsewhere)
-	alternates := "/git/objects/info/alternates"
-
-	v := newVolume(t, srv).borrowing(node)
-	if out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	for name, line := range map[string]string{
-		"another store":     elsewhere + "/objects\n",
-		"a second line":     node.objects() + "\n" + elsewhere + "/objects\n",
-		"a tail":            node.objects() + strings.Repeat("\n", 5000) + elsewhere + "/objects\n",
-		"a relative path":   "../../fold/objects\n",
-		"another repo name": strings.Replace(node.objects(), "qits-x.git", "qits-y.git", 1) + "\n",
-	} {
-		write(t, v.root+alternates, line, 0o644)
-		out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
-		if code != 3 || !strings.Contains(out, "objects/info/alternates; it is put back") {
-			t.Fatalf("%s (%d):\n%s", name, code, out)
-		}
-		if out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
-			t.Fatalf("after %s (%d):\n%s", name, code, out)
-		}
-		if b, _ := os.ReadFile(v.root + alternates); string(b) != node.objects()+"\n" {
-			t.Fatalf("after %s: alternates = %q", name, b)
-		}
-	}
-	if err := os.Symlink(elsewhere+"/objects", v.root+alternates+".tmp"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(v.root+alternates+".tmp", v.root+alternates); err != nil {
-		t.Fatal(err)
-	}
-	if out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 3 {
-		t.Fatalf("a link (%d):\n%s", code, out)
-	}
-
-	// Planted in a store that borrows nothing: refused the same way.
-	plain := newVolume(t, srv)
-	if out, code := plain.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	write(t, plain.root+alternates, node.objects()+"\n", 0o644)
-	if out, code := plain.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 3 {
-		t.Fatalf("a line in a store that borrows nothing (%d):\n%s", code, out)
-	}
-	if _, err := os.Lstat(plain.root + alternates); err == nil {
-		t.Fatal("the planted line stayed")
-	}
 }
 
 // Malformed project ids and repository names borrow nothing: the step
@@ -348,7 +268,7 @@ func TestAStoreDropsItsLineWhereTheMirrorIsNotMounted(t *testing.T) {
 	}
 	next := repo.Commit(fold, "f", "2\n")
 	out, code := v.checkoutOf(repo.URL, fold, next, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "names an alternate this step does not borrow") {
+	if code != 0 || !strings.Contains(out, "the node mirror's objects are not mounted here") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {

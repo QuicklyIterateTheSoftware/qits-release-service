@@ -10,25 +10,19 @@ import (
 	"time"
 )
 
-// hardened is the only git configuration a git call of the publish step
-// reads: none from the system, the user or the environment, and nothing
-// that runs a program: hooks, fsmonitor, ssh, the file and ext protocols,
-// credential helpers and filters are off, and every object fetched is
-// checked. Every call runs in the request's object store (qits-3545),
-// checked first (dsl.CheckStore), or in a test's repository of /tmp.
-var hardened = []string{
-	"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.sshCommand=false",
-	"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=never",
-	"-c", "protocol.ext.allow=never", "-c", "core.alternateRefsCommand=true", "-c", "credential.helper=",
-	"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.untrackedCache=false",
-	"-c", "core.attributesFile=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "submodule.recurse=false",
-	"-c", "diff.external=", "-c", "core.pager=cat", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
-	"-c", "core.commitGraph=false", "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true",
+// fixed is the git configuration of every git call of these steps, beside
+// the store's own: no credential helper (the token goes as a header,
+// tokenEnv), no garbage collection in a store that borrows objects, and
+// files read and written byte for byte. Every call runs in the request's
+// object store (qits-3545), or in a test's repository.
+var fixed = []string{
+	"-c", "credential.helper=", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+	"-c", "core.attributesFile=/dev/null", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+	"-c", "core.pager=cat", "-c", "safe.directory=*",
 }
 
 // gitEnv is a clean environment for git: nothing of the step's own, so no
-// token and no GIT_* variable reaches it, no configuration file is read and
-// no replace ref is honoured.
+// token reaches it but as tokenEnv sets it.
 func gitEnv(extra ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8",
@@ -53,7 +47,7 @@ type repo struct {
 func (r *repo) git(stdin []byte, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, hardened...), args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, fixed...), args...)...)
 	cmd.Env = gitEnv(append([]string{"GIT_DIR=" + r.dir}, r.env...)...)
 	cmd.Dir = r.dir
 	if stdin != nil {

@@ -14,34 +14,29 @@ import (
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The publish step of an automation (feature qits-3378): a platform step
 // of the tools image with a token whose only git ref is the kind's own
-// rel/<request>/auto/<kind>. Its order keeps the token away from anything
-// the volume holds:
+// rel/<request>/auto/<kind>. It works in the request's object store on the
+// volume (qits-3545), which borrows the node git mirror's objects where the
+// checkout found them, so little comes over the wire and nothing is
+// written to the mirror:
 //
-//  1. It checks the request's object store on the volume as the checkout
-//     does (dsl.CheckStore): qits-release's config and HEAD, no hooks or
-//     info, no alternate but the node git mirror's objects (qits-3545).
-//     With the token, it fetches the fold from the githost into that store
-//     (refs/qits/auto/<kind>/fold), and refuses to go on unless the fold
-//     branch still stands at the fold ("superseded before start"). The
-//     store borrows the mirror's objects, so little comes over the wire,
-//     and nothing is written to the mirror.
-//  2. It runs the stage (StageMain) as a child with a cleared environment:
-//     no token. The stage reads the worktree as files and builds the
+//  1. With the token, it fetches the fold from the githost into the store
+//     (refs/qits/auto/<kind>/fold), and stops unless the fold branch still
+//     stands at the fold ("superseded before start").
+//  2. It runs the stage (StageMain) as a child with only the variables it
+//     needs: no token. The stage reads the worktree as files and builds the
 //     commit in the store; its copies and index stay in /tmp.
-//  3. With the token again, it checks the commit in the store (one parent,
-//     the fold; Java's author; a subject the stage writes; the paths in the
-//     allowlist), pushes it from there only to the kind's branch, and sets
+//  3. With the token again, it checks the commit against the rules (one
+//     parent, the fold; Java's author; a subject the stage writes; the
+//     paths in the allowlist), pushes it only to the kind's branch, and sets
 //     the store's own rel/<request>/auto/<kind> to it.
 //
-// The token stage runs nothing from the volume: git runs with the fixed
-// configuration (hardened) in a store it checked, and reads the stage's
-// summary line (a commit id, checked).
+// The token goes to git as a header in the environment (tokenEnv), never
+// on a command line, and is redacted from what git says.
 
 // PublishCommand is the publish step's command.
 const PublishCommand = "automation-publish"
@@ -59,10 +54,6 @@ const (
 // caFile, when set, is the certificates git trusts for the githost in
 // place of the system's: a test's own server.
 var caFile string
-
-// borrowLine is the one alternate the store may name; a test names its
-// own mirror.
-var borrowLine = dsl.BorrowLine
 
 // stageCommand runs the stage: this binary again.
 var stageCommand = func() (*exec.Cmd, error) {
@@ -125,12 +116,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
 	}
-	store := storeOf(wt)
-	if err := dsl.CheckStore(store, borrowLine(getenv("QITS_CI_PROJECT_ID"), getenv("QITS_CI_REPO_NAME"))); err != nil {
-		fmt.Fprintln(stderr, "qits-release: "+err.Error()+"; the next checkout puts it back")
-		return 1
-	}
-	r := &repo{dir: store, timeout: 10 * time.Minute}
+	r := &repo{dir: storeOf(wt), timeout: 10 * time.Minute}
 	withToken := tokenEnv(remote, header)
 
 	// 1. The fold, from the githost, into the store.

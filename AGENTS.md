@@ -34,8 +34,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - **A fold is owed, then folded.** A change sets `fold_owed_at` by the database clock; a fold clears
   only what was owed before it began. Never fold inside a write's transaction.
 - **No service bearer in a step.** A step gets at most a token of its own, commissioned for its
-  lease and deleted when the lease ends (`internal/checkout`). Nothing on the request's volume is
-  trusted while a token is in reach: repository code writes the volume (`docs/release-dsl.md`).
+  lease and deleted when the lease ends (`internal/checkout`). The volume, the store and every step
+  are trusted (owner ruling 2026-12-09); the token never lands on a command line, the volume or a log.
 - **Every detail is stored through `checkout.clip`**, which redacts bearers; a step's log or an
   error never reaches a detail, an event or an API answer unredacted.
 - **No token or credential in a build step**: it runs the repository's code. A step that needs one
