@@ -445,11 +445,16 @@ func TestPipelinesJobsAndContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "s", CreatedAt: at(1)})
+	cli := "2026.1201.1"
+	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "s", CreatedAt: at(1), CliVersion: &cli})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "other", CreatedAt: at(2)}); err != nil || again.ID != p.ID || again.Sha != "s" {
+	// Asked again, the pipeline keeps its CLI version.
+	if got, err := q.GetPipeline(ctx, p.ID); err != nil || got.CliVersion == nil || *got.CliVersion != cli {
+		t.Fatal(got, err)
+	}
+	if again, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", WorktreeID: w.ID, Generation: moved.Generation, Sha: "other", CreatedAt: at(2)}); err != nil || again.ID != p.ID || again.Sha != "s" || again.CliVersion == nil {
 		t.Fatalf("%v %+v", err, again)
 	}
 	j, err := q.InsertJob(ctx, store.InsertJobParams{PipelineID: p.ID, Position: 1, Name: "checkout in the preparer", Place: "PREPARER"})

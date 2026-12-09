@@ -135,7 +135,7 @@ script:
       mkdir -p "$deployed_pacts_dir"
       # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
       # token this step does not get); they are data, copied here and never run.
-      fetched=/workspace/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
+      fetched=$QITS_RELEASE_ROOT/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
       [ -d "$fetched" ] && [ ! -L "$fetched" ] || {
         echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
           "this gate cannot verify them" >&2

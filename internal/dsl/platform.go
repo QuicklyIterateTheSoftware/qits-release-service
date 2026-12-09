@@ -259,6 +259,12 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	return out
 }
 
+// pattern is a path of the layout as a case pattern: the root quoted, so
+// it matches as text.
+func pattern(path string) string {
+	return "\"$" + RootEnv + "\"" + strings.TrimPrefix(path, VolumeRoot)
+}
+
 // Render is the shell text a container runs for a step (the runner's
 // QITS_RELEASE_STEP): the platform's prologue, then the step's script. A
 // builtin has none.
@@ -270,8 +276,12 @@ func Render(s PlanStep) string {
 	b.WriteString("set -eu\n")
 	b.WriteString("# --- qits-release prologue: " + string(s.Phase) + "/" + s.Name + " ---\n")
 	b.WriteString(": \"${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so it has no platform address}\"\n")
+	b.WriteString(": \"${" + RootEnv + ":?this step was told no " + RootEnv + ", the root of its volume}\"\n")
+	b.WriteString("case \"$" + RootEnv + "\" in\n  /*/.* | /*/ | *[!A-Za-z0-9._/-]*)\n" +
+		"    echo \"qits-release: " + RootEnv + " is not a directory this step takes\" >&2; exit 2 ;;\n  /?*) ;;\n" +
+		"  *) echo \"qits-release: " + RootEnv + " is not a directory this step takes\" >&2; exit 2 ;;\nesac\n")
 	b.WriteString(": \"${QITS_WORKTREE:?this step was told no QITS_WORKTREE}\"\n")
-	b.WriteString("case \"$QITS_WORKTREE\" in\n  " + FoldWorktree + " | " + SourcesDir + "/?* | " + AutomationsDir + "/?* | " + ReleasesDir + "/?*) ;;\n" +
+	b.WriteString("case \"$QITS_WORKTREE\" in\n  " + pattern(FoldWorktree) + " | " + pattern(SourcesDir) + "/?* | " + pattern(AutomationsDir) + "/?* | " + pattern(ReleasesDir) + "/?*) ;;\n" +
 		"  *) echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
 	b.WriteString("case \"$QITS_WORKTREE\" in\n  */.* | *[!A-Za-z0-9._/-]*)\n" +
 		"    echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
@@ -280,14 +290,18 @@ func Render(s PlanStep) string {
 	}
 	b.WriteString(registryPrologue)
 	b.WriteString(platformScript("retry.sh"))
-	b.WriteString("mkdir -p \"$HOME\" " + CacheDir + "/m2/repository " + CacheDir + "/npm " + CacheDir + "/pnpm " + CacheDir + "/go/mod " + CacheDir + "/go/build " + CacheDir + "/xdg " + StateDir + "\n")
+	b.WriteString("mkdir -p \"$HOME\"")
+	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", StateDir} {
+		b.WriteString(" \"" + Shell(dir) + "\"")
+	}
+	b.WriteString("\n")
 	if GitCredential(s) {
 		b.WriteString(gitCredentialPrologue)
 	}
 	if s.Phase == Dependencies {
 		b.WriteString("stores=\n")
 		b.WriteString("for store in m2 pnpm npm go/mod; do\n")
-		b.WriteString("  size=$(du -sh \"" + CacheDir + "/$store\" 2>/dev/null | cut -f1) || size=\n")
+		b.WriteString("  size=$(du -sh \"" + Shell(CacheDir) + "/$store\" 2>/dev/null | cut -f1) || size=\n")
 		b.WriteString("  stores=\"$stores $store=${size:-unknown}\"\n")
 		b.WriteString("done\n")
 		b.WriteString("echo \"qits-release: stores$stores\" >&2 || true\n")
@@ -296,8 +310,8 @@ func Render(s PlanStep) string {
 	b.WriteString("cd \"$QITS_WORKTREE\"\n")
 	if s.QitsCli {
 		b.WriteString(": \"${QITS_ARTIFACTS_CLI_VERSION:?this step needs the qits CLI, and no version is pinned}\"\n")
-		b.WriteString("export PATH=\"" + CliDir + "/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"\n")
-		b.WriteString("[ -x \"" + CliDir + "/$QITS_ARTIFACTS_CLI_VERSION/qits\" ] || { echo \"qits-release: the qits CLI is not on the volume; the dependencies phase fetches it\" >&2; exit 1; }\n")
+		b.WriteString("export PATH=\"" + Shell(CliDir) + "/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"\n")
+		b.WriteString("[ -x \"" + Shell(CliDir) + "/$QITS_ARTIFACTS_CLI_VERSION/qits\" ] || { echo \"qits-release: the qits CLI is not on the volume; the dependencies phase fetches it\" >&2; exit 1; }\n")
 	}
 	if s.Buildkit {
 		b.WriteString(": \"${BUILDKIT_HOST:?the platform builder is off or not injected; this step builds only through it}\"\n")

@@ -600,17 +600,6 @@ type creds struct {
 	oldIdp bool
 }
 
-// CommissionBound is Commission, refused as an old idp refuses it.
-func (c *creds) CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
-	c.mu.Lock()
-	old := c.oldIdp
-	c.mu.Unlock()
-	if old {
-		return idptokens.Issued{}, idptokens.ErrRepositoryRefused
-	}
-	return c.Commission(ctx, kind, contextID, claims, gitRefs, expiresIn)
-}
-
 func newCreds() *creds {
 	return &creds{live: map[string]idptokens.Live{}, listOK: true, bound: map[string]string{}}
 }
@@ -639,6 +628,17 @@ func (c *creds) Commission(_ context.Context, kind, contextID string, claims map
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return idptokens.Issued{}, c.err
+	}
+	if c.oldIdp && claims["repository"] != "" {
+		// An old idp refuses the repository claim; the client asks again
+		// without it (idptokens.Client.Commission).
+		without := map[string]string{}
+		for k, v := range claims {
+			if k != "repository" {
+				without[k] = v
+			}
+		}
+		claims = without
 	}
 	c.n++
 	id := fmt.Sprintf("tok-%d", c.n)
@@ -749,6 +749,9 @@ func (b *brokenTarget) Get(ctx context.Context, id string) (target.Container, er
 func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (target.ExecState, error) {
 	if err := b.err("Run"); err != nil {
 		return target.ExecState{}, err
+	}
+	if err := b.err("RunBusy"); err != nil {
+		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrBusy, err)
 	}
 	return b.Target.Run(ctx, id, e)
 }

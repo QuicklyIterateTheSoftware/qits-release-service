@@ -362,6 +362,11 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// publishes no Go golden masters. internal/imagepins' own tests pin
 		// the path, the digest header and every refusal.
 		"internal/imagepins.Registry.Pin": "qits-artifacts publishes no Go golden masters for its image registry",
+		// The newest qits CLI (listDaemons). qits-artifacts records the
+		// golden master (the-qits-cli-published-as-a-daemon/listDaemons.json)
+		// but packages it for Maven and npm only; internal/clireleases' own
+		// tests pin the path, the bearer and the answer's shape from it.
+		"internal/clireleases.Client.Latest": "qits-artifacts publishes no Go golden masters for its daemon listing",
 	}})
 }
 

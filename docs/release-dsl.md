@@ -61,7 +61,6 @@ publish:      [ <step>, … ]
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
-| `preparer` | an archetype's dependency step only | `true`: the step's command runs no repository code, so with the `pipeline` runner the target's preparer runs it. Refused in `release-steps.yml`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
 
@@ -88,7 +87,8 @@ stores lack.
 
 ## The volume
 
-The request's volume is mounted at `/workspace` in every step:
+A step finds the request's volume at `$QITS_RELEASE_ROOT`, which the driver sets (see "Pipelines,
+jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that root:
 
 | Path | Holds |
 |---|---|
@@ -220,34 +220,43 @@ answer 401 to a step with no token.
 ## Pipelines, jobs and steps
 
 qits-3601. A fold's move has one **pipeline**. A pipeline has **jobs**. A job has **steps**. A
-job is a run of consecutive steps in one place:
+job is a run of consecutive steps in one place. Repository code is trusted (owner ruling
+2026-12-09), so the place follows the work, not the owner:
 
-- **PREPARER**: the target's standing preparer. The platform's steps run here: checkout,
-  submodules, the platform checks, the CLI and deployed-pacts fetch, report collection, staging and
-  publishing, and an automation's publish step. Only these get a step token. An archetype's
-  dependency step whose command runs no repository code also runs here; it says so with
-  `preparer: true` (today: `go mod download`). A repository cannot set `preparer:`.
-- **CONTAINER**: the request's own container. Every step that runs repository code runs here: the
-  repository's steps, the archetype's other steps, and an automation's run step. No credential
-  ever enters it; the runner refuses a command in it that carries `QITS_TOKEN`.
+- **PREPARER**: the target's standing preparer. All preparation runs here: checkout, submodules,
+  the platform checks, the CLI and deployed-pacts fetch, and every dependency step (the
+  archetype's and the repository's: go modules, Maven, pnpm or npm install).
+- **CONTAINER**: the request's own container, for everything after: build, test, the reports,
+  publish and automations. It starts with the code and the dependencies on the volume.
 
-`GET …/release-requests/{id}/pipelines` shows the pipelines, newest first, with their jobs and
-steps. `GET …/steps` is unchanged; each step now also names its `jobId`.
+So a fold is two jobs, its preparation and then the rest. `GET …/release-requests/{id}/pipelines`
+shows the pipelines, newest first, with their jobs and steps. `GET …/steps` is unchanged; each step
+now also names its `jobId`.
 
 Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUNNER`:
 
 - `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.
 - `pipeline`: the steps run as commands.
+  - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
+    step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
+    container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
+    repository's own script reads the variable too.
   - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
-    its target. A command waits for its turn; that wait has no limit.
-  - A request has one container at a time. It starts at 0 MB on the first container step.
-    Before a step that declares `memory:`, the runner asks for that memory in place; after
+    its target. A command waits for its turn; that wait has no limit. A dependency step that
+    declares `memory:` (pnpm install: 3000 MB) gets that much as its own command's limit in the
+    preparer; one that declares none gets the preparer's share.
+  - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
+    with this service's binary), pinned once per request. It starts at 0 MB on the first container
+    step. Before a step that declares `memory:`, the runner asks for that memory in place; after
     the step, it gives it back. A step waits, holding nothing, while the memory is not granted.
     That wait has no limit either.
   - The container ends at a real barrier:
     - a new fold;
-    - a step of another image (that step needs a container of its own);
-    - nothing of the request has run for 2 minutes (for example, approval is missing);
+    - a step that names an `image:` of its own. It gets a container of its own, which costs a
+      container start;
+    - a gate holds everything of the request for 2 minutes: the next step of each worktree waits at
+      a gate (approval missing, automations or upstream work pending), or no step is left. A step
+      that waits for memory, for its turn or for a preparer command keeps the container;
     - the request ends, before its volume goes.
     An approval that was already given, or not needed, is no barrier: the release worktree's steps
     run in the same container.
@@ -259,7 +268,16 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
       step fails. The container goes on.
     - A command whose container was lost runs again, as a lost lease does.
   - A command waiting for its turn, its container or memory waits in this process. After a
-    restart it is asked for again; a running command is found again from the store.
+    restart it is asked for again under the same attempt: only a command that started counts.
+    A running command is found again from the store.
+
+### The qits CLI version
+
+With `QITS_ARTIFACTS_CLI_PACKAGE` set and no `QITS_ARTIFACTS_CLI_VERSION`, a fold's plan reads the
+newest release of that package from the registry (qits-artifacts' `listDaemons`) once, and records
+it with its pipeline. Every step of that plan, a rerun too, uses that version. The next plan reads
+it again. While the registry does not answer, the plan waits. `QITS_ARTIFACTS_CLI_VERSION` pins a
+version and the registry is not read.
 
 ## The platform's steps
 
@@ -273,23 +291,13 @@ path declared without a gitlink gets no step, as git skips it. The submodules of
 at its pin, three levels deep and 20 steps in all. qits-release looks at no more than 40
 `.gitmodules` entries in all levels and reads no `.gitmodules` over 64 KiB.
 
-The fold's `.gitmodules` is the source branch's to write, so it alone trusts nothing. A submodule is
-checked out only when the head of the target branch declares the same path and repository too:
-in its `.gitmodules` (for a submodule of a submodule, the `.gitmodules` at the head of that
-submodule's main branch), or in `.config/qits/release-steps.yml` on the target branch:
-
-```yaml
-submodules:
-  service/src/main/webui: qits-idp-frontend   # path from the repository's root: repository
-```
-
-The key lives in `release-steps.yml`, not `release.yml`, because qits-ci refuses an unknown key
-there. A pair that is new at the fold, a name that is no repository of the project, too many
-submodules, or a path, name or pin the step does not take, gives a step that fails and says why.
+A submodule the fold's `.gitmodules` adds is checked out in the same release (owner ruling
+2026-12-09). A name that is no repository of the project (or an archived one), too many submodules,
+or a path, name or pin the step does not take, gives a step that fails and says why.
 
 The path, the repository and the pin are part of the step's script, so its digest covers them. The
-step's token is bound to the submodule's repository; an idp that does not take that claim gets the
-step failed, never a token for the whole project. With the token, git fetches the pin into a new
+step's token is bound to the submodule's repository where the idp takes that claim; an idp that
+does not gives the project's token, as every other step gets. With the token, git fetches the pin into a new
 repository in the container's `/tmp`: from the node mirror first (no token), then from the githost
 only for what is missing. It reads nothing of the volume. Every object is hashed and checked, and
 the pin must be a commit with all its objects. Then, without the token, the submodule's repository

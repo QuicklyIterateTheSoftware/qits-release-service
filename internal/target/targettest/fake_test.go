@@ -190,3 +190,14 @@ func TestCommandsEndCancelAndAreLost(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// Images lists the image of each request container asked for.
+func TestImagesAreRecorded(t *testing.T) {
+	f := &targettest.Fake{Volume: func(string) string { return t.TempDir() }}
+	if _, err := f.Start(t.Context(), target.Spec{OwnerRef: "c-1", WorkKey: "rel-a", Image: "img:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Images(); len(got) != 1 || got[0] != "img:1" {
+		t.Fatalf("%v", got)
+	}
+}

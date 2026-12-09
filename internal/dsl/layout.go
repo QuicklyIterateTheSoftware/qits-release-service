@@ -7,8 +7,12 @@ import (
 	"strings"
 )
 
-// The volume of a release request. It lives as long as the request and is
-// mounted at /workspace in every step (the runner's RELEASE lease):
+// The volume of a release request. It lives as long as the request. The
+// paths below are its layout as this service stores them, under the logical
+// root /workspace; a step finds the volume at $QITS_RELEASE_ROOT, which the
+// driver sets (RootEnv): /workspace in a RELEASE lease and in a request's
+// container, /work/<work key> in the target's preparer. Every rendered
+// script names the root by that variable, never by a path (Shell):
 //
 //	/workspace/git              the one object store, a bare repository
 //	/workspace/fold             the fold's worktree; build and publish run here
@@ -40,6 +44,22 @@ const (
 	// a token a step writes there (~/.npmrc) ends with the step.
 	StepHome = "/tmp/qits-home"
 )
+
+// RootEnv names the variable that holds the request's volume root in a
+// step. The driver sets it on every step; nothing in a script hard-codes a
+// root.
+const RootEnv = "QITS_RELEASE_ROOT"
+
+// Shell is a path of the layout as shell text inside double quotes: the
+// logical root replaced by $QITS_RELEASE_ROOT.
+func Shell(path string) string {
+	return "${" + RootEnv + "}" + strings.TrimPrefix(path, VolumeRoot)
+}
+
+// AtRoot is a path of the layout under root, the volume's root in a step.
+func AtRoot(root, path string) string {
+	return strings.TrimRight(root, "/") + strings.TrimPrefix(path, VolumeRoot)
+}
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
@@ -75,16 +95,16 @@ func safeName(name string) string {
 // shared stores, in the order Render exports it.
 var StoreEnv = []EnvVar{
 	{"HOME", StepHome},
-	{"MAVEN_USER_HOME", CacheDir + "/m2"},
-	{"MAVEN_OPTS", "-Dmaven.repo.local=" + CacheDir + "/m2/repository${MAVEN_OPTS:+ $MAVEN_OPTS}"},
-	{"npm_config_cache", CacheDir + "/npm"},
-	{"npm_config_store_dir", CacheDir + "/pnpm"},
-	{"GOMODCACHE", CacheDir + "/go/mod"},
-	{"GOCACHE", CacheDir + "/go/build"},
+	{"MAVEN_USER_HOME", Shell(CacheDir) + "/m2"},
+	{"MAVEN_OPTS", "-Dmaven.repo.local=" + Shell(CacheDir) + "/m2/repository${MAVEN_OPTS:+ $MAVEN_OPTS}"},
+	{"npm_config_cache", Shell(CacheDir) + "/npm"},
+	{"npm_config_store_dir", Shell(CacheDir) + "/pnpm"},
+	{"GOMODCACHE", Shell(CacheDir) + "/go/mod"},
+	{"GOCACHE", Shell(CacheDir) + "/go/build"},
 	// Every other tool's cache (os.UserCacheDir): pgtest keeps its Postgres
 	// binaries here, so a request fetches them once, not in every step
 	// (2026-12-09: Go tests hung 10 min, downloading them anew).
-	{"XDG_CACHE_HOME", CacheDir + "/xdg"},
+	{"XDG_CACHE_HOME", Shell(CacheDir) + "/xdg"},
 }
 
 // EnvVar is one exported variable. Value is shell text inside double
@@ -97,6 +117,7 @@ type EnvVar struct {
 // (features qits-3376, qits-3377, qits-3379). The archetype scripts read
 // the same names the qits-ci steps read, so they did not change.
 var StepEnv = []string{
+	RootEnv,                                                                                              // the root of the request's volume, as the step sees it
 	"QITS_WORKTREE",                                                                                      // the worktree the step runs in
 	"QITS_DOMAIN",                                                                                        // the platform's public domain
 	"QITS_TOKEN",                                                                                         // the step's bearer

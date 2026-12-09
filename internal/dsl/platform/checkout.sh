@@ -1,5 +1,5 @@
 # qits-release: the worktree $QITS_WORKTREE at $QITS_CI_SHA of $QITS_CI_BRANCH (qits-3376).
-# The volume holds one object store, /workspace/git. Every worktree shares it, so only the
+# The volume holds one object store, $QITS_RELEASE_ROOT/git. Every worktree shares it, so only the
 # first step of a request downloads the repository; every later one fetches only the objects
 # the store lacks. Nothing is cleaned: build output and installed packages stay.
 #
@@ -26,7 +26,7 @@
 # Every input comes from the environment and is checked here before git sees it.
 # qits-release runs one step that writes a request's store at a time (internal/checkout,
 # writesStore), so no lock is taken or read on the volume.
-volume=/workspace
+volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2

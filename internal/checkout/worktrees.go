@@ -204,6 +204,17 @@ func (s *Service) plan(ctx context.Context) error {
 				steps = append(steps, extra...)
 			}
 		}
+		var cli *string
+		if err == nil {
+			var cerr error
+			if cli, cerr = s.cliVersion(ctx, steps); cerr != nil {
+				w.Detail = ptr(clip("The steps are planned once the registry names the newest qits CLI: " + cerr.Error()))
+				if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if errors.Is(err, errUnreachable) {
 			w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))
 			if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
@@ -217,7 +228,7 @@ func (s *Service) plan(ctx context.Context) error {
 				source = &src
 			}
 		}
-		if err := s.planned(ctx, w, steps, source, err); err != nil {
+		if err := s.planned(ctx, w, steps, source, cli, err); err != nil {
 			return err
 		}
 	}
@@ -226,7 +237,7 @@ func (s *Service) plan(ctx context.Context) error {
 
 // planned stores the steps of w's newest move, or its failure, in one
 // transaction.
-func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []dsl.PlanStep, source *string, failure error) error {
+func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []dsl.PlanStep, source, cli *string, failure error) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -238,7 +249,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 	// does now: the service changed, not the work.
 	replan := w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1
 	kept := 0
-	jobs, err := planJobs(ctx, q, w, steps, at)
+	jobs, err := planJobs(ctx, q, w, steps, cli, at)
 	if err != nil {
 		return err
 	}
@@ -502,11 +513,10 @@ const (
 // as the githost resolves it. A path git would skip (declared without a
 // gitlink) has no step.
 //
-// The fold's .gitmodules is the source branch's to write, so it alone
-// trusts nothing: a pair of path and repository is checked out only when
-// the head of the target branch declares it too (trusted). Every other
-// pair, and one that names no repository of the project, has a step that
-// fails and says why.
+// A submodule the fold's .gitmodules names is checked out when it names a
+// repository of the project (owner ruling 2026-12-09: a new submodule
+// takes one release, not two). One that names no such repository has a
+// step that fails and says why.
 func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha string) ([]dsl.PlanStep, error) {
 	type level struct {
 		repoID, sha, prefix string
@@ -514,7 +524,6 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 	}
 	var out []dsl.PlanStep
 	var repos map[string]githost.Repository
-	var trust *submoduleTrust
 	names := map[string]bool{}
 	add := func(step dsl.PlanStep) {
 		for n := 2; names[step.Name]; n++ {
@@ -546,19 +555,6 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 			if repos, err = s.liveRepositories(ctx, r); err != nil {
 				return nil, err
 			}
-			if trust, err = s.trustOf(ctx, r); err != nil {
-				return nil, err
-			}
-		}
-		branch := r.MainBranch
-		for _, row := range repos {
-			if at.prefix != "" && row.ID == at.repoID {
-				branch = row.Main()
-			}
-		}
-		heads, err := s.gitmodulesAtHead(ctx, at.repoID, branch)
-		if err != nil {
-			return nil, err
 		}
 		for _, path := range slices.Sorted(maps.Keys(manifest)) {
 			full := at.prefix + path
@@ -576,14 +572,8 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 			}
 			name := manifest[path].Name()
 			row, ok := repos[name]
-			switch {
-			case !ok:
+			if !ok {
 				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which is not a repository of this project (or is archived)", full, name)))
-				continue
-			case heads[path] != name && trust.declared[full] != name:
-				add(dsl.SubmoduleRefusal(full, fmt.Sprintf("the submodule at %s names %s, which the head of %s does not declare; "+
-					"it is trusted once the .gitmodules of %s on %s, or %s (submodules:) on %s, names it",
-					full, name, branch, orRoot(where), branch, dsl.OverridesPath, r.MainBranch)))
 				continue
 			}
 			add(dsl.SubmoduleStep(full, name, row.ID, *pin.NewSha))
@@ -616,62 +606,4 @@ func (s *Service) liveRepositories(ctx context.Context, r store.ReleaseRequest) 
 		}
 	}
 	return repos, nil
-}
-
-// submoduleTrust is what the head of the request's target branch trusts:
-// the submodules its release-steps.yml declares, by full path.
-type submoduleTrust struct {
-	declared map[string]string
-}
-
-// trustOf reads the declarations of release-steps.yml at the head of the
-// target branch. A file that does not parse declares nothing.
-func (s *Service) trustOf(ctx context.Context, r store.ReleaseRequest) (*submoduleTrust, error) {
-	t := &submoduleTrust{declared: map[string]string{}}
-	head, err := s.headSha(ctx, r.RepoID, r.MainBranch)
-	if err != nil || head == "" {
-		return t, err
-	}
-	content, err := s.file(ctx, r.RepoID, head, dsl.OverridesPath)
-	if err != nil || content == nil {
-		return t, err
-	}
-	o, err := dsl.ParseOverrides(dsl.OverridesPath, content)
-	if err != nil {
-		s.log().Warn("the target branch's release-steps.yml does not parse; it trusts no submodule", "request", r.ID, "error", err)
-		return t, nil
-	}
-	t.declared = o.Submodules
-	return t, nil
-}
-
-// gitmodulesAtHead reads the .gitmodules at the head of branch: the
-// request's target branch at the top, a submodule's own main branch below
-// it. Path to name; empty when there is none.
-func (s *Service) gitmodulesAtHead(ctx context.Context, repoID, branch string) (map[string]string, error) {
-	heads := map[string]string{}
-	head, err := s.headSha(ctx, repoID, branch)
-	if err != nil || head == "" {
-		return heads, err
-	}
-	content, err := s.file(ctx, repoID, head, ".gitmodules")
-	if err != nil || len(content) > maxGitmodulesBytes {
-		return heads, err
-	}
-	for path, g := range githost.ParseGitmodules(string(content)) {
-		heads[path] = g.Name()
-	}
-	return heads, nil
-}
-
-// headSha is the head of branch; "" when there is no such branch.
-func (s *Service) headSha(ctx context.Context, repoID, branch string) (string, error) {
-	b, err := s.Githost.Branch(ctx, repoID, branch)
-	if errors.Is(err, githost.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("%w: %s of the repository: %v", errUnreachable, branch, err)
-	}
-	return b.SHA, nil
 }

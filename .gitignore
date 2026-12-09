@@ -1,5 +1,5 @@
 # Build output and dependency directories are per-language; add yours as the component grows.
-target/
+/target/
 build/
 dist/
 out/

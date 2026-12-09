@@ -106,12 +106,15 @@ const (
 	maxRetryAfter = 10 * time.Minute
 )
 
+// CLIReleases reads the newest released version of a daemon package.
+// *clireleases.Client is one.
+type CLIReleases interface {
+	Latest(ctx context.Context, pkg string) (string, error)
+}
+
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
 	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
-	// CommissionBound never widens the token: no fallback without the
-	// repository claim (a submodule step's token).
-	CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
 	Delete(ctx context.Context, tokenID string) bool
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }
@@ -163,7 +166,11 @@ type Service struct {
 	// node pulled first, for good. Nil starts a step with its image as
 	// named (tests).
 	Images imagepins.Pinner
-	Log    *slog.Logger
+	// CLIReleases names the newest released qits CLI when the settings pin
+	// no version (QITS_ARTIFACTS_CLI_VERSION): a fold's plan reads it once
+	// and records it with its pipeline (clireleases). Nil: only the pin.
+	CLIReleases CLIReleases
+	Log         *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// StartTimeout is how long a step's lease may stay granted and not

@@ -171,6 +171,9 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	}
 	env := s.Platform.registries()
 	env["QITS_RELEASE_STEP"] = dsl.Render(step)
+	// A RELEASE lease mounts the volume at the layout's root; the pipeline
+	// moves both onto the root its target names (pipeline.try).
+	env[dsl.RootEnv] = dsl.VolumeRoot
 	env["QITS_WORKTREE"] = w.Path
 	env["QITS_DOMAIN"] = s.Platform.Domain
 	env["QITS_CI_REPO_NAME"] = name

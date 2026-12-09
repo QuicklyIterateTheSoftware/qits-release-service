@@ -53,7 +53,7 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 	}
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token,
-		"QITS_RETRY_DELAYS=0 0 0")
+		"QITS_RETRY_DELAYS=0 0 0", RootEnv+"="+v.root)
 	for k, val := range env {
 		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(val, "/workspace", v.root))
 	}

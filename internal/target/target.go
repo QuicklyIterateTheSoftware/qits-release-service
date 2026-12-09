@@ -43,6 +43,10 @@ const (
 // ErrNotFound: no such container or exec of this service.
 var ErrNotFound = errors.New("target: no such container or exec")
 
+// ErrBusy: the container runs as many commands as it may, or one for that
+// request already; the command waits and is run again later.
+var ErrBusy = errors.New("target: the container runs as many commands as it may")
+
 // Container is a preparer or a request's container.
 type Container struct {
 	ID       string
@@ -55,6 +59,11 @@ type Container struct {
 	GrantedMB   int
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
+	// Root is where a command in it finds a request's volume: in a
+	// request's container the volume itself (/workspace); in a preparer
+	// the directory that holds one per work key (Root/<work key>; /work on
+	// qits-system-runner-daemon). Commands are told it, never assume it.
+	Root string
 }
 
 // Spec asks for a request's container.
@@ -63,10 +72,12 @@ type Spec struct {
 	// answers the one already made.
 	OwnerRef string
 	// WorkKey is the request's volume: the container sees that volume
-	// alone, mounted at /workspace.
+	// alone, at its Root.
 	WorkKey string
 	// Image is the container's image, pinned by digest.
 	Image string
+	// User is the uid:gid its commands run as; "" the image's.
+	User string
 	// LimitMB is the memory limit the container starts with: no release
 	// memory is asked for (0 MB requested).
 	LimitMB int
@@ -84,18 +95,16 @@ type Exec struct {
 	Workdir string
 	// User is the uid:gid it runs as; "" the image's.
 	User string
+	// MemoryMB, in the preparer, caps this command alone (its own cgroup
+	// below the preparer's): a dependency step that declares memory (pnpm
+	// install, 3000 MB) gets that much, and no more, beside the others. 0
+	// is the preparer's fixed share per command. A request's container
+	// ignores it: its memory is the container's (Resize).
+	MemoryMB int
 	// WorkKey, in the preparer, is the request whose volume the command
-	// sees at /workspace, and no other: the paths git writes into a
-	// worktree must be the ones the request's container sees. In a
-	// request's container it is that request's own, or "". Each command
-	// in the preparer also has its own /tmp and HOME.
-	//
-	// The runner built beside this (qits-system-runner-daemon 331aea0,
-	// LeaseExecs) differs: it mounts the target's whole release work
-	// volume at /work, runs a request's command as that request's own user
-	// in /work/<work key>, with files under /tmp/qits-exec.<id>/, and one
-	// command at a time per request. A client must map that onto this
-	// contract (or the platform scripts must stop naming /workspace).
+	// sees, at Container.Root/<work key>, and no other. In a request's
+	// container it is that request's own, or "". Each command in the
+	// preparer also has its own /tmp and HOME.
 	WorkKey string
 }
 

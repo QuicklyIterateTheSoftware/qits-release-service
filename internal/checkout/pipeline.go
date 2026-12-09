@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -19,19 +20,19 @@ import (
 // the lease calls the step pass already makes, so ordering, limits,
 // retries, tokens, logs and verdicts stay one code. A step's "lease" is a
 // command:
-//   - in the target's standing preparer, for the platform's steps: no lease
-//     is asked for a request's preparation, and at most Execs commands run
-//     in one preparer at a time;
-//   - in the request's one container, for every step that runs repository
-//     code. The container lives from its first such step to a real barrier
-//     (barriers), and its memory is resized in place before each step that
-//     declares memory, and given back after.
+//   - in the target's standing preparer, for the preparation (placeOf): no
+//     lease is asked for it, and at most Execs commands run in one preparer
+//     at a time;
+//   - in the request's one container, for every step after it. The
+//     container lives from its first step to a real barrier (barriers), and
+//     its memory is resized in place before each step that declares memory,
+//     and given back after.
 //
 // The lease id is the step's owner ref, which is also the exec id, so a
 // command whose answer was lost is found, not run twice. A command that
 // waits (for a preparer slot, its container's start or memory) waits in
 // this process; after a restart the pass finds no lease and asks for the
-// step again (one more attempt). A running command is found again through
+// step again under the same attempt, as it never ran (follow). A running command is found again through
 // the store: its job's place, its target, the request's live container.
 type pipeline struct {
 	system.System
@@ -58,19 +59,8 @@ func newPipeline(s *Service, base system.System, t target.Target, execs int) *pi
 		started: map[string]string{}, busy: map[string]int{}, need: map[string]map[string]int{}, prepping: map[string]string{}}
 }
 
-// tokenEnv are the environment names that carry a platform credential; no
-// command in a request's container is given one.
-var tokenEnv = []string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT"}
-
 // StartStep starts a step's command, or holds it until it can start.
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	if l.Place != PlacePreparer {
-		for _, name := range tokenEnv {
-			if _, has := l.Env[name]; has {
-				return system.Lease{}, system.Refusal("runInContainer", 400, "CREDENTIAL_IN_CONTAINER")
-			}
-		}
-	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
 	p.mu.Unlock()
@@ -104,9 +94,10 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		return target.Container{}, err
 	}
 	if row.Image != l.Image || row.FoldGeneration < gen {
-		// A step of another image needs a container of its own, and so
-		// does a new fold (a barrier): the old one goes once nothing runs
-		// in it.
+		// A step that names an image of its own (the DSL's image:; every
+		// other step runs in the tools image) needs a container of its
+		// own, which costs a container start; so does a new fold (a
+		// barrier). The old one goes once nothing runs in it.
 		p.mu.Lock()
 		busy := row.ContainerID != nil && len(p.need[*row.ContainerID]) > 0
 		p.mu.Unlock()
@@ -127,7 +118,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		}
 		return p.container(ctx, l)
 	}
-	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, LimitMB: dsl.FixedLimitMB})
+	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User, LimitMB: dsl.FixedLimitMB})
 	if err != nil {
 		return target.Container{}, err
 	}
@@ -199,14 +190,36 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 			return out, nil
 		}
 	}
+	root := c.Root
+	if l.Place == PlacePreparer && root != "" {
+		root = path.Join(root, l.WorkKey)
+	}
+	if !path.IsAbs(root) {
+		return out, fmt.Errorf("the target names no root of the volume in its container %s", c.ID)
+	}
 	env := map[string]string{}
 	for k, v := range l.Env {
 		if k != "QITS_RELEASE_STEP" {
 			env[k] = v
 		}
 	}
-	e, err := p.t.Run(ctx, c.ID, target.Exec{ID: l.OwnerRef, Script: l.Env["QITS_RELEASE_STEP"], Env: env,
-		Workdir: "/workspace", User: l.User, WorkKey: l.WorkKey})
+	// The request's volume as this command sees it: the one variable every
+	// script reads (dsl.RootEnv), and the worktree under it.
+	env[dsl.RootEnv] = root
+	if wt, ok := env["QITS_WORKTREE"]; ok {
+		env["QITS_WORKTREE"] = dsl.AtRoot(root, wt)
+	}
+	e := target.Exec{ID: l.OwnerRef, Script: l.Env["QITS_RELEASE_STEP"], Env: env,
+		Workdir: root, User: l.User, WorkKey: l.WorkKey}
+	if l.Place == PlacePreparer {
+		e.MemoryMB = l.MemoryMB
+	}
+	state, err := p.t.Run(ctx, c.ID, e)
+	if errors.Is(err, target.ErrBusy) {
+		// The target runs as many commands as it may: this one waits.
+		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}
@@ -223,7 +236,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		p.need[c.ID][l.OwnerRef] = l.MemoryMB
 	}
 	p.mu.Unlock()
-	return leaseOf(l.OwnerRef, c.TargetID, e), nil
+	return leaseOf(l.OwnerRef, c.TargetID, state), nil
 }
 
 // leaseOf maps a command's state onto a lease's.
@@ -456,9 +469,32 @@ func (p *pipeline) endRequest(ctx context.Context, requestID string) error {
 // release worktree's steps after an approval that was given already.
 const containerIdle = 2 * time.Minute
 
-// barriers ends the containers that met a real barrier: nothing of their
-// request can start now (approval missing, the request done or failed),
-// for containerIdle. (A newer fold, or a step of another image, ends the
+// gated says nothing of a request can run because a gate holds it: the
+// next step of each worktree waits at a gate (gateWait; the steps after it
+// wait for it), or no step is live (the approval of a release not given
+// yet, the request done). A step that waits for memory, for its turn or for
+// a preparer command keeps the container.
+func gated(live []store.ReleaseStepRun) bool {
+	next := map[int64]store.ReleaseStepRun{}
+	for _, st := range live {
+		if st.State != StepQueued {
+			return false
+		}
+		if n, ok := next[st.WorktreeID]; !ok || st.Generation > n.Generation ||
+			st.Generation == n.Generation && st.Position < n.Position {
+			next[st.WorktreeID] = st
+		}
+	}
+	for _, st := range next {
+		if st.Detail == nil || !strings.HasPrefix(*st.Detail, gateWait) {
+			return false
+		}
+	}
+	return true
+}
+
+// barriers ends the containers that met a real barrier: a gate holds
+// everything of their request (gated), for containerIdle. (A newer fold, or a step of another image, ends the
 // container when its next step asks for one: container.)
 // A container the target ended is marked ended. Memory no command needs is
 // given back.
@@ -505,7 +541,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}
-		if len(live) > 0 {
+		if !gated(live) {
 			if row.IdleSince != nil {
 				if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: row.ID, UpdatedAt: p.s.now()}); err != nil {
 					return err
