@@ -19,11 +19,13 @@ package checkout
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -189,7 +191,7 @@ type Service struct {
 	once sync.Once
 }
 
-func (s *Service) queries() *store.Queries { return store.New(s.DB) }
+func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
 
 func (s *Service) log() *slog.Logger {
 	if s.Log != nil {
@@ -214,8 +216,15 @@ func (s *Service) maxAttempts() int32 {
 }
 
 // Pass does one round of everything owed: volumes, worktrees, plans and
-// steps. It answers the first error the database gave; every other failure
-// is stored on its row and tried again on a later pass.
+// steps. A failure that is not about one item (a list the database does
+// not answer, an ended context) ends the pass and is answered; every other
+// failure is stored on its row and tried again on a later pass.
+//
+// A failure of one item (a volume, a request, a worktree, a fold) does not
+// stop the others or the later phases (qits-3634): a row the database
+// refuses would otherwise fail every later pass at the same place, and
+// nothing behind it would move. The pass answers those failures joined,
+// each naming its item, once everything else is done.
 //
 // One pass runs at a time across replicas (an advisory lock); a pass that
 // finds one running leaves the work to it.
@@ -229,12 +238,56 @@ func (s *Service) Pass(ctx context.Context) error {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers)
 	}
+	var failed []error
 	for _, phase := range phases {
 		if err := phase(ctx); err != nil {
-			return err
+			failed = append(failed, err)
+			if ctx.Err() != nil || !onlyItems(err) {
+				return errors.Join(failed...)
+			}
 		}
 	}
+	return errors.Join(failed...)
+}
+
+// itemError is the failure of one item of a phase: the pass goes on
+// without it.
+type itemError struct {
+	item string
+	err  error
+}
+
+func (e itemError) Error() string { return e.item + ": " + e.err.Error() }
+func (e itemError) Unwrap() error { return e.err }
+
+// items collects the failures of a phase's items.
+type items []error
+
+// add records err as item's failure. It answers err as it is when ctx
+// ended, which ends the phase: every later item would fail the same way.
+func (f *items) add(ctx context.Context, item string, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	*f = append(*f, itemError{item: item, err: err})
 	return nil
+}
+
+// err is every item's failure joined; nil when none failed.
+func (f items) err() error { return errors.Join(f...) }
+
+// onlyItems says whether err is made of item failures only.
+func onlyItems(err error) bool {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range j.Unwrap() {
+			if !onlyItems(e) {
+				return false
+			}
+		}
+		return true
+	}
+	_, ok := err.(itemError)
+	return ok
 }
 
 // Run passes every interval, and at once when Kick is called, until ctx ends.
@@ -332,9 +385,12 @@ func (s *Service) volumes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed items
 	for _, v := range ended {
 		if err := s.setVolume(ctx, v, VolumeReleasing, nil, 0, s.now()); err != nil {
-			return err
+			if err := failed.add(ctx, "volume "+v.WorkKey, err); err != nil {
+				return err
+			}
 		}
 	}
 	due, err := q.ListDueVolumes(ctx, s.now())
@@ -349,10 +405,12 @@ func (s *Service) volumes(ctx context.Context) error {
 			err = s.release(ctx, v)
 		}
 		if err != nil {
-			return err
+			if err := failed.add(ctx, "volume "+v.WorkKey, err); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return failed.err()
 }
 
 // hold asks qits-system for the volume. A failure is stored and tried again.
@@ -444,13 +502,20 @@ func safe(detail *string) *string {
 	return ptr(clip(*detail))
 }
 
-// clip makes text fit for a detail: every bearer in it redacted, at most
-// 1000 bytes. Every detail is stored through it, so a token in a step's log
-// or an error never reaches a detail, an event or an API answer.
+// clip makes text fit for a detail: every bearer in it redacted, no NUL
+// byte and nothing that is not UTF-8 (store.Text), at most 1000 bytes cut
+// on a character's boundary. Every detail is stored through it, so a token
+// in a step's log or an error never reaches a detail, an event or an API
+// answer, and a NUL in a log never fails the pass that stores it
+// (qits-3634).
 func clip(s string) string {
-	s = redact(s)
+	s = store.Text(redact(s))
 	if len(s) > 1000 {
-		return s[:1000] + "…"
+		cut := 1000
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut] + "…"
 	}
 	return s
 }

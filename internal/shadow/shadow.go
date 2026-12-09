@@ -521,7 +521,7 @@ func nonEmpty(s string) *string {
 	return &s
 }
 
-func (s *Service) queries() *store.Queries { return store.New(s.DB) }
+func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
 
 func (s *Service) log() *slog.Logger {
 	if s.Log != nil {

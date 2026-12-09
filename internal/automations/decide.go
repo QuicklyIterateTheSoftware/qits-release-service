@@ -141,7 +141,7 @@ type Changelogs interface {
 	Changelog(ctx context.Context, repository, version string) (string, error)
 }
 
-func (s *Service) q() *store.Queries { return store.New(s.DB) }
+func (s *Service) q() *store.Queries { return store.Open(s.DB) }
 
 func (s *Service) now() time.Time {
 	t := time.Now()

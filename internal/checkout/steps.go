@@ -67,16 +67,19 @@ func (s *Service) steps(ctx context.Context) error {
 		return err
 	}
 	var batch []store.ReleaseStepRun
+	var failed items
 	for i, run := range live {
 		batch = append(batch, run)
 		if i == len(live)-1 || live[i+1].WorktreeID != run.WorktreeID {
 			if err := s.advance(ctx, batch); err != nil {
-				return err
+				if err := failed.add(ctx, fmt.Sprintf("the steps of worktree %d", run.WorktreeID), err); err != nil {
+					return err
+				}
 			}
 			batch = nil
 		}
 	}
-	return nil
+	return failed.err()
 }
 
 // advance follows one worktree's live steps, in run order, and starts its
@@ -935,9 +938,10 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (string, error) {
 }
 
 // logTail is the newest whole lines of log, at most maxLogTail bytes,
-// every bearer redacted.
+// every bearer redacted, with no NUL byte and nothing that is not UTF-8
+// (store.Text): a step's output is whatever its commands printed.
 func logTail(log string) string {
-	log = redact(log)
+	log = store.Text(redact(log))
 	if len(log) <= maxLogTail {
 		return log
 	}
@@ -945,7 +949,8 @@ func logTail(log string) string {
 	if i := strings.IndexByte(log, '\n'); i >= 0 {
 		log = log[i+1:]
 	}
-	return log
+	// A cut with no newline after it may start inside a character.
+	return store.Text(log)
 }
 
 // tokenQueue is the part of a step token's life kept for its lease's wait

@@ -30,19 +30,20 @@ func (s *Service) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed items
 	for _, row := range rows {
 		r := row.ReleaseRequest
 		complete, err := s.line(ctx, r)
-		if err != nil {
-			return err
+		if err == nil && complete {
+			err = q.SetSyncedSha(ctx, store.SetSyncedShaParams{RequestID: r.ID, SyncedSha: r.MergedSha})
 		}
-		if complete {
-			if err := q.SetSyncedSha(ctx, store.SetSyncedShaParams{RequestID: r.ID, SyncedSha: r.MergedSha}); err != nil {
+		if err != nil {
+			if err := failed.add(ctx, "the worktrees of "+r.QualifiedID, err); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return failed.err()
 }
 
 // line moves r's worktrees to its fold. complete is false when a source's
@@ -188,49 +189,61 @@ func (s *Service) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed items
 	for _, w := range rows {
-		r, err := q.GetRequest(ctx, w.RequestID)
-		if err != nil {
-			return err
-		}
-		var steps []dsl.PlanStep
-		if !SafeBranch(w.Branch) {
-			err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
-		} else {
-			steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
-			if err == nil && w.Kind == KindAutomation {
-				var extra []dsl.PlanStep
-				extra, err = s.automationSteps(w.Name, steps)
-				steps = append(steps, extra...)
+		if err := s.planOne(ctx, w); err != nil {
+			if err := failed.add(ctx, fmt.Sprintf("the plan of worktree %d", w.ID), err); err != nil {
+				return err
 			}
 		}
-		var cli *string
-		if err == nil {
-			var cerr error
-			if cli, cerr = s.cliVersion(ctx, steps); cerr != nil {
-				w.Detail = ptr(clip("The steps are planned once the registry names the newest qits CLI: " + cerr.Error()))
-				if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
-					return err
-				}
-				continue
-			}
+	}
+	return failed.err()
+}
+
+// planOne plans the steps of w's newest move.
+func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
+	q := s.queries()
+	r, err := q.GetRequest(ctx, w.RequestID)
+	if err != nil {
+		return err
+	}
+	var steps []dsl.PlanStep
+	if !SafeBranch(w.Branch) {
+		err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
+	} else {
+		steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
+		if err == nil && w.Kind == KindAutomation {
+			var extra []dsl.PlanStep
+			extra, err = s.automationSteps(w.Name, steps)
+			steps = append(steps, extra...)
 		}
-		if errors.Is(err, errUnreachable) {
-			w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))
+	}
+	var cli *string
+	if err == nil {
+		var cerr error
+		if cli, cerr = s.cliVersion(ctx, steps); cerr != nil {
+			w.Detail = ptr(clip("The steps are planned once the registry names the newest qits CLI: " + cerr.Error()))
 			if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
 				return err
 			}
-			continue
+			return nil
 		}
-		var source *string
-		if err == nil {
-			if src, serr := s.sourceOf(ctx, r, *w.WantedSha); serr == nil {
-				source = &src
-			}
-		}
-		if err := s.planned(ctx, w, steps, source, cli, err); err != nil {
+	}
+	if errors.Is(err, errUnreachable) {
+		w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))
+		if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
 			return err
 		}
+		return nil
+	}
+	var source *string
+	if err == nil {
+		if src, serr := s.sourceOf(ctx, r, *w.WantedSha); serr == nil {
+			source = &src
+		}
+	}
+	if err := s.planned(ctx, w, steps, source, cli, err); err != nil {
+		return err
 	}
 	return nil
 }
@@ -243,7 +256,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	q := store.New(tx)
+	q := store.Open(tx)
 	at := s.now()
 	// A replan keeps what already succeeded at this commit, doing what it
 	// does now: the service changed, not the work.
@@ -470,29 +483,41 @@ func (s *Service) replanStale(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed items
 	for _, run := range runs {
-		r, err := q.GetRequest(ctx, run.RequestID)
-		if err != nil {
-			return err
+		if err := s.replanOne(ctx, run); err != nil {
+			if err := failed.add(ctx, fmt.Sprintf("the stale plan of step %d", run.ID), err); err != nil {
+				return err
+			}
 		}
-		stale, err := s.stalePlan(ctx, r, run)
-		if errors.Is(err, errUnreachable) {
-			continue
-		}
-		if err != nil || !stale {
-			// Not ours: it stays failed (the tamper check).
-			continue
-		}
-		w, err := q.GetWorktree(ctx, run.WorktreeID)
-		if err != nil {
-			return err
-		}
-		if w.Generation != run.Generation {
-			continue
-		}
-		if err := s.replan(ctx, w, text(run.Detail)); err != nil {
-			return err
-		}
+	}
+	return failed.err()
+}
+
+// replanOne plans the move of run's worktree again when its plan is stale.
+func (s *Service) replanOne(ctx context.Context, run store.ReleaseStepRun) error {
+	q := s.queries()
+	r, err := q.GetRequest(ctx, run.RequestID)
+	if err != nil {
+		return err
+	}
+	stale, err := s.stalePlan(ctx, r, run)
+	if errors.Is(err, errUnreachable) {
+		return nil
+	}
+	if err != nil || !stale {
+		// Not ours: it stays failed (the tamper check).
+		return nil
+	}
+	w, err := q.GetWorktree(ctx, run.WorktreeID)
+	if err != nil {
+		return err
+	}
+	if w.Generation != run.Generation {
+		return nil
+	}
+	if err := s.replan(ctx, w, text(run.Detail)); err != nil {
+		return err
 	}
 	return nil
 }

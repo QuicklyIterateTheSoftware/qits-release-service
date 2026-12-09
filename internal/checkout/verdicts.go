@@ -22,38 +22,52 @@ func (s *Service) verdicts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed items
 	for _, row := range rows {
-		w, r := row.ReleaseWorktree, row.ReleaseRequest
-		steps, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
-		if err != nil {
-			return err
-		}
-		plan, err := s.stepsOf(ctx, r, *w.WantedSha, KindFold)
-		if err != nil {
-			// Without its plan nothing says which steps must pass.
-			plan = nil
-		}
-		state, reason, stepID, detail := verdictOf(w, plan, err == nil, steps)
-		cur, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: *w.WantedSha})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil && cur.State == state && sameText(cur.Reason, reason) && sameText(cur.Detail, detail) {
-			continue
-		}
-		if _, err := q.UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: r.ID, Sha: *w.WantedSha, State: state, Reason: reason,
-			StepRunID: stepID, Detail: detail, CreatedAt: s.now()}); err != nil {
-			return err
-		}
-		if _, err := q.SupersedeVerdicts(ctx, store.SupersedeVerdictsParams{RequestID: r.ID, Sha: *w.WantedSha,
-			Detail: "A newer fold came before a verdict.", At: s.now()}); err != nil {
-			return err
+		if err := s.foldVerdict(ctx, row); err != nil {
+			if err := failed.add(ctx, fmt.Sprintf("the verdict of worktree %d", row.ReleaseWorktree.ID), err); err != nil {
+				return err
+			}
 		}
 	}
-	if s.Gates == nil {
+	if s.Gates != nil {
+		if err := s.Gates.EvaluateAll(ctx); err != nil {
+			return errors.Join(failed.err(), err)
+		}
+	}
+	return failed.err()
+}
+
+// foldVerdict stores the build verdict of one fold worktree's move.
+func (s *Service) foldVerdict(ctx context.Context, row store.ListFoldWorktreesRow) error {
+	q := s.queries()
+	w, r := row.ReleaseWorktree, row.ReleaseRequest
+	steps, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
+	if err != nil {
+		return err
+	}
+	plan, err := s.stepsOf(ctx, r, *w.WantedSha, KindFold)
+	if err != nil {
+		// Without its plan nothing says which steps must pass.
+		plan = nil
+	}
+	state, reason, stepID, detail := verdictOf(w, plan, err == nil, steps)
+	cur, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: *w.WantedSha})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && cur.State == state && sameText(cur.Reason, reason) && sameText(cur.Detail, detail) {
 		return nil
 	}
-	return s.Gates.EvaluateAll(ctx)
+	if _, err := q.UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: r.ID, Sha: *w.WantedSha, State: state, Reason: reason,
+		StepRunID: stepID, Detail: detail, CreatedAt: s.now()}); err != nil {
+		return err
+	}
+	if _, err := q.SupersedeVerdicts(ctx, store.SupersedeVerdictsParams{RequestID: r.ID, Sha: *w.WantedSha,
+		Detail: "A newer fold came before a verdict.", At: s.now()}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // verdictOf reads the build verdict of a fold worktree's move. It fails

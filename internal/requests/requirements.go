@@ -82,7 +82,7 @@ func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	q := store.New(tx)
+	q := store.Open(tx)
 	for _, r := range reqs {
 		if err := q.InsertRequirement(ctx, store.InsertRequirementParams{RequestID: id, Sha: sha, RequirementID: r.ID,
 			Position: int32(r.Position), Reason: r.Reason, Admits: r.Admits, ExcludesAuthors: r.ExcludesAuthors,

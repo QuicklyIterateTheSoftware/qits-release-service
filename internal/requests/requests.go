@@ -261,7 +261,7 @@ func (s *Service) tx(ctx context.Context, repoID string, fn func(q *store.Querie
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	q := store.New(tx)
+	q := store.Open(tx)
 	if err := q.EnsureCounter(ctx, repoID); err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func (s *Service) tx(ctx context.Context, repoID string, fn func(q *store.Querie
 	return tx.Commit(ctx)
 }
 
-func (s *Service) queries() *store.Queries { return store.New(s.DB) }
+func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
 
 func (s *Service) log() *slog.Logger {
 	if s.Log != nil {
