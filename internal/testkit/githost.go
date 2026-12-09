@@ -31,6 +31,7 @@ type Githost struct {
 	files     map[string]map[string]string // repo → path → content
 	conflict  map[string]map[string]bool   // repo → branch that conflicts
 	down      bool                         // every merge answers 503
+	racing    int                          // the merges whose target a push moves first
 	merges    []githost.Merge              // the merges asked, in order
 	bearers   []string                     // the bearer of each call
 	overrides map[string]override          // read → its fixed answer
@@ -136,6 +137,11 @@ func (g *Githost) AddRepository(r Repo) {
 func (g *Githost) Push(repo, branch string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.push(repo, branch)
+}
+
+// push is Push with the lock held.
+func (g *Githost) push(repo, branch string) string {
 	parent, ok := g.branches[repo][branch]
 	if !ok {
 		parent = g.branches[repo]["main"]
@@ -206,6 +212,15 @@ func (g *Githost) Down(on bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.down = on
+}
+
+// Race makes the next n merges find their target moved: a push lands on
+// it after the caller read it and before the merge is checked, as another
+// writer's would.
+func (g *Githost) Race(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.racing = n
 }
 
 // Answer fixes what every call of one read (ReadLog, ReadChanges, …)
@@ -355,6 +370,22 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-repository"})
 		return
 	}
+	target := strings.TrimPrefix(m.Target, "refs/heads/")
+	if g.racing > 0 {
+		g.racing--
+		g.push(repo, target)
+	}
+	// The githost checks the expected target before a source or a conflict.
+	if m.ExpectedTargetSha != "" {
+		at, ok := g.branches[repo][target]
+		if !ok {
+			at = githost.NoSha
+		}
+		if at != m.ExpectedTargetSha {
+			answer(w, http.StatusConflict, map[string]string{"error": "ref-moved", "detail": m.Target + " is at " + at + ", not " + m.ExpectedTargetSha})
+			return
+		}
+	}
 	var heads []string
 	for _, src := range m.Sources {
 		// A source is a branch ref or a commit id, as the githost takes them.
@@ -376,7 +407,6 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 		}
 		heads = append(heads, s)
 	}
-	target := strings.TrimPrefix(m.Target, "refs/heads/")
 	tip := heads[0]
 	outcome := githost.FastForward
 	parents := []string{}

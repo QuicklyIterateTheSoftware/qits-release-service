@@ -160,12 +160,14 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		return nil
 	}
 	// merge is the fold's merge as the fold asks it: main first, then the
-	// branch, rebuilt from the sources onto the state's target.
+	// branch, rebuilt from the sources onto the state's target, which the
+	// fold read standing at the state's targetSha (qits-3586).
 	merge := func(op contracts.Operation) githost.Merge {
 		return githost.Merge{
 			Target: op.Params["target"], Sources: []string{"refs/heads/main", "refs/heads/" + op.Params["source"]},
 			Message: "Release request c-rr-1: " + op.Params["source"], Author: githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"},
 			ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"], VersionPins: true, GitlinkPins: true, Rebuild: true,
+			ExpectedTargetSha: op.Params["targetSha"],
 		}
 	}
 	mergeRow := func(state string, consumes, exact []string, check func(githost.MergeResult, error) error) contracts.GoldenRow {
@@ -173,7 +175,18 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := json.Marshal(merge(op))
+		// The target sha comes from the provider state, as in the recording:
+		// the state builds a new repository, so the recorded commit is not in it.
+		raw, _ := json.Marshal(merge(op))
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		fields["expectedTargetSha"] = matchers.FromProviderState(op.Expression("{targetSha}"), op.Params["targetSha"])
+		body, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return contracts.GoldenRow{
 			Trigger: fold, State: state, OperationID: "mergeBranches", Client: client, Consumes: consumes, Exact: exact,
 			Body: body, BodyType: "application/json",
@@ -323,6 +336,10 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}),
+		// The fold target moved past the sha the fold read: the fold reads it
+		// again and folds again (requests.Service.mergeAt).
+		mergeRow("a repository whose fold target moved on", []string{"error"}, []string{"error"},
+			func(_ githost.MergeResult, err error) error { return expect(err, githost.ErrRefMoved) }),
 		contracts.GoldenRow{
 			Trigger: contracts.OnOperation("listReleaseRequestCommits"), State: wrapper, OperationID: "listBranchCommits",
 			Client: client, Consumes: append(commit, "truncated"),

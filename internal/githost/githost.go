@@ -63,7 +63,14 @@ type Merge struct {
 	GitlinkPins bool `json:"gitlinkPins"`
 	// Rebuild builds the fold from the sources alone, never onto the old fold.
 	Rebuild bool `json:"rebuild"`
+	// ExpectedTargetSha is where the caller read the target standing, NoSha
+	// for a target that must not be there yet: a target standing elsewhere
+	// answers 409 ref-moved, ErrRefMoved.
+	ExpectedTargetSha string `json:"expectedTargetSha,omitempty"`
 }
+
+// NoSha is the expected sha of a ref that must not exist yet.
+const NoSha = "0000000000000000000000000000000000000000"
 
 // Author is who the fold commit names.
 type Author struct {
@@ -256,7 +263,8 @@ func (c *Client) Branch(ctx context.Context, repoID, name string) (Branch, error
 }
 
 // Merge folds m.Sources into m.Target. An error means no answer that
-// decides anything: the caller folds again later.
+// decides anything: the caller folds again later. ErrRefMoved: the target
+// no longer stands at m.ExpectedTargetSha.
 func (c *Client) Merge(ctx context.Context, repoID string, m Merge) (MergeResult, error) {
 	raw, err := json.Marshal(m)
 	if err != nil {
@@ -285,9 +293,11 @@ func (c *Client) Merge(ctx context.Context, repoID string, m Merge) (MergeResult
 		return MergeResult{Outcome: MissingSource, Source: answer.Detail}, nil
 	case status == http.StatusConflict && answer.Error == "merge-conflict":
 		return MergeResult{Outcome: Conflicted, Conflict: json.RawMessage(body)}, nil
+	case status == http.StatusConflict && answer.Error == "ref-moved":
+		// The target moved past the head the caller read: nothing merged.
+		return MergeResult{}, fmt.Errorf("%w: %s", ErrRefMoved, answered(status, body))
 	}
-	// ref-moved (another fold moved the target first), a missing repository,
-	// a 5xx: nothing is decided.
+	// A missing repository, a 5xx: nothing is decided.
 	return MergeResult{}, answered(status, body)
 }
 

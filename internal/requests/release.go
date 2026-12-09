@@ -1060,7 +1060,10 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 		}
 		from := rel.Stage
 		target := "refs/heads/" + cur.MainBranch
-		m, err := s.Githost.Merge(ctx, cur.RepoID, githost.Merge{Target: target, Sources: []string{*rel.ReleaseSha},
+		// main is merged into as read (qits-3586); a main that moved before
+		// the merge landed (another release finalized, a bump) is read again
+		// and merged into again, a few times at most, then a later pass.
+		m, err := s.mergeAt(ctx, cur.RepoID, cur.MainBranch, githost.Merge{Sources: []string{*rel.ReleaseSha},
 			Message: "Release " + rel.Tag + " is deployed; finalizing " + target, Author: releaseAuthor,
 			ProjectID: cur.ProjectID, RepoName: text(cur.RepoName)})
 		if err != nil || m.SHA == "" {

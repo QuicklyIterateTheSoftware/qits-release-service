@@ -105,7 +105,19 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	if r.RepoName != nil {
 		m.RepoName = *r.RepoName
 	}
-	res, mergeErr := s.Githost.Merge(ctx, r.RepoID, m)
+	// The fold branch's head is read and sent (qits-3586), and a fold branch
+	// that moved meanwhile is read again and folded onto (mergeAt). A moved
+	// fold branch never means another fold won: folds of one request are
+	// serialized, by folding here and by the "fold:" lock across replicas.
+	// What moves it between the read and the merge is a writer that is no
+	// fold: the release commit (ReleasePass writes it onto the fold branch)
+	// or a push by hand. The fold supersedes both by design: it rebuilds
+	// from the sources, never onto the old fold, and a release whose fold
+	// branch moved past its gated fold re-gates on the new fold (commit). So
+	// stopping would only leave the fold owed, to be made the same way a
+	// round later; it is retried at once instead, against the head it read
+	// anew, so the expected sha stays an honest claim of what is replaced.
+	res, mergeErr := s.mergeAt(ctx, r.RepoID, r.FoldBranch, m)
 	finished := now()
 
 	var box outbox
@@ -194,6 +206,39 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		s.log().Warn("a fold got no answer from the githost; it is folded again later", "request", r.QualifiedID, "error", mergeErr)
 	}
 	return retry, nil
+}
+
+// mergeAttempts bounds the merges mergeAt asks while the target moves.
+const mergeAttempts = 3
+
+// mergeAt merges m into the branch target as it stands: it reads the
+// branch's head and sends it as m's expected target sha, NoSha when the
+// branch is not there yet. A target that moved before the merge landed
+// (ErrRefMoved) is read again and merged again, mergeAttempts times at
+// most; the last ErrRefMoved is then the answer. A read that fails is
+// the answer too: nothing was merged.
+func (s *Service) mergeAt(ctx context.Context, repoID, target string, m githost.Merge) (githost.MergeResult, error) {
+	m.Target = "refs/heads/" + target
+	var err error
+	for range mergeAttempts {
+		var head githost.Branch
+		head, err = s.Githost.Branch(ctx, repoID, target)
+		switch {
+		case errors.Is(err, githost.ErrNotFound):
+			m.ExpectedTargetSha = githost.NoSha
+		case err != nil:
+			return githost.MergeResult{}, fmt.Errorf("the githost did not answer where %s stands: %w", target, err)
+		default:
+			m.ExpectedTargetSha = head.SHA
+		}
+		var res githost.MergeResult
+		res, err = s.Githost.Merge(ctx, repoID, m)
+		if !errors.Is(err, githost.ErrRefMoved) {
+			return res, err
+		}
+		s.log().Info("the merge target moved before the merge landed; it is read again", "repository", repoID, "target", target, "expected", m.ExpectedTargetSha)
+	}
+	return githost.MergeResult{}, err
 }
 
 // foldUntilSettled folds id until it owes no fold, at most a few times. A
