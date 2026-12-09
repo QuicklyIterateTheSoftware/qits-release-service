@@ -132,7 +132,7 @@ const (
 	EnvRef      = "QITS_AUTOMATION_REF"
 	EnvMessage  = "QITS_AUTOMATION_MESSAGE"
 	EnvChanges  = "QITS_AUTOMATION_CHANGES"
-	// envRepo names the publish step's own repository to its stage.
+	// envRepo names the request's object store to the stage.
 	envRepo = "QITS_AUTOMATION_REPOSITORY"
 )
 
@@ -244,3 +244,6 @@ func Branch(fold, kind string) string { return strings.TrimSuffix(fold, "/fold")
 
 // volumeOf is the volume a worktree is in: the parent of auto/.
 func volumeOf(worktree string) string { return filepath.Dir(filepath.Dir(worktree)) }
+
+// storeOf is the request's object store beside an automation worktree.
+func storeOf(worktree string) string { return filepath.Join(volumeOf(worktree), "git") }

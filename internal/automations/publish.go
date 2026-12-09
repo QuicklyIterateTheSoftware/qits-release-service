@@ -10,9 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"strings"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The publish step of an automation (feature qits-3378): a platform step
@@ -20,20 +23,25 @@ import (
 // rel/<request>/auto/<kind>. Its order keeps the token away from anything
 // the volume holds:
 //
-//  1. With the token, it fetches the fold from the githost into a new
-//     repository in the container's own /tmp, and refuses to go on unless
-//     the fold branch still stands at the fold ("superseded before start").
-//     Nothing of the volume is read.
+//  1. It checks the request's object store on the volume as the checkout
+//     does (dsl.CheckStore): qits-release's config and HEAD, no hooks or
+//     info, no alternate but the node git mirror's objects (qits-3545).
+//     With the token, it fetches the fold from the githost into that store
+//     (refs/qits/auto/<kind>/fold), and refuses to go on unless the fold
+//     branch still stands at the fold ("superseded before start"). The
+//     store borrows the mirror's objects, so little comes over the wire,
+//     and nothing is written to the mirror.
 //  2. It runs the stage (StageMain) as a child with a cleared environment:
-//     no token. The stage alone reads the volume, as files, and builds the
-//     commit in that repository.
-//  3. With the token again, it checks the commit in its own repository (one
-//     parent, the fold; Java's author; a subject the stage writes; the paths
-//     in the allowlist) and pushes it only to the kind's branch.
+//     no token. The stage reads the worktree as files and builds the
+//     commit in the store; its copies and index stay in /tmp.
+//  3. With the token again, it checks the commit in the store (one parent,
+//     the fold; Java's author; a subject the stage writes; the paths in the
+//     allowlist), pushes it from there only to the kind's branch, and sets
+//     the store's own rel/<request>/auto/<kind> to it.
 //
-// The token stage never opens, parses or runs anything from the volume: it
-// reads the stage's summary line (a commit id, checked) and its own
-// repository, whose objects git wrote and checked itself.
+// The token stage runs nothing from the volume: git runs with the fixed
+// configuration (hardened) in a store it checked, and reads the stage's
+// summary line (a commit id, checked).
 
 // PublishCommand is the publish step's command.
 const PublishCommand = "automation-publish"
@@ -51,6 +59,10 @@ const (
 // caFile, when set, is the certificates git trusts for the githost in
 // place of the system's: a test's own server.
 var caFile string
+
+// borrowLine is the one alternate the store may name; a test names its
+// own mirror.
+var borrowLine = dsl.BorrowLine
 
 // stageCommand runs the stage: this binary again.
 var stageCommand = func() (*exec.Cmd, error) {
@@ -113,20 +125,21 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
 	}
-	r, err := newRepo(os.TempDir())
-	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: "+err.Error())
+	store := storeOf(wt)
+	if err := dsl.CheckStore(store, borrowLine(getenv("QITS_CI_PROJECT_ID"), getenv("QITS_CI_REPO_NAME"))); err != nil {
+		fmt.Fprintln(stderr, "qits-release: "+err.Error()+"; the next checkout puts it back")
 		return 1
 	}
-	defer r.close()
+	r := &repo{dir: store, timeout: 10 * time.Minute}
 	withToken := tokenEnv(remote, header)
 
-	// 1. The fold, from the githost.
-	if _, err := r.gitWith(withToken, "fetch", "--quiet", "--no-tags", "--depth=1", remote, "+refs/heads/"+branch+":refs/qits/fold"); err != nil {
+	// 1. The fold, from the githost, into the store.
+	foldRef := "refs/qits/auto/" + rules.Kind + "/fold"
+	if _, err := r.gitWith(withToken, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+refs/heads/"+branch+":"+foldRef); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the fold could not be fetched from the githost: "+redact(err.Error()))
 		return ExitPushRefused
 	}
-	if got, err := r.git(nil, "rev-parse", "--verify", "refs/qits/fold^{commit}"); err != nil || strings.TrimSpace(string(got)) != base {
+	if got, err := r.git(nil, "rev-parse", "--verify", foldRef+"^{commit}"); err != nil || strings.TrimSpace(string(got)) != base {
 		fmt.Fprintf(stderr, "qits-release: superseded before start: %s is no longer at the fold %s\n", branch, base[:12])
 		return ExitSuperseded
 	}
@@ -152,6 +165,11 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	if _, err := r.gitWith(withToken, "push", "--quiet", "--force", "--no-verify", remote, commit+":"+ref); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the githost did not take the push of "+commit+" to "+ref+": "+redact(err.Error()))
 		return ExitPushRefused
+	}
+	// The store keeps the derived branch it pushed.
+	if _, err := r.git(nil, "update-ref", ref, commit); err != nil {
+		fmt.Fprintln(stderr, "qits-release: "+err.Error())
+		return 1
 	}
 	fmt.Fprintf(stdout, "pushed %s to %s (fold %s): %d path(s)\n", commit, strings.TrimPrefix(ref, "refs/heads/"), base[:12], len(paths))
 	summary.Paths = paths

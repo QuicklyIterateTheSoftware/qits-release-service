@@ -14,8 +14,8 @@ import (
 // reads: none from the system, the user or the environment, and nothing
 // that runs a program: hooks, fsmonitor, ssh, the file and ext protocols,
 // credential helpers and filters are off, and every object fetched is
-// checked. Every call runs in a new repository in the container's own
-// /tmp; no git call of this package ever opens the volume.
+// checked. Every call runs in the request's object store (qits-3545),
+// checked first (dsl.CheckStore), or in a test's repository of /tmp.
 var hardened = []string{
 	"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.sshCommand=false",
 	"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=never",
@@ -36,31 +36,18 @@ func gitEnv(extra ...string) []string {
 	}, extra...)
 }
 
-// repo is a bare repository of this container's own /tmp.
+// repo is a bare repository: the request's object store on the volume.
 type repo struct {
 	dir string
+	// work holds the stage's file copies and its index, in the
+	// container's /tmp: nothing but git's own objects and refs is written
+	// into the store.
+	work string
 	// env is added to every call.
 	env []string
 	// timeout bounds each call.
 	timeout time.Duration
 }
-
-// newRepo makes a bare repository in a new directory under tmp: no
-// template, no alternates, nothing of the volume.
-func newRepo(tmp string) (*repo, error) {
-	dir, err := os.MkdirTemp(tmp, "qits-automation-")
-	if err != nil {
-		return nil, err
-	}
-	r := &repo{dir: dir, timeout: 10 * time.Minute}
-	if _, err := r.git(nil, "init", "--quiet", "--bare", "--template=", dir); err != nil {
-		os.RemoveAll(dir)
-		return nil, err
-	}
-	return r, nil
-}
-
-func (r *repo) close() { os.RemoveAll(r.dir) }
 
 // git runs git in the repository with stdin and answers its stdout.
 func (r *repo) git(stdin []byte, args ...string) ([]byte, error) {

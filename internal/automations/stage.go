@@ -23,9 +23,10 @@ import (
 // It runs as a child of the publish step with a cleared environment: no
 // token reaches it. It reads the automation's worktree only as files,
 // never as a git repository: no object, ref, index, config, hook, replace
-// ref, graft or alternate on the volume is read. It compares the files with
-// the fold's tree, which the publish step fetched from the githost into a
-// repository of the container's own /tmp, and builds the commit there:
+// ref, graft or alternate of the worktree is read. It compares the files
+// with the fold's tree, which the publish step fetched from the githost
+// into the request's object store (qits-3545; checked first, its one
+// alternate the node git mirror's objects), and builds the commit there:
 //
 //   - every file the fold tracks is read and hashed here (git's blob id),
 //     so a change outside the kind's allowlist is seen and refused, named;
@@ -46,7 +47,7 @@ const StageCommand = "automation-stage"
 type entry struct{ mode, id string }
 
 // change is one path the stage commits: a file's new content (a copy in the
-// repository's own directory), or its removal.
+// stage's own directory of /tmp), or its removal.
 type change struct {
 	path, mode, copy string
 	removed          bool
@@ -55,9 +56,8 @@ type change struct {
 // StageMain is the stage: read, compare, build the commit, print.
 func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	wt, base, dir := getenv("QITS_WORKTREE"), getenv("QITS_CI_SHA"), getenv(envRepo)
-	if !worktreeRule.MatchString(wt) || filepath.Clean(wt) != wt || !shaRule.MatchString(base) ||
-		!filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.HasPrefix(dir, volumeOf(wt)+"/") {
-		fmt.Fprintln(stderr, "qits-release: the stage was given no automation worktree, fold commit or repository of its own")
+	if !worktreeRule.MatchString(wt) || filepath.Clean(wt) != wt || !shaRule.MatchString(base) || dir != storeOf(wt) {
+		fmt.Fprintln(stderr, "qits-release: the stage was given no automation worktree, fold commit or the request's object store")
 		return 2
 	}
 	rules, err := rulesFrom(getenv)
@@ -65,7 +65,13 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
 	}
-	r := &repo{dir: dir, timeout: 10 * time.Minute}
+	work, err := os.MkdirTemp("", "qits-stage-")
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: "+err.Error())
+		return 1
+	}
+	defer os.RemoveAll(work)
+	r := &repo{dir: dir, work: work, timeout: 10 * time.Minute}
 	summary, err := stage(r, rules, wt, base)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+rules.Kind+" is refused: "+err.Error())
@@ -117,7 +123,7 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 		if changes[i].removed || changes[i].copy != "" {
 			continue
 		}
-		n, err := copyOut(root, r.dir, &changes[i], i)
+		n, err := copyOut(root, r.work, &changes[i], i)
 		if err != nil {
 			return summary, err
 		}
@@ -339,7 +345,7 @@ func copyOut(root *os.Root, dir string, c *change, i int) (int64, error) {
 // build writes the changes onto the fold's tree and commits it, or answers
 // no commit when the tree is the fold's.
 func build(r *repo, rules Rules, base string, tree map[string]entry, changes []change) (*string, []string, error) {
-	r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.dir, "automation-index")}
+	r.env = []string{"GIT_INDEX_FILE=" + filepath.Join(r.work, "automation-index")}
 	if _, err := r.git(nil, "read-tree", base); err != nil {
 		return nil, nil, err
 	}
@@ -478,7 +484,7 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 			// Nothing to commit; a run that changed the file was refused above.
 			continue
 		}
-		c := change{path: p, mode: tree[p].mode, copy: filepath.Join(r.dir, "manifest-"+strconv.Itoa(n))}
+		c := change{path: p, mode: tree[p].mode, copy: filepath.Join(r.work, "manifest-"+strconv.Itoa(n))}
 		if err := os.WriteFile(c.copy, want, 0o600); err != nil {
 			return nil, err
 		}

@@ -196,8 +196,8 @@ fetched packs kept). As a rule that is nothing. Where the mirror's refs are not 
 request's own lease), no tip is known, and the commit's whole history is copied: correct, but not
 small.
 
-Automation commits and the release commit are not made in the store: they are built in a
-repository of the container's `/tmp` and pushed from there (`internal/automations`).
+Automation commits are made in the store and pushed from there (below, `publish <kind>`). The
+release commit is still written by the githost's commits API (`internal/requests`, `commit`).
 
 qits-release runs one step that writes a request's object store at a time: every step of the
 checkout phase, the release worktree's included. The first checkout makes the store and fetches the history;
@@ -477,9 +477,12 @@ steps of the fold, then two steps:
   kind's memory. It is the repository's code: no token, no credential, like a build step.
 - `publish <kind>`: `qits-release-service automation-publish` in the tools image, 0 MB. Its token
   is commissioned with `git_refs: ["refs/heads/rel/<request>/auto/<kind>"]` and nothing else. It
-  fetches the fold into a fresh repository in the container's own `/tmp`, then runs the stage
-  (`automation-stage`) with an empty environment, so the token never reaches it. The stage reads
-  the worktree only as files, through `os.Root`, never the volume's git. It hashes them, compares
+  first checks the request's object store as the checkout does (`dsl.CheckStore`: qits-release's
+  config and HEAD, no hooks or info, no alternate but the node git mirror's line) and stops on any
+  difference. It fetches the fold into that store (`refs/qits/auto/<kind>/fold`; qits-3545), then
+  runs the stage (`automation-stage`) with an empty environment, so the token never reaches it.
+  The stage reads the worktree only as files, through `os.Root`, never its git; it writes the
+  commit's objects into the store and keeps its copies and index in `/tmp`. It hashes them, compares
   them with the fold, and refuses each of these, naming the path:
   - a changed or new path outside the kind's allowlist;
   - a link;
@@ -487,7 +490,8 @@ steps of the fold, then two steps:
   - a file over the cap.
 
   It copies the files it takes and writes the commit with Java's author and subject.
-  The publish step checks that commit and pushes it with `--force` to the kind's branch only.
+  The publish step checks that commit and pushes it from the store with `--force` to the kind's
+  branch only, then sets the store's own `refs/heads/rel/<request>/auto/<kind>` to it.
 
 | Kind | Memory (MB) | May commit |
 |---|---|---|
