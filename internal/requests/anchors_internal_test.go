@@ -122,6 +122,7 @@ func TestWorkOf(t *testing.T) {
 	for branch, want := range map[string]string{
 		"ticket/qits-3639": "qits-3639", "epic/qits-12/part": "qits-12", "ticket/qits-ci-service-rr-12": "",
 		"feature/qits-1": "", "ticket/": "", "main": "", "ticket/no-number": "",
+		"ticket/qits-3639-verify": "qits-3639", "epic/qits-12-part/x": "qits-12", "ticket/qits-ci-service-rr-12-x": "",
 	} {
 		if got := workOf(branch); got != want {
 			t.Errorf("workOf(%q) = %q, want %q", branch, got, want)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -679,22 +680,30 @@ func (s *Service) mergeBase(ctx context.Context, repoID, tip, main string) (stri
 }
 
 // workOf is the work item a ticket/<id> or epic/<id> branch names, read
-// with the shared parser; "" for any other branch.
+// with the shared parser; "" for any other branch. A second branch of the
+// same item, ticket/<id>-<name> (the workspace's naming), names it too.
 func workOf(branch string) string {
 	for _, prefix := range []string{"ticket/", "epic/"} {
 		rest, ok := strings.CutPrefix(branch, prefix)
 		if !ok {
 			continue
 		}
-		id, _, _ := strings.Cut(rest, "/")
-		for _, ref := range refs.Scan(id) {
-			if ref.Kind == refs.KindWorkItem && ref.Start == 0 && ref.End == len(id) {
-				return ref.Text
-			}
+		m := branchItem.FindStringSubmatch(rest)
+		if m == nil {
+			return ""
 		}
+		refsOf := refs.Scan(m[1])
+		if len(refsOf) == 1 && refsOf[0].Kind == refs.KindWorkItem && refsOf[0].Start == 0 && refsOf[0].End == len(m[1]) {
+			return refsOf[0].Text
+		}
+		return ""
 	}
 	return ""
 }
+
+// branchItem is the work item at the start of a ticket/ or epic/ branch's
+// rest: the shortest <slug>-<n> followed by the end, a '-' or a '/'.
+var branchItem = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*?-[0-9]{1,18})(?:[-/].*)?$`)
 
 func anchorOf(t store.ReleaseThread) *events.ThreadAnchor {
 	if t.AnchorPath == nil || t.AnchorLineStart == nil || t.AnchorLineEnd == nil {
