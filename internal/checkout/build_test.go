@@ -241,6 +241,9 @@ func (reqGithost) Log(context.Context, string, string, string) (githost.Log, err
 func (reqGithost) Diff(context.Context, string, string, string, string) (githost.FileDiff, error) {
 	return githost.FileDiff{}, errNotHere
 }
+func (reqGithost) DiffFrom(context.Context, string, string, string, string, string) (githost.FileDiff, error) {
+	return githost.FileDiff{}, errNotHere
+}
 func (reqGithost) Submodule(context.Context, string, string, string, string) (githost.Submodule, error) {
 	return githost.Submodule{}, errNotHere
 }

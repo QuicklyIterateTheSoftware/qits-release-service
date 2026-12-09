@@ -545,8 +545,20 @@ func (c *Client) Changes(ctx context.Context, repoID, commit, base string) (Chan
 
 // Diff reads the patch of path in commit against base.
 func (c *Client) Diff(ctx context.Context, repoID, commit, base, path string) (FileDiff, error) {
+	return c.DiffFrom(ctx, repoID, commit, base, path, "")
+}
+
+// DiffFrom reads the patch of path in commit against base, where the file
+// was oldPath in base (a rename): the githost passes both paths, so git
+// pairs them and the patch reads as the rename's edits, not as an added
+// file (qits-3639). An empty oldPath is Diff.
+func (c *Client) DiffFrom(ctx context.Context, repoID, commit, base, path, oldPath string) (FileDiff, error) {
 	var out FileDiff
-	return out, c.read(ctx, c.commitPath(repoID, commit, "/diff", url.Values{"parent": {base}, "path": {path}}), &out)
+	q := url.Values{"parent": {base}, "path": {path}}
+	if oldPath != "" && oldPath != path {
+		q.Set("oldPath", oldPath)
+	}
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/diff", q), &out)
 }
 
 // Submodule reads the gitlink at path that commit moves against base.
