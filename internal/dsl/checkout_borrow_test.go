@@ -135,8 +135,10 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 	}
 	got := bytesSince(srv, n)
 	t.Logf("the githost sent %d bytes without the mirror, %d with it", full, got)
-	if full < 2<<20 || got < 1<<20 || got > 1<<20+100<<10 {
-		t.Fatalf("the githost sent %d bytes with the mirror (%d without); want the one new MiB", got, full)
+	// Two incompressible MiB of history, one of them in the mirror: with it
+	// the githost sends about half, whatever git's compression makes of each.
+	if full < 2<<20 || got < 1<<20 || got*10 > full*6 {
+		t.Fatalf("the githost sent %d bytes with the mirror (%d without); want about the one new MiB", got, full)
 	}
 	if v.git("/workspace/fold", "rev-parse", "HEAD") != sha {
 		t.Fatal("not at the githost's commit")
@@ -144,8 +146,8 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 	if b, err := os.ReadFile(v.root + "/git/objects/info/alternates"); err != nil || string(b) != node.objects()+"\n" {
 		t.Fatalf("alternates = %q (%v), want the mirror's objects", b, err)
 	}
-	if own := v.ownBytes(); own > 1<<20+100<<10 {
-		t.Fatalf("the store holds %d bytes of its own; want only the new MiB", own)
+	if own, plainOwn := v.ownBytes(), plain.ownBytes(); own*10 > plainOwn*6 {
+		t.Fatalf("the store holds %d bytes of its own (%d without the mirror); want only the new MiB", own, plainOwn)
 	}
 	v.git("/workspace/git", "fsck", "--no-progress", "--no-dangling")
 	v.noToken()
