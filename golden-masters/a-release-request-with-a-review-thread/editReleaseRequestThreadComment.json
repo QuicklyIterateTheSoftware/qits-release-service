@@ -1,0 +1,9 @@
+{
+  "id": "00000000-0000-4000-8000-000000000032",
+  "author": "a-person",
+  "body": "Why does the handler not check the caller itself?",
+  "createdAt": "2026-01-01T00:00:00Z",
+  "editedAt": "2026-01-01T00:00:00Z",
+  "revision": 2,
+  "read": true
+}

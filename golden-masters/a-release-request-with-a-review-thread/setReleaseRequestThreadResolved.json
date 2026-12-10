@@ -1,0 +1,33 @@
+{
+  "id": "00000000-0000-4000-8000-000000000031",
+  "startedBy": "a-person",
+  "startedAt": "2026-01-01T00:00:00Z",
+  "resolved": true,
+  "resolvedBy": "a-person",
+  "resolvedAt": "2026-01-01T00:00:00Z",
+  "anchor": {
+    "path": "src/app.go",
+    "lineStart": 3,
+    "lineEnd": 4,
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": false
+  },
+  "original": {
+    "path": "src/app.go",
+    "lineStart": 3,
+    "lineEnd": 4,
+    "sha": "0000000000000000000000000000000000000001"
+  },
+  "unattendedTicket": null,
+  "comments": [
+    {
+      "id": "00000000-0000-4000-8000-000000000032",
+      "author": "a-person",
+      "body": "Why does the handler not check the caller?",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "editedAt": null,
+      "revision": 1,
+      "read": true
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "requestId": "00000000-0000-4000-8000-000000000011",
+  "foldSha": "0000000000000000000000000000000000000001",
+  "automations": [
+    {
+      "kind": "cli-tapes",
+      "label": "CLI tapes",
+      "state": "FAILED",
+      "detail": "The tapes differ from the recorded ones.",
+      "bumpId": null,
+      "runIds": [],
+      "branch": null,
+      "resultSha": null,
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "failure": null,
+      "reason": null
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": null,
+  "files": [
+    {
+      "path": "ticket-qits-12.txt",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000003",
+      "submodule": null
+    },
+    {
+      "path": "ticket-qits-13.txt",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000004",
+      "submodule": null
+    }
+  ],
+  "truncated": false,
+  "total": 2,
+  "detail": null
+}

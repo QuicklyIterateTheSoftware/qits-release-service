@@ -1,0 +1,160 @@
+{
+  "from": {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "qualifiedId": "csa-rr-1",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repoName": "contract-suite-app",
+    "backingBranch": "rel/csa-rr-1/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000002"
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-12",
+        "ref": "refs/heads/ticket/qits-12",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000003"
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": "0000000000000000000000000000000000000004",
+    "state": "FOLDED",
+    "detail": null,
+    "conflict": null,
+    "queuedBehind": null,
+    "queuedBehindQualifiedId": null,
+    "queuedNext": "00000000-0000-4000-8000-000000000012",
+    "queuedNextQualifiedId": "csa-rr-2",
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "a-person"
+    ],
+    "sourceMoves": [
+      {
+        "branch": "ticket/qits-13",
+        "fromQualifiedId": "csa-rr-1",
+        "toQualifiedId": "csa-rr-2",
+        "movedBy": "a-person",
+        "reason": "It waits for its migration to be reviewed.",
+        "movedAt": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "qualityGates": [],
+    "buildVerdict": null,
+    "approvalRequired": false,
+    "approvalState": null,
+    "approvedBy": null,
+    "approvedAt": null,
+    "approvalNote": null,
+    "approvalRequirements": [],
+    "version": null,
+    "releasedSha": null,
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": false,
+    "deployHoldBy": null,
+    "deployHoldAt": null,
+    "deployHoldReason": null,
+    "release": null
+  },
+  "to": {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "qualifiedId": "csa-rr-2",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repoName": "contract-suite-app",
+    "backingBranch": "rel/csa-rr-2/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": null
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-13",
+        "ref": "refs/heads/ticket/qits-13",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": null
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": null,
+    "state": "QUEUED",
+    "detail": null,
+    "conflict": null,
+    "queuedBehind": "00000000-0000-4000-8000-000000000011",
+    "queuedBehindQualifiedId": "csa-rr-1",
+    "queuedNext": null,
+    "queuedNextQualifiedId": null,
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "a-person"
+    ],
+    "sourceMoves": [
+      {
+        "branch": "ticket/qits-13",
+        "fromQualifiedId": "csa-rr-1",
+        "toQualifiedId": "csa-rr-2",
+        "movedBy": "a-person",
+        "reason": "It waits for its migration to be reviewed.",
+        "movedAt": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "qualityGates": [],
+    "buildVerdict": null,
+    "approvalRequired": false,
+    "approvalState": null,
+    "approvedBy": null,
+    "approvedAt": null,
+    "approvalNote": null,
+    "approvalRequirements": [],
+    "version": null,
+    "releasedSha": null,
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": false,
+    "deployHoldBy": null,
+    "deployHoldAt": null,
+    "deployHoldReason": null,
+    "release": null
+  }
+}

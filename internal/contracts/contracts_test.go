@@ -1,7 +1,7 @@
 // Package contracts_test holds this service to the platform's contract
-// tooling (qits-integrations-golib contracts): the golden masters of the
-// reads its consumers make, the OpenAPI document, this service's own
-// consumer pacts and the call guard. The service declares; the library does
+// tooling (qits-integrations-golib contracts): the golden masters of its
+// API, the OpenAPI document, this service's own consumer pacts and the call
+// guard. The service declares; the library does
 // the work.
 //
 // Not here yet: the verification of the consumers' pacts. The pacts
@@ -30,7 +30,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
-	"qits.wohlben.eu/qits-release-service/docs"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -46,25 +45,28 @@ import (
 func TestMain(m *testing.M) { testkit.Main(m) }
 
 // start runs the service with the provider states and a bearer that holds
-// every role a consumer's read may need. The steps' leases have ended, as
+// every role a consumer's call may need. The steps' leases have ended, as
 // they have in every recorded state, so a step's log is its stored tail.
 func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	env := testkit.Start(t)
 	env.Deps.Checkout.System = endedLeases{}
-	bearer := env.Idp.Mint(t, "qits:admin", "qits:system")
-	return env, &states{t: t, env: env}, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
+	// A person's sign-in (the approvals and the review threads are a
+	// person's), who also holds qits:system (a dependency bump's ask).
+	bearer := env.Idp.MintWith(t, map[string]any{"preferred_username": person, "credential_type": "cli"}, "qits:admin", "qits:system")
+	prepare := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
+	return env, &states{t: t, env: env, prepare: prepare}, prepare
 }
 
-// TestGoldenMasters keeps golden-masters/ current: this service's answers to
-// the reads its consumers make, in the provider states they name
-// (states_test.go). The directory is named here because release.yml does
-// not declare it yet (README.md, "Contracts").
+// TestGoldenMasters keeps golden-masters/ (contracts.golden-masters of
+// release.yml) current: this service's answers in the provider states its
+// consumers name (states_test.go) and in the states of the rest of its API
+// (flows_test.go), one golden master at least for every operation of
+// docs/openapi.yml.
 func TestGoldenMasters(t *testing.T) {
 	env, s, prepare := start(t)
 	handlers := s.handlers()
 	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
 		BaseURL: env.URL,
-		Dir:     goldenMastersDir,
 		Prepare: prepare,
 		Setup: func(t *testing.T, state string) map[string]any {
 			setup, ok := handlers[state]
@@ -78,14 +80,10 @@ func TestGoldenMasters(t *testing.T) {
 	})
 }
 
-// goldenMastersDir is where the golden masters are, from the repository root.
-const goldenMastersDir = "golden-masters"
-
 // TestOpenAPI keeps the OpenAPI document in step with the routes.
 func TestOpenAPI(t *testing.T) {
 	env := testkit.Start(t)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
-		File:     docs.OpenAPIFile,
 		Register: func(m contracts.Mux) { env.Register(app.Mux(m)) },
 	})
 }

@@ -1,0 +1,203 @@
+package contracts_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// The provider states of the rest of the API (qits-3669): a request's
+// whole life, from the branch it is opened with to its review threads, its
+// approval and its automations, and the refusals of an unknown request.
+// A request is made the way the service makes it, through its own API
+// against the test's githost (testkit.Githost) as the recorded caller, so
+// the rows are the ones the service writes; only what another component
+// decides (a build's verdict, an automation's run) is written straight into
+// its table. The pipeline runner's build extends states_test.go's green
+// build. The repository is the one of states_test.go: …0002 in project
+// …0001, named contract-suite-app, csa.
+
+// The states, by name.
+const (
+	stateBranch      = "a repository with a branch to release"
+	stateNoSlug      = "a repository without a short slug"
+	stateOpen        = "a folded release request with two branches"
+	stateApproval    = "a release request waiting for approval by a person"
+	stateThread      = "a release request with a review thread"
+	stateBump        = "a release request carrying a dependency bump"
+	stateMissing     = "no release request with the given id"
+	stateNoDelivery  = "a branch with no delivery"
+	statePipeline    = "a release request whose build ran as a pipeline"
+	person           = "a-person"
+	branchA, branchB = sourceBranch, "ticket/qits-13"
+	branchC          = "ticket/qits-14"
+	// missingID names no request: the refusals' id.
+	missingID = "00000000-0000-4000-8000-000000000099"
+	// automationID is the failed automation of the bump's fold.
+	automationID = "00000000-0000-4000-8000-000000000021"
+	// threadFile is the file on main a review thread is anchored to.
+	threadFile = "src/app.go"
+)
+
+func (s *states) flows() map[string]func() params {
+	repo := params{"projectId": projectID, "repoId": repoID}
+	return map[string]func() params{
+		stateBranch: func() params {
+			s.repository(shortSlug)
+			s.env.Githost.Push(repoID, branchA)
+			return repo
+		},
+		stateNoSlug: func() params {
+			s.repository("")
+			s.env.Githost.Push(repoID, branchA)
+			return repo
+		},
+		stateOpen: func() params {
+			id, sha := s.opened(branchA, branchB)
+			s.env.Githost.Push(repoID, branchC)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha}
+		},
+		stateApproval: func() params {
+			s.repository(shortSlug)
+			s.env.Githost.SetFile(repoID, ".config/qits/release-requests.yml", "manual-review: true\n")
+			id, sha := s.open(branchA)
+			s.passed(id, sha)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "mergedSha": sha}
+		},
+		stateThread: func() params {
+			id, sha := s.opened(branchA)
+			s.passed(id, sha)
+			thread := s.call("POST", requestPath(id)+"/threads",
+				`{"body":"Why does the handler not check the caller?","anchor":{"path":"`+threadFile+`","lineStart":3,"lineEnd":4}}`)
+			comments, _ := thread["comments"].([]any)
+			first, _ := comments[0].(map[string]any)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "threadId": thread["id"], "commentId": first["id"]}
+		},
+		stateBump: func() params {
+			s.repository(shortSlug)
+			s.env.Deps.Requests.Automations = requests.StoredAutomations{Service: s.env.Deps.Requests}
+			s.env.Githost.Push(repoID, "maintenance/bump-qits-integrations")
+			asked := s.call("POST", requestPath(""), `{"branch":"maintenance/bump-qits-integrations","changes":[{"ecosystem":"npm",`+
+				`"manifestPath":"package.json","name":"@qits/ui-components","from":"2026.1201.90000","to":"2026.1209.120000"}]}`)
+			request, _ := asked["request"].(map[string]any)
+			id, sha := request["id"].(string), request["mergedSha"].(string)
+			s.exec(`insert into release_automation_fold (request_id, sha, automation_only, decided_at) values ($1, $2, false, $3)`, id, sha, at)
+			s.exec(`insert into release_automation (id, request_id, sha, kind, state, detail, trigger, created_at, updated_at)
+				values ($1, $2, $3, 'cli-tapes', 'FAILED', 'The tapes differ from the recorded ones.', 'FOLD', $4, $4)`, automationID, id, sha, at)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "foldSha": sha}
+		},
+		stateMissing: func() params {
+			s.repository(shortSlug)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": missingID}
+		},
+		stateNoDelivery: func() params {
+			return params{"branch": branchA}
+		},
+		statePipeline: func() params {
+			s.pipeline()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
+		},
+	}
+}
+
+// pipeline is the green build of states_test.go as the pipeline runner
+// (qits-3601) records it: the fold's move as one pipeline, its checkout and
+// dependencies a job in the target's preparer, its build a job in the
+// request's container.
+func (s *states) pipeline() {
+	s.green()
+	s.exec(`insert into release_pipeline (id, request_id, worktree_id, generation, sha, created_at) values (1, $1, $2, 2, $3, $4)`,
+		requestID, foldWorktree, foldSHA, instant(60))
+	s.exec(`insert into release_job (id, pipeline_id, position, name, place) values (1, 1, 0, 'prepare', 'PREPARER'), (2, 1, 1, 'build', 'CONTAINER')`)
+	s.exec(`update release_step_run set job_id = case when phase = $1 then 2 else 1 end where request_id = $2 and generation = 2`,
+		string(dsl.Build), requestID)
+}
+
+// requestPath is the path of request id of the repository; "" the
+// repository's requests.
+func requestPath(id string) string {
+	p := "/release/api/repositories/" + repoID + "/release-requests"
+	if id != "" {
+		p += "/" + id
+	}
+	return p
+}
+
+// repository puts the repository on the test's githost, with main at its
+// first commit and a file a thread can be anchored to: with shortSlug, or
+// without one ("").
+func (s *states) repository(slug string) {
+	s.env.Githost.AddRepository(testkit.Repo{ID: repoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: repoName, ShortSlug: slug})
+	s.env.Githost.SetFile(repoID, threadFile, "package app\n\nfunc Handle() {\n\tserve()\n}\n")
+}
+
+// opened is a repository whose first request was opened with branches,
+// each pushed first, and folded: its id and fold.
+func (s *states) opened(branches ...string) (string, string) {
+	s.repository(shortSlug)
+	return s.open(branches...)
+}
+
+// open pushes branches and asks for them, the first opening the request
+// and the others joining it: the request's id and its fold.
+func (s *states) open(branches ...string) (string, string) {
+	var request map[string]any
+	for i, b := range branches {
+		s.env.Githost.Push(repoID, b)
+		path := requestPath("")
+		if i > 0 {
+			path = requestPath(request["id"].(string)) + "/sources"
+		}
+		request, _ = s.call("POST", path, `{"branch":"`+b+`"}`)["request"].(map[string]any)
+	}
+	sha, _ := request["mergedSha"].(string)
+	if request["state"] != requests.Folded || sha == "" {
+		s.t.Fatalf("contracts: the request did not fold: %v", request)
+	}
+	return request["id"].(string), sha
+}
+
+// passed is the fold's build passed, as the checkout records it, and the
+// gates read again.
+func (s *states) passed(id, sha string) {
+	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+		id, sha, requests.VerdictGreen, at, instant(greenSeconds))
+	if err := s.env.Deps.Requests.Evaluate(context.Background(), id); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// call asks the service's API as the recorded caller and answers the JSON
+// it answered; anything but a 2xx fails the state.
+func (s *states) call(method, path, body string) map[string]any {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, s.env.URL+path, strings.NewReader(body))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	s.prepare(req)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode/100 != 2 {
+		s.t.Fatalf("contracts: setting a provider state up: %s %s answered %d: %s", method, path, res.StatusCode, raw)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		s.t.Fatalf("contracts: setting a provider state up: %s %s answered no JSON: %s", method, path, raw)
+	}
+	return out
+}

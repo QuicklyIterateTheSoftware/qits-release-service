@@ -1,0 +1,16 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "dependencies": [
+    {
+      "commitSha": null,
+      "ecosystem": "npm",
+      "manifestPath": "package.json",
+      "name": "@qits/ui-components",
+      "from": "2026.1201.90000",
+      "to": "2026.1209.120000",
+      "upstreamRepository": null,
+      "versions": []
+    }
+  ],
+  "detail": null
+}

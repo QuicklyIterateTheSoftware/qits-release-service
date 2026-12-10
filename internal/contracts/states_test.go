@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,9 @@ type params = map[string]any
 type states struct {
 	t   *testing.T
 	env *testkit.Env
+	// prepare adds the recorded caller's bearer: the states of flows_test.go
+	// make their rows through the service's own API, as that caller.
+	prepare func(*http.Request)
 }
 
 func (s *states) handlers() map[string]func() params {
@@ -111,7 +115,7 @@ func (s *states) handlers() map[string]func() params {
 		}
 		return out
 	}
-	return map[string]func() params{
+	all := map[string]func() params{
 		stateGreen: func() params {
 			s.green()
 			return mirrored
@@ -155,12 +159,19 @@ func (s *states) handlers() map[string]func() params {
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
 	}
+	for name, setup := range s.flows() {
+		all[name] = setup
+	}
+	return all
 }
 
 // reset empties every table, so each state starts from nothing and its
-// fixed ids are free again.
+// fixed ids are free again. The test's githost keeps its repositories: a
+// state that reads it puts the repository there afresh (flows_test.go).
 func (s *states) reset() {
 	s.t.Helper()
+	// Only the bump's state reads its fold's automations.
+	s.env.Deps.Requests.Automations = nil
 	ctx := context.Background()
 	rows, err := s.env.Deps.DB.Query(ctx, "select tablename from pg_tables where schemaname = current_schema() and tablename <> 'schema_migrations'")
 	if err != nil {

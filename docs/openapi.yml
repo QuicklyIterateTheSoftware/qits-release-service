@@ -1,7 +1,10 @@
-# The planned API of qits-release-service: the release APIs of the Java qits-projects-service's
-# document (its release requests, a project's release requests and branch deliveries), moved from
-# /projects/api to /release/api. Paths, operations, roles and schemas are Java's, so a consumer only
-# swaps the base. contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+# The API of qits-release-service: the release APIs of the Java qits-projects-service's document
+# (its release requests, a project's release requests and branch deliveries), moved from
+# /projects/api to /release/api, and the reads that are new here (the standing checkout, its steps,
+# pipelines and logs, the review threads, the shadow run's comparison). Paths, operations, roles and
+# schemas are Java's where Java has them, so a consumer only swaps the base. contracts.CheckOpenAPI
+# (internal/contracts) holds it to the routes; qits-ci's golden-master coverage gate (qits-1940)
+# holds golden-masters/ to its operations. Branch deliveries still answer 501 until qits-3379.
 openapi: 3.1.0
 components:
   schemas:
@@ -1304,6 +1307,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "501":
+          description: Not Implemented
       tags:
         - Branch Deliveries Controller
       security:
@@ -1375,6 +1380,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Project Release Requests Controller
       security:
@@ -1449,6 +1456,8 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+        "409":
+          description: Conflict
       tags:
         - Release Request Controller
       security:
@@ -1485,6 +1494,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -1521,6 +1532,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -1557,6 +1570,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -1636,6 +1651,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -1749,11 +1766,15 @@ paths:
           schema:
             type: string
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           content:
             application/json:
-              schema: {}
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
         "401":
           description: Not Authorized
         "403":
@@ -1794,6 +1815,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -2128,6 +2151,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -2208,6 +2233,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -2252,6 +2279,8 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+        "409":
+          description: Conflict
       tags:
         - Release Request Controller
       security:
@@ -2293,6 +2322,8 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "409":
+          description: Conflict
       tags:
         - Release Request Controller
       security:
@@ -2337,6 +2368,8 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:
@@ -2715,6 +2748,8 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+        "409":
+          description: Conflict
       tags:
         - Release Request Controller
       security:
@@ -2758,6 +2793,8 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+        "404":
+          description: Not Found
       tags:
         - Release Request Controller
       security:

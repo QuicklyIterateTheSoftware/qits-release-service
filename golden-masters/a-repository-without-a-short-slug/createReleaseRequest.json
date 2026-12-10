@@ -1,0 +1,4 @@
+{
+  "message": "Repository contract-suite-app has no short slug yet, so its requests have no name. Set one in the githost (PUT /githost/api/repository-records/00000000-0000-4000-8000-000000000002/short-slug), then ask again.",
+  "code": "NO_SHORT_SLUG"
+}

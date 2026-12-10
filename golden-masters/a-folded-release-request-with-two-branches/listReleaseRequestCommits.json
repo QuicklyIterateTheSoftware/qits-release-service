@@ -1,0 +1,91 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "commits": [
+    {
+      "hash": "0000000000000000000000000000000000000001",
+      "shortHash": "7f1ca0a",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "Release request csa-rr-1: ticket/qits-12, ticket/qits-13",
+      "files": [],
+      "parents": [
+        "0000000000000000000000000000000000000002",
+        "0000000000000000000000000000000000000003",
+        "0000000000000000000000000000000000000004"
+      ],
+      "fold": true
+    },
+    {
+      "hash": "0000000000000000000000000000000000000003",
+      "shortHash": "085cc0e",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "a commit on ticket/qits-12",
+      "files": [
+        "ticket-qits-12.txt"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000002"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000004",
+      "shortHash": "bcab118",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "a commit on ticket/qits-13",
+      "files": [
+        "ticket-qits-13.txt"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000002"
+      ],
+      "fold": false
+    }
+  ],
+  "detail": null,
+  "foldParents": [
+    {
+      "sha": "0000000000000000000000000000000000000002",
+      "role": "SOURCE",
+      "source": "main",
+      "ref": "refs/heads/main"
+    },
+    {
+      "sha": "0000000000000000000000000000000000000003",
+      "role": "SOURCE",
+      "source": "ticket/qits-12",
+      "ref": "refs/heads/ticket/qits-12"
+    },
+    {
+      "sha": "0000000000000000000000000000000000000004",
+      "role": "SOURCE",
+      "source": "ticket/qits-13",
+      "ref": "refs/heads/ticket/qits-13"
+    }
+  ],
+  "sources": [
+    {
+      "name": "main",
+      "kind": "BRANCH",
+      "ref": "refs/heads/main",
+      "tipSha": "0000000000000000000000000000000000000002"
+    },
+    {
+      "name": "ticket/qits-12",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-12",
+      "tipSha": "0000000000000000000000000000000000000003"
+    },
+    {
+      "name": "ticket/qits-13",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-13",
+      "tipSha": "0000000000000000000000000000000000000004"
+    }
+  ]
+}

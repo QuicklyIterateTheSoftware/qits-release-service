@@ -1,0 +1,39 @@
+{
+  "volume": {
+    "workKey": "rel-csa-rr-1",
+    "state": "HELD",
+    "targetId": "00000000-0000-4000-8000-000000000001",
+    "syncedSha": "0000000000000000000000000000000000000001",
+    "attempts": 0,
+    "detail": null,
+    "updatedAt": "2026-01-01T00:00:00Z"
+  },
+  "worktrees": [
+    {
+      "id": 11,
+      "kind": "FOLD",
+      "name": "rel/csa-rr-1/fold",
+      "path": "/workspace/fold",
+      "branch": "rel/csa-rr-1/fold",
+      "generation": 2,
+      "wantedSha": "0000000000000000000000000000000000000001",
+      "sha": "0000000000000000000000000000000000000001",
+      "state": "READY",
+      "detail": null,
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": 12,
+      "kind": "SOURCE",
+      "name": "ticket/qits-12",
+      "path": "/workspace/src/ticket-qits-12-1fda04bd",
+      "branch": "ticket/qits-12",
+      "generation": 1,
+      "wantedSha": "0000000000000000000000000000000000000002",
+      "sha": "0000000000000000000000000000000000000002",
+      "state": "READY",
+      "detail": null,
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

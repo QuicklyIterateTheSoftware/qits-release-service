@@ -79,6 +79,44 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getReleaseRequestCheckout",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/checkout",
+          "status": 200,
+          "file": "a-mirrored-release-request-with-a-green-build/getReleaseRequestCheckout.json",
+          "frozen": {
+            "ids": [
+              "$.volume.targetId"
+            ],
+            "instants": [
+              "$.volume.updatedAt",
+              "$.worktrees[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestSteps",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps",
+          "status": 200,
+          "file": "a-mirrored-release-request-with-a-green-build/getReleaseRequestSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].leaseId",
+              "$.steps[*].targetId"
+            ],
+            "instants": [
+              "$.steps[*].createdAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -160,6 +198,27 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rerunReleasePipelinePhase",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/QA/rerun",
+          "status": 200,
+          "file": "a-mirrored-release-request-whose-build-failed/rerunReleasePipelinePhase.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -214,6 +273,26 @@
               "$.request.updatedAt",
               "$.checkout.volume.updatedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startReleaseRequestThread",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "body": {
+            "body": "Why does the handler not check the caller?",
+            "anchor": {
+              "path": "src/app.go",
+              "lineStart": 3
+            }
+          },
+          "status": 409,
+          "file": "a-mirrored-release-request-waiting-for-its-volume/startReleaseRequestThread.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -570,6 +649,988 @@
               "$.requests[*].release.createdAt",
               "$.requests[*].release.updatedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestApprovals",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
+          "status": 200,
+          "file": "a-project-with-a-finalized-release-request/listReleaseRequestApprovals.json",
+          "frozen": {
+            "ids": [
+              "$.approvals[*].id"
+            ],
+            "instants": [
+              "$.approvals[*].decidedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestArtifacts",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
+          "status": 200,
+          "file": "a-project-with-a-finalized-release-request/getReleaseRequestArtifacts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "setReleaseRequestDeployHold",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold",
+          "body": {
+            "hold": true,
+            "reason": "Hold it for the maintenance window."
+          },
+          "status": 409,
+          "file": "a-project-with-a-finalized-release-request/setReleaseRequestDeployHold.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repository with a branch to release",
+      "slug": "a-repository-with-a-branch-to-release",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "body": {
+            "branch": "ticket/qits-12"
+          },
+          "status": 200,
+          "file": "a-repository-with-a-branch-to-release/createReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repository without a short slug",
+      "slug": "a-repository-without-a-short-slug",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "body": {
+            "branch": "ticket/qits-12"
+          },
+          "status": 409,
+          "file": "a-repository-without-a-short-slug/createReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a folded release request with two branches",
+      "slug": "a-folded-release-request-with-two-branches",
+      "params": {
+        "mergedSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "addReleaseRequestSource",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources",
+          "body": {
+            "branch": "ticket/qits-14"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "setReleaseSourcePriority",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources/priority",
+          "body": {
+            "branch": "ticket/qits-13",
+            "priority": "HIGH"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/setReleaseSourcePriority.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "moveReleaseRequestSource",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources/move",
+          "body": {
+            "branch": "ticket/qits-13",
+            "reason": "It waits for its migration to be reviewed."
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.json",
+          "frozen": {
+            "ids": [
+              "$.from.id",
+              "$.from.projectId",
+              "$.from.repoId",
+              "$.from.queuedNext",
+              "$.to.id",
+              "$.to.projectId",
+              "$.to.repoId",
+              "$.to.queuedBehind"
+            ],
+            "instants": [
+              "$.from.sourceMoves[*].movedAt",
+              "$.from.createdAt",
+              "$.from.updatedAt",
+              "$.to.sourceMoves[*].movedAt",
+              "$.to.createdAt",
+              "$.to.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "withdrawReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/withdraw",
+          "body": {
+            "reason": "Superseded by a smaller change."
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestCommits",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/commits",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/listReleaseRequestCommits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.commits[*].date"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/listReleaseRequestChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff",
+          "query": {
+            "path": "ticket-qits-12.txt"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getReleaseRequestChangeDiff.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestSubmoduleChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule",
+          "query": {
+            "path": "components/lib"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getReleaseRequestSubmoduleChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestSubmoduleChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule/diff",
+          "query": {
+            "path": "components/lib",
+            "file": "README.md"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getReleaseRequestSubmoduleChangeDiff.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestArtifacts",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getReleaseRequestArtifacts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "setReleaseRequestDeployHold",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold",
+          "body": {
+            "hold": true,
+            "reason": "Hold it for the maintenance window."
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/setReleaseRequestDeployHold.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.deployHoldAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "overrideReleaseRequestUpstream",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides",
+          "body": {
+            "upstreamRequestId": "{qualifiedId}",
+            "note": "It does not build against it."
+          },
+          "status": 409,
+          "file": "a-folded-release-request-with-two-branches/overrideReleaseRequestUpstream.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rerunReleasePipelinePhase",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/PUBLISH/rerun",
+          "status": 409,
+          "file": "a-folded-release-request-with-two-branches/rerunReleasePipelinePhase.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startReleaseRequestThread",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "body": {
+            "body": "Why does the handler not check the caller?",
+            "anchor": {
+              "path": "src/app.go",
+              "lineStart": 3,
+              "lineEnd": 4
+            }
+          },
+          "status": 201,
+          "file": "a-folded-release-request-with-two-branches/startReleaseRequestThread.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.comments[*].id"
+            ],
+            "instants": [
+              "$.startedAt",
+              "$.comments[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request waiting for approval by a person",
+      "slug": "a-release-request-waiting-for-approval-by-a-person",
+      "params": {
+        "mergedSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestApprovalEligibility",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
+          "status": 200,
+          "file": "a-release-request-waiting-for-approval-by-a-person/getReleaseRequestApprovalEligibility.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "approveReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "body": {
+            "mergedSha": "{mergedSha}",
+            "note": "Read it; it does what the ticket says."
+          },
+          "status": 200,
+          "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.request.approvedAt",
+              "$.request.approvalRequirements[*].satisfiedBy.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "declineReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/decline",
+          "body": {
+            "mergedSha": "{mergedSha}",
+            "note": "The migration drops a column still read."
+          },
+          "status": 200,
+          "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request with a review thread",
+      "slug": "a-release-request-with-a-review-thread",
+      "params": {
+        "commentId": "00000000-0000-4000-8000-000000000032",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "threadId": "00000000-0000-4000-8000-000000000031"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "query": {
+            "includeRead": "true"
+          },
+          "status": 200,
+          "file": "a-release-request-with-a-review-thread/listReleaseRequestThreads.json",
+          "frozen": {
+            "ids": [
+              "$.threads[*].id",
+              "$.threads[*].comments[*].id"
+            ],
+            "instants": [
+              "$.threads[*].startedAt",
+              "$.threads[*].comments[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "addReleaseRequestThreadComment",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments",
+          "body": {
+            "body": "The router checks it before the handler runs."
+          },
+          "status": 201,
+          "file": "a-release-request-with-a-review-thread/addReleaseRequestThreadComment.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "editReleaseRequestThreadComment",
+          "method": "PATCH",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments/{commentId}",
+          "body": {
+            "body": "Why does the handler not check the caller itself?"
+          },
+          "status": 200,
+          "file": "a-release-request-with-a-review-thread/editReleaseRequestThreadComment.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.editedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "setReleaseRequestThreadResolved",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved",
+          "body": {
+            "resolved": true
+          },
+          "status": 200,
+          "file": "a-release-request-with-a-review-thread/setReleaseRequestThreadResolved.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.comments[*].id"
+            ],
+            "instants": [
+              "$.startedAt",
+              "$.resolvedAt",
+              "$.comments[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request carrying a dependency bump",
+      "slug": "a-release-request-carrying-a-dependency-bump",
+      "params": {
+        "foldSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequestDependencyChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes",
+          "status": 200,
+          "file": "a-release-request-carrying-a-dependency-bump/listReleaseRequestDependencyChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestAutomations",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations",
+          "status": 200,
+          "file": "a-release-request-carrying-a-dependency-bump/listReleaseRequestAutomations.json",
+          "frozen": {
+            "ids": [
+              "$.requestId"
+            ],
+            "instants": [
+              "$.automations[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rerunReleaseRequestAutomation",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/cli-tapes/runs",
+          "status": 202,
+          "file": "a-release-request-carrying-a-dependency-bump/rerunReleaseRequestAutomation.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "waiveReleaseRequestAutomations",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers",
+          "body": {
+            "foldSha": "{foldSha}",
+            "reason": "The tapes flake on the CI runner; recorded locally."
+          },
+          "status": 200,
+          "file": "a-release-request-carrying-a-dependency-bump/waiveReleaseRequestAutomations.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no release request with the given id",
+      "slug": "no-release-request-with-the-given-id",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000099"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{requestId}",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestCheckout",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/checkout",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestCheckout.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestSteps",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestSteps.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestPipelines",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipelines",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestPipelines.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestStepLog",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/1/log",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestStepLog.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestCommits",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/commits",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestCommits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestApprovals",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestApprovals.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestApprovalEligibility",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestApprovalEligibility.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestArtifacts",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestArtifacts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestAutomations",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestAutomations.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestDependencyChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestDependencyChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/listReleaseRequestThreads.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "addReleaseRequestSource",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources",
+          "body": {
+            "branch": "ticket/qits-12"
+          },
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/addReleaseRequestSource.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "withdrawReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/withdraw",
+          "body": {
+            "reason": "Superseded by a smaller change."
+          },
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/withdrawReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request whose build ran as a pipeline",
+      "slug": "a-release-request-whose-build-ran-as-a-pipeline",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestPipelines",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipelines",
+          "status": 200,
+          "file": "a-release-request-whose-build-ran-as-a-pipeline/getReleaseRequestPipelines.json",
+          "frozen": {
+            "ids": [
+              "$.pipelines[*].jobs[*].steps[*].leaseId",
+              "$.pipelines[*].jobs[*].steps[*].targetId"
+            ],
+            "instants": [
+              "$.pipelines[*].createdAt",
+              "$.pipelines[*].jobs[*].steps[*].createdAt",
+              "$.pipelines[*].jobs[*].steps[*].startedAt",
+              "$.pipelines[*].jobs[*].steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a branch with no delivery",
+      "slug": "a-branch-with-no-delivery",
+      "params": {
+        "branch": "ticket/qits-12"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getBranchDeliveries",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries",
+          "query": {
+            "branch": "{branch}"
+          },
+          "status": 501,
+          "file": "a-branch-with-no-delivery/getBranchDeliveries.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }

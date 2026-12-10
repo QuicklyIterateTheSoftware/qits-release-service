@@ -1,0 +1,12 @@
+{
+  "eligibility": {
+    "viewer": "a-person",
+    "heldRoles": [
+      "person"
+    ],
+    "eligibleRequirementIds": [
+      "manual-review"
+    ],
+    "unresolvedThreads": []
+  }
+}
