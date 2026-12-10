@@ -1,8 +1,10 @@
 package dsl
 
 import (
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -181,6 +183,52 @@ func TestTheRootComesFromItsVariable(t *testing.T) {
 		cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + root, "QITS_WORKTREE=" + root + "/fold", "PATH=/usr/bin:/bin"}
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), RootEnv) {
 			t.Errorf("the root %q: %v %s", root, err, out)
+		}
+	}
+}
+
+// The preparer runs up to four commands at once in one container, sharing
+// /tmp. Each step writes its git credential helper into a directory of its
+// own and removes the directory when it ends, so one step never rewrites
+// the helper another is running ("Text file busy").
+func TestConcurrentStepsKeepTheirOwnHelper(t *testing.T) {
+	tmp := t.TempDir()
+	probe := `echo "dir=$QITS_STEP_TMP"
+[ "$GIT_CONFIG_VALUE_0" = "$QITS_STEP_TMP/git-credential" ] || { echo "git names another helper: $GIT_CONFIG_VALUE_0"; exit 1; }
+i=0
+while [ $i -lt 50 ]; do
+  printf 'protocol=https\nhost=githost.example.org\n\n' | "$QITS_STEP_TMP/git-credential" get | grep -qx password=tok || exit 1
+  i=$((i + 1))
+done`
+	text := strings.ReplaceAll(Render(PlanStep{Phase: Checkout, Name: "probe", Owner: OwnerRepository, Script: probe}), "/workspace", tmp+"/volume")
+	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
+	const steps = 4
+	outs := make([]string, steps)
+	errs := make([]error, steps)
+	var wg sync.WaitGroup
+	for i := range steps {
+		wg.Go(func() {
+			cmd := exec.Command("bash", "-c", text)
+			cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + tmp + "/volume", "QITS_WORKTREE=" + tmp + "/volume/fold",
+				"QITS_TOKEN=tok", "PATH=/usr/bin:/bin", "QITS_CI_REPOSITORY_URL=https://githost.example.org/git/p/r.git"}
+			out, err := cmd.CombinedOutput()
+			outs[i], errs[i] = string(out), err
+		})
+	}
+	wg.Wait()
+	dirs := map[string]bool{}
+	for i := range steps {
+		if errs[i] != nil {
+			t.Fatalf("step %d: %v\n%s", i, errs[i], outs[i])
+		}
+		_, dir, _ := strings.Cut(strings.TrimSpace(outs[i]), "dir=")
+		dir, _, _ = strings.Cut(dir, "\n")
+		if !strings.HasPrefix(dir, "/tmp/qits-step.") || dirs[dir] {
+			t.Fatalf("step %d: directory %q is not its own", i, dir)
+		}
+		dirs[dir] = true
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("step %d left %s behind: %v", i, dir, err)
 		}
 	}
 }

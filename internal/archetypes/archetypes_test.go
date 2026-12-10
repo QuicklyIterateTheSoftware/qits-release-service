@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +105,33 @@ func TestEveryRenderedStepIsValidShell(t *testing.T) {
 				cmd.Stdin = strings.NewReader(dsl.Render(s))
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Errorf("%s %s/%s: bash -n: %v\n%s", name, s.Phase, s.Name, err, out)
+				}
+			}
+		}
+	}
+}
+
+// The preparer runs several checkout and dependency steps at once, and
+// they share /tmp, so none of them names a fixed path there: each keeps
+// its files in its own QITS_STEP_TMP or in a mktemp name. A fixed helper
+// path was rewritten by one checkout while another ran it ("Text file
+// busy"). HOME is the one shared path, a directory nothing writes to.
+func TestNoPreparerStepNamesAFixedTmpPath(t *testing.T) {
+	fixed := regexp.MustCompile(`/tmp/[A-Za-z0-9_.-]+`)
+	for _, name := range Names() {
+		plan, err := Plan([]byte("archetype: "+name+"\n"), nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ph := range plan.Phases {
+			for _, s := range ph.Steps {
+				if s.Phase != dsl.Checkout && s.Phase != dsl.Dependencies {
+					continue
+				}
+				for _, path := range fixed.FindAllString(dsl.Render(s), -1) {
+					if !strings.HasSuffix(path, ".XXXXXX") && path != dsl.StepHome {
+						t.Errorf("%s %s/%s names %s", name, s.Phase, s.Name, path)
+					}
 				}
 			}
 		}

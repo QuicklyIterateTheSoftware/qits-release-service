@@ -83,10 +83,10 @@ script:
     _attempt=1
     while :; do
       _status=0
-      pnpm install --frozen-lockfile --ignore-scripts > /tmp/pnpm-install.log 2>&1 || _status=$?
-      cat /tmp/pnpm-install.log
+      pnpm install --frozen-lockfile --ignore-scripts > "$QITS_STEP_TMP/pnpm-install.log" 2>&1 || _status=$?
+      cat "$QITS_STEP_TMP/pnpm-install.log"
       [ "$_status" = 0 ] && return 0
-      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN /tmp/pnpm-install.log; then
+      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$QITS_STEP_TMP/pnpm-install.log"; then
         return "$_status"
       fi
       echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) — retrying in 10s" >&2
@@ -109,7 +109,7 @@ script:
       cd "$_scratch" || exit 1
       npm init -y > /dev/null 2>&1 || exit 1
       "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
-        "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
+        "@vitest/coverage-v8@$_vitest" > "$QITS_STEP_TMP/coverage-provider.log" 2>&1 || exit 1
     ) && (
       provider=node_modules/@vitest/coverage-v8
       mkdir -p "$provider/node_modules/@vitest" || exit 1

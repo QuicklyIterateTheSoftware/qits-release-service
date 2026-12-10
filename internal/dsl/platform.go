@@ -285,6 +285,7 @@ func Render(s PlanStep) string {
 		"  *) echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
 	b.WriteString("case \"$QITS_WORKTREE\" in\n  */.* | *[!A-Za-z0-9._/-]*)\n" +
 		"    echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
+	b.WriteString(stepTmpPrologue)
 	for _, v := range StoreEnv {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}
@@ -328,8 +329,26 @@ func Render(s PlanStep) string {
 	return b.String()
 }
 
+// StepTmpEnv names the step's own temporary directory. The preparer runs
+// several commands at once in one container, so they share /tmp: a fixed
+// path there is a race (one command rewrote the git credential helper
+// while another ran it, "Text file busy"). Every file a step keeps in /tmp
+// goes in this directory instead; the prologue makes it and the step
+// removes it when it ends.
+const StepTmpEnv = "QITS_STEP_TMP"
+
+// stepTmpPrologue makes the step's temporary directory. Its /tmp/qits-
+// prefix lets the tests move it with the rest of the step's /tmp paths.
+// A step that ends with exec (the tool steps) or is killed leaves its
+// directory behind, so the prologue also removes those older than a day:
+// no step runs that long.
+const stepTmpPrologue = "find /tmp -maxdepth 1 -type d -name 'qits-step.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true\n" +
+	"qits_step_tmp=$(mktemp -d /tmp/qits-step.XXXXXX)\n" +
+	"export " + StepTmpEnv + "=\"$qits_step_tmp\"\n" +
+	"trap 'rm -rf -- \"$" + StepTmpEnv + "\"' EXIT\n"
+
 // MavenSettings is where the prologue writes the global Maven settings.
-const MavenSettings = "/tmp/qits-release-maven-settings.xml"
+const MavenSettings = "$" + StepTmpEnv + "/maven-settings.xml"
 
 // registryPrologue sends every package manager's reads through the
 // platform's addresses, whatever the repository configures. The runner
@@ -342,7 +361,7 @@ const MavenSettings = "/tmp/qits-release-maven-settings.xml"
 var registryPrologue = "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}\"\n" +
 	"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/central}\"\n" +
 	"export npm_config_registry=\"${QITS_NPM_PROXY_URL:-https://mirror.qits.$QITS_DOMAIN/npm/npmjs/}\"\n" +
-	"cat > " + MavenSettings + " <<'QITS_MAVEN_SETTINGS'\n" + platformScript("maven-settings.xml") + "QITS_MAVEN_SETTINGS\n" +
+	"cat > \"" + MavenSettings + "\" <<'QITS_MAVEN_SETTINGS'\n" + platformScript("maven-settings.xml") + "QITS_MAVEN_SETTINGS\n" +
 	"export MAVEN_ARGS=\"-gs " + MavenSettings + "${MAVEN_ARGS:+ $MAVEN_ARGS}\"\n"
 
 // GitCredential says whether a step gets the git credential helper. Only
@@ -356,8 +375,9 @@ func GitCredential(s PlanStep) bool {
 	return s.Phase == Checkout
 }
 
-// GitCredentialHelper is where the prologue writes the helper.
-const GitCredentialHelper = "/tmp/qits-git-credential"
+// GitCredentialHelper is where the prologue writes the helper: in the
+// step's own directory, so concurrent steps never share one.
+const GitCredentialHelper = "$" + StepTmpEnv + "/git-credential"
 
 // gitCredentialPrologue writes a git credential helper that answers with
 // the step's bearer for one host only: the githost of
@@ -413,10 +433,10 @@ fi
     '[ "$protocol" = https ] || exit 0' \
     "[ \"\$host\" = '$qits_githost' ] || exit 0" \
     'echo "username=${QITS_TOKEN_SUBJECT:-qits-release}"' \
-    'echo "password=${QITS_TOKEN:-}"' > ` + GitCredentialHelper + `
-  chmod 700 ` + GitCredentialHelper + `
+    'echo "password=${QITS_TOKEN:-}"' > "` + GitCredentialHelper + `"
+  chmod 700 "` + GitCredentialHelper + `"
 )
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.https://$qits_githost.helper" GIT_CONFIG_VALUE_0=` + GitCredentialHelper + `
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.https://$qits_githost.helper" GIT_CONFIG_VALUE_0="` + GitCredentialHelper + `"
 `
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

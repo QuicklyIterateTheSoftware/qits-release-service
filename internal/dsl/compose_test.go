@@ -323,18 +323,13 @@ func TestRender(t *testing.T) {
 
 // A rendered step runs: the prologue goes to the worktree, writes the git
 // credential helper and runs the script with the stores in the environment.
-//
-// The helper goes to a temporary path. Its real path, /tmp/qits-git-credential,
-// is also where a CI slot keeps its own helper: writing it here replaced the
-// slot's helper during QA, and the publish run on the same lease then had no
-// git credential ("could not read Username", qits-release-service-rr-4 and -5).
+// The helper is in the step's own directory, so this test touches no
+// other step's helper.
 func TestRenderRuns(t *testing.T) {
 	volume := t.TempDir()
 	wt := volume + "/fold"
-	helper := t.TempDir() + "/helper"
 	s := PlanStep{Phase: Checkout, Name: "t", Owner: OwnerArchetype, Script: `[ "$PWD" = "$QITS_WORKTREE" ] && echo "home=$HOME gomod=$GOMODCACHE" && ` + GitCredentialHelper + ` get`}
 	text := strings.ReplaceAll(Render(s), "/workspace", volume)
-	text = strings.ReplaceAll(text, GitCredentialHelper, helper)
 	text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = []string{"QITS_DOMAIN=example.org", RootEnv + "=" + volume, "QITS_WORKTREE=" + wt, "QITS_TOKEN=tok", "PATH=/usr/bin:/bin",

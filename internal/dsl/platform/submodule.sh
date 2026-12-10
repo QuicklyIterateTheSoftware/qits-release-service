@@ -85,7 +85,7 @@ qits_mirror_stall=10
 
 # The only git configuration any git call here reads (see the checkout).
 qits_git_helper=
-[ -x /tmp/qits-git-credential ] && [ -n "${qits_githost:-}" ] && qits_git_helper=/tmp/qits-git-credential
+[ -n "${QITS_STEP_TMP:-}" ] && [ -x "$QITS_STEP_TMP/git-credential" ] && [ -n "${qits_githost:-}" ] && qits_git_helper="$QITS_STEP_TMP/git-credential"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_ASKPASS SSH_ASKPASS GIT_SSH GIT_SSH_COMMAND GIT_PROXY_COMMAND GIT_EXEC_PATH GIT_DIR GIT_WORK_TREE \
   GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG \
@@ -102,7 +102,7 @@ qits_has() {
 }
 
 # --- 1. With the token: the commit, in a repository of this container. ---
-fetch=/tmp/qits-sub-fetch
+fetch="${QITS_STEP_TMP:?the prologue makes no step directory}/sub-fetch"
 rm -rf -- "$fetch"
 qits_git init --quiet --bare --template= -- "$fetch" || exit 1
 {

@@ -34,10 +34,10 @@ dependencies:
       attempt=1
       while :; do
         status=0
-        mvn_go_offline > /tmp/qits-mvn-deps.log 2>&1 || status=$?
-        cat /tmp/qits-mvn-deps.log
+        mvn_go_offline > "$QITS_STEP_TMP/mvn-deps.log" 2>&1 || status=$?
+        cat "$QITS_STEP_TMP/mvn-deps.log"
         [ "$status" = 0 ] && break
-        if [ "$attempt" -ge 3 ] || ! grep -Eqi 'read timed out|connect timed out|connection reset|premature end of|status code: 5[0-9][0-9]|transfer failed for' /tmp/qits-mvn-deps.log; then
+        if [ "$attempt" -ge 3 ] || ! grep -Eqi 'read timed out|connect timed out|connection reset|premature end of|status code: 5[0-9][0-9]|transfer failed for' "$QITS_STEP_TMP/mvn-deps.log"; then
           exit "$status"
         fi
         echo "qits-release: a Maven download failed for the network (attempt $attempt of 3); trying again in 10s" >&2

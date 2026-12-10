@@ -31,6 +31,9 @@ esac
 # retry of a copy that raced the filesystem, and only that (ERR_PNPM_EAGAIN, qits-618: read
 # the rationale there).
 if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+  # A log of its own: other commands may share this /tmp.
+  _log=$(mktemp /tmp/qits-pnpm-install.XXXXXX)
+  trap 'rm -f -- "$_log"' EXIT
   pnpm_install() {
     _attempt=1
     while :; do
@@ -38,10 +41,10 @@ if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
       env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm_config_replace_registry_host="$npm_replace_host" \
-          pnpm install --frozen-lockfile > /tmp/pnpm-install.log 2>&1 || _status=$?
-      cat /tmp/pnpm-install.log
+          pnpm install --frozen-lockfile > "$_log" 2>&1 || _status=$?
+      cat "$_log"
       [ "$_status" = 0 ] && return 0
-      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN /tmp/pnpm-install.log; then
+      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$_log"; then
         return "$_status"
       fi
       echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) - retrying in 10s" >&2

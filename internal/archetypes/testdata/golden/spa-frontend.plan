@@ -71,7 +71,7 @@ script:
       cd "$_scratch" || exit 1
       npm init -y > /dev/null 2>&1 || exit 1
       "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
-        "@vitest/coverage-v8@$_vitest" > /tmp/qits-coverage-provider.log 2>&1 || exit 1
+        "@vitest/coverage-v8@$_vitest" > "$QITS_STEP_TMP/coverage-provider.log" 2>&1 || exit 1
     ) && (
       provider=node_modules/@vitest/coverage-v8
       mkdir -p "$provider/node_modules/@vitest" || exit 1

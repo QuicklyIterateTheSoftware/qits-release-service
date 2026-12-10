@@ -101,7 +101,7 @@ qits_mirror_stall=10
 # borrow objects; every pack is kept as it comes; no credential helper but the step's own, which
 # is named on the githost's fetches alone.
 qits_git_helper=
-[ -x /tmp/qits-git-credential ] && [ -n "${qits_githost:-}" ] && qits_git_helper=/tmp/qits-git-credential
+[ -n "${QITS_STEP_TMP:-}" ] && [ -x "$QITS_STEP_TMP/git-credential" ] && [ -n "${qits_githost:-}" ] && qits_git_helper="$QITS_STEP_TMP/git-credential"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 qits_git() {
   git -c credential.helper= -c gc.auto=0 -c maintenance.auto=false -c fetch.unpackLimit=1 \

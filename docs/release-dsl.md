@@ -108,6 +108,12 @@ Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.np
 step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,
 `npm_config_store_dir`, `GOMODCACHE` and `GOCACHE`, so every tool uses the shared stores.
 
+Every step also gets a directory of its own, `QITS_STEP_TMP` (`mktemp -d /tmp/qits-step.XXXXXX`),
+removed when the step ends. The preparer runs several steps at once and they share `/tmp`, so a
+step keeps its files there (the git credential helper, the Maven settings, its logs) and never at
+a fixed `/tmp` path. The prologue also removes step directories older than a day, which a step
+that ends with `exec` or is killed leaves behind.
+
 ## The git credential
 
 git authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes
