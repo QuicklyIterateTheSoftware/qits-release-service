@@ -29,7 +29,7 @@ func TestStepsOfEachKind(t *testing.T) {
 			continue
 		}
 		run := steps[0]
-		if len(steps) != 2 || run.Name != RunStep(k.Name) || run.MemoryMB != k.MemoryMB || run.MemoryMB == 0 || run.Script != k.Script || run.Image == "" || run.User == "" {
+		if len(steps) != 2 || run.Name != RunStep(k.Name) || run.MemoryMB != k.MemoryMB || run.MemoryMB == 0 || run.Script != k.Script || run.Image != dsl.DefaultImage || run.User == "" {
 			t.Errorf("%s: %+v", k.Name, run)
 		}
 		if kind, pub := KindOfStep(run.Name); kind != k.Name || pub {

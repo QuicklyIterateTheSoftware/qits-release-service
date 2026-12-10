@@ -26,7 +26,7 @@ import (
 // the volume to the next pass.
 func (s *Service) sync(ctx context.Context) error {
 	q := s.queries()
-	rows, err := q.ListVolumesToSync(ctx, requests.FoldStates)
+	rows, err := q.ListVolumesToSync(ctx, requests.GateStates)
 	if err != nil {
 		return err
 	}
@@ -200,12 +200,31 @@ func (s *Service) plan(ctx context.Context) error {
 	return failed.err()
 }
 
+// worktreeRunnable says whether a worktree of kind may plan or start new
+// steps while its request is in state. Fold, source and automation worktrees
+// run only while the request holds a landed fold (GateStates), never while
+// SOURCE_MISSING or CONFLICTED (whose merged_sha, if any, is stale and whose
+// branch may be gone).
+func worktreeRunnable(kind, state string) bool {
+	switch kind {
+	case KindRelease:
+		return state == requests.Released
+	case KindReleaseCommit:
+		return state == requests.Ready
+	default:
+		return slices.Contains(requests.GateStates, state)
+	}
+}
+
 // planOne plans the steps of w's newest move.
 func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	q := s.queries()
 	r, err := q.GetRequest(ctx, w.RequestID)
 	if err != nil {
 		return err
+	}
+	if !worktreeRunnable(w.Kind, r.State) {
+		return nil
 	}
 	var steps []dsl.PlanStep
 	if !SafeBranch(w.Branch) {

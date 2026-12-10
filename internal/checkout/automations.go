@@ -40,8 +40,8 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 	if err != nil {
 		return 0, err
 	}
-	if !slices.Contains(requests.FoldStates, r.State) {
-		return 0, fmt.Errorf("%s is %s; an automation runs on a fold of an open request", r.QualifiedID, r.State)
+	if !slices.Contains(requests.GateStates, r.State) {
+		return 0, fmt.Errorf("%s is %s; an automation runs on a landed fold", r.QualifiedID, r.State)
 	}
 	w, err := s.worktree(ctx, r.ID, KindAutomation, kind, dsl.AutomationWorktree(kind), r.FoldBranch)
 	if err != nil {

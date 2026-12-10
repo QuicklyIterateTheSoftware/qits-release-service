@@ -709,3 +709,104 @@ build:
 		}
 	}
 }
+
+// A request in SOURCE_MISSING (or CONFLICTED) holds no valid fold: even
+// when a previous fold left a merged_sha on the row, the standing checkout
+// neither syncs worktrees nor runs checkouts or automations for it until a
+// new fold lands cleanly.
+func TestSourceMissingDoesNotSyncOrRunCheckout(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
+	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.fold(r, requests.Folded, nil)
+	// Transition to SOURCE_MISSING while merged_sha is still populated from
+	// the earlier fold, before sync has run.
+	if _, err := f.s.DB.Exec(f.ctx, `update release_request set state = $1 where id = $2`, requests.SourceMissing, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	f.pass()
+	if got := len(f.view(r.ID).Worktrees); got != 0 {
+		t.Fatalf("SOURCE_MISSING synced %d worktrees", got)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "cli-tapes", f.mergedSha(r.ID)); err == nil {
+		t.Fatal("RunAutomation accepted a SOURCE_MISSING request")
+	}
+	if len(tgt.Ran()) != 0 {
+		t.Fatalf("SOURCE_MISSING ran %d commands", len(tgt.Ran()))
+	}
+	// If a fold was already synced and queued before transitioning to
+	// SOURCE_MISSING, queued steps stop starting once it becomes SOURCE_MISSING.
+	if _, err := f.s.DB.Exec(f.ctx, `update release_request set state = $1 where id = $2`, requests.Folded, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	if _, err := f.s.DB.Exec(f.ctx, `update release_request set state = $1 where id = $2`, requests.SourceMissing, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	ranBefore := len(tgt.Ran())
+	f.pass()
+	f.pass()
+	if len(tgt.Ran()) != ranBefore {
+		t.Fatalf("SOURCE_MISSING started new commands (%d -> %d)", ranBefore, len(tgt.Ran()))
+	}
+}
+
+// Concurrent container steps of one request that name different images do
+// not kill each other's STARTING container before either can run.
+func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
+	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
+	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
+		img := dsl.DefaultImage
+		if kind == "alt-img" {
+			img = dsl.ImagePrefix + "alt:latest"
+		}
+		return []dsl.PlanStep{{
+			Phase: dsl.Automation, Name: "run " + kind, Owner: dsl.OwnerPlatform,
+			Image: img, User: dsl.DefaultUser, MemoryMB: 100, LimitMB: 100, TimeoutSeconds: 60,
+			Script: "echo ok",
+		}}, true
+	}
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.fold(r, requests.Folded, nil)
+	sha := f.mergedSha(r.ID)
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "default-img", sha); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "alt-img", sha); err != nil {
+		t.Fatal(err)
+	}
+	tgt.Hold = true
+	leased := func(name string) bool {
+		for _, s := range f.steps(r.ID) {
+			if s.Step == name && s.LeaseID != nil {
+				return true
+			}
+		}
+		return false
+	}
+	f.until("both automation run steps wait for a request container", func() bool {
+		return tgt.Starts() >= 1 && leased("run default-img") && leased("run alt-img")
+	})
+	startsBefore := tgt.Starts()
+	// Several passes while the first container is still STARTING must not
+	// end and recreate containers back and forth.
+	for range 5 {
+		f.pass()
+	}
+	if tgt.Starts() != startsBefore {
+		t.Fatalf("starting container thrashed across passes: %d -> %d starts", startsBefore, tgt.Starts())
+	}
+	// Releasing the container lets every worktree complete without thrashing
+	// (default-img -> alt-img -> fold's build in default-img: at most 3 starts).
+	tgt.Release()
+	f.until("all worktrees ready", f.all(r.ID, checkout.Ready))
+	if tgt.Starts() > 3 {
+		t.Fatalf("expected at most 3 containers, got %d", tgt.Starts())
+	}
+}

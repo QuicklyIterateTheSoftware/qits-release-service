@@ -97,9 +97,21 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		// A step that names an image of its own (the DSL's image:; every
 		// other step runs in the tools image) needs a container of its
 		// own, which costs a container start; so does a new fold (a
-		// barrier). The old one goes once nothing runs in it.
+		// barrier). The old one goes once nothing runs in it — and, for
+		// another image on the same fold, once no pending step of this
+		// request still waits to run in row.Image (otherwise concurrent
+		// steps of two images kill each other's STARTING container every
+		// pass before either runs).
 		p.mu.Lock()
 		busy := row.ContainerID != nil && len(p.need[*row.ContainerID]) > 0
+		if !busy && row.FoldGeneration >= gen {
+			for _, other := range p.pending {
+				if other.Place != PlacePreparer && other.WorkKey == l.WorkKey && other.Image == row.Image {
+					busy = true
+					break
+				}
+			}
+		}
 		p.mu.Unlock()
 		if busy {
 			return target.Container{}, errWaitContainer

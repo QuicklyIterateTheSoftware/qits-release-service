@@ -110,7 +110,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 		busy = busy || active
 	}
 	for _, run := range runs {
-		if busy || v.State != VolumeHeld || w.State == Left {
+		if busy || v.State != VolumeHeld || w.State == Left || !worktreeRunnable(w.Kind, r.State) {
 			break
 		}
 		if run.State != StepQueued {

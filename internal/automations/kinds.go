@@ -113,8 +113,9 @@ var Kinds = []Kind{
 	{
 		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**"},
 		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
-		// The CLI's build (tapes/prepare.sh), vhs, ttyd, ffmpeg and a chromium.
-		MemoryMB: 6000, TimeoutSeconds: 3600, Image: dsl.ImagePrefix + "vhs-base:latest", Script: script("cli-tapes"),
+		// The CLI's build (tapes/prepare.sh), vhs, ttyd, ffmpeg and a chromium:
+		// DefaultImage (ci-slot / release-tools) carries them and the build user.
+		MemoryMB: 6000, TimeoutSeconds: 3600, Script: script("cli-tapes"),
 	},
 	{
 		Name: "entity-diagram", Label: "Entity diagram", Stage: StageDerived, Paths: []string{"docs/database/**"},

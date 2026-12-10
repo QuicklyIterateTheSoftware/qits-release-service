@@ -233,7 +233,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	co.CLIReleases = clireleases.New("https://registry.qits."+cfg.Domain, tokens)
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
-	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.FoldStates, Log: log,
+	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log,
 		Domain: cfg.Domain, Changelogs: changelogs.New("https://registry.qits."+cfg.Domain, tokens)}
 	co.Automations = au
 	rr.Automations = requests.StoredAutomations{Service: rr}
