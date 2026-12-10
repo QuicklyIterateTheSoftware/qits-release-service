@@ -208,11 +208,11 @@ func TestParseOverridesErrors(t *testing.T) {
 }
 
 func TestReadRelease(t *testing.T) {
-	f, err := ReadRelease([]byte("archetype: java-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\ncontracts:\n  application: x\n  golden-masters: { from: gm/ }\nrelease-request:\n  - script: echo\n"))
+	f, err := ReadRelease([]byte("archetype: java-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\ncontracts:\n  application: x\n  provider: qits-x-service\n  golden-masters: { from: gm/ }\nrelease-request:\n  - script: echo\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f != (ReleaseFacts{"java-service", true, "gm/"}) {
+	if f != (ReleaseFacts{Archetype: "java-service", Provider: "qits-x-service", GoldenMasters: true, GoldenMastersFrom: "gm/"}) {
 		t.Errorf("facts = %+v", f)
 	}
 	if f, _ := ReadRelease([]byte("archetype: oci\n")); f.GoldenMasters {

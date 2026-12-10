@@ -13,6 +13,7 @@ const ReleasePath = ".config/qits/release.yml"
 // refused here, so the one file serves both flows.
 type ReleaseFacts struct {
 	Archetype         string
+	Provider          string
 	GoldenMasters     bool
 	GoldenMastersFrom string
 }
@@ -22,6 +23,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	var doc struct {
 		Archetype string `yaml:"archetype"`
 		Contracts struct {
+			Provider      string `yaml:"provider"`
 			GoldenMasters *struct {
 				From string `yaml:"from"`
 			} `yaml:"golden-masters"`
@@ -30,7 +32,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
 	}
-	f := ReleaseFacts{Archetype: doc.Archetype}
+	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
 	}

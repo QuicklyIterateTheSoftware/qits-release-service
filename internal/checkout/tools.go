@@ -18,6 +18,17 @@ import (
 // JSON (parity.Encode), because the step has no token to read them. A read
 // that could not be made is errUnreachable: the step waits.
 func (s *Service) toolEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	if step.Owner == dsl.OwnerPlatform && step.Phase == dsl.Dependencies && step.Name == dsl.DeployedPactsStep {
+		release, err := s.file(ctx, r.RepoID, run.Sha, dsl.ReleasePath)
+		if err != nil {
+			return nil, err
+		}
+		facts, err := dsl.ReadRelease(release)
+		if err != nil || facts.Provider == "" {
+			return nil, nil
+		}
+		return map[string]string{"QITS_PACT_PROVIDER": facts.Provider}, nil
+	}
 	if step.Builtin != dsl.BuiltinPactParity {
 		return nil, nil
 	}

@@ -118,43 +118,55 @@ script:
   : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
 
   repo=${QITS_CI_REPO_NAME:?this step was told no QITS_CI_REPO_NAME}
+  contracts_provider=$(awk '/^contracts:/{in_c=1;next} in_c && /^[^ ]/{in_c=0} in_c && /^[[:space:]]+provider:[[:space:]]*/{sub(/^[[:space:]]+provider:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit}' .config/qits/release.yml 2>/dev/null || true)
+  provider=${contracts_provider:-$repo}
   declared_consumers=""
   for dir in $modules; do
-    found=$(sed -n "s|.*qits\.[^/[:space:]]*/\([A-Za-z0-9._-]*\)-pacts-$repo[[:space:]].*|\1|p" \
+    found=$(sed -n "s|.*qits\.[^/[:space:]]*/\([A-Za-z0-9._-]*\)-pacts-$provider[[:space:]].*|\1|p" \
       "$dir/go.mod") || {
-      echo "deployed pacts: could not read $dir/go.mod to tell whether $repo is a pact provider" >&2
+      echo "deployed pacts: could not read $dir/go.mod to tell whether $provider is a pact provider" >&2
       exit 1
     }
     declared_consumers="$declared_consumers $found"
   done
   declared_consumers=" $(printf '%s' "$declared_consumers" | tr '\n' ' ') "
+  need_deployed_pacts=0
   case "$declared_consumers" in
-    *[!\ ]*)
-      deployed_pacts_dir=/tmp/qits-deployed-pacts
-      rm -rf "$deployed_pacts_dir"
-      mkdir -p "$deployed_pacts_dir"
-      # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
-      # token this step does not get); they are data, copied here and never run.
-      fetched=$QITS_RELEASE_ROOT/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
-      [ -d "$fetched" ] && [ ! -L "$fetched" ] || {
-        echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
-          "this gate cannot verify them" >&2
-        exit 1
-      }
-      echo "deployed pacts: $repo is a pact provider; verifying every deployed consumer's pact"
-      cp -R -- "$fetched/." "$deployed_pacts_dir/"
-      for consumer_dir in "$deployed_pacts_dir"/*/; do
-        [ -d "$consumer_dir" ] || continue
-        consumer=$(basename "$consumer_dir")
-        case "$declared_consumers" in
-          *" $consumer "*) ;;
-          *)
-            rm -rf "$consumer_dir"
-            echo "deployed pacts: $consumer is not a consumer this repository pins; not verified" ;;
-        esac
-      done
-      export QITS_DEPLOYED_PACTS_DIR="$deployed_pacts_dir" ;;
+    *[!\ ]*) need_deployed_pacts=1 ;;
   esac
+  if [ -n "$contracts_provider" ]; then
+    need_deployed_pacts=1
+  fi
+  deployed_pacts_dir=/tmp/qits-deployed-pacts
+  rm -rf "$deployed_pacts_dir"
+  mkdir -p "$deployed_pacts_dir"
+  # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
+  # token this step does not get); they are data, copied here and never run. Exported for
+  # every go-service (even with no pinned -pacts- module in go.mod), because contracts.Verify
+  # reads QITS_DEPLOYED_PACTS_DIR directly and cannot shell out to qits without a token.
+  fetched=$QITS_RELEASE_ROOT/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
+  if [ -d "$fetched" ] && [ ! -L "$fetched" ]; then
+    echo "deployed pacts: $provider verified against deployed consumer pacts from $fetched"
+    cp -R -- "$fetched/." "$deployed_pacts_dir/"
+    case "$declared_consumers" in
+      *[!\ ]*)
+        for consumer_dir in "$deployed_pacts_dir"/*/; do
+          [ -d "$consumer_dir" ] || continue
+          consumer=$(basename "$consumer_dir")
+          case "$declared_consumers" in
+            *" $consumer "*) ;;
+            *)
+              rm -rf "$consumer_dir"
+              echo "deployed pacts: $consumer is not a consumer this repository pins; not verified" ;;
+          esac
+        done ;;
+    esac
+    export QITS_DEPLOYED_PACTS_DIR="$deployed_pacts_dir"
+  elif [ "$need_deployed_pacts" = 1 ]; then
+    echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
+      "this gate cannot verify them" >&2
+    exit 1
+  fi
 
   status=0
 

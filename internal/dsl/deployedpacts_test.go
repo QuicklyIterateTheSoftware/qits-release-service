@@ -94,6 +94,25 @@ func TestDeployedPactsAreFetchedOutsideTheVolume(t *testing.T) {
 	}
 }
 
+// QITS_PACT_PROVIDER overrides QITS_CI_REPO_NAME when a Go replacement service
+// declares contracts.provider pointing at the Java service it replaces.
+func TestDeployedPactsUsesExplicitProvider(t *testing.T) {
+	f := newPactsFetch(t)
+	out, code := f.run(`mkdir -p "$out/qits-landing-app/1.2.3"
+printf '{"provider":{"name":"qits-x-service"}}' > "$out/qits-landing-app/1.2.3/qits-landing-app_qits-x-service.json"`,
+		map[string]string{"QITS_PACT_PROVIDER": "qits-x-service"})
+	if code != 0 || !strings.Contains(out, "1 deployed pact(s) of qits-x-service's consumers are in") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	seen, _ := os.ReadFile(f.seen + "/cli")
+	if !strings.Contains(string(seen), "provider=qits-x-service") {
+		t.Fatalf("unexpected cli invocation: %s", seen)
+	}
+	if _, err := os.ReadFile(f.dest() + "/qits-landing-app/1.2.3/qits-landing-app_qits-x-service.json"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // What the CLI writes is data from other repositories: a name, kind,
 // depth or size it should not have refuses all of it, and nothing lands.
 func TestDeployedPactsThatAreNotPactsAreRefused(t *testing.T) {

@@ -16,11 +16,15 @@ qits_refuse() {
   exit 2
 }
 repo=${QITS_CI_REPO_NAME:-}
+provider=${QITS_PACT_PROVIDER:-$repo}
 sha=${QITS_CI_SHA:-}
 package=${QITS_ARTIFACTS_CLI_PACKAGE:-}
 version=${QITS_ARTIFACTS_CLI_VERSION:-}
 case "$repo" in
   '' | [!a-z0-9]* | *[!a-z0-9._-]*) qits_refuse "QITS_CI_REPO_NAME is not a repository name" ;;
+esac
+case "$provider" in
+  '' | [!a-z0-9]* | *[!a-z0-9._-]*) qits_refuse "QITS_PACT_PROVIDER is not a repository name" ;;
 esac
 case "$sha" in
   *[!0-9a-f]*) qits_refuse "QITS_CI_SHA is not a commit id" ;;
@@ -48,10 +52,10 @@ mkdir "$work/home"
 # Each try starts from an empty output, so no half fetch is kept.
 fetch_pacts() {
   rm -rf -- "$work/out" && mkdir "$work/out" &&
-    HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$repo" --out "$work/out"
+    HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$provider" --out "$work/out"
 }
 qits_retry fetch_pacts || {
-  echo "qits-release: could not fetch the deployed consumers' pacts for $repo, so its build cannot verify them" >&2
+  echo "qits-release: could not fetch the deployed consumers' pacts for $provider, so its build cannot verify them" >&2
   exit 1
 }
 rm -rf -- "$work/qits" "$work/home"
@@ -119,4 +123,4 @@ EOF
 rm -rf -- "$work"
 echo "qits-release: $files deployed pact(s) of $repo'"'"'s consumers are in $dest"
 '
-exec env -i PATH="$PATH" LANG=C.UTF-8 volume="$volume" work="$work" repo="$repo" sha="$sha" bash -c "$stage2"
+exec env -i PATH="$PATH" LANG=C.UTF-8 volume="$volume" work="$work" repo="$provider" sha="$sha" bash -c "$stage2"
