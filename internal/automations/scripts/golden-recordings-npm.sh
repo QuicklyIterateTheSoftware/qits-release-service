@@ -55,6 +55,11 @@ if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
   pnpm_install
   # The unit tests in update mode, as below - pnpm's `run` takes the same `--if-present`.
   CI=true QITS_GOLDEN_UPDATE=true pnpm run --if-present test
+  # Tests may regenerate checked-in files outside pacts/ (such as schema exports);
+  # restore everything except pacts/*.json so publish only sees the recordings this automation owns.
+  if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -c safe.directory='*' checkout -- ':!pacts/*.json'
+  fi
   exit 0
 fi
 
@@ -67,3 +72,6 @@ env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
 # consumer's `test` is `ng test`, the jsdom target), run once - no TTY, and CI=true says so to
 # vitest as well - with the switch the recording specs read from the environment.
 CI=true QITS_GOLDEN_UPDATE=true npm run --if-present test
+if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git -c safe.directory='*' checkout -- ':!pacts/*.json'
+fi

@@ -138,8 +138,8 @@ var Kinds = []Kind{
 	{
 		Name: "golden-recordings-npm", Label: "Golden recordings (npm)", Stage: StageDerived, Paths: []string{"pacts/*.json"},
 		Inputs: goldenInputs,
-		// npm ci and the jsdom unit tests.
-		MemoryMB: 2500, TimeoutSeconds: 1800, Script: script("golden-recordings-npm"),
+		// npm ci and the jsdom unit tests (qits-landing-app OOMs at 2500 MB).
+		MemoryMB: 5000, TimeoutSeconds: 1800, Script: script("golden-recordings-npm"),
 	},
 }
 

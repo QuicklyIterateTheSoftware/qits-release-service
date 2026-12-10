@@ -39,6 +39,16 @@ func TestStepsOfEachKind(t *testing.T) {
 	if _, ok := KindOf("nope"); ok {
 		t.Fatal("an unknown kind")
 	}
+	npm, ok := KindOf("golden-recordings-npm")
+	if !ok || npm.MemoryMB < 5000 {
+		t.Fatalf("golden-recordings-npm memory %d MB, want >= 5000 MB", npm.MemoryMB)
+	}
+	for _, name := range []string{"golden-recordings-maven", "golden-recordings-npm"} {
+		k, ok := KindOf(name)
+		if !ok || !strings.Contains(k.Script, "checkout -- ':!pacts/*.json'") {
+			t.Errorf("%s script must restore tracked files outside pacts/*.json", name)
+		}
+	}
 }
 
 // The entity map's path: release.yml's, when it is a plain, safe path.

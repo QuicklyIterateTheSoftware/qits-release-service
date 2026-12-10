@@ -110,3 +110,11 @@ QITS_GOLDEN_UPDATE=true ./mvnw -B -ntp ${settings} test \
   ${maven_repository_property:+"$maven_repository_property"} \
   ${quinoa_property:+"$quinoa_property"} \
   -Dgolden.update=true
+
+# The surefire suite also runs tests that export other files as side effects (e.g.
+# OpenApiSchemaExportTest rewriting docs/openapi.yml, EntityExposureTest rewriting
+# docs/entities.json). Restore tracked files outside pacts/*.json so publish's strict
+# allowlist check sees only the pact recordings, matching qits-maintenance's path-scoped add.
+if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git -c safe.directory='*' checkout -- ':!pacts/*.json'
+fi
