@@ -24,11 +24,11 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"npm-library":   {requests.VerdictGreen, "", ""},
 	"spa-frontend":  {requests.VerdictGreen, "", ""},
 	"app":           {requests.VerdictGreen, "", ""},
-	"go-service":    {requests.VerdictBlocked, checkout.FailBuildkit, "build/build image"},
-	"java-service":  {requests.VerdictBlocked, checkout.FailBuildkit, "build/build image"},
-	"daemon":        {requests.VerdictBlocked, checkout.FailBuildkit, "build/build daemon"},
+	"go-service":    {requests.VerdictGreen, "", ""},
+	"java-service":  {requests.VerdictGreen, "", ""},
+	"daemon":        {requests.VerdictGreen, "", ""},
 	"cli":           {requests.VerdictBlocked, checkout.FailBuildkit, "build/check tapes"},
-	"oci":           {requests.VerdictBlocked, checkout.FailBuildkit, "build/build image"},
+	"oci":           {requests.VerdictGreen, "", ""},
 }
 
 // archetypeFold is a fixture whose repository declares only its

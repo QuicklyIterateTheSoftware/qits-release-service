@@ -84,17 +84,12 @@ dependencies:
       done
 
 build:
-  # 2500 MB: the frontend's npm run build in this container; the image itself builds in BuildKit,
-  # outside the lease. Evidence: spa-frontend QA (lint, test and build) peaked at 1146-1846 MB
-  # (qits-idp-frontend, 6 runs, 2026-12).
-  - name: build image
+  # 2500 MB: the frontend's npm run build in this container (no-op when there is no webui submodule).
+  # Evidence: spa-frontend QA (lint, test and build) peaked at 1146-1846 MB (qits-idp-frontend, 6 runs, 2026-12).
+  - name: build webui
     memory: 2500
-    timeout: 3600
-    buildkit: true
+    timeout: 1800
     script: |
-      echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
-      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      # The frontend submodules: every .gitmodules path that holds a package.json.
       webui_dirs=""
       if [ -f .gitmodules ]; then
         for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
@@ -107,15 +102,22 @@ build:
       for dir in $webui_dirs; do
         (cd "$dir" && npm run build)
       done
+
+  # 4000 MB: platform-owned IMAGE_BUILD lease accounting for buildkitd in the release memory pool (qits-3379).
+  - name: build image
+    memory: 4000
+    timeout: 3600
+    buildkit: true
+    script: |
+      echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
         --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
         --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
-        --secret id=qits-client-id,src=/tmp/qits-client-id \
-        --secret id=qits-client-secret,src=/tmp/qits-client-secret
+        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}"
 
   # 6000 MB: today's 6 GB. Evidence: memory.peak of the QA run's lease was 2303-4797 MB over 21
   # runs (qits-projects-service, qits-idp-service, qits-deployments-service, qits-system-service,
@@ -239,38 +241,40 @@ build:
       echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
       [ "$verify_status" -eq 0 ] || exit "$verify_status"
 
-      stories_dir=$(find . -maxdepth 3 -type d -path '*/target/userstories' | head -1)
-      : "${stories_dir:?the verify produced no */target/userstories — this repository declares userflows and generated none}"
-      tar -czf /tmp/userstories.tgz -C "$stories_dir" .
-
       site=$(sed -n 's/^userflows:[[:space:]]*//p' .config/qits/release.yml | head -1)
       site=${site%%#*}
       site=$(printf '%s' "$site" | tr -d '[:space:]')
-      case "$site" in
-        ''|true) site="$QITS_CI_REPO_NAME" ;;
-      esac
+      if [ -n "$site" ] && [ "$site" != "false" ]; then
+        stories_dir=$(find . -maxdepth 3 -type d -path '*/target/userstories' | head -1)
+        : "${stories_dir:?the verify produced no */target/userstories — this repository declares userflows and generated none}"
+        tar -czf "$QITS_STEP_TMP/userstories.tgz" -C "$stories_dir" .
 
-      publish_token=""
-      if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
-        && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
-        publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || publish_token=""
-      fi
-      set --
-      if [ -n "$publish_token" ]; then
-        set -- -H "Authorization: Bearer $publish_token"
-      fi
+        case "$site" in
+          true) site="$QITS_CI_REPO_NAME" ;;
+        esac
 
-      status=$(curl -sS -o /tmp/docs-publish.out -w '%{http_code}' \
-        -X PUT --data-binary @/tmp/userstories.tgz "$@" \
-        -H "X-Artifacts-Meta-git.branch.name: $QITS_CI_BRANCH" \
-        -H "X-Artifacts-Meta-git.commit.hash: $QITS_CI_SHA" \
-        -H "X-Artifacts-Meta-git.repository.name: $QITS_CI_REPO_NAME" \
-        "https://registry.qits.$qits_domain/artifacts/docs/docs/@userflows/$site/-/$QITS_CI_SHA")
-      case "$status" in
-        201) echo "published userflows for $site@$QITS_CI_SHA ($QITS_CI_BRANCH)" ;;
-        409) echo "userflows for $site@$QITS_CI_SHA are already published — skipping" ;;
-        *)   echo "docs publish failed: HTTP $status"; cat /tmp/docs-publish.out; exit 1 ;;
-      esac
+        publish_token=""
+        if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
+          && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
+          publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || publish_token=""
+        fi
+        if [ -z "$publish_token" ]; then
+          echo "userflows: verified $stories_dir for $site@$QITS_CI_SHA (no publish token in build step; skipping upload)"
+        else
+          status=$(curl -sS -o "$QITS_STEP_TMP/docs-publish.out" -w '%{http_code}' \
+            -X PUT --data-binary "@$QITS_STEP_TMP/userstories.tgz" \
+            -H "Authorization: Bearer $publish_token" \
+            -H "X-Artifacts-Meta-git.branch.name: $QITS_CI_BRANCH" \
+            -H "X-Artifacts-Meta-git.commit.hash: $QITS_CI_SHA" \
+            -H "X-Artifacts-Meta-git.repository.name: $QITS_CI_REPO_NAME" \
+            "https://registry.qits.$qits_domain/artifacts/docs/docs/@userflows/$site/-/$QITS_CI_SHA")
+          case "$status" in
+            201) echo "published userflows for $site@$QITS_CI_SHA ($QITS_CI_BRANCH)" ;;
+            409) echo "userflows for $site@$QITS_CI_SHA are already published — skipping" ;;
+            *)   echo "docs publish failed: HTTP $status"; cat "$QITS_STEP_TMP/docs-publish.out"; exit 1 ;;
+          esac
+        fi
+      fi
 
 publish:
   # 2500 MB: as the QA image build.

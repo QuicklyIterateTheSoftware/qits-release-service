@@ -121,6 +121,48 @@ func TestAnAutomationThatFails(t *testing.T) {
 	}
 }
 
+// Replanning an automation worktree (e.g. after a service rollout updates
+// an automation script) increments its generation and records replanned_from;
+// Outcome on the original generation follows the replanned generation rather
+// than failing with "moved on".
+func TestOutcomeFollowsReplan(t *testing.T) {
+	f := newFixture(t)
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	sha := f.mergedSha(r.ID)
+	f.s.AutomationSteps = func(k string) ([]dsl.PlanStep, bool) {
+		return automations.Steps(automations.Kind{Name: k, Script: "echo v1", MemoryMB: 100, TimeoutSeconds: 60}, f.s.ToolsImage), true
+	}
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, "entity-exposure", sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	// Simulate replan() bumping generation while recording replanned_from = gen.
+	w := f.worktree(r.ID, checkout.KindAutomation)
+	if _, err := f.s.DB.Exec(f.ctx,
+		`update release_worktree set generation = $1, replanned_from = $2, planned = $2 where id = $3`,
+		gen+1, gen, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.s.Outcome(f.ctx, r.ID, "entity-exposure", gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Done || o.Failure != nil {
+		t.Fatalf("expected Outcome to follow replanned generation (pending), got %+v %+v", o, o.Failure)
+	}
+	// A subsequent real move clears/advances past replanned_from; the original
+	// generation now reads as moved on.
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-exposure", sha); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := f.s.Outcome(f.ctx, r.ID, "entity-exposure", gen); !o.Done || o.Failure == nil || !strings.Contains(o.Failure.Excerpt, "moved on") {
+		t.Fatalf("expected moved on after real move, got %+v %+v", o, o.Failure)
+	}
+}
+
 // The catalogue's steps of a kind: its run and its publish step, after the
 // qits CLI when the kind needs it; with no tools image the plan fails.
 func TestTheCataloguesAutomationSteps(t *testing.T) {

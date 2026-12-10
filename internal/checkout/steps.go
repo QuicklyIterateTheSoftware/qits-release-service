@@ -218,13 +218,14 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		// Every builtin of a plan is a tool command; another fails closed.
 		return false, s.fail(ctx, w, run, FailPlan, "the builtin "+step.Builtin+" is not one this service runs")
 	case step.Buildkit:
-		// A build step that builds images needs BuildKit and a registry
-		// credential, and no build step gets a token: it is owed, and the
-		// fold's verdict is BLOCKED.
-		if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {
-			return false, err
+		if _, ok := s.imageBuildOf(*w, step); !ok {
+			// A buildkit step that is not a platform-owned IMAGE_BUILD (e.g. cli check tapes)
+			// stays owed, and the fold's verdict is BLOCKED.
+			if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {
+				return false, err
+			}
+			return false, s.finish(ctx, run, StepOwed, buildkitDetail)
 		}
-		return false, s.finish(ctx, run, StepOwed, buildkitDetail)
 	}
 	if step.Phase == dsl.Build {
 		ok, why, err := s.Gates.MayBuild(ctx, r.ID, run.Sha)
@@ -316,11 +317,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	maps.Copy(l.Env, extra)
-	if cli, err := s.cliOf(ctx, run); err != nil {
-		return err
-	} else if cli != "" {
-		l.Env["QITS_ARTIFACTS_CLI_PACKAGE"], l.Env["QITS_ARTIFACTS_CLI_VERSION"] = s.Platform.CLIPackage, cli
+	if l.ImageBuild == nil {
+		maps.Copy(l.Env, extra)
+		if cli, err := s.cliOf(ctx, run); err != nil {
+			return err
+		} else if cli != "" {
+			l.Env["QITS_ARTIFACTS_CLI_PACKAGE"], l.Env["QITS_ARTIFACTS_CLI_VERSION"] = s.Platform.CLIPackage, cli
+		}
 	}
 	if step.Owner == dsl.OwnerPlatform {
 		// A nonce of the run's own: only a summary line carrying it is

@@ -810,3 +810,47 @@ func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 		t.Fatalf("expected at most 3 containers, got %d", tgt.Starts())
 	}
 }
+
+// A buildkit "build image" step runs as a platform-owned IMAGE_BUILD lease
+// directly on qits-system, never as an exec inside the request's container,
+// and carries no QITS_RELEASE_STEP script (qits-3379).
+func TestImageBuildRunsAsPlatformLeaseOutsideRequestContainer(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
+  - name: compile
+    memory: 100
+    script: 'echo compiled'
+  - name: build image
+    memory: 4000
+    buildkit: true
+    script: 'echo unused'
+`)
+	r, sha := f.folded()
+	f.until("build image asks for a platform IMAGE_BUILD lease", f.stepIs(r.ID, "build image", checkout.StepLeased))
+	leases := f.sys.leaseList()
+	if len(leases) != 1 {
+		t.Fatalf("expected 1 platform lease (IMAGE_BUILD), got %d: %+v", len(leases), leases)
+	}
+	l := leases[0]
+	if l.ImageBuild == nil || l.ImageBuild.Worktree != "fold" || l.MemoryMB != 4000 {
+		t.Fatalf("unexpected IMAGE_BUILD lease: %+v %+v", l, l.ImageBuild)
+	}
+	if _, hasScript := l.Env["QITS_RELEASE_STEP"]; hasScript {
+		t.Fatalf("IMAGE_BUILD lease must not carry QITS_RELEASE_STEP: %+v", l.Env)
+	}
+	if l.ImageBuild.BuildArgs["QITS_DOMAIN"] != f.s.Platform.Domain {
+		t.Fatalf("missing QITS_DOMAIN build-arg: %+v", l.ImageBuild.BuildArgs)
+	}
+	for _, ran := range tgt.Ran() {
+		if strings.Contains(ran.Script, "build image") {
+			t.Fatalf("build image ran in the request container instead of an IMAGE_BUILD lease: %+v", ran)
+		}
+	}
+	s := f.step(r.ID, checkout.KindFold, "build image")
+	f.sys.set(*s.LeaseID, system.Exited, code(0), false)
+	f.until("the fold completes with green verdict", f.all(r.ID, checkout.Ready))
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+		t.Fatalf("expected GREEN verdict, got %+v", v)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // Every value that reaches a step's script is checked here against a strict
@@ -153,6 +154,50 @@ func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
 	return r.RepoID
 }
 
+// imageBuildOf returns the structured IMAGE_BUILD spec for a buildkit step
+// that runs as a platform-owned IMAGE_BUILD lease (qits-3379), or false when
+// the step is not a standard image build (such as cli's check tapes).
+func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
+	if !step.Buildkit || step.Phase != dsl.Build {
+		return nil, false
+	}
+	relWorktree := strings.TrimPrefix(w.Path, dsl.VolumeRoot+"/")
+	if relWorktree == w.Path {
+		relWorktree = ""
+	}
+	args := map[string]string{}
+	if s.Platform.Domain != "" {
+		args["QITS_DOMAIN"] = s.Platform.Domain
+	}
+	switch step.Name {
+	case "build image":
+		if s.Platform.Domain != "" {
+			args["GONOSUMDB"] = "qits." + s.Platform.Domain
+		}
+		return &leases.ImageBuild{
+			Worktree:   relWorktree,
+			Context:    ".",
+			Dockerfile: "Dockerfile",
+			BuildArgs:  args,
+		}, true
+	case "build daemon":
+		if s.Platform.Domain != "" {
+			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
+		}
+		return &leases.ImageBuild{
+			Worktree:      relWorktree,
+			Context:       ".",
+			DockerfileDir: "docker",
+			Dockerfile:    "Dockerfile",
+			Target:        "binary",
+			OutputDir:     "out",
+			BuildArgs:     args,
+		}, true
+	default:
+		return nil, false
+	}
+}
+
 // lease builds the lease of one step run: the rendered script and its
 // environment, each value checked. ownerRef names the attempt.
 func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.ReleaseWorktree,
@@ -180,6 +225,14 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 		return system.StepLease{}, fmt.Errorf("%q is not a release work key", v.WorkKey)
 	case !strings.HasPrefix(step.Image, dsl.ImagePrefix):
 		return system.StepLease{}, fmt.Errorf("the image %q is not under %s", step.Image, dsl.ImagePrefix)
+	}
+	if ib, ok := s.imageBuildOf(w, step); ok {
+		return system.StepLease{
+			OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
+			User: step.User, Env: map[string]string{}, MemoryMB: step.MemoryMB,
+			Place: placeOf(step), TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
+			ImageBuild: ib,
+		}, nil
 	}
 	env := s.Platform.registries()
 	env["QITS_RELEASE_STEP"] = dsl.Render(step)

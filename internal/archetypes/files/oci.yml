@@ -8,9 +8,9 @@
 archetype: oci
 
 build:
-  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  # 2000 MB: platform-owned IMAGE_BUILD lease accounting for buildkitd in the release memory pool (qits-3379).
   - name: build image
-    memory: 1000
+    memory: 2000
     timeout: 3600
     buildkit: true
     script: |

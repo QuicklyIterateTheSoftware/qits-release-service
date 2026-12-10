@@ -60,7 +60,7 @@ runs on: fold
 image: qits/build-images/ci-slot:latest
 user: build
 timeout: 3600s
-lease: 1000 MB, limit 1000 MB
+lease: 4000 MB, limit 4000 MB
 buildkit: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}

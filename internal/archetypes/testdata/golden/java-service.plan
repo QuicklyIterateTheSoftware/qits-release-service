@@ -135,7 +135,7 @@ script:
     attempt=$((attempt + 1))
   done
 
-## phase build (7 steps)
+## phase build (8 steps)
 
 ### build 1: check application consistency
 owner: platform
@@ -145,18 +145,14 @@ builtin: check-consistency, brought by qits-3377
 owner: platform
 builtin: check-pact-parity, brought by qits-3377
 
-### build 3: build image
+### build 3: build webui
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
 user: build
-timeout: 3600s
+timeout: 1800s
 lease: 2500 MB, limit 2500 MB
-buildkit: true
 script:
-  echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
-  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-  # The frontend submodules: every .gitmodules path that holds a package.json.
   webui_dirs=""
   if [ -f .gitmodules ]; then
     for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
@@ -169,17 +165,27 @@ script:
   for dir in $webui_dirs; do
     (cd "$dir" && npm run build)
   done
+
+### build 4: build image
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 4000 MB, limit 4000 MB
+buildkit: true
+script:
+  echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   buildctl build --frontend dockerfile.v0 \
     --local context=. --local dockerfile=docker \
     --opt build-arg:QITS_DOMAIN="$qits_domain" \
     --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
     --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
     --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
-    --secret id=qits-client-id,src=/tmp/qits-client-id \
-    --secret id=qits-client-secret,src=/tmp/qits-client-secret
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}"
 
-### build 4: build and test
+### build 5: build and test
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -301,45 +307,47 @@ script:
   echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
   [ "$verify_status" -eq 0 ] || exit "$verify_status"
 
-  stories_dir=$(find . -maxdepth 3 -type d -path '*/target/userstories' | head -1)
-  : "${stories_dir:?the verify produced no */target/userstories — this repository declares userflows and generated none}"
-  tar -czf /tmp/userstories.tgz -C "$stories_dir" .
-
   site=$(sed -n 's/^userflows:[[:space:]]*//p' .config/qits/release.yml | head -1)
   site=${site%%#*}
   site=$(printf '%s' "$site" | tr -d '[:space:]')
-  case "$site" in
-    ''|true) site="$QITS_CI_REPO_NAME" ;;
-  esac
+  if [ -n "$site" ] && [ "$site" != "false" ]; then
+    stories_dir=$(find . -maxdepth 3 -type d -path '*/target/userstories' | head -1)
+    : "${stories_dir:?the verify produced no */target/userstories — this repository declares userflows and generated none}"
+    tar -czf "$QITS_STEP_TMP/userstories.tgz" -C "$stories_dir" .
 
-  publish_token=""
-  if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
-    && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
-    publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || publish_token=""
+    case "$site" in
+      true) site="$QITS_CI_REPO_NAME" ;;
+    esac
+
+    publish_token=""
+    if [ -n "${QITS_PUBLISH_TOKEN_COMMAND:-}" ] \
+      && command -v "$QITS_PUBLISH_TOKEN_COMMAND" >/dev/null 2>&1; then
+      publish_token=$("$QITS_PUBLISH_TOKEN_COMMAND" 2>/dev/null) || publish_token=""
+    fi
+    if [ -z "$publish_token" ]; then
+      echo "userflows: verified $stories_dir for $site@$QITS_CI_SHA (no publish token in build step; skipping upload)"
+    else
+      status=$(curl -sS -o "$QITS_STEP_TMP/docs-publish.out" -w '%{http_code}' \
+        -X PUT --data-binary "@$QITS_STEP_TMP/userstories.tgz" \
+        -H "Authorization: Bearer $publish_token" \
+        -H "X-Artifacts-Meta-git.branch.name: $QITS_CI_BRANCH" \
+        -H "X-Artifacts-Meta-git.commit.hash: $QITS_CI_SHA" \
+        -H "X-Artifacts-Meta-git.repository.name: $QITS_CI_REPO_NAME" \
+        "https://registry.qits.$qits_domain/artifacts/docs/docs/@userflows/$site/-/$QITS_CI_SHA")
+      case "$status" in
+        201) echo "published userflows for $site@$QITS_CI_SHA ($QITS_CI_BRANCH)" ;;
+        409) echo "userflows for $site@$QITS_CI_SHA are already published — skipping" ;;
+        *)   echo "docs publish failed: HTTP $status"; cat "$QITS_STEP_TMP/docs-publish.out"; exit 1 ;;
+      esac
+    fi
   fi
-  set --
-  if [ -n "$publish_token" ]; then
-    set -- -H "Authorization: Bearer $publish_token"
-  fi
 
-  status=$(curl -sS -o /tmp/docs-publish.out -w '%{http_code}' \
-    -X PUT --data-binary @/tmp/userstories.tgz "$@" \
-    -H "X-Artifacts-Meta-git.branch.name: $QITS_CI_BRANCH" \
-    -H "X-Artifacts-Meta-git.commit.hash: $QITS_CI_SHA" \
-    -H "X-Artifacts-Meta-git.repository.name: $QITS_CI_REPO_NAME" \
-    "https://registry.qits.$qits_domain/artifacts/docs/docs/@userflows/$site/-/$QITS_CI_SHA")
-  case "$status" in
-    201) echo "published userflows for $site@$QITS_CI_SHA ($QITS_CI_BRANCH)" ;;
-    409) echo "userflows for $site@$QITS_CI_SHA are already published — skipping" ;;
-    *)   echo "docs publish failed: HTTP $status"; cat /tmp/docs-publish.out; exit 1 ;;
-  esac
-
-### build 5: check entity-diagram
+### build 6: check entity-diagram
 owner: platform
 builtin: check-outputs, brought by qits-3378
 kind: entity-diagram
 
-### build 6: check golden-master coverage
+### build 7: check golden-master coverage
 owner: platform
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -369,7 +377,7 @@ script:
   echo "qits-release: golden-master coverage failed: $why" >&2
   exit 1
 
-### build 7: submit reports
+### build 8: submit reports
 owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true

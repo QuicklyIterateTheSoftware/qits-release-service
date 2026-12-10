@@ -57,6 +57,9 @@ type StepLease struct {
 	TargetID string
 	// TimeoutSeconds is the step's run limit.
 	TimeoutSeconds int
+	// ImageBuild, when non-nil, asks qits-system for a platform-owned
+	// IMAGE_BUILD lease instead of a RELEASE lease (qits-3379).
+	ImageBuild *leases.ImageBuild
 }
 
 // Lease is a step's lease as this service reads it.
@@ -66,7 +69,7 @@ type Lease struct {
 	State    string
 	TargetID string
 	// WorkKey and SlotType say what the lease is for: a step lease of this
-	// service has the request's work key (rel-…) and the slot RELEASE.
+	// service has the request's work key (rel-…) and the slot RELEASE or IMAGE_BUILD.
 	WorkKey  string
 	SlotType string
 	// ExitCode is the step's verdict, set once the lease EXITED.
@@ -74,6 +77,8 @@ type Lease struct {
 	// OOMKilled: the kernel killed the step for its memory.
 	OOMKilled bool
 	Detail    string
+	// Digest is the image digest built/pushed by an IMAGE_BUILD lease (qits-3379).
+	Digest string
 }
 
 // LogPage is one page of a step's log: whole lines, each led by docker's
@@ -187,13 +192,20 @@ func (c *Client) ReleaseVolume(ctx context.Context, workKey string) error {
 	return err
 }
 
-// StartStep creates the step's RELEASE lease (POST /leases).
+// StartStep creates the step's RELEASE or IMAGE_BUILD lease (POST /leases).
 func (c *Client) StartStep(ctx context.Context, l StepLease) (Lease, error) {
+	slotType := leases.SlotRelease
+	repo := LeaseRepository(l.ProjectID, l.Repository)
+	if l.ImageBuild != nil {
+		slotType = leases.SlotImageBuild
+		repo = nil
+	}
 	got, err := c.Leases.CreateLease(ctx, leases.CreateLease{
-		SlotType: leases.SlotRelease, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
+		SlotType: slotType, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
 		Spec:          leases.LeaseSpec{Image: l.Image, Env: l.Env, User: l.User},
 		ReleaseMemory: leases.ReleaseMB(l.MemoryMB),
-		Repository:    LeaseRepository(l.ProjectID, l.Repository),
+		Repository:    repo,
+		ImageBuild:    l.ImageBuild,
 	})
 	if err != nil {
 		return Lease{}, err
@@ -265,7 +277,7 @@ func leaseOf(l leases.Lease) Lease {
 	return Lease{
 		ID: l.ID, OwnerRef: l.OwnerRef, State: string(l.State), TargetID: l.TargetID, WorkKey: l.WorkKey,
 		SlotType: string(l.SlotType), ExitCode: l.ExitCode,
-		OOMKilled: l.OOMKilled != nil && *l.OOMKilled, Detail: l.Detail,
+		OOMKilled: l.OOMKilled != nil && *l.OOMKilled, Detail: l.Detail, Digest: l.Digest,
 	}
 }
 

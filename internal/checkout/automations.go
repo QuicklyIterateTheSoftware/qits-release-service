@@ -83,7 +83,11 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 		return automations.Outcome{}, err
 	}
 	if w.Generation != generation {
-		return automations.Outcome{Done: true, Failure: &automations.Failure{Step: "the worktree", Excerpt: "it moved on to another run"}}, nil
+		if w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1 && generation == *w.ReplannedFrom {
+			generation = w.Generation
+		} else {
+			return automations.Outcome{Done: true, Failure: &automations.Failure{Step: "the worktree", Excerpt: "it moved on to another run"}}, nil
+		}
 	}
 	if w.Planned < generation {
 		return automations.Outcome{}, nil

@@ -60,7 +60,12 @@ func newPipeline(s *Service, base system.System, t target.Target, execs int) *pi
 }
 
 // StartStep starts a step's command, or holds it until it can start.
+// An IMAGE_BUILD lease runs as a platform-owned lease directly on qits-system,
+// never as an exec inside the request's container (qits-3379).
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	if l.ImageBuild != nil {
+		return p.System.StartStep(ctx, l)
+	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
 	p.mu.Unlock()
@@ -355,18 +360,37 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	return *row.ContainerID, nil
 }
 
-// FindStep finds a held command by its owner ref.
+// FindStep finds a held command by its owner ref, or a live IMAGE_BUILD lease.
 func (p *pipeline) FindStep(ctx context.Context, ownerRef string) (system.Lease, bool, error) {
 	l, found, err := p.Step(ctx, ownerRef)
-	return l, found, err
+	if found || err != nil {
+		return l, found, err
+	}
+	return p.System.FindStep(ctx, ownerRef)
 }
 
-// OwnLeases lists none: the commands end with their step, and the
-// containers are the barrier pass's.
-func (p *pipeline) OwnLeases(context.Context) ([]system.Lease, error) { return nil, nil }
+// OwnLeases lists only IMAGE_BUILD leases owned by this service: exec commands
+// end with their step, and standing RELEASE containers are the barrier pass's.
+func (p *pipeline) OwnLeases(ctx context.Context) ([]system.Lease, error) {
+	all, err := p.System.OwnLeases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []system.Lease
+	for _, l := range all {
+		if l.SlotType == "IMAGE_BUILD" {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
 
 // Step reads a step's command, starting a held one that can start now.
+// Real qits-system lease IDs (IMAGE_BUILD) delegate to the underlying System.
 func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, error) {
+	if !stepOwnerRef.MatchString(ref) {
+		return p.System.Step(ctx, ref)
+	}
 	p.mu.Lock()
 	l, held := p.pending[ref]
 	p.mu.Unlock()
@@ -407,9 +431,11 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	return leaseOf(ref, c.TargetID, e), true, nil
 }
 
-// EndStep stops a step's command. A held command whose container never
-// started ends that container, so the next ask starts a new one.
+// EndStep stops a step's command, or ends an IMAGE_BUILD lease.
 func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
+	if !stepOwnerRef.MatchString(ref) {
+		return p.System.EndStep(ctx, ref, reason)
+	}
 	p.mu.Lock()
 	l, held := p.pending[ref]
 	delete(p.pending, ref)
@@ -439,8 +465,11 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	return err
 }
 
-// LogPage reads a command's log.
+// LogPage reads a command's log, or an IMAGE_BUILD lease's log page.
 func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPage, error) {
+	if !stepOwnerRef.MatchString(ref) {
+		return p.System.LogPage(ctx, ref, after)
+	}
 	cid, err := p.where(ctx, ref)
 	if err != nil {
 		return system.LogPage{}, err
