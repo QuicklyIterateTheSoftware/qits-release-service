@@ -69,6 +69,16 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	if !foldable(r.State) || r.FoldOwedAt == nil {
 		return false, nil
 	}
+	if s.ShadowRun && r.MergedSha != nil {
+		// A shadow mirror held after its Java request ended builds that fold to
+		// its verdict and must not refold onto main (which Java's finalization
+		// just moved) or fail SOURCE_MISSING after Java deleted the source branch.
+		if held, err := q.IsHeldShadowMirror(ctx, &r.ID); err != nil {
+			return false, err
+		} else if held {
+			return false, q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
+		}
+	}
 	sources, err := q.ListSources(ctx, id)
 	if err != nil {
 		return false, err

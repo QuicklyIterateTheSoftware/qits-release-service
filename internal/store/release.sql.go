@@ -151,6 +151,18 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) (R
 	return i, err
 }
 
+const isHeldShadowMirror = `-- name: IsHeldShadowMirror :one
+select exists (select 1 from shadow_pair where release_request_id = $1 and java_ended_state is not null)
+`
+
+// Whether the request is a shadow mirror held after its Java request ended.
+func (q *Queries) IsHeldShadowMirror(ctx context.Context, releaseRequestID *string) (bool, error) {
+	row := q.db.QueryRow(ctx, isHeldShadowMirror, releaseRequestID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const isShadowMirror = `-- name: IsShadowMirror :one
 select exists (select 1 from shadow_pair where release_request_id = $1)
 `

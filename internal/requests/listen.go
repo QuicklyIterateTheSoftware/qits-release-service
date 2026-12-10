@@ -117,6 +117,16 @@ func (s *Service) BranchDeleted(ctx context.Context, repoID, branch string) erro
 				s.log().Warn("the main branch of a repository with open requests was deleted", "request", r.QualifiedID, "branch", branch)
 				continue
 			}
+			if s.ShadowRun && r.MergedSha != nil {
+				// In shadow, Java's finalization deletes the source branch while
+				// the mirror is held open to finish building its fold; shadow's
+				// own listener and Settle own withdrawing the mirror.
+				if isShadow, err := q.IsShadowMirror(ctx, &r.ID); err != nil {
+					return err
+				} else if isShadow {
+					continue
+				}
+			}
 			if err := q.DeleteSource(ctx, store.DeleteSourceParams{RequestID: r.ID, Branch: branch}); err != nil {
 				return err
 			}

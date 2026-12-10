@@ -721,6 +721,34 @@ func TestHeldMirrorSourceMissingAndSupersededByNewerJavaRequest(t *testing.T) {
 	}
 }
 
+// Java's finalization merges the tag into main and deletes the source branch
+// while the shadow mirror is held to finish building its fold. Neither
+// BranchDeleted nor a push to main may withdraw or refold the held mirror.
+func TestHeldMirrorSurvivesJavaFinalizationBranchEvents(t *testing.T) {
+	env, s := setup(t)
+	env.Deps.Requests.ShadowRun = true
+	v := held(t, env, s, "j1", "FINALIZED", t0)
+	foldSha := *v.MergedSha
+	// Java deletes the source branch and pushes to main on finalization.
+	if err := env.Deps.Requests.BranchDeleted(ctx, repo, "ticket/qits-j1"); err != nil {
+		t.Fatal(err)
+	}
+	env.Githost.Push(repo, "main")
+	if err := env.Deps.Requests.BranchMoved(ctx, repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Deps.Requests.Fold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.Deps.Requests.Get(ctx, repo, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != requests.Folded || got.MergedSha == nil || *got.MergedSha != foldSha {
+		t.Fatalf("held mirror disturbed by Java finalization branch events: state=%s sha=%v (want %s)", got.State, got.MergedSha, foldSha)
+	}
+}
+
 // A refused withdraw of a held mirror is kept as the pair's detail.
 func TestARefusedSettleIsRecorded(t *testing.T) {
 	env, s := setup(t)
