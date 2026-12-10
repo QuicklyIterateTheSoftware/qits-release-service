@@ -26,7 +26,7 @@ esac
 env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
     "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
     npm_config_replace_registry_host="$npm_replace_host" \
-    npm ci --no-audit --no-fund
+    npm ci --ignore-scripts --no-audit --no-fund
 
 # A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
 # says so - has none of the files in its checkout, so every referenced one is downloaded first:

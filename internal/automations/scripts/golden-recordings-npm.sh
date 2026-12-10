@@ -41,7 +41,7 @@ if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
       env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm_config_replace_registry_host="$npm_replace_host" \
-          pnpm install --frozen-lockfile > "$_log" 2>&1 || _status=$?
+          pnpm install --frozen-lockfile --ignore-scripts > "$_log" 2>&1 || _status=$?
       cat "$_log"
       [ "$_status" = 0 ] && return 0
       if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$_log"; then
@@ -61,7 +61,7 @@ fi
 env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
     "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
     npm_config_replace_registry_host="$npm_replace_host" \
-    npm ci --no-audit --no-fund
+    npm ci --ignore-scripts --no-audit --no-fund
 
 # The unit tests, in update mode: the QA steps' own `npm run --if-present test` (every
 # consumer's `test` is `ng test`, the jsdom target), run once - no TTY, and CI=true says so to

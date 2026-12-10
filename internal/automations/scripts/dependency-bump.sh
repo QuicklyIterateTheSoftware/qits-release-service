@@ -455,7 +455,7 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         ( cd "$dir" \
           && env npm_config_registry="$mirror_origin/npm/npmjs/" \
                  "npm_config_@qits:registry=$registry_origin/artifacts/npm/npm/" \
-                 npm install --package-lock-only --no-audit --no-fund \
+                 npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
                    "--save-exact=$exact" "--save-prefix=$prefix" "$name@$to" )
         # EVERY ORIGIN IN THE LOCK IS THE PLATFORM'S, OR THE BUMP FAILS: a lock naming any other
         # host keeps those entries across the install, and committing it would push a lockfile

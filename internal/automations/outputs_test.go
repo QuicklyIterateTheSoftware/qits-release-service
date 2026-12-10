@@ -107,7 +107,8 @@ func TestGoldenRecordingsNpmIsJavasCommit(t *testing.T) {
 	f := newFixture(t, "golden-recordings-npm", nil, "package.json", "{\"scripts\":{\"test\":\"vitest\"}}\n", "package-lock.json", "{}\n",
 		"pacts/app_svc.json", "{\"v\":1}\n")
 	f.runKind("golden-recordings-npm", map[string]string{"npm": `case "$1" in
-  ci) mkdir -p node_modules/x && echo x > node_modules/x/index.js ;;
+  ci) [ "$2" = --ignore-scripts ] || exit 4
+      mkdir -p node_modules/x && echo x > node_modules/x/index.js ;;
   run) [ "$QITS_GOLDEN_UPDATE" = true ] || exit 2
        echo '{"v":2}' > pacts/app_svc.json
        mkdir -p coverage && echo x > coverage/lcov.info ;;
@@ -137,7 +138,7 @@ func TestScreenshotBaselinesIsJavasCommit(t *testing.T) {
 	f := newFixture(t, "screenshot-baselines", nil, "package.json", "{\"scripts\":{\"test:browser\":\"vitest --browser\"}}\n",
 		"src/testing/browser/renderer.txt", "chromium 1\n", "src/app/__screenshots__/a.png", "old")
 	f.runKind("screenshot-baselines", map[string]string{"npm": `case "$1 ${2:-}" in
-  "ci --no-audit") mkdir -p node_modules && echo x > node_modules/.package-lock.json ;;
+  "ci --ignore-scripts") mkdir -p node_modules && echo x > node_modules/.package-lock.json ;;
   "run test:browser") [ "$UPDATE_SNAPSHOT" = all ] || exit 2
      printf new > src/app/__screenshots__/a.png
      printf added > src/app/__screenshots__/b.png
