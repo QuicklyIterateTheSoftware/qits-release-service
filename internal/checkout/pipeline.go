@@ -52,11 +52,15 @@ type pipeline struct {
 	// prepping is the command each request runs in a preparer: one at a
 	// time per request, as the runner runs them.
 	prepping map[string]string
+	// recovered are the request containers whose running commands' memory
+	// this process read back (recover).
+	recovered map[string]bool
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
 	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
-		started: map[string]string{}, busy: map[string]int{}, need: map[string]map[string]int{}, prepping: map[string]string{}}
+		started: map[string]string{}, busy: map[string]int{}, need: map[string]map[string]int{}, prepping: map[string]string{},
+		recovered: map[string]bool{}}
 }
 
 // StartStep starts a step's command, or holds it until it can start.
@@ -181,6 +185,11 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		out.State = system.Granted
 		return out, nil
 	}
+	if l.Place != PlacePreparer {
+		if err := p.recover(ctx, c.ID, l.WorkKey); err != nil {
+			return out, err
+		}
+	}
 	p.mu.Lock()
 	if l.Place == PlacePreparer && p.busy[c.ID] >= p.execs {
 		p.mu.Unlock()
@@ -270,6 +279,71 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	}
 	p.mu.Unlock()
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
+}
+
+// recover reads back, once per request container and process, the memory
+// of the commands already running in it. need lives in this process only:
+// without this, the first command asked for after a restart resized the
+// container to its own memory under a command that still ran, the kernel
+// killed that command for its memory, and the MB it still used were free
+// for another lease (qits-3717: 13 OOM kills of golden-recordings-maven, 6000
+// MB, on qits-laptop at 2026-12-10 18:56Z, right after this service was
+// deployed). Only a command the target says still runs counts.
+func (p *pipeline) recover(ctx context.Context, containerID, workKey string) error {
+	p.mu.Lock()
+	done := p.recovered[containerID]
+	p.mu.Unlock()
+	if done {
+		return nil
+	}
+	q := p.s.queries()
+	v, err := q.GetVolumeByWorkKey(ctx, workKey)
+	if err != nil {
+		return err
+	}
+	runs, err := q.ListLiveStepsOfRequest(ctx, v.RequestID)
+	if err != nil {
+		return err
+	}
+	found := map[string]int{}
+	for _, run := range runs {
+		// A command's lease id is its owner ref; an IMAGE_BUILD lease's is
+		// qits-system's, and runs in no request container.
+		if run.LeaseID == nil || run.MemoryMb == nil || *run.MemoryMb <= 0 || !stepOwnerRef.MatchString(*run.LeaseID) ||
+			run.State != StepLeased && run.State != StepRunning && run.State != StepEnding {
+			continue
+		}
+		ref := *run.LeaseID
+		p.mu.Lock()
+		_, known := p.need[containerID][ref]
+		p.mu.Unlock()
+		if known {
+			continue
+		}
+		e, err := p.t.State(ctx, containerID, ref)
+		if errors.Is(err, target.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if e.State == target.ExecRunning {
+			found[ref] = int(*run.MemoryMb)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.need[containerID] == nil {
+		p.need[containerID] = map[string]int{}
+	}
+	for ref, mb := range found {
+		if _, known := p.need[containerID][ref]; !known {
+			p.need[containerID][ref] = mb
+			p.started[ref] = containerID
+		}
+	}
+	p.recovered[containerID] = true
+	return nil
 }
 
 // leaseOf maps a command's state onto a lease's.
@@ -467,11 +541,17 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 		}
 	}
 	err = p.t.Cancel(ctx, cid, ref)
-	p.done(ctx, cid, ref)
 	if errors.Is(err, target.ErrNotFound) {
+		p.done(ctx, cid, ref)
 		return nil
 	}
-	return err
+	if err != nil {
+		// Its memory stays asked for while the command may still run: the
+		// end is asked again (ending), and a cancel that lands gives it back.
+		return err
+	}
+	p.done(ctx, cid, ref)
+	return nil
 }
 
 // LogPage reads a command's log, or an IMAGE_BUILD lease's log page.

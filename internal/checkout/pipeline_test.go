@@ -333,6 +333,31 @@ func TestARestartFollowsARunningContainerStep(t *testing.T) {
 	}
 }
 
+// A restart reads back the memory of the command running in a request's
+// container: the next command asks for it on top of its own, so the
+// container is never resized down under the running one (qits-3717).
+func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.restart()
+	specs := tgt.Specs()
+	spec := specs[len(specs)-1]
+	other := system.StepLease{OwnerRef: "step-999999-1", WorkKey: spec.WorkKey, ProjectID: spec.ProjectID,
+		Image: spec.Image, User: spec.User, Env: map[string]string{"QITS_RELEASE_STEP": "true"}, MemoryMB: 10,
+		Place: checkout.PlaceContainer, TimeoutSeconds: 60}
+	if _, err := checkout.Pipeline(f.s).StartStep(f.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	// fetch declares 1 MB; the other command 10.
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].RequestedMB != 11 {
+		t.Fatalf("the container was not asked for both commands' memory: %+v", cs)
+	}
+	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the request is ready", f.all(id, checkout.Ready))
+}
+
 // A container the target lost runs its step again in a new one.
 func TestALostContainerRunsItsStepAgain(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "if [ ! -f /workspace/lost-once ]; then touch /workspace/lost-once; sleep 600; fi")
