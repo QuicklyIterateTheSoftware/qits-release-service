@@ -207,10 +207,8 @@ func (s *Service) plan(ctx context.Context) error {
 // branch may be gone).
 func worktreeRunnable(kind, state string) bool {
 	switch kind {
-	case KindRelease:
-		return state == requests.Released
-	case KindReleaseCommit:
-		return state == requests.Ready
+	case KindRelease, KindReleaseCommit:
+		return state == requests.Released || state == requests.Ready
 	default:
 		return slices.Contains(requests.GateStates, state)
 	}
