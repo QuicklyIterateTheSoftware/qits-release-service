@@ -11,25 +11,23 @@ application: qits-release
 host: release
 routes: /release
 
-# PRIVATE, as qits-projects, whose release APIs it takes over: served by the private edges only.
+# PRIVATE, as qits-projects, whose release APIs it takes over: on qits-private only, reached
+# directly at its own address.
 exposure: private
 
 health_path: /release/q/health/ready
 
 # TLS OF ITS OWN (qits-3260). The deployer hands the service the platform certificate and names it
 # in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. With both set, the service serves TLS on 443 and
-# checks every caller itself, as the edge does, on 443 and on 8080: Bearer JWT, Bearer or Basic
+# checks every caller itself, on 443 and on 8080: Bearer JWT, Bearer or Basic
 # qits_tok_ (an agent's or the CLI's QITS_TOKEN, a CI run's token), and a Basic client id and
-# secret, which it spends at idp. Only health stays open (README, "Direct ingress"). The edge still
-# owns the name and proxies to 8080 with a bearer, so callers see no change.
+# secret, which it spends at idp. Only health stays open (README, "Direct ingress"). Callers reach
+# 443 directly (`ingress: direct`, below).
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false (all of it off) or
 # QITS_INGRESS_AUTH_ENABLED=false (the gate off) with `qits deployments settings set`.
 #
 # certificate_reload: restart. A swarm secret never changes inside a running task: the deployer
 # redeploys the service with the new certificate instead.
-#
-# The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
-# this service's VIP. It needs these lines.
 tls: wildcard
 ingress: direct
 certificate_reload: restart
