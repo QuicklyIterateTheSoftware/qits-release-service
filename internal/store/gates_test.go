@@ -107,6 +107,15 @@ func TestListFoldWorktrees(t *testing.T) {
 	if rows, _ := q.ListFoldWorktrees(ctx); len(rows) != 0 {
 		t.Fatalf("a newer move is not planned yet: %+v", rows)
 	}
+	// Ended requests (WITHDRAWN, FINALIZED) are excluded so historical rows
+	// never fill the limit and starve live requests of verdicts.
+	put(t, q, row("2", "a", 2, "WITHDRAWN", at(0)))
+	_ = q.UpdateRequest(ctx, store.UpdateRequestParams{ID: "2", State: "WITHDRAWN", MergedSha: ptr("m2"), UpdatedAt: at(1)})
+	ended := worktree(t, q, "2", "FOLD", "ended")
+	move(ended, "m2", true)
+	if rows, _ := q.ListFoldWorktrees(ctx); len(rows) != 0 {
+		t.Fatalf("a WITHDRAWN request was listed: %+v", rows)
+	}
 }
 
 // A move's steps come in run order; failure and log tail are kept per step.

@@ -20,7 +20,8 @@ returning *;
 -- The fold worktrees whose newest move is planned, with their request.
 select sqlc.embed(w), sqlc.embed(r) from release_worktree w
 join release_request r on r.id = w.request_id
-where w.kind = 'FOLD' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
+where w.kind = 'FOLD' and w.state <> 'LEFT' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
+  and r.state in ('FOLDED', 'REJECTED', 'READY')
 order by w.id
 limit 500;
 

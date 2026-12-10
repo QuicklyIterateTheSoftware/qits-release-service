@@ -225,7 +225,8 @@ func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams
 const listFoldWorktrees = `-- name: ListFoldWorktrees :many
 select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_worktree w
 join release_request r on r.id = w.request_id
-where w.kind = 'FOLD' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
+where w.kind = 'FOLD' and w.state <> 'LEFT' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
+  and r.state in ('FOLDED', 'REJECTED', 'READY')
 order by w.id
 limit 500
 `
