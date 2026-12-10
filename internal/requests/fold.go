@@ -168,6 +168,17 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		case res.Outcome == githost.MissingSource:
 			missing := strings.TrimPrefix(res.Source, "refs/heads/")
 			fold.Outcome, fold.MissingSource = FoldSourceMissing, &missing
+			if s.ShadowRun && cur.MergedSha != nil {
+				if isShadow, err := q.IsShadowMirror(ctx, &cur.ID); err != nil {
+					return err
+				} else if isShadow {
+					// In shadow, Java's release can delete the source branch before
+					// shadow receives RELEASED/FINALIZED. Keep the landed fold so the
+					// mirror finishes building to its verdict instead of turning
+					// SOURCE_MISSING and being withdrawn early by Settle.
+					break
+				}
+			}
 			after.State, after.Conflict = SourceMissing, nil
 			after.Detail = ptr(fmt.Sprintf("The sources could not be folded: %s is not in the githost. A push of it folds again.", missing))
 		default:

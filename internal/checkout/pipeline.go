@@ -411,6 +411,15 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	}
 	e, err := p.t.State(ctx, cid, ref)
 	if errors.Is(err, target.ErrNotFound) {
+		if m := stepOwnerRef.FindStringSubmatch(ref); m != nil {
+			var id int64
+			_, _ = fmt.Sscan(m[1], &id)
+			if run, rerr := p.s.queries().GetStepRun(ctx, id); rerr == nil && run.State == StepEnding {
+				// A superseded/ending step whose command never started on the target
+				// is already gone: do not keep reporting its queued container forever.
+				return system.Lease{}, false, nil
+			}
+		}
 		// A command held in a process that restarted: while its container
 		// has not started, the step still waits for it, and the start
 		// limit, judged from the store, still runs.

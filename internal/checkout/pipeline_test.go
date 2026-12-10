@@ -854,3 +854,27 @@ func TestImageBuildRunsAsPlatformLeaseOutsideRequestContainer(t *testing.T) {
 		t.Fatalf("expected GREEN verdict, got %+v", v)
 	}
 }
+
+// A superseded/ending step whose container was still QUEUED across a service
+// restart never started on the target; Step must report it gone rather than
+// returning QUEUED forever and deadlocking the next move.
+func TestAnEndingStepOnAQueuedContainerFinishesAfterRestart(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	tgt.Queue = true
+	f.until("the step waits for its queued container", func() bool {
+		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, firstInContainer).LeaseID != nil
+	})
+	// Restart forgets the in-memory pending map while the container is still QUEUED.
+	f.restart()
+	// Superseding the fold moves the worktree to generation 2 while step 1 is ENDING.
+	f.repo.Commit("ticket/qits-1", "b.go", "package b\n")
+	f.fold(f.request(id), requests.Folded, nil)
+	f.until("move 1 ending step becomes SUPERSEDED even while container stays QUEUED", func() bool {
+		for _, s := range f.steps(id) {
+			if s.Step == firstInContainer && s.Generation == 1 {
+				return s.State == checkout.StepSuperseded
+			}
+		}
+		return false
+	})
+}

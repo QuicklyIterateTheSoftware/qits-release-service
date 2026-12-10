@@ -747,6 +747,35 @@ func TestHeldMirrorSurvivesJavaFinalizationBranchEvents(t *testing.T) {
 	if got.State != requests.Folded || got.MergedSha == nil || *got.MergedSha != foldSha {
 		t.Fatalf("held mirror disturbed by Java finalization branch events: state=%s sha=%v (want %s)", got.State, got.MergedSha, foldSha)
 	}
+
+	// Same race when Java merges main and deletes the source branch BEFORE
+	// shadow hears RELEASED/FINALIZED: Fold hits MissingSource on the githost
+	// and must keep the landed fold rather than turning SOURCE_MISSING.
+	env2, s2 := setup(t)
+	env2.Deps.Requests.ShadowRun = true
+	env2.Githost.Push(repo, "ticket/qits-j2")
+	must(t, s2, shadow.NameStateChanged, state("j2", "PENDING", t0, "ticket/qits-j2"))
+	p2 := pair(t, s2, "j2")
+	v2, err := env2.Deps.Requests.Get(ctx, repo, *p2.Release.ID)
+	if err != nil || v2.MergedSha == nil {
+		t.Fatalf("open shadow mirror: %+v %v", v2, err)
+	}
+	fold2 := *v2.MergedSha
+	env2.Githost.Delete(repo, "ticket/qits-j2")
+	env2.Githost.Push(repo, "main")
+	if err := env2.Deps.Requests.BranchMoved(ctx, repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env2.Deps.Requests.Fold(ctx, v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := env2.Deps.Requests.Get(ctx, repo, v2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got2.State != requests.Folded || got2.MergedSha == nil || *got2.MergedSha != fold2 {
+		t.Fatalf("shadow mirror turned %s (sha=%v) before RELEASED event, want FOLDED %s", got2.State, got2.MergedSha, fold2)
+	}
 }
 
 // A refused withdraw of a held mirror is kept as the pair's detail.
