@@ -1,14 +1,8 @@
 // Package contracts_test holds this service to the platform's contract
-// tooling (qits-integrations-golib contracts): the golden masters of its
-// API, the OpenAPI document, this service's own consumer pacts and the call
-// guard. The service declares; the library does
-// the work.
-//
-// Not here yet: the verification of the consumers' pacts. The pacts
-// qits-landing-app and the qits CLI published were written against
-// hand-made stand-ins, and some of what they expect this service never
-// answers (README.md, "Contracts"); they verify once the consumers build
-// them from golden-masters/.
+// tooling (qits-integrations-golib contracts): the consumers' published
+// pacts, the golden masters of its API, the OpenAPI document, this
+// service's own consumer pacts and the call guard. The service declares;
+// the library does the work.
 package contracts_test
 
 import (
@@ -23,6 +17,8 @@ import (
 	"time"
 
 	"github.com/pact-foundation/pact-go/v2/matchers"
+	"github.com/pact-foundation/pact-go/v2/models"
+	"github.com/pact-foundation/pact-go/v2/provider"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -55,6 +51,36 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	bearer := env.Idp.MintWith(t, map[string]any{"preferred_username": person, "credential_type": "cli"}, "qits:admin", "qits:system")
 	prepare := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
 	return env, &states{t: t, env: env, prepare: prepare}, prepare
+}
+
+// TestConsumerPacts verifies the pacts the consumers PUBLISHED for the
+// provider .config/qits/release.yml names (this repository,
+// qits-release-service): every deployed and rollback version of
+// qits-landing-app and the qits CLI, which build them from golden-masters/.
+// Each interaction runs in the provider state it names, from nothing, as
+// the person TestGoldenMasters records.
+func TestConsumerPacts(t *testing.T) {
+	env, s, prepare := start(t)
+	handlers := models.StateHandlers{}
+	for name, setup := range s.handlers() {
+		handlers[name] = func(setUp bool, _ models.ProviderState) (models.ProviderStateResponse, error) {
+			if !setUp {
+				return nil, nil
+			}
+			s.reset()
+			return models.ProviderStateResponse(setup()), nil
+		}
+	}
+	contracts.Verify(t, contracts.Options{Request: provider.VerifyRequest{
+		ProviderBaseURL: env.URL,
+		StateHandlers:   handlers,
+		RequestFilter: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				prepare(r)
+				next.ServeHTTP(w, r)
+			})
+		},
+	}})
 }
 
 // TestGoldenMasters keeps golden-masters/ (contracts.golden-masters of
