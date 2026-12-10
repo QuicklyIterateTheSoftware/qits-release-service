@@ -125,6 +125,7 @@ build:
   - name: build and test
     memory: 6000
     timeout: 2400
+    qits-cli: true
     check-outputs: [entity-diagram]
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}

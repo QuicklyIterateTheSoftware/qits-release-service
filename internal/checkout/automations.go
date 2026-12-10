@@ -243,6 +243,9 @@ func (s *Service) withOutputs(step dsl.PlanStep) dsl.PlanStep {
 		fmt.Fprintf(&b, "cat > %s <<'QITS_CHECK_OUTPUTS_EOF'\n%s\nQITS_CHECK_OUTPUTS_EOF\nbash %s\n", file, strings.TrimRight(k.Script, "\n"), file)
 		step.MemoryMB, step.LimitMB = max(step.MemoryMB, k.MemoryMB), max(step.LimitMB, k.MemoryMB)
 		step.TimeoutSeconds = max(step.TimeoutSeconds, k.TimeoutSeconds)
+		if k.QitsCli {
+			step.QitsCli = true
+		}
 	}
 	step.Script = b.String()
 	return step

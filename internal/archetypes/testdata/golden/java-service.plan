@@ -192,6 +192,7 @@ image: qits/build-images/ci-slot:latest
 user: build
 timeout: 2400s
 lease: 6000 MB, limit 6000 MB
+qits-cli: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
