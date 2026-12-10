@@ -673,7 +673,29 @@ from `internal/contracts`:
   routes. It is not `docs/openapi.yml` yet, because qits-ci's golden-master coverage gate
   (qits-1940) refuses a release whose `docs/openapi.yml` has an operation with no golden master.
 
-Golden masters, a provider name for the consumers' pacts, `docs/openapi.yml` and its `@apidocs`
-artifact come once no route answers 501.
+- **The golden masters**, `golden-masters/`: this service's answers to the reads its consumers
+  make (qits-3669), in the provider states they name: qits-landing-app's release pages and the qits
+  CLI's `release-request shadow` commands (`getReleaseRequest`, `getReleaseRequestStepLog`,
+  `listShadowPairs`, `getShadowSummary`), and landing's component facts
+  (`listProjectReleaseRequests`). `internal/contracts/states_test.go` sets each state up by writing
+  what the service stores in it straight into its tables, at fixed ids and instants (the Java
+  request, its repository and project and the target at the ids the consumers' stand-ins used).
+  `golden-masters/index.json` declares the interactions; `TestGoldenMasters` replays them and
+  holds the answers to the committed files (rewrite them with
+  `QITS_GOLDEN_UPDATE=true go test -run TestGoldenMasters ./internal/contracts/`). Each state's own
+  repository reads `listShadowPairs?repoId=`; the whole run's read, with no `repoId`, has states of
+  its own ("a shadow run with …"), since a consumer finds one recording per state and operation.
+
+Not declared yet, so not published: qits-ci's golden-master coverage gate (qits-1940) would then
+need a golden master for every operation of `docs/openapi.yml`. They are published, as the Maven,
+npm and Go `qits-release-golden-masters`, once every operation is recorded and the document moves to
+`docs/openapi.yml`.
+
+No provider name yet either. The pacts qits-landing-app and the qits CLI published were written
+against stand-ins, and expect what this service never answers: two of the four gates a fold stores,
+`detail: null` on a request and gates whose evaluation always writes one, a `buildState` on the pair
+of a request with no fold, a `startedAt` on a step still waiting for its lease, a `reason` on a green
+verdict. They verify once the consumers build them from these golden masters; then
+`contracts.provider` and `TestConsumerPacts` come, with the states in `states_test.go`.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.

@@ -1,0 +1,31 @@
+{
+  "pairs": [
+    {
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "openedAt": "2026-01-01T00:00:00Z",
+      "java": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "qualifiedId": "contract-suite-app-rr-1",
+        "state": "PENDING",
+        "foldSha": null,
+        "verdict": null,
+        "verdictAt": null,
+        "secondsToVerdict": null
+      },
+      "release": {
+        "id": null,
+        "qualifiedId": null,
+        "state": null,
+        "foldSha": null,
+        "verdict": null,
+        "verdictAt": null,
+        "secondsToVerdict": null,
+        "buildState": null
+      },
+      "same": null,
+      "detail": "open with ticket/qits-12: 409 Repository contract-suite-app has no short slug yet, so its requests have no name. Set one in the githost (PUT /githost/api/repository-records/00000000-0000-4000-8000-000000000002/short-slug), then ask again."
+    }
+  ]
+}

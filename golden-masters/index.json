@@ -1,0 +1,580 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-release",
+  "states": [
+    {
+      "name": "a mirrored release request with a green build",
+      "slug": "a-mirrored-release-request-with-a-green-build",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-with-a-green-build/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt",
+              "$.pairs[*].java.verdictAt",
+              "$.pairs[*].release.verdictAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-with-a-green-build/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId",
+              "$.checkout.volume.targetId",
+              "$.checkout.steps[*].leaseId",
+              "$.checkout.steps[*].targetId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getShadowSummary",
+          "method": "GET",
+          "path": "/release/api/shadow/summary",
+          "status": 200,
+          "file": "a-mirrored-release-request-with-a-green-build/getShadowSummary.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mirrored release request whose build failed",
+      "slug": "a-mirrored-release-request-whose-build-failed",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "stepRunId": "104"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-whose-build-failed/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt",
+              "$.pairs[*].java.verdictAt",
+              "$.pairs[*].release.verdictAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-whose-build-failed/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId",
+              "$.checkout.volume.targetId",
+              "$.checkout.steps[*].leaseId",
+              "$.checkout.steps[*].targetId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestStepLog",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log",
+          "status": 200,
+          "file": "a-mirrored-release-request-whose-build-failed/getReleaseRequestStepLog.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mirrored release request waiting for its volume",
+      "slug": "a-mirrored-release-request-waiting-for-its-volume",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-waiting-for-its-volume/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-waiting-for-its-volume/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.checkout.volume.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mirrored release request building on release memory",
+      "slug": "a-mirrored-release-request-building-on-release-memory",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-building-on-release-memory/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-building-on-release-memory/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId",
+              "$.checkout.volume.targetId",
+              "$.checkout.steps[*].leaseId",
+              "$.checkout.steps[*].targetId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mirrored release request waiting for release memory",
+      "slug": "a-mirrored-release-request-waiting-for-release-memory",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-waiting-for-release-memory/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-waiting-for-release-memory/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId",
+              "$.checkout.volume.targetId",
+              "$.checkout.steps[*].leaseId",
+              "$.checkout.steps[*].targetId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mirrored release request blocked by a step it cannot run",
+      "slug": "a-mirrored-release-request-blocked-by-a-step-it-cannot-run",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-mirrored-release-request-blocked-by-a-step-it-cannot-run/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt",
+              "$.pairs[*].java.verdictAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-mirrored-release-request-blocked-by-a-step-it-cannot-run/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId",
+              "$.checkout.volume.targetId",
+              "$.checkout.steps[*].leaseId",
+              "$.checkout.steps[*].targetId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request the shadow run could not mirror",
+      "slug": "a-release-request-the-shadow-run-could-not-mirror",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "a-release-request-the-shadow-run-could-not-mirror/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no mirrored release request",
+      "slug": "no-mirrored-release-request",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "query": {
+            "repoId": "{repoId}"
+          },
+          "status": 200,
+          "file": "no-mirrored-release-request/listShadowPairs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shadow run with a mirrored release request with a green build",
+      "slug": "a-shadow-run-with-a-mirrored-release-request-with-a-green-build",
+      "params": {
+        "javaRequestId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "status": 200,
+          "file": "a-shadow-run-with-a-mirrored-release-request-with-a-green-build/listShadowPairs.json",
+          "frozen": {
+            "ids": [
+              "$.pairs[*].repoId",
+              "$.pairs[*].projectId",
+              "$.pairs[*].java.id",
+              "$.pairs[*].release.id"
+            ],
+            "instants": [
+              "$.pairs[*].openedAt",
+              "$.pairs[*].java.verdictAt",
+              "$.pairs[*].release.verdictAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shadow run with no mirrored release request",
+      "slug": "a-shadow-run-with-no-mirrored-release-request",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShadowPairs",
+          "method": "GET",
+          "path": "/release/api/shadow/requests",
+          "status": 200,
+          "file": "a-shadow-run-with-no-mirrored-release-request/listShadowPairs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with a finalized release request",
+      "slug": "a-project-with-a-finalized-release-request",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "query": {
+            "state": "all"
+          },
+          "status": 200,
+          "file": "a-project-with-a-finalized-release-request/listProjectReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].approvedAt",
+              "$.requests[*].approvalRequirements[*].satisfiedBy.at",
+              "$.requests[*].mergedToMainAt",
+              "$.requests[*].release.taggedAt",
+              "$.requests[*].release.mergedAt",
+              "$.requests[*].release.createdAt",
+              "$.requests[*].release.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

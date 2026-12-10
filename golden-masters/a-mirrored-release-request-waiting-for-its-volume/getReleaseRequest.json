@@ -1,0 +1,85 @@
+{
+  "request": {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "qualifiedId": "csa-rr-1",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repoName": "contract-suite-app",
+    "backingBranch": "rel/csa-rr-1/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "qits-release-shadow",
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": null
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-12",
+        "ref": "refs/heads/ticket/qits-12",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "qits-release-shadow",
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": null
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": null,
+    "state": "PENDING",
+    "detail": null,
+    "conflict": null,
+    "queuedBehind": null,
+    "queuedBehindQualifiedId": null,
+    "queuedNext": null,
+    "queuedNextQualifiedId": null,
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "qits-release-shadow"
+    ],
+    "sourceMoves": [],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "qualityGates": [],
+    "buildVerdict": null,
+    "approvalRequired": false,
+    "approvalState": null,
+    "approvedBy": null,
+    "approvedAt": null,
+    "approvalNote": null,
+    "approvalRequirements": [],
+    "version": null,
+    "releasedSha": null,
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": false,
+    "deployHoldBy": null,
+    "deployHoldAt": null,
+    "deployHoldReason": null,
+    "release": null
+  },
+  "checkout": {
+    "volume": {
+      "workKey": "rel-csa-rr-1",
+      "state": "COMMISSIONING",
+      "targetId": null,
+      "syncedSha": null,
+      "attempts": 2,
+      "detail": "qits-system did not hold the volume; it is asked again: no target has room for the volume",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    "worktrees": [],
+    "steps": []
+  }
+}
