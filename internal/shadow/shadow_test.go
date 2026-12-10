@@ -692,6 +692,35 @@ func TestAnotherEndWithdrawsTheMirrorAtOnce(t *testing.T) {
 	}
 }
 
+// A held mirror that entered SOURCE_MISSING (Java deleted its branch on
+// finalization) or BLOCKED is withdrawn at once by Settle, and a newer Java
+// request on the same repository withdraws any held mirror before opening so
+// it never joins onto an old ended Java request's mirror.
+func TestHeldMirrorSourceMissingAndSupersededByNewerJavaRequest(t *testing.T) {
+	env, s := setup(t)
+	v := held(t, env, s, "j1", "FINALIZED", t0)
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set state = $1 where id = $2`, requests.SourceMissing, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, s)
+	if got, _ := env.Deps.Requests.Get(ctx, repo, v.ID); got.State != requests.Withdrawn || !strings.Contains(text(got.Detail), "SOURCE_MISSING") {
+		t.Fatalf("SOURCE_MISSING held mirror not withdrawn: %s %s", got.State, text(got.Detail))
+	}
+
+	env2, s2 := setup(t)
+	v2 := held(t, env2, s2, "j2", "FINALIZED", t0)
+	// A newer Java request opens on the same repository while j2's mirror is still held.
+	env2.Githost.Push(repo, "ticket/qits-j3")
+	must(t, s2, shadow.NameStateChanged, state("j3", "PENDING", t0.Add(2*time.Minute), "ticket/qits-j3"))
+	if old, _ := env2.Deps.Requests.Get(ctx, repo, v2.ID); old.State != requests.Withdrawn || !strings.Contains(text(old.Detail), "superseded by a newer Java request") {
+		t.Fatalf("old held mirror was not withdrawn before newer Java request: %s %s", old.State, text(old.Detail))
+	}
+	p3 := pair(t, s2, "j3")
+	if p3.Release.ID == nil || *p3.Release.ID == v2.ID {
+		t.Fatalf("newer Java request reused old mirror: %+v", p3.Release)
+	}
+}
+
 // A refused withdraw of a held mirror is kept as the pair's detail.
 func TestARefusedSettleIsRecorded(t *testing.T) {
 	env, s := setup(t)

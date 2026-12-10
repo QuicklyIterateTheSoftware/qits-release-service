@@ -282,6 +282,9 @@ func (s *Service) mirror(ctx context.Context, p store.ShadowPair, branches []str
 			continue
 		}
 		if id == nil {
+			if err := s.releaseHeld(ctx, p.RepoID); err != nil {
+				return err
+			}
 			a, err := s.Requests.Open(ctx, p.RepoID, b, "", c)
 			if why := refusal(err); why != "" {
 				// Every further branch would be refused the same way.
@@ -358,10 +361,20 @@ func (s *Service) Settle(ctx context.Context) error {
 		switch {
 		case h.BuildState != nil && (*h.BuildState == Green || *h.BuildState == Red):
 			reason = "shadow: " + java + "; mirror verdict " + *h.BuildState
+		case h.BuildState != nil && *h.BuildState == requests.VerdictBlocked:
+			reason = "shadow: " + java + "; mirror build " + *h.BuildState
 		case s.now().Sub(h.EndedAt) > s.hold():
 			reason = fmt.Sprintf("shadow: %s; the mirror reached no verdict within %s", java, s.hold())
 		default:
-			continue
+			// A mirror whose source branch was deleted (or conflicted) after
+			// Java released can never reach a verdict; close it at once so it
+			// neither lingers for the hold nor traps the next Java request.
+			if v, err := s.Requests.Get(ctx, h.RepoID, h.ReleaseRequestID); err == nil &&
+				(v.State == requests.SourceMissing || v.State == requests.Conflicted) {
+				reason = fmt.Sprintf("shadow: %s; mirror is %s", java, v.State)
+			} else {
+				continue
+			}
 		}
 		p := store.ShadowPair{JavaRequestID: h.JavaRequestID, JavaQualifiedID: h.JavaQualifiedID, RepoID: h.RepoID,
 			ReleaseRequestID: &h.ReleaseRequestID}
@@ -378,6 +391,38 @@ func (s *Service) Settle(ctx context.Context) error {
 		}
 		if err != nil {
 			s.log().Warn("a held shadow mirror could not be withdrawn; the next pass tries again", "javaRequest", javaName(p), "error", err)
+		}
+	}
+	return nil
+}
+
+// releaseHeld withdraws any open mirror of repoID that is only being held
+// after its own Java request already ended, so a newer Java request on the
+// same repository opens a fresh mirror instead of joining onto the old one.
+func (s *Service) releaseHeld(ctx context.Context, repoID string) error {
+	held, err := s.queries().ListHeldShadowPairs(ctx, store.ListHeldShadowPairsParams{Held: HeldStates, Open: requests.OpenStates})
+	if err != nil {
+		return err
+	}
+	for _, h := range held {
+		if h.RepoID != repoID {
+			continue
+		}
+		java := "Java released " + text(h.JavaVersion)
+		if h.JavaVersion == nil {
+			java = "Java ended " + text(h.JavaEndedState)
+		}
+		reason := "shadow: " + java + "; superseded by a newer Java request"
+		_, err := s.Requests.Withdraw(ctx, h.RepoID, h.ReleaseRequestID, reason, requests.SystemCaller(Principal))
+		if why := refusal(err); why != "" {
+			full, _, ferr := s.pair(ctx, h.JavaRequestID)
+			if ferr == nil {
+				_ = s.record(ctx, full, full.ReleaseRequestID, full.ReleaseQualifiedID, []string{"withdraw: " + why})
+			}
+			continue
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
