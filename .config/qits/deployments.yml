@@ -28,9 +28,6 @@ health_path: /release/q/health/ready
 #
 # certificate_reload: restart. A swarm secret never changes inside a running task: the deployer
 # redeploys the service with the new certificate instead.
-#
-# The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
-# this service's VIP. It needs these lines.
 tls: wildcard
 ingress: direct
 certificate_reload: restart
