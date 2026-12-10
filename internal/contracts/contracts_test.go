@@ -212,8 +212,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// exec id rides as an environment variable's name: envKeys.
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.StartLeaseExec,
 			Reads: []string{"id", "state"}},
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ListLeaseExecs,
-			Reads: []string{"$[*].id", "$[*].state", "$[*].envKeys"}},
+		// A step's command, looked up by its key after a restart: never the
+		// lease's whole list, which a preparer outgrows (qits-3545).
+		leasepact.Row{Trigger: pass, State: leasepact.ReleaseLeaseRunningACommandAfterAnEndedOne, Call: leasepact.ListLeaseExecs,
+			Reads: []string{"$[*].id", "$[*].key", "$[*].state", "$[*].startedAt"}},
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.GetLeaseExec,
 			Reads: []string{"id", "state"}},
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.CancelLeaseExec,

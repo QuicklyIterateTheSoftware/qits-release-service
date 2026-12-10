@@ -56,7 +56,7 @@ type Leases interface {
 	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
 	ResizeLeaseMemory(ctx context.Context, leaseID string, memoryMB int) (leases.Lease, error)
 	StartExec(ctx context.Context, leaseID string, req leases.StartExec) (leases.Exec, error)
-	ListExecs(ctx context.Context, leaseID string) ([]leases.Exec, error)
+	FindExecs(ctx context.Context, leaseID, key string) ([]leases.Exec, error)
 	GetExec(ctx context.Context, leaseID, execID string) (leases.Exec, bool, error)
 	CancelExec(ctx context.Context, leaseID, execID string) (leases.Exec, error)
 	ExecLogPage(ctx context.Context, leaseID, execID string, cursor int64) (leases.ExecLogPage, error)
@@ -245,7 +245,9 @@ func (t *Target) remember(containerID, id, execID string) {
 	t.ids[containerID+"/"+id] = execID
 }
 
-// find answers the command of the caller's id: remembered, else listed.
+// find answers the command of the caller's id: remembered, else looked up
+// by its key. Never the lease's whole list: a preparer runs thousands of
+// commands, more than one answer holds (qits-3545).
 func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec, bool, error) {
 	t.mu.Lock()
 	execID, ok := t.ids[containerID+"/"+id]
@@ -256,13 +258,12 @@ func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec,
 			return x, found && !neverStarted(x), err
 		}
 	}
-	list, err := t.L.ListExecs(ctx, containerID)
+	list, err := t.L.FindExecs(ctx, containerID, execKey(id))
 	if err != nil {
 		return leases.Exec{}, false, err
 	}
-	want := execKey(id)
 	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].Key == want && !neverStarted(list[i]) {
+		if !neverStarted(list[i]) {
 			t.remember(containerID, id, list[i].ID)
 			return list[i], true, nil
 		}

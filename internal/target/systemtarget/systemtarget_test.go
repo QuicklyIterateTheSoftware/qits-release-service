@@ -126,13 +126,19 @@ func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (le
 	return x, nil
 }
 
-func (f *fake) ListExecs(_ context.Context, id string) ([]leases.Exec, error) {
+func (f *fake) FindExecs(_ context.Context, id, key string) ([]leases.Exec, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.fail("ListExecs"); err != nil {
+	if err := f.fail("FindExecs"); err != nil {
 		return nil, err
 	}
-	return append([]leases.Exec{}, f.execs[id]...), nil
+	var found []leases.Exec
+	for _, x := range f.execs[id] {
+		if x.Key == key {
+			found = append(found, x)
+		}
+	}
+	return found, nil
 }
 
 func (f *fake) GetExec(_ context.Context, id, execID string) (leases.Exec, bool, error) {
@@ -349,7 +355,7 @@ func TestRefusals(t *testing.T) {
 		!strings.Contains(err.Error(), "not held") {
 		t.Fatal(err)
 	}
-	for _, op := range []string{"ListExecs"} {
+	for _, op := range []string{"FindExecs"} {
 		f.err[op] = errors.New("down")
 		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil {
 			t.Fatal(op)
