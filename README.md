@@ -703,11 +703,10 @@ from `internal/contracts`:
   holds the answers to the committed files (rewrite them with
   `QITS_GOLDEN_UPDATE=true go test -run TestGoldenMasters ./internal/contracts/`).
 
-No provider name yet. The pacts qits-landing-app and the qits CLI published were written
-against stand-ins, and expect what this service never answers: two of the four gates a fold stores,
-`detail: null` on a request and gates whose evaluation always writes one, a `buildState` on the pair
-of a request with no fold, a `startedAt` on a step still waiting for its lease, a `reason` on a green
-verdict. They verify once the consumers build them from these golden masters; then
-`contracts.provider` and `TestConsumerPacts` come, with the states in `states_test.go`.
+- **The consumers' pacts.** `contracts.provider` is `qits-release-service`: qits-landing-app and
+  the qits CLI (qits-platform-access-monorepo) publish their pacts under that name, built from these
+  golden masters, and `TestConsumerPacts` verifies every one a deployed or rollback version of a
+  consumer was built against (fetched with `qits artifacts fetch deployed-pacts`, or from
+  `QITS_DEPLOYED_PACTS_DIR`), in the provider states above, as the same person's sign-in.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.

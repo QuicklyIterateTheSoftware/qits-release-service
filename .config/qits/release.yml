@@ -14,10 +14,11 @@ artifacts:
 #   coverage gate (qits-1940) holds them to the document. Published as
 #   eu.wohlben.qits:qits-release-golden-masters and @qits/release-golden-masters, each only when its
 #   content changed.
-# - no provider yet: the pacts qits-landing-app and the qits CLI published were written against
-#   stand-ins, and some of what they expect this service never answers (README.md, "Contracts").
-#   Verifying them would fail every build; they verify once the consumers build them from the
-#   golden masters. It is a new provider under its own name, not a stand-in for the Java service.
+# - provider: the consumers publish their pacts for this repository, qits-release-service (pacts are
+#   named by repository), and this service verifies those, as published (deployed and rollback
+#   versions): TestConsumerPacts, in the provider states of states_test.go and flows_test.go.
+#   qits-landing-app and the qits CLI build them from the golden masters (qits-3669). It is a new
+#   provider under its own name, not a stand-in for the Java service.
 #
 # - application: qits-release, the application this repository deploys as.
 # - pacts: this service's own calls, packed as eu.wohlben.qits:qits-release-service-pacts-<provider>:
@@ -32,6 +33,7 @@ artifacts:
 #   masters.
 contracts:
   application: qits-release
+  provider: qits-release-service
   golden-masters: { from: golden-masters/, packages: [maven, npm] }
   pacts:
     qits-idp-service: { packages: [maven] }
