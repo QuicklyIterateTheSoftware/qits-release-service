@@ -283,36 +283,53 @@ func TestApproval(t *testing.T) {
 	}
 }
 
-// An approval needs the fold's build green: before, it is refused (Java
-// takes it; this is stricter), and a decline is taken. A second approval
-// finds nothing to approve; a fold with no requirement has nothing to
-// decide.
+// An approval may be recorded before the build finishes (matching Java):
+// it satisfies the fold's approval requirements while the request waits
+// for the build, and once the build turns green the fold advances to
+// READY automatically. A second approval finds nothing to approve; a fold
+// with no requirement has nothing to decide.
 func TestApprovalBeforeTheBuild(t *testing.T) {
 	_, s, gh, _ := gated(t)
 	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
 	sha := *v.MergedSha
-	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
-	refusal(t, err, http.StatusConflict, "has not passed yet")
+	// Approved while the build is still running: stays FOLDED, approval recorded.
 	verdict(t, s, v, requests.VerdictRunning, "")
-	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
-	refusal(t, err, http.StatusConflict, "has not passed yet")
-	// Green, with a fold owed: approved, and it waits for the fold.
+	v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	if err != nil || v.State != requests.Folded || *v.ApprovalState != requests.ApprovalApproved {
+		t.Fatalf("pre-build approve: %v %s %v", err, v.State, v.ApprovalState)
+	}
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
+	refusal(t, err, http.StatusConflict, "satisfied already")
+	// Green, with a fold owed: stays FOLDED waiting for the fold.
 	verdict(t, s, v, requests.VerdictGreen, "")
 	if err := store.New(s.DB).OweFold(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
-	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
-	if err != nil || v.State != requests.Folded || *v.ApprovalState != requests.ApprovalApproved {
-		t.Fatalf("%v %s", err, v.State)
+	v = evaluate(t, s, v)
+	if v.State != requests.Folded || *v.ApprovalState != requests.ApprovalApproved {
+		t.Fatalf("green with fold owed: %s %v", v.State, v.ApprovalState)
 	}
-	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
-	refusal(t, err, http.StatusConflict, "satisfied already")
 	if _, err := s.Withdraw(ctx, repo, v.ID, "done", system); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
 	refusal(t, err, http.StatusConflict, "concluded")
+
+	// Approving before any verdict row exists works too, and once the build turns green it moves to READY.
+	w0 := open(t, s, branch(gh, "ticket/qits-3")).Request
+	w0, err = s.Decide(ctx, repo, w0.ID, requests.DecisionApproved, *w0.MergedSha, nil, alice)
+	if err != nil || w0.State != requests.Folded || *w0.ApprovalState != requests.ApprovalApproved {
+		t.Fatalf("pre-verdict approve: %v %s %v", err, w0.State, w0.ApprovalState)
+	}
+	verdict(t, s, w0, requests.VerdictGreen, "")
+	w0 = evaluate(t, s, w0)
+	if w0.State != requests.Ready || *w0.ApprovalState != requests.ApprovalApproved {
+		t.Fatalf("green after pre-verdict approve: %s %v", w0.State, w0.ApprovalState)
+	}
+	if _, err := s.Withdraw(ctx, repo, w0.ID, "done", system); err != nil {
+		t.Fatal(err)
+	}
 
 	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: false\n")
 	w := open(t, s, branch(gh, "ticket/qits-2")).Request
