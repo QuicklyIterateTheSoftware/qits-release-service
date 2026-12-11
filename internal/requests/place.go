@@ -438,8 +438,9 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	return Moved{from, next}, err
 }
 
-// Withdraw ends an open request. The request queued behind it, if any,
-// becomes the active one and folds.
+// Withdraw ends an open request, or (for a person) a RELEASED request whose
+// deployment has not gone live. The request queued behind it, if any,
+// becomes the active one and folds, and any waiting release is kicked.
 func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Caller) (View, error) {
 	r, err := resolve(ctx, s.queries(), repoID, ref)
 	if err != nil {
@@ -456,13 +457,34 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		}
 	}
 	var activated []string
+	var kick bool
 	var box outbox
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		r, err = q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
 		}
-		if !open(r.State) {
+		switch {
+		case open(r.State):
+		case r.State == Released && c.person():
+			rel, err := q.GetLatestRelease(ctx, r.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				if rel.Stage == StageFinalized || rel.Stage == StageMerging || (rel.DeployState != nil && *rel.DeployState == PhasePassed) {
+					return s.closed(ctx, q, r, "a release that has gone live cannot be withdrawn")
+				}
+				if rel.Stage != StageSuperseded && rel.Stage != StageFailed {
+					from := rel.Stage
+					rel.Stage, rel.Detail, rel.DueAt = StageSuperseded, ptr(clip(detail)), nil
+					if err := s.saveRelease(ctx, q, from, rel); err != nil {
+						return err
+					}
+				}
+			}
+			kick = true
+		default:
 			return s.closed(ctx, q, r, "only an open request can be withdrawn")
 		}
 		activated, err = s.end(ctx, q, r, detail, &box)
@@ -474,6 +496,9 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	box.send(ctx)
 	for _, id := range activated {
 		s.foldUntilSettled(ctx, id)
+	}
+	if kick {
+		s.Kick()
 	}
 	return s.view(ctx, r.ID)
 }
