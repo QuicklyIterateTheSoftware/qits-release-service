@@ -34,7 +34,7 @@ env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
 # run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
 # would delete the reference of every baseline this run did not render. No --include: everything
 # referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
-if [ -d .baselines ]; then
+if [ -d .baselines ] && [ -n "${QITS_TOKEN:-}" ]; then
   qits artifacts baselines pull
 fi
 
@@ -53,7 +53,7 @@ npm run --if-present screenshots:prune
 # rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
 # the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
 # committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
-if [ -d .baselines ]; then
+if [ -d .baselines ] && [ -n "${QITS_TOKEN:-}" ]; then
   qits artifacts baselines push \
     --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
 fi
