@@ -679,6 +679,48 @@ func TestEncodeAndParseLargeBoundManifest(t *testing.T) {
 	}
 }
 
+func TestChunkedManifestEnvRoundTrip(t *testing.T) {
+	files := make([]string, 500)
+	tags := make(map[string]string, len(files))
+	for i := range files {
+		name := fmt.Sprintf("a-very-descriptive-provider-state-name-%03d/operationNameWithLongPath-%03d.json", i, i)
+		files[i] = name
+		tags[name] = mustHex([]byte(name))
+	}
+	m := Manifest{
+		Version:   version,
+		GoVersion: goVersion,
+		Artifacts: []Artifact{
+			{ID: "a1", Type: TypeMaven, Name: "eu.wohlben.qits:qits-projects-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-projects", Files: files, Tag: tags},
+			{ID: "a2", Type: TypeNpm, Name: "@qits/projects-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-projects", Files: files, Tag: tags},
+			{ID: "a3", Type: TypeGo, Name: "qits-projects-golden-masters", Module: "qits.example.org/qits-projects-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-projects", Files: files, Tag: tags},
+			{ID: "a4", Type: TypeMaven, Name: "eu.wohlben.qits:qits-projects-golden-masters-v2", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-projects", Files: files, Tag: tags},
+		},
+	}
+	env := map[string]string{}
+	if err := WriteManifestEnv(env, m); err != nil {
+		t.Fatalf("WriteManifestEnv failed: %v", err)
+	}
+	if env[EnvManifestChunks] == "" || env[EnvManifestChunks] == "1" {
+		t.Fatalf("expected multi-chunk manifest, got chunks=%q", env[EnvManifestChunks])
+	}
+	for k, v := range env {
+		if len(v) > MaxManifest {
+			t.Fatalf("env %s exceeds MaxManifest: %d > %d", k, len(v), MaxManifest)
+		}
+	}
+	parsed, vars, err := ReadManifestEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("ReadManifestEnv failed: %v", err)
+	}
+	if len(parsed.Artifacts) != 4 || len(parsed.Artifacts[3].Tag) != len(files) {
+		t.Fatalf("chunked round-trip mismatch: %d artifacts", len(parsed.Artifacts))
+	}
+	if len(vars) < 3 {
+		t.Fatalf("expected forwarded chunk vars, got %d", len(vars))
+	}
+}
+
 func mustHex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

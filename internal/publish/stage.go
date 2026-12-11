@@ -45,7 +45,7 @@ var zipTime = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 // os.Root and refuses a link. What it writes is checked again by the
 // publish step, which trusts nothing of the volume.
 func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
-	m, err := ParseManifest(getenv(EnvManifest))
+	m, _, err := ReadManifestEnv(getenv)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release:", err)
 		return 2

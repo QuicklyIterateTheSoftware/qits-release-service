@@ -354,11 +354,9 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := publish.EncodeManifest(m)
-		if err != nil {
+		if err := publish.WriteManifestEnv(env, m); err != nil {
 			return nil, err
 		}
-		env[publish.EnvManifest] = encoded
 	}
 	return env, nil
 }

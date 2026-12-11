@@ -26,6 +26,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -108,13 +109,19 @@ type Blocked struct {
 // The step environment the manifest travels in.
 const (
 	EnvManifest = "QITS_PUBLISH_MANIFEST"
-	// MaxManifest bounds the encoded value in the step's environment (below
-	// Linux's 128 KiB MAX_ARG_STRLEN): a bigger one is refused before the step.
+	// EnvManifestChunks is set when the encoded manifest exceeds MaxManifest
+	// and is split across QITS_PUBLISH_MANIFEST, QITS_PUBLISH_MANIFEST_1, …
+	// so every single environment variable stays below Linux's 128 KiB
+	// MAX_ARG_STRLEN.
+	EnvManifestChunks = "QITS_PUBLISH_MANIFEST_CHUNKS"
+	// MaxManifest bounds a single environment variable's value (below
+	// Linux's 128 KiB MAX_ARG_STRLEN): a bigger manifest is split into chunks.
 	MaxManifest = 96 << 10
 	// MaxManifestJSON bounds the uncompressed manifest JSON (qits-3766): large
 	// golden-master sets bound with per-file SHA-256 digests exceed 96 KiB as
 	// plain JSON and travel gzip+base64 encoded with manifestGzipPrefix.
-	MaxManifestJSON = 1 << 20
+	MaxManifestJSON   = 1 << 20
+	maxManifestChunks = 16
 
 	manifestGzipPrefix = "gz:"
 )
@@ -470,6 +477,10 @@ func omitted(p string, nested map[string]bool) bool {
 // encoded with manifestGzipPrefix so EnvManifest stays well below Linux's
 // single-argument limit.
 func EncodeManifest(m Manifest) (string, error) {
+	return encodeManifest(m, MaxManifest)
+}
+
+func encodeManifest(m Manifest, maxEncoded int) (string, error) {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return "", fmt.Errorf("marshal manifest: %w", err)
@@ -489,17 +500,89 @@ func EncodeManifest(m Manifest) (string, error) {
 		return "", fmt.Errorf("compress manifest: %w", err)
 	}
 	encoded := manifestGzipPrefix + base64.StdEncoding.EncodeToString(buf.Bytes())
-	if len(encoded) > MaxManifest {
-		return "", fmt.Errorf("the release's manifest is %d bytes encoded, more than a step is told (%d)", len(encoded), MaxManifest)
+	if len(encoded) > maxEncoded {
+		return "", fmt.Errorf("the release's manifest is %d bytes encoded, more than a step is told (%d)", len(encoded), maxEncoded)
 	}
 	return encoded, nil
 }
 
-// ParseManifest reads a manifest from a step's environment and checks it
-// again: a step trusts no value it was not checked for.
+func manifestChunkKey(i int) string {
+	if i == 0 {
+		return EnvManifest
+	}
+	return fmt.Sprintf("%s_%d", EnvManifest, i)
+}
+
+// WriteManifestEnv writes m into env. When the encoded manifest fits in a
+// single MaxManifest-sized value it sets EnvManifest alone (compatible with
+// older release-tools); when larger (for example four copies of a large
+// golden-master tree whose SHA-256 hex digests do not compress below 96 KiB)
+// it splits the encoded value across EnvManifest, EnvManifest_1, … and records
+// the chunk count in EnvManifestChunks.
+func WriteManifestEnv(env map[string]string, m Manifest) error {
+	encoded, err := encodeManifest(m, MaxManifest*maxManifestChunks)
+	if err != nil {
+		return err
+	}
+	if len(encoded) <= MaxManifest {
+		env[EnvManifest] = encoded
+		return nil
+	}
+	n := (len(encoded) + MaxManifest - 1) / MaxManifest
+	env[EnvManifestChunks] = strconv.Itoa(n)
+	for i := range n {
+		start := i * MaxManifest
+		end := min(start+MaxManifest, len(encoded))
+		env[manifestChunkKey(i)] = encoded[start:end]
+	}
+	return nil
+}
+
+// ReadManifestEnv reads a manifest from getenv (single-variable or chunked)
+// and returns the parsed manifest plus the KEY=VALUE environment entries
+// needed to forward it to a child check process.
+func ReadManifestEnv(getenv func(string) string) (Manifest, []string, error) {
+	cs := getenv(EnvManifestChunks)
+	if cs == "" {
+		raw := getenv(EnvManifest)
+		m, err := ParseManifest(raw)
+		if err != nil {
+			return Manifest{}, nil, err
+		}
+		return m, []string{EnvManifest + "=" + raw}, nil
+	}
+	n, err := strconv.Atoi(cs)
+	if err != nil || n < 1 || n > maxManifestChunks {
+		return Manifest{}, nil, fmt.Errorf("the manifest chunk count %q is invalid", cs)
+	}
+	var b strings.Builder
+	vars := make([]string, 0, n+1)
+	vars = append(vars, EnvManifestChunks+"="+cs)
+	for i := range n {
+		key := manifestChunkKey(i)
+		part := getenv(key)
+		if part == "" || len(part) > MaxManifest {
+			return Manifest{}, nil, fmt.Errorf("the manifest chunk %s is missing or oversized", key)
+		}
+		b.WriteString(part)
+		vars = append(vars, key+"="+part)
+	}
+	m, err := parseManifestPayload(b.String(), MaxManifest*maxManifestChunks)
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	return m, vars, nil
+}
+
+// ParseManifest reads a manifest from a single step environment variable and
+// checks it again: a step trusts no value it was not checked for.
 func ParseManifest(raw string) (Manifest, error) {
+	return parseManifestPayload(raw, MaxManifest)
+}
+
+func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 	var m Manifest
-	if len(raw) > MaxManifest {
+	if len(raw) > maxEncoded {
 		return m, errors.New("the manifest is larger than a step is told")
 	}
 	payload := []byte(raw)

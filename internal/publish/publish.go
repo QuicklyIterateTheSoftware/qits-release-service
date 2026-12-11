@@ -136,8 +136,7 @@ var client = &http.Client{Timeout: 5 * time.Minute}
 
 // CheckMain is the check: no token, the volume read as data.
 func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
-	raw := getenv(EnvManifest)
-	m, err := ParseManifest(raw)
+	m, _, err := ReadManifestEnv(getenv)
 	out, volume := getenv(EnvOut), getenv(EnvVolume)
 	if err != nil || !outRule.MatchString(out) || path.Clean(out) != out || !path.IsAbs(volume) || path.Clean(volume) != volume {
 		fmt.Fprintln(stderr, "qits-release: the check was told no manifest or no directory of its own")
@@ -181,8 +180,7 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 
 // PublishMain is the publish step.
 func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
-	raw := getenv(EnvManifest)
-	m, err := ParseManifest(raw)
+	m, manifestVars, err := ReadManifestEnv(getenv)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release:", err)
 		return 2
@@ -200,7 +198,8 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(work)
 	var out bytes.Buffer
-	code, err := checkRun([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", EnvManifest + "=" + raw, EnvOut + "=" + work, EnvVolume + "=" + volume, EnvStaged + "=" + getenv(EnvStaged)},
+	checkEnv := append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", EnvOut + "=" + work, EnvVolume + "=" + volume, EnvStaged + "=" + getenv(EnvStaged)}, manifestVars...)
+	code, err := checkRun(checkEnv,
 		&limited{w: &out, left: 1 << 20}, stderr)
 	if err != nil || code != 0 {
 		fmt.Fprintf(stderr, "qits-release: the check refused the release's files (exit %d %v); nothing is published\n", code, err)
