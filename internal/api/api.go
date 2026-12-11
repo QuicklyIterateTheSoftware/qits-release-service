@@ -80,7 +80,6 @@ const (
 	taskGates      = "qits-3377" // build, gates and approval
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
-	taskShadow     = "qits-3380" // the shadow run's comparison
 	taskThreads    = "qits-3639" // review threads on a request
 )
 
@@ -92,7 +91,6 @@ var Tables = []Table{
 	releaseRequestController,
 	projectReleaseRequestsController,
 	branchDeliveriesController,
-	shadowComparison,
 }
 
 // Role lists the Java controllers name.
@@ -169,12 +167,4 @@ var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController",
 var branchDeliveriesController = Table{"BranchDeliveriesController", []Route{
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	{Method: "GET", Path: Prefix + "/branch-deliveries", Roles: callers, Task: taskRelease},
-}}
-
-// shadowComparison is new: the shadow run's comparison of each Java
-// request with the request that mirrors it (qits-3380). Temporary: removed
-// with the shadow code (qits-3382).
-var shadowComparison = Table{"ShadowComparison", []Route{
-	{Method: "GET", Path: Prefix + "/shadow/requests", Roles: callers, Task: taskShadow},
-	{Method: "GET", Path: Prefix + "/shadow/summary", Roles: callers, Task: taskShadow},
 }}

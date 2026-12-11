@@ -44,7 +44,7 @@ func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 	if l.ConsumerID != "release-deployments" || !slices.Equal(l.Names, []string{"DeploymentActive", "DeploymentFailed"}) {
 		t.Fatalf("%+v", l)
 	}
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	v := toReady(t, s, gh)
 	got := get(t, s, v.ID)
@@ -93,7 +93,7 @@ func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 
 // Without application: in deployments.yml, the repository's name is it.
 func TestTheApplicationIsTheRepositoryByDefault(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "host: ci\n")
 	v := toReady(t, s, gh)
 	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci-service", "version": *get(t, s, v.ID).Version})
@@ -107,7 +107,7 @@ func TestTheApplicationIsTheRepositoryByDefault(t *testing.T) {
 // could arrive), superseding its release row so a queued READY request
 // proceeds. Non-person callers and already-finalized releases are refused.
 func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	first := toReady(t, s, gh)
 	if got := get(t, s, first.ID); got.State != requests.Released || got.Release.Stage != requests.StageDeploying {

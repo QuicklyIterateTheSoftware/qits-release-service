@@ -127,9 +127,6 @@ func TestReleaseRows(t *testing.T) {
 	if n, err := q.SetDeployHoldFrom(ctx, store.SetDeployHoldFromParams{ID: "a", DeployHold: true, FromState: "NOT-ITS-STATE"}); err != nil || n != 0 {
 		t.Fatal("a hold was written over another state", n, err)
 	}
-	if mirror, err := q.IsShadowMirror(ctx, ptr("a")); err != nil || mirror {
-		t.Fatalf("%v %v", mirror, err)
-	}
 	if err := q.SetDeployHold(ctx, store.SetDeployHoldParams{ID: "a", DeployHold: true, DeployHoldBy: ptr("alice"), DeployHoldAt: ptr(at(6)), DeployHoldReason: ptr("wait")}); err != nil {
 		t.Fatal(err)
 	}

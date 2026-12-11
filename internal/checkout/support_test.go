@@ -847,7 +847,7 @@ func newFixture(t *testing.T) *fixture {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	s := &checkout.Service{
-		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Prefix: events.Fixed("shadow."), Log: log},
+		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Log: log},
 		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
 	}
 	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}

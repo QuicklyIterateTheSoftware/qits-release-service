@@ -13,7 +13,7 @@
         "ref": "refs/heads/main",
         "implicit": false,
         "priority": "MEDIUM",
-        "addedBy": "qits-release-shadow",
+        "addedBy": "a-person",
         "feature": false,
         "explicitJoin": false,
         "headSha": null
@@ -24,7 +24,7 @@
         "ref": "refs/heads/ticket/qits-12",
         "implicit": false,
         "priority": "MEDIUM",
-        "addedBy": "qits-release-shadow",
+        "addedBy": "a-person",
         "feature": true,
         "explicitJoin": false,
         "headSha": null
@@ -46,7 +46,7 @@
       "source": "PLATFORM"
     },
     "participants": [
-      "qits-release-shadow"
+      "a-person"
     ],
     "sourceMoves": [],
     "createdAt": "2026-01-01T00:00:00Z",

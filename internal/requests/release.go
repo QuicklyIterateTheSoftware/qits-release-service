@@ -32,8 +32,7 @@ const (
 
 // The modes and stages of a release row (release_release).
 const (
-	ModeShadow = "SHADOW"
-	ModeReal   = "REAL"
+	ModeReal = "REAL"
 
 	StagePlanned    = "PLANNED"
 	StageCutting    = "CUTTING"
@@ -118,16 +117,6 @@ const (
 	// releaseRetry is the wait before a waiting release is driven again.
 	releaseRetry = 30 * time.Second
 )
-
-// Shadow says whether r releases in shadow: the service runs in shadow
-// (ShadowRun, the event prefix is set), or the shadow trigger opened r. A
-// shadow release plans and stops before the release commit.
-func (s *Service) shadow(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (bool, error) {
-	if s.ShadowRun {
-		return true, nil
-	}
-	return q.IsShadowMirror(ctx, &r.ID)
-}
 
 func (s *Service) publishPhase() PublishPhase {
 	if s.Publish != nil {
@@ -218,30 +207,21 @@ func (s *Service) drive(ctx context.Context, requestID, fold string) error {
 	return nil
 }
 
-// planRelease decides the release of r's fold and stores it. A shadow
-// release ends there.
+// planRelease decides the release of r's fold and stores it.
 func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error {
 	q := s.queries()
-	shadow, err := s.shadow(ctx, q, r)
-	if err != nil {
-		return err
-	}
 	in := release.Input{RepoID: r.RepoID, QualifiedID: r.QualifiedID, FoldSha: *r.MergedSha, At: now()}
 	p, err := release.Make(ctx, s.Releases, in)
 	if errors.Is(err, release.ErrRead) {
 		s.log().Warn("a release could not be planned; the next pass tries again", "request", r.QualifiedID, "error", err)
 		return nil
 	}
-	mode, stage, detail := ModeReal, StagePlanned, ""
-	if shadow {
-		mode = ModeShadow
-		detail = shadowDetail(p)
-	}
+	stage, detail := StagePlanned, ""
 	if err != nil {
 		stage, detail = StageFailed, clip(err.Error())
 	}
 	raw, _ := json.Marshal(p)
-	rel, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: r.ID, FoldSha: *r.MergedSha, Mode: mode, Stage: stage,
+	rel, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: r.ID, FoldSha: *r.MergedSha, Mode: ModeReal, Stage: stage,
 		Version: p.Version, GoVersion: ptr(p.GoVersion), Tag: p.Tag, Plan: raw, CreatedAt: now()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -259,18 +239,6 @@ func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error
 		return s.failRelease(ctx, rel, halt{"The release is refused: " + detail, false, FailureRefused})
 	}
 	return nil
-}
-
-// shadowDetail says what a shadow release would have done.
-func shadowDetail(p release.Plan) string {
-	publish := 0
-	for _, a := range p.Artifacts {
-		if a.WouldPublish {
-			publish++
-		}
-	}
-	return fmt.Sprintf("Shadow run: stopped before the release commit. It would release %s (tag %s), commit %d manifest file(s), and publish %d of %d artifact(s).",
-		p.Version, p.Tag, len(p.Edits), publish, len(p.Artifacts))
 }
 
 // advance moves one release on by its stage.

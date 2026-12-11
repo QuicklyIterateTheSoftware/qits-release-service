@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"qits.wohlben.eu/qits-release-service/internal/events"
 )
 
 // Required are the settings the service cannot start without. The deployer
@@ -52,11 +50,6 @@ type Config struct {
 	// FoldInterval is how often the folder retries the folds still owed
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
-	// EventPrefix goes before the name of every event the service publishes
-	// (QITS_EVENTSTREAM_NAME_PREFIX). Unset means ShadowPrefix, so listeners
-	// of the Java flow do not act on these events; set but empty means no
-	// prefix. The cutover (qits-3381) sets it empty.
-	EventPrefix string
 	// Domain is QITS_DOMAIN. The standing checkout derives a step's
 	// registries and git address from it, and does not start without it.
 	Domain string
@@ -78,28 +71,10 @@ type Config struct {
 	// Each request resolves it to a digest once (internal/imagepins), as
 	// qits-ci does with its step images, so a moving tag is safe.
 	ToolsImage string
-	// ShadowTrigger turns on the shadow listener (qits-3380), which mirrors
-	// every release request of the Java flow (QITS_RELEASE_SHADOW_TRIGGER:
-	// on or off; unset is off).
-	ShadowTrigger bool
-	// ShadowHold is how long a mirror may build on after its Java request
-	// was released, to reach its own verdict, before it is withdrawn all
-	// the same (QITS_RELEASE_SHADOW_HOLD, default 2h).
-	ShadowHold time.Duration
-	// Runner chooses how a fold's steps run (QITS_RELEASE_RUNNER, qits-3601):
-	// RunnerLeases (the default) asks qits-system for a lease per step;
-	// RunnerPipeline runs them as commands in a target's standing preparer
-	// and in one container per request. PreparerExecs bounds the commands
-	// one preparer runs at a time (QITS_RELEASE_PREPARER_EXECS, default 4).
-	Runner        string
+	// PreparerExecs bounds the commands one preparer runs at a time
+	// (QITS_RELEASE_PREPARER_EXECS, default 4).
 	PreparerExecs int
 }
-
-// The runners of QITS_RELEASE_RUNNER.
-const (
-	RunnerLeases   = "leases"
-	RunnerPipeline = "pipeline"
-)
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
 // when the deployer sets QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE
@@ -125,10 +100,6 @@ type Ingress struct {
 const DefaultToolsImage = "qits/build-images/release-tools:latest"
 
 var toolsImageRule = regexp.MustCompile(`^qits/build-images/[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$`)
-
-// ShadowPrefix is the event name prefix when QITS_EVENTSTREAM_NAME_PREFIX
-// is not set: the service runs in shadow unless told otherwise.
-const ShadowPrefix = "shadow."
 
 // Load reads the configuration from the environment. It refuses when a
 // required setting is missing, naming every missing one.
@@ -165,14 +136,6 @@ func Load() (Config, error) {
 	if c.StepStartTimeout, err = duration("QITS_RELEASE_STEP_START_TIMEOUT", 900*time.Second); err != nil {
 		return Config{}, err
 	}
-	if c.ShadowHold, err = duration("QITS_RELEASE_SHADOW_HOLD", 2*time.Hour); err != nil {
-		return Config{}, err
-	}
-	switch c.Runner = get("QITS_RELEASE_RUNNER", RunnerLeases); c.Runner {
-	case RunnerLeases, RunnerPipeline:
-	default:
-		return Config{}, fmt.Errorf("QITS_RELEASE_RUNNER %q is neither %s nor %s", c.Runner, RunnerLeases, RunnerPipeline)
-	}
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
 		return Config{}, err
 	}
@@ -195,20 +158,6 @@ func Load() (Config, error) {
 		if c.MaintenanceURL, err = origin("QITS_RELEASE_MAINTENANCE_URL", "maintenance"); err != nil {
 			return Config{}, err
 		}
-	}
-	c.EventPrefix = ShadowPrefix
-	if v, set := os.LookupEnv("QITS_EVENTSTREAM_NAME_PREFIX"); set {
-		c.EventPrefix = strings.TrimSpace(v)
-	}
-	if err := events.CheckPrefix(c.EventPrefix); err != nil {
-		return Config{}, fmt.Errorf("QITS_EVENTSTREAM_NAME_PREFIX: %w", err)
-	}
-	switch v := strings.ToLower(get("QITS_RELEASE_SHADOW_TRIGGER", "off")); v {
-	case "on":
-		c.ShadowTrigger = true
-	case "off":
-	default:
-		return Config{}, fmt.Errorf("QITS_RELEASE_SHADOW_TRIGGER: %q is neither on nor off", v)
 	}
 	return c, nil
 }

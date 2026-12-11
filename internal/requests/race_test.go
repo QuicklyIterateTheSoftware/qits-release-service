@@ -19,7 +19,7 @@ import (
 // planned is a READY request whose release is planned and not driven.
 func planned(t *testing.T) (*requests.Service, *testkit.Githost, requests.View, store.ReleaseRelease) {
 	t.Helper()
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	if err := s.PlanRelease(ctx, v.ID); err != nil {
@@ -48,7 +48,7 @@ func replica(t *testing.T, s *requests.Service) *requests.Service {
 	t.Cleanup(pool.Close)
 	return &requests.Service{DB: pool, Githost: s.Githost, Events: s.Events, Log: s.Log, Domain: s.Domain,
 		Automations: s.Automations, Downstream: s.Downstream, Releaser: s.Releaser, Releases: s.Releases,
-		ShadowRun: s.ShadowRun, Publish: s.Publish}
+		Publish: s.Publish}
 }
 
 // outOnce says the githost holds exactly one tag and one release commit.
@@ -197,7 +197,7 @@ func TestATagCutBeforeACrashIsAdopted(t *testing.T) {
 
 // Deployment verdicts racing on one release: one counts.
 func TestDeploymentVerdictsRace(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	v := toReady(t, s, gh)
 	version := *get(t, s, v.ID).Version

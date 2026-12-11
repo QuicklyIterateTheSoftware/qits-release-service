@@ -30,7 +30,7 @@ func conflict(t *testing.T, err error, says string) {
 // lock; one that is pending is left; a request that has not released or
 // is past RELEASED is a 409.
 func TestTheDeployRerun(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	_, err := s.RerunDeploy(ctx, repo, "missing", sysCaller)
 	if err == nil {
 		t.Fatal("a missing request was rerun")
@@ -67,7 +67,7 @@ func TestTheDeployRerun(t *testing.T) {
 // lock, the pass skips while the rerun holds it, and the end is always the
 // same: the verdict re-armed, the request not retryable.
 func TestTheDeployRerunRacesAPass(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	v := toReady(t, s, gh)
 	version := *get(t, s, v.ID).Version
@@ -92,7 +92,7 @@ func TestTheDeployRerunRacesAPass(t *testing.T) {
 // The deploy hold: required, one short line, only before the request
 // releases, idempotent.
 func TestTheDeployHold(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
 	yes, no := true, false
 	var p *requests.Problem
@@ -145,7 +145,7 @@ func (p *republishing) Republish(_ context.Context, id, version string) error {
 // pending is left. A pass holding the request's lock makes it wait, then
 // refuse with a 409.
 func TestThePublishRerun(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: go, name: qits-x, path: . }\n  - { type: maven, name: eu.wohlben.qits:a }\n")
 	p := &republishing{publishing: publishing{state: requests.PhaseFailed, detail: "the store refused"}}
 	s.Publish = p
@@ -179,7 +179,7 @@ func TestThePublishRerun(t *testing.T) {
 
 // A held deploy is announced with each artifact the release published.
 func TestSoftwareReleaseCarriesTheHold(t *testing.T) {
-	env, s, gh := releasing(t, false)
+	env, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
 	s.Publish = publishing{state: requests.PhasePassed, published: []publish.Published{{Type: "maven", Name: "eu.wohlben.qits:a", Outcome: publish.OutcomePresent}}}
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request

@@ -29,36 +29,18 @@ func (b *bus) Publish(_ context.Context, e eventstream.Event) (string, error) {
 	return "id", nil
 }
 
-func TestCheckPrefix(t *testing.T) {
-	for p, ok := range map[string]bool{
-		"": true, "shadow.": true, "a": true, "A1_b-c.": true,
-		"1shadow.": false, ".shadow": false, "sha dow.": false, "shadow/": false, "schatten.ü": false,
-	} {
-		if err := CheckPrefix(p); (err == nil) != ok {
-			t.Errorf("CheckPrefix(%q) = %v, want ok %v", p, err, ok)
-		}
-	}
-}
-
-// Every event goes out under the prefix of its publish, with its time and
-// payload; a nil prefix function or an empty prefix is none.
-func TestPublishPutsThePrefixFirst(t *testing.T) {
+// Every event goes out under its plain name, with its time and payload.
+func TestPublish(t *testing.T) {
 	at := time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)
 	b := &bus{}
-	p := &Publisher{Bus: b, Prefix: Fixed("shadow.")}
+	p := &Publisher{Bus: b}
 	if err := p.Publish(context.Background(), NameChanged, at, Changed{ReleaseRequestID: "r"}); err != nil {
 		t.Fatal(err)
 	}
-	p.Prefix = Fixed("")
 	_ = p.Publish(context.Background(), NameStateChanged, at, nil)
-	p.Prefix = nil
 	_ = p.Publish(context.Background(), NameSourceMoved, at, nil)
-	// The prefix is asked per publish, so a toggle can move it.
-	type key struct{}
-	p.Prefix = func(ctx context.Context) string { s, _ := ctx.Value(key{}).(string); return s }
-	_ = p.Publish(context.WithValue(context.Background(), key{}, "x."), NameChanged, at, nil)
 
-	want := []string{"shadow.ReleaseRequestChanged", "ReleaseRequestStateChanged", "ReleaseRequestSourceMoved", "x.ReleaseRequestChanged"}
+	want := []string{"ReleaseRequestChanged", "ReleaseRequestStateChanged", "ReleaseRequestSourceMoved"}
 	if len(b.got) != len(want) {
 		t.Fatalf("published %d, want %d", len(b.got), len(want))
 	}
@@ -72,20 +54,11 @@ func TestPublishPutsThePrefixFirst(t *testing.T) {
 	}
 }
 
-// A bad prefix publishes nothing and says why; a bus failure is logged and
-// returned.
+// A bus failure is logged and returned.
 func TestPublishFailures(t *testing.T) {
 	var logs bytes.Buffer
-	b := &bus{}
-	p := &Publisher{Bus: b, Prefix: Fixed("bad prefix"), Log: slog.New(slog.NewTextHandler(&logs, nil))}
-	if err := p.Publish(context.Background(), NameChanged, time.Now(), nil); err == nil || len(b.got) != 0 {
-		t.Fatalf("bad prefix: %v, %d published", err, len(b.got))
-	}
-	if !strings.Contains(logs.String(), "an event was not published") {
-		t.Errorf("log: %s", logs.String())
-	}
-	b.err = errors.New("outbox down")
-	p.Prefix = nil
+	b := &bus{err: errors.New("outbox down")}
+	p := &Publisher{Bus: b, Log: slog.New(slog.NewTextHandler(&logs, nil))}
 	if err := p.Publish(context.Background(), NameChanged, time.Now(), nil); !errors.Is(err, b.err) {
 		t.Fatalf("bus error: %v", err)
 	}
@@ -105,7 +78,7 @@ func TestPublishWithoutABus(t *testing.T) {
 	if err := p.Publish(context.Background(), NameChanged, time.Now(), nil); err != nil {
 		t.Error(err)
 	}
-	if err := (&Publisher{Prefix: Fixed("bad prefix")}).Publish(context.Background(), NameChanged, time.Now(), nil); err != nil {
+	if err := (&Publisher{}).Publish(context.Background(), NameChanged, time.Now(), nil); err != nil {
 		t.Error(err)
 	}
 }
@@ -127,9 +100,8 @@ func TestInstant(t *testing.T) {
 }
 
 // Names holds every Name constant of this package, and each of them goes
-// out under the prefix while one is set: no event of this service reaches
-// a listener of the Java flow in a shadow run (qits-3380).
-func TestEveryNameGoesOutPrefixed(t *testing.T) {
+// out under its plain name.
+func TestEveryNameIsPublished(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "events.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -152,17 +124,14 @@ func TestEveryNameGoesOutPrefixed(t *testing.T) {
 		t.Fatalf("Names has %d names, the package declares %d: %v", len(Names), len(declared), declared)
 	}
 	b := &bus{}
-	p := &Publisher{Bus: b, Prefix: Fixed("shadow.")}
+	p := &Publisher{Bus: b}
 	for _, name := range Names {
-		if strings.HasPrefix(name, "shadow.") {
-			t.Fatalf("%s carries the prefix already", name)
-		}
 		if err := p.Publish(context.Background(), name, time.Now(), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, e := range b.got {
-		if e.Name != "shadow."+Names[i] {
+		if e.Name != Names[i] {
 			t.Errorf("published %q", e.Name)
 		}
 	}

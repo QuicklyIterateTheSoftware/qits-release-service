@@ -561,17 +561,16 @@ func TestTheCommitIsProvenFromTheGithost(t *testing.T) {
 	}
 }
 
-// Every change of a row goes out as ReleaseRequestAutomationChanged under
-// the configured prefix: thin, its detail redacted; an update that changes
-// nothing publishes nothing.
+// Every change of a row goes out as ReleaseRequestAutomationChanged: thin,
+// its detail redacted; an update that changes nothing publishes nothing.
 func TestAutomationChangesArePublished(t *testing.T) {
 	w := newWorld(t)
 	bus := &captured{}
-	w.s.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed("shadow.")}
+	w.s.Events = &events.Publisher{Bus: bus}
 	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
 	got := map[string]events.AutomationChanged{}
 	for _, e := range bus.Events {
-		if e.Name != "shadow."+events.NameAutomationChanged {
+		if e.Name != events.NameAutomationChanged {
 			t.Fatalf("%s", e.Name)
 		}
 		p := e.Payload.(events.AutomationChanged)

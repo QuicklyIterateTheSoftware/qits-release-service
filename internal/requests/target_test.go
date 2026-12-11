@@ -81,7 +81,7 @@ func TestAFoldBranchThatKeepsMovingStaysOwed(t *testing.T) {
 // leaves the release waiting, merged nowhere.
 func TestTheMergeToMainExpectsMainsHead(t *testing.T) {
 	for _, races := range []int{1, 3} {
-		_, s, gh := releasing(t, false)
+		_, s, gh := releasing(t)
 		gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 		v := toReady(t, s, gh)
 		version := text(get(t, s, v.ID).Version)

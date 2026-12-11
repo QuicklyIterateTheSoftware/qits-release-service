@@ -640,7 +640,7 @@ func (s *sender) Send(_ context.Context, _, _ string, sum reports.Summary) (stri
 }
 
 // The report step collects in a step with no token; this service sends
-// what it printed, and in the shadow run sends nothing and says so. A step
+// what it printed, or records why nothing was sent. A step
 // that printed no summary failed.
 func TestTheReportStep(t *testing.T) {
 	f := newFixture(t)
@@ -653,7 +653,7 @@ func TestTheReportStep(t *testing.T) {
 	}
 	f.reported(r.ID, reportLog)
 	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: shadow run" {
+	if s.State != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -685,10 +685,9 @@ func TestTheReportStep(t *testing.T) {
 }
 
 func TestUnsentReports(t *testing.T) {
-	for prefix, want := range map[string]string{"shadow.": "not sent: shadow run", "": "not sent: no service takes reports from qits-release yet"} {
-		if got, err := (checkout.UnsentReports{EventPrefix: prefix}).Send(context.Background(), "r", "s", reports.Summary{}); got != want || err != nil {
-			t.Fatalf("%q: %q %v", prefix, got, err)
-		}
+	const want = "not sent: no service takes reports from qits-release yet"
+	if got, err := (checkout.UnsentReports{}).Send(context.Background(), "r", "s", reports.Summary{}); got != want || err != nil {
+		t.Fatalf("%q %v", got, err)
 	}
 }
 

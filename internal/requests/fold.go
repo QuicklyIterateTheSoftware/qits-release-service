@@ -69,35 +69,6 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	if !foldable(r.State) || r.FoldOwedAt == nil {
 		return false, nil
 	}
-	if s.ShadowRun && r.MergedSha != nil {
-		// A shadow mirror held after its Java request ended builds that fold to
-		// its verdict and must not refold onto main (which Java's finalization
-		// just moved) or fail SOURCE_MISSING after Java deleted the source branch.
-		if held, err := q.IsHeldShadowMirror(ctx, &r.ID); err != nil {
-			return false, err
-		} else if held {
-			if r.State == Pending {
-				var box outbox
-				if err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
-					cur, err := q.GetRequest(ctx, id)
-					if err != nil || cur.State != Pending || cur.MergedSha == nil {
-						return err
-					}
-					after := cur
-					after.State = Folded
-					if err := s.save(ctx, q, cur, after, &box); err != nil {
-						return err
-					}
-					return q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
-				}); err != nil {
-					return false, err
-				}
-				box.send(ctx)
-				return false, nil
-			}
-			return false, q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
-		}
-	}
 	sources, err := q.ListSources(ctx, id)
 	if err != nil {
 		return false, err
@@ -195,19 +166,6 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		case res.Outcome == githost.MissingSource:
 			missing := strings.TrimPrefix(res.Source, "refs/heads/")
 			fold.Outcome, fold.MissingSource = FoldSourceMissing, &missing
-			if s.ShadowRun && cur.MergedSha != nil {
-				if isShadow, err := q.IsShadowMirror(ctx, &cur.ID); err != nil {
-					return err
-				} else if isShadow {
-					// In shadow, Java's release can delete the source branch before
-					// shadow receives RELEASED/FINALIZED (and sourcesChanged may
-					// have already moved state to PENDING). Restore FOLDED on the
-					// landed fold so the mirror finishes building to its verdict
-					// instead of sticking in PENDING or turning SOURCE_MISSING.
-					after.State = Folded
-					break
-				}
-			}
 			after.State, after.Conflict = SourceMissing, nil
 			after.Detail = ptr(fmt.Sprintf("The sources could not be folded: %s is not in the githost. A push of it folds again.", missing))
 		default:

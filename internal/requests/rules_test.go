@@ -164,8 +164,8 @@ func TestTheProjectWildcard(t *testing.T) {
 // The system caller is a wider caller: no agent or desk rule binds it, in
 // any project and on any branch, and it names itself as the principal.
 func TestSystemCaller(t *testing.T) {
-	c := SystemCaller("qits-release-shadow")
-	if c.Principal != "qits-release-shadow" || c.Subject != "qits-release-shadow" || !c.has(roleSystem) || c.boundAgent() || c.desk() {
+	c := SystemCaller("qits-release-service")
+	if c.Principal != "qits-release-service" || c.Subject != "qits-release-service" || !c.has(roleSystem) || c.boundAgent() || c.desk() {
 		t.Fatalf("%+v", c)
 	}
 	for _, r := range []rule{ruleOpen, ruleJoin, ruleMove, ruleWithdraw} {
@@ -173,7 +173,7 @@ func TestSystemCaller(t *testing.T) {
 			t.Fatalf("%+v: %v", r, err)
 		}
 	}
-	if p := c.principal(); p == nil || *p != "qits-release-shadow" {
+	if p := c.principal(); p == nil || *p != "qits-release-service" {
 		t.Fatalf("principal %v", p)
 	}
 }

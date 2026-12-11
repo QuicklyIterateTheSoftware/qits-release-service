@@ -151,30 +151,6 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) (R
 	return i, err
 }
 
-const isHeldShadowMirror = `-- name: IsHeldShadowMirror :one
-select exists (select 1 from shadow_pair where release_request_id = $1 and java_ended_state is not null)
-`
-
-// Whether the request is a shadow mirror held after its Java request ended.
-func (q *Queries) IsHeldShadowMirror(ctx context.Context, releaseRequestID *string) (bool, error) {
-	row := q.db.QueryRow(ctx, isHeldShadowMirror, releaseRequestID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const isShadowMirror = `-- name: IsShadowMirror :one
-select exists (select 1 from shadow_pair where release_request_id = $1)
-`
-
-// Whether the shadow trigger opened the request.
-func (q *Queries) IsShadowMirror(ctx context.Context, releaseRequestID *string) (bool, error) {
-	row := q.db.QueryRow(ctx, isShadowMirror, releaseRequestID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const listInFlightReleasesOfRepository = `-- name: ListInFlightReleasesOfRepository :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_request r where r.repo_id = $1 and r.id <> $2
   and (r.state = 'RELEASED' or exists (select 1 from release_release rr

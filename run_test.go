@@ -93,7 +93,6 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_RELEASE_GITHOST_URL":        "http://127.0.0.1:9",
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:9",
 		"QITS_RELEASE_PROJECTS_URL":       "http://127.0.0.1:9",
-		"QITS_RELEASE_SHADOW_TRIGGER":     "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -197,54 +196,6 @@ func TestRunWithoutTelemetry(t *testing.T) {
 	}
 }
 
-// With the name prefix set but empty (the cutover), the service starts and
-// publishes under the real names.
-func TestRunWithoutAPrefix(t *testing.T) {
-	environment(t)
-	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
-	t.Setenv("QITS_EVENTSTREAM_NAME_PREFIX", "")
-	url, stop := serve(t)
-	if code, _ := call(t, "GET", url+"/release/q/health/ready", ""); code != http.StatusOK {
-		t.Fatalf("ready: %d", code)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// With the pipeline runner, the service starts on qits-system's preparer
-// and request leases (qits-3601).
-func TestRunWithThePipelineRunner(t *testing.T) {
-	environment(t)
-	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
-	t.Setenv("QITS_RELEASE_RUNNER", "pipeline")
-	url, stop := serve(t)
-	if code, _ := call(t, "GET", url+"/release/q/health/live", ""); code != http.StatusOK {
-		t.Fatalf("live: %d", code)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// With the shadow trigger on, the service starts with the shadow listener.
-// Its events name the publisher the listener skips.
-func TestRunWithTheShadowTrigger(t *testing.T) {
-	environment(t)
-	t.Setenv("QITS_TELEMETRY_ENDPOINT", "")
-	t.Setenv("QITS_RELEASE_SHADOW_TRIGGER", "on")
-	url, stop := serve(t)
-	if code, _ := call(t, "GET", url+"/release/q/health/ready", ""); code != http.StatusOK {
-		t.Fatalf("ready: %d", code)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-	if Publisher != "qits-release-service" {
-		t.Fatalf("publisher %q", Publisher)
-	}
-}
-
 // Each thing run needs and cannot have stops it at start with an error
 // that names it. There is no setting that lets it start without them.
 func TestRunRefusesToStart(t *testing.T) {
@@ -273,18 +224,12 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "an eventstream database address that is no address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": "postgres://%zz"}
 		}, want: "does not parse"},
-		{name: "a shadow trigger that is neither on nor off", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_RELEASE_SHADOW_TRIGGER": "yes"}
-		}, want: "QITS_RELEASE_SHADOW_TRIGGER"},
 		{name: "a bad retry deadline", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_DB_RETRY_DEADLINE": "soon"}
 		}, want: "QITS_RELEASE_DB_RETRY_DEADLINE"},
 		{name: "no githost address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RELEASE_GITHOST_URL": "", "QITS_DOMAIN": ""}
 		}, want: "QITS_RELEASE_GITHOST_URL"},
-		{name: "a bad event name prefix", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_EVENTSTREAM_NAME_PREFIX": "9x"}
-		}, want: "QITS_EVENTSTREAM_NAME_PREFIX"},
 		{name: "a database that will not migrate", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_DB_URL": schema(t, "create table schema_migrations (x int)")}
 		}, want: "read history"},

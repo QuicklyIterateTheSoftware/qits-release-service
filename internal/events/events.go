@@ -1,17 +1,10 @@
-// Package events is the one place this service publishes events. Every name
-// goes out with the prefix Prefix gives, so a shadow run (qits-3380) can
-// publish under "shadow." and no listener of the Java flow acts on it.
-//
-// The eventstream library gains the same seam as Options.NamePrefix
-// (qits-3370). Until a release of it with that option is pinned here, the
-// prefix is applied in this package; then Prefix moves to the bus options.
+// Package events is the one place this service publishes events.
 package events
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -122,25 +115,7 @@ type Bus interface {
 // Publisher sends this service's events.
 type Publisher struct {
 	Bus Bus
-	// Prefix gives the name prefix for one publish; nil or "" is none.
-	Prefix func(ctx context.Context) string
-	Log    *slog.Logger
-}
-
-// prefixRule is the event-name rule of the Java event selections.
-var prefixRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
-
-// CheckPrefix says what is wrong with prefix, or nil.
-func CheckPrefix(prefix string) error {
-	if prefix != "" && !prefixRule.MatchString(prefix) {
-		return fmt.Errorf("a name prefix is a letter, then letters, digits, '_', '-' or '.': %q", prefix)
-	}
-	return nil
-}
-
-// Fixed is a Prefix that always gives p.
-func Fixed(p string) func(context.Context) string {
-	return func(context.Context) string { return p }
+	Log *slog.Logger
 }
 
 // Publish sends one event. A failure is logged and returned: the work it
@@ -148,14 +123,6 @@ func Fixed(p string) func(context.Context) string {
 func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
 	if p == nil || p.Bus == nil {
 		return nil
-	}
-	if p.Prefix != nil {
-		prefix := p.Prefix(ctx)
-		if err := CheckPrefix(prefix); err != nil {
-			p.log().Error("an event was not published", "event", name, "error", err)
-			return err
-		}
-		name = prefix + name
 	}
 	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
 		p.log().Error("an event was neither delivered nor stored", "event", name, "error", err)

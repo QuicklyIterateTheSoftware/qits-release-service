@@ -182,7 +182,7 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 		// No credential on any other path: 401 at the gate, with both
 		// challenges. The API document too: the edge gates it today.
 		for _, p := range []string{"/release/q/openapi", list, "/release/api/branch-deliveries",
-			"/release/api/projects/p1/release-requests", "/release/api/shadow/summary"} {
+			"/release/api/projects/p1/release-requests"} {
 			r := send(t, "GET", base+p, nil)
 			ch := strings.Join(r.header.Values("WWW-Authenticate"), " | ")
 			if r.code != http.StatusUnauthorized || !strings.Contains(ch, "Bearer") || !strings.Contains(ch, "Basic") {

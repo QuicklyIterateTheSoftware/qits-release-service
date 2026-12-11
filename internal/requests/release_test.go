@@ -20,13 +20,12 @@ import (
 const pomOnMain = "<project>\n  <groupId>eu.wohlben.qits</groupId>\n  <artifactId>a</artifactId>\n  <version>0-SNAPSHOT</version>\n</project>\n"
 
 // releasing runs the service with the release on, its githost the fake's,
-// and a pom on main; shadow says whether it runs in shadow.
-func releasing(t *testing.T, shadow bool) (*testkit.Env, *requests.Service, *testkit.Githost) {
+// and a pom on main.
+func releasing(t *testing.T) (*testkit.Env, *requests.Service, *testkit.Githost) {
 	t.Helper()
 	env, s, gh := setup(t)
 	gh.SetFile(repo, "pom.xml", pomOnMain)
 	s.Releases = githost.New(gh.URL, testkit.Tokens("service-bearer"))
-	s.ShadowRun = shadow
 	return env, s, gh
 }
 
@@ -66,58 +65,13 @@ func pass(t *testing.T, s *requests.Service) {
 	}
 }
 
-// In the shadow run a READY request plans its release and stops before
-// the release commit: the plan is on the request, the request stays READY,
-// and nothing is committed, tagged, merged or announced.
-func TestShadowReleaseStopsBeforeTheCommit(t *testing.T) {
-	env, s, gh := releasing(t, true)
-	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/ci }\n")
-	v := toReady(t, s, gh)
-	foldMerges := len(gh.Merges())
-	if v.State != requests.Ready {
-		t.Fatalf("%s %s", v.State, text(v.Detail))
-	}
-	r := v.Release
-	p := planIn(t, v)
-	if r.Mode != requests.ModeShadow || r.Stage != requests.StagePlanned || r.FoldSha != *v.MergedSha || r.Tag != r.Version ||
-		!strings.Contains(text(r.Detail), "Shadow run: stopped before the release commit. It would release "+r.Version) ||
-		len(p.Edits) != 1 || p.Edits[0].Path != "pom.xml" || len(p.Artifacts) != 1 || !p.Artifacts[0].WouldPublish {
-		t.Fatalf("%+v %+v", r, p)
-	}
-	pass(t, s)
-	pass(t, s)
-	if got := get(t, s, v.ID); got.State != requests.Ready || got.Version != nil || got.Release.Stage != requests.StagePlanned {
-		t.Fatalf("%s %+v", got.State, got.Release)
-	}
-	if gh.Tag(repo, r.Version) != "" || len(gh.Merges()) != foldMerges || gh.Head(repo, "rel/ci-rr-1/fold") != *v.MergedSha ||
-		len(env.Bus.Of(events.NameRelease)) != 0 {
-		t.Fatalf("a shadow release left the service: tag %q, merges %v, events %v", gh.Tag(repo, r.Version), gh.Merges(), env.Bus.Names())
-	}
-}
-
-// A request the shadow trigger opened plans in shadow even when the
-// service does not run in shadow.
-func TestShadowMirrorReleasesInShadow(t *testing.T) {
-	env, s, gh := releasing(t, false)
-	s.Releaser = &releaser{}
-	v := toReady(t, s, gh)
-	if _, err := env.Deps.DB.Exec(ctx, `insert into shadow_pair (java_request_id, repo_id, project_id, release_request_id, java_opened_at, created_at, updated_at)
-		values ('j1', $1, 'p1', $2, now(), now(), now())`, repo, v.ID); err != nil {
-		t.Fatal(err)
-	}
-	pass(t, s)
-	if got := get(t, s, v.ID); got.Release == nil || got.Release.Mode != requests.ModeShadow || gh.Tag(repo, got.Release.Version) != "" {
-		t.Fatalf("%+v", got.Release)
-	}
-}
-
-// Outside the shadow run the release goes on at once: the release commit
+// A READY request's release goes on at once: the release commit
 // holds only the stamped manifests, on the fold; the tag points at it; the
 // request is RELEASED and SCMRelease goes out with Java's fields. With
 // nothing to publish and no deployment, main takes the tag and the request
 // is FINALIZED; its refs then go.
 func TestRealReleaseTagsMergesAndFinalizes(t *testing.T) {
-	env, s, gh := releasing(t, false)
+	env, s, gh := releasing(t)
 	v := toReady(t, s, gh)
 	fold := *v.MergedSha
 	got := get(t, s, v.ID)
@@ -178,7 +132,7 @@ func (p publishing) Publish(context.Context, store.ReleaseRequest, store.Release
 // tag that declares a deployment waits for its verdict, and a failed
 // publish keeps the request RELEASED with the reason.
 func TestReleasePublishAndDeployGates(t *testing.T) {
-	env, s, gh := releasing(t, false)
+	env, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
 	v := toReady(t, s, gh)
 	got := get(t, s, v.ID)
@@ -255,7 +209,7 @@ func TestReleaseRefusedWhenNoLongerBound(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, s, gh := releasing(t, false)
+			_, s, gh := releasing(t)
 			s.Releaser = &releaser{}
 			v := toReady(t, s, gh)
 			spoil(t, s, gh, v)
@@ -271,7 +225,7 @@ func TestReleaseRefusedWhenNoLongerBound(t *testing.T) {
 // One release at a time per repository: a READY request waits while
 // another of the repository is RELEASED and not finalized.
 func TestOneReleaseAtATime(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
@@ -288,7 +242,7 @@ func TestOneReleaseAtATime(t *testing.T) {
 // A taken tag stamps a new version, three times at most; then the request
 // is FAILED, retryable, and a later pass releases it.
 func TestTakenTagIsStampedAgain(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusConflict, map[string]string{"error": "tag-exists"})
@@ -307,7 +261,7 @@ func TestTakenTagIsStampedAgain(t *testing.T) {
 
 // A fold whose manifests cannot be stamped is refused for good.
 func TestUnstampableFoldIsRefused(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	gh.SetFile(repo, "pom.xml", "<project><version>1</version></project>")
 	v := toReady(t, s, gh)
 	got := get(t, s, v.ID)
@@ -345,7 +299,7 @@ func TestReleaseCommitIsProven(t *testing.T) {
 		}, "did not write the release commit"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, s, gh := releasing(t, false)
+			_, s, gh := releasing(t)
 			s.Releaser = &releaser{}
 			v := toReady(t, s, gh)
 			c.spoil(gh, v)
@@ -362,7 +316,7 @@ func TestReleaseCommitIsProven(t *testing.T) {
 // commit stored (the tag may be out); the next pass finds no tag, finds
 // its own release commit on the fold branch, and cuts the tag at it.
 func TestRetryWritesOverItsOwnCommit(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
@@ -383,7 +337,7 @@ func TestRetryWritesOverItsOwnCommit(t *testing.T) {
 
 // A githost that does not say where main stands makes the release wait.
 func TestReleaseWaitsForTheGithost(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.ReadBranch, http.StatusServiceUnavailable, map[string]string{})
@@ -437,7 +391,7 @@ func (c *committer) CommitRelease(ctx context.Context, r store.ReleaseRequest, r
 // release waits at CUTTING while it runs, then takes the commit the step
 // pushed once it is this release's own, and tags it.
 func TestTheReleaseCommitStepMakesTheCommit(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	c := &committer{s: s, state: requests.PhasePending, says: "The release commit step is queued."}
 	s.Committer = c
 	v := toReady(t, s, gh)
@@ -468,7 +422,7 @@ func TestAFailedReleaseCommitStep(t *testing.T) {
 		"not asked for": {&committer{err: context.DeadlineExceeded}, "could not be asked for"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, s, gh := releasing(t, false)
+			_, s, gh := releasing(t)
 			c.committer.s = s
 			s.Committer = c.committer
 			v := toReady(t, s, gh)

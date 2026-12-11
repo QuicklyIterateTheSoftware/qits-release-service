@@ -15,16 +15,12 @@ type Reports interface {
 	Send(ctx context.Context, requestID, sha string, s reports.Summary) (note string, err error)
 }
 
-// UnsentReports is the stand-in: it sends nothing. In the shadow run (a
-// non-empty event prefix) nothing may reach a service that acts on it;
-// outside it, no service takes reports from qits-release yet.
-type UnsentReports struct{ EventPrefix string }
+// UnsentReports is the stand-in: it sends nothing, because no service takes
+// reports from qits-release yet.
+type UnsentReports struct{}
 
 // Send records why nothing was sent.
-func (u UnsentReports) Send(context.Context, string, string, reports.Summary) (string, error) {
-	if u.EventPrefix != "" {
-		return "not sent: shadow run", nil
-	}
+func (UnsentReports) Send(context.Context, string, string, reports.Summary) (string, error) {
 	return "not sent: no service takes reports from qits-release yet", nil
 }
 
@@ -41,7 +37,7 @@ func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, log
 	}
 	sender := s.Reports
 	if sender == nil {
-		sender = UnsentReports{EventPrefix: "shadow."}
+		sender = UnsentReports{}
 	}
 	note, err := sender.Send(ctx, run.RequestID, run.Sha, summary)
 	if err != nil {

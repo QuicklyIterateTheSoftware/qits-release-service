@@ -65,14 +65,6 @@ where r.state = 'READY' and r.merged_sha is not null
   and not exists (select 1 from release_release rr where rr.request_id = r.id and rr.fold_sha = r.merged_sha)
 order by r.updated_at, r.id limit 100;
 
--- name: IsHeldShadowMirror :one
--- Whether the request is a shadow mirror held after its Java request ended.
-select exists (select 1 from shadow_pair where release_request_id = $1 and java_ended_state is not null);
-
--- name: IsShadowMirror :one
--- Whether the shadow trigger opened the request.
-select exists (select 1 from shadow_pair where release_request_id = $1);
-
 -- name: ListReleasesDeploying :many
 -- The releases waiting for the deployment of application at version.
 select * from release_release where stage = 'DEPLOYING' and tag = $1 and application = $2 order by id;

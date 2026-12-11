@@ -35,7 +35,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
-	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	"qits.wohlben.eu/qits-system-golib/leasepact"
@@ -155,7 +154,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: requests.ListenerID, Names: []string{requests.NamePublishCommit, requests.NameDeleteBranch}},
 				{ConsumerID: requests.DeploymentsListenerID, Names: []string{requests.NameDeploymentActive, requests.NameDeploymentFailed}},
-				{ConsumerID: shadow.ListenerID, Names: shadow.Names},
 				// The review threads (qits-3639).
 				{ConsumerID: requests.UnattendedListenerID, Names: []string{requests.NameThreadUnattended}},
 				{ConsumerID: requests.ReadsGCListenerID, Names: []string{requests.NameAgentRemoved}},
@@ -260,7 +258,7 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},
 		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.EndLease, Variant: "exited",
 			Reason: "the step exited; its verdict is read", Reads: []string{"id", "state"}},
-		// The pipeline runner (QITS_RELEASE_RUNNER=pipeline): a step is a
+		// The pipeline runner: a step is a
 		// command in the preparer or in the request's lease. The caller's
 		// exec id rides as an environment variable's name: envKeys.
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.StartLeaseExec,

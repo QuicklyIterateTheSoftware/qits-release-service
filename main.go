@@ -49,7 +49,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
-	"qits.wohlben.eu/qits-release-service/internal/shadow"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/systemtarget"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -161,12 +160,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
-	// The release (qits-3379): while the event prefix is set, the service
-	// runs in shadow and every release stops before the release commit.
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh, ShadowRun: cfg.EventPrefix != ""}
-	if rr.ShadowRun {
-		log.Info("releases run in shadow: each is planned and stops before the release commit (QITS_EVENTSTREAM_NAME_PREFIX is set)")
-	}
+	// The release (qits-3379).
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
@@ -181,16 +176,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		rr.Downstream = maintenance.New(cfg.MaintenanceURL, tokens)
 	}
 	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
-	// The shadow trigger (qits-3380): mirror every Java request, only while
-	// the setting is on.
-	if cfg.ShadowTrigger {
-		sh := &shadow.Service{DB: pool, Requests: rr, Log: log, Hold: cfg.ShadowHold}
-		listeners = append(listeners, sh.Listener())
-		go sh.Run(ctx, cfg.StepInterval)
-		log.Info("the shadow trigger is on: every release request of the Java flow is mirrored (QITS_RELEASE_SHADOW_TRIGGER)", "listener", shadow.ListenerID)
-	} else {
-		log.Info("the shadow trigger is off: no Java release request is mirrored (QITS_RELEASE_SHADOW_TRIGGER)")
-	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -214,19 +199,17 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
-	if cfg.Runner == config.RunnerPipeline {
-		// qits-3601: a fold's preparation runs in the target's standing
-		// preparer, the rest in one RELEASE lease per request, as commands.
-		// The preparer runs the tools image (ci-slot with this binary).
-		// The registries' addresses are in the spec, so the runner puts its
-		// node's in their place (checkout.Platform.Registries).
-		co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
-			Env: platform.Registries()}),
-			cfg.PreparerExecs)
-		// qits-3545: the release commit is made by a step in the
-		// request's object store and pushed from there.
-		rr.Committer = co
-	}
+	// qits-3601: a fold's preparation runs in the target's standing
+	// preparer, the rest in one RELEASE lease per request, as commands.
+	// The preparer runs the tools image (ci-slot with this binary).
+	// The registries' addresses are in the spec, so the runner puts its
+	// node's in their place (checkout.Platform.Registries).
+	co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
+		Env: platform.Registries()}),
+		cfg.PreparerExecs)
+	// qits-3545: the release commit is made by a step in the
+	// request's object store and pushed from there.
+	rr.Committer = co
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	// The publish phase (qits-3379) runs in a release worktree of the
 	// standing checkout, with docker image builds dispatched as platform-owned
@@ -248,17 +231,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Domain: cfg.Domain, Changelogs: changelogs.New("https://registry.qits."+cfg.Domain, tokens)}
 	co.Automations = au
 	rr.Automations = requests.StoredAutomations{Service: rr}
-	co.Reports = checkout.UnsentReports{EventPrefix: cfg.EventPrefix}
-	co.Events = &events.Publisher{Bus: bus, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
+	co.Reports = checkout.UnsentReports{}
+	co.Events = &events.Publisher{Bus: bus, Log: log}
 	au.Events = co.Events
 	// A request change kicks the standing checkout: a new request gets its
 	// volume, a new fold moves its worktrees, at once.
-	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co}, Prefix: events.Fixed(cfg.EventPrefix), Log: log}
-	if cfg.EventPrefix == "" {
-		log.Info("events are published under their real names (QITS_EVENTSTREAM_NAME_PREFIX is empty)")
-	} else {
-		log.Info("events are published under the prefix "+cfg.EventPrefix+", in shadow", "prefix", cfg.EventPrefix)
-	}
+	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co}, Log: log}
 	go bus.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
@@ -335,7 +313,5 @@ func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *a
 	return o
 }
 
-// Publisher names this service on every event it publishes, fixed, so its
-// events and the Java release flow's can be told apart while both run. The
-// shadow listener skips the events of this publisher.
-const Publisher = shadow.Self
+// Publisher names this service on every event it publishes.
+const Publisher = "qits-release-service"

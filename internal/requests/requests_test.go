@@ -450,21 +450,6 @@ func TestCommits(t *testing.T) {
 	}
 }
 
-// The prefix goes before every name the service publishes.
-func TestTheEventPrefix(t *testing.T) {
-	env, s, gh := setup(t)
-	s.Events.Prefix = events.Fixed("shadow.")
-	open(t, s, branch(gh, "ticket/qits-1"))
-	for _, n := range env.Bus.Names() {
-		if !strings.HasPrefix(n, "shadow.") {
-			t.Fatalf("%v", env.Bus.Names())
-		}
-	}
-	if err := events.CheckPrefix("bad prefix"); err == nil {
-		t.Fatal("a prefix with a space")
-	}
-}
-
 // Parallel asks on one repository share one active request and never a
 // number.
 func TestParallelOpens(t *testing.T) {

@@ -114,13 +114,10 @@ type Service struct {
 	Work Work
 
 	// The release (qits-3379). Releases is the githost's release writes;
-	// nil plans no release. ShadowRun says the service runs in shadow (the
-	// event prefix is set): every release plans and stops before the
-	// release commit. Publish runs a tagged release's publish phase;
+	// nil plans no release. Publish runs a tagged release's publish phase;
 	// PublishOwed when nil.
-	Releases  ReleaseGithost
-	ShadowRun bool
-	Publish   PublishPhase
+	Releases ReleaseGithost
+	Publish  PublishPhase
 	// Committer makes the release commit in the request's store (the
 	// pipeline runner, qits-3545); nil: the githost writes it.
 	Committer ReleaseCommitter
@@ -204,8 +201,7 @@ func CallerFrom(ctx context.Context) Caller {
 }
 
 // SystemCaller is this service acting on its own, as principal, with
-// qits:system: a caller no agent or desk rule binds. The shadow listener
-// (qits-3380) opens and withdraws requests as one.
+// qits:system: a caller no agent or desk rule binds.
 func SystemCaller(principal string) Caller {
 	return Caller{Principal: principal, Subject: principal, Roles: []string{roleSystem}}
 }

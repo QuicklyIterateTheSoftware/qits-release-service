@@ -130,7 +130,7 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Path != "/workspace/fold" {
 		t.Fatalf("%+v", w)
 	}
-	if !strings.Contains(strings.Join(f.bus.names(), ","), "shadow."+events.NameCheckoutChanged) {
+	if !strings.Contains(strings.Join(f.bus.names(), ","), events.NameCheckoutChanged) {
 		t.Fatalf("events: %v", f.bus.names())
 	}
 }
@@ -866,7 +866,7 @@ func TestRunPassesWhenKicked(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("never held")
 		}
-		if _, err := kick.Publish(ctx, eventOf("shadow."+events.NameStateChanged)); err != nil {
+		if _, err := kick.Publish(ctx, eventOf(events.NameStateChanged)); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)

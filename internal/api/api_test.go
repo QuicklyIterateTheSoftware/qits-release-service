@@ -22,7 +22,6 @@ var wantCounts = map[string]int{
 	"ReleaseRequestController":         33, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads)
 	"ProjectReleaseRequestsController": 2,
 	"BranchDeliveriesController":       1,
-	"ShadowComparison":                 2, // new with qits-3380
 }
 
 // known are every role the Java controllers name; other is one they never
@@ -33,7 +32,7 @@ var (
 )
 
 // Every Java route is here, and the new reads: the standing checkout's
-// (qits-3376) and the shadow run's (qits-3380).
+// (qits-3376) and review threads' (qits-3639).
 func TestTablesHoldEveryJavaRoute(t *testing.T) {
 	total := 0
 	for _, table := range api.Tables {
@@ -46,8 +45,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 38 {
-		t.Errorf("%d tables and %d routes, want %d and 38", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 36 {
+		t.Errorf("%d tables and %d routes, want %d and 36", len(api.Tables), total, len(wantCounts))
 	}
 }
 

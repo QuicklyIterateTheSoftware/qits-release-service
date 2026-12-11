@@ -38,7 +38,7 @@ func forge(t *testing.T, s *requests.Service, gh *testkit.Githost, fold, version
 // A release a gate refused is never released by a tag that looks like its
 // own: the retry stamps a new version and checks every gate again.
 func TestGateRefusalIsNotUndoneByAPlantedTag(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	setGate(t, s, v.ID, "approval", "PENDING")
@@ -70,7 +70,7 @@ func TestGateRefusalIsNotUndoneByAPlantedTag(t *testing.T) {
 // the row stored, and the next pass adopts it at the same version, also
 // when main moved since (main takes the tag by a merge).
 func TestLostTagAnswerIsAdopted(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
@@ -95,7 +95,7 @@ func TestLostTagAnswerIsAdopted(t *testing.T) {
 // is not failed and not stamped again, and goes on at the same version
 // once the gate passes.
 func TestAdoptionChecksTheGatesAgain(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
@@ -122,7 +122,7 @@ func TestAdoptionChecksTheGatesAgain(t *testing.T) {
 // A tag of the release's name on any other commit is never adopted: a new
 // version is stamped and the other tag stays where it is.
 func TestTagOnAnotherCommitStampsANewVersion(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
@@ -142,7 +142,7 @@ func TestTagOnAnotherCommitStampsANewVersion(t *testing.T) {
 // A retry after a githost failure checks the gates again: an approval
 // declined between the attempts leaves the request FAILED with no tag.
 func TestApprovalDeclinedBeforeTheRetry(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteCommit, http.StatusServiceUnavailable, map[string]string{})
@@ -164,7 +164,7 @@ func TestApprovalDeclinedBeforeTheRetry(t *testing.T) {
 
 // A CUTTING release whose githost does not list the tags waits.
 func TestCuttingWaitsForTheTagList(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
@@ -180,7 +180,7 @@ func TestCuttingWaitsForTheTagList(t *testing.T) {
 // A fold whose tree the githost does not serve at the stamp fails the
 // attempt as the githost's, retryable.
 func TestStampWithoutTheTreeIsTheGithosts(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	if err := s.PlanRelease(ctx, v.ID); err != nil {
@@ -197,7 +197,7 @@ func TestStampWithoutTheTreeIsTheGithosts(t *testing.T) {
 // A fold whose manifests read differently at the stamp than at the plan
 // is refused for good.
 func TestManifestsThatChangedSincePlanning(t *testing.T) {
-	_, s, gh := releasing(t, false)
+	_, s, gh := releasing(t)
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	if err := s.PlanRelease(ctx, v.ID); err != nil {

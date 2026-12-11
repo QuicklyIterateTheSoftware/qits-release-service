@@ -27,10 +27,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - A Postgres query is SQL compiled by sqlc on pgx; commit the generated code.
 - **One request write, one lock.** Every write on a repository's requests runs in `requests.Service.tx`,
   which locks that repository's `repository_counter` row first.
-- **Events go out through `internal/events` only**, so the name prefix reaches every one.
-- **A listener's consumer id is storage** (`release-branch-moves`, `release-shadow`): never rename it.
-- **No listener names a `shadow.` event**, and the shadow listener never tags, publishes, deploys or
-  merges: it opens, joins and withdraws requests only (`internal/shadow`).
+- **Events go out through `internal/events` only.**
+- **A listener's consumer id is storage** (`release-branch-moves`, `release-deployments`, `release-thread-unattended`, `release-thread-reads-gc`): never rename it.
 - **A fold is owed, then folded.** A change sets `fold_owed_at` by the database clock; a fold clears
   only what was owed before it began. Never fold inside a write's transaction.
 - **No service bearer in a step.** A step gets at most a token of its own, commissioned for its
