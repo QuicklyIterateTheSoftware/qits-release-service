@@ -88,6 +88,11 @@ type Inputs struct {
 	// CoverageGate: the coverage check fails the build (true) or only
 	// reports.
 	CoverageGate bool
+	// Publish-phase platform exports derived from release.yml.
+	RoutesFrom    string
+	HasSourcemaps bool
+	HasDaemon     bool
+	HasDaemonSbom bool
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -144,7 +149,11 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	// A step of the archetype or the repository never takes the name of a
 	// platform step: the service reads a platform step's output by its
 	// name (and its owner and nonce), so a name is reserved in every phase.
-	reserved := map[string]bool{"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true}
+	reserved := map[string]bool{
+		"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true,
+		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
+		DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
+	}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {
 			if s.Owner == OwnerPlatform {

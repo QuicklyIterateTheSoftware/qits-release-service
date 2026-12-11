@@ -357,10 +357,11 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 				if !build && st.Owner == dsl.OwnerPlatform && st.Name == dsl.DeployedPactsStep {
 					continue
 				}
-				// When a platform image builder is wired, buildkit publish steps
-				// run as platform-owned IMAGE_BUILD leases (s.images) rather than
-				// in-container buildctl scripts (qits-3379).
-				if kind == KindRelease && ph.Phase == dsl.Publish && st.Buildkit && s.Builds != nil {
+				// When a platform image builder is wired, archetype/repo buildkit publish
+				// steps run as platform-owned IMAGE_BUILD leases (s.images) rather than
+				// in-container buildctl scripts (qits-3379). Platform-owned buildkit
+				// export steps (export sourcemaps, export daemon) still run here.
+				if kind == KindRelease && ph.Phase == dsl.Publish && st.Buildkit && st.Owner != dsl.OwnerPlatform && s.Builds != nil {
 					continue
 				}
 				steps = append(steps, st)

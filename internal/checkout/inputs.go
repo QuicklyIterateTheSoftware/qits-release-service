@@ -141,7 +141,9 @@ func getsToken(s dsl.PlanStep) bool {
 	_, publish := automations.KindOfStep(s.Name)
 	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
 		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
-		s.Phase == dsl.Automation && publish || s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep || isReleaseCommit(s) ||
+		s.Phase == dsl.Automation && publish ||
+		s.Phase == dsl.Publish && (s.Name == dsl.PublishArtifactsStep || s.Name == dsl.FetchBaselinesStep) ||
+		isReleaseCommit(s) ||
 		dsl.IsSubmoduleStep(s) && s.Repository != ""
 }
 
@@ -158,7 +160,7 @@ func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
 // that runs as a platform-owned IMAGE_BUILD lease (qits-3379), or false when
 // the step is not a standard image build (such as cli's check tapes).
 func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
-	if !step.Buildkit || step.Phase != dsl.Build {
+	if !step.Buildkit || !(step.Phase == dsl.Build || (step.Phase == dsl.Publish && step.Owner == dsl.OwnerPlatform)) {
 		return nil, false
 	}
 	relWorktree := strings.TrimPrefix(w.Path, dsl.VolumeRoot+"/")
@@ -180,7 +182,7 @@ func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*lea
 			Dockerfile: "Dockerfile",
 			BuildArgs:  args,
 		}, true
-	case "build daemon":
+	case "build daemon", dsl.ExportDaemonStep:
 		if s.Platform.Domain != "" {
 			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
 		}
@@ -192,6 +194,28 @@ func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*lea
 			Target:        "binary",
 			OutputDir:     "out",
 			BuildArgs:     args,
+		}, true
+	case dsl.ExportDaemonSbomStep:
+		if s.Platform.Domain != "" {
+			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
+		}
+		return &leases.ImageBuild{
+			Worktree:      relWorktree,
+			Context:       ".",
+			DockerfileDir: "docker",
+			Dockerfile:    "Dockerfile",
+			Target:        "sbom",
+			OutputDir:     "out",
+			BuildArgs:     args,
+		}, true
+	case dsl.ExportSourcemapsStep:
+		return &leases.ImageBuild{
+			Worktree:   relWorktree,
+			Context:    ".",
+			Dockerfile: "Dockerfile",
+			Target:     "sourcemaps",
+			OutputDir:  ".qits-sourcemaps",
+			BuildArgs:  args,
 		}, true
 	default:
 		return nil, false

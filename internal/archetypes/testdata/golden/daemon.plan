@@ -118,7 +118,7 @@ owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (3 steps)
+## phase publish (4 steps)
 
 ### publish 1: publish daemon
 owner: archetype (qits-release-service/internal/archetypes/files/daemon.yml)
@@ -206,10 +206,65 @@ script:
   qits-publish daemon submit \
     --name "$declared" --version "$QITS_VERSION" --file "$binary"
 
-### publish 2: stage artifacts
+### publish 2: publish jars
+owner: archetype (qits-release-service/internal/archetypes/files/daemon.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  declared=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*maven[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count maven artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: maven, name: \"g:a\", path: <module>, sbom: <module>/target/sbom.json }'." >&2
+    exit 1
+  fi
+  if [ "$count" = 0 ]; then
+    echo "release.yml declares no maven artifact, so this daemon release builds no jar"
+    exit 0
+  fi
+
+  modules=$(printf '%s\n' "$flow" | while IFS= read -r entry; do
+    path=$(printf '%s' "$entry" \
+      | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    printf '%s\n' "${path:-.}"
+  done)
+  for module in $modules; do
+    case "$module" in
+      /*|*..*|*[!A-Za-z0-9._/-]*)
+        echo "release.yml's maven artifact path is not a module under the reactor root: $module" >&2
+        exit 1 ;;
+    esac
+  done
+  projects=$(printf '%s\n' $modules | tr '\n' ',')
+  projects=${projects%,}
+
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+
+  echo "building the declared maven module(s): $projects"
+  ./mvnw -B -ntp $settings -pl "$projects" -am -DskipTests \
+    package \
+    org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
+    -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+
+### publish 3: stage artifacts
 owner: platform
 builtin: stage-artifacts, brought by qits-3379
 
-### publish 3: publish artifacts
+### publish 4: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379

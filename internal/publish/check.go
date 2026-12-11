@@ -251,7 +251,7 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 	d.Strict = true
 	var stack []string
 	var text strings.Builder
-	var parentGroup string
+	var parentGroup, parentVersion string
 	seen := map[string]bool{}
 	for {
 		tok, err := d.Token()
@@ -273,7 +273,7 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 			value := strings.TrimSpace(text.String())
 			at := strings.Join(stack, "/")
 			switch at {
-			case "project/groupId", "project/artifactId", "project/version", "project/parent/groupId":
+			case "project/groupId", "project/artifactId", "project/version", "project/parent/groupId", "project/parent/version":
 				if seen[at] {
 					return "", "", "", fmt.Errorf("the pom declares %s twice", at)
 				}
@@ -288,6 +288,8 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 				version = value
 			case "project/parent/groupId":
 				parentGroup = value
+			case "project/parent/version":
+				parentVersion = value
 			}
 			stack = stack[:len(stack)-1]
 			text.Reset()
@@ -295,6 +297,9 @@ func pomCoordinates(pom []byte) (group, artifact, version string, err error) {
 	}
 	if group == "" {
 		group = parentGroup
+	}
+	if version == "" {
+		version = parentVersion
 	}
 	return group, artifact, version, nil
 }

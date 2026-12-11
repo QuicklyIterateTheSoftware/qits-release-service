@@ -43,9 +43,11 @@ type ImageBuild struct {
 	// (e.g. "rel/2026.1211.1").
 	Worktree string
 	// Name is the image (release.yml's docker name, or the step that
-	// builds it); DockerfileDir and Dockerfile locate the Dockerfile in the
-	// tree.
-	Name, DockerfileDir, Dockerfile string
+	// builds it); DockerfileDir, Dockerfile, and Target locate the build
+	// target in the tree.
+	Name, DockerfileDir, Dockerfile, Target string
+	// BuildArgs are extra Dockerfile build args beyond QITS_DOMAIN and GONOSUMDB.
+	BuildArgs map[string]string
 	// MemoryMB is what the build asks of the release memory; TimeoutSeconds
 	// bounds the build lease.
 	MemoryMB       int
@@ -265,11 +267,15 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		"QITS_DOMAIN": sb.Platform.Domain,
 		"GONOSUMDB":   "qits." + sb.Platform.Domain,
 	}
+	for k, v := range b.BuildArgs {
+		args[k] = v
+	}
 	ib := &leases.ImageBuild{
 		Worktree:      b.Worktree,
 		Context:       ".",
 		DockerfileDir: b.DockerfileDir,
 		Dockerfile:    dockerfile,
+		Target:        b.Target,
 		Image:         ref,
 		Push:          true,
 		BuildArgs:     args,
@@ -353,12 +359,29 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 	}
 	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
 	for _, name := range names {
-		st, err := s.imageBuilds().Build(ctx, ImageBuild{
+		ib := ImageBuild{
 			RequestID: r.ID, WorkKey: key, Version: rel.Version, Generation: generation,
 			ProjectID: r.ProjectID, Repository: r.RepoID, Sha: text(rel.ReleaseSha),
 			Worktree: relWorktree, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile",
 			MemoryMB: 4000, TimeoutSeconds: 3600,
-		})
+		}
+		if name == "qits/qits-platform-access-mcp-service" {
+			ib.Target = "service"
+			ib.TimeoutSeconds = 5400
+			if s.Platform.Domain != "" {
+				ib.BuildArgs = map[string]string{
+					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
+				}
+			}
+		} else if name == "qits/qits-system-runner" || name == "qits/qits-mirror-node" {
+			ib.TimeoutSeconds = 5400
+			if s.Platform.Domain != "" {
+				ib.BuildArgs = map[string]string{
+					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
+				}
+			}
+		}
+		st, err := s.imageBuilds().Build(ctx, ib)
 		if err != nil {
 			return nil, "", "", err
 		}

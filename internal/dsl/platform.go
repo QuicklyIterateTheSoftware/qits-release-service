@@ -141,6 +141,10 @@ var toolCommands = map[string]string{
 
 // The publish phase's platform steps.
 const (
+	ExportSourcemapsStep = "export sourcemaps"
+	ExportDaemonStep     = "export daemon"
+	ExportDaemonSbomStep = "export daemon sbom"
+	FetchBaselinesStep   = "fetch baselines"
 	StageArtifactsStep   = "stage artifacts"
 	PublishArtifactsStep = "publish artifacts"
 )
@@ -249,9 +253,33 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	case Publish:
 		// The publish phase runs in the release's own worktree at the
 		// release commit, after its checkout and dependency phases: the
-		// archetype's steps (no token) build the packages, then the
-		// platform stages and publishes them.
+		// archetype's steps (no token) build the packages, then platform
+		// BuildKit exports / baseline pulls run, then the platform stages
+		// and publishes them.
 		out = append(out, declared...)
+		if in.HasSourcemaps {
+			s := platformStep(Publish, ExportSourcemapsStep, "", 1800)
+			s.Buildkit = true
+			s.MemoryMB, s.LimitMB = 4000, 4000
+			out = append(out, s)
+		}
+		if in.HasDaemon {
+			s := platformStep(Publish, ExportDaemonStep, "", 5400)
+			s.Buildkit = true
+			s.MemoryMB, s.LimitMB = 4000, 4000
+			out = append(out, s)
+		}
+		if in.HasDaemonSbom {
+			s := platformStep(Publish, ExportDaemonSbomStep, "", 5400)
+			s.Buildkit = true
+			s.MemoryMB, s.LimitMB = 4000, 4000
+			out = append(out, s)
+		}
+		if in.RoutesFrom != "" {
+			s := platformFileStep(Publish, FetchBaselinesStep, "baselines.sh", checkTimeout)
+			s.Script = "export QITS_BASELINES_PREFIX=" + shellQuote(in.RoutesFrom) + "\n" + s.Script
+			out = append(out, s)
+		}
 		out = append(out,
 			builtin(Publish, StageArtifactsStep, BuiltinStageArtifacts, featureRelease),
 			builtin(Publish, PublishArtifactsStep, BuiltinPublishArtifacts, featureRelease))

@@ -1,0 +1,88 @@
+# qits-release: pull baseline blobs referenced by .baselines/<prefix>/**/*.ref
+# from ci-baselines before stage artifacts packs @routes/<app>.
+#
+# Security boundary:
+# 1. With QITS_TOKEN: read only .baselines/<prefix>/**/*.ref as data, extract
+#    64-hex sha256 digests, download each unique blob into /tmp, and verify its
+#    sha256sum.
+# 2. Drop QITS_TOKEN, then copy the verified blobs into $QITS_WORKTREE/<path>
+#    (refusing symlinks on the target path).
+qits_refuse() {
+  echo "qits-release: $1" >&2
+  exit 2
+}
+prefix=${QITS_BASELINES_PREFIX:-}
+case "$prefix" in
+  '' | /* | */ | *..* | *[!A-Za-z0-9._/-]*) qits_refuse "QITS_BASELINES_PREFIX is not a safe relative path" ;;
+esac
+[ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and baselines are read with one"
+
+if [ ! -d "$QITS_WORKTREE/.baselines/$prefix" ]; then
+  echo "qits-release: no .baselines/$prefix directory; nothing to pull"
+  exit 0
+fi
+
+work=$(mktemp -d /tmp/qits-baselines.XXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/blobs"
+
+# Collect <hex>\t<relpath> pairs from .ref files as plain data.
+manifest="$work/manifest.tsv"
+: > "$manifest"
+(
+  cd "$QITS_WORKTREE/.baselines" || exit 1
+  find "$prefix" -type f -name '*.ref' -print | LC_ALL=C sort
+) | while IFS= read -r ref_rel; do
+  [ -n "$ref_rel" ] || continue
+  target_rel=${ref_rel%.ref}
+  case "$target_rel" in
+    '' | /* | *..* | *[!A-Za-z0-9._/@+-]*) qits_refuse "unsafe baseline path: $target_rel" ;;
+  esac
+  line=$(head -n 1 "$QITS_WORKTREE/.baselines/$ref_rel" 2>/dev/null || true)
+  digest=${line%% *}
+  hex=${digest#sha256:}
+  case "$hex" in
+    *[!0-9a-f]*) qits_refuse "invalid digest in .baselines/$ref_rel" ;;
+  esac
+  [ "${#hex}" -eq 64 ] || qits_refuse "invalid digest length in .baselines/$ref_rel"
+  printf '%s\t%s\n' "$hex" "$target_rel" >> "$manifest"
+done
+
+# 1. With the token: download each unique blob into /tmp and verify sha256.
+count=0
+cut -f1 "$manifest" | LC_ALL=C sort -u | while IFS= read -r hex; do
+  [ -n "$hex" ] || continue
+  url="https://registry.qits.$QITS_DOMAIN/artifacts/api/repositories/ci-baselines/blobs/$hex"
+  dst="$work/blobs/$hex"
+  fetch_blob() {
+    printf 'Authorization: Bearer %s\n' "$QITS_TOKEN" |
+      curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+        -H @- -o "$dst" "$url"
+  }
+  qits_retry fetch_blob || {
+    echo "qits-release: could not fetch baseline blob $hex" >&2
+    exit 1
+  }
+  got=$(sha256sum "$dst" | awk '{print $1}')
+  if [ "$got" != "$hex" ]; then
+    echo "qits-release: baseline blob $hex digest mismatch (got $got)" >&2
+    exit 1
+  fi
+  count=$((count + 1))
+done
+unset QITS_TOKEN QITS_TOKEN_SUBJECT
+
+# 2. Without the token: materialize verified blobs into the worktree.
+while IFS='	' read -r hex target_rel; do
+  [ -n "$hex" ] || continue
+  dest="$QITS_WORKTREE/$target_rel"
+  dir=$(dirname "$dest")
+  mkdir -p "$dir"
+  if [ -L "$dest" ] || [ -L "$dir" ]; then
+    qits_refuse "refusing to write baseline through symlink: $target_rel"
+  fi
+  cp "$work/blobs/$hex" "$dest"
+done < "$manifest"
+
+total=$(wc -l < "$manifest" | tr -d ' ')
+echo "qits-release: pulled $total baseline file(s) under $prefix"
