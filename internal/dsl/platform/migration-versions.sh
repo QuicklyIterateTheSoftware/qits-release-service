@@ -42,8 +42,10 @@ done <<EOF
 $here
 EOF
 if [ -n "${QITS_VERSION:-}" ] && git rev-parse --git-dir >/dev/null 2>&1; then
-  qits_retry git fetch -q "${QITS_CI_REPOSITORY_URL:?this step was told no QITS_CI_REPOSITORY_URL}" \
-    '+refs/heads/main:refs/qits/migration-check-main'
+  if ! git rev-parse --verify --quiet refs/qits/migration-check-main >/dev/null 2>&1; then
+    qits_retry git fetch -q "${QITS_CI_REPOSITORY_URL:?this step was told no QITS_CI_REPOSITORY_URL}" \
+      '+refs/heads/main:refs/qits/migration-check-main'
+  fi
   main=$(git ls-tree -r --name-only refs/qits/migration-check-main | rows)
   nl='
 '

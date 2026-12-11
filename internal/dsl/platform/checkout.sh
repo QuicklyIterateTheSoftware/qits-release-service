@@ -196,6 +196,9 @@ after_mirror=$(qits_objects)
 # --- The githost, with the token. ---
 # shellcheck disable=SC2086 # --refetch or nothing
 qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch -- "$url" "+refs/heads/$branch:$fetched" || exit 1
+if [ -n "${QITS_VERSION:-}" ]; then
+  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
+fi
 if [ -n "$mirrored" ]; then
   echo "qits-release: fetched $((after_mirror - start)) objects from the node mirror, then $(($(qits_objects) - after_mirror)) from the git host"
 elif [ -n "$qits_borrow" ]; then
