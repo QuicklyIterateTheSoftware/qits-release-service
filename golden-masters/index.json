@@ -1271,6 +1271,42 @@
       ]
     },
     {
+      "name": "a release request with a resolved review thread",
+      "slug": "a-release-request-with-a-resolved-review-thread",
+      "params": {
+        "commentId": "00000000-0000-4000-8000-000000000032",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "threadId": "00000000-0000-4000-8000-000000000031"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "setReleaseRequestThreadResolved",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved",
+          "body": {
+            "resolved": false
+          },
+          "status": 200,
+          "file": "a-release-request-with-a-resolved-review-thread/setReleaseRequestThreadResolved.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.comments[*].id"
+            ],
+            "instants": [
+              "$.startedAt",
+              "$.comments[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a release request carrying a dependency bump",
       "slug": "a-release-request-carrying-a-dependency-bump",
       "params": {

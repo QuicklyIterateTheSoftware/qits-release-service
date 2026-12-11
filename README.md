@@ -694,8 +694,8 @@ from `internal/contracts`:
     `qits:system`: a branch to open a request with (and a repository without a short slug, 409), a
     folded request with two branches (its reads, its sources' writes, withdraw, the deploy hold, a
     thread, and the 409s of an upstream override and a publish rerun), a request waiting for a
-    person's approval, one with a review thread, one carrying a dependency bump with a failed
-    automation, a pipeline runner's build, and an unknown request id (the 404 of every request
+    person's approval, one with a review thread and one with that thread resolved (opened again),
+    one carrying a dependency bump with a failed automation, a pipeline runner's build, and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

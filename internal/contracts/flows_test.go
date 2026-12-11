@@ -31,6 +31,7 @@ const (
 	stateOpen        = "a folded release request with two branches"
 	stateApproval    = "a release request waiting for approval by a person"
 	stateThread      = "a release request with a review thread"
+	stateResolved    = "a release request with a resolved review thread"
 	stateBump        = "a release request carrying a dependency bump"
 	stateMissing     = "no release request with the given id"
 	stateNoDelivery  = "a branch with no delivery"
@@ -71,14 +72,13 @@ func (s *states) flows() map[string]func() params {
 			s.passed(id, sha)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "mergedSha": sha}
 		},
-		stateThread: func() params {
-			id, sha := s.opened(branchA)
-			s.passed(id, sha)
-			thread := s.call("POST", requestPath(id)+"/threads",
-				`{"body":"Why does the handler not check the caller?","anchor":{"path":"`+threadFile+`","lineStart":3,"lineEnd":4}}`)
-			comments, _ := thread["comments"].([]any)
-			first, _ := comments[0].(map[string]any)
-			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "threadId": thread["id"], "commentId": first["id"]}
+		stateThread: s.thread,
+		// The thread of stateThread, resolved by its starter: the state a
+		// thread is opened again in (qits-3716).
+		stateResolved: func() params {
+			p := s.thread()
+			s.call("PUT", requestPath(p["requestId"].(string))+"/threads/"+p["threadId"].(string)+"/resolved", `{"resolved":true}`)
+			return p
 		},
 		stateBump: func() params {
 			s.repository(shortSlug)
@@ -105,6 +105,18 @@ func (s *states) flows() map[string]func() params {
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
 	}
+}
+
+// thread is a folded request whose build passed, with one review thread
+// anchored to threadFile, as its caller starts it.
+func (s *states) thread() params {
+	id, sha := s.opened(branchA)
+	s.passed(id, sha)
+	thread := s.call("POST", requestPath(id)+"/threads",
+		`{"body":"Why does the handler not check the caller?","anchor":{"path":"`+threadFile+`","lineStart":3,"lineEnd":4}}`)
+	comments, _ := thread["comments"].([]any)
+	first, _ := comments[0].(map[string]any)
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "threadId": thread["id"], "commentId": first["id"]}
 }
 
 // pipeline is the green build of states_test.go as the pipeline runner
