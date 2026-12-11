@@ -618,13 +618,20 @@ const containerIdle = 2 * time.Minute
 // gated says nothing of a request can run because a gate holds it: the
 // next step of each worktree waits at a gate (gateWait; the steps after it
 // wait for it), or no step is live (the approval of a release not given
-// yet, the request done). A step that waits for memory, for its turn or for
-// a preparer command keeps the container.
-func gated(live []store.ReleaseStepRun) bool {
+// yet, the request done), or every queued step is one that cannot start
+// (stuck: its request CONFLICTED or SOURCE_MISSING, its worktree left or
+// moved on, its volume not held; the step pass starts none of them). A step
+// that waits for memory, for its turn or for a preparer command keeps the
+// container, and so does every step that is not queued: a running step is
+// never cut.
+func gated(live []store.ReleaseStepRun, stuck func(store.ReleaseStepRun) bool) bool {
 	next := map[int64]store.ReleaseStepRun{}
 	for _, st := range live {
 		if st.State != StepQueued {
 			return false
+		}
+		if stuck(st) {
+			continue
 		}
 		if n, ok := next[st.WorktreeID]; !ok || st.Generation > n.Generation ||
 			st.Generation == n.Generation && st.Position < n.Position {
@@ -639,8 +646,39 @@ func gated(live []store.ReleaseStepRun) bool {
 	return true
 }
 
+// stuck answers whether a queued step of the request can never start as
+// things stand: advance starts no step while the volume is not held, of a
+// worktree that left, of a move its worktree moved past, or of a worktree
+// its request's state does not run (worktreeRunnable: a CONFLICTED request
+// runs nothing of its fold until it folds again). Such a step holds no
+// container (qits-3740: qplam-rr-12, CONFLICTED, kept rel-qplam-rr-12-c6
+// for hours on qits-laptop with two automation publish steps queued, and
+// every other request container there queued for its memory); a new fold
+// asks for a new one.
+func (p *pipeline) stuck(ctx context.Context, requestID string, v store.ReleaseVolume) (func(store.ReleaseStepRun) bool, error) {
+	q := p.s.queries()
+	r, err := q.GetRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	worktrees, err := q.ListWorktrees(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]store.ReleaseWorktree, len(worktrees))
+	for _, w := range worktrees {
+		byID[w.ID] = w
+	}
+	return func(st store.ReleaseStepRun) bool {
+		w, ok := byID[st.WorktreeID]
+		return v.State != VolumeHeld || !ok || w.State == Left || st.Generation < w.Generation ||
+			!worktreeRunnable(w.Kind, r.State)
+	}, nil
+}
+
 // barriers ends the containers that met a real barrier: a gate holds
-// everything of their request (gated), for containerIdle. (A newer fold, or a step of another image, ends the
+// everything of their request, or nothing of it can start (gated), for
+// containerIdle. (A newer fold, or a step of another image, ends the
 // container when its next step asks for one: container.)
 // A container the target ended is marked ended. Memory no command needs is
 // given back.
@@ -697,7 +735,11 @@ func (p *pipeline) barriers(ctx context.Context) error {
 				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}
-		if !gated(live) {
+		stuck, err := p.stuck(ctx, row.RequestID, v)
+		if err != nil {
+			return err
+		}
+		if !gated(live, stuck) {
 			if row.IdleSince != nil {
 				if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: row.ID, UpdatedAt: p.s.now()}); err != nil {
 					return err

@@ -486,6 +486,65 @@ func TestAContainerEndsWhileAGateHoldsTheBuild(t *testing.T) {
 	}
 }
 
+// A request that cannot run (CONFLICTED: its next steps are queued and the
+// step pass starts none of them) gives its container back after its idle
+// time, and keeps its volume; a running step is never cut for it, and the
+// next fold takes a new container (qits-3740).
+func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	// fetch runs past the idle time, within its own limit.
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(
+		stepsWith("while [ ! -f /workspace/go ]; do sleep 0.05; done"), "timeout: 60", "timeout: 3600", 1))
+	r, _ := f.folded()
+	id := r.ID
+	c := f.clock()
+	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.setState(id, requests.Conflicted, nil)
+
+	// A running step keeps the container, however long the request has
+	// been conflicted.
+	f.pass()
+	c.add(3 * time.Minute)
+	f.pass()
+	c.add(3 * time.Minute)
+	f.pass()
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+		t.Fatalf("a container with a running step was ended: %+v", cs)
+	}
+	if s := f.step(id, checkout.KindFold, "fetch"); s.State != checkout.StepRunning || s.Attempt != 1 {
+		t.Fatalf("the running step was cut: %+v", s)
+	}
+	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the fetch is done", f.stepIs(id, "fetch", checkout.StepSucceeded))
+	if s := f.step(id, checkout.KindFold, "build"); s.State != checkout.StepQueued {
+		t.Fatalf("a conflicted request started a step: %+v", s)
+	}
+
+	// Nothing of it can start now: the container goes after its idle time.
+	f.pass()
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+		t.Fatalf("ended before its idle time: %+v", cs)
+	}
+	c.add(3 * time.Minute)
+	f.pass()
+	if cs := requestContainers(tgt); cs[0].State != target.Ended {
+		t.Fatalf("a conflicted request kept its container: %+v", cs)
+	}
+	if v := f.view(id).Volume; v == nil || v.State != checkout.VolumeHeld {
+		t.Fatalf("the volume went with the container: %+v", v)
+	}
+
+	// It folds again: a new container runs the new fold.
+	f.fold(f.request(id), requests.Folded, nil)
+	f.until("the new fold is ready", f.all(id, checkout.Ready))
+	if tgt.Starts() != 2 {
+		t.Fatalf("%d containers", tgt.Starts())
+	}
+}
+
 // A target that runs as many commands as it may (EXEC_BUSY, EXEC_LIMIT)
 // keeps the command waiting; it runs later, in the same attempt.
 func TestABusyTargetKeepsTheCommandWaiting(t *testing.T) {
