@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -629,10 +630,52 @@ func TestParseManifestRefusesWhatAStepIsNotTold(t *testing.T) {
 	for _, raw := range []string{"{", `{"version":"x","goVersion":"v0.20260101.1"}`,
 		`{"version":"2026.1.1","goVersion":"v0.20260101.1","artifacts":[{"id":"a1","type":"go","name":"x","module":"qits.d/x","path":".","files":["../x"]}]}`,
 		`{"version":"2026.1.1","goVersion":"v0.20260101.1","artifacts":[{"id":"a1","type":"rpm","name":"x","path":"."}]}`,
+		"gz:!!!not-base64!!!",
+		"gz:AAAA",
 		strings.Repeat("x", MaxManifest+1)} {
 		if _, err := ParseManifest(raw); err == nil {
 			t.Fatalf("%.80s was taken", raw)
 		}
+	}
+}
+
+func TestEncodeAndParseLargeBoundManifest(t *testing.T) {
+	files := make([]string, 220)
+	tags := make(map[string]string, len(files))
+	for i := range files {
+		name := fmt.Sprintf("a-very-descriptive-provider-state-name-%03d/operationNameWithLongPath-%03d.json", i, i)
+		files[i] = name
+		tags[name] = mustHex([]byte(name))
+	}
+	m := Manifest{
+		Version:   version,
+		GoVersion: goVersion,
+		Artifacts: []Artifact{
+			{ID: "a1", Type: TypeMaven, Name: "eu.wohlben.qits:qits-system-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-system", Files: files, Tag: tags},
+			{ID: "a2", Type: TypeNpm, Name: "@qits/system-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-system", Files: files, Tag: tags},
+			{ID: "a3", Type: TypeGo, Name: "qits-system-golden-masters", Module: "qits.example.org/qits-system-golden-masters", Path: "golden-masters", ContractKind: ContractKindGoldenMasters, ContractApp: "qits-system", Files: files, Tag: tags},
+		},
+	}
+	plain, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain) <= MaxManifest {
+		t.Fatalf("expected plain manifest > %d bytes, got %d", MaxManifest, len(plain))
+	}
+	encoded, err := EncodeManifest(m)
+	if err != nil {
+		t.Fatalf("EncodeManifest failed: %v", err)
+	}
+	if !strings.HasPrefix(encoded, manifestGzipPrefix) || len(encoded) > MaxManifest {
+		t.Fatalf("expected gz:-prefixed manifest <= %d bytes, got len=%d prefix=%q", MaxManifest, len(encoded), encoded[:min(10, len(encoded))])
+	}
+	parsed, err := ParseManifest(encoded)
+	if err != nil {
+		t.Fatalf("ParseManifest failed: %v", err)
+	}
+	if len(parsed.Artifacts) != 3 || len(parsed.Artifacts[0].Tag) != len(files) {
+		t.Fatalf("round-trip mismatch: %d artifacts", len(parsed.Artifacts))
 	}
 }
 

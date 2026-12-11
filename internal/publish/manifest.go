@@ -14,11 +14,15 @@
 package publish
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -104,8 +108,15 @@ type Blocked struct {
 // The step environment the manifest travels in.
 const (
 	EnvManifest = "QITS_PUBLISH_MANIFEST"
-	// MaxManifest bounds it: a bigger one is refused before the step.
+	// MaxManifest bounds the encoded value in the step's environment (below
+	// Linux's 128 KiB MAX_ARG_STRLEN): a bigger one is refused before the step.
 	MaxManifest = 96 << 10
+	// MaxManifestJSON bounds the uncompressed manifest JSON (qits-3766): large
+	// golden-master sets bound with per-file SHA-256 digests exceed 96 KiB as
+	// plain JSON and travel gzip+base64 encoded with manifestGzipPrefix.
+	MaxManifestJSON = 1 << 20
+
+	manifestGzipPrefix = "gz:"
 )
 
 // FilesOf are the release directory's files of a, in order.
@@ -288,8 +299,8 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		m.Artifacts = sorted
 	}
 	raw, _ := json.Marshal(m)
-	if len(raw) > MaxManifest {
-		return m, nil, fmt.Errorf("the release's manifest is %d bytes, more than a step is told (%d)", len(raw), MaxManifest)
+	if len(raw) > MaxManifestJSON {
+		return m, nil, fmt.Errorf("the release's manifest is %d bytes, more than a step is told (%d)", len(raw), MaxManifestJSON)
 	}
 	return m, blocked, nil
 }
@@ -453,6 +464,37 @@ func omitted(p string, nested map[string]bool) bool {
 	return false
 }
 
+// EncodeManifest serializes m for EnvManifest. Small manifests travel as plain
+// JSON; manifests larger than MaxManifest (e.g. after Bind populates per-file
+// SHA-256 digests across multiple golden-master packages) travel gzip+base64
+// encoded with manifestGzipPrefix so EnvManifest stays well below Linux's
+// single-argument limit.
+func EncodeManifest(m Manifest) (string, error) {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("marshal manifest: %w", err)
+	}
+	if len(raw) > MaxManifestJSON {
+		return "", fmt.Errorf("the release's manifest is %d bytes, more than a step is told (%d)", len(raw), MaxManifestJSON)
+	}
+	if len(raw) <= MaxManifest {
+		return string(raw), nil
+	}
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	if _, err := gw.Write(raw); err != nil {
+		return "", fmt.Errorf("compress manifest: %w", err)
+	}
+	if err := gw.Close(); err != nil {
+		return "", fmt.Errorf("compress manifest: %w", err)
+	}
+	encoded := manifestGzipPrefix + base64.StdEncoding.EncodeToString(buf.Bytes())
+	if len(encoded) > MaxManifest {
+		return "", fmt.Errorf("the release's manifest is %d bytes encoded, more than a step is told (%d)", len(encoded), MaxManifest)
+	}
+	return encoded, nil
+}
+
 // ParseManifest reads a manifest from a step's environment and checks it
 // again: a step trusts no value it was not checked for.
 func ParseManifest(raw string) (Manifest, error) {
@@ -460,7 +502,27 @@ func ParseManifest(raw string) (Manifest, error) {
 	if len(raw) > MaxManifest {
 		return m, errors.New("the manifest is larger than a step is told")
 	}
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+	payload := []byte(raw)
+	if strings.HasPrefix(raw, manifestGzipPrefix) {
+		compressed, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(raw, manifestGzipPrefix))
+		if err != nil {
+			return m, fmt.Errorf("the manifest is not valid base64: %v", err)
+		}
+		gr, err := gzip.NewReader(bytes.NewReader(compressed))
+		if err != nil {
+			return m, fmt.Errorf("the manifest is not valid gzip: %v", err)
+		}
+		defer gr.Close()
+		decompressed, err := io.ReadAll(io.LimitReader(gr, MaxManifestJSON+1))
+		if err != nil {
+			return m, fmt.Errorf("the manifest could not be decompressed: %v", err)
+		}
+		if len(decompressed) > MaxManifestJSON {
+			return m, errors.New("the manifest is larger than a step is told")
+		}
+		payload = decompressed
+	}
+	if err := json.Unmarshal(payload, &m); err != nil {
 		return m, fmt.Errorf("the manifest is not JSON: %v", err)
 	}
 	if !versionRule.MatchString(m.Version) || !goVerRule.MatchString(m.GoVersion) {
