@@ -285,8 +285,13 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
 	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.Domain)
-	if err != nil || len(blocked) > 0 {
+	if err != nil {
 		return m, blocked, tree, err
+	}
+	for _, b := range blocked {
+		if !(b.Type == "docker" && b.Reason == publish.ImageBlocked) {
+			return m, blocked, tree, nil
+		}
 	}
 	err = publish.Bind(&m, func(p string) ([]byte, error) {
 		b, err := s.file(ctx, r.RepoID, sha, p)
@@ -297,7 +302,7 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 	})
 	m.CommitSha = sha
 	m.Repository = text(r.RepoName)
-	return m, nil, tree, err
+	return m, blocked, tree, err
 }
 
 // noPackageArtifacts reports whether a release worktree's tag declares no

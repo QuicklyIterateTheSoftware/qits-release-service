@@ -12,6 +12,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -572,5 +573,47 @@ func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
 	// Asking Publish again stays idempotent and starts no third lease.
 	if again, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || again.State != requests.PhasePassed {
 		t.Fatalf("second Publish after success: %+v %v", again, err)
+	}
+}
+
+// When release.yml declares both a docker image (handled by SystemImageBuilds)
+// and a contract/package artifact, manifest() must still Bind tag digests so
+// stage artifacts receives a valid manifest and ParseManifest accepts it.
+func TestSystemImageBuildsBindsManifestWithDockerAndPacts(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &checkout.SystemImageBuilds{
+		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+	}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml",
+		"artifacts:\n  - { type: docker, name: qits/x }\ncontracts:\n  application: qits-x\n  pacts:\n    qits-idp-service: { packages: [maven] }\n")
+	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
+	f.repo.Commit(r.FoldBranch, "pacts/qits-x_qits-idp-service.json", `{"consumer":{"name":"qits-x"},"provider":{"name":"qits-idp-service"},"interactions":[]}`)
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, false)
+	gitserver.Git(t, f.repo.Bare(), "tag", relVersion, sha)
+
+	var stageManifest string
+	f.until("stage artifacts lease receives bound manifest", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range f.sys.leaseList() {
+			if raw := l.Env[publish.EnvManifest]; raw != "" {
+				stageManifest = raw
+				return true
+			}
+		}
+		return false
+	})
+	m, err := publish.ParseManifest(stageManifest)
+	if err != nil {
+		t.Fatalf("ParseManifest failed on stage manifest: %v\nraw: %s", err, stageManifest)
+	}
+	if len(m.Artifacts) != 1 || m.Artifacts[0].ContractKind != publish.ContractKindPacts || len(m.Artifacts[0].Tag) != 1 {
+		t.Fatalf("expected 1 bound pact artifact, got: %+v", m.Artifacts)
 	}
 }
