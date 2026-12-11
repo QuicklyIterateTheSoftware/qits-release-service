@@ -41,6 +41,7 @@ type gitGithost struct {
 	repo *gitserver.Repo
 	// siblings are the project's other repositories, by githost id.
 	siblings       map[string]sibling
+	archetype      string
 	t              testing.TB
 	mu             sync.Mutex
 	down           bool
@@ -148,9 +149,14 @@ func (g *gitGithost) ProjectRepositories(context.Context, string) ([]githost.Rep
 		return nil, err
 	}
 	name := "qits-x"
-	out := []githost.Repository{{ID: "repo-old", Name: &name, Archived: true}, {ID: "repo-1", Name: &name}}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	var arch *string
+	if g.archetype != "" {
+		a := g.archetype
+		arch = &a
+	}
+	out := []githost.Repository{{ID: "repo-old", Name: &name, Archived: true}, {ID: "repo-1", Name: &name, Archetype: arch}}
 	for _, id := range slices.Sorted(maps.Keys(g.siblings)) {
 		out = append(out, githost.Repository{ID: id, Name: &[]string{g.siblings[id].name}[0], Archived: g.siblings[id].archived})
 	}
@@ -310,12 +316,16 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 		return system.Lease{}, f.startErr
 	}
 	f.n++
+	slotType := "RELEASE"
+	if l.ImageBuild != nil {
+		slotType = "IMAGE_BUILD"
+	}
 	lease := &system.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: l.OwnerRef, State: system.Queued, TargetID: "target-1",
-		WorkKey: l.WorkKey, SlotType: "RELEASE"}
+		WorkKey: l.WorkKey, SlotType: slotType}
 	f.leases[lease.ID] = lease
 	f.order = append(f.order, lease.ID)
 	f.started = append(f.started, l)
-	if f.run {
+	if f.run && l.ImageBuild == nil {
 		lease.State = system.Running
 		f.running++
 		f.most = max(f.most, f.running)

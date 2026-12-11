@@ -357,6 +357,12 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 				if !build && st.Owner == dsl.OwnerPlatform && st.Name == dsl.DeployedPactsStep {
 					continue
 				}
+				// When a platform image builder is wired, buildkit publish steps
+				// run as platform-owned IMAGE_BUILD leases (s.images) rather than
+				// in-container buildctl scripts (qits-3379).
+				if kind == KindRelease && ph.Phase == dsl.Publish && st.Buildkit && s.Builds != nil {
+					continue
+				}
 				steps = append(steps, st)
 			}
 		}
@@ -600,6 +606,17 @@ func (s *Service) submodules(ctx context.Context, r store.ReleaseRequest, sha st
 		if repos == nil {
 			if repos, err = s.liveRepositories(ctx, r); err != nil {
 				return nil, err
+			}
+		}
+		// A project wrapper repository (Archetype == "PROJECT", e.g. qits-qits)
+		// declares every estate component in .gitmodules as estate pins; its
+		// release checks inspect .gitmodules and gitlinks directly and never
+		// materialize the estate's submodules.
+		if at.depth == 1 {
+			for _, row := range repos {
+				if row.ID == r.RepoID && row.Archetype != nil && *row.Archetype == "PROJECT" {
+					return nil, nil
+				}
 			}
 		}
 		for _, path := range slices.Sorted(maps.Keys(manifest)) {

@@ -223,3 +223,32 @@ func TestSubmoduleReadsAreBounded(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// A project wrapper repository (Archetype == "PROJECT", e.g. qits-qits)
+// declares estate pins in .gitmodules and never checks out its submodules
+// during a release pipeline.
+func TestProjectWrapperChecksOutNoSubmodules(t *testing.T) {
+	f := newFixture(t)
+	f.gh.archetype = "PROJECT"
+	webui := f.sibling("repo-webui", "webui")
+	pin := webui.Head("main")
+	var paths []string
+	for i := 0; i < 25; i++ {
+		paths = append(paths, fmt.Sprintf("components/c%02d/repo", i), "webui")
+	}
+	f.repo.Commit("main", ".gitmodules", gitmodules(paths...))
+	for i := 0; i < 25; i++ {
+		f.repo.Gitlink("main", fmt.Sprintf("components/c%02d/repo", i), pin)
+	}
+	r, _ := f.folded()
+	f.pass()
+	w := f.worktree(r.ID, checkout.KindFold)
+	for _, s := range f.steps(r.ID) {
+		if s.WorktreeID == w.ID && strings.HasPrefix(s.Step, "submodule ") {
+			t.Fatalf("wrapper repository unexpectedly planned submodule step: %+v", s)
+		}
+	}
+	if f.gh.submoduleReads != 0 {
+		t.Fatalf("wrapper repository performed %d submodule reads, want 0", f.gh.submoduleReads)
+	}
+}
