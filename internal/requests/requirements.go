@@ -97,9 +97,16 @@ func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []
 }
 
 // readRequirements reads the requirements of r's fold at sha from the
-// githost: the repository's settings at main, and what the fold changes
-// against what it was folded onto.
+// githost: the repository's settings at main, the project wrapper's
+// front_desk.delivery.approves (when delivery is enabled), and what the fold
+// changes against what it was folded onto.
 func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, sha string) ([]Requirement, error) {
+	projectRepos, reposErr := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+	if reposErr != nil {
+		s.log().Warn("the project's repositories could not be read; desk approval policy is not read", "project", r.ProjectID, "error", reposErr)
+	}
+	deskApproves := s.deskApprovesOf(ctx, projectRepos)
+
 	var reqs []Requirement
 	manual, err := s.manualReview(ctx, r)
 	if err != nil {
@@ -107,7 +114,7 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 	}
 	if manual {
 		reqs = append(reqs, Requirement{ID: reqManualReview, Reason: "the repository asks a person to review every release (" + repositorySettings + ")",
-			Admits: []string{rolePerson}, Position: 100})
+			Admits: admitDesk([]string{rolePerson}, deskApproves[reqManualReview]), Position: 100})
 	}
 	heads, err := s.headsOf(ctx, r.ID, sha)
 	if err != nil {
@@ -138,32 +145,127 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 		return out
 	}
 	// A cut-off list may hide any path: fail closed, as Java's display
-	// reading does, with a person's review.
+	// reading does, with a person's review (never desk on a cut-off list).
 	if touched := under(configDir); len(touched) > 0 || changes.Truncated {
 		if changes.Truncated {
 			touched = append(touched, "(the list of changes is cut off)")
 		}
 		reqs = append(reqs, Requirement{ID: reqConfigDirectory, Reason: "changes " + configDir + ", which decides how the repository releases",
-			Admits: []string{rolePerson}, Detail: touched, Position: 200})
+			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Position: 200})
 	}
 	if len(paths) == 0 && !changes.Truncated {
 		reqs = append(reqs, Requirement{ID: reqNoChanges, Reason: "the fold adds nothing to " + r.MainBranch,
-			Admits: []string{rolePerson}, Position: 400})
+			Admits: admitDesk([]string{rolePerson}, deskApproves[reqNoChanges]), Position: 400})
 	}
 	if touched := under(goldenMastersDir); len(touched) > 0 || changes.Truncated {
-		name := r.ShortSlug
-		if r.RepoName != nil {
-			name = *r.RepoName
+		if s.needsContractReview(ctx, r, projectRepos, reposErr, changes.Truncated) {
+			name := r.ShortSlug
+			if r.RepoName != nil {
+				name = *r.RepoName
+			}
+			reqs = append(reqs, Requirement{ID: reqContractPrefix + name,
+				Reason: "changes the golden masters other projects' consumers build their pacts from; this service cannot tell which, so a person reviews it",
+				Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves["contract"]), ExcludesAuthors: true, Detail: touched, Position: 500})
 		}
-		reqs = append(reqs, Requirement{ID: reqContractPrefix + name,
-			Reason: "changes the golden masters other projects' consumers build their pacts from; this service cannot tell which, so a person reviews it",
-			Admits: []string{rolePerson}, ExcludesAuthors: true, Detail: touched, Position: 500})
 	}
 	more, err := s.automations().Requirements(ctx, r, sha, paths)
 	if err != nil {
 		return nil, err
 	}
+	if deskApproves["automation"] {
+		for i := range more {
+			if strings.HasPrefix(more[i].ID, "automation:") {
+				more[i].Admits = admitDesk(more[i].Admits, true)
+			}
+		}
+	}
 	return append(reqs, more...), nil
+}
+
+// admitDesk appends roleDeskA to admits when allow is true and it is not
+// already present.
+func admitDesk(admits []string, allow bool) []string {
+	if allow && !slices.Contains(admits, roleDeskA) {
+		return append(admits, roleDeskA)
+	}
+	return admits
+}
+
+// deskApprovesOf reads front_desk.delivery.approves from the project wrapper's
+// .config/qits/project.yml when front_desk.delivery.enabled is true (matching
+// Java ProjectConfig.DeliverySettings). Missing, disabled, or unreadable
+// config returns an empty set (fail closed: person-only).
+func (s *Service) deskApprovesOf(ctx context.Context, projectRepos []githost.Repository) map[string]bool {
+	out := map[string]bool{}
+	var wrapper *githost.Repository
+	for i := range projectRepos {
+		if projectRepos[i].Archetype != nil && *projectRepos[i].Archetype == "PROJECT" {
+			wrapper = &projectRepos[i]
+			break
+		}
+	}
+	if wrapper == nil {
+		return out
+	}
+	content, err := s.Githost.File(ctx, wrapper.ID, wrapper.Main(), projectSettings)
+	if err != nil {
+		if !errors.Is(err, githost.ErrNotFound) {
+			s.log().Warn("the project's config could not be read; desk approval policy is not read", "repository", wrapper.ID, "error", err)
+		}
+		return out
+	}
+	var doc struct {
+		FrontDesk struct {
+			Delivery struct {
+				Enabled  bool     `yaml:"enabled"`
+				Approves []string `yaml:"approves"`
+			} `yaml:"delivery"`
+		} `yaml:"front_desk"`
+	}
+	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+		s.log().Warn("the project's config does not parse; desk approval policy is not read", "repository", wrapper.ID, "error", err)
+		return out
+	}
+	if !doc.FrontDesk.Delivery.Enabled {
+		return out
+	}
+	for _, name := range doc.FrontDesk.Delivery.Approves {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// needsContractReview reports whether a golden-masters change may affect a
+// consumer outside the request's own project (Java ContractChangeSource:
+// same-project consumers add nothing because CI verifies their pacts).
+// Fails closed (returns true) when changes were truncated, project repos could
+// not be read, or the downstream closure is unknown.
+func (s *Service) needsContractReview(ctx context.Context, r store.ReleaseRequest, projectRepos []githost.Repository, reposErr error, truncated bool) bool {
+	if truncated || reposErr != nil {
+		return true
+	}
+	down, err := s.downstream().Of(ctx, r.RepoID)
+	if err != nil {
+		return true
+	}
+	inProject := make(map[string]bool, len(projectRepos))
+	for _, repo := range projectRepos {
+		if repo.Name != nil && *repo.Name != "" {
+			inProject[*repo.Name] = true
+		}
+		if repo.ID != "" {
+			inProject[repo.ID] = true
+		}
+	}
+	for _, name := range down {
+		if !inProject[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // manualReview reads manual-review: true from the repository's

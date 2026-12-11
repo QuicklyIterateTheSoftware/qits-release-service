@@ -603,3 +603,56 @@ func TestRerunAndDecisionsAreBoundToTheProject(t *testing.T) {
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, stranger)
 	refusal(t, err, http.StatusForbidden, "own project")
 }
+
+// When the project wrapper's .config/qits/project.yml enables front_desk.delivery
+// and lists requirements in approves, the project's delivery desk is admitted to
+// satisfy them once the build is green, while still refused on decline.
+func TestDeskApprovalPolicy(t *testing.T) {
+	_, s, gh, rel := gated(t)
+	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", Name: "qits-qits", Archetype: "PROJECT"})
+	gh.SetFile("w", ".config/qits/project.yml", "front_desk:\n  delivery:\n    enabled: true\n    approves: [manual-review, config-directory, contract, automation, no-changes]\n")
+	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
+	s.Automations = &automations{
+		gate: requests.Gate{State: requests.GatePassed},
+		reqs: []requests.Requirement{{ID: "automation:entity-diagram", Reason: "Entity diagram changed", Admits: []string{"person", "agent"}, Position: 600}},
+	}
+	s.Downstream = downstream{repo: {"other-project-consumer"}}
+	gh.PushFiles(repo, "ticket/qits-1", ".config/qits/release.yml", "golden-masters/index.json")
+
+	v := open(t, s, "ticket/qits-1").Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if len(v.ApprovalRequirements) != 4 {
+		t.Fatalf("got %d requirements, want 4: %+v", len(v.ApprovalRequirements), v.ApprovalRequirements)
+	}
+	for _, r := range v.ApprovalRequirements {
+		if !slices.Contains(r.Admits, "desk") {
+			t.Fatalf("requirement %s does not admit desk: %+v", r.ID, r.Admits)
+		}
+	}
+	// Desk still cannot decline.
+	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, *v.MergedSha, nil, desk)
+	refusal(t, err, http.StatusForbidden, "does not decline")
+	// Desk approves every requirement on the green fold.
+	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	if err != nil || v.State != requests.Ready || rel.count() != 1 {
+		t.Fatalf("desk approve failed: err=%v state=%s releases=%d", err, v.State, rel.count())
+	}
+}
+
+// Same-project golden-masters changes (where every downstream consumer belongs
+// to the request's own project, or there are none) emit no contract:*
+// requirement, matching Java ContractChangeSource.
+func TestSameProjectGoldenMastersNeedsNoContractApproval(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "qits-consumer-service", Archetype: "SERVICE"})
+	s.Downstream = downstream{repo: {"qits-consumer-service"}}
+	gh.PushFiles(repo, "ticket/qits-1", "golden-masters/index.json")
+
+	v := open(t, s, "ticket/qits-1").Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if len(v.ApprovalRequirements) != 0 || v.State != requests.Ready {
+		t.Fatalf("expected no contract requirement for same-project consumer: state=%s reqs=%+v", v.State, v.ApprovalRequirements)
+	}
+}

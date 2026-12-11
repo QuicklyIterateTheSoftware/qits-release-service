@@ -22,9 +22,9 @@ import (
 //   - An approval needs the fold's build verdict GREEN, read in the
 //     transaction that records it; Java takes one before the build.
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
-//   - The delivery desk is admitted by no requirement: Java admits it where
-//     the project's front_desk.delivery.approves says (AP:262-339,
-//     DeskApprovalPolicy), which is not ported. A desk's approval is 403.
+//   - The delivery desk is admitted where the project wrapper's .config/qits/project.yml
+//     enables front_desk.delivery and lists the requirement in approves (matching Java
+//     ProjectConfig.DeliverySettings). A desk's decline is always 403.
 
 // decidable are the states a fold may be decided in (Java UNRELEASED less
 // READY, RRR:54-60); READY and WITHDRAWN answer 409.
@@ -139,7 +139,7 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 				admitted = append(admitted, req)
 			}
 		}
-		if len(admitted) == 0 && decision == DecisionDeclined && c.deskOf() != "" {
+		if decision == DecisionDeclined && c.deskOf() != "" {
 			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
 		}
 		if len(admitted) == 0 {
