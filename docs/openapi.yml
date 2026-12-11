@@ -376,7 +376,10 @@ components:
         excludesAuthors:
           type: boolean
         detail:
-          type: string
+          type: array
+          description: "What made the requirement, one entry each: the changed paths it covers, or the unresolved review threads. Never null; an empty list when there is nothing to name."
+          items:
+            type: string
         satisfied:
           type: boolean
         satisfiedBy:
@@ -1072,6 +1075,10 @@ components:
           type: boolean
         explicitJoin:
           type: boolean
+        headSha:
+          type: string
+          nullable: true
+          description: "The branch's commit in the last fold that used it (new; Java's DTO has none)."
     ReleaseRequestSourceMoveDto:
       type: object
       properties:
