@@ -514,7 +514,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// The same provider, the same reason: the publish step's uploads and
 		// content-hash reads (the qits CLI's). internal/publish's own tests
 		// pin each path, header and answer against a fake store.
-		"internal/publish.registry.do": "qits-artifacts publishes no Go golden masters for its publish APIs",
+		"internal/publish.registry.do":            "qits-artifacts publishes no Go golden masters for its publish APIs",
+		"internal/publish.registry.doWithHeaders": "qits-artifacts publishes no Go golden masters for its publish APIs",
 		// The image registry's manifest API (a HEAD on /v2/<name>/manifests/<tag>)
 		// is the OCI distribution protocol, served by qits-artifacts, which
 		// publishes no Go golden masters. internal/imagepins' own tests pin
