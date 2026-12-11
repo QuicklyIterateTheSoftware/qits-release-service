@@ -2,6 +2,7 @@ package requests_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -491,5 +492,79 @@ func TestParallelOpens(t *testing.T) {
 	l, _ := s.List(ctx, repo, "all")
 	if len(l) != 1 || len(l[0].Sources) != 11 || l[0].State != requests.Folded {
 		t.Fatalf("%d requests: %+v", len(l), l)
+	}
+}
+
+// An archived repository refuses open, dependency-bump, join and move with
+// 409 REPOSITORY_ARCHIVED naming the repository; non-archived repositories
+// are unaffected, and withdrawing an existing request still works.
+func TestArchivedRepositoryRefuses(t *testing.T) {
+	_, s, gh := setup(t)
+	s.Domain = "wohlben.eu"
+
+	refusedArchived := func(t *testing.T, err error, repoName string) {
+		t.Helper()
+		var p *requests.Problem
+		if !errors.As(err, &p) || p.Status != http.StatusConflict || p.Code != requests.RepositoryArchived || !strings.Contains(p.Message, repoName) {
+			t.Fatalf("got %v, want 409 %s naming %q", err, requests.RepositoryArchived, repoName)
+		}
+	}
+
+	changes := json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.20261204.1","to":"v0.20261204.2"}]`)
+
+	gh.AddRepository(testkit.Repo{ID: "r-arch", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-old-service", ShortSlug: "old", Archived: true})
+	gh.Push("r-arch", "ticket/qits-1")
+	_, err := s.Open(ctx, "r-arch", "ticket/qits-1", "", system)
+	refusedArchived(t, err, "qits-old-service")
+	_, err = s.AskBump(ctx, "r-arch", "main", "", changes, system)
+	refusedArchived(t, err, "qits-old-service")
+	if l, _ := s.List(ctx, "r-arch", "all"); len(l) != 0 {
+		t.Fatalf("archived repo opened requests: %+v", l)
+	}
+
+	// An archived repository without a name or short slug still reports
+	// REPOSITORY_ARCHIVED (naming its id), not NO_SHORT_SLUG.
+	gh.AddRepository(testkit.Repo{ID: "r-arch-id", ProjectID: "p1", Archived: true})
+	_, err = s.Open(ctx, "r-arch-id", "ticket/qits-1", "", system)
+	refusedArchived(t, err, "r-arch-id")
+
+	// Non-archived repository opens and joins normally.
+	open(t, s, branch(gh, "ticket/qits-1"))
+	if _, err := s.Join(ctx, repo, "ci-rr-1", branch(gh, "ticket/qits-2"), "", system); err != nil {
+		t.Fatalf("join non-archived: %v", err)
+	}
+
+	// Once archived, open, bump, join and move on the open request are refused.
+	gh.SetArchived(repo, true)
+	_, err = s.Open(ctx, repo, branch(gh, "ticket/qits-3"), "", system)
+	refusedArchived(t, err, "qits-ci-service")
+	_, err = s.AskBump(ctx, repo, "main", "", changes, system)
+	refusedArchived(t, err, "qits-ci-service")
+	_, err = s.Join(ctx, repo, "ci-rr-1", "ticket/qits-3", "", system)
+	refusedArchived(t, err, "qits-ci-service")
+	_, err = s.Move(ctx, repo, "ci-rr-1", "ticket/qits-2", "later", system)
+	refusedArchived(t, err, "qits-ci-service")
+
+	got, err := s.Get(ctx, repo, "ci-rr-1")
+	if err != nil || !slices.Equal(sources(got), []string{"main", "ticket/qits-1", "ticket/qits-2"}) {
+		t.Fatalf("sources changed after archived refusal: %v %+v", err, got)
+	}
+	if l, _ := s.List(ctx, repo, "all"); len(l) != 1 {
+		t.Fatalf("move minted request on archived repo: %+v", l)
+	}
+
+	// Withdrawing an existing open request on an archived repo is still allowed.
+	if w, err := s.Withdraw(ctx, repo, "ci-rr-1", "repo archived", system); err != nil || w.State != requests.Withdrawn {
+		t.Fatalf("withdraw on archived repo: %v %+v", err, w)
+	}
+
+	// Unarchiving restores normal open and join behavior.
+	gh.SetArchived(repo, false)
+	a, err := s.Open(ctx, repo, "ticket/qits-3", "", system)
+	if err != nil || a.Placement.Outcome != requests.Created {
+		t.Fatalf("open after unarchive: %v %+v", err, a)
+	}
+	if j, err := s.Join(ctx, repo, a.Request.ID, branch(gh, "ticket/qits-4"), "", system); err != nil || j.Placement.Outcome != requests.Joined {
+		t.Fatalf("join after unarchive: %v %+v", err, j)
 	}
 }
