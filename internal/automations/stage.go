@@ -282,7 +282,7 @@ func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreR
 			return nil
 		}
 		if d.IsDir() {
-			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
+			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || (rules.Kind == "screenshot-baselines" && p == ".baselines") || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
 				return fs.SkipDir
 			}
 			return nil

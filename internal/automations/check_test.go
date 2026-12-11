@@ -121,6 +121,25 @@ func TestTheManifestsLimits(t *testing.T) {
 	if _, err := Manifest(k, all); err == nil || !strings.Contains(err.Error(), "more screenshot-baselines output") {
 		t.Fatal(err)
 	}
+	// .baselines/ blob-store references are skipped so repositories with thousands of .ref files
+	// stay under the manifest limit (qits-3382).
+	var withRefs githost.Changes
+	for i := range 2000 {
+		withRefs.Files = append(withRefs.Files, githost.FileChange{
+			Path:    ".baselines/src/__screenshots__/" + strings.Repeat("x", 40) + string(rune('a'+i%26)) + "/" + strings.Repeat("y", i%7) + ".png.ref",
+			NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("b", 40)),
+		})
+	}
+	withRefs.Files = append(withRefs.Files, githost.FileChange{
+		Path: "src/testing/browser/renderer.txt", NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("a", 40)),
+	})
+	got, err := Manifest(k, withRefs)
+	if err != nil {
+		t.Fatalf("Manifest with .baselines/ refs failed: %v", err)
+	}
+	if strings.Contains(got, ".baselines/") || !strings.Contains(got, "src/testing/browser/renderer.txt") {
+		t.Fatalf("unexpected manifest: %q", got)
+	}
 }
 
 // Planted attacks on the QA check: the worktree is the build's, so a
