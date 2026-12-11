@@ -71,7 +71,7 @@ script:
     (cd "$dir" && go mod download)
   done
 
-## phase build (6 steps)
+## phase build (7 steps)
 
 ### build 1: check application consistency
 owner: platform
@@ -203,11 +203,17 @@ script:
     echo "go vet and go test in $dir"
     (cd "$dir" && go vet ./...) || status=1
     (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-      -coverprofile="$reports/$cover" ./...) || status=1
+      -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
   done
-  exit "$status"
+  # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
+  [ "$status" = 0 ] || exit "$status"
 
-### build 5: check golden-master coverage
+### build 5: check pacts-go
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: pacts-go
+
+### build 6: check golden-master coverage
 owner: platform
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -237,7 +243,7 @@ script:
   echo "qits-release: golden-master coverage failed: $why" >&2
   exit 1
 
-### build 6: submit reports
+### build 7: submit reports
 owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true

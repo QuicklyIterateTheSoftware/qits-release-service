@@ -46,6 +46,10 @@ type Kind struct {
 	// CheckedByQA: a build step may check it (check-outputs); then it is
 	// DEFERRED and runs only when asked.
 	CheckedByQA bool
+	// RunsWhenChecked: QA's check does not defer it; it still runs at every
+	// fold it is owed, so its output is committed before QA checks it
+	// (pacts-go: a library bump's re-recorded pacts, qits-3737).
+	RunsWhenChecked bool
 	// Admits are the approval roles its changed output needs; none: no
 	// approval.
 	Admits []string
@@ -140,6 +144,19 @@ var Kinds = []Kind{
 		Inputs: goldenInputs,
 		// npm ci and the jsdom unit tests (qits-landing-app OOMs at 2500 MB).
 		MemoryMB: 5000, TimeoutSeconds: 1800, Script: script("golden-recordings-npm"),
+	},
+	{
+		// A Go consumer's own pacts (qits-3737): TestOwnPacts of every package
+		// that declares it, in update mode. A library bump changes go.mod and
+		// go.sum alone, and the recordings carry the library's version, so
+		// those are its inputs too. go-service's QA checks it, yet it is not
+		// deferred: its run is what commits a bump's re-recorded pacts, and
+		// no approval, as golden-recordings'.
+		Name: "pacts-go", Label: "Pacts (go)", Stage: StageDerived, Paths: []string{"pacts/*.json"},
+		Inputs:      []string{"**/go.mod", "**/go.sum", "**/*.go", dsl.ReleasePath},
+		CheckedByQA: true, RunsWhenChecked: true,
+		// One go test per package that declares TestOwnPacts, cgo on.
+		MemoryMB: 3000, TimeoutSeconds: 1800, User: dsl.DefaultUser, Script: script("pacts-go"),
 	},
 }
 

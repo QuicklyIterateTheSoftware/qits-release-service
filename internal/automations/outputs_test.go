@@ -205,3 +205,66 @@ func TestEstatePinsIsJavasCommit(t *testing.T) {
 		t.Fatalf("%s\n%q", head, msg)
 	}
 }
+
+// pacts-go (qits-3737) runs TestOwnPacts alone, in update mode with cgo on,
+// from each package that declares it, nested modules too; a side effect
+// outside pacts/*.json is restored, so only the pacts are committed.
+func TestPactsGoIsJavasCommit(t *testing.T) {
+	test := "package contracts\n\nfunc TestOwnPacts(t *testing.T) {}\n"
+	f := newFixture(t, "pacts-go", nil, "go.mod", "module x\n", "internal/contracts/pacts_test.go", test,
+		"tools/go.mod", "module y\n", "tools/c/pacts_test.go", test, "vendor/v/pacts_test.go", test,
+		"pacts/a_b.json", "{\"v\":1}\n", "docs/openapi.yml", "old\n")
+	out := f.runKind("pacts-go", map[string]string{"go": `[ "$*" = "test -count=1 -run ^TestOwnPacts$ ." ] || exit 2
+[ "$QITS_GOLDEN_UPDATE" = true ] && [ "$CGO_ENABLED" = 1 ] || exit 3
+case "$PWD" in
+  */internal/contracts) echo '{"v":2}' > ../../pacts/a_b.json; echo new > ../../docs/openapi.yml ;;
+  */tools/c) echo '{"v":1}' > ../../pacts/a_c.json ;;
+  *) exit 4 ;;
+esac
+`})
+	if strings.Contains(out, "vendor") {
+		t.Fatal(out)
+	}
+	commit := f.javaCommit("pacts-go", "pacts/a_b.json", "pacts/a_c.json")
+	if got := f.server("show", commit+":pacts/a_b.json"); got != `{"v":2}` {
+		t.Fatal(got)
+	}
+}
+
+// pacts-go's own refusals: a root pom.xml or no go.mod fails; pacts with no
+// TestOwnPacts fails; neither records nothing and passes.
+func TestPactsGoRefusals(t *testing.T) {
+	k, _ := KindOf("pacts-go")
+	for name, c := range map[string]struct {
+		files map[string]string
+		pass  bool
+	}{
+		"a root pom.xml":       {map[string]string{"go.mod": "module x\n", "pom.xml": "<project/>\n"}, false},
+		"no go.mod":            {map[string]string{"pacts/a.json": "{}\n"}, false},
+		"pacts and no test":    {map[string]string{"go.mod": "module x\n", "pacts/a.json": "{}\n"}, false},
+		"no pacts and no test": {map[string]string{"go.mod": "module x\n", "main.go": "package main\n"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for p, content := range c.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 9\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-c", "set -eu\n"+k.Script)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != c.pass {
+				t.Fatalf("err %v, want pass %v\n%s", err, c.pass, out)
+			}
+		})
+	}
+}
