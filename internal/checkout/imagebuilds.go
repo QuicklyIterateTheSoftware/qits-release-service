@@ -2,20 +2,30 @@ package checkout
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // The image builds of a release (feature qits-3379; docs/release-dsl.md,
-// "Image builds"). An image is not built by a step: a step runs the
-// repository's code and must hold no credential. The platform builds it
-// in a build lease of qits-system, with BuildKit outside every step, from
-// a tar of the tag the platform makes from the githost, and pushes with a
-// credential only the builder holds. This service's side is the seam
-// below; qits-system and the runner do not offer the lease yet, so the
-// standing builder is NoImageBuilds and every image keeps the release
-// BLOCKED, with the reason on the request.
+// "Image builds"). An image is not built by a repository step: a step runs the
+// repository's code and must hold no push credential. The platform builds it
+// in a platform-owned IMAGE_BUILD lease of qits-system, with BuildKit outside
+// every step container, and passes push auth only to the runner's private
+// DOCKER_CONFIG (never as a --secret to Dockerfile RUN steps).
 
 // ImageBuild is one image to build: what this service asks of the build
 // lease.
@@ -23,14 +33,23 @@ type ImageBuild struct {
 	// RequestID and Version name the release; WorkKey is the request's
 	// volume key, whose memory the build counts against.
 	RequestID, WorkKey, Version string
-	// Repository is the githost repository id; Sha the release commit,
-	// whose tree is the build context.
-	Repository, Sha string
+	// Generation is the release worktree's move generation; a Republish bumps
+	// it so a retried image build gets a fresh lease.
+	Generation int64
+	// ProjectID and Repository name the githost repository; Sha the release
+	// commit.
+	ProjectID, Repository, Sha string
+	// Worktree is the release worktree's path relative to the volume root
+	// (e.g. "rel/2026.1211.1").
+	Worktree string
 	// Name is the image (release.yml's docker name, or the step that
-	// builds it); Dockerfile its path in the tree.
-	Name, Dockerfile string
-	// MemoryMB is what the build asks of the release memory.
-	MemoryMB int
+	// builds it); DockerfileDir and Dockerfile locate the Dockerfile in the
+	// tree.
+	Name, DockerfileDir, Dockerfile string
+	// MemoryMB is what the build asks of the release memory; TimeoutSeconds
+	// bounds the build lease.
+	MemoryMB       int
+	TimeoutSeconds int
 }
 
 // The states of an image build.
@@ -43,23 +62,272 @@ const (
 
 // ImageState is how one image build stands, and why.
 type ImageState struct {
-	State, Detail string
+	State, Detail, Digest string
 }
 
 // ImageBuilds runs the image builds of releases. Build is asked again on
 // every pass with the same ImageBuild and answers how it stands; it is
-// idempotent per (RequestID, Version, Name).
+// idempotent per (RequestID, Version, Generation, Name).
 type ImageBuilds interface {
 	Build(ctx context.Context, b ImageBuild) (ImageState, error)
 }
 
-// NoImageBuilds is the builder while qits-system offers no build lease:
+// worktreeImageBuilds is an optional capability of an ImageBuilds whose
+// leases build from the request's checked-out release worktree on the volume.
+type worktreeImageBuilds interface {
+	NeedsWorktree() bool
+}
+
+// NoImageBuilds is the builder when no SystemImageBuilds is configured:
 // every image is unavailable, with the reason.
 type NoImageBuilds struct{}
 
 // Build answers unavailable.
 func (NoImageBuilds) Build(context.Context, ImageBuild) (ImageState, error) {
 	return ImageState{State: ImageUnavailable, Detail: publish.ImageBlocked}, nil
+}
+
+// SystemImageBuilds runs a release's image builds as platform-owned
+// IMAGE_BUILD leases in qits-system (qits-3379).
+type SystemImageBuilds struct {
+	System      system.System
+	Credentials Credentials
+	Platform    Platform
+	Log         *slog.Logger
+	// Image is the buildctl client image (under qits/build-images/); defaults
+	// to dsl.DefaultImage when empty.
+	Image string
+	// Pin, when set, resolves Image to a pinned digest for the request.
+	Pin func(ctx context.Context, requestID, image string) (string, error)
+
+	mu   sync.Mutex
+	runs map[string]*imageRun
+}
+
+type imageRun struct {
+	leaseID      string
+	credentialID string
+	state        ImageState
+}
+
+// NeedsWorktree reports that SystemImageBuilds builds from the request's
+// release worktree on the work volume, so checkout and pre-image publish steps
+// run before the IMAGE_BUILD lease starts.
+func (*SystemImageBuilds) NeedsWorktree() bool { return true }
+
+// imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
+// image of one release generation.
+func imageBuildOwnerRef(b ImageBuild) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%s", b.RequestID, b.Version, b.Generation, b.Name)))
+	return "img-" + hex.EncodeToString(h[:8])
+}
+
+// imageBuildTokenLife bounds a commissioned image-push token.
+const imageBuildTokenLife = 2 * time.Hour
+
+// Build advances one release image build via an IMAGE_BUILD lease in
+// qits-system.
+func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageState, error) {
+	if sb.System == nil || sb.Credentials == nil || sb.Platform.Domain == "" {
+		return ImageState{State: ImageUnavailable, Detail: "image builds are not configured on this service"}, nil
+	}
+	if b.WorkKey == "" || b.Worktree == "" || b.Name == "" || b.Version == "" {
+		return ImageState{State: ImageFailed, Detail: "incomplete image build specification"}, nil
+	}
+	ownerRef := imageBuildOwnerRef(b)
+	sb.mu.Lock()
+	if sb.runs == nil {
+		sb.runs = map[string]*imageRun{}
+	}
+	run := sb.runs[ownerRef]
+	if run != nil && (run.state.State == ImageBuilt || run.state.State == ImageFailed) {
+		st := run.state
+		sb.mu.Unlock()
+		return st, nil
+	}
+	var leaseID, credID string
+	if run != nil {
+		leaseID, credID = run.leaseID, run.credentialID
+	}
+	sb.mu.Unlock()
+
+	var l system.Lease
+	var found bool
+	var err error
+	if leaseID != "" {
+		l, found, err = sb.System.Step(ctx, leaseID)
+	} else {
+		l, found, err = sb.System.FindStep(ctx, ownerRef)
+	}
+	if err != nil {
+		return ImageState{}, err
+	}
+	if found {
+		return sb.followLease(ctx, ownerRef, credID, l)
+	}
+	return sb.startLease(ctx, ownerRef, b)
+}
+
+func (sb *SystemImageBuilds) followLease(ctx context.Context, ownerRef, credID string, l system.Lease) (ImageState, error) {
+	switch l.State {
+	case system.Queued, system.Granted, system.Running, system.Ending:
+		sb.mu.Lock()
+		if sb.runs[ownerRef] == nil {
+			sb.runs[ownerRef] = &imageRun{leaseID: l.ID}
+		} else {
+			sb.runs[ownerRef].leaseID = l.ID
+		}
+		sb.mu.Unlock()
+		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
+	case system.Exited:
+		var detail string
+		ok := l.ExitCode != nil && *l.ExitCode == 0
+		if !ok {
+			code := -1
+			if l.ExitCode != nil {
+				code = *l.ExitCode
+			}
+			detail = fmt.Sprintf("image build lease %s exited with %d", l.ID, code)
+			if l.OOMKilled {
+				detail += " (OOM killed)"
+			}
+			if page, perr := sb.System.LogPage(ctx, l.ID, ""); perr == nil && page.Text != "" {
+				if tail := lastLines(logTail(page.Text), 10); tail != "" {
+					detail += ": " + tail
+				}
+			}
+		}
+		sb.cleanup(ctx, l.ID, ReasonExited, credID)
+		st := ImageState{State: ImageFailed, Detail: clip(detail)}
+		if ok {
+			st = ImageState{State: ImageBuilt, Digest: l.Digest}
+		}
+		sb.recordTerminal(ownerRef, st)
+		return st, nil
+	case system.Failed:
+		detail := l.Detail
+		if detail == "" {
+			detail = "image build lease " + l.ID + " failed"
+		}
+		sb.cleanup(ctx, l.ID, ReasonFailed, credID)
+		st := ImageState{State: ImageFailed, Detail: clip(detail)}
+		sb.recordTerminal(ownerRef, st)
+		return st, nil
+	default:
+		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
+	}
+}
+
+func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b ImageBuild) (ImageState, error) {
+	img := sb.Image
+	if img == "" {
+		img = dsl.DefaultImage
+	}
+	if sb.Pin != nil {
+		pinned, err := sb.Pin(ctx, b.RequestID, img)
+		if err != nil {
+			return ImageState{}, err
+		}
+		img = pinned
+	}
+	img = sb.Platform.Image(img)
+
+	claims := map[string]string{"project": b.ProjectID, "repository": b.Repository}
+	life := min(imageBuildTokenLife, idptokens.MaxExpiresIn)
+	// ContextID uses "img-" (not "rel-") so Service.revoke's step-token sweep
+	// does not revoke an active image-build push token while it is building.
+	issued, err := sb.Credentials.Commission(ctx, CredentialKind, ownerRef, claims, nil, life)
+	if err != nil {
+		return ImageState{}, err
+	}
+	host := "registry.qits." + sb.Platform.Domain
+	authJSON, _ := json.Marshal(map[string]any{
+		"auths": map[string]any{
+			host: map[string]string{
+				"auth": base64.StdEncoding.EncodeToString([]byte("token:" + issued.Token)),
+			},
+		},
+	})
+	dockerfile := b.Dockerfile
+	if dockerfile == "" {
+		dockerfile = "Dockerfile"
+	}
+	mem := b.MemoryMB
+	if mem <= 0 {
+		mem = 4000
+	}
+	timeout := b.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 3600
+	}
+	ref := host + "/" + b.Name + ":" + b.Version
+	args := map[string]string{
+		"QITS_DOMAIN": sb.Platform.Domain,
+		"GONOSUMDB":   "qits." + sb.Platform.Domain,
+	}
+	ib := &leases.ImageBuild{
+		Worktree:      b.Worktree,
+		Context:       ".",
+		DockerfileDir: b.DockerfileDir,
+		Dockerfile:    dockerfile,
+		Image:         ref,
+		Push:          true,
+		BuildArgs:     args,
+	}
+	got, err := sb.System.StartStep(ctx, system.StepLease{
+		OwnerRef:       ownerRef,
+		WorkKey:        b.WorkKey,
+		ProjectID:      b.ProjectID,
+		Image:          img,
+		User:           dsl.DefaultUser,
+		Env:            map[string]string{"QITS_IMAGE_BUILD_REGISTRY_AUTH": string(authJSON)},
+		MemoryMB:       mem,
+		TimeoutSeconds: timeout,
+		ImageBuild:     ib,
+	})
+	if system.Exists(err) {
+		sb.Credentials.Delete(ctx, issued.TokenID)
+		foundLease, found, ferr := sb.System.FindStep(ctx, ownerRef)
+		if ferr != nil {
+			return ImageState{}, ferr
+		}
+		if found {
+			return sb.followLease(ctx, ownerRef, "", foundLease)
+		}
+		return ImageState{}, err
+	}
+	if system.Permanent(err) {
+		sb.Credentials.Delete(ctx, issued.TokenID)
+		st := ImageState{State: ImageFailed, Detail: clip("qits-system refused the image build lease: " + err.Error())}
+		sb.recordTerminal(ownerRef, st)
+		return st, nil
+	}
+	if err != nil {
+		sb.Credentials.Delete(ctx, issued.TokenID)
+		return ImageState{}, err
+	}
+	sb.mu.Lock()
+	sb.runs[ownerRef] = &imageRun{leaseID: got.ID, credentialID: issued.TokenID}
+	sb.mu.Unlock()
+	return ImageState{State: ImageBuilding, Detail: "lease " + got.ID + " started"}, nil
+}
+
+func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credID string) {
+	if err := sb.System.EndStep(ctx, leaseID, reason); err != nil && sb.Log != nil {
+		sb.Log.Warn("an image build lease could not be ended", "lease", leaseID, "error", err)
+	}
+	if credID != "" {
+		sb.Credentials.Delete(ctx, credID)
+	}
+}
+
+func (sb *SystemImageBuilds) recordTerminal(ownerRef string, st ImageState) {
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	if sb.runs == nil {
+		sb.runs = map[string]*imageRun{}
+	}
+	sb.runs[ownerRef] = &imageRun{state: st}
 }
 
 func (s *Service) imageBuilds() ImageBuilds {
@@ -69,18 +337,28 @@ func (s *Service) imageBuilds() ImageBuilds {
 	return s.Builds
 }
 
+func (s *Service) imageBuildsNeedWorktree() bool {
+	wb, ok := s.Builds.(worktreeImageBuilds)
+	return ok && wb.NeedsWorktree()
+}
+
 // images asks for the release's image builds. It answers the images
 // built, and the reason the phase waits or is blocked ("" when every
 // image is built).
-func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, names []string) (built []publish.Published, state, why string, err error) {
+func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (built []publish.Published, state, why string, err error) {
 	v, err := s.queries().GetVolume(ctx, r.ID)
 	key := ""
 	if err == nil {
 		key = v.WorkKey
 	}
+	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
 	for _, name := range names {
-		st, err := s.imageBuilds().Build(ctx, ImageBuild{RequestID: r.ID, WorkKey: key, Version: rel.Version, Repository: r.RepoID,
-			Sha: text(rel.ReleaseSha), Name: name, Dockerfile: "Dockerfile", MemoryMB: 4000})
+		st, err := s.imageBuilds().Build(ctx, ImageBuild{
+			RequestID: r.ID, WorkKey: key, Version: rel.Version, Generation: generation,
+			ProjectID: r.ProjectID, Repository: r.RepoID, Sha: text(rel.ReleaseSha),
+			Worktree: relWorktree, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile",
+			MemoryMB: 4000, TimeoutSeconds: 3600,
+		})
 		if err != nil {
 			return nil, "", "", err
 		}

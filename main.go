@@ -223,11 +223,16 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	co.Gates, co.ToolsImage = rr, cfg.ToolsImage
 	// The publish phase (qits-3379) runs in a release worktree of the
-	// standing checkout.
+	// standing checkout, with docker image builds dispatched as platform-owned
+	// IMAGE_BUILD leases in qits-system.
 	co.Releases, rr.Publish = gh, co
 	// Every step image by digest (qits-3377): a runner never pulls a tag
 	// it has again, so a lease naming ci-slot:latest ran a stale image.
 	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
+	co.Builds = &checkout.SystemImageBuilds{
+		System: co.System, Credentials: co.Credentials, Platform: co.Platform,
+		Image: cfg.ToolsImage, Pin: co.PinImage, Log: log,
+	}
 	// The newest released qits CLI, read once per fold's plan when no
 	// version is pinned (qits-3601).
 	co.CLIReleases = clireleases.New("https://registry.qits."+cfg.Domain, tokens)

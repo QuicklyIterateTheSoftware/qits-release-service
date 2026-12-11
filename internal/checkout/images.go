@@ -40,6 +40,12 @@ func (s *Service) pin(ctx context.Context, r store.ReleaseRequest, image string)
 	return got, nil
 }
 
+// PinImage resolves image to a pinned digest for requestID, matching step
+// pinning (pin).
+func (s *Service) PinImage(ctx context.Context, requestID, image string) (string, error) {
+	return s.pin(ctx, store.ReleaseRequest{ID: requestID}, image)
+}
+
 // forgetPins drops the digests of a request whose volume is gone.
 func (s *Service) forgetPins(requestID string) {
 	s.mu.Lock()

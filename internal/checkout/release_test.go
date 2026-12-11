@@ -2,6 +2,8 @@ package checkout_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
@@ -423,5 +426,151 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	b.err = context.DeadlineExceeded
 	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err == nil {
 		t.Fatal("a builder that did not answer passed")
+	}
+}
+
+// SystemImageBuilds checks out the release worktree first, starts a
+// platform-owned IMAGE_BUILD lease with push=true and registry push auth,
+// polls idempotently, ends the lease and revokes its push token on exit, and
+// starts a fresh lease after Republish.
+func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &checkout.SystemImageBuilds{
+		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+	}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x }\n")
+	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, false)
+	gitserver.Git(t, f.repo.Bare(), "tag", relVersion, sha)
+
+	// Drive Publish until the release worktree is checked out and the
+	// IMAGE_BUILD lease starts.
+	var imgLease system.StepLease
+	var imgLeaseID string
+	f.until("IMAGE_BUILD lease starts", func() bool {
+		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.State != requests.PhasePending {
+			t.Fatalf("unexpected publish state while waiting for IMAGE_BUILD: %+v", out)
+		}
+		for _, l := range f.sys.leaseList() {
+			if l.ImageBuild != nil {
+				imgLease = l
+				break
+			}
+		}
+		if imgLease.ImageBuild == nil {
+			return false
+		}
+		f.sys.mu.Lock()
+		for id, ls := range f.sys.leases {
+			if ls.OwnerRef == imgLease.OwnerRef {
+				imgLeaseID = id
+				break
+			}
+		}
+		f.sys.mu.Unlock()
+		return imgLeaseID != ""
+	})
+
+	// Verify IMAGE_BUILD lease payload and push registry auth JSON.
+	ib := imgLease.ImageBuild
+	wantRef := "registry.qits.example.org/qits/x:" + relVersion
+	if !ib.Push || ib.Image != wantRef || ib.Worktree != "rel/"+relVersion || ib.DockerfileDir != "docker" || ib.Dockerfile != "Dockerfile" {
+		t.Fatalf("unexpected ImageBuild spec: %+v", ib)
+	}
+	if ib.BuildArgs["QITS_DOMAIN"] != "example.org" || ib.BuildArgs["GONOSUMDB"] != "qits.example.org" {
+		t.Fatalf("unexpected BuildArgs: %+v", ib.BuildArgs)
+	}
+	var authDoc struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal([]byte(imgLease.Env["QITS_IMAGE_BUILD_REGISTRY_AUTH"]), &authDoc); err != nil {
+		t.Fatalf("invalid QITS_IMAGE_BUILD_REGISTRY_AUTH: %v", err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(authDoc.Auths["registry.qits.example.org"].Auth)
+	if err != nil || !strings.HasPrefix(string(decoded), "token:") {
+		t.Fatalf("unexpected push auth: %q %v", string(decoded), err)
+	}
+
+	// Polling again while RUNNING adopts the existing lease without starting a second.
+	f.sys.mu.Lock()
+	f.sys.leases[imgLeaseID].State = system.Running
+	f.sys.mu.Unlock()
+	if out, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || out.State != requests.PhasePending {
+		t.Fatalf("expected pending while running: %+v %v", out, err)
+	}
+	imgCount := 0
+	for _, l := range f.sys.leaseList() {
+		if l.ImageBuild != nil {
+			imgCount++
+		}
+	}
+	if imgCount != 1 {
+		t.Fatalf("started %d IMAGE_BUILD leases, want 1", imgCount)
+	}
+
+	// Simulate non-zero exit: Publish fails, lease ends, and push token is revoked.
+	code1 := 1
+	f.sys.mu.Lock()
+	f.sys.leases[imgLeaseID].State = system.Exited
+	f.sys.leases[imgLeaseID].ExitCode = &code1
+	f.sys.logs[imgLeaseID] = "2026-12-11T09:00:00Z ERROR: Dockerfile RUN failed\n"
+	f.sys.mu.Unlock()
+	if out, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "Dockerfile RUN failed") {
+		t.Fatalf("expected failed publish with log tail: %+v %v", out, err)
+	}
+	if f.creds.liveCount() != 0 {
+		t.Fatalf("push token leaked after failed image build: %d live", f.creds.liveCount())
+	}
+
+	// Republish bumps the worktree generation so a retry starts a fresh IMAGE_BUILD lease.
+	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
+		t.Fatal(err)
+	}
+	var secondID string
+	f.until("second IMAGE_BUILD lease starts", func() bool {
+		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.State != requests.PhasePending {
+			t.Fatalf("unexpected state during republish: %+v", out)
+		}
+		f.sys.mu.Lock()
+		for id, ls := range f.sys.leases {
+			if ls.SlotType == "IMAGE_BUILD" && id != imgLeaseID {
+				secondID = id
+				break
+			}
+		}
+		f.sys.mu.Unlock()
+		return secondID != ""
+	})
+	code0 := 0
+	f.sys.mu.Lock()
+	f.sys.leases[secondID].State = system.Exited
+	f.sys.leases[secondID].ExitCode = &code0
+	f.sys.leases[secondID].Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	f.sys.mu.Unlock()
+	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+	if err != nil || out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Type != "docker" || out.Published[0].Name != "qits/x" {
+		t.Fatalf("expected passed publish with docker artifact: %+v %v", out, err)
+	}
+	if f.creds.liveCount() != 0 {
+		t.Fatalf("push token leaked after successful image build: %d live", f.creds.liveCount())
+	}
+	// Asking Publish again stays idempotent and starts no third lease.
+	if again, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || again.State != requests.PhasePassed {
+		t.Fatalf("second Publish after success: %+v %v", again, err)
 	}
 }

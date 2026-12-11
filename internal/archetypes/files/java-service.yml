@@ -278,6 +278,25 @@ build:
       fi
 
 publish:
+  # Build any frontend submodules (e.g. service/src/main/webui) before the image
+  # build so the platform IMAGE_BUILD lease sees their compiled static assets.
+  - name: build webui
+    memory: 2500
+    timeout: 1800
+    script: |
+      webui_dirs=""
+      if [ -f .gitmodules ]; then
+        for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+          path=$(git config -f .gitmodules --get "$key")
+          if [ -f "$path/package.json" ]; then
+            webui_dirs="$webui_dirs $path"
+          fi
+        done
+      fi
+      for dir in $webui_dirs; do
+        (cd "$dir" && npm run build)
+      done
+
   # 2500 MB: as the QA image build.
   - name: publish image
     memory: 2500

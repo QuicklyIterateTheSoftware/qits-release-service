@@ -59,38 +59,67 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	if i := slices.IndexFunc(tags, func(t githost.Tag) bool { return t.Name == rel.Tag }); i < 0 || tags[i].CommitSha != sha {
 		return failed("the tag " + rel.Tag + " does not stand at the release commit " + short(sha) + "; nothing is published")
 	}
-	m, blocked, err := s.manifest(ctx, r, rel)
+	m, blocked, tree, err := s.manifest(ctx, r, rel)
 	if errors.Is(err, errUnreachable) {
 		return pending("The githost did not answer what the tag declares: " + err.Error())
 	}
 	if err != nil {
 		return failed(err.Error())
 	}
-	// Images go to the build lease (images.go); everything else blocked
-	// stays blocked.
+	// Docker images go to the build lease (imagebuilds.go); everything else
+	// blocked (contracts, daemon binaries, docs, link/include) stays blocked.
 	var images []string
 	var other []publish.Blocked
 	for _, b := range blocked {
-		if b.Reason == publish.ImageBlocked {
+		if b.Type == "docker" && b.Reason == publish.ImageBlocked {
 			images = append(images, b.Name)
 		} else {
 			other = append(other, b)
 		}
 	}
-	steps := s.imageSteps(ctx, r, sha)
-	images = append(images, steps...)
+	if len(images) == 0 {
+		steps := s.imageSteps(ctx, r, sha)
+		images = append(images, steps...)
+	}
 	if len(other) > 0 {
 		// Something no build lease can lift blocks the phase: say all of it.
-		for _, name := range steps {
-			blocked = append(blocked, publish.Blocked{Type: "step", Name: name, Reason: publish.ImageBlocked})
+		for _, name := range images {
+			if !slices.ContainsFunc(blocked, func(b publish.Blocked) bool { return b.Name == name && b.Reason == publish.ImageBlocked }) {
+				blocked = append(blocked, publish.Blocked{Type: "step", Name: name, Reason: publish.ImageBlocked})
+			}
 		}
 	} else {
 		blocked = nil
 	}
-	var built []publish.Published
-	if len(images) > 0 && len(blocked) == 0 {
-		var state, why string
-		if built, state, why, err = s.images(ctx, r, rel, images); err != nil {
+	if len(blocked) > 0 {
+		var parts []string
+		for _, b := range blocked {
+			parts = append(parts, strings.TrimSpace(b.Type+" "+b.Name)+": "+b.Reason)
+		}
+		return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + strings.Join(parts, "; "))}, nil
+	}
+	dockerfileDir := dockerfileDirOf(tree)
+	// When the builder needs the release worktree checked out on the volume
+	// (SystemImageBuilds), run the release worktree's checkout, dependency and
+	// non-buildkit publish steps first, then build/push the image(s).
+	if len(images) > 0 && s.imageBuildsNeedWorktree() {
+		w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
+		if err != nil {
+			return requests.PublishOutcome{}, err
+		}
+		if err := s.move(ctx, w, sha); err != nil {
+			return requests.PublishOutcome{}, err
+		}
+		if w.WantedSha == nil || *w.WantedSha != sha {
+			s.Kick()
+			return pending("The release's worktree is checked out at " + short(sha) + ".")
+		}
+		out, err := s.publishOutcomeWith(ctx, w, len(m.Artifacts) > 0)
+		if err != nil || out.State != requests.PhasePassed {
+			return out, err
+		}
+		built, state, why, err := s.images(ctx, r, rel, w.Generation, dockerfileDir, images)
+		if err != nil {
 			return requests.PublishOutcome{}, err
 		}
 		switch state {
@@ -101,13 +130,28 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		case ImageBuilding:
 			return pending(why)
 		}
-	}
-	if len(blocked) > 0 {
-		var parts []string
-		for _, b := range blocked {
-			parts = append(parts, strings.TrimSpace(b.Type+" "+b.Name)+": "+b.Reason)
+		out.Published = append(out.Published, built...)
+		if len(m.Artifacts) == 0 {
+			out.Detail = clip("Published the image(s) " + strings.Join(images, ", ") + ".")
+		} else {
+			out.Detail = clip(out.Detail + "; image(s) " + strings.Join(images, ", "))
 		}
-		return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + strings.Join(parts, "; "))}, nil
+		return out, nil
+	}
+	var built []publish.Published
+	if len(images) > 0 {
+		var state, why string
+		if built, state, why, err = s.images(ctx, r, rel, 0, dockerfileDir, images); err != nil {
+			return requests.PublishOutcome{}, err
+		}
+		switch state {
+		case ImageUnavailable:
+			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip("Nothing is published. " + why)}, nil
+		case ImageFailed:
+			return failed(why)
+		case ImageBuilding:
+			return pending(why)
+		}
 	}
 	if len(m.Artifacts) == 0 {
 		if len(built) > 0 {
@@ -148,8 +192,13 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 	return names
 }
 
-// publishOutcome reads how the steps of the release worktree's move stand.
+// publishOutcome reads how the steps of the release worktree's move stand,
+// requiring a publish artifacts summary.
 func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (requests.PublishOutcome, error) {
+	return s.publishOutcomeWith(ctx, w, true)
+}
+
+func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktree, needSummary bool) (requests.PublishOutcome, error) {
 	w, err := s.queries().GetWorktree(ctx, w.ID)
 	if err != nil {
 		return requests.PublishOutcome{}, err
@@ -187,6 +236,9 @@ func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (
 		}
 	}
 	if summary == nil {
+		if !needSummary {
+			return requests.PublishOutcome{State: requests.PhasePassed, Detail: "The release worktree is ready."}, nil
+		}
 		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: "The publish step printed no summary of what it published."}, nil
 	}
 	var parts []string
@@ -200,22 +252,41 @@ func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (
 	return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip("Published. " + strings.Join(parts, "; ")), Published: summary.Artifacts}, nil
 }
 
+// dockerfileDirOf reports the directory holding the release's Dockerfile in
+// tree: "docker" when docker/Dockerfile is present and root Dockerfile is not,
+// otherwise "".
+func dockerfileDirOf(tree []string) string {
+	hasRoot, hasDocker := false, false
+	for _, p := range tree {
+		switch p {
+		case "Dockerfile":
+			hasRoot = true
+		case "docker/Dockerfile":
+			hasDocker = true
+		}
+	}
+	if !hasRoot && hasDocker {
+		return "docker"
+	}
+	return ""
+}
+
 // manifest is what the release publishes, decided from the release
 // commit's release.yml and tree as the githost serves them: never from the
 // volume.
-func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, error) {
+func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, []string, error) {
 	sha := text(rel.ReleaseSha)
 	content, err := s.file(ctx, r.RepoID, sha, dsl.ReleasePath)
 	if err != nil {
-		return publish.Manifest{}, nil, err
+		return publish.Manifest{}, nil, nil, err
 	}
 	tree, err := s.Releases.Tree(ctx, r.RepoID, sha)
 	if err != nil {
-		return publish.Manifest{}, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
+		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
 	m, blocked, err := publish.Declare(content, tree, rel.Version, text(rel.GoVersion), s.Platform.Domain)
 	if err != nil || len(blocked) > 0 {
-		return m, blocked, err
+		return m, blocked, tree, err
 	}
 	err = publish.Bind(&m, func(p string) ([]byte, error) {
 		b, err := s.file(ctx, r.RepoID, sha, p)
@@ -224,7 +295,28 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 		}
 		return b, nil
 	})
-	return m, nil, err
+	return m, nil, tree, err
+}
+
+// noPackageArtifacts reports whether a release worktree's tag declares no
+// package artifacts (maven, npm, go), so stage/publish artifacts can be skipped
+// for image-only releases.
+func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
+	if w.Kind != KindRelease || s.Releases == nil {
+		return false, nil
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return false, err
+	}
+	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
+		return false, nil
+	}
+	m, _, _, err := s.manifest(ctx, r, rel)
+	if err != nil {
+		return false, err
+	}
+	return len(m.Artifacts) == 0, nil
 }
 
 // releaseEnv is what a step of a release worktree is told beyond any
@@ -251,7 +343,7 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		env[publish.EnvStaged] = staged
 	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
-		m, _, err := s.manifest(ctx, r, rel)
+		m, _, _, err := s.manifest(ctx, r, rel)
 		if err != nil {
 			return nil, err
 		}

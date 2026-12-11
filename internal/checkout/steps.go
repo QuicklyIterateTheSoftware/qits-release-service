@@ -248,6 +248,16 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		}
 		return false, s.finish(ctx, run, StepSkipped, why)
 	}
+	if step.Owner == dsl.OwnerPlatform && (step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts) {
+		if empty, err := s.noPackageArtifacts(ctx, r, *w, run); err != nil {
+			if errors.Is(err, errUnreachable) {
+				return true, s.wait(ctx, run, clip("Waiting for the githost to read the release manifest: "+err.Error()))
+			}
+			return false, s.fail(ctx, w, run, FailPlan, err.Error())
+		} else if empty {
+			return false, s.finish(ctx, run, StepSkipped, "Skipped: the tag declares no package artifact to stage or publish.")
+		}
+	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
 }
 

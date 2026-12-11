@@ -383,9 +383,30 @@ owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (4 steps)
+## phase publish (5 steps)
 
-### publish 1: publish image
+### publish 1: build webui
+owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2500 MB, limit 2500 MB
+script:
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+### publish 2: publish image
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -450,7 +471,7 @@ script:
     --secret id=qits-client-secret,src=/tmp/qits-client-secret \
     --output type=local,dest=.sbom
 
-### publish 2: publish jars
+### publish 3: publish jars
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -505,10 +526,10 @@ script:
     -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
     -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
 
-### publish 3: stage artifacts
+### publish 4: stage artifacts
 owner: platform
 builtin: stage-artifacts, brought by qits-3379
 
-### publish 4: publish artifacts
+### publish 5: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379
