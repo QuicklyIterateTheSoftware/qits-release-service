@@ -44,6 +44,17 @@ type Moved struct {
 // NoShortSlug is the code of the 409 for a repository with no short slug.
 const NoShortSlug = "NO_SHORT_SLUG"
 
+// RepositoryArchived is the code of the 409 for an archived repository.
+const RepositoryArchived = "REPOSITORY_ARCHIVED"
+
+func archived(repo githost.Repository) *Problem {
+	return &Problem{
+		Status:  http.StatusConflict,
+		Code:    RepositoryArchived,
+		Message: fmt.Sprintf("Repository %s is archived; it cannot open or accept release requests.", nameOf(repo)),
+	}
+}
+
 // repository reads the githost row of repoID: 404 when there is none, 503
 // when the githost cannot be read.
 func (s *Service) repository(ctx context.Context, repoID string) (githost.Repository, error) {
@@ -80,6 +91,9 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 	}
 	if err := c.admit(ruleOpen, repo.ProjectID, branch); err != nil {
 		return Asked{}, err
+	}
+	if repo.Archived {
+		return Asked{}, archived(repo)
 	}
 	if repo.ShortSlug == nil || *repo.ShortSlug == "" {
 		return Asked{}, &Problem{Status: http.StatusConflict, Code: NoShortSlug, Message: fmt.Sprintf(
@@ -194,6 +208,13 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 	}
 	if err := c.admit(ruleJoin, r.ProjectID, branch); err != nil {
 		return Asked{}, err
+	}
+	repo, err := s.repository(ctx, r.RepoID)
+	if err != nil {
+		return Asked{}, err
+	}
+	if repo.Archived {
+		return Asked{}, archived(repo)
 	}
 	freeze := s.freezeOf(ctx, repositoryOf(r))
 	feature := counts(branch, r.MainBranch)
@@ -312,6 +333,13 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	}
 	if err := c.admit(ruleMove, r.ProjectID, branch); err != nil {
 		return Moved{}, err
+	}
+	live, err := s.repository(ctx, r.RepoID)
+	if err != nil {
+		return Moved{}, err
+	}
+	if live.Archived {
+		return Moved{}, archived(live)
 	}
 	repo := repositoryOf(r)
 	var to string

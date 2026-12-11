@@ -251,3 +251,51 @@ func TestTheShadowAPIs(t *testing.T) {
 		t.Fatalf("%v", body)
 	}
 }
+
+// Archived repositories are refused with 409 REPOSITORY_ARCHIVED on open,
+// dependency bump, join and move; non-archived repositories behave unchanged.
+func TestArchivedRepositoryAPI(t *testing.T) {
+	env := testkit.Start(t)
+	env.Deps.Requests.Domain = "wohlben.eu"
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.AddRepository(testkit.Repo{ID: "r-arch", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-old-service", ShortSlug: "old", Archived: true})
+	env.Githost.Push("r1", "ticket/qits-1")
+	env.Githost.Push("r1", "ticket/qits-2")
+	env.Githost.Push("r1", "ticket/qits-3")
+	env.Githost.Push("r-arch", "ticket/qits-1")
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:system")}
+
+	assertArchived := func(code int, body map[string]any, name string) {
+		t.Helper()
+		msg, _ := body["message"].(string)
+		if code != http.StatusConflict || body["code"] != requests.RepositoryArchived || !strings.Contains(msg, name) {
+			t.Fatalf("got %d %v, want 409 %s naming %q", code, body, requests.RepositoryArchived, name)
+		}
+	}
+
+	code, body := sys.do("POST", "/release/api/repositories/r-arch/release-requests", `{"branch":"ticket/qits-1"}`)
+	assertArchived(code, body, "qits-old-service")
+
+	bumpBody := `{"branch":"main","changes":[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.20261204.1","to":"v0.20261204.2"}]}`
+	code, body = sys.do("POST", "/release/api/repositories/r-arch/release-requests", bumpBody)
+	assertArchived(code, body, "qits-old-service")
+
+	// Open and join work on a non-archived repository.
+	if code, body = sys.do("POST", base, `{"branch":"ticket/qits-1"}`); code != http.StatusOK || field(body, "placement", "outcome") != "CREATED" {
+		t.Fatalf("open active: %d %v", code, body)
+	}
+	if code, body = sys.do("POST", base+"/ci-rr-1/sources", `{"branch":"ticket/qits-2"}`); code != http.StatusOK || field(body, "placement", "outcome") != "JOINED" {
+		t.Fatalf("join active: %d %v", code, body)
+	}
+
+	// Archive r1 and verify join, open, bump, and move are refused.
+	env.Githost.SetArchived("r1", true)
+	code, body = sys.do("POST", base+"/ci-rr-1/sources", `{"branch":"ticket/qits-3"}`)
+	assertArchived(code, body, "qits-ci-service")
+	code, body = sys.do("POST", base, `{"branch":"ticket/qits-3"}`)
+	assertArchived(code, body, "qits-ci-service")
+	code, body = sys.do("POST", base, bumpBody)
+	assertArchived(code, body, "qits-ci-service")
+	code, body = sys.do("POST", base+"/ci-rr-1/sources/move", `{"branch":"ticket/qits-2","reason":"later"}`)
+	assertArchived(code, body, "qits-ci-service")
+}

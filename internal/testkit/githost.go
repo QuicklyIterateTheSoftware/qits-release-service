@@ -110,6 +110,7 @@ func NewGithost(t testing.TB) *Githost {
 // Repo is a repository row for AddRepository.
 type Repo struct {
 	ID, ProjectID, ProjectSlug, Name, ShortSlug, Archetype string
+	Archived                                               bool
 }
 
 // AddRepository adds a repository with main at a first commit. An empty
@@ -117,7 +118,7 @@ type Repo struct {
 func (g *Githost) AddRepository(r Repo) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	row := githost.Repository{ID: r.ID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, Name: ptr(r.Name), MainBranch: ptr("main")}
+	row := githost.Repository{ID: r.ID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, Name: ptr(r.Name), MainBranch: ptr("main"), Archived: r.Archived}
 	if r.ShortSlug != "" {
 		row.ShortSlug = ptr(r.ShortSlug)
 	}
@@ -130,6 +131,16 @@ func (g *Githost) AddRepository(r Repo) {
 	g.commits[r.ID] = map[string]commit{root: {parents: []string{}, message: "the first commit", files: []string{"README.md"}}}
 	g.files[r.ID] = map[string]string{}
 	g.conflict[r.ID] = map[string]bool{}
+}
+
+// SetArchived marks a repository archived or not.
+func (g *Githost) SetArchived(repo string, archived bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if row, ok := g.repos[repo]; ok {
+		row.Archived = archived
+		g.repos[repo] = row
+	}
 }
 
 // Push adds a commit on a branch, making the branch off main when it is
