@@ -174,13 +174,6 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
 		heads := headsOf(all, refs, res)
-		if mergeErr == nil && res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource && mainBefore != "" {
-			for i := range heads {
-				if heads[i].Branch == r.MainBranch && heads[i].SHA == nil {
-					heads[i].SHA = ptr(mainBefore)
-				}
-			}
-		}
 		after := cur
 		switch {
 		case mergeErr != nil:
@@ -232,11 +225,20 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if stale || retry {
 			return nil
 		}
+		mainRecorded := false
 		for _, h := range heads {
 			if h.SHA != nil {
+				if h.Branch == r.MainBranch {
+					mainRecorded = true
+				}
 				if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: h.Branch, HeadSha: h.SHA}); err != nil {
 					return err
 				}
+			}
+		}
+		if !mainRecorded && mainBefore != "" && mergeErr == nil && res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource {
+			if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: r.MainBranch, HeadSha: ptr(mainBefore)}); err != nil {
+				return err
 			}
 		}
 		if res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource {

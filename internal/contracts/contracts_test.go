@@ -6,13 +6,16 @@
 package contracts_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,6 +64,8 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 // the person TestGoldenMasters records.
 func TestConsumerPacts(t *testing.T) {
 	env, s, prepare := start(t)
+	var mu sync.Mutex
+	var lastParams map[string]any
 	handlers := models.StateHandlers{}
 	for name, setup := range s.handlers() {
 		handlers[name] = func(setUp bool, _ models.ProviderState) (models.ProviderStateResponse, error) {
@@ -68,7 +73,11 @@ func TestConsumerPacts(t *testing.T) {
 				return nil, nil
 			}
 			s.reset()
-			return models.ProviderStateResponse(setup()), nil
+			p := setup()
+			mu.Lock()
+			lastParams = p
+			mu.Unlock()
+			return models.ProviderStateResponse(p), nil
 		}
 	}
 	contracts.Verify(t, contracts.Options{Request: provider.VerifyRequest{
@@ -77,6 +86,24 @@ func TestConsumerPacts(t *testing.T) {
 		RequestFilter: func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				prepare(r)
+				if r.Body != nil && strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+					raw, err := io.ReadAll(r.Body)
+					_ = r.Body.Close()
+					if err == nil && bytes.Contains(raw, []byte("{")) {
+						mu.Lock()
+						p := lastParams
+						mu.Unlock()
+						body := string(raw)
+						for _, key := range []string{"mergedSha", "foldSha", "upstreamRequestId"} {
+							if val, ok := p[key].(string); ok && val != "" {
+								body = strings.ReplaceAll(body, `"{`+key+`}"`, `"`+val+`"`)
+							}
+						}
+						raw = []byte(body)
+						r.ContentLength = int64(len(raw))
+					}
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+				}
 				next.ServeHTTP(w, r)
 			})
 		},
