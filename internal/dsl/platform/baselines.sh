@@ -36,7 +36,7 @@ manifest="$work/manifest.tsv"
   [ -n "$ref_rel" ] || continue
   target_rel=${ref_rel%.ref}
   case "$target_rel" in
-    '' | /* | *..* | *[!A-Za-z0-9._/@+-]*) qits_refuse "unsafe baseline path: $target_rel" ;;
+    '' | /* | *..* | *[!][A-Za-z0-9._/@+-]*) qits_refuse "unsafe baseline path: $target_rel" ;;
   esac
   line=$(head -n 1 "$QITS_WORKTREE/.baselines/$ref_rel" 2>/dev/null || true)
   digest=${line%% *}
@@ -48,28 +48,35 @@ manifest="$work/manifest.tsv"
   printf '%s\t%s\n' "$hex" "$target_rel" >> "$manifest"
 done
 
-# 1. With the token: download each unique blob into /tmp and verify sha256.
-count=0
-cut -f1 "$manifest" | LC_ALL=C sort -u | while IFS= read -r hex; do
-  [ -n "$hex" ] || continue
-  url="https://registry.qits.$QITS_DOMAIN/artifacts/api/repositories/ci-baselines/blobs/$hex"
-  dst="$work/blobs/$hex"
-  fetch_blob() {
-    printf 'Authorization: Bearer %s\n' "$QITS_TOKEN" |
-      curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
-        -H @- -o "$dst" "$url"
-  }
-  qits_retry fetch_blob || {
-    echo "qits-release: could not fetch baseline blob $hex" >&2
-    exit 1
-  }
-  got=$(sha256sum "$dst" | awk '{print $1}')
-  if [ "$got" != "$hex" ]; then
-    echo "qits-release: baseline blob $hex digest mismatch (got $got)" >&2
-    exit 1
+# 1. With the token: download each unique blob into /tmp in parallel and verify sha256.
+cat > "$work/fetch.sh" <<'FETCH_EOF'
+#!/bin/sh
+set -eu
+hex="$1"
+url="https://registry.qits.$QITS_DOMAIN/artifacts/api/repositories/ci-baselines/blobs/$hex"
+dst="$WORK_DIR/blobs/$hex"
+ok=0
+for wait in 0 1 2 4 8 15; do
+  [ "$wait" -eq 0 ] || sleep "$wait"
+  if printf 'Authorization: Bearer %s\n' "$QITS_TOKEN" |
+    curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+      -H @- -o "$dst" "$url"; then
+    ok=1
+    break
   fi
-  count=$((count + 1))
 done
+if [ "$ok" -ne 1 ]; then
+  echo "qits-release: could not fetch baseline blob $hex" >&2
+  exit 1
+fi
+got=$(sha256sum "$dst" | awk '{print $1}')
+if [ "$got" != "$hex" ]; then
+  echo "qits-release: baseline blob $hex digest mismatch (got $got)" >&2
+  exit 1
+fi
+FETCH_EOF
+chmod +x "$work/fetch.sh"
+WORK_DIR="$work" cut -f1 "$manifest" | LC_ALL=C sort -u | WORK_DIR="$work" xargs -r -n 1 -P 16 "$work/fetch.sh"
 unset QITS_TOKEN QITS_TOKEN_SUBJECT
 
 # 2. Without the token: materialize verified blobs into the worktree.
