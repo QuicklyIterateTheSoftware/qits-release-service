@@ -190,3 +190,37 @@ func TestTheOutputCheckReadsTheFoldsIgnoreRules(t *testing.T) {
 		t.Fatalf("a .gitignore listed as a link: %d %s", code, out.String())
 	}
 }
+
+func TestManifestFromTreeMatchesManifest(t *testing.T) {
+	k, _ := KindOf("entity-diagram")
+	files := map[string]string{
+		"docs/database/projects.md": "erDiagram\n",
+		"docs/database/epics.md":    "erDiagram\n  A ||--o{ B : x\n",
+		".gitignore":                "target/\n",
+		"src/Main.java":             "class Main {}\n",
+	}
+	var changes githost.Changes
+	var paths []string
+	for p, c := range files {
+		paths = append(paths, p)
+		changes.Files = append(changes.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
+	}
+	want, err := Manifest(k, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readCount := 0
+	got, err := ManifestFromTree(k, paths, func(p string) (string, error) {
+		readCount++
+		return files[p], nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("ManifestFromTree:\n%s\nwant:\n%s", got, want)
+	}
+	if readCount != 3 {
+		t.Fatalf("read %d files, want 3 (only matching outputs and .gitignore)", readCount)
+	}
+}

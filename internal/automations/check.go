@@ -53,10 +53,37 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 		}
 		lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+f.Path)
 	}
+	return formatManifest(k.Name, lines)
+}
+
+// ManifestFromTree builds the same check manifest from the githost's full
+// tree listing and blob reads when Changes(..., EmptyTree) is truncated on
+// large repositories (more files than the changes endpoint's cap).
+func ManifestFromTree(k Kind, paths []string, readFile func(string) (string, error)) (string, error) {
+	rules := Rules{Kind: k.Name, Paths: k.Paths}
+	var lines []string
+	for _, p := range paths {
+		if !rules.allowed(p) && path.Base(p) != ".gitignore" {
+			continue
+		}
+		content, err := readFile(p)
+		if err != nil {
+			return "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
+		}
+		sha, err := blobID(strings.NewReader(content), int64(len(content)))
+		if err != nil {
+			return "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
+		}
+		lines = append(lines, "100644 "+sha+" "+p)
+	}
+	return formatManifest(k.Name, lines)
+}
+
+func formatManifest(kind string, lines []string) (string, error) {
 	sort.Strings(lines)
 	out := strings.Join(lines, "\n")
 	if len(out) > maxManifest {
-		return "", fmt.Errorf("the fold holds more %s output than the check can carry (%d bytes)", k.Name, len(out))
+		return "", fmt.Errorf("the fold holds more %s output than the check can carry (%d bytes)", kind, len(out))
 	}
 	return out, nil
 }

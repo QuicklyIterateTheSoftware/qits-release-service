@@ -265,9 +265,33 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 	if err != nil {
 		return nil, fmt.Errorf("%w: the fold's files: %v", errUnreachable, err)
 	}
-	manifest, err := automations.Manifest(k, all)
-	if err != nil {
-		return nil, err
+	var manifest string
+	if all.Truncated {
+		lister, ok := s.Githost.(interface {
+			Tree(ctx context.Context, repoID, rev string) ([]string, error)
+		})
+		if !ok {
+			return nil, errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
+		}
+		paths, err := lister.Tree(ctx, r.RepoID, run.Sha)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the fold's tree: %v", errUnreachable, err)
+		}
+		manifest, err = automations.ManifestFromTree(k, paths, func(p string) (string, error) {
+			content, err := s.Githost.File(ctx, r.RepoID, run.Sha, p)
+			if err != nil {
+				return "", fmt.Errorf("%w: %v", errUnreachable, err)
+			}
+			return content, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		manifest, err = automations.Manifest(k, all)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}, nil
 }
