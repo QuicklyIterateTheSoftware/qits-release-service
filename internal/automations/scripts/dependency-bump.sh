@@ -630,9 +630,26 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
       fi
       # GOWORK=off: this module's go.mod alone decides, never a go.work beside it. GOTOOLCHAIN=local:
       # a go.mod asking for a newer Go fails rather than downloading one.
-      ( cd "$dir" \
-        && GOWORK=off GOTOOLCHAIN=local go get "$name@$version" \
-        && GOWORK=off GOTOOLCHAIN=local go mod tidy )
+      # A TRANSIENT REGISTRY FAILURE IS TRIED AGAIN (qits-3757): go itself never retries a GOPROXY
+      # read, and the registry stalls now and then before its handler. Three attempts in all,
+      # waiting 2 s then 5 s, and only when go's error names a timeout, a failed connection or a
+      # 5xx; a 404/410 (no such version) or any other failure fails at once, as before.
+      attempt=1
+      while :; do
+        rc=0
+        ( cd "$dir" \
+          && GOWORK=off GOTOOLCHAIN=local go get "$name@$version" \
+          && GOWORK=off GOTOOLCHAIN=local go mod tidy ) 2> "$work"/bump-go.err || rc=$?
+        cat "$work"/bump-go.err >&2
+        [ "$rc" -ne 0 ] || break
+        if [ "$attempt" -ge 3 ] || ! grep -Eqi 'timeout|timed out|connection refused|connection reset|unexpected EOF|: 5[0-9][0-9] [A-Za-z]' "$work"/bump-go.err; then
+          exit "$rc"
+        fi
+        case "$attempt" in 1) wait_s=2 ;; *) wait_s=5 ;; esac
+        echo "retrying go get $name@$version (attempt $attempt of 3 failed transiently; waiting ${wait_s}s)" >&2
+        sleep "$wait_s"
+        attempt=$((attempt + 1))
+      done
       written=$(cd "$dir" && GOWORK=off GOTOOLCHAIN=local go mod edit -json | jq -r --arg m "$name" \
         '[.Require[]? | select(.Path == $m) | .Version] | join(" ")')
       if [ "$written" != "$version" ]; then

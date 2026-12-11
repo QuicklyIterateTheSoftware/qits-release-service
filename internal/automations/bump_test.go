@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
@@ -459,18 +460,24 @@ func mustRequest(t *testing.T, w *world) store.ReleaseRequest {
 
 // --- the run, against real tools -------------------------------------------
 
-// runBump runs the kind's script in the fixture's worktree as the run step
-// does: under set -eu, told the plan's Run, with no token. It then hands
-// the publish step the plan's rules.
-func (f *fixture) runBump(rules Rules, env ...string) string {
-	f.t.Helper()
+// tryBump runs the kind's script in the fixture's worktree as the run step
+// does: under set -eu, told the plan's Run, with no token, answering its
+// output and exit.
+func (f *fixture) tryBump(rules Rules, env ...string) ([]byte, error) {
 	k, _ := KindOf("dependency-bump")
 	cmd := exec.Command("bash", "-c", "set -eu\ncd \"$QITS_WORKTREE\"\n"+k.Script)
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.t.TempDir(), "QITS_WORKTREE=" + f.wt, "QITS_DOMAIN=" + domain}, env...)
 	for k, v := range rules.Run {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	out, err := cmd.CombinedOutput()
+	return cmd.CombinedOutput()
+}
+
+// runBump runs the kind's script, which must pass, then hands the publish
+// step the plan's rules.
+func (f *fixture) runBump(rules Rules, env ...string) string {
+	f.t.Helper()
+	out, err := f.tryBump(rules, env...)
 	if err != nil {
 		f.t.Fatalf("the bump's run failed: %v\n%s", err, out)
 	}
@@ -626,6 +633,96 @@ func TestBumpGoFixture(t *testing.T) {
 	if !strings.Contains(rules.Message, "- go "+module+" v0.20261201.1 -> v0.20261204.81632 (go.mod)") {
 		t.Fatal(rules.Message)
 	}
+}
+
+// flakyProxy serves the GOPROXY directory of goProxy over HTTP, answering
+// its first reads of qits.wohlben.eu/lib's newest .info (one per go get;
+// go also asks for the parent path's) with the statuses fails names. (No subtest of a
+// GOPROXY directory may name a comma: GOPROXY is a list.)
+func flakyProxy(t *testing.T, proxy string, fails ...int) string {
+	files := http.FileServer(http.Dir(strings.TrimPrefix(proxy, "file://")))
+	var mu sync.Mutex
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/lib/@v/v0.20261204.81632.info") {
+			files.ServeHTTP(w, r)
+			return
+		}
+		mu.Lock()
+		i := n
+		n++
+		mu.Unlock()
+		if i >= len(fails) {
+			files.ServeHTTP(w, r)
+			return
+		}
+		w.WriteHeader(fails[i])
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// A go bump tries a transient GOPROXY failure again
+// (a 5xx; go names a timeout or a failed connection the same way), three
+// attempts in all; a 404 fails at once (qits-3757).
+func TestBumpGoRetriesTheRegistry(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Fatal("go is not on PATH; the ci-slot image has it")
+	}
+	module := "qits.wohlben.eu/lib"
+	for _, tc := range []struct {
+		name    string
+		fails   []int
+		ok      bool
+		retries int
+	}{
+		{"a gateway timeout", []int{504}, true, 1},
+		{"two 503s", []int{503, 503}, true, 2},
+		{"three 503s", []int{503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503}, false, 2},
+		{"404", []int{404}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := goProxy(t, module, "v0.20261201.1", "v0.20261204.81632")
+			cache := t.TempDir()
+			env := []string{"GOPROXY=" + proxy, "GONOSUMDB=qits.wohlben.eu", "GOFLAGS=-modcacherw", "GOMODCACHE=" + cache, "GOCACHE=" + t.TempDir(), "GOTOOLCHAIN=local"}
+			seed := t.TempDir()
+			os.WriteFile(filepath.Join(seed, "go.mod"), []byte("module qits.wohlben.eu/app\n\ngo 1.22\n\nrequire "+module+" v0.20261201.1\n"), 0o644)
+			os.WriteFile(filepath.Join(seed, "main.go"), []byte("package main\n\nimport \"qits.wohlben.eu/lib\"\n\nfunc main() { println(x.V) }\n"), 0o644)
+			tidy := exec.Command("go", "mod", "tidy")
+			tidy.Dir, tidy.Env = seed, append(os.Environ(), env...)
+			if out, err := tidy.CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			read := func(p string) string { b, _ := os.ReadFile(filepath.Join(seed, p)); return string(b) }
+			f := newFixture(t, "dependency-bump", nil, "go.mod", read("go.mod"), "go.sum", read("go.sum"), "main.go", read("main.go"))
+			in := inputs(chg(EcoGo, "go.mod", module, "v0.20261201.1", "2026.1204.81632", ""))
+			in.tree = []string{"go.mod", "go.sum", "main.go"}
+			in.read = files(map[string]string{"go.mod": read("go.mod")})
+			rules, err := planBump(in, domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env[0] = "GOPROXY=" + flakyProxy(t, proxy, tc.fails...)
+			out, err := f.tryBump(rules, env...)
+			if (err == nil) != tc.ok {
+				t.Fatalf("ok %v, got %v\n%s", tc.ok, err, out)
+			}
+			if got := strings.Count(string(out), "retrying go get "+module+"@v0.20261204.81632"); got != tc.retries {
+				t.Fatalf("%d retries, want %d\n%s", got, tc.retries, out)
+			}
+			if tc.ok && !strings.Contains(string(mustRead(t, filepath.Join(f.wt, "go.mod"))), module+" v0.20261204.81632") {
+				t.Fatal("go.mod not bumped")
+			}
+		})
+	}
+}
+
+func mustRead(t *testing.T, p string) []byte {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // npmRegistry serves @qits/ui at each version, as the platform's npm
