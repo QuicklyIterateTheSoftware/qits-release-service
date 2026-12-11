@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -32,18 +31,29 @@ import (
 
 // The artifact types this phase publishes.
 const (
-	TypeMaven = "maven"
-	TypeNpm   = "npm"
-	TypeGo    = "go"
+	TypeMaven  = "maven"
+	TypeNpm    = "npm"
+	TypeGo     = "go"
+	TypeDaemon = "daemon"
+	TypeDocs   = "docs"
+)
+
+// Docs kinds staged by the platform.
+const (
+	DocsKindOpenAPI = "openapi"
+	DocsKindDir     = "dir"
 )
 
 // Manifest is what a release publishes, as the service decided it from the
 // tag. A step reads it from EnvManifest; nothing in it comes from the
 // volume.
 type Manifest struct {
-	Version   string     `json:"version"`
-	GoVersion string     `json:"goVersion"`
-	Artifacts []Artifact `json:"artifacts"`
+	Version      string            `json:"version"`
+	GoVersion    string            `json:"goVersion"`
+	CommitSha    string            `json:"commitSha,omitempty"`
+	Repository   string            `json:"repository,omitempty"`
+	Artifacts    []Artifact        `json:"artifacts"`
+	ContractDocs *ContractDocsSpec `json:"contractDocs,omitempty"`
 }
 
 // Artifact is one package of the release.
@@ -61,6 +71,15 @@ type Artifact struct {
 	// Sbom is the SBOM file in the worktree, "" for none.
 	Sbom      string `json:"sbom,omitempty"`
 	IfChanged bool   `json:"ifChanged"`
+	// DocsKind is "openapi" or "dir" for TypeDocs artifacts.
+	DocsKind string `json:"docsKind,omitempty"`
+	// ContractKind ("golden-masters" or "pacts"), ContractApp, ContractProvider,
+	// and NoMainTag describe contract packages derived from release.yml's
+	// contracts: section (qits-3379).
+	ContractKind     string `json:"contractKind,omitempty"`
+	ContractApp      string `json:"contractApp,omitempty"`
+	ContractProvider string `json:"contractProvider,omitempty"`
+	NoMainTag        bool   `json:"noMainTag,omitempty"`
 	// Files are a Go module's files at the tag, relative to Path: what the
 	// module zip holds, exactly.
 	Files []string `json:"files,omitempty"`
@@ -95,6 +114,10 @@ func FilesOf(a Artifact) []string {
 		out = []string{a.ID + ".tgz"}
 	case TypeGo:
 		out = []string{a.ID + ".zip", a.ID + ".mod", a.ID + ".info"}
+	case TypeDaemon:
+		out = []string{a.ID + ".bin"}
+	case TypeDocs:
+		out = []string{a.ID + ".tgz"}
 	}
 	if a.Sbom != "" {
 		out = append(out, a.ID+".sbom.json")
@@ -109,17 +132,26 @@ var (
 	versionRule = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,4}\.[0-9]{1,6}$`)
 	goVerRule   = regexp.MustCompile(`^v0\.[0-9]{8}\.[0-9]{1,6}$`)
 	idRule      = regexp.MustCompile(`^a[0-9]{1,4}$`)
-	pathRule    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
+	pathRule    = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._/-]*$`)
 	mavenRule   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*:[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	npmRule     = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
 	goNameRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
+	daemonRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	docsRule    = regexp.MustCompile(`^@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$`)
 	domainRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[a-z0-9]$`)
 )
 
 // cleanPath says whether p is a clean path inside the worktree ("." is
 // the worktree itself).
 func cleanPath(p string) bool {
-	return p == "." || pathRule.MatchString(p) && path.Clean(p) == p && !slices.Contains(strings.Split(p, "/"), "..")
+	if p == "." {
+		return true
+	}
+	if !pathRule.MatchString(p) || path.Clean(p) != p {
+		return false
+	}
+	parts := strings.Split(p, "/")
+	return !slices.Contains(parts, "..") && !slices.Contains(parts, ".")
 }
 
 // Declare decides the manifest of a release from the tag's release.yml and
@@ -127,7 +159,13 @@ func cleanPath(p string) bool {
 // declares, and the entries this phase cannot publish, are blocked with
 // the reason; an entry that is wrong refuses the release (error).
 func Declare(releaseYML []byte, tree []string, version, goVersion, domain string) (Manifest, []Blocked, error) {
-	m := Manifest{Version: version, GoVersion: goVersion, Artifacts: []Artifact{}}
+	return DeclareWithRepo(releaseYML, tree, "", version, goVersion, domain)
+}
+
+// DeclareWithRepo is Declare with the repository's name (used to derive
+// consumer pact coordinates <repo>-pacts-<provider>).
+func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVersion, domain string) (Manifest, []Blocked, error) {
+	m := Manifest{Version: version, GoVersion: goVersion, Repository: repoName, Artifacts: []Artifact{}}
 	if !versionRule.MatchString(version) || !goVerRule.MatchString(goVersion) || !domainRule.MatchString(domain) {
 		return m, nil, fmt.Errorf("the release %q (%q) of %q cannot name its packages", version, goVersion, domain)
 	}
@@ -142,22 +180,32 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 		return m, nil, fmt.Errorf(".config/qits/release.yml at the tag is not YAML: %v", err)
 	}
 	var blocked []Blocked
-	// Contracts (golden masters, pacts) are published by qits-artifacts'
-	// contract APIs, which this service does not call yet: a release that
-	// declares them waits rather than releases without them.
-	for _, kind := range slices.Sorted(maps.Keys(file.Contracts)) {
-		blocked = append(blocked, Blocked{"contracts", kind, ContractsBlocked})
-	}
-	for i, e := range file.Artifacts {
-		a := Artifact{ID: fmt.Sprintf("a%d", i+1), Type: text(e["type"]), Name: text(e["name"]), Path: text(e["path"]), Sbom: text(e["sbom"])}
+	nextID := 1
+	for _, e := range file.Artifacts {
+		id := fmt.Sprintf("a%d", nextID)
+		nextID++
+		a := Artifact{ID: id, Type: text(e["type"]), Name: text(e["name"]), Path: text(e["path"]), Sbom: text(e["sbom"])}
 		if a.Path == "" {
 			a.Path = "."
 		}
 		switch a.Type {
-		case "docker", "daemon":
+		case "docker":
 			blocked = append(blocked, Blocked{a.Type, a.Name, ImageBlocked})
 			continue
-		case TypeMaven, TypeNpm, TypeGo:
+		case TypeMaven, TypeNpm, TypeGo, TypeDaemon:
+		case TypeDocs:
+			isOpenAPI := a.Path != "." && (strings.HasSuffix(a.Path, ".yml") || strings.HasSuffix(a.Path, ".yaml") || strings.HasSuffix(a.Path, ".json"))
+			isSourcemaps := a.Path == "." && strings.HasPrefix(a.Name, "@sourcemaps/")
+			if !docsRule.MatchString(a.Name) || (!isOpenAPI && !isSourcemaps) {
+				blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
+				continue
+			}
+			if isOpenAPI {
+				a.DocsKind = DocsKindOpenAPI
+			} else {
+				a.DocsKind = DocsKindDir
+				a.Path = ".qits-sourcemaps"
+			}
 		default:
 			blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
 			continue
@@ -168,7 +216,9 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 		}
 		switch publish := text(e["publish"]); publish {
 		case "", "if-changed":
-			a.IfChanged = true
+			if a.Type != TypeDaemon && !(a.Type == TypeDocs && a.DocsKind == DocsKindDir) {
+				a.IfChanged = true
+			}
 		case "always":
 		default:
 			return m, nil, fmt.Errorf("release.yml's %s artifact %s says publish: %q; write if-changed or always", a.Type, a.Name, publish)
@@ -179,6 +229,9 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 		if a.Sbom != "" && !strings.HasSuffix(a.Sbom, ".json") {
 			return m, nil, fmt.Errorf("release.yml's %s artifact %s names an SBOM that is no JSON file: %q", a.Type, a.Name, a.Sbom)
 		}
+		if a.Type == TypeDocs && a.Sbom != "" {
+			return m, nil, fmt.Errorf("release.yml's docs artifact %s cannot declare sbom:", a.Name)
+		}
 		var ok bool
 		switch a.Type {
 		case TypeMaven:
@@ -188,6 +241,10 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 		case TypeGo:
 			ok = goNameRule.MatchString(a.Name)
 			a.Module = "qits." + domain + "/" + a.Name
+		case TypeDaemon:
+			ok = daemonRule.MatchString(a.Name)
+		case TypeDocs:
+			ok = docsRule.MatchString(a.Name)
 		}
 		if !ok {
 			return m, nil, fmt.Errorf("release.yml's %s artifact name %q is not a coordinate", a.Type, a.Name)
@@ -199,6 +256,11 @@ func Declare(releaseYML []byte, tree []string, version, goVersion, domain string
 			}
 		}
 		m.Artifacts = append(m.Artifacts, a)
+	}
+	if len(file.Contracts) > 0 {
+		if err := declareContracts(&m, file.Contracts, tree, repoName, domain, &nextID, &blocked); err != nil {
+			return m, nil, err
+		}
 	}
 	raw, _ := json.Marshal(m)
 	if len(raw) > MaxManifest {
@@ -216,26 +278,75 @@ func Bind(m *Manifest, read func(path string) ([]byte, error)) error {
 	for i := range m.Artifacts {
 		a := &m.Artifacts[i]
 		var paths []string
-		switch a.Type {
-		case TypeGo:
+		switch {
+		case a.ContractKind != "":
 			paths = a.Files
-		case TypeMaven:
+		case a.Type == TypeGo:
+			paths = a.Files
+		case a.Type == TypeMaven:
 			paths = []string{"pom.xml"}
+		case a.Type == TypeDocs && a.DocsKind == DocsKindOpenAPI:
+			paths = []string{""}
 		}
 		if len(paths) == 0 {
 			continue
 		}
 		a.Tag = map[string]string{}
 		for _, f := range paths {
-			b, err := read(path.Join(a.Path, f))
+			key := f
+			full := path.Join(a.Path, f)
+			if a.Type == TypeDocs && f == "" {
+				key, full = a.Path, a.Path
+			}
+			b, err := read(full)
 			if err != nil {
 				return err
 			}
 			if b == nil {
-				return fmt.Errorf("the tag holds no %s", path.Join(a.Path, f))
+				return fmt.Errorf("the tag holds no %s", full)
 			}
 			sum := sha256.Sum256(b)
-			a.Tag[f] = hex.EncodeToString(sum[:])
+			a.Tag[key] = hex.EncodeToString(sum[:])
+		}
+	}
+	if m.ContractDocs != nil {
+		m.ContractDocs.Tag = map[string]string{}
+		for _, f := range m.ContractDocs.Files {
+			full := path.Join(m.ContractDocs.From, f)
+			b, err := read(full)
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				return fmt.Errorf("the tag holds no %s", full)
+			}
+			sum := sha256.Sum256(b)
+			m.ContractDocs.Tag["golden-masters/"+f] = hex.EncodeToString(sum[:])
+		}
+		if m.ContractDocs.Entities != "" {
+			b, err := read(m.ContractDocs.Entities)
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				return fmt.Errorf("the tag holds no %s", m.ContractDocs.Entities)
+			}
+			sum := sha256.Sum256(b)
+			m.ContractDocs.Tag["entities.json"] = hex.EncodeToString(sum[:])
+		}
+		for _, f := range m.ContractDocs.DatabaseFiles {
+			full := path.Join(m.ContractDocs.Database, f)
+			b, err := read(full)
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				return fmt.Errorf("the tag holds no %s", full)
+			}
+			if strings.HasPrefix(string(b), "<!-- Generated by `qits database diagram`") {
+				sum := sha256.Sum256(b)
+				m.ContractDocs.Tag["database/"+f] = hex.EncodeToString(sum[:])
+			}
 		}
 	}
 	return nil
@@ -328,17 +439,46 @@ func ParseManifest(raw string) (Manifest, error) {
 	for _, a := range m.Artifacts {
 		ok := idRule.MatchString(a.ID) && !ids[a.ID] && cleanPath(a.Path) && (a.Sbom == "" || cleanPath(a.Sbom))
 		ids[a.ID] = true
-		switch a.Type {
-		case TypeMaven:
+		switch {
+		case a.ContractKind != "":
+			ok = ok && (a.ContractKind == ContractKindGoldenMasters || a.ContractKind == ContractKindPacts) &&
+				contractAppRule.MatchString(a.ContractApp) && a.Sbom == "" && len(a.Files) > 0
+			if a.ContractKind == ContractKindPacts {
+				ok = ok && contractAppRule.MatchString(a.ContractProvider)
+			}
+			for _, f := range a.Files {
+				ok = ok && f != "." && cleanPath(f) && digestRule.MatchString(a.Tag[f])
+			}
+			ok = ok && len(a.Tag) == len(a.Files)
+			switch a.Type {
+			case TypeMaven:
+				ok = ok && mavenRule.MatchString(a.Name)
+			case TypeNpm:
+				ok = ok && npmRule.MatchString(a.Name)
+			case TypeGo:
+				ok = ok && goNameRule.MatchString(a.Name) && strings.HasSuffix(a.Module, "/"+a.Name)
+			default:
+				ok = false
+			}
+		case a.Type == TypeMaven:
 			ok = ok && mavenRule.MatchString(a.Name) && digestRule.MatchString(a.Tag["pom.xml"]) && len(a.Tag) == 1
-		case TypeNpm:
+		case a.Type == TypeNpm:
 			ok = ok && npmRule.MatchString(a.Name) && len(a.Tag) == 0
-		case TypeGo:
+		case a.Type == TypeGo:
 			ok = ok && goNameRule.MatchString(a.Name) && strings.HasSuffix(a.Module, "/"+a.Name) && len(a.Files) > 0
 			for _, f := range a.Files {
 				ok = ok && f != "." && cleanPath(f) && digestRule.MatchString(a.Tag[f])
 			}
 			ok = ok && len(a.Tag) == len(a.Files)
+		case a.Type == TypeDaemon:
+			ok = ok && daemonRule.MatchString(a.Name) && len(a.Tag) == 0
+		case a.Type == TypeDocs:
+			ok = ok && docsRule.MatchString(a.Name) && (a.DocsKind == DocsKindOpenAPI || a.DocsKind == DocsKindDir) && a.Sbom == ""
+			if a.DocsKind == DocsKindOpenAPI {
+				ok = ok && digestRule.MatchString(a.Tag[a.Path]) && len(a.Tag) == 1
+			} else {
+				ok = ok && len(a.Tag) == 0
+			}
 		default:
 			ok = false
 		}

@@ -84,6 +84,12 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, a := range m.Artifacts {
 		var err error
+		if a.ContractKind != "" {
+			if err = stageContract(wt, a, m, now, out); err != nil {
+				return nil, fmt.Errorf("%s %s: %v", a.Type, a.Name, err)
+			}
+			continue
+		}
 		switch a.Type {
 		case TypeGo:
 			err = stageGo(wt, a, m.GoVersion, now, out)
@@ -95,6 +101,10 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 		case TypeNpm:
 			flat := strings.ReplaceAll(strings.TrimPrefix(a.Name, "@"), "/", "-")
 			out[a.ID+".tgz"], err = readRegular(wt, path.Join(a.Path, flat+"-"+m.Version+".tgz"), capOf(".tgz"))
+		case TypeDaemon:
+			out[a.ID+".bin"], err = stageDaemon(wt, a)
+		case TypeDocs:
+			out[a.ID+".tgz"], err = stageDocs(wt, a)
 		}
 		if err == nil && a.Sbom != "" {
 			out[a.ID+".sbom.json"], err = readRegular(wt, a.Sbom, capOf(".sbom.json"))
@@ -102,6 +112,13 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %v", a.Type, a.Name, err)
 		}
+	}
+	if m.ContractDocs != nil {
+		tgz, err := stageContractDocs(wt, m.ContractDocs)
+		if err != nil {
+			return nil, fmt.Errorf("contract-docs %s: %v", m.ContractDocs.Application, err)
+		}
+		out[contractDocsStagedFile] = tgz
 	}
 	return out, nil
 }
@@ -199,7 +216,7 @@ func ParseStaged(log string) (Staged, bool) {
 	return Staged{}, false
 }
 
-var stagedName = regexp.MustCompile(`^a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|sbom\.json)$`)
+var stagedName = regexp.MustCompile(`^(a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|bin|sbom\.json)|cdocs\.tgz)$`)
 
 // stagedOf reads and checks a Staged document.
 func stagedOf(raw string) (Staged, error) {

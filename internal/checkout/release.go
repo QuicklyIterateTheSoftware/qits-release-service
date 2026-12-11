@@ -284,7 +284,7 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 	if err != nil {
 		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
-	m, blocked, err := publish.Declare(content, tree, rel.Version, text(rel.GoVersion), s.Platform.Domain)
+	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.Domain)
 	if err != nil || len(blocked) > 0 {
 		return m, blocked, tree, err
 	}
@@ -295,6 +295,8 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 		}
 		return b, nil
 	})
+	m.CommitSha = sha
+	m.Repository = text(r.RepoName)
 	return m, nil, tree, err
 }
 

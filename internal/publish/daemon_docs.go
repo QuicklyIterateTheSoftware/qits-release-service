@@ -1,0 +1,407 @@
+package publish
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// deterministicTarTime matches the Java CLI's Archives.TAR_EPOCH
+// (1985-10-26T08:15:00Z, 499162500).
+var deterministicTarTime = time.Unix(499162500, 0).UTC()
+
+// writeDeterministicTarGz packs regular-file entries into a deterministic
+// gzipped ustar tar archive, sorted by UTF-8 byte order of name.
+func writeDeterministicTarGz(entries []entry) ([]byte, error) {
+	if len(entries) == 0 {
+		return nil, errors.New("docs archive holds no regular files")
+	}
+	sorted := slices.Clone(entries)
+	slices.SortFunc(sorted, func(a, b entry) int { return strings.Compare(a.name, b.name) })
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	gz.ModTime = time.Time{}
+	tw := tar.NewWriter(gz)
+	for _, e := range sorted {
+		if e.dir {
+			continue
+		}
+		hdr := &tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     e.name,
+			Size:     int64(len(e.data)),
+			Mode:     0o644,
+			Uid:      0,
+			Gid:      0,
+			Uname:    "",
+			Gname:    "",
+			ModTime:  deterministicTarTime,
+			Format:   tar.FormatUSTAR,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return nil, fmt.Errorf("tar header %s: %v", e.name, err)
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			return nil, fmt.Errorf("tar write %s: %v", e.name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// DocsHash computes DocsContent.hash: "sha256:<hex>" over sorted
+// "<path>\x00<sha256_hex>\n" lines for every regular file in entries.
+func DocsHash(entries []entry) (string, error) {
+	var regs []entry
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.dir {
+			continue
+		}
+		if strings.ContainsAny(e.name, "\x00\n") {
+			return "", fmt.Errorf("docs entry %q holds a forbidden character", e.name)
+		}
+		if seen[e.name] {
+			return "", fmt.Errorf("docs archive repeats %s", e.name)
+		}
+		seen[e.name] = true
+		regs = append(regs, e)
+	}
+	if len(regs) == 0 {
+		return "", errors.New("docs archive holds no regular files")
+	}
+	slices.SortFunc(regs, func(a, b entry) int { return strings.Compare(a.name, b.name) })
+	h := sha256.New()
+	for _, e := range regs {
+		sum := sha256.Sum256(e.data)
+		fmt.Fprintf(h, "%s\x00%s\n", e.name, hex.EncodeToString(sum[:]))
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// stageDaemon reads the single exported daemon binary from out/ (or <path>/out)
+// excluding sbom.json.
+func stageDaemon(wt *os.Root, a Artifact) ([]byte, error) {
+	dirName := "out"
+	if a.Path != "" && a.Path != "." {
+		dirName = path.Join(a.Path, "out")
+	}
+	d, err := wt.Open(dirName)
+	if err != nil {
+		return nil, fmt.Errorf("daemon output directory %s cannot be opened: %v", dirName, err)
+	}
+	names, err := d.Readdirnames(-1)
+	_ = d.Close()
+	if err != nil {
+		return nil, fmt.Errorf("daemon output directory %s cannot be listed: %v", dirName, err)
+	}
+	slices.Sort(names)
+	var found []string
+	for _, n := range names {
+		if n == "sbom.json" {
+			continue
+		}
+		info, err := wt.Lstat(path.Join(dirName, n))
+		if err == nil && info.Mode().IsRegular() {
+			found = append(found, n)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("%s holds %d regular binary file(s) besides sbom.json; want 1", dirName, len(found))
+	}
+	return readRegular(wt, path.Join(dirName, found[0]), capOf(".bin"))
+}
+
+// stageDocs builds a deterministic tar.gz from an OpenAPI file or directory.
+func stageDocs(wt *os.Root, a Artifact) ([]byte, error) {
+	switch a.DocsKind {
+	case DocsKindOpenAPI:
+		b, err := readRegular(wt, a.Path, 64<<20)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) == 0 {
+			return nil, fmt.Errorf("OpenAPI file %s is empty", a.Path)
+		}
+		name := "openapi.yml"
+		if strings.HasSuffix(a.Path, ".json") {
+			name = "openapi.json"
+		}
+		return writeDeterministicTarGz([]entry{{name: name, data: b}})
+	case DocsKindDir:
+		entries, err := walkRegularFiles(wt, a.Path)
+		if err != nil {
+			return nil, err
+		}
+		return writeDeterministicTarGz(entries)
+	default:
+		return nil, fmt.Errorf("unsupported docs kind %q", a.DocsKind)
+	}
+}
+
+// walkRegularFiles collects every regular file beneath dir inside wt (skipping
+// symlinks and non-regular files) with paths relative to dir.
+func walkRegularFiles(wt *os.Root, dir string) ([]entry, error) {
+	var out []entry
+	var total int64
+	const maxTotal = 512 << 20
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		full := dir
+		if rel != "" {
+			full = path.Join(dir, rel)
+		}
+		f, err := wt.Open(full)
+		if err != nil {
+			return fmt.Errorf("%s cannot be opened: %v", full, err)
+		}
+		names, err := f.Readdirnames(-1)
+		_ = f.Close()
+		if err != nil {
+			return fmt.Errorf("%s cannot be listed: %v", full, err)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			childRel := n
+			if rel != "" {
+				childRel = rel + "/" + n
+			}
+			childFull := path.Join(dir, childRel)
+			info, err := wt.Lstat(childFull)
+			if err != nil {
+				return fmt.Errorf("%s cannot be read: %v", childFull, err)
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			if info.IsDir() {
+				if err := walk(childRel); err != nil {
+					return err
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			b, err := readRegular(wt, childFull, maxTotal-total)
+			if err != nil {
+				return err
+			}
+			total += int64(len(b))
+			out = append(out, entry{name: childRel, data: b})
+		}
+		return nil
+	}
+	if err := walk(""); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s holds no regular files", dir)
+	}
+	return out, nil
+}
+
+func checkDaemon(a Artifact, read map[string][]byte) (string, error) {
+	bin := read[a.ID+".bin"]
+	if len(bin) == 0 {
+		return "", errors.New("daemon binary is empty")
+	}
+	sum := sha256.Sum256(bin)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func checkDocs(a Artifact, read map[string][]byte) (string, error) {
+	entries, err := readTarGz(read[a.ID+".tgz"])
+	if err != nil {
+		return "", err
+	}
+	if a.DocsKind == DocsKindOpenAPI {
+		wantName := "openapi.yml"
+		if strings.HasSuffix(a.Path, ".json") {
+			wantName = "openapi.json"
+		}
+		if len(entries) != 1 || entries[0].dir || entries[0].name != wantName {
+			return "", fmt.Errorf("OpenAPI docs tarball must hold only %s", wantName)
+		}
+		if wantSum, ok := a.Tag[a.Path]; ok {
+			sum := sha256.Sum256(entries[0].data)
+			if hex.EncodeToString(sum[:]) != wantSum {
+				return "", fmt.Errorf("%s does not match the tag's bytes", a.Path)
+			}
+		}
+	}
+	return DocsHash(entries)
+}
+
+func (r registry) doWithHeaders(method, url string, body []byte, ctype string, headers map[string]string) (int, http.Header, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.token)
+	req.Header.Set("User-Agent", "qits-release-service")
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, nil, storeError{fmt.Sprintf("%s %s did not answer: %v", method, url, err)}
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 500 {
+		return resp.StatusCode, resp.Header, b, storeError{fmt.Sprintf("%s %s answered %d", method, url, resp.StatusCode)}
+	}
+	return resp.StatusCode, resp.Header, b, nil
+}
+
+// normalizeSha256 normalizes Docker-Content-Digest / ETag values to "sha256:<64 hex>".
+func normalizeSha256(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "W/")
+	s = strings.Trim(s, `"`)
+	s = strings.TrimPrefix(s, "sha256:")
+	s = strings.ToLower(s)
+	if !digestRule.MatchString(s) {
+		return "", false
+	}
+	return "sha256:" + s, true
+}
+
+func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte, hash string, log io.Writer) (Published, error) {
+	p := Published{ID: a.ID, Type: TypeDaemon, Name: a.Name, Version: m.Version}
+	url := r.base + "/artifacts/daemons/" + a.Name + "/" + m.Version
+	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, files[a.ID+".bin"], "application/octet-stream", nil)
+	if err != nil {
+		return p, err
+	}
+	switch status {
+	case http.StatusCreated, http.StatusOK:
+		p.Outcome = OutcomePublished
+		fmt.Fprintf(log, "qits-release: published daemon %s %s\n", a.Name, m.Version)
+		return p, r.sbom(a, m.Version, files)
+	case http.StatusConflict:
+		hStatus, hdr, _, herr := r.doWithHeaders(http.MethodHead, url, nil, "", nil)
+		if herr != nil {
+			return p, herr
+		}
+		if hStatus != http.StatusOK {
+			return p, storeError{fmt.Sprintf("HEAD %s answered %d", url, hStatus)}
+		}
+		stored, ok := normalizeSha256(hdr.Get("Docker-Content-Digest"))
+		if !ok {
+			stored, ok = normalizeSha256(hdr.Get("ETag"))
+		}
+		if ok && stored != hash {
+			return p, fmt.Errorf("daemon %s@%s already holds other bytes: store has %s, local is %s; never overwritten", a.Name, m.Version, stored, hash)
+		}
+		if !ok {
+			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
+		}
+		p.Outcome = OutcomePresent
+		return p, r.sbom(a, m.Version, files)
+	default:
+		return p, fmt.Errorf("PUT %s answered %d: %s", url, status, excerpt(answer))
+	}
+}
+
+func (r registry) newestDocs(site string) (version, contentHash string, found bool, err error) {
+	url := r.base + "/artifacts/docs/docs/" + site
+	status, _, body, err := r.doWithHeaders(http.MethodGet, url, nil, "", nil)
+	if err != nil {
+		return "", "", false, err
+	}
+	if status == http.StatusNotFound {
+		return "", "", false, nil
+	}
+	if status != http.StatusOK {
+		return "", "", false, storeError{fmt.Sprintf("GET %s answered %d; not deciding on an error", url, status)}
+	}
+	var doc struct {
+		Versions []struct {
+			Version  string            `json:"version"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", "", false, storeError{fmt.Sprintf("GET %s returned unreadable JSON: %v", url, err)}
+	}
+	if len(doc.Versions) == 0 {
+		return "", "", false, nil
+	}
+	return doc.Versions[0].Version, doc.Versions[0].Metadata["content.hash"], true, nil
+}
+
+func (r registry) publishDocs(a Artifact, m Manifest, files map[string][]byte, hash string, log io.Writer) (Published, error) {
+	p := Published{ID: a.ID, Type: TypeDocs, Name: a.Name, Version: m.Version}
+	if a.IfChanged {
+		newestVer, newestHash, found, err := r.newestDocs(a.Name)
+		if err != nil {
+			return p, err
+		}
+		if found {
+			if norm, ok := normalizeSha256(newestHash); ok && norm == hash {
+				p.Outcome, p.Since = OutcomeUnchanged, newestVer
+				fmt.Fprintf(log, "qits-release: docs %s is unchanged since %s; not published\n", a.Name, newestVer)
+				return p, nil
+			}
+		}
+	}
+	headers := map[string]string{}
+	if m.CommitSha != "" {
+		headers["X-Artifacts-Meta-git.commit.hash"] = m.CommitSha
+	}
+	if m.Repository != "" {
+		headers["X-Artifacts-Meta-git.repository.name"] = m.Repository
+	}
+	if a.IfChanged {
+		headers["X-Artifacts-Meta-content.hash"] = hash
+	}
+	url := r.base + "/artifacts/docs/docs/" + a.Name + "/-/" + m.Version
+	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, files[a.ID+".tgz"], "application/gzip", headers)
+	if err != nil {
+		return p, err
+	}
+	switch status {
+	case http.StatusCreated, http.StatusOK:
+		p.Outcome = OutcomePublished
+		fmt.Fprintf(log, "qits-release: published docs %s %s\n", a.Name, m.Version)
+		return p, nil
+	case http.StatusConflict:
+		// The store explodes docs tarballs into per-file blobs and keeps no
+		// archive digest; probe the existing version and adopt with a warning.
+		_, _, _, _ = r.doWithHeaders(http.MethodGet, url, nil, "", nil)
+		fmt.Fprintf(log, "qits-release: warning: docs %s@%s already exists (bytes not verified)\n", a.Name, m.Version)
+		p.Outcome = OutcomePresent
+		return p, nil
+	default:
+		return p, fmt.Errorf("PUT %s answered %d: %s", url, status, excerpt(answer))
+	}
+}

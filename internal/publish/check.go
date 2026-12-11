@@ -41,7 +41,7 @@ func capOf(name string) int64 {
 		return 64 << 20
 	}
 	switch path.Ext(name) {
-	case ".jar", ".tgz", ".zip":
+	case ".jar", ".tgz", ".zip", ".bin":
 		return 512 << 20
 	case ".pom":
 		return 4 << 20
@@ -69,6 +69,9 @@ func Check(dir *os.Root, m Manifest, out string) ([]Checked, error) {
 		for _, f := range FilesOf(a) {
 			want[f] = true
 		}
+	}
+	if m.ContractDocs != nil {
+		want[contractDocsStagedFile] = true
 	}
 	d, err := dir.Open(".")
 	if err != nil {
@@ -108,6 +111,22 @@ func Check(dir *os.Root, m Manifest, out string) ([]Checked, error) {
 			}
 		}
 		checked = append(checked, c)
+	}
+	if m.ContractDocs != nil {
+		b := read[contractDocsStagedFile]
+		if err := checkContractDocs(m.ContractDocs, b); err != nil {
+			return nil, fmt.Errorf("contract-docs %s: %v", m.ContractDocs.Application, err)
+		}
+		sum := sha256.Sum256(b)
+		digest := hex.EncodeToString(sum[:])
+		if err := os.WriteFile(path.Join(out, contractDocsStagedFile), b, 0o600); err != nil {
+			return nil, fmt.Errorf("%s cannot be copied: %v", contractDocsStagedFile, err)
+		}
+		checked = append(checked, Checked{
+			ID:          "cdocs",
+			Files:       map[string]string{contractDocsStagedFile: digest},
+			ContentHash: "sha256:" + digest,
+		})
 	}
 	return checked, nil
 }
@@ -157,6 +176,16 @@ func checkArtifact(a Artifact, m Manifest, read map[string][]byte) (string, erro
 			return "", err
 		}
 	}
+	if a.ContractKind != "" {
+		switch a.Type {
+		case TypeMaven:
+			return checkContractMaven(a, m.Version, read[a.ID+".pom"], read[a.ID+".jar"])
+		case TypeNpm:
+			return checkContractNpm(a, m.Version, read[a.ID+".tgz"])
+		case TypeGo:
+			return checkContractGo(a, m.GoVersion, read[a.ID+".zip"], read[a.ID+".mod"], read[a.ID+".info"])
+		}
+	}
 	switch a.Type {
 	case TypeMaven:
 		return checkMaven(a, m.Version, read[a.ID+".pom"], read[a.ID+".jar"], sbom)
@@ -164,6 +193,10 @@ func checkArtifact(a Artifact, m Manifest, read map[string][]byte) (string, erro
 		return checkNpm(a, m.Version, read[a.ID+".tgz"], sbom)
 	case TypeGo:
 		return checkGo(a, m.GoVersion, read[a.ID+".zip"], read[a.ID+".mod"], read[a.ID+".info"], sbom)
+	case TypeDaemon:
+		return checkDaemon(a, read)
+	case TypeDocs:
+		return checkDocs(a, read)
 	}
 	return "", fmt.Errorf("the type %q is not published", a.Type)
 }

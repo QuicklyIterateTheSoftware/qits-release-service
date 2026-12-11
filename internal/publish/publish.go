@@ -230,6 +230,26 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		}
 		summary.Artifacts = append(summary.Artifacts, p)
 	}
+	if m.ContractDocs != nil {
+		cdChecked := checked[len(m.Artifacts)]
+		files, err := r.load(work, cdChecked)
+		if err != nil {
+			fmt.Fprintln(stderr, "qits-release:", err)
+			return 1
+		}
+		p, err := r.publishContractDocs(m.ContractDocs, m, files[contractDocsStagedFile], summary.Artifacts, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "qits-release: contract-docs %s: %s\n", m.ContractDocs.Application, redact(err.Error()))
+			var se storeError
+			if errors.As(err, &se) {
+				return ExitStore
+			}
+			return 1
+		}
+		if p != nil {
+			summary.Artifacts = append(summary.Artifacts, *p)
+		}
+	}
 	b, _ := json.Marshal(summary)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
@@ -246,18 +266,30 @@ func checkedOf(out string, m Manifest) ([]Checked, error) {
 			ok = json.Unmarshal([]byte(rest), &checked) == nil
 		}
 	}
-	if !ok || len(checked) != len(m.Artifacts) {
+	wantLen := len(m.Artifacts)
+	if m.ContractDocs != nil {
+		wantLen++
+	}
+	if !ok || len(checked) != wantLen {
 		return nil, errors.New("the check answered no summary of the release's files")
 	}
 	for i, a := range m.Artifacts {
 		names := FilesOf(a)
-		if checked[i].ID != a.ID || len(checked[i].Files) != len(names) || !strings.HasPrefix(checked[i].ContentHash, HashPrefix) {
+		validHash := strings.HasPrefix(checked[i].ContentHash, HashPrefix) ||
+			((a.Type == TypeDaemon || a.Type == TypeDocs) && strings.HasPrefix(checked[i].ContentHash, "sha256:"))
+		if checked[i].ID != a.ID || len(checked[i].Files) != len(names) || !validHash {
 			return nil, fmt.Errorf("the check's summary does not answer %s", a.ID)
 		}
 		for _, n := range names {
 			if _, ok := checked[i].Files[n]; !ok {
 				return nil, fmt.Errorf("the check's summary does not answer %s", n)
 			}
+		}
+	}
+	if m.ContractDocs != nil {
+		cd := checked[len(m.Artifacts)]
+		if cd.ID != "cdocs" || cd.Files[contractDocsStagedFile] == "" || !strings.HasPrefix(cd.ContentHash, "sha256:") {
+			return nil, errors.New("the check's summary does not answer contract-docs")
 		}
 	}
 	return checked, nil
@@ -386,6 +418,12 @@ func (r registry) hashOf(eco, name, which string) (*stored, error) {
 // stops the release (never overwritten); an if-changed package whose
 // content the newest version holds is not published.
 func (r registry) publish(a Artifact, m Manifest, files map[string][]byte, hash string, log io.Writer) (Published, error) {
+	switch a.Type {
+	case TypeDaemon:
+		return r.publishDaemon(a, m, files, hash, log)
+	case TypeDocs:
+		return r.publishDocs(a, m, files, hash, log)
+	}
 	p := Published{ID: a.ID, Type: a.Type, Name: a.Name, Version: m.Version}
 	name := a.Name
 	if a.Type == TypeGo {
@@ -460,6 +498,9 @@ func (r registry) upload(a Artifact, m Manifest, files map[string][]byte, hash s
 		body, _ := json.Marshal(doc)
 		if err := r.put(r.base+"/artifacts/npm/npm/"+a.Name, body, "application/json", withHash); err != nil {
 			return err
+		}
+		if a.NoMainTag {
+			return nil
 		}
 		quoted, _ := json.Marshal(m.Version)
 		return r.put(r.base+"/artifacts/npm/npm/-/package/"+a.Name+"/dist-tags/main", quoted, "application/json", nil)
