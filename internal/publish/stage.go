@@ -96,7 +96,9 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 		case TypeMaven:
 			_, artifact, _ := strings.Cut(a.Name, ":")
 			if out[a.ID+".jar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".jar"), capOf(".jar")); err == nil {
-				out[a.ID+".pom"], err = readRegular(wt, path.Join(a.Path, "pom.xml"), capOf(".pom"))
+				out[a.ID+".pom"], err = flattenMavenPom(func(p string) ([]byte, error) {
+					return readRegularMaybe(wt, p, capOf(".pom"))
+				}, a.Path)
 			}
 		case TypeNpm:
 			flat := strings.ReplaceAll(strings.TrimPrefix(a.Name, "@"), "/", "-")

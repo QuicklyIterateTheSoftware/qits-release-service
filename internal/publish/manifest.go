@@ -309,7 +309,13 @@ func Bind(m *Manifest, read func(path string) ([]byte, error)) error {
 		case a.Type == TypeGo:
 			paths = a.Files
 		case a.Type == TypeMaven:
-			paths = []string{"pom.xml"}
+			b, err := flattenMavenPom(read, a.Path)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(b)
+			a.Tag = map[string]string{"pom.xml": hex.EncodeToString(sum[:])}
+			continue
 		case a.Type == TypeDocs && a.DocsKind == DocsKindOpenAPI:
 			paths = []string{""}
 		}
