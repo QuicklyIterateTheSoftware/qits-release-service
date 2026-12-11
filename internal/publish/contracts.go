@@ -325,9 +325,13 @@ func writeStoredJar(files []entry) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, e := range all {
+		method := zip.Deflate
+		if e.dir {
+			method = zip.Store
+		}
 		hdr := &zip.FileHeader{
 			Name:     e.name,
-			Method:   zip.Store,
+			Method:   method,
 			Modified: zipTime,
 		}
 		w, err := zw.CreateHeader(hdr)
