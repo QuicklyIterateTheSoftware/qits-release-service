@@ -10,22 +10,6 @@ import (
 	"time"
 )
 
-type BranchDelivery struct {
-	ProjectID   string
-	ProjectSlug *string
-	RepoID      string
-	RepoName    string
-	Branch      string
-	Step        string
-	RequestID   *string
-	QualifiedID *string
-	FoldSha     *string
-	FoldAttempt *string
-	RunID       *string
-	Version     *string
-	ChangedAt   time.Time
-}
-
 const getBranchDelivery = `-- name: GetBranchDelivery :one
 select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
 from branch_delivery
