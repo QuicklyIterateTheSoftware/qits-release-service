@@ -54,8 +54,12 @@ script:
   if [ -f .qits-maven-settings.xml ]; then
     settings="-s .qits-maven-settings.xml"
   fi
+  mvn_cmd="./mvnw"
+  if [ ! -x ./mvnw ]; then
+    mvn_cmd="mvn"
+  fi
   mvn_go_offline() {
-      ./mvnw -B -ntp $settings \
+      "$mvn_cmd" -B -ntp $settings \
       -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
       -Dquarkus.quinoa=false \
       org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
@@ -118,8 +122,17 @@ script:
 
   pact_options="-Dpact.verification.reports=json -Dpact.verification.reportDir=$PWD/.qits-reports/pact-verification"
 
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+  mvn_cmd="./mvnw"
+  if [ ! -x ./mvnw ]; then
+    mvn_cmd="mvn"
+  fi
+
   env "JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }${jacoco_options:+$jacoco_options }$pact_options" \
-    ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+    "$mvn_cmd" -B -ntp $settings verify \
     -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
 
 ### build 4: submit reports
@@ -146,7 +159,12 @@ script:
     settings="-s .qits-maven-settings.xml"
   fi
 
-  ./mvnw -B -ntp $settings -DskipTests \
+  mvn_cmd="./mvnw"
+  if [ ! -x ./mvnw ]; then
+    mvn_cmd="mvn"
+  fi
+
+  "$mvn_cmd" -B -ntp $settings -DskipTests \
     package \
     org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
     -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \

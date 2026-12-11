@@ -33,7 +33,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (3 steps)
+## phase dependencies (4 steps)
 
 ### dependencies 1: fetch deployed pacts
 owner: platform
@@ -53,7 +53,44 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/qits-cli.sh
 
-### dependencies 3: go modules
+### dependencies 3: frontend packages
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: **/package-lock.json
+script:
+  # The frontend submodules: every .gitmodules path that holds a package.json.
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_origin="https://registry.qits.$qits_domain"
+  npm_proxy_origin="https://mirror.qits.$qits_domain"
+  npm_hosted_path=/artifacts/npm/npm/
+  case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+    "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+    *) npm_replace_host=always ;;
+  esac
+  for dir in $webui_dirs; do
+    (
+      cd "$dir"
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+          npm_config_replace_registry_host="$npm_replace_host" \
+          npm ci --ignore-scripts --no-audit --no-fund
+    )
+  done
+
+### dependencies 4: go modules
 owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -71,7 +108,7 @@ script:
     (cd "$dir" && go mod download)
   done
 
-## phase build (7 steps)
+## phase build (8 steps)
 
 ### build 1: check application consistency
 owner: platform
@@ -81,7 +118,28 @@ builtin: check-consistency, brought by qits-3377
 owner: platform
 builtin: check-pact-parity, brought by qits-3377
 
-### build 3: build image
+### build 3: build webui
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2500 MB, limit 2500 MB
+script:
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+### build 4: build image
 owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -100,7 +158,7 @@ script:
     --secret id=qits-client-id,src=/tmp/qits-client-id \
     --secret id=qits-client-secret,src=/tmp/qits-client-secret
 
-### build 4: build and test
+### build 5: build and test
 owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -208,12 +266,12 @@ script:
   # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
   [ "$status" = 0 ] || exit "$status"
 
-### build 5: check pacts-go
+### build 6: check pacts-go
 owner: platform
 builtin: check-outputs, brought by qits-3378
 kind: pacts-go
 
-### build 6: check golden-master coverage
+### build 7: check golden-master coverage
 owner: platform
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -243,14 +301,35 @@ script:
   echo "qits-release: golden-master coverage failed: $why" >&2
   exit 1
 
-### build 7: submit reports
+### build 8: submit reports
 owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (3 steps)
+## phase publish (4 steps)
 
-### publish 1: publish image
+### publish 1: build webui
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2500 MB, limit 2500 MB
+script:
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+### publish 2: publish image
 owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -364,10 +443,10 @@ script:
     echo "wrote $module_sbom for $module at $go_version"
   done
 
-### publish 2: stage artifacts
+### publish 3: stage artifacts
 owner: platform
 builtin: stage-artifacts, brought by qits-3379
 
-### publish 3: publish artifacts
+### publish 4: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379

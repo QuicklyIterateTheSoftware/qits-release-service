@@ -8,6 +8,37 @@
 archetype: go-service
 
 dependencies:
+  - name: frontend packages
+    memory: 3000
+    key: ["**/package-lock.json"]
+    script: |
+      # The frontend submodules: every .gitmodules path that holds a package.json.
+      webui_dirs=""
+      if [ -f .gitmodules ]; then
+        for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+          path=$(git config -f .gitmodules --get "$key")
+          if [ -f "$path/package.json" ]; then
+            webui_dirs="$webui_dirs $path"
+          fi
+        done
+      fi
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      npm_hosted_origin="https://registry.qits.$qits_domain"
+      npm_proxy_origin="https://mirror.qits.$qits_domain"
+      npm_hosted_path=/artifacts/npm/npm/
+      case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
+        "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+        *) npm_replace_host=always ;;
+      esac
+      for dir in $webui_dirs; do
+        (
+          cd "$dir"
+          env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+              "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+              npm_config_replace_registry_host="$npm_replace_host" \
+              npm ci --ignore-scripts --no-audit --no-fund
+        )
+      done
   - name: go modules
     key: ["**/go.mod", "**/go.sum"]
     script: |
@@ -21,6 +52,24 @@ dependencies:
       done
 
 build:
+  # 2500 MB: the frontend's npm run build in this container (no-op when there is no webui submodule).
+  - name: build webui
+    memory: 2500
+    timeout: 1800
+    script: |
+      webui_dirs=""
+      if [ -f .gitmodules ]; then
+        for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+          path=$(git config -f .gitmodules --get "$key")
+          if [ -f "$path/package.json" ]; then
+            webui_dirs="$webui_dirs $path"
+          fi
+        done
+      fi
+      for dir in $webui_dirs; do
+        (cd "$dir" && npm run build)
+      done
+
   # 4000 MB: platform-owned IMAGE_BUILD lease accounting for buildkitd in the release memory pool (qits-3379).
   - name: build image
     memory: 4000
@@ -147,6 +196,24 @@ build:
       [ "$status" = 0 ] || exit "$status"
 
 publish:
+  # 2500 MB: builds any frontend submodule before the platform IMAGE_BUILD lease runs (no-op when absent).
+  - name: build webui
+    memory: 2500
+    timeout: 1800
+    script: |
+      webui_dirs=""
+      if [ -f .gitmodules ]; then
+        for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+          path=$(git config -f .gitmodules --get "$key")
+          if [ -f "$path/package.json" ]; then
+            webui_dirs="$webui_dirs $path"
+          fi
+        done
+      fi
+      for dir in $webui_dirs; do
+        (cd "$dir" && npm run build)
+      done
+
   # 6000 MB: today's 6 GB; qits-ci recorded no peak for this step. It runs go list and cyclonedx-gomod here, beside the BuildKit build.
   - name: publish image
     memory: 6000
