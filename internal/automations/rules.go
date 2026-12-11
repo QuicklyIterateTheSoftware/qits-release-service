@@ -219,6 +219,9 @@ func safePath(p string) bool {
 
 // allowed says whether a file path is in the allowlist.
 func (r Rules) allowed(p string) bool {
+	if r.Kind == "screenshot-baselines" && strings.HasPrefix(p, ".baselines/") {
+		return false
+	}
 	for _, g := range r.Paths {
 		if dsl.MatchGlob(g, p) {
 			return true

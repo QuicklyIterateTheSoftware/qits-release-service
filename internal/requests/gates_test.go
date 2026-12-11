@@ -321,8 +321,9 @@ func TestApprovalBeforeTheBuild(t *testing.T) {
 }
 
 // The requirements a fold's changes make: the config directory and the
-// golden masters, which the request's own authors may not approve; a
-// settings file that does not parse asks for a review.
+// golden masters, which exclude non-person authors (agents) but never
+// exclude a human approver; a settings file that does not parse asks
+// for a review.
 func TestRequirementsOfTheChanges(t *testing.T) {
 	env, s, gh, _ := gated(t)
 	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: [\n")
@@ -341,16 +342,38 @@ func TestRequirementsOfTheChanges(t *testing.T) {
 	if n := notices(env, ""); len(n) != 3 {
 		t.Fatalf("%v", n)
 	}
-	// tester added the branch: a person by that name is an author.
+	// tester added the branch, but a person (human) is never excluded by authorship.
 	tester := alice
 	tester.Principal, tester.Subject = "tester", "tester"
-	if v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester); err != nil || *v.ApprovalState != requests.ApprovalWaiting {
-		t.Fatalf("%v", err)
-	}
-	_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester)
-	refusal(t, err, http.StatusForbidden, "one of the request's authors")
-	if v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice); err != nil || v.State != requests.Ready {
+	if v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester); err != nil || v.State != requests.Ready {
 		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
+	}
+}
+
+// ExcludesAuthors stops an agent from approving its own branch while
+// still letting another agent (or any human, author or not) approve it.
+func TestAuthorExclusionStopsAgentNotPerson(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	s.Automations = automations{gate: requests.Gate{State: requests.GatePassed},
+		reqs: []requests.Requirement{{ID: "review:peer", Reason: "needs peer", Admits: []string{"person", "agent"}, ExcludesAuthors: true, Position: 600}}}
+	gh.PushFiles(repo, "ticket/qits-1", "a.txt")
+	authorAgent := agent
+	authorAgent.GitRefs = []string{"refs/heads/ticket/qits-1"}
+	v, err := s.Open(ctx, repo, "ticket/qits-1", "", authorAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, v.Request, requests.VerdictGreen, "")
+	got := evaluate(t, s, v.Request)
+	// The authoring agent cannot self-approve.
+	_, err = s.Decide(ctx, repo, got.ID, requests.DecisionApproved, *got.MergedSha, nil, authorAgent)
+	refusal(t, err, http.StatusForbidden, "one of the request's authors")
+	// A different agent of the same project can approve it.
+	peer := agent
+	peer.Principal, peer.Subject = "agent-2", "agent-2"
+	peer.Roles = []string{"qits:agent", "clients/agent-2"}
+	if got, err = s.Decide(ctx, repo, got.ID, requests.DecisionApproved, *got.MergedSha, nil, peer); err != nil || got.State != requests.Ready {
+		t.Fatalf("peer agent: %v %s %s", err, got.State, text(got.Detail))
 	}
 }
 
