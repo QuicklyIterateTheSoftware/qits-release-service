@@ -61,7 +61,7 @@ publish:      [ <step>, … ]
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
-| `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`. |
+| `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
 
 Every parse error names the file, the line and what to write instead.

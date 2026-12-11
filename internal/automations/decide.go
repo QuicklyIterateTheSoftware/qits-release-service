@@ -320,7 +320,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		switch {
 		case !ok:
 			state, detail = NotApplicable, facts.why(k)
-		case kind.CheckedByQA && slices.Contains(checked, k.Name):
+		case kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name):
 			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
 		case hasPrev && s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived)) != "":
 			state, detail = Fresh, s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived))
@@ -548,6 +548,10 @@ func (f facts) applies(k Kind) bool {
 		_, pom := f.files["pom.xml"]
 		_, pkg := f.files["package.json"]
 		return pkg && !pom && f.pacts
+	case "pacts-go":
+		_, pom := f.files["pom.xml"]
+		_, pkg := f.files["package.json"]
+		return slices.Contains(f.tree, "go.mod") && !pom && !pkg && f.pacts
 	}
 	return false
 }
@@ -563,6 +567,7 @@ func (f facts) why(k Kind) string {
 		"entity-exposure":         "release.yml declares no contracts.entities path",
 		"golden-recordings-maven": "no root pom.xml, or no pinned golden masters (contracts.pacts)",
 		"golden-recordings-npm":   "no root package.json without a pom.xml, or no pinned golden masters (contracts.pacts)",
+		"pacts-go":                "no root go.mod without a pom.xml or package.json, or no pinned golden masters (contracts.pacts)",
 	}[k.Name]
 }
 

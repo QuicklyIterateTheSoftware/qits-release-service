@@ -212,3 +212,26 @@ func TestPlanWithoutArchetype(t *testing.T) {
 		t.Fatalf("plan = %+v", plan.Phases[2].Steps)
 	}
 }
+
+// go-service's QA leaves TestOwnPacts to the pacts-go output check
+// (qits-3737), and its script falls through to that check when green.
+func TestGoServiceChecksItsOwnPacts(t *testing.T) {
+	a, err := Load("go-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(a.Steps[dsl.Build], func(s dsl.Step) bool { return s.Name == "build and test" })
+	if i < 0 {
+		t.Fatal("no build and test step")
+	}
+	s := a.Steps[dsl.Build][i]
+	if !slices.Equal(s.CheckOutputs, []string{"pacts-go"}) {
+		t.Errorf("check-outputs = %v, want [pacts-go]", s.CheckOutputs)
+	}
+	if !strings.Contains(s.Script, `-skip '^TestOwnPacts$'`) {
+		t.Error("the go test run does not skip TestOwnPacts")
+	}
+	if !strings.HasSuffix(strings.TrimSpace(s.Script), `[ "$status" = 0 ] || exit "$status"`) {
+		t.Error("the script ends in an exit, so the appended check never runs")
+	}
+}

@@ -241,7 +241,7 @@ func TestEachKindAppliesByTheFoldsFiles(t *testing.T) {
 	want := map[string]string{
 		"estate-pins": NotApplicable, "dependency-bump": NotApplicable, "screenshot-baselines": NotApplicable,
 		"cli-tapes": Running, "entity-diagram": Running, "entity-exposure": Running,
-		"golden-recordings-maven": Running, "golden-recordings-npm": NotApplicable,
+		"golden-recordings-maven": Running, "golden-recordings-npm": NotApplicable, "pacts-go": NotApplicable,
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -255,6 +255,42 @@ func TestEachKindAppliesByTheFoldsFiles(t *testing.T) {
 	w.pass()
 	if w.run.runs["cli-tapes"] != 1 || w.row(sha1Fold, "cli-tapes").State != Running {
 		t.Fatalf("%v %+v", w.run.runs, w.row(sha1Fold, "cli-tapes"))
+	}
+}
+
+// A Go consumer's pacts are pacts-go's (qits-3737): a root go.mod, no root
+// pom.xml or package.json, and pinned golden masters. QA checks the kind,
+// yet it is not deferred: its run is what commits a bump's re-recording.
+func TestPactsGoAppliesToAGoConsumer(t *testing.T) {
+	goRelease := "archetype: go-service\ncontracts:\n  pacts:\n    qits-x-service: {}\n"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"go consumer":    {map[string]string{"go.mod": "module x\n", ".config/qits/release.yml": goRelease}, Running},
+		"no pacts":       {map[string]string{"go.mod": "module x\n", ".config/qits/release.yml": "archetype: go-service\n"}, NotApplicable},
+		"no go.mod":      {map[string]string{".config/qits/release.yml": goRelease}, NotApplicable},
+		"nested go.mod":  {map[string]string{"tools/go.mod": "module x\n", ".config/qits/release.yml": goRelease}, NotApplicable},
+		"with a pom":     {map[string]string{"go.mod": "module x\n", "pom.xml": "<project/>", ".config/qits/release.yml": goRelease}, NotApplicable},
+		"with a package": {map[string]string{"go.mod": "module x\n", "package.json": "{}", ".config/qits/release.yml": goRelease}, NotApplicable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.run.checked = []string{"pacts-go"}
+			w.fold(sha1Fold, c.files)
+			got := w.states(sha1Fold)
+			if got["pacts-go"] != c.want {
+				t.Fatalf("pacts-go: %s, want %s (%v)", got["pacts-go"], c.want, got)
+			}
+			if c.want == Running && (got["golden-recordings-maven"] != NotApplicable || got["golden-recordings-npm"] != NotApplicable) {
+				t.Fatalf("%v", got)
+			}
+			if c.want == NotApplicable {
+				if d := w.row(sha1Fold, "pacts-go").Detail; d == nil || !strings.Contains(*d, "go.mod") {
+					t.Fatalf("%v", d)
+				}
+			}
+		})
 	}
 }
 

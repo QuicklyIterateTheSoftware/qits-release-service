@@ -38,9 +38,13 @@ build:
         --secret id=qits-client-secret,src=/tmp/qits-client-secret
 
   # 6000 MB: today's 6 GB; qits-ci recorded no peak for this step.
+  # check-outputs: [pacts-go]: the own pacts, pacts/*.json, checked after a green run (qits-3737).
+  # The go test below skips TestOwnPacts; the pacts-go script runs it in update mode after this
+  # script, so a stale pact is a stale-outputs report naming pacts-go, not an anonymous failure.
   - name: build and test
     memory: 6000
     timeout: 2400
+    check-outputs: [pacts-go]
     script: |
       export CGO_ENABLED=1
       reports="$PWD/.qits-reports"
@@ -137,9 +141,10 @@ build:
         echo "go vet and go test in $dir"
         (cd "$dir" && go vet ./...) || status=1
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-          -coverprofile="$reports/$cover" ./...) || status=1
+          -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
       done
-      exit "$status"
+      # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
+      [ "$status" = 0 ] || exit "$status"
 
 publish:
   # 6000 MB: today's 6 GB; qits-ci recorded no peak for this step. It runs go list and cyclonedx-gomod here, beside the BuildKit build.

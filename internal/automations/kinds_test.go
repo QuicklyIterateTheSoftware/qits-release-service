@@ -2,6 +2,7 @@ package automations
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,11 +44,42 @@ func TestStepsOfEachKind(t *testing.T) {
 	if !ok || npm.MemoryMB < 5000 {
 		t.Fatalf("golden-recordings-npm memory %d MB, want >= 5000 MB", npm.MemoryMB)
 	}
-	for _, name := range []string{"golden-recordings-maven", "golden-recordings-npm"} {
+	for _, name := range []string{"golden-recordings-maven", "golden-recordings-npm", "pacts-go"} {
 		k, ok := KindOf(name)
 		if !ok || !strings.Contains(k.Script, "checkout -- ':!pacts/*.json'") {
 			t.Errorf("%s script must restore tracked files outside pacts/*.json", name)
 		}
+	}
+}
+
+// pacts-go (qits-3737): a derived kind committing pacts/*.json alone, QA
+// checked but never deferred, with no approval, run again by a library bump (go.mod, go.sum) as by a source
+// change; the run is the ci kind file's, TestOwnPacts alone in update mode.
+func TestPactsGoKind(t *testing.T) {
+	k, ok := KindOf("pacts-go")
+	if !ok {
+		t.Fatal("no pacts-go kind")
+	}
+	if k.Stage != StageDerived || len(k.Paths) != 1 || k.Paths[0] != "pacts/*.json" || !k.CheckedByQA || !k.RunsWhenChecked || len(k.Admits) != 0 ||
+		k.User != dsl.DefaultUser || k.MemoryMB < 3000 || k.Bump || k.RunEnv || k.QitsCli {
+		t.Fatalf("%+v", k)
+	}
+	for _, p := range []string{"go.mod", "go.sum", "tools/go.sum", "internal/x/y.go", dsl.ReleasePath} {
+		if !touched([]string{p}, k.Inputs) {
+			t.Errorf("%s is not an input", p)
+		}
+	}
+	if touched([]string{"pacts/a_b.json", "README.md"}, k.Inputs) {
+		t.Error("its own output or a README is an input")
+	}
+	for _, want := range []string{"QITS_GOLDEN_UPDATE=true go test -count=1 -run '^TestOwnPacts$' .", "export CGO_ENABLED=1",
+		"'^func TestOwnPacts\\('"} {
+		if !strings.Contains(k.Script, want) {
+			t.Errorf("the script has no %s", want)
+		}
+	}
+	if !slices.Contains(dsl.OutputKinds, "pacts-go") {
+		t.Error("pacts-go is no check-outputs kind")
 	}
 }
 

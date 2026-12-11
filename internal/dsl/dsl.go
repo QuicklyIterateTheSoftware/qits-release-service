@@ -70,7 +70,7 @@ const (
 
 // The kinds of output a build step may check (check-outputs:). The check
 // regenerates the output and fails when the committed one is stale.
-var OutputKinds = []string{"entity-diagram", "screenshot-baselines", "cli-tapes"}
+var OutputKinds = []string{"entity-diagram", "screenshot-baselines", "cli-tapes", "pacts-go"}
 
 // Step is one step as a file declares it.
 type Step struct {
