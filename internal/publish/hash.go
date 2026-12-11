@@ -98,16 +98,30 @@ type entry struct {
 // MavenHash is MavenContentHash: every jar entry but directories,
 // META-INF/MANIFEST.MF and META-INF/maven/**, and the SBOM.
 func MavenHash(jar []entry, sbom []byte) (string, error) {
+	return MavenHashWithOptions(jar, sbom, nil, nil)
+}
+
+// MavenHashWithOptions is MavenHash with optional include: glob filtering and
+// linked reactor sibling version overrides for SBOM canonicalization.
+func MavenHashWithOptions(jar []entry, sbom []byte, includes []string, linked map[string]string) (string, error) {
 	m := &hashManifest{kind: "maven"}
+	matched := 0
 	for _, e := range jar {
 		if strings.HasSuffix(e.name, "/") || e.name == "META-INF/MANIFEST.MF" || strings.HasPrefix(e.name, "META-INF/maven/") {
 			continue
 		}
+		if !matchesAnyInclude(includes, e.name) {
+			continue
+		}
+		matched++
 		if err := m.file(e.name, e.data); err != nil {
 			return "", err
 		}
 	}
-	return withSbom(m, sbom)
+	if len(includes) > 0 && matched == 0 {
+		return "", errors.New("maven include: globs matched no jar entry")
+	}
+	return withSbomLinked(m, sbom, linked)
 }
 
 // GoHash is GoContentHash: every file of the module zip, its path past the
@@ -135,12 +149,22 @@ func GoHash(zip []entry, sbom []byte) (string, error) {
 // first segment, package.json without its version and canonical, and the
 // SBOM.
 func NpmHash(tgz []entry, sbom []byte) (string, error) {
+	return NpmHashWithOptions(tgz, sbom, nil)
+}
+
+// NpmHashWithOptions is NpmHash with optional include: glob filtering.
+func NpmHashWithOptions(tgz []entry, sbom []byte, includes []string) (string, error) {
 	m := &hashManifest{kind: "npm"}
+	matched := 0
 	for _, e := range tgz {
 		name := e.name
 		if slash := strings.IndexByte(name, '/'); slash >= 0 {
 			name = name[slash+1:]
 		}
+		if !matchesAnyInclude(includes, name) {
+			continue
+		}
+		matched++
 		data := e.data
 		if name == "package.json" {
 			var err error
@@ -152,12 +176,19 @@ func NpmHash(tgz []entry, sbom []byte) (string, error) {
 			return "", err
 		}
 	}
+	if len(includes) > 0 && matched == 0 {
+		return "", errors.New("npm include: globs matched no tarball entry")
+	}
 	return withSbom(m, sbom)
 }
 
 func withSbom(m *hashManifest, sbom []byte) (string, error) {
+	return withSbomLinked(m, sbom, nil)
+}
+
+func withSbomLinked(m *hashManifest, sbom []byte, linked map[string]string) (string, error) {
 	if sbom != nil {
-		lines, err := sbomLines(sbom)
+		lines, err := sbomLinesWithLinks(sbom, linked)
 		if err != nil {
 			return "", err
 		}
@@ -275,6 +306,10 @@ func quote(s string, b *strings.Builder) {
 
 // sbomLines is SbomCanonical.lines with an empty reactor.
 func sbomLines(data []byte) ([]string, error) {
+	return sbomLinesWithLinks(data, nil)
+}
+
+func sbomLinesWithLinks(data []byte, linked map[string]string) ([]string, error) {
 	v, err := decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("the SBOM is not JSON: %v", err)
@@ -321,7 +356,17 @@ func sbomLines(data []byte) ([]string, error) {
 			refs[ref] = id
 		}
 		version, _ := textOf(c, "version")
-		lines = append(lines, "c\t"+id+"\t"+version+"\t"+hashesOf(c))
+		hashes := hashesOf(c)
+		if len(linked) > 0 {
+			if group, okG := textOf(c, "group"); okG {
+				if name, okN := textOf(c, "name"); okN {
+					if decided, ok := linked[group+":"+name]; ok {
+						version, hashes = decided, ""
+					}
+				}
+			}
+		}
+		lines = append(lines, "c\t"+id+"\t"+version+"\t"+hashes)
 	}
 	for _, d := range dependencies {
 		dep, _ := d.(map[string]any)

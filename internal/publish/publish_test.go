@@ -587,7 +587,7 @@ func TestDeclareRefusesWhatItCannotName(t *testing.T) {
 			t.Fatalf("%s was taken", name)
 		}
 	}
-	m, blocked, err := Declare([]byte("artifacts:\n  - { type: docs, name: d }\n  - { type: maven, name: \"g:a\", link: [b] }\n"), nil, version, goVersion, domain)
+	m, blocked, err := Declare([]byte("artifacts:\n  - { type: docs, name: d }\n  - { type: bespoke, name: x }\n"), nil, version, goVersion, domain)
 	if err != nil || len(m.Artifacts) != 0 || len(blocked) != 2 {
 		t.Fatalf("%+v %+v %v", m, blocked, err)
 	}

@@ -241,7 +241,7 @@ func checkMaven(a Artifact, version string, pom, jar, sbom []byte) (string, erro
 	if p["groupId"] != group || p["artifactId"] != artifact || p["version"] != version {
 		return "", fmt.Errorf("the jar's pom.properties names %s:%s:%s, and the release is %s:%s", p["groupId"], p["artifactId"], p["version"], a.Name, version)
 	}
-	return MavenHash(entries, sbom)
+	return MavenHashWithOptions(entries, sbom, a.Include, nil)
 }
 
 // pomCoordinates reads a pom's own coordinates with a strict decoder:
@@ -358,7 +358,7 @@ func checkNpm(a Artifact, version string, tgz, sbom []byte) (string, error) {
 			files = append(files, e)
 		}
 	}
-	return NpmHash(files, sbom)
+	return NpmHashWithOptions(files, sbom, a.Include)
 }
 
 // checkGo: every zip entry is a file under module@version/, the files are

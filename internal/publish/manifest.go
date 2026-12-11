@@ -78,8 +78,12 @@ type Artifact struct {
 	// contracts: section (qits-3379).
 	ContractKind     string `json:"contractKind,omitempty"`
 	ContractApp      string `json:"contractApp,omitempty"`
-	ContractProvider string `json:"contractProvider,omitempty"`
-	NoMainTag        bool   `json:"noMainTag,omitempty"`
+	ContractProvider string   `json:"contractProvider,omitempty"`
+	NoMainTag        bool     `json:"noMainTag,omitempty"`
+	// Maven link: and include: fields (qits-3379).
+	Link      []string `json:"link,omitempty"`
+	Include   []string `json:"include,omitempty"`
+	LinkGroup string   `json:"linkGroup,omitempty"`
 	// Files are a Go module's files at the tag, relative to Path: what the
 	// module zip holds, exactly.
 	Files []string `json:"files,omitempty"`
@@ -210,9 +214,22 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
 			continue
 		}
-		if e["link"] != nil || e["include"] != nil {
-			blocked = append(blocked, Blocked{a.Type, a.Name, "link: and include: (bundled reactor siblings) are not published by qits-release yet"})
-			continue
+		if rawLink := e["link"]; rawLink != nil {
+			a.Link = stringSlice(rawLink)
+			if len(a.Link) == 0 {
+				return m, nil, fmt.Errorf("release.yml's %s artifact %s declares an empty link:", a.Type, a.Name)
+			}
+		}
+		if rawInclude := e["include"]; rawInclude != nil {
+			a.Include = stringSlice(rawInclude)
+			if len(a.Include) == 0 {
+				return m, nil, fmt.Errorf("release.yml's %s artifact %s declares an empty include:", a.Type, a.Name)
+			}
+			for _, g := range a.Include {
+				if !includeGlobRule.MatchString(g) {
+					return m, nil, fmt.Errorf("release.yml's %s artifact %s has invalid include glob %q", a.Type, a.Name, g)
+				}
+			}
 		}
 		switch publish := text(e["publish"]); publish {
 		case "", "if-changed":
@@ -222,6 +239,9 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		case "always":
 		default:
 			return m, nil, fmt.Errorf("release.yml's %s artifact %s says publish: %q; write if-changed or always", a.Type, a.Name, publish)
+		}
+		if len(a.Include) > 0 && (!a.IfChanged || (a.Type != TypeMaven && a.Type != TypeNpm)) {
+			return m, nil, fmt.Errorf("release.yml's %s artifact %s: include: is only allowed on if-changed maven or npm artifacts", a.Type, a.Name)
 		}
 		if !cleanPath(a.Path) || a.Sbom != "" && (a.Sbom == "." || !cleanPath(a.Sbom)) {
 			return m, nil, fmt.Errorf("release.yml's %s artifact %s names a path outside its tree: %q, %q", a.Type, a.Name, a.Path, a.Sbom)
@@ -261,6 +281,11 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		if err := declareContracts(&m, file.Contracts, tree, repoName, domain, &nextID, &blocked); err != nil {
 			return m, nil, err
 		}
+	}
+	if sorted, err := resolveMavenLinks(m.Artifacts); err != nil {
+		return m, nil, err
+	} else {
+		m.Artifacts = sorted
 	}
 	raw, _ := json.Marshal(m)
 	if len(raw) > MaxManifest {

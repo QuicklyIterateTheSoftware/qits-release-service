@@ -213,7 +213,33 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	r := registry{base: registryBase(domain), token: token}
 	var summary Summary
+	doneGroup := map[string]bool{}
 	for i, a := range m.Artifacts {
+		if a.LinkGroup != "" {
+			if doneGroup[a.LinkGroup] {
+				continue
+			}
+			doneGroup[a.LinkGroup] = true
+			var members []Artifact
+			var mChecked []Checked
+			for j, cand := range m.Artifacts {
+				if cand.LinkGroup == a.LinkGroup {
+					members = append(members, cand)
+					mChecked = append(mChecked, checked[j])
+				}
+			}
+			ps, err := r.publishLinkGroup(members, mChecked, work, m, stderr)
+			if err != nil {
+				fmt.Fprintf(stderr, "qits-release: link group %s: %s\n", a.LinkGroup, redact(err.Error()))
+				var se storeError
+				if errors.As(err, &se) {
+					return ExitStore
+				}
+				return 1
+			}
+			summary.Artifacts = append(summary.Artifacts, ps...)
+			continue
+		}
 		files, err := r.load(work, checked[i])
 		if err != nil {
 			fmt.Fprintln(stderr, "qits-release:", err)
