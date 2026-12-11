@@ -33,9 +33,18 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (1 steps)
+## phase dependencies (2 steps)
 
-### dependencies 1: npm packages
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+### dependencies 2: npm packages
 owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -107,6 +116,7 @@ image: qits/build-images/ci-slot:latest
 user: build
 timeout: 1800s
 lease: 6000 MB, limit 6000 MB
+qits-cli: true
 script:
   # The coverage provider was put into node_modules by the dependencies phase.
   coverage_flags=""

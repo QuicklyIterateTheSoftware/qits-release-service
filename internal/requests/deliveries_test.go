@@ -1,0 +1,150 @@
+package requests_test
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
+	env := testkit.Start(t)
+	s, gh := env.Deps.Requests, env.Githost
+	gh.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-alpha-service", ShortSlug: "alp"})
+	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-beta-service", ShortSlug: "bet"})
+	gh.AddRepository(testkit.Repo{ID: "r3", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-agent-config", ShortSlug: "cfg"})
+	gh.Push("r1", "ticket/qits-100")
+	gh.Push("r2", "ticket/qits-100")
+	gh.Push("r3", "ticket/qits-100")
+
+	// Ledger-only PUSHED on r2 and r3 (never announces BranchDeliveryChanged).
+	if err := s.BranchMoved(ctx, "r2", "ticket/qits-100"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BranchMoved(ctx, "r3", "ticket/qits-100"); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Bus.Of(events.NameBranchDeliveryChanged)) != 0 {
+		t.Fatalf("PUSHED must not announce BranchDeliveryChanged")
+	}
+
+	agent := requests.Caller{Principal: "agent-1", Roles: []string{"qits:admin-agent"}}
+	admin := requests.Caller{Principal: "admin", Roles: []string{"qits:admin"}}
+
+	// Open on r1 -> JOINED with addedBy; r2 is still PUSHED so everywhere == PUSHED.
+	asked, err := s.Open(ctx, "r1", "ticket/qits-100", "", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.BranchDeliveries(ctx, "ticket/qits-100", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Everywhere == nil || *got.Everywhere != requests.DeliveryPushed {
+		t.Fatalf("everywhere = %v, want PUSHED", got.Everywhere)
+	}
+	if len(got.Deliveries) != 3 {
+		t.Fatalf("deliveries = %d, want 3", len(got.Deliveries))
+	}
+
+	// Filtering by repository narrows deliveries, never everywhere.
+	narrow, err := s.BranchDeliveries(ctx, "ticket/qits-100", "qits-alpha-service", "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if narrow.Everywhere == nil || *narrow.Everywhere != requests.DeliveryPushed || len(narrow.Deliveries) != 1 || narrow.Deliveries[0].Step != requests.DeliveryJoined {
+		t.Fatalf("narrow = %+v", narrow)
+	}
+
+	// Check BranchDeliveryChanged event payload shape.
+	evs := env.Bus.Of(events.NameBranchDeliveryChanged)
+	if len(evs) == 0 {
+		t.Fatalf("expected BranchDeliveryChanged event on JOINED")
+	}
+	var payload map[string]any
+	raw, _ := json.Marshal(evs[0].Payload)
+	_ = json.Unmarshal(raw, &payload)
+	if payload["step"] != requests.DeliveryJoined || payload["addedBy"] != "agent-1" || payload["everywhere"] != requests.DeliveryPushed {
+		t.Fatalf("unexpected JOINED payload: %s", raw)
+	}
+
+	// Open and withdraw r2 -> WITHDRAWN is excluded from everywhere (and r3 is agent-config, also excluded),
+	// so everywhere advances to r1's JOINED.
+	asked2, err := s.Open(ctx, "r2", "ticket/qits-100", "", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Withdraw(ctx, "r2", asked2.Request.ID, "not needed", admin); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.BranchDeliveries(ctx, "ticket/qits-100", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Everywhere == nil || *got.Everywhere != requests.DeliveryJoined {
+		t.Fatalf("after r2 withdrawn (r3 is agent-config), everywhere = %v, want JOINED", got.Everywhere)
+	}
+
+	// Finalize r1 -> RELEASED then LIVE.
+	if err := s.MoveState(ctx, asked.Request.ID, asked.Request.State, requests.Released); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.BranchDeliveries(ctx, "ticket/qits-100", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Everywhere == nil || *got.Everywhere != requests.DeliveryReleased {
+		t.Fatalf("after RELEASED, everywhere = %v, want RELEASED", got.Everywhere)
+	}
+	if err := s.MoveState(ctx, asked.Request.ID, requests.Released, requests.Finalized); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.BranchDeliveries(ctx, "ticket/qits-100", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Everywhere == nil || *got.Everywhere != requests.DeliveryLive {
+		t.Fatalf("after FINALIZED, everywhere = %v, want LIVE", got.Everywhere)
+	}
+
+	// Blank branch is 400.
+	if _, err := s.BranchDeliveries(ctx, "", "", ""); err == nil {
+		t.Fatal("expected error for empty branch")
+	}
+
+	// Verify Move records MOVED.
+	gh.Push("r1", "ticket/qits-200")
+	gh.Push("r1", "ticket/qits-201")
+	m1, err := s.Open(ctx, "r1", "ticket/qits-200", "", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Join(ctx, "r1", m1.Request.ID, "ticket/qits-201", "", agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Move(ctx, "r1", m1.Request.ID, "ticket/qits-201", "defer", admin); err != nil {
+		t.Fatal(err)
+	}
+	movedView, err := s.BranchDeliveries(ctx, "ticket/qits-201", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(movedView.Deliveries) != 1 || movedView.Deliveries[0].Step != requests.DeliveryMoved {
+		t.Fatalf("moved = %+v", movedView)
+	}
+	var steps []string
+	for _, ev := range env.Bus.Of(events.NameBranchDeliveryChanged) {
+		raw, _ := json.Marshal(ev.Payload)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		if m["branch"] == "ticket/qits-201" {
+			steps = append(steps, m["step"].(string))
+		}
+	}
+	if !slices.Equal(steps, []string{requests.DeliveryJoined, requests.DeliveryMoved}) {
+		t.Fatalf("steps for ticket/qits-201 = %v, want [JOINED MOVED]", steps)
+	}
+}

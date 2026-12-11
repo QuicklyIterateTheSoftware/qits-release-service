@@ -526,6 +526,11 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// but packages it for Maven and npm only; internal/clireleases' own
 		// tests pin the path, the bearer and the answer's shape from it.
 		"internal/clireleases.Client.Latest": "qits-artifacts publishes no Go golden masters for its daemon listing",
+		// Downstream dependency closure from qits-maintenance (GET
+		// /maintenance/api/repositories/{repoId}/downstream). qits-maintenance
+		// publishes no Go golden masters; internal/maintenance's own tests pin
+		// the path, response shape, cache TTL and error fallback.
+		"internal/maintenance.Client.do": "qits-maintenance publishes no Go golden masters for its downstream API",
 	}})
 }
 

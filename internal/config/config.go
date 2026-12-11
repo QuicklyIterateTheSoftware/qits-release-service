@@ -45,6 +45,10 @@ type Config struct {
 	// https://projects.qits.<QITS_DOMAIN>): the work API the review threads
 	// file their unattended tickets through (qits-3639).
 	ProjectsURL string
+	// MaintenanceURL is qits-maintenance's origin (QITS_RELEASE_MAINTENANCE_URL,
+	// else https://maintenance.qits.<QITS_DOMAIN>): the downstream dependency
+	// closure for the upstream-in-flight gate.
+	MaintenanceURL string
 	// FoldInterval is how often the folder retries the folds still owed
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
@@ -182,6 +186,15 @@ func Load() (Config, error) {
 	}
 	if c.ProjectsURL, err = origin("QITS_RELEASE_PROJECTS_URL", "projects"); err != nil {
 		return Config{}, err
+	}
+	if v := get("QITS_RELEASE_MAINTENANCE_URL", ""); v != "" {
+		if c.MaintenanceURL, err = origin("QITS_RELEASE_MAINTENANCE_URL", "maintenance"); err != nil {
+			return Config{}, err
+		}
+	} else if c.Domain != "" {
+		if c.MaintenanceURL, err = origin("QITS_RELEASE_MAINTENANCE_URL", "maintenance"); err != nil {
+			return Config{}, err
+		}
 	}
 	c.EventPrefix = ShadowPrefix
 	if v, set := os.LookupEnv("QITS_EVENTSTREAM_NAME_PREFIX"); set {

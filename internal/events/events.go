@@ -52,6 +52,10 @@ const (
 	// ended.
 	NameThreadCommented = "ReleaseRequestThreadCommented"
 	NameThreadResolved  = "ReleaseRequestThreadResolved"
+
+	// NameBranchDeliveryChanged is the Java branch-delivery ledger event
+	// (qits-1719, qits-3381): read by qits wait branch and qits-workspaces.
+	NameBranchDeliveryChanged = "BranchDeliveryChanged"
 )
 
 // Names are every name this service publishes. A test holds the list to
@@ -59,7 +63,7 @@ const (
 var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
-	NameThreadCommented, NameThreadResolved,
+	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged,
 }
 
 // Release is SCMRelease, field for field as Java's (qits-projects
@@ -352,6 +356,29 @@ type ThreadResolved struct {
 	Resolved                  bool   `json:"resolved"`
 	By                        string `json:"by"`
 	RequestEnded              bool   `json:"requestEnded"`
+}
+
+// BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719), field for
+// field: announced whenever a tracked branch moves to a new delivery position.
+// Optional fields use omitempty so nulls are absent, matching Java CanonicalJson.
+type BranchDeliveryChanged struct {
+	ProjectID           string  `json:"projectId"`
+	RepoID              string  `json:"repoId"`
+	Repository          string  `json:"repository"`
+	Branch              string  `json:"branch"`
+	RequestID           string  `json:"requestId"`
+	QualifiedID         string  `json:"qualifiedId"`
+	FoldSha             *string `json:"foldSha,omitempty"`
+	FoldAttempt         *string `json:"foldAttempt,omitempty"`
+	Step                string  `json:"step"`
+	PreviousRequestID   *string `json:"previousRequestId,omitempty"`
+	PreviousQualifiedID *string `json:"previousQualifiedId,omitempty"`
+	Failure             *string `json:"failure,omitempty"`
+	RunID               *string `json:"runId,omitempty"`
+	Version             *string `json:"version,omitempty"`
+	Everywhere          *string `json:"everywhere,omitempty"`
+	ChangedAt           string  `json:"changedAt"`
+	AddedBy             *string `json:"addedBy,omitempty"`
 }
 
 // Instant writes t as Java's Instant.toString does: UTC, and the fraction

@@ -123,7 +123,7 @@ func TestOpenJoinsTheActiveRequest(t *testing.T) {
 	if a.Request.State != requests.Folded || *a.Request.MergedSha == *first.MergedSha || a.Request.FeatureFreeze.Features != 2 {
 		t.Fatalf("%+v", a.Request)
 	}
-	if got := env.Bus.Names(); !slices.Equal(got, []string{events.NameStateChanged, events.NameStateChanged, events.NameChanged}) {
+	if got := env.Bus.Names(); !slices.Equal(got, []string{events.NameBranchDeliveryChanged, events.NameStateChanged, events.NameStateChanged, events.NameChanged}) {
 		t.Fatalf("events: %v", got)
 	}
 }
@@ -455,7 +455,7 @@ func TestTheEventPrefix(t *testing.T) {
 	s.Events.Prefix = events.Fixed("shadow.")
 	open(t, s, branch(gh, "ticket/qits-1"))
 	for _, n := range env.Bus.Names() {
-		if !strings.HasPrefix(n, "shadow.ReleaseRequest") {
+		if !strings.HasPrefix(n, "shadow.") {
 			t.Fatalf("%v", env.Bus.Names())
 		}
 	}

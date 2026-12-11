@@ -1,4 +1,5 @@
 {
-  "message": "Not implemented yet: qits-3379 brings this route.",
-  "code": "NOT_IMPLEMENTED"
+  "branch": "ticket/qits-12",
+  "everywhere": null,
+  "deliveries": []
 }

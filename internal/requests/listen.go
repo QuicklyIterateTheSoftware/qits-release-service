@@ -68,6 +68,7 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 	if releaseBranch(branch) {
 		return nil
 	}
+	s.recordBranchPushed(ctx, repoID, branch)
 	owed, err := s.queries().OweFoldsOfBranch(ctx, store.OweFoldsOfBranchParams{RepoID: repoID, Branch: branch, States: FoldStates})
 	if err != nil {
 		return err

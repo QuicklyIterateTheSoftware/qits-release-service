@@ -1662,7 +1662,7 @@
           "query": {
             "branch": "{branch}"
           },
-          "status": 501,
+          "status": 200,
           "file": "a-branch-with-no-delivery/getBranchDeliveries.json",
           "frozen": {
             "ids": [],

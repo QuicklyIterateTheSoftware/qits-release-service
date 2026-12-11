@@ -165,8 +165,8 @@ func TestRunServesAndStops(t *testing.T) {
 	if code, _ := call(t, "GET", url+"/release/api/branch-deliveries", idp.Mint(t, "qits:ci-run")); code != http.StatusForbidden {
 		t.Fatalf("a list with the wrong role: %d", code)
 	}
-	code, body := call(t, "GET", url+"/release/api/branch-deliveries", idp.Mint(t, auth.RoleSystem))
-	if code != http.StatusNotImplemented || !strings.Contains(body, "qits-3379") {
+	code, body := call(t, "GET", url+"/release/api/branch-deliveries?branch=ticket/qits-1", idp.Mint(t, auth.RoleSystem))
+	if code != http.StatusOK || !strings.Contains(body, `"deliveries":[]`) {
 		t.Fatalf("a list: %d %s", code, body)
 	}
 	code, body = call(t, "GET", url+"/release/api/repositories/r1/release-requests", idp.Mint(t, auth.RoleSystem))

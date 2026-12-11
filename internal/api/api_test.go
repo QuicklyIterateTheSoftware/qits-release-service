@@ -99,17 +99,15 @@ func stubs() map[string]http.Handler {
 	return out
 }
 
-// The implemented routes are exactly those of qits-3375 to qits-3378,
-// qits-3380 and qits-3601, and of qits-3379 all but the branch deliveries.
+// Every route in api.Tables is implemented.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	handlers := api.Handlers(nil, nil, slog.Default())
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
 			_, ok := handlers[r.Pattern()]
-			if want := r.Task == "qits-3375" || r.Task == "qits-3376" || r.Task == "qits-3377" || r.Task == "qits-3378" || r.Task == "qits-3380" || r.Task == "qits-3601" || r.Task == "qits-3639" ||
-				r.Task == "qits-3379" && !strings.Contains(r.Path, "branch-deliveries"); ok != want {
-				t.Errorf("%s: implemented %v, want %v", r.Pattern(), ok, want)
+			if !ok {
+				t.Errorf("%s: not implemented", r.Pattern())
 			}
 			if ok {
 				n++
@@ -203,7 +201,7 @@ func TestNarrowRoutes(t *testing.T) {
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Agent, http.StatusForbidden},
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, implemented},
 		{"PUT", "/release/api/repositories/r/release-requests/1/deploy-hold", api.Desk, implemented},
-		{"GET", "/release/api/branch-deliveries", api.Agent, http.StatusNotImplemented},
+		{"GET", "/release/api/branch-deliveries", api.Agent, implemented},
 		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, implemented},
 		{"GET", "/release/api/repositories/r/release-requests/1/commits", api.CIRun, implemented},
 		{"POST", "/release/api/repositories/r/release-requests", api.Desk, http.StatusForbidden},

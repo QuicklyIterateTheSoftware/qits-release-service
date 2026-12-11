@@ -66,6 +66,7 @@ build:
   - name: build and test
     memory: 6000
     timeout: 1800
+    qits-cli: true
     check-outputs: [screenshot-baselines]
     script: |
       # The coverage provider was put into node_modules by the dependencies phase.

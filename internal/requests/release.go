@@ -978,6 +978,11 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		return nil
 	case PhaseFailed:
 		rel.Detail = ptr(clip("The publish phase failed: " + out.Detail))
+		if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
+			return err
+		}
+		s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
+		return nil
 	case PhaseBlocked:
 		rel.Stage, rel.Detail, rel.DueAt = StagePublishing, ptr(clip("The publish phase is blocked: "+out.Detail)), ptr(now().Add(releaseRetry))
 	default:
@@ -1050,6 +1055,10 @@ func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel sto
 // twice: a commit main already holds merges as unchanged.
 func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	var box outbox
+	var finalized bool
+	var consumed []store.ReleaseRequestSource
+	var repoName string
+	var mainBranch string
 	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
@@ -1078,6 +1087,14 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 		if err := s.saveRelease(ctx, q, from, rel); err != nil {
 			return err
 		}
+		sources, err := q.ListSources(ctx, cur.ID)
+		if err != nil {
+			return err
+		}
+		consumed = sources
+		repoName = text(cur.RepoName)
+		mainBranch = cur.MainBranch
+		finalized = true
 		after := cur
 		after.State, after.Detail = Finalized, nil
 		return s.moveState(ctx, q, cur, after, &box)
@@ -1086,7 +1103,51 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 		return err
 	}
 	box.send(ctx)
+	if finalized {
+		s.deleteConsumedSources(ctx, r, mainBranch, repoName, consumed)
+	}
 	return nil
+}
+
+// conditionalBranchDeleter is satisfied by *githost.Client to delete a source
+// branch only while it still stands at the commit that was folded (Java
+// GitHostReleaseExecutor.deleteConsumedBranches, qits-1647).
+type conditionalBranchDeleter interface {
+	DeleteBranchIfAt(ctx context.Context, repoID, name, projectID, repoName, expectedSHA string) error
+}
+
+// deleteConsumedSources deletes every non-main source branch a finalized
+// release consumed (best effort, after finalization commits). Passing
+// projectId and repoName lets qits-githost announce SCMDeleteBranch so
+// qits-maintenance resets its maintenance/* branch rows to NONE. A branch
+// that received new commits after folding (ErrRefMoved) is kept.
+func (s *Service) deleteConsumedSources(ctx context.Context, r store.ReleaseRequest, mainBranch, repoName string, sources []store.ReleaseRequestSource) {
+	if s.Githost == nil {
+		return
+	}
+	project := r.ProjectID
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		project = *r.ProjectSlug
+	}
+	cond, hasCond := s.Githost.(conditionalBranchDeleter)
+	for _, src := range sources {
+		if src.Branch == "" || src.Branch == mainBranch {
+			continue
+		}
+		var err error
+		if hasCond && src.HeadSha != nil && *src.HeadSha != "" {
+			err = cond.DeleteBranchIfAt(ctx, r.RepoID, src.Branch, project, repoName, *src.HeadSha)
+		} else {
+			err = s.Githost.DeleteBranch(ctx, r.RepoID, src.Branch, project, repoName)
+		}
+		if errors.Is(err, githost.ErrRefMoved) {
+			s.log().Info("a finalized release's source branch moved after folding and is kept", "request", r.QualifiedID, "branch", src.Branch)
+			continue
+		}
+		if err != nil {
+			s.log().Warn("a finalized release's source branch could not be deleted", "request", r.QualifiedID, "branch", src.Branch, "error", err)
+		}
+	}
 }
 
 // waitRelease keeps a release where it is, saying why, until a later pass.

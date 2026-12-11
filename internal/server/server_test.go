@@ -111,8 +111,8 @@ func TestServerServes(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
 		t.Errorf("a served route: %d %s", status, body)
 	}
-	if status, body := get(t, env.URL+"/release/api/branch-deliveries?branch=x", admin); status != http.StatusNotImplemented {
-		t.Errorf("a route of a later feature: %d %s", status, body)
+	if status, body := get(t, env.URL+"/release/api/branch-deliveries?branch=x", admin); status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
+		t.Errorf("branch-deliveries route: %d %s", status, body)
 	}
 }
 

@@ -385,6 +385,10 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		if err := s.sourcesChanged(ctx, q, r, &box); err != nil {
 			return err
 		}
+		s.recordDelivery(ctx, q, next, deliveryUpdate{
+			Branch: branch, Step: DeliveryMoved, FoldSha: next.MergedSha,
+			PreviousRequestID: ptr(r.ID), PreviousQualifiedID: ptr(r.QualifiedID), At: at,
+		}, &box)
 		moved := events.SourceMoved{
 			ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
 			FromRequestID: r.ID, FromQualifiedID: r.QualifiedID, ToRequestID: next.ID, ToQualifiedID: next.QualifiedID,
@@ -550,6 +554,9 @@ func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.Relea
 	}); err != nil {
 		return err
 	}
+	s.recordDelivery(ctx, q, r, deliveryUpdate{
+		Branch: branch, Step: DeliveryJoined, FoldSha: r.MergedSha, AddedBy: by, At: now(),
+	}, box)
 	return s.sourcesChanged(ctx, q, r, box)
 }
 
@@ -603,6 +610,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,
 	}
 	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameStateChanged, at, e) })
+	s.recordDeliveryForState(ctx, q, r, previous, sources, box)
 	return s.announceEnded(ctx, q, r, previous, box)
 }
 

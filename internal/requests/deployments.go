@@ -92,6 +92,11 @@ func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, appli
 		if err != nil {
 			return err
 		}
+		if n > 0 && state == PhaseFailed {
+			if req, err := q.GetRequest(ctx, rel.RequestID); err == nil {
+				s.recordDeliveryGateFailure(ctx, req, rel.Tag, DeliveryFailureDeployment)
+			}
+		}
 		counted += int(n)
 	}
 	if counted == 0 {

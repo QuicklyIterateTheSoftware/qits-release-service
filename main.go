@@ -41,6 +41,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
+	"qits.wohlben.eu/qits-release-service/internal/maintenance"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -174,6 +175,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
 	rr.Work = projects.New(cfg.ProjectsURL, tokens)
+	// Downstream closure (qits-3381): qits-maintenance answers which
+	// repositories pin a repository, cached 5 minutes per repository.
+	if cfg.MaintenanceURL != "" {
+		rr.Downstream = maintenance.New(cfg.MaintenanceURL, tokens)
+	}
 	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
 	// The shadow trigger (qits-3380): mirror every Java request, only while
 	// the setting is on.

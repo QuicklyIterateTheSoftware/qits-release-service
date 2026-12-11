@@ -61,6 +61,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"PUT " + request + "/{requestId}/threads/{threadId}/resolved":               h.serve(h.resolved),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":                  h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
+		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 		"GET " + Prefix + "/shadow/requests":                                        h.serve(h.shadowPairs),
 		"GET " + Prefix + "/shadow/summary":                                         h.serve(h.shadowSummary),
 	}
@@ -556,4 +557,10 @@ func (h handlers) resolved(r *http.Request) (int, any, error) {
 	t, err := h.s.SetResolved(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), b.Resolved,
 		requests.CallerFrom(r.Context()))
 	return http.StatusOK, t, err
+}
+
+func (h handlers) branchDeliveries(r *http.Request) (int, any, error) {
+	q := r.URL.Query()
+	v, err := h.s.BranchDeliveries(r.Context(), q.Get("branch"), q.Get("repository"), q.Get("project"))
+	return http.StatusOK, v, err
 }

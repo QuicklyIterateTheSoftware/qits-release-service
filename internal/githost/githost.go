@@ -328,12 +328,26 @@ func writeError(status int, body []byte) error {
 // DeleteBranch deletes a branch (DELETE …/branches/{name}, qits:system). A
 // branch that is not there counts as deleted.
 func (c *Client) DeleteBranch(ctx context.Context, repoID, name, projectID, repoName string) error {
+	return c.deleteBranch(ctx, repoID, name, projectID, repoName, "")
+}
+
+// DeleteBranchIfAt deletes a branch only while it still points at expectedSHA
+// (DELETE …/branches/{name}?expectedSha=<sha>, qits:system). A branch that is
+// not there counts as deleted; one that moved returns ErrRefMoved.
+func (c *Client) DeleteBranchIfAt(ctx context.Context, repoID, name, projectID, repoName, expectedSHA string) error {
+	return c.deleteBranch(ctx, repoID, name, projectID, repoName, expectedSHA)
+}
+
+func (c *Client) deleteBranch(ctx context.Context, repoID, name, projectID, repoName, expectedSHA string) error {
 	q := url.Values{}
 	if projectID != "" {
 		q.Set("projectId", projectID)
 	}
 	if repoName != "" {
 		q.Set("repoName", repoName)
+	}
+	if expectedSHA != "" {
+		q.Set("expectedSha", expectedSHA)
 	}
 	p := "/githost/api/repositories/" + url.PathEscape(repoID) + "/branches/" + escapeBranch(name)
 	if len(q) > 0 {
