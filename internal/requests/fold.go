@@ -76,6 +76,25 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if held, err := q.IsHeldShadowMirror(ctx, &r.ID); err != nil {
 			return false, err
 		} else if held {
+			if r.State == Pending {
+				var box outbox
+				if err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+					cur, err := q.GetRequest(ctx, id)
+					if err != nil || cur.State != Pending || cur.MergedSha == nil {
+						return err
+					}
+					after := cur
+					after.State = Folded
+					if err := s.save(ctx, q, cur, after, &box); err != nil {
+						return err
+					}
+					return q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
+				}); err != nil {
+					return false, err
+				}
+				box.send(ctx)
+				return false, nil
+			}
 			return false, q.ClearOwedFold(ctx, store.ClearOwedFoldParams{ID: id, Started: started})
 		}
 	}
@@ -173,9 +192,11 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 					return err
 				} else if isShadow {
 					// In shadow, Java's release can delete the source branch before
-					// shadow receives RELEASED/FINALIZED. Keep the landed fold so the
-					// mirror finishes building to its verdict instead of turning
-					// SOURCE_MISSING and being withdrawn early by Settle.
+					// shadow receives RELEASED/FINALIZED (and sourcesChanged may
+					// have already moved state to PENDING). Restore FOLDED on the
+					// landed fold so the mirror finishes building to its verdict
+					// instead of sticking in PENDING or turning SOURCE_MISSING.
+					after.State = Folded
 					break
 				}
 			}

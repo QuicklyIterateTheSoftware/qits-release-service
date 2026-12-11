@@ -776,6 +776,37 @@ func TestHeldMirrorSurvivesJavaFinalizationBranchEvents(t *testing.T) {
 	if got2.State != requests.Folded || got2.MergedSha == nil || *got2.MergedSha != fold2 {
 		t.Fatalf("shadow mirror turned %s (sha=%v) before RELEASED event, want FOLDED %s", got2.State, got2.MergedSha, fold2)
 	}
+	// If sourcesChanged already moved the shadow mirror to PENDING before Fold
+	// sees MissingSource (e.g. a late Join racing Java's branch deletion), Fold
+	// must restore FOLDED so worktrees keep running to a verdict.
+	if _, err := env2.Deps.DB.Exec(ctx, "update release_request set state = 'PENDING', fold_owed_at = now() where id = $1", v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env2.Deps.Requests.Fold(ctx, v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	got3, err := env2.Deps.Requests.Get(ctx, repo, v2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got3.State != requests.Folded || got3.MergedSha == nil || *got3.MergedSha != fold2 {
+		t.Fatalf("shadow mirror stayed %s (sha=%v) after PENDING+MissingSource, want FOLDED %s", got3.State, got3.MergedSha, fold2)
+	}
+	// Same when the mirror is already held (java_ended_at set) and state was PENDING.
+	must(t, s2, shadow.NameStateChanged, state("j2", "RELEASED", t0.Add(time.Minute), "ticket/qits-j2"))
+	if _, err := env2.Deps.DB.Exec(ctx, "update release_request set state = 'PENDING', fold_owed_at = now() where id = $1", v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env2.Deps.Requests.Fold(ctx, v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	got4, err := env2.Deps.Requests.Get(ctx, repo, v2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got4.State != requests.Folded || got4.MergedSha == nil || *got4.MergedSha != fold2 {
+		t.Fatalf("held shadow mirror stayed %s (sha=%v) after PENDING, want FOLDED %s", got4.State, got4.MergedSha, fold2)
+	}
 }
 
 // A refused withdraw of a held mirror is kept as the pair's detail.
