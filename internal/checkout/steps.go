@@ -218,7 +218,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		// Every builtin of a plan is a tool command; another fails closed.
 		return false, s.fail(ctx, w, run, FailPlan, "the builtin "+step.Builtin+" is not one this service runs")
 	case step.Buildkit:
-		if _, ok := s.imageBuildOf(*w, step); !ok {
+		if _, ok := s.imageBuildOf(text(r.RepoName), *w, step); !ok {
 			// A buildkit step that is not a platform-owned IMAGE_BUILD (e.g. cli check tapes)
 			// stays owed, and the fold's verdict is BLOCKED.
 			if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {

@@ -159,7 +159,7 @@ func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
 // imageBuildOf returns the structured IMAGE_BUILD spec for a buildkit step
 // that runs as a platform-owned IMAGE_BUILD lease (qits-3379), or false when
 // the step is not a standard image build (such as cli's check tapes).
-func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
+func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
 	if !step.Buildkit || !(step.Phase == dsl.Build || (step.Phase == dsl.Publish && step.Owner == dsl.OwnerPlatform)) {
 		return nil, false
 	}
@@ -173,6 +173,19 @@ func (s *Service) imageBuildOf(w store.ReleaseWorktree, step dsl.PlanStep) (*lea
 	}
 	switch step.Name {
 	case "build image":
+		if repoName == "qits-build-images-oci" {
+			if s.Platform.Domain != "" {
+				args["CI_SLOT_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:latest"
+			}
+			return &leases.ImageBuild{
+				Worktree:      relWorktree,
+				Context:       ".",
+				DockerfileDir: ".",
+				Dockerfile:    "release-tools.Dockerfile",
+				Target:        "check",
+				BuildArgs:     args,
+			}, true
+		}
 		if s.Platform.Domain != "" {
 			args["GONOSUMDB"] = "qits." + s.Platform.Domain
 		}
@@ -250,7 +263,7 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	case !strings.HasPrefix(step.Image, dsl.ImagePrefix):
 		return system.StepLease{}, fmt.Errorf("the image %q is not under %s", step.Image, dsl.ImagePrefix)
 	}
-	if ib, ok := s.imageBuildOf(w, step); ok {
+	if ib, ok := s.imageBuildOf(name, w, step); ok {
 		return system.StepLease{
 			OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
 			User: step.User, Env: map[string]string{}, MemoryMB: step.MemoryMB,

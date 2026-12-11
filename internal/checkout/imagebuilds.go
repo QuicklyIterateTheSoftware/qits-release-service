@@ -365,7 +365,9 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 			Worktree: relWorktree, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile",
 			MemoryMB: 4000, TimeoutSeconds: 3600,
 		}
-		if name == "qits/qits-platform-access-mcp-service" {
+		alsoLatest := false
+		switch {
+		case name == "qits/qits-platform-access-mcp-service":
 			ib.Target = "service"
 			ib.TimeoutSeconds = 5400
 			if s.Platform.Domain != "" {
@@ -373,12 +375,29 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
 				}
 			}
-		} else if name == "qits/qits-system-runner" || name == "qits/qits-mirror-node" {
+		case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
 			ib.TimeoutSeconds = 5400
 			if s.Platform.Domain != "" {
 				ib.BuildArgs = map[string]string{
 					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
 				}
+			}
+		case name == "qits/build-images/release-tools":
+			alsoLatest = true
+			ib.DockerfileDir = "."
+			ib.Dockerfile = "release-tools.Dockerfile"
+			if s.Platform.Domain != "" {
+				ib.BuildArgs = map[string]string{
+					"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:" + rel.Version,
+				}
+			}
+		case strings.HasPrefix(name, "qits/build-images/"):
+			alsoLatest = true
+			dir := strings.TrimPrefix(name, "qits/build-images/")
+			ib.DockerfileDir = dir
+			ib.Dockerfile = "Dockerfile"
+			if dir == "ci-slot" {
+				ib.Target = "ci-slot"
 			}
 		}
 		st, err := s.imageBuilds().Build(ctx, ib)
@@ -387,9 +406,26 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		}
 		switch st.State {
 		case ImageBuilt:
+			if alsoLatest {
+				latest := ib
+				latest.Version = "latest"
+				lst, err := s.imageBuilds().Build(ctx, latest)
+				if err != nil {
+					return nil, "", "", err
+				}
+				switch lst.State {
+				case ImageBuilt:
+				case ImageBuilding:
+					return nil, ImageBuilding, "the image " + name + ":latest is building: " + lst.Detail, nil
+				case ImageFailed:
+					return nil, ImageFailed, "the image " + name + ":latest failed: " + lst.Detail, nil
+				default:
+					return nil, ImageUnavailable, "image " + name + ":latest: " + lst.Detail, nil
+				}
+			}
 			built = append(built, publish.Published{Type: "docker", Name: name, Version: rel.Version, Outcome: publish.OutcomePublished})
 		case ImageBuilding:
-			state, why = ImageBuilding, "the image "+name+" is building: "+st.Detail
+			return nil, ImageBuilding, "the image " + name + " is building: " + st.Detail, nil
 		case ImageFailed:
 			return nil, ImageFailed, "the image " + name + " failed: " + st.Detail, nil
 		default:
