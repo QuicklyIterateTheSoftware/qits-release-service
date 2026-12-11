@@ -228,6 +228,26 @@ func TestASkippedSource(t *testing.T) {
 	}
 }
 
+// A request whose very first fold is a fast-forward (so main is in res.Skipped)
+// still records main's head_sha so release bound() does not fail with "main moved".
+func TestFirstFoldFastForwardRecordsMainHead(t *testing.T) {
+	env, _, gh := setup(t)
+	s, f := withFaults(env)
+	b := branch(gh, "ticket/qits-ff")
+	mainHead := gh.Head(repo, "main")
+	f.merge = func(m githost.Merge) (githost.MergeResult, error) {
+		return githost.MergeResult{Outcome: githost.FastForward, SHA: "ff12345", Skipped: []string{"refs/heads/main"}}, nil
+	}
+	open(t, s, b)
+	r, _ := s.Get(ctx, repo, "ci-rr-1")
+	if r.Sources[0].HeadSha == nil || *r.Sources[0].HeadSha != mainHead {
+		t.Fatalf("main HeadSha = %v, want %q", r.Sources[0].HeadSha, mainHead)
+	}
+	if r.Sources[1].HeadSha == nil || *r.Sources[1].HeadSha != "ff12345" {
+		t.Fatalf("branch HeadSha = %v, want ff12345", r.Sources[1].HeadSha)
+	}
+}
+
 // The githost's answer is stale when a source changed while it folded: it
 // is not applied, and the fold stays owed.
 func TestAStaleFoldIsNotApplied(t *testing.T) {

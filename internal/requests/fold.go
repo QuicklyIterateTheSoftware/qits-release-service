@@ -146,6 +146,14 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	// stopping would only leave the fold owed, to be made the same way a
 	// round later; it is retried at once instead, against the head it read
 	// anew, so the expected sha stays an honest claim of what is replaced.
+	// Record main's head before folding: when a feature branch is a fast-forward
+	// of main, the githost skips main in res.Skipped and omits it from res.Parents,
+	// leaving main's head_sha NULL on a request's first fold — which then fails
+	// bound()'s "main moved" check at release time (qits-3381).
+	var mainBefore string
+	if mh, err := s.Githost.Branch(ctx, r.RepoID, r.MainBranch); err == nil {
+		mainBefore = mh.SHA
+	}
 	res, mergeErr := s.mergeAt(ctx, r.RepoID, r.FoldBranch, m)
 	finished := now()
 
@@ -166,6 +174,13 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
 		heads := headsOf(all, refs, res)
+		if mergeErr == nil && res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource && mainBefore != "" {
+			for i := range heads {
+				if heads[i].Branch == r.MainBranch && heads[i].SHA == nil {
+					heads[i].SHA = ptr(mainBefore)
+				}
+			}
+		}
 		after := cur
 		switch {
 		case mergeErr != nil:
