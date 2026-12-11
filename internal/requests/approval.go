@@ -208,7 +208,7 @@ func mayNot(verb string, r store.ReleaseRequest, sha string, reqs []Requirement,
 	}
 	msg := fmt.Sprintf("You may not %s release request %s at %s: its open approval requirements are %s. You hold %s",
 		verb, r.QualifiedID, short(sha), strings.Join(parts, "; "), holds)
-	if slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+	if !slices.Contains(held, rolePerson) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
 		msg += ", and you are one of the request's authors"
 	}
 	return msg + "."

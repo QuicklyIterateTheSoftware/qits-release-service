@@ -133,11 +133,12 @@ func ownProject(r store.ReleaseRequest, project string) bool {
 }
 
 // qualifies says whether roles held relative to a request admit an
-// approver for req: it holds a role req admits, and is none of the
-// request's authors when req excludes them (Java ApprovalStanding.qualifies,
-// AS:131-143).
+// approver for req: it holds a role req admits, and — for non-person
+// approvers — is none of the request's authors when req excludes them.
+// A person (human) is never excluded from approval by authorship; author
+// exclusion exists so an agent cannot approve its own change.
 func qualifies(req Requirement, held, names, authors []string) bool {
-	if req.ExcludesAuthors && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+	if req.ExcludesAuthors && !slices.Contains(held, rolePerson) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
 		return false
 	}
 	return slices.ContainsFunc(held, func(r string) bool { return slices.Contains(req.Admits, r) })
