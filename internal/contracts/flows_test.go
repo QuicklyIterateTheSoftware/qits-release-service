@@ -34,8 +34,12 @@ const (
 	stateResolved    = "a release request with a resolved review thread"
 	stateBump        = "a release request carrying a dependency bump"
 	stateMissing     = "no release request with the given id"
-	stateNoDelivery  = "a branch with no delivery"
-	statePipeline    = "a release request whose build ran as a pipeline"
+	stateNoDelivery   = "a branch with no delivery"
+	stateUpstreamHeld = "a release request held by an upstream request"
+	statePipeline     = "a release request whose build ran as a pipeline"
+	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
+	upstreamRepoName  = "contract-suite-lib"
+	upstreamShortSlug = "csl"
 	person           = "a-person"
 	branchA, branchB = sourceBranch, "ticket/qits-13"
 	branchC          = "ticket/qits-14"
@@ -63,7 +67,7 @@ func (s *states) flows() map[string]func() params {
 		stateOpen: func() params {
 			id, sha := s.opened(branchA, branchB)
 			s.env.Githost.Push(repoID, branchC)
-			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha}
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha, "branch": branchA}
 		},
 		stateApproval: func() params {
 			s.repository(shortSlug)
@@ -99,6 +103,19 @@ func (s *states) flows() map[string]func() params {
 		},
 		stateNoDelivery: func() params {
 			return params{"branch": branchA}
+		},
+		stateUpstreamHeld: func() params {
+			s.repository(shortSlug)
+			s.env.Githost.AddRepository(testkit.Repo{ID: upstreamRepoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: upstreamRepoName, ShortSlug: upstreamShortSlug})
+			s.env.Deps.Requests.Downstream = staticDownstream{upstreamRepoID: {repoName}}
+			s.env.Githost.Push(upstreamRepoID, branchA)
+			upAsked := s.call("POST", "/release/api/repositories/"+upstreamRepoID+"/release-requests", `{"branch":"`+branchA+`"}`)
+			upReq, _ := upAsked["request"].(map[string]any)
+			upID, upQID, upSHA := upReq["id"].(string), upReq["qualifiedId"].(string), upReq["mergedSha"].(string)
+			s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+				upID, upSHA, requests.VerdictRunning, at, at)
+			id, _ := s.open(branchA)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "upstreamRequestId": upQID}
 		},
 		statePipeline: func() params {
 			s.pipeline()
@@ -212,4 +229,12 @@ func (s *states) call(method, path, body string) map[string]any {
 		s.t.Fatalf("contracts: setting a provider state up: %s %s answered no JSON: %s", method, path, raw)
 	}
 	return out
+}
+
+// staticDownstream answers the downstream closure of each upstream repo for
+// the upstream-held golden-master state.
+type staticDownstream map[string][]string
+
+func (d staticDownstream) Of(_ context.Context, repoID string) ([]string, error) {
+	return d[repoID], nil
 }

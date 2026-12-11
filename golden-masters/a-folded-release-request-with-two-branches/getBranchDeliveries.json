@@ -1,0 +1,18 @@
+{
+  "branch": "ticket/qits-12",
+  "everywhere": "JOINED",
+  "deliveries": [
+    {
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repository": "contract-suite-app",
+      "step": "JOINED",
+      "requestId": "00000000-0000-4000-8000-000000000011",
+      "qualifiedId": "csa-rr-1",
+      "foldSha": null,
+      "runId": null,
+      "version": null,
+      "changedAt": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

@@ -767,6 +767,7 @@
       "name": "a folded release request with two branches",
       "slug": "a-folded-release-request-with-two-branches",
       "params": {
+        "branch": "ticket/qits-12",
         "mergedSha": "0000000000000000000000000000000000000001",
         "projectId": "00000000-0000-4000-8000-000000000001",
         "qualifiedId": "csa-rr-1",
@@ -775,6 +776,27 @@
       },
       "dependsOn": [],
       "operations": [
+        {
+          "operationId": "getBranchDeliveries",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries",
+          "query": {
+            "branch": "{branch}"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getBranchDeliveries.json",
+          "frozen": {
+            "ids": [
+              "$.deliveries[*].repoId",
+              "$.deliveries[*].requestId"
+            ],
+            "instants": [
+              "$.deliveries[*].changedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
         {
           "operationId": "listRepositoryReleaseRequests",
           "method": "GET",
@@ -1667,6 +1689,43 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request held by an upstream request",
+      "slug": "a-release-request-held-by-an-upstream-request",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "upstreamRequestId": "csl-rr-1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "overrideReleaseRequestUpstream",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides",
+          "body": {
+            "upstreamRequestId": "{upstreamRequestId}",
+            "note": "It does not build against it."
+          },
+          "status": 200,
+          "file": "a-release-request-held-by-an-upstream-request/overrideReleaseRequestUpstream.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }

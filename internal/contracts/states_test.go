@@ -170,8 +170,10 @@ func (s *states) handlers() map[string]func() params {
 // state that reads it puts the repository there afresh (flows_test.go).
 func (s *states) reset() {
 	s.t.Helper()
-	// Only the bump's state reads its fold's automations.
+	// Only the bump's state reads its fold's automations, and only the
+	// upstream-held state wires a downstream graph.
 	s.env.Deps.Requests.Automations = nil
+	s.env.Deps.Requests.Downstream = nil
 	ctx := context.Background()
 	rows, err := s.env.Deps.DB.Query(ctx, "select tablename from pg_tables where schemaname = current_schema() and tablename <> 'schema_migrations'")
 	if err != nil {
