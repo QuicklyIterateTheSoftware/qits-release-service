@@ -674,6 +674,16 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// need lives in this process: after a restart it is read back
+		// first, or the memory of a command that still runs looks unneeded
+		// and is given back under it (qits-3738: on qits-laptop at
+		// 2026-12-11 00:16Z, right after a deploy, rel-qcons-rr-20-c1 went
+		// back to its 1 GiB under golden-recordings-maven, 6000 MB, and the
+		// kernel killed it at a peak of 1.6 GB). Unread, nothing is given back.
+		if err := p.recover(ctx, c.ID, v.WorkKey); err != nil {
+			p.s.log().Warn("the memory of a request's container could not be read back; none is given back", "container", c.ID, "error", err)
+			continue
+		}
 		p.mu.Lock()
 		inside := len(p.need[c.ID])
 		for _, l := range p.pending {

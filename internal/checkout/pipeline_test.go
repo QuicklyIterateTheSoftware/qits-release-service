@@ -358,6 +358,26 @@ func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
 	f.until("the request is ready", f.all(id, checkout.Ready))
 }
 
+// A restart reads back the memory of the command running in a request's
+// container before the barrier pass gives any back: the pass never
+// resizes the container down under it (qits-3738).
+func TestARestartKeepsTheMemoryOfARunningContainerStepFromTheBarrierPass(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.restart()
+	if err := checkout.Barriers(f.s, f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	// fetch declares 1 MB.
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].RequestedMB != 1 {
+		t.Fatalf("the barrier pass gave back the memory of a running command: %+v", cs)
+	}
+	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the request is ready", f.all(id, checkout.Ready))
+}
+
 // A container the target lost runs its step again in a new one.
 func TestALostContainerRunsItsStepAgain(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "if [ ! -f /workspace/lost-once ]; then touch /workspace/lost-once; sleep 600; fi")
