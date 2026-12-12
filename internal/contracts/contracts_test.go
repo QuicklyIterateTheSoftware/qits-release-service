@@ -536,8 +536,9 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// qits-artifacts publishes its golden masters for Maven and npm only
 		// (golden-masters: { packages: [maven, npm] }), none for Go, so a Go
 		// pact has nothing to replay against. internal/changelogs' own tests
-		// pin the path, the 404 and the size cap.
-		"internal/changelogs.Client.Changelog": "qits-artifacts publishes no Go golden masters for its docs store",
+		// pin the path, the 404, the size cap and the retry. The request is
+		// built in read, one attempt of Client.Changelog's retry loop.
+		"internal/changelogs.Client.read": "qits-artifacts publishes no Go golden masters for its docs store",
 		// The same provider, the same reason: the publish step's uploads and
 		// content-hash reads (the qits CLI's). internal/publish's own tests
 		// pin each path, header and answer against a fake store.
