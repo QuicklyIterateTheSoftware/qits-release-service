@@ -297,7 +297,16 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		}
 		return globs
 	}
+	// A fold is the automations' own only when it took in their output: one
+	// that took in none moved by its sources (a source pushed, main moved on
+	// under a release), even when the files it changed are all outputs, such
+	// as a release commit's pom versions (qits-3836).
 	automationOnly := hasPrev && len(changed) > 0 && within(changed, union(false))
+	if automationOnly {
+		if automationOnly, err = q.AutomationOutputFoldedAt(ctx, store.AutomationOutputFoldedAtParams{RequestID: r.ID, FoldedSha: &sha}); err != nil {
+			return err
+		}
+	}
 	folds, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: r.ID, Limit: breaker - 1})
 	if err != nil {
 		return err

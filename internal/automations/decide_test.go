@@ -369,19 +369,60 @@ func TestANewerFoldSupersedes(t *testing.T) {
 	}
 }
 
+// foldOutput moves the request to sha as a fold that took in the kind's
+// output committed at the fold before it, prev.
+func (w *world) foldOutput(prev, kind, sha string, files map[string]string, changed ...string) {
+	w.t.Helper()
+	if err := w.q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: w.row(prev, kind).ID, FoldedSha: &sha, UpdatedAt: time.Now()}); err != nil {
+		w.t.Fatal(err)
+	}
+	w.fold(sha, files, changed...)
+}
+
 // Three automation-only folds in a row: the kinds do not converge.
 func TestTheBreaker(t *testing.T) {
 	w := newWorld(t)
 	files := map[string]string{"tapes/prepare.sh": ""}
 	w.fold(sha1Fold, files)
+	prev := sha1Fold
 	for i, sha := range []string{sha2Fold, strings.Repeat("3", 40), strings.Repeat("4", 40)} {
-		w.fold(sha, files, "tapes/golden/a.txt")
+		w.foldOutput(prev, "cli-tapes", sha, files, "tapes/golden/a.txt")
+		prev = sha
 		want := Running
 		if i == 2 {
 			want = Failed
 		}
 		if got := w.states(sha)["cli-tapes"]; got != want {
 			t.Fatalf("fold %d: %s", i+2, got)
+		}
+	}
+}
+
+// A fold that took in no automation's output moved by its sources, even
+// when every file it changed is an output: it is no automation-only fold and
+// ends the streak. qsyss-rr-37 (qits-3836): bump, main moved on under a
+// release commit that changed only pom versions, bump again, and the
+// breaker failed the kinds at the second bump.
+func TestASourceMoveEndsTheStreak(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"tapes/prepare.sh": ""}
+	w.fold(sha1Fold, files)
+	w.foldOutput(sha1Fold, "cli-tapes", sha2Fold, files, "tapes/golden/a.txt")
+	moved := strings.Repeat("3", 40)
+	w.fold(moved, files, "tapes/golden/a.txt")
+	if f, err := w.q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: "r", Sha: moved}); err != nil || f.AutomationOnly {
+		t.Fatalf("%+v %v", f, err)
+	}
+	prev := moved
+	for i, sha := range []string{strings.Repeat("4", 40), strings.Repeat("5", 40), strings.Repeat("6", 40)} {
+		w.foldOutput(prev, "cli-tapes", sha, files, "tapes/golden/a.txt")
+		prev = sha
+		want := Running
+		if i == 2 {
+			want = Failed
+		}
+		if got := w.states(sha)["cli-tapes"]; got != want {
+			t.Fatalf("output fold %d after the move: %s", i+1, got)
 		}
 	}
 }

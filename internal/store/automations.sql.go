@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const automationOutputFoldedAt = `-- name: AutomationOutputFoldedAt :one
+select exists (select 1 from release_automation where request_id = $1 and folded_sha = $2)
+`
+
+type AutomationOutputFoldedAtParams struct {
+	RequestID string
+	FoldedSha *string
+}
+
+// Whether a fold took in any kind's output: a fold that took in none moved
+// by its sources alone.
+func (q *Queries) AutomationOutputFoldedAt(ctx context.Context, arg AutomationOutputFoldedAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, automationOutputFoldedAt, arg.RequestID, arg.FoldedSha)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getAutomation = `-- name: GetAutomation :one
 select id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at from release_automation where request_id = $1 and sha = $2 and kind = $3
 `
