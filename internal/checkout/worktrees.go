@@ -234,6 +234,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	} else {
 		steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
 		if err == nil && w.Kind == KindAutomation {
+			steps = filterAutomationBaseSteps(w.Name, steps)
 			var extra []dsl.PlanStep
 			extra, err = s.automationSteps(w.Name, steps)
 			steps = append(steps, extra...)

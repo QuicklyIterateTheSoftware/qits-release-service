@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
@@ -30,8 +31,12 @@ const maxManifestBytes = 1 << 20
 // manifestPlan is what a bump does to its manifests.
 type manifestPlan struct {
 	// exact is the content each edited pom.xml and go.mod has after the
-	// bump; the publish step commits it.
+	// bump; the publish step commits it (for go.mod, indirect-only tidy
+	// changes from go mod tidy are also admitted via goModLeft).
 	exact map[string][]byte
+	// goBumps maps each edited go.mod path to its planned module -> version
+	// bumps, so goModLeft verifies every planned bump landed at its version.
+	goBumps map[string]map[string]string
 	// npm is the specifier each package.json change sets.
 	npm map[string][]npmSpec
 	// adopted are the poms a pact adopt edits (dependency-bump.sh); the
@@ -50,7 +55,12 @@ func argSafe(p string) bool {
 // planManifests plans every manifest edit of changes. poms are the fold's
 // tracked pom.xml files; read answers a tracked file's content.
 func planManifests(changes []Change, poms []string, read func(string) ([]byte, error)) (manifestPlan, error) {
-	plan := manifestPlan{exact: map[string][]byte{}, npm: map[string][]npmSpec{}, adopted: map[string]bool{}}
+	plan := manifestPlan{
+		exact:   map[string][]byte{},
+		goBumps: map[string]map[string]string{},
+		npm:     map[string][]npmSpec{},
+		adopted: map[string]bool{},
+	}
 	for _, p := range poms {
 		if !argSafe(p) {
 			return plan, refusef("refusing the bump: the fold tracks a pom.xml at %q, a path a command could read as an option", p)
@@ -95,6 +105,12 @@ func planManifests(changes []Change, poms []string, read func(string) ([]byte, e
 			if content, err = current(c.ManifestPath); err == nil {
 				version, _ := GoVersion(c.To)
 				edited, err = editGoMod(c.ManifestPath, content, c.Name, version)
+				if err == nil {
+					if plan.goBumps[c.ManifestPath] == nil {
+						plan.goBumps[c.ManifestPath] = map[string]string{}
+					}
+					plan.goBumps[c.ManifestPath][c.Name] = version
+				}
 			}
 		case EcoNpm:
 			var content []byte
@@ -413,6 +429,89 @@ func editGoMod(file string, content []byte, module, version string) ([]byte, err
 	}
 	lines[at] = line
 	return []byte(strings.Join(lines, "")), nil
+}
+
+type parsedGoMod struct {
+	nonRequire []string
+	direct     map[string]string
+	all        map[string]string
+}
+
+// parseGoMod reads a go.mod strictly with the same line grammar as editGoMod.
+func parseGoMod(content []byte) (parsedGoMod, bool) {
+	out := parsedGoMod{direct: map[string]string{}, all: map[string]string{}}
+	if len(content) > maxManifestBytes {
+		return out, false
+	}
+	block := ""
+	for _, raw := range strings.SplitAfter(string(content), "\n") {
+		code, comment, hasComment := strings.Cut(raw, "//")
+		fields := strings.Fields(code)
+		if len(fields) == 0 {
+			continue
+		}
+		directive := block
+		if block == "" {
+			directive = fields[0]
+			if !slices.Contains(goDirectives, directive) {
+				return out, false
+			}
+			fields = fields[1:]
+			if len(fields) == 1 && fields[0] == "(" {
+				block = directive
+				continue
+			}
+		} else if len(fields) == 1 && fields[0] == ")" {
+			block = ""
+			continue
+		}
+		for _, f := range fields {
+			if !goField.MatchString(f) {
+				return out, false
+			}
+		}
+		if directive == "require" {
+			if len(fields) != 2 {
+				return out, false
+			}
+			mod, ver := fields[0], fields[1]
+			if _, dup := out.all[mod]; dup {
+				return out, false
+			}
+			out.all[mod] = ver
+			if !(hasComment && strings.TrimSpace(comment) == "indirect") {
+				out.direct[mod] = ver
+			}
+			continue
+		}
+		out.nonRequire = append(out.nonRequire, directive+" "+strings.Join(fields, " "))
+	}
+	return out, block == ""
+}
+
+// goModLeft says whether the go.mod a run left after `go get && go mod tidy`
+// matches want everywhere except `// indirect` require entries (qits-3834):
+// every non-require directive (module, go, toolchain, replace, exclude, ...)
+// and every direct require must match want identically, and every module the
+// bump planned to move must be present at its exact planned version.
+func goModLeft(want, left []byte, bumped map[string]string) bool {
+	w, ok := parseGoMod(want)
+	if !ok {
+		return false
+	}
+	l, ok := parseGoMod(left)
+	if !ok {
+		return false
+	}
+	if !slices.Equal(w.nonRequire, l.nonRequire) || !maps.Equal(w.direct, l.direct) {
+		return false
+	}
+	for mod, ver := range bumped {
+		if l.all[mod] != ver {
+			return false
+		}
+	}
+	return true
 }
 
 var npmSections = []string{"dependencies", "devDependencies", "optionalDependencies"}

@@ -467,24 +467,30 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 		if err != nil {
 			return nil, err
 		}
+		commitBytes := want
 		i, changed := at[p]
 		if changed {
 			left, err := readWorktree(root, p)
 			if err != nil {
 				return nil, err
 			}
-			if !bytes.Equal(left, want) && (path.Base(p) != "pom.xml" || !bytes.Equal(left, fold)) {
+			switch {
+			case bytes.Equal(left, want):
+			case path.Base(p) == "pom.xml" && bytes.Equal(left, fold):
+			case path.Base(p) == "go.mod" && goModLeft(want, left, plan.goBumps[p]):
+				commitBytes = left
+			default:
 				return nil, manifestErr(p, "with other content than the planned edit")
 			}
 		} else if path.Base(p) != "pom.xml" && !bytes.Equal(want, fold) {
 			return nil, manifestErr(p, "as the fold had it, though the bump edits it")
 		}
-		if bytes.Equal(want, fold) {
+		if bytes.Equal(commitBytes, fold) {
 			// Nothing to commit; a run that changed the file was refused above.
 			continue
 		}
 		c := change{path: p, mode: tree[p].mode, copy: filepath.Join(r.work, "manifest-"+strconv.Itoa(n))}
-		if err := os.WriteFile(c.copy, want, 0o600); err != nil {
+		if err := os.WriteFile(c.copy, commitBytes, 0o600); err != nil {
 			return nil, err
 		}
 		if changed {

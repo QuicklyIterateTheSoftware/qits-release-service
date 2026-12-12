@@ -197,6 +197,54 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 	}
 }
 
+// Bump automations (dependency-bump, estate-pins) omit the repository's
+// dependencies phase so an older GC'd pin on main cannot deadlock the bump
+// before it rewrites the manifest (qits-3833); derived automations keep it.
+func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	sha := f.mergedSha(r.ID)
+	for _, kind := range []string{"dependency-bump", "estate-pins"} {
+		if _, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-diagram", sha); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	stepsOf := func(kind string) []string {
+		var names []string
+		wantPath := dsl.AutomationWorktree(kind)
+		for _, wt := range f.view(r.ID).Worktrees {
+			if wt.Kind == checkout.KindAutomation && wt.Path == wantPath {
+				for _, s := range f.steps(r.ID) {
+					if s.WorktreeID == wt.ID {
+						names = append(names, s.Phase+"/"+s.Step)
+					}
+				}
+			}
+		}
+		return names
+	}
+	for _, kind := range []string{"dependency-bump", "estate-pins"} {
+		names := stepsOf(kind)
+		if len(names) == 0 {
+			t.Fatalf("%s planned no steps; worktrees=%+v", kind, f.view(r.ID).Worktrees)
+		}
+		for _, n := range names {
+			if strings.HasPrefix(n, "dependencies/") {
+				t.Fatalf("%s must not run repository dependencies, got %v", kind, names)
+			}
+		}
+	}
+	if names := stepsOf("entity-diagram"); !slices.Contains(names, "dependencies/fetch") {
+		t.Fatalf("derived automation entity-diagram lost dependencies/fetch: %v", names)
+	}
+}
+
 // The step that fetches the qits CLI gets a token of its own, as the
 // registry reads it only with a bearer; the kind's own step after it gets
 // none.

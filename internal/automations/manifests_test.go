@@ -277,6 +277,29 @@ func TestThePublishHoldsTheManifestsToThePlan(t *testing.T) {
 		f.write(f.wt, "go.mod", strings.Replace(strings.Replace(goMod, "v1.0.0", "v1.1.0", 1), "v0.20261201.1", "v0.20261204.81632", 1))
 		f.refused(1, "the run left go.mod with other content than the planned edit")
 	})
+	t.Run("go.mod indirect require tidied by go mod tidy", func(t *testing.T) {
+		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
+		tidied := "module m\n\ngo 1.22\n\nrequire (\n\tqits.wohlben.eu/x v0.20261204.81632 // indirect\n\tgithub.com/a/b v1.0.0\n\tgithub.com/c/d v0.3.0 // indirect\n)\n\nreplace github.com/a/b => ../b\n"
+		f.write(f.wt, "go.mod", tidied)
+		if code := f.publish(); code != 0 {
+			t.Fatal(f.stderr.String())
+		}
+		if got := f.server("show", f.pushed("dependency-bump", "go.mod")+":go.mod"); got != strings.TrimSpace(tidied) {
+			t.Fatalf("committed go.mod =\n%q\nwant:\n%q", got, strings.TrimSpace(tidied))
+		}
+	})
+	t.Run("go.mod go directive changed", func(t *testing.T) {
+		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
+		changedGo := strings.Replace(strings.Replace(goMod, "go 1.22", "go 1.25", 1), "v0.20261201.1", "v0.20261204.81632", 1)
+		f.write(f.wt, "go.mod", changedGo)
+		f.refused(1, "the run left go.mod with other content than the planned edit")
+	})
+	t.Run("go.mod planned indirect dropped", func(t *testing.T) {
+		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
+		dropped := "module m\n\ngo 1.22\n\nrequire github.com/a/b v1.0.0\n\nreplace github.com/a/b => ../b\n"
+		f.write(f.wt, "go.mod", dropped)
+		f.refused(1, "the run left go.mod with other content than the planned edit")
+	})
 	t.Run("go.mod not bumped", func(t *testing.T) {
 		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
 		f.refused(1, "the run left go.mod as the fold had it, though the bump edits it")
