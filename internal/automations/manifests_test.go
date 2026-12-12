@@ -299,6 +299,17 @@ func TestThePublishHoldsTheManifestsToThePlan(t *testing.T) {
 			t.Fatalf("committed go.mod =\n%q\nwant:\n%q", got, strings.TrimSpace(tidied))
 		}
 	})
+	t.Run("go.mod indirect require promoted to direct at same version", func(t *testing.T) {
+		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
+		promoted := "module m\n\ngo 1.22\n\nrequire (\n\tqits.wohlben.eu/x v0.20261204.81632\n\tgithub.com/a/b v1.0.0\n)\n\nreplace github.com/a/b => ../b\n"
+		f.write(f.wt, "go.mod", promoted)
+		if code := f.publish(); code != 0 {
+			t.Fatal(f.stderr.String())
+		}
+		if got := f.server("show", f.pushed("dependency-bump", "go.mod")+":go.mod"); got != strings.TrimSpace(promoted) {
+			t.Fatalf("committed go.mod =\n%q\nwant:\n%q", got, strings.TrimSpace(promoted))
+		}
+	})
 	t.Run("go.mod go directive changed", func(t *testing.T) {
 		f := setup(t, []Change{chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "", "2026.1204.81632", "")}, all)
 		changedGo := strings.Replace(strings.Replace(goMod, "go 1.22", "go 1.25", 1), "v0.20261201.1", "v0.20261204.81632", 1)

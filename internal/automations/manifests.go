@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"path"
 	"reflect"
 	"regexp"
@@ -502,8 +501,11 @@ func parseGoMod(content []byte) (parsedGoMod, bool) {
 // goModLeft says whether the go.mod a run left after `go get && go mod tidy`
 // matches want everywhere except `// indirect` require entries (qits-3834):
 // every non-require directive (module, go, toolchain, replace, exclude, ...)
-// and every direct require must match want identically, and every module the
-// bump planned to move must be present at its exact planned version.
+// must match want identically, every direct require in left must match want's
+// version (allowing go mod tidy to drop a stale `// indirect` comment without
+// changing the version), every direct require in want must stay at its exact
+// version in left, and every module the bump planned to move must be present
+// at its exact planned version.
 func goModLeft(want, left []byte, bumped map[string]string) bool {
 	w, ok := parseGoMod(want)
 	if !ok {
@@ -513,8 +515,18 @@ func goModLeft(want, left []byte, bumped map[string]string) bool {
 	if !ok {
 		return false
 	}
-	if !slices.Equal(w.nonRequire, l.nonRequire) || !maps.Equal(w.direct, l.direct) {
+	if !slices.Equal(w.nonRequire, l.nonRequire) {
 		return false
+	}
+	for mod, ver := range l.direct {
+		if w.all[mod] != ver {
+			return false
+		}
+	}
+	for mod, ver := range w.direct {
+		if l.all[mod] != ver {
+			return false
+		}
 	}
 	for mod, ver := range bumped {
 		if l.all[mod] != ver {
