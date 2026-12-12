@@ -38,9 +38,6 @@ type manifestPlan struct {
 	goBumps map[string]map[string]string
 	// npm is the specifier each package.json change sets.
 	npm map[string][]npmSpec
-	// adopted are the poms a pact adopt edits (dependency-bump.sh); the
-	// plan does not compute their content.
-	adopted map[string]bool
 }
 
 type npmSpec struct{ section, name, spec string }
@@ -58,7 +55,6 @@ func planManifests(changes []Change, poms []string, read func(string) ([]byte, e
 		exact:   map[string][]byte{},
 		goBumps: map[string]map[string]string{},
 		npm:     map[string][]npmSpec{},
-		adopted: map[string]bool{},
 	}
 	for _, p := range poms {
 		if !argSafe(p) {
@@ -80,12 +76,12 @@ func planManifests(changes []Change, poms []string, read func(string) ([]byte, e
 			kind, rest, _ := strings.Cut(loc, ":")
 			switch kind {
 			case "pact-adopt":
-				adopt, err := adoptedPoms(rest, c.To, poms, read)
+				adopt, err := planPactAdopt(rest, c.To, poms, current)
 				if err != nil {
 					return plan, err
 				}
-				for _, p := range adopt {
-					plan.adopted[p] = true
+				for p, b := range adopt {
+					plan.exact[p] = b
 				}
 				continue
 			case "property":
@@ -129,19 +125,16 @@ func planManifests(changes []Change, poms []string, read func(string) ([]byte, e
 			plan.exact[c.ManifestPath] = edited
 		}
 	}
-	for p := range plan.adopted {
-		if _, ok := plan.exact[p]; ok {
-			return plan, refusef("refusing the bump: %s is edited by a pact adopt and by a version change at once", p)
-		}
-	}
 	return plan, nil
 }
 
-// adoptedPoms are the poms a pact adopt edits, as the service plans it.
-func adoptedPoms(coords, to string, poms []string, read func(string) ([]byte, error)) ([]string, error) {
+// planPactAdopt computes the exact pom edits of a pact adopt on top of the
+// current planned poms, so a pact adopt composes cleanly with property or
+// dependency version edits on the same pom.xml.
+func planPactAdopt(coords, to string, poms []string, current func(string) ([]byte, error)) (map[string][]byte, error) {
 	content := map[string]string{}
 	for _, p := range poms {
-		b, err := read(p)
+		b, err := current(p)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +144,11 @@ func adoptedPoms(coords, to string, poms []string, read func(string) ([]byte, er
 	if err != nil || a.pinned {
 		return nil, err
 	}
-	return a.edited, nil
+	out := make(map[string][]byte, len(a.files))
+	for p, text := range a.files {
+		out[p] = []byte(text)
+	}
+	return out, nil
 }
 
 // planProperty decides a property change over every tracked pom and edits

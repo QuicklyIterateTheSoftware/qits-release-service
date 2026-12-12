@@ -10,6 +10,7 @@ import (
 	"maps"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -219,6 +220,14 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		return false, s.fail(ctx, w, run, FailPlan, "the builtin "+step.Builtin+" is not one this service runs")
 	case step.Buildkit:
 		if _, ok := s.imageBuildOf(text(r.RepoName), *w, step); !ok {
+			if skip, why, err := s.noTapes(ctx, r, run, step); err != nil {
+				if errors.Is(err, errUnreachable) {
+					return true, s.wait(ctx, run, clip("Waiting for the githost to read tapes/prepare.sh: "+err.Error()))
+				}
+				return false, s.fail(ctx, w, run, FailPlan, err.Error())
+			} else if skip {
+				return false, s.finish(ctx, run, StepSkipped, why)
+			}
 			// A buildkit step that is not a platform-owned IMAGE_BUILD (e.g. cli check tapes)
 			// stays owed, and the fold's verdict is BLOCKED.
 			if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {
@@ -263,6 +272,23 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		}
 	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
+}
+
+// noTapes reports whether a buildkit check-tapes step has nothing to run
+// because the fold has no tapes/prepare.sh (such as qits-bootstrap-cli).
+// When tapes/prepare.sh is present, the step stays owed (BUILDKIT).
+func (s *Service) noTapes(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (bool, string, error) {
+	if step.Phase != dsl.Build || !slices.Equal(step.CheckOutputs, []string{"cli-tapes"}) {
+		return false, "", nil
+	}
+	b, err := s.file(ctx, r.RepoID, run.Sha, "tapes/prepare.sh")
+	if err != nil {
+		return false, "", err
+	}
+	if b == nil {
+		return true, "Skipped: this repository has no tapes (no tapes/prepare.sh).", nil
+	}
+	return false, "", nil
 }
 
 // gateWait starts the detail of a step a gate holds back (an approval,

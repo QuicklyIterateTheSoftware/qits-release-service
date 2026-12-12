@@ -809,6 +809,83 @@ func TestBumpNpmFixture(t *testing.T) {
 	}
 }
 
+// An npm bump through the node mirror: the public registry answers 401
+// without a token, the step reads through QITS_NPM_REGISTRY_URL /
+// QITS_NPM_PROXY_URL, and the committed lockfile records only the public
+// origin (never the node mirror).
+func TestBumpNpmThroughNodeMirrorFixture(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Fatal("npm is not on PATH; the ci-slot image has it")
+	}
+	// Public registry refuses unauthenticated requests (401).
+	pub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	t.Cleanup(pub.Close)
+	// Node mirror serves the packument with its own rewritten tarball URLs.
+	mirror, shown := npmRegistry(t, "1.0.0", "1.1.0")
+	*shown = 1
+	env := []string{"npm_config_cache=" + t.TempDir(), "npm_config_update_notifier=false"}
+	seed := t.TempDir()
+	os.WriteFile(filepath.Join(seed, "package.json"), []byte("{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"@qits/ui\": \"1.0.0\"\n  }\n}\n"), 0o644)
+	lock := exec.Command("npm", "install", "--package-lock-only", "--no-audit", "--no-fund")
+	lock.Dir = seed
+	lock.Env = append(append(os.Environ(), env...), "npm_config_registry="+mirror.URL+"/npm/npmjs/", "npm_config_@qits:registry="+mirror.URL+"/artifacts/npm/npm/")
+	if out, err := lock.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	seedLock := strings.ReplaceAll(string(mustRead(t, filepath.Join(seed, "package-lock.json"))), mirror.URL, pub.URL)
+	*shown = 2
+	f := newFixture(t, "dependency-bump", nil, "web/package.json", string(mustRead(t, filepath.Join(seed, "package.json"))), "web/package-lock.json", seedLock)
+	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
+	in.registry, in.mirror = pub.URL, pub.URL
+	in.read = files(map[string]string{"web/package.json": string(mustRead(t, filepath.Join(seed, "package.json")))})
+	rules, err := planBump(in, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runBump(rules, append(env,
+		"QITS_NPM_PROXY_URL="+mirror.URL+"/npm/npmjs/",
+		"QITS_NPM_REGISTRY_URL="+mirror.URL+"/artifacts/npm/npm/",
+	)...)
+	commit := f.published(rules, "web/package-lock.json", "web/package.json")
+	if got := f.show(commit, "web/package.json"); !strings.Contains(got, `"@qits/ui": "1.1.0"`) {
+		t.Fatal(got)
+	}
+	if got := f.show(commit, "web/package-lock.json"); !strings.Contains(got, pub.URL+"/artifacts/npm/npm/@qits/ui/-/ui-1.1.0.tgz") || strings.Contains(got, mirror.URL) {
+		t.Fatal(got)
+	}
+}
+
+// A pact adopt and a property bump on the same pom.xml compose cleanly
+// through both run and publish.
+func TestBumpPactAdoptAndPropertyTogetherFixture(t *testing.T) {
+	root := "<project>\n  <properties>\n    <qits.c-pacts-p.version>1</qits.c-pacts-p.version>\n    <qits.other.version>10</qits.other.version>\n  </properties>\n  <dependencies>\n" +
+		"    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-c-pacts-p</artifactId>\n      <version>${qits.c-pacts-p.version}</version>\n    </dependency>\n" +
+		"    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-other</artifactId>\n      <version>${qits.other.version}</version>\n    </dependency>\n" +
+		"  </dependencies>\n</project>\n"
+	f := newFixture(t, "dependency-bump", nil, "pom.xml", root)
+	in := inputs(
+		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-other", "10", "11", "property:qits.other.version"),
+		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-n-pacts-p", "", "2", "pact-adopt:eu.wohlben.qits:qits-n-pacts-p"),
+	)
+	in.tree = []string{"pom.xml"}
+	in.poms = map[string]string{"pom.xml": root}
+	in.read = files(in.poms)
+	rules, err := planBump(in, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runBump(rules)
+	commit := f.published(rules, "pom.xml")
+	got := f.show(commit, "pom.xml")
+	if !strings.Contains(got, "<qits.other.version>11</qits.other.version>") ||
+		!strings.Contains(got, "<qits.n-pacts-p.version>2</qits.n-pacts-p.version>") ||
+		!strings.Contains(got, "<artifactId>qits-n-pacts-p</artifactId>\n      <version>${qits.n-pacts-p.version}</version>") {
+		t.Fatalf("unexpected pom:\n%s", got)
+	}
+}
+
 // A gitlink bump: the run edits nothing, the publish step writes the
 // gitlink the service resolved, as a 160000 entry.
 func TestBumpGitlinkFixture(t *testing.T) {

@@ -386,10 +386,10 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
             fi
             adopted="$adopted${adopted:+, }$pom"
           done < "$work"/bump-adopt-edited.txt
-          while read -r edited pom; do
-            mv "$edited" "$pom"
-            set -- "$@" "$pom"
-          done < "$work"/bump-adopt-edited.txt
+          # NOT MOVED INTO PLACE HERE (same rule as property:/dependency:): a pom has no lockfile
+          # to refresh, so the publish step computes and commits the pact adopt in Go alongside
+          # any version change on the same pom (manifests.go).
+          rm -f "$work"/bump-adopt.*
           line="- maven $name adopt $consumer's pact $to, copying $template's ($adopted)"
           said="adopted $name at $to in $adopted, copying $template's pin"
           ;;
@@ -447,16 +447,59 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         '~'[0-9]*) exact=false; prefix='~' ;;
         *) echo "refusing to bump $name: $manifest pins it as '$current', which is not an exact version, ^ or ~" >&2; exit 1 ;;
       esac
+      # This step holds no token, so npm and pnpm read packuments through the node mirror
+      # (QITS_NPM_PROXY_URL / QITS_NPM_REGISTRY_URL, which authenticate to the platform registries)
+      # when present, falling back to the public origins otherwise. For npm, any node-mirror prefix
+      # the packument rewriter put into `resolved` is mapped back to the public origin so a node
+      # mirror address never lands in a committed lockfile (qits-3004); pnpm v9 records integrity
+      # only for packages from its configured registries.
+      npm_read_proxy="${QITS_NPM_PROXY_URL:-$mirror_origin/npm/npmjs/}"
+      npm_read_registry="${QITS_NPM_REGISTRY_URL:-$registry_origin/artifacts/npm/npm/}"
       if [ "$manager" = npm ]; then
-        # NO LOCKFILE REWRITE, in either direction. The install resolves against the platform's
-        # own public names and writes them into `resolved` as it finds them; environment rather
-        # than a file, because a committed project .npmrc outranks ~/.npmrc and `npm_config_*`
-        # outranks both.
+        # Environment rather than a file, because a committed project .npmrc outranks ~/.npmrc and
+        # `npm_config_*` outranks both.
         ( cd "$dir" \
-          && env npm_config_registry="$mirror_origin/npm/npmjs/" \
-                 "npm_config_@qits:registry=$registry_origin/artifacts/npm/npm/" \
+          && env npm_config_registry="$npm_read_proxy" \
+                 "npm_config_@qits:registry=$npm_read_registry" \
                  npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
                    "--save-exact=$exact" "--save-prefix=$prefix" "$name@$to" )
+        if [ "$npm_read_registry" != "$registry_origin/artifacts/npm/npm/" ] \
+          || [ "$npm_read_proxy" != "$mirror_origin/npm/npmjs/" ]; then
+          BUMP_LOCK="$lock" \
+          BUMP_READ_REGISTRY="$npm_read_registry" \
+          BUMP_READ_PROXY="$npm_read_proxy" \
+          BUMP_PUBLIC_REGISTRY="$registry_origin/artifacts/npm/npm/" \
+          BUMP_PUBLIC_PROXY="$mirror_origin/npm/npmjs/" \
+          node -e '
+            const fs = require("fs");
+            const file = process.env.BUMP_LOCK;
+            const norm = (u) => u.endsWith("/") ? u : u + "/";
+            const pairs = [
+              [norm(process.env.BUMP_READ_REGISTRY), norm(process.env.BUMP_PUBLIC_REGISTRY)],
+              [norm(process.env.BUMP_READ_PROXY), norm(process.env.BUMP_PUBLIC_PROXY)],
+            ].filter(([from, to]) => from && from !== to);
+            const text = fs.readFileSync(file, "utf8");
+            const doc = JSON.parse(text);
+            let changed = false;
+            const walk = (v) => {
+              if (!v || typeof v !== "object") return;
+              if (typeof v.resolved === "string") {
+                for (const [from, to] of pairs) {
+                  if (v.resolved.startsWith(from)) {
+                    v.resolved = to + v.resolved.slice(from.length);
+                    changed = true;
+                    break;
+                  }
+                }
+              }
+              for (const k of Object.keys(v)) walk(v[k]);
+            };
+            walk(doc);
+            if (changed) {
+              const indent = (text.match(/^[{[]\r?\n([ \t]+)/) || [null, "  "])[1];
+              fs.writeFileSync(file, JSON.stringify(doc, null, indent) + (text.endsWith("\n") ? "\n" : ""));
+            }'
+        fi
         # EVERY ORIGIN IN THE LOCK IS THE PLATFORM'S, OR THE BUMP FAILS: a lock naming any other
         # host keeps those entries across the install, and committing it would push a lockfile
         # no step can install from. It is a migration the repository owes, said here with the
@@ -496,8 +539,8 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         # The same two registries, by the same environment: pnpm reads `npm_config_*` too
         # (measured on the estate's pnpm@10.33.0, the `packageManager` both pnpm repositories pin).
         ( cd "$dir" \
-          && env npm_config_registry="$mirror_origin/npm/npmjs/" \
-                 "npm_config_@qits:registry=$registry_origin/artifacts/npm/npm/" \
+          && env npm_config_registry="$npm_read_proxy" \
+                 "npm_config_@qits:registry=$npm_read_registry" \
                  pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile )
         # The same refusal as npm's, over what a v9 lock records of an origin: usually nothing,
         # since a package from the configured registry carries only its integrity, and a

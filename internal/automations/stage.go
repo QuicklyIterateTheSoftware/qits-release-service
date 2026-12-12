@@ -444,7 +444,7 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 	at := map[string]int{}
 	for i, c := range changes {
 		at[c.path] = i
-		if !isManifest(c.path) || plan.adopted[c.path] {
+		if !isManifest(c.path) {
 			continue
 		}
 		_, exact := plan.exact[c.path]

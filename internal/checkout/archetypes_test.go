@@ -27,7 +27,7 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"go-service":    {requests.VerdictGreen, "", ""},
 	"java-service":  {requests.VerdictGreen, "", ""},
 	"daemon":        {requests.VerdictGreen, "", ""},
-	"cli":           {requests.VerdictBlocked, checkout.FailBuildkit, "build/check tapes"},
+	"cli":           {requests.VerdictGreen, "", ""},
 	"oci":           {requests.VerdictGreen, "", ""},
 }
 
@@ -130,4 +130,16 @@ func TestEveryArchetypeEndToEnd(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cli with tapes/prepare.sh stays blocked on build/check tapes", func(t *testing.T) {
+		f := newFixture(t)
+		f.repo.Commit("main", ".config/qits/release.yml", "archetype: cli\nartifacts: []\n")
+		f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
+		f.repo.Commit("main", "tapes/prepare.sh", "#!/bin/sh\n")
+		r, sha := f.folded()
+		f.drive(r.ID, "")
+		v := f.verdictOf(r.ID, sha)
+		if v.State != requests.VerdictBlocked || text(v.Reason) != checkout.FailBuildkit || !strings.HasPrefix(text(v.Detail), "build/check tapes") {
+			t.Fatalf("cli with tapes: %s %s %s\n%s", v.State, text(v.Reason), text(v.Detail), f.describe())
+		}
+	})
 }

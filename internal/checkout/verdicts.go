@@ -111,7 +111,7 @@ func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps
 		case run.Sha != sha:
 			passed = false
 		case run.State == StepSucceeded:
-		case run.State == StepSkipped && run.Phase == string(dsl.Dependencies):
+		case run.State == StepSkipped && (run.Phase == string(dsl.Dependencies) || (run.Phase == string(dsl.Build) && slices.Equal(step.CheckOutputs, []string{"cli-tapes"}))):
 		case run.State == StepOwed:
 			passed = false
 			if owed == nil {

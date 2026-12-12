@@ -549,16 +549,17 @@ type adopted struct {
 	pinned             bool
 	consumer, template string
 	edited             []string
+	files              map[string]string
 }
 
-// adoption ports the decisions of Java's pact adopt (bump-pact-template.awk
-// and bump-pact-adopt.awk) over the fold's poms, root first: whether a pom
-// already pins the artifact, the sibling consumer copied, and the poms the
-// copy edits. The run step makes the edit itself with the same programs.
+// adoption ports Java's pact adopt (bump-pact-template.awk and
+// bump-pact-adopt.awk) over the fold's poms, root first: whether a pom
+// already pins the artifact, the sibling consumer copied, the poms the
+// copy edits, and each edited pom's resulting content.
 func adoption(coords, to string, poms []string, content map[string]string) (adopted, error) {
 	_, aid, _ := strings.Cut(coords, ":")
 	consumer, provider, _ := strings.Cut(aid, "-pacts-")
-	out := adopted{consumer: consumer}
+	out := adopted{consumer: consumer, files: map[string]string{}}
 	ordered := slices.DeleteFunc(slices.Clone(poms), func(p string) bool { return p == "pom.xml" })
 	if slices.Contains(poms, "pom.xml") {
 		ordered = append([]string{"pom.xml"}, ordered...)
@@ -607,14 +608,42 @@ func adoption(coords, to string, poms []string, content map[string]string) (adop
 		return ""
 	}
 	dep := false
+	var refs, props []string
 	for _, p := range ordered {
-		if s := adoptStats(content[p], tf, renamed); len(s) > 0 {
+		edited, s, err := adoptPom(content[p], tf, aid, to, renamed)
+		if err != nil {
+			return out, err
+		}
+		if len(s) > 0 {
 			out.edited = append(out.edited, p)
-			dep = dep || slices.Contains(s, "dep")
+			out.files[p] = edited
+			for _, st := range s {
+				switch {
+				case st == "dep":
+					dep = true
+				case strings.HasPrefix(st, "ref "):
+					refs = append(refs, strings.TrimPrefix(st, "ref "))
+				case strings.HasPrefix(st, "prop "):
+					props = append(props, strings.TrimPrefix(st, "prop "))
+				}
+			}
 		}
 	}
 	if !dep {
 		return out, refusef("refusing to adopt %s: %s has no <dependency> block to copy", aid, tf)
+	}
+	for _, ref := range refs {
+		if !slices.Contains(props, ref) {
+			return out, refusef("refusing to adopt %s: its copied version reads ${%s}, which no <properties> line of %s's declares", aid, ref, out.template)
+		}
+	}
+	for _, prop := range props {
+		tag := "<" + prop + ">"
+		for _, p := range ordered {
+			if strings.Contains(content[p], tag) {
+				return out, refusef("refusing to adopt %s: <%s> is already declared, with no dependency naming the artifact", aid, prop)
+			}
+		}
 	}
 	return out, nil
 }
@@ -631,15 +660,20 @@ var (
 	propertyName = regexp.MustCompile(`^<([^>]*)>`)
 )
 
-// adoptStats are the stats lines bump-pact-adopt.awk appends for one pom:
-// "dep" per copied dependency block, "ref <p>" per renamed version
-// property and "prop <p>" per copied property line.
-func adoptStats(pom, ta string, renamed func(string) string) []string {
+// adoptPom applies bump-pact-adopt.awk to one pom and returns the edited pom
+// and its stats lines ("dep", "ref <p>", "prop <p>").
+func adoptPom(pom, ta, na, to string, renamed func(string) string) (string, []string, error) {
+	if pom == "" {
+		return "", nil, nil
+	}
+	hasNL := strings.HasSuffix(pom, "\n")
+	lines := strings.Split(strings.TrimSuffix(pom, "\n"), "\n")
+	var out []string
 	var stats []string
 	inprops, inblock := false, false
 	var buf []string
 	a := ""
-	for _, line := range strings.Split(pom, "\n") {
+	for _, line := range lines {
 		if !inblock && depOpen.MatchString(line) {
 			inblock, buf, a = true, nil, ""
 		}
@@ -649,13 +683,30 @@ func adoptStats(pom, ta string, renamed func(string) string) []string {
 				a = m[1]
 			}
 			if depClose.MatchString(line) {
+				out = append(out, buf...)
 				if a == ta {
+					oldTag, newTag := "<artifactId>"+ta+"</artifactId>", "<artifactId>"+na+"</artifactId>"
 					for _, b := range buf {
-						if m := versionRe.FindStringSubmatch(b); m != nil && strings.HasPrefix(m[1], "${") && strings.HasSuffix(m[1], "}") {
-							if nx := renamed(m[1][2 : len(m[1])-1]); nx != "" {
-								stats = append(stats, "ref "+nx)
-							}
+						cl := b
+						if s := strings.Index(cl, oldTag); s >= 0 {
+							cl = cl[:s] + newTag + cl[s+len(oldTag):]
 						}
+						if loc := versionRe.FindStringSubmatchIndex(cl); loc != nil {
+							v := cl[loc[2]:loc[3]]
+							var nv string
+							if strings.HasPrefix(v, "${") && strings.HasSuffix(v, "}") {
+								nx := renamed(v[2 : len(v)-1])
+								if nx == "" {
+									return "", nil, refusef("refusing to adopt %s: %s's <version>%s</version> is no property of its own to rename", na, ta, v)
+								}
+								nv = "${" + nx + "}"
+								stats = append(stats, "ref "+nx)
+							} else {
+								nv = to
+							}
+							cl = cl[:loc[0]] + "<version>" + nv + "</version>" + cl[loc[1]:]
+						}
+						out = append(out, cl)
 					}
 					stats = append(stats, "dep")
 				}
@@ -671,6 +722,7 @@ func adoptStats(pom, ta string, renamed func(string) string) []string {
 			name := propertyName.FindStringSubmatch(el)[1]
 			if blankPrefix.MatchString(line[:loc[0]]) && strings.HasSuffix(el, "</"+name+">") {
 				if nn := renamed(name); nn != "" {
+					out = append(out, line, line[:loc[0]]+"<"+nn+">"+to+"</"+nn+">"+line[loc[1]:])
 					stats = append(stats, "prop "+nn)
 					continue
 				}
@@ -679,8 +731,16 @@ func adoptStats(pom, ta string, renamed func(string) string) []string {
 		if propsClose.MatchString(line) {
 			inprops = false
 		}
+		out = append(out, line)
 	}
-	return stats
+	if len(buf) > 0 {
+		out = append(out, buf...)
+	}
+	res := strings.Join(out, "\n")
+	if hasNL {
+		res += "\n"
+	}
+	return res, stats, nil
 }
 
 // bumpRules reads what a bump of row a needs and plans it.

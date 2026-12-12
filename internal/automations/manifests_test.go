@@ -235,18 +235,32 @@ func TestTheNpmPlan(t *testing.T) {
 	}
 }
 
-// A pom a pact adopt edits is not also a version change's.
+// A pact adopt composes cleanly with a property or dependency version
+// change on the same pom.xml, in either order.
 func TestAnAdoptAndAnEditOfOnePom(t *testing.T) {
-	root := "<project>\n  <properties>\n    <qits.c-pacts-p.version>1</qits.c-pacts-p.version>\n  </properties>\n  <dependencies>\n" +
+	root := "<project>\n  <properties>\n    <qits.c-pacts-p.version>1</qits.c-pacts-p.version>\n    <qits.y.version>3</qits.y.version>\n  </properties>\n  <dependencies>\n" +
 		"    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-c-pacts-p</artifactId>\n      <version>${qits.c-pacts-p.version}</version>\n    </dependency>\n" +
-		dep(ours, "y", "3") + "  </dependencies>\n</project>\n"
-	changes := []Change{chg(EcoMaven, "pom.xml", ours+":qits-n-pacts-p", "", "2", "pact-adopt:"+ours+":qits-n-pacts-p"),
-		chg(EcoMaven, "pom.xml", ours+":y", "3", "4", "dependency:"+ours+":y")}
-	if _, err := planManifests(changes, []string{"pom.xml"}, files(map[string]string{"pom.xml": root})); err == nil ||
-		!strings.Contains(err.Error(), "edited by a pact adopt and by a version change at once") {
-		t.Fatal(err)
+		dep(ours, "y", "${qits.y.version}") + "  </dependencies>\n</project>\n"
+	adopt := chg(EcoMaven, "pom.xml", ours+":qits-n-pacts-p", "", "2", "pact-adopt:"+ours+":qits-n-pacts-p")
+	prop := chg(EcoMaven, "pom.xml", ours+":y", "3", "4", "property:qits.y.version")
+	for name, changes := range map[string][]Change{
+		"adopt then property": {adopt, prop},
+		"property then adopt": {prop, adopt},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan, err := planManifests(changes, []string{"pom.xml"}, files(map[string]string{"pom.xml": root}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(plan.exact["pom.xml"])
+			if !strings.Contains(got, "<qits.n-pacts-p.version>2</qits.n-pacts-p.version>") ||
+				!strings.Contains(got, "<artifactId>qits-n-pacts-p</artifactId>\n      <version>${qits.n-pacts-p.version}</version>") ||
+				!strings.Contains(got, "<qits.y.version>4</qits.y.version>") {
+				t.Fatalf("unexpected pom:\n%s", got)
+			}
+		})
 	}
-	if _, err := planManifests(changes[:1], []string{"pom.xml"}, files(nil)); err == nil {
+	if _, err := planManifests([]Change{adopt}, []string{"pom.xml"}, files(nil)); err == nil {
 		t.Fatal("an unreadable pom")
 	}
 }
