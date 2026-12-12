@@ -224,7 +224,11 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: ptr(FailBuildkit)}); err != nil {
 				return false, err
 			}
-			return false, s.finish(ctx, run, StepOwed, buildkitDetail)
+			detail := buildkitDetail
+			if step.Phase == dsl.Automation {
+				detail = automationBuildkitDetail
+			}
+			return false, s.finish(ctx, run, StepOwed, detail)
 		}
 	}
 	if step.Phase == dsl.Build {
@@ -871,6 +875,13 @@ const buildkitDetail = "Owed: this step builds an image through BuildKit (buildc
 	"that pulls the base images from the gated registries with a credential of its own: a build step gets no token or " +
 	"credential, because it runs the repository's code. Feature qits-3379 provides that builder; until then the fold's " +
 	"verdict is BLOCKED. The fold's other steps still run."
+
+// automationBuildkitDetail is why an automation's run step that builds
+// through BuildKit (cli-tapes) does not run: interim, until a tapes kit
+// exists (qits-3750).
+const automationBuildkitDetail = "Owed: this automation builds through BuildKit (buildctl). It needs BUILDKIT_HOST and a " +
+	"credential, and a step that runs the repository's code is given neither. It is owed to the platform until a tapes " +
+	"kit exists (qits-3750); a person waives the fold's automations."
 
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a

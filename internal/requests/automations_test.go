@@ -49,8 +49,11 @@ func setState(t *testing.T, q *store.Queries, a store.ReleaseAutomation, state s
 	t.Helper()
 	detail := "set by the test"
 	var failure []byte
-	if state == "FAILED" {
+	switch state {
+	case "FAILED":
 		failure = []byte(`{"step":"automation/run x","reason":"MEMORY","excerpt":"killed"}`)
+	case "OWED": // a FAILED row whose run step was owed a BuildKit builder (qits-3750)
+		state, failure = "FAILED", []byte(`{"step":"automation/run cli-tapes","reason":"BUILDKIT","excerpt":"Owed"}`)
 	}
 	gen := int64(1)
 	if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: &gen,
@@ -84,6 +87,8 @@ func TestTheStoredAutomationsGate(t *testing.T) {
 		{map[string]string{"cli-tapes": "RUNNING", "entity-diagram": "FRESH"}, requests.GatePending, "Waiting for: CLI tapes."},
 		{map[string]string{"cli-tapes": "FAILED", "entity-diagram": "WAITING"}, requests.GateFailed, "Failed: CLI tapes."},
 		{map[string]string{"entity-diagram": "DEFERRED", "cli-tapes": "NOT_APPLICABLE"}, requests.GatePassed, "QA checks: entity-diagram."},
+		{map[string]string{"cli-tapes": "OWED", "entity-diagram": "FRESH"}, requests.GatePending, "Owed to the platform: CLI tapes"},
+		{map[string]string{"cli-tapes": "OWED", "entity-diagram": "FAILED"}, requests.GateFailed, "Failed: Entity diagram."},
 	} {
 		s, q, v, _ := stored(t)
 		if g := gate(t, s, v); g.State != requests.GatePending || !strings.Contains(g.Detail, "not decided") {

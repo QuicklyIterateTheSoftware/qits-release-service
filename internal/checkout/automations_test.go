@@ -32,13 +32,21 @@ func (rules) Rules(_ context.Context, _ store.ReleaseRequest, a store.ReleaseAut
 // the real publish step after it, and waits for its outcome.
 func (f *fixture) automation(r store.ReleaseRequest, kind, script string) automations.Outcome {
 	f.t.Helper()
+	return f.automationOf(r, automations.Kind{Name: kind, Script: script, MemoryMB: 100, TimeoutSeconds: 60})
+}
+
+// automationOf runs the kind k, its steps as automations.Steps plans them,
+// and waits for its outcome.
+func (f *fixture) automationOf(r store.ReleaseRequest, k automations.Kind) automations.Outcome {
+	f.t.Helper()
+	kind := k.Name
 	sha := f.mergedSha(r.ID)
 	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: kind + sha[:8], RequestID: r.ID, Sha: sha, Kind: kind,
 		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
 		f.t.Fatal(err)
 	}
-	f.s.AutomationSteps = func(k string) ([]dsl.PlanStep, bool) {
-		return automations.Steps(automations.Kind{Name: k, Script: script, MemoryMB: 100, TimeoutSeconds: 60}, f.s.ToolsImage), true
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+		return automations.Steps(k, f.s.ToolsImage), true
 	}
 	gen, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha)
 	if err != nil {
@@ -118,6 +126,52 @@ func TestAnAutomationThatFails(t *testing.T) {
 	}
 	if kinds, err := f.s.CheckedOutputs(f.ctx, r, f.mergedSha(r.ID)); err != nil || len(kinds) != 0 {
 		t.Fatalf("%v %v", kinds, err)
+	}
+}
+
+// The cli-tapes run step builds through BuildKit, so it is planned OWED,
+// never run nor failed, and its outcome names the reason (interim,
+// qits-3750); another kind's run step still runs.
+func TestCliTapesRunIsOwed(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	k, ok := automations.KindOf("cli-tapes")
+	if !ok || !k.Buildkit {
+		t.Fatalf("cli-tapes: %+v", k)
+	}
+	k.MemoryMB, k.TimeoutSeconds, k.Script = 100, 60, "touch ran\nexit 3\n"
+	o := f.automationOf(r, k)
+	if o.Failure == nil || o.Failure.Step != "automation/run cli-tapes" || o.Failure.Reason != automations.OwedBuildkit ||
+		o.Failure.ExitCode != nil || !strings.Contains(o.Failure.Excerpt, "qits-3750") {
+		t.Fatalf("%+v", o.Failure)
+	}
+	s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("cli-tapes"))
+	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Another kind is not owed: its run step runs and fails as its script does.
+func TestAnotherKindIsNotOwed(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	k, ok := automations.KindOf("entity-exposure")
+	if !ok || k.Buildkit {
+		t.Fatalf("entity-exposure: %+v", k)
+	}
+	k.MemoryMB, k.TimeoutSeconds, k.Script = 100, 60, "exit 3\n"
+	o := f.automationOf(r, k)
+	if o.Failure == nil || o.Failure.Reason != "" || o.Failure.ExitCode == nil || *o.Failure.ExitCode != 3 {
+		t.Fatalf("%+v", o.Failure)
+	}
+	if s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("entity-exposure")); s.State != checkout.StepFailed {
+		t.Fatalf("%+v", s)
 	}
 }
 

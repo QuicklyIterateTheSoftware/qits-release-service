@@ -116,8 +116,12 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 	case o.Failure != nil:
 		failure, _ := json.Marshal(o.Failure)
 		why := o.Failure.Step + " failed"
-		if o.Failure.Reason == "MEMORY" {
+		switch o.Failure.Reason {
+		case "MEMORY":
 			why += ": the kernel killed it for its memory"
+		case OwedBuildkit:
+			why = o.Failure.Step + " is owed to the platform: it builds through BuildKit, which no release step is given " +
+				"(qits-3750); a person waives the fold's automations"
 		}
 		return s.update(ctx, a, Failed, why, a.Generation, nil, failure)
 	case o.Summary == nil:

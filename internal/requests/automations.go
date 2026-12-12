@@ -30,8 +30,10 @@ type StoredAutomations struct {
 
 // Gate passes when a person waived the fold or every owed kind is done;
 // it fails when one failed, and is pending while one runs, waits or
-// committed output the next fold takes in. A fold whose kinds are not
-// decided yet is pending: the gate is fail-closed.
+// committed output the next fold takes in, or is owed to the platform (a
+// run step owed a BuildKit builder, qits-3750) until a person waives it.
+// A fold whose kinds are not decided yet is pending: the gate is
+// fail-closed.
 func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha string) (Gate, error) {
 	q := a.Service.queries()
 	if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); err == nil {
@@ -48,11 +50,15 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 	if err != nil {
 		return Gate{}, err
 	}
-	var failed, waiting, checked []string
+	var failed, owed, waiting, checked []string
 	for _, row := range rows {
 		label := labelOf(row.Kind)
 		switch row.State {
 		case automations.Failed:
+			if owedBuildkit(row.Failure) {
+				owed = append(owed, label)
+				continue
+			}
 			failed = append(failed, label)
 		case automations.Requested, automations.Running, automations.Committed, automations.Superseded, automations.Waiting:
 			waiting = append(waiting, label)
@@ -65,10 +71,22 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 		return Gate{GateFailed, "Failed: " + strings.Join(failed, ", ") + "."}, nil
 	case len(waiting) > 0:
 		return Gate{GatePending, "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
+	case len(owed) > 0:
+		// Interim (qits-3750): owed to the platform, not broken code. It stays
+		// pending, fail-closed, until a person waives the fold's automations.
+		return Gate{GatePending, "Owed to the platform: " + strings.Join(owed, ", ") + " (needs a BuildKit builder no " +
+			"release step is given, qits-3750); a person waives the automations of this fold."}, nil
 	case len(checked) > 0:
 		return Gate{GatePassed, "QA checks: " + strings.Join(checked, ", ") + "."}, nil
 	}
 	return Gate{GatePassed, "No automation is owed on this fold."}, nil
+}
+
+// owedBuildkit says a FAILED row's run step was owed a BuildKit builder
+// rather than failed (qits-3750).
+func owedBuildkit(failure []byte) bool {
+	var f automations.Failure
+	return len(failure) > 0 && json.Unmarshal(failure, &f) == nil && f.Reason == automations.OwedBuildkit
 }
 
 func labelOf(kind string) string {

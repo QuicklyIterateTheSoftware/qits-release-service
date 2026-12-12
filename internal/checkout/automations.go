@@ -114,6 +114,10 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 			if run.Failure != nil && *run.Failure == FailMemory {
 				f.Reason = FailMemory
 			}
+			if run.State == StepOwed && run.Failure != nil && *run.Failure == FailBuildkit {
+				// Owed a builder, not failed: the step never ran (qits-3750).
+				f.Reason = automations.OwedBuildkit
+			}
 			if step, err := s.stepOf(ctx, r, run); err == nil {
 				f.Image = step.Image
 			}

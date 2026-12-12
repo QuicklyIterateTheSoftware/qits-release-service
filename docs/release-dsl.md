@@ -484,6 +484,11 @@ steps of the fold, then two steps:
 | golden recordings (Maven) | 6000 | `pacts/*.json` |
 | golden recordings (npm) | 2500 | `pacts/*.json` |
 
+CLI tapes' `run cli-tapes` builds the CLI through BuildKit, so it is a `buildkit` step: it is OWED,
+never run, until a tapes kit exists (qits-3750, interim). Its kind stays `FAILED` with reason
+`BUILDKIT`, and the automations gate reads "Owed to the platform: CLI tapes" and stays pending, not
+failed, until a person waives the fold's automations.
+
 ## Builtins and the verdict
 
 Every builtin of the build phase runs in a container (this service's binary in the tools image,

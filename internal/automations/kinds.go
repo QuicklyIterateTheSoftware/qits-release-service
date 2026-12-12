@@ -66,7 +66,16 @@ type Kind struct {
 	Bump bool
 	// RunEnv: its run step is told Rules.Run.
 	RunEnv bool
+	// Buildkit: its run step builds through BuildKit. No release lease
+	// carries a builder, and the run step gets no credential, so the step
+	// is OWED, never run: the kind reads as owed to the platform until a
+	// person waives the fold's automations (cli-tapes, qits-3750).
+	Buildkit bool
 }
+
+// OwedBuildkit is a Failure's Reason when the run step was owed a BuildKit
+// builder rather than failed (qits-3750): the step never ran.
+const OwedBuildkit = "BUILDKIT"
 
 //go:embed scripts/*.sh
 var scripts embed.FS
@@ -119,7 +128,10 @@ var Kinds = []Kind{
 		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
 		// The CLI's build (tapes/prepare.sh), vhs, ttyd, ffmpeg and a chromium:
 		// DefaultImage (ci-slot / release-tools) carries them and the build user.
-		MemoryMB: 6000, TimeoutSeconds: 3600, Script: script("cli-tapes"),
+		// prepare.sh builds the CLI through BuildKit, which needs a builder and
+		// a credential no run step gets: interim, the run is OWED until a tapes
+		// kit exists (qits-3750).
+		MemoryMB: 6000, TimeoutSeconds: 3600, Buildkit: true, Script: script("cli-tapes"),
 	},
 	{
 		Name: "entity-diagram", Label: "Entity diagram", Stage: StageDerived, Paths: []string{"docs/database/**"},
@@ -207,7 +219,8 @@ func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 		}
 		steps = append(steps, dsl.PlanStep{
 			Phase: dsl.Automation, Name: RunStep(k.Name), Owner: dsl.OwnerPlatform, Image: image, User: user,
-			TimeoutSeconds: k.TimeoutSeconds, MemoryMB: k.MemoryMB, LimitMB: k.MemoryMB, QitsCli: k.QitsCli, Script: k.Script,
+			TimeoutSeconds: k.TimeoutSeconds, MemoryMB: k.MemoryMB, LimitMB: k.MemoryMB, QitsCli: k.QitsCli, Buildkit: k.Buildkit,
+			Script: k.Script,
 		})
 	}
 	steps = append(steps, dsl.PlanStep{

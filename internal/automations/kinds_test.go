@@ -33,6 +33,10 @@ func TestStepsOfEachKind(t *testing.T) {
 		if len(steps) != 2 || run.Name != RunStep(k.Name) || run.MemoryMB != k.MemoryMB || run.MemoryMB == 0 || run.Script != k.Script || run.Image != dsl.DefaultImage || run.User == "" {
 			t.Errorf("%s: %+v", k.Name, run)
 		}
+		// Only cli-tapes builds through BuildKit, so only its run is owed (qits-3750).
+		if run.Buildkit != (k.Name == "cli-tapes") || publish.Buildkit {
+			t.Errorf("%s: buildkit %v", k.Name, run.Buildkit)
+		}
 		if kind, pub := KindOfStep(run.Name); kind != k.Name || pub {
 			t.Errorf("%s: %s %v", k.Name, kind, pub)
 		}
