@@ -142,6 +142,17 @@ func TestThePlannedPomEdits(t *testing.T) {
 	if _, err := planManifests([]Change{chg(EcoMaven, "pom.xml", ours+":y", "3", "4", "dependency:"+ours+":y")}, nil, files(nil)); err == nil {
 		t.Fatal("an unreadable manifest")
 	}
+	// ${project.groupId} resolves against <project><groupId> or <project><parent><groupId> (qits-3835).
+	projGroupPom := "<project>\n  <groupId>" + ours + "</groupId>\n  <properties>\n    <shared.version>1</shared.version>\n  </properties>\n" +
+		"  <dependencyManagement><dependencies><dependency><groupId>${project.groupId}</groupId><artifactId>x</artifactId><version>${shared.version}</version></dependency></dependencies></dependencyManagement>\n</project>\n"
+	if p, err := planManifests([]Change{property(ours + ":x")}, []string{"pom.xml"}, files(map[string]string{"pom.xml": projGroupPom})); err != nil || !strings.Contains(string(p.exact["pom.xml"]), "<shared.version>2</shared.version>") {
+		t.Fatalf("${project.groupId} with <project><groupId>: %v %s", err, p.exact["pom.xml"])
+	}
+	parentGroupPom := "<project>\n  <parent><groupId>" + ours + "</groupId><artifactId>p</artifactId><version>1</version></parent>\n  <properties>\n    <shared.version>1</shared.version>\n  </properties>\n" +
+		"  <dependencies><dependency><groupId>${project.groupId}</groupId><artifactId>x</artifactId><version>${shared.version}</version></dependency></dependencies>\n</project>\n"
+	if p, err := planManifests([]Change{property(ours + ":x")}, []string{"pom.xml"}, files(map[string]string{"pom.xml": parentGroupPom})); err != nil || !strings.Contains(string(p.exact["pom.xml"]), "<shared.version>2</shared.version>") {
+		t.Fatalf("${project.groupId} with <parent><groupId>: %v %s", err, p.exact["pom.xml"])
+	}
 }
 
 const goMod = "module m\n\ngo 1.22\n\nrequire (\n\tqits.wohlben.eu/x v0.20261201.1 // indirect\n\tgithub.com/a/b v1.0.0\n)\n\nreplace github.com/a/b => ../b\n"

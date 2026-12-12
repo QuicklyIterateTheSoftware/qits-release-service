@@ -249,6 +249,7 @@ func scanPom(file string, content []byte, prop string) (pomScan, error) {
 	use := "${" + prop + "}"
 	d := xml.NewDecoder(bytes.NewReader(content))
 	var stack []*pomFrame
+	var projectGroup string
 	refuse := func(where, why string) error {
 		return refusef("refusing the bump: %s %s %s", file, where, why)
 	}
@@ -288,6 +289,12 @@ func scanPom(file string, content []byte, prop string) (pomScan, error) {
 				parent = stack[len(stack)-1]
 			}
 			value := strings.TrimSpace(f.text.String())
+			if f.path == "project/groupId" && value != "" {
+				projectGroup = value
+			}
+			if f.path == "project/parent/groupId" && projectGroup == "" && value != "" {
+				projectGroup = value
+			}
 			if parent != nil {
 				parent.fields[f.name] = value
 				if f.name == "version" {
@@ -309,6 +316,9 @@ func scanPom(file string, content []byte, prop string) (pomScan, error) {
 			}
 			if slices.Contains(coordElements, f.name) && !strings.Contains(f.path, "/configuration/") {
 				group, artifact := f.fields["groupId"], f.fields["artifactId"]
+				if group == "${project.groupId}" && projectGroup != "" {
+					group = projectGroup
+				}
 				if group == "" && (f.name == "plugin" || f.name == "extension") {
 					group = "org.apache.maven.plugins"
 				}
