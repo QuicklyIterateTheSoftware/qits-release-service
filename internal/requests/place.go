@@ -126,6 +126,11 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			placement = Placement{Present, r.QueuedBehind != nil, fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
 			return s.participate(ctx, q, r.ID, c.principal())
 		}
+		// A queue left waiting for a request that concluded is promoted
+		// first, so a new branch never opens a request past it.
+		if _, err := s.promote(ctx, q, repo.ID, &box); err != nil {
+			return err
+		}
 		rows, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: repo.ID, States: OpenStates})
 		if err != nil {
 			return err
@@ -503,31 +508,113 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	return s.view(ctx, r.ID)
 }
 
-// end withdraws r and activates the requests queued behind it. It answers
-// the ids of the activated ones, which owe a fold.
+// end withdraws r; save promotes the request queued behind it. It answers
+// the ids of the promoted ones, which owe a fold.
 func (s *Service) end(ctx context.Context, q *store.Queries, r store.ReleaseRequest, detail string, box *outbox) ([]string, error) {
+	queued, err := q.ListRequestsQueuedBehind(ctx, store.ListRequestsQueuedBehindParams{QueuedBehind: &r.ID, States: []string{Queued}})
+	if err != nil {
+		return nil, err
+	}
 	after := r
 	after.State, after.Detail = Withdrawn, &detail
 	if err := s.save(ctx, q, r, after, box); err != nil {
 		return nil, err
 	}
-	queued, err := q.ListRequestsQueuedBehind(ctx, store.ListRequestsQueuedBehindParams{QueuedBehind: &r.ID, States: []string{Queued}})
+	if len(queued) == 0 {
+		return nil, nil
+	}
+	return []string{queued[0].ID}, nil
+}
+
+// concluded is called on every write of a request's state: a request
+// that is no longer open frees the repository's active slot, and the
+// request queued behind it is promoted at once (qits-3770). It runs on
+// every such write, RELEASED, FINALIZED, OBSOLETE and WITHDRAWN alike, and
+// is idempotent: promote acts only on a queue that waits for nothing.
+func (s *Service) concluded(ctx context.Context, q *store.Queries, after store.ReleaseRequest, box *outbox) error {
+	if open(after.State) {
+		return nil
+	}
+	promoted, err := s.promote(ctx, q, after.RepoID, box)
+	if err == nil && len(promoted) > 0 {
+		box.add(func(context.Context) { s.Kick() })
+	}
+	return err
+}
+
+// promote activates, in repoID under its lock, every queued request whose
+// predecessor is gone or no longer open: the oldest one queued behind it
+// becomes PENDING and owes its first fold, and any other queued behind the
+// same predecessor queues behind that one instead. It answers the ids of
+// the promoted requests. A repository whose queue waits on an open request
+// is left as it is.
+func (s *Service) promote(ctx context.Context, q *store.Queries, repoID string, box *outbox) ([]string, error) {
+	rows, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: repoID, States: OpenStates})
 	if err != nil {
 		return nil, err
 	}
-	var activated []string
-	for _, next := range queued {
-		active := next
-		active.State, active.QueuedBehind, active.Detail = Pending, nil, nil
-		if err := s.save(ctx, q, next, active, box); err != nil {
-			return nil, err
-		}
-		if err := q.OweFold(ctx, next.ID); err != nil {
-			return nil, err
-		}
-		activated = append(activated, next.ID)
+	live := map[string]bool{}
+	for _, r := range rows {
+		live[r.ID] = true
 	}
-	return activated, nil
+	heads := map[string]string{} // concluded predecessor -> the request promoted in its place
+	var promoted []string
+	for _, r := range rows {
+		if r.State != Queued {
+			continue
+		}
+		behind := ""
+		if r.QueuedBehind != nil {
+			behind = *r.QueuedBehind
+		}
+		if live[behind] {
+			continue
+		}
+		after := r
+		if head, ok := heads[behind]; ok {
+			after.QueuedBehind = &head
+			if err := s.save(ctx, q, r, after, box); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		after.State, after.QueuedBehind, after.Detail = Pending, nil, nil
+		if err := s.save(ctx, q, r, after, box); err != nil {
+			return nil, err
+		}
+		if err := q.OweFold(ctx, r.ID); err != nil {
+			return nil, err
+		}
+		heads[behind] = r.ID
+		promoted = append(promoted, r.ID)
+	}
+	return promoted, nil
+}
+
+// PromoteStranded promotes, repository by repository under its lock, every
+// queued request whose predecessor concluded without promoting it: the
+// start-up and every folder round repair what a lost write left behind.
+func (s *Service) PromoteStranded(ctx context.Context) error {
+	repos, err := s.queries().ListReposWithStrandedQueue(ctx, OpenStates)
+	if err != nil {
+		return err
+	}
+	for _, repoID := range repos {
+		var box outbox
+		var promoted []string
+		err := s.tx(ctx, repoID, func(q *store.Queries) error {
+			promoted, err = s.promote(ctx, q, repoID, &box)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		box.send(ctx)
+		for _, id := range promoted {
+			s.log().Info("a queued request whose predecessor concluded is promoted", "request", id, "repository", repoID)
+		}
+	}
+	return nil
 }
 
 // closed is the 409 for a request that is no longer open, naming the
@@ -646,7 +733,10 @@ func (s *Service) save(ctx context.Context, q *store.Queries, before, after stor
 	if before.State == after.State {
 		return nil
 	}
-	return s.announceState(ctx, q, after, before.State, box)
+	if err := s.announceState(ctx, q, after, before.State, box); err != nil {
+		return err
+	}
+	return s.concluded(ctx, q, after, box)
 }
 
 // announceState queues ReleaseRequestStateChanged for r.

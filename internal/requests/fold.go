@@ -308,6 +308,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		if err := s.PromoteStranded(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("the stranded queues could not be promoted; the next pass tries again", "error", err)
+		}
 		s.FoldOwed(ctx)
 		if err := s.ReleasePass(ctx); err != nil && ctx.Err() == nil {
 			s.log().Error("a release pass failed; the next one tries again", "error", err)

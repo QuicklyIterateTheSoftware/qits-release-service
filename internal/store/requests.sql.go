@@ -624,6 +624,35 @@ func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]Re
 	return items, nil
 }
 
+const listReposWithStrandedQueue = `-- name: ListReposWithStrandedQueue :many
+select distinct w.repo_id from release_request w
+left join release_request b on b.id = w.queued_behind
+where w.state = 'QUEUED' and (b.id is null or not (b.state = any($1::text[])))
+order by w.repo_id
+`
+
+// The repositories holding a queued request that waits for nothing: the
+// request it is queued behind is gone or no longer in an open state.
+func (q *Queries) ListReposWithStrandedQueue(ctx context.Context, openStates []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listReposWithStrandedQueue, openStates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var repo_id string
+		if err := rows.Scan(&repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, repo_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepositoryRequests = `-- name: ListRepositoryRequests :many
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where repo_id = $1 order by created_at desc, number desc
 `

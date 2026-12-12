@@ -47,6 +47,12 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   `.config/qits/release-requests.yml`, else `release_requests.feature_freeze` in the project
   wrapper's `.config/qits/project.yml`, else 3. 0 turns the freeze off. A join that names a frozen
   request is admitted.
+- **The queue moves on every conclusion.** The active request holds the slot while it is open
+  (`REJECTED` and `FAILED` included). The write that takes it out of the open states (`RELEASED`,
+  `FINALIZED`, `OBSOLETE`, `WITHDRAWN`) promotes the request queued behind it to `PENDING` in the
+  same transaction. A queue left waiting on a request that is no longer open is promoted by the
+  folder's round (at start-up and every interval), and before a new branch is placed, so no newer
+  request opens past it.
 
 ### States
 
@@ -59,7 +65,7 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 | `SOURCE_MISSING` | A source is not in the githost; `detail` names it. Its push folds again. |
 | `REJECTED` | A gate failed on the fold: an automation, the build, or a decline. A new fold reads the gates again. |
 | `READY` | Every gate passed on the fold. It waits for the release (qits-3379). |
-| `WITHDRAWN` | Ended. The request queued behind it becomes active. |
+| `WITHDRAWN` | Ended. The request queued behind it becomes active, as on `RELEASED`. |
 
 **Refs of an ended request.** When a request ends, this service deletes its refs on the githost:
 `rel/<qualified id>/fold` and `rel/<qualified id>/auto/<kind>` for every kind it decided

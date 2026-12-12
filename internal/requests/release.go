@@ -1213,5 +1213,8 @@ func (s *Service) moveState(ctx context.Context, q *store.Queries, before, after
 	if before.State == after.State {
 		return nil
 	}
-	return s.announceState(ctx, q, after, before.State, box)
+	if err := s.announceState(ctx, q, after, before.State, box); err != nil {
+		return err
+	}
+	return s.concluded(ctx, q, after, box)
 }

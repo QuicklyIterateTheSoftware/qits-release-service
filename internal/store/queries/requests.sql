@@ -50,6 +50,14 @@ order by created_at, number;
 -- name: ListRequestsQueuedBehind :many
 select * from release_request where queued_behind = $1 and state = any(@states::text[]) order by created_at;
 
+-- name: ListReposWithStrandedQueue :many
+-- The repositories holding a queued request that waits for nothing: the
+-- request it is queued behind is gone or no longer in an open state.
+select distinct w.repo_id from release_request w
+left join release_request b on b.id = w.queued_behind
+where w.state = 'QUEUED' and (b.id is null or not (b.state = any(@open_states::text[])))
+order by w.repo_id;
+
 -- name: UpdateRequest :exec
 update release_request
 set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7
