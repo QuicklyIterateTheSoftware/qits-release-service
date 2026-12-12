@@ -67,6 +67,7 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
 		t.Fatal(err)
 	}
+	m.Repository = "qits-x-service"
 	raw, _ := json.Marshal(m)
 	env := map[string]string{EnvManifest: string(raw), "QITS_WORKTREE": wt, "QITS_DOMAIN": domain, "QITS_TOKEN": "tok"}
 	getenv := func(k string) string { return env[k] }
@@ -85,8 +86,13 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	// Run 1: store empty -> both proto and tool published in topological order.
 	storedHashes := map[string]string{}
 	var puts []string
+	// The repository the release origins record for 2026.1201.1 (qits-3746).
+	originRepo := "qits-x-service"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/artifacts/api/release-origins":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"origins":[{"version":"2026.1201.1","repositoryName":"` + originRepo + `"}]}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/artifacts/content-hashes/maven/"):
 			rest := strings.TrimPrefix(r.URL.Path, "/artifacts/content-hashes/maven/")
 			coord, which, _ := strings.Cut(rest, "/-/")
@@ -163,6 +169,22 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	if len(puts) != 0 {
 		t.Fatalf("unchanged link group must not upload anything, got %v", puts)
 	}
+
+	// Run 2b: the same content, but another repository released
+	// 2026.1201.1 (qits-3746): the group publishes, every member.
+	originRepo = "qits-x-goservice"
+	pubOut.Reset()
+	pubErr.Reset()
+	if code := PublishMain(getenv, &pubOut, &pubErr); code != 0 {
+		t.Fatalf("PublishMain run 2b exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+	}
+	sum2b, ok := ParseSummary(pubOut.String())
+	if !ok || len(sum2b.Artifacts) != 2 || sum2b.Artifacts[0].Outcome == OutcomeUnchanged || sum2b.Artifacts[1].Outcome == OutcomeUnchanged ||
+		!strings.Contains(pubErr.String(), "qits-x-goservice released it, not qits-x-service") {
+		t.Fatalf("expected the group published, got %+v\n%s", sum2b, pubErr.String())
+	}
+	originRepo = "qits-x-service"
+	storedHashes["eu.wohlben.qits:tool"] = toolHashAtPrev
 
 	// Run 3: only tool changed -> BOTH proto and tool must be uploaded!
 	storedHashes["eu.wohlben.qits:tool"] = HashPrefix + strings.Repeat("f", 64)

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -438,6 +439,63 @@ func (r registry) hashOf(eco, name, which string) (*stored, error) {
 	return &s, nil
 }
 
+// foreign answers why eco name@newest is not this release's repository's
+// to skip onto, or "" when it is (qits-3746, the qits CLI's Decision).
+// Coordinates change hands: a release that answers "unchanged since" a
+// version another repository released loses its artifact when that
+// repository is retired, because the purge counts the version as the
+// retired repository's. So matching content is "unchanged" only when the
+// store's release origins record repo as the one that released newest.
+// Another repository, none recorded, or a release that names none:
+// publish. Go modules are not asked: the store records no origin for them
+// and the purge never touches them.
+//
+// A 4xx on the read tells nothing about the version and is read as none
+// recorded (one more version, never a missing one); a 5xx or an
+// unreadable answer is the store failing, as on the content-hash reads.
+func (r registry) foreign(eco, name, newest, repo string, log io.Writer) (string, error) {
+	if eco == TypeGo {
+		return "", nil
+	}
+	if repo == "" {
+		return "this release names no repository to tell whether that version is its own", nil
+	}
+	u := r.base + "/artifacts/api/release-origins?packageType=" + url.QueryEscape(eco) + "&packageName=" + url.QueryEscape(name)
+	status, body, err := r.do(http.MethodGet, u, nil, "", nil)
+	switch {
+	case err != nil:
+		return "", err
+	case status >= 400 && status < 500:
+		fmt.Fprintf(log, "qits-release: warning: the release-origin read GET %s answered %d: %s; reading it as no repository recorded\n", u, status, excerpt(body))
+		return "the store records no repository as having released it, so it may not be " + repo + "'s", nil
+	case status != http.StatusOK:
+		return "", storeError{fmt.Sprintf("the release-origin read GET %s answered %d; not deciding on an error", u, status)}
+	}
+	var answer struct {
+		Origins *[]struct {
+			Version        string  `json:"version"`
+			RepositoryName *string `json:"repositoryName"`
+		} `json:"origins"`
+	}
+	if json.Unmarshal(body, &answer) != nil || answer.Origins == nil {
+		return "", storeError{"the release-origin read GET " + u + " answered no origins list"}
+	}
+	for _, o := range *answer.Origins {
+		if o.Version != newest {
+			continue
+		}
+		switch {
+		case o.RepositoryName == nil || strings.TrimSpace(*o.RepositoryName) == "":
+		case strings.TrimSpace(*o.RepositoryName) == repo:
+			return "", nil
+		default:
+			return strings.TrimSpace(*o.RepositoryName) + " released it, not " + repo, nil
+		}
+		break
+	}
+	return "the store records no repository as having released it, so it may not be " + repo + "'s", nil
+}
+
 // publish is the qits CLI's Decision, then the upload: a version the store
 // already holds with this content is adopted and one with other content
 // stops the release (never overwritten); an if-changed package whose
@@ -472,9 +530,16 @@ func (r registry) publish(a Artifact, m Manifest, files map[string][]byte, hash 
 			return p, err
 		}
 		if newest != nil && newest.ContentHash != nil && *newest.ContentHash == hash {
-			p.Outcome, p.Since = OutcomeUnchanged, newest.Version
-			fmt.Fprintf(log, "qits-release: %s is unchanged since %s; not published\n", name, newest.Version)
-			return p, nil
+			foreign, err := r.foreign(a.Type, name, newest.Version, m.Repository, log)
+			if err != nil {
+				return p, err
+			}
+			if foreign == "" {
+				p.Outcome, p.Since = OutcomeUnchanged, newest.Version
+				fmt.Fprintf(log, "qits-release: %s is unchanged since %s; not published\n", name, newest.Version)
+				return p, nil
+			}
+			fmt.Fprintf(log, "qits-release: %s: the newest version %s holds the same content, but %s; publishing\n", name, newest.Version, foreign)
 		}
 	}
 	if err := r.upload(a, m, files, hash); err != nil {

@@ -334,6 +334,12 @@ type store struct {
 	refuse  int
 	putNo   int
 	answers []string
+	// origins are the release origins (type/name/-/version → repository,
+	// "" for an origin with none); originsStatus, when set, answers the
+	// release-origin read instead.
+	origins       map[string]string
+	originsStatus int
+	originReads   int
 }
 
 func newStore(t *testing.T) (*store, *httptest.Server) {
@@ -349,6 +355,26 @@ func newStore(t *testing.T) (*store, *httptest.Server) {
 		}
 		p := r.URL.Path
 		switch {
+		case r.Method == http.MethodGet && p == "/artifacts/api/release-origins":
+			s.originReads++
+			if s.originsStatus != 0 {
+				w.WriteHeader(s.originsStatus)
+				return
+			}
+			q := r.URL.Query()
+			prefix := q.Get("packageType") + "/" + q.Get("packageName") + "/-/"
+			list := []map[string]any{}
+			for k, repo := range s.origins {
+				if v, ok := strings.CutPrefix(k, prefix); ok {
+					o := map[string]any{"packageType": q.Get("packageType"), "packageName": q.Get("packageName"), "version": v,
+						"releaseRequestQualifiedId": nil, "repositoryName": nil, "recordedAt": "2026-01-01T00:00:00Z"}
+					if repo != "" {
+						o["repositoryName"] = repo
+					}
+					list = append(list, o)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"origins": list})
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/artifacts/content-hashes/"):
 			key := strings.TrimPrefix(p, "/artifacts/content-hashes/")
 			if strings.HasSuffix(key, "/-/newest") {
@@ -506,6 +532,104 @@ func TestUnchangedIsNotPublished(t *testing.T) {
 	}
 	if _, ok := s.puts["/artifacts/go/go/"+module+"/@v/"+goVersion+".zip"]; ok {
 		t.Fatal("an unchanged module was published")
+	}
+}
+
+// An if-changed maven or npm package whose content the newest version
+// holds is unchanged only when the store's release origins record this
+// release's repository as the one that released that version (qits-3746):
+// coordinates change hands, and a version another repository released is
+// purged when that repository is retired. Another repository, none
+// recorded, a release naming none, or a 4xx on the read: published. A 5xx
+// stops the release as the content-hash reads do. Go is never asked.
+func TestUnchangedOnlyOntoTheRepositorysOwnVersion(t *testing.T) {
+	const older = "2026.1130.155946"
+	const goOlder = "v0.20261130.155946"
+	mavenKey, npmKey := "maven/eu.wohlben.qits:lib/-/", "npm/@qits/ui/-/"
+	for _, c := range []struct {
+		name, repo    string
+		origin        *string // the origin of the newest maven and npm version; nil, none recorded
+		status        int
+		wantUnchanged bool
+		wantCode      int
+		wantLog       string
+	}{
+		{name: "own", repo: "qits-x-service", origin: ptr("qits-x-service"), wantUnchanged: true},
+		{name: "another repository", repo: "qits-x-goservice", origin: ptr("qits-x-service"), wantLog: "qits-x-service released it, not qits-x-goservice"},
+		{name: "no repository recorded", repo: "qits-x-goservice", origin: ptr(""), wantLog: "records no repository"},
+		{name: "no origin recorded", repo: "qits-x-goservice", wantLog: "records no repository"},
+		{name: "release names no repository", repo: "", origin: ptr("qits-x-service"), wantLog: "names no repository"},
+		{name: "4xx", repo: "qits-x-service", origin: ptr("qits-x-service"), status: http.StatusForbidden, wantLog: "answered 403"},
+		{name: "5xx", repo: "qits-x-service", origin: ptr("qits-x-service"), status: http.StatusBadGateway, wantCode: ExitStore},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			f := newFixture(t)
+			f.m.Repository = c.repo
+			f.m.Artifacts[1].IfChanged = true
+			raw, _ := json.Marshal(f.m)
+			f.env[EnvManifest] = string(raw)
+			// A first release records each package's content hash; it
+			// becomes the newest version's, released earlier.
+			f.stage(t)
+			if code, _, errs := f.publishNow(t); code != 0 {
+				t.Fatal(errs)
+			}
+			for k, h := range s.hashes {
+				delete(s.hashes, k)
+				switch {
+				case strings.HasPrefix(k, mavenKey), strings.HasPrefix(k, npmKey):
+					s.hashes[k[:strings.LastIndex(k, "/")+1]+older] = h
+				default:
+					s.hashes[k[:strings.LastIndex(k, "/")+1]+goOlder] = h
+				}
+			}
+			s.puts = map[string][]byte{}
+			s.origins = map[string]string{}
+			if c.origin != nil {
+				s.origins[mavenKey+older] = *c.origin
+				s.origins[npmKey+older] = *c.origin
+			}
+			s.originsStatus, s.originReads = c.status, 0
+
+			f.stage(t)
+			code, out, errs := f.publishNow(t)
+			if code != c.wantCode {
+				t.Fatalf("%d %s %s", code, out, errs)
+			}
+			if c.wantCode != 0 {
+				if !strings.Contains(errs, "release-origins") {
+					t.Fatal(errs)
+				}
+				return
+			}
+			sum, _ := ParseSummary(out)
+			if sum.Artifacts[0].Outcome != OutcomeUnchanged {
+				t.Fatalf("go: %+v", sum.Artifacts[0])
+			}
+			for _, i := range []int{1, 2} {
+				p := sum.Artifacts[i]
+				if c.wantUnchanged && (p.Outcome != OutcomeUnchanged || p.Since != older) {
+					t.Fatalf("%s: %+v\n%s", p.Type, p, errs)
+				}
+				if !c.wantUnchanged && (p.Outcome != OutcomePublished || p.Version != version) {
+					t.Fatalf("%s: %+v\n%s", p.Type, p, errs)
+				}
+			}
+			uploaded := map[string]bool{}
+			for _, p := range []string{"/artifacts/maven/maven/eu/wohlben/qits/lib/" + version + "/lib-" + version + ".jar", "/artifacts/npm/npm/@qits/ui"} {
+				_, uploaded[p] = s.puts[p]
+				if uploaded[p] == c.wantUnchanged {
+					t.Fatalf("upload of %s: %v\n%s", p, uploaded[p], errs)
+				}
+			}
+			if !strings.Contains(errs, c.wantLog) {
+				t.Fatalf("no %q in %s", c.wantLog, errs)
+			}
+			if want := map[bool]int{true: 2, false: 0}[c.repo != ""]; s.originReads != want {
+				t.Fatalf("%d release-origin reads, want %d (Go is never asked)", s.originReads, want)
+			}
+		})
 	}
 }
 
@@ -763,3 +887,5 @@ func TestPomCoordinatesStrict(t *testing.T) {
 		t.Fatal("a broken pom was read")
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
