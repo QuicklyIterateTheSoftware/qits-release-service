@@ -349,6 +349,12 @@ func TestThePublishHoldsTheManifestsToThePlan(t *testing.T) {
 		f := setup(t, []Change{chg(EcoNpm, "package.json", "@qits/ui", "", "2.0.0", "")}, all)
 		f.refused(1, "the run left package.json as the fold had it, though the bump moves @qits/ui")
 	})
+	t.Run("package.json already at target version on re-fold", func(t *testing.T) {
+		f := setup(t, []Change{chg(EcoNpm, "package.json", "@qits/ui", "1.0.0", "1.0.0", "")}, all)
+		if code := f.publish(); code != 0 {
+			t.Fatal(f.stderr.String())
+		}
+	})
 	t.Run("a plan the fold refuses", func(t *testing.T) {
 		f := setup(t, []Change{property(ours + ":nobody")}, all)
 		f.refused(1, "no dependency, plugin or parent eu.wohlben.qits:nobody")

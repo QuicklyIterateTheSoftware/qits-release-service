@@ -501,13 +501,16 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 		}
 	}
 	for p, specs := range plan.npm {
-		i, changed := at[p]
-		if !changed {
-			return nil, manifestErr(p, "as the fold had it, though the bump moves "+specs[0].name)
-		}
 		fold, err := read(p)
 		if err != nil {
 			return nil, err
+		}
+		i, changed := at[p]
+		if !changed {
+			if npmLeft(fold, fold, specs) {
+				continue
+			}
+			return nil, manifestErr(p, "as the fold had it, though the bump moves "+specs[0].name)
 		}
 		left, err := readWorktree(root, changes[i].path)
 		if err != nil {
