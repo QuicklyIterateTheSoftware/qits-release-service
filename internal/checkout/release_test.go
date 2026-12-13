@@ -434,6 +434,68 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	}
 }
 
+// qits-projects-daemon's agent image (qits-3756) is built from
+// docker/Dockerfile.projects with DAEMON_IMAGE the daemon image of the same
+// release, and only once that image is BUILT (pushed), whatever order
+// release.yml declares the two in. Without exactly one daemon image beside
+// it, nothing is built.
+func TestTheProjectAgentImageLayersTheDaemonImageBuiltBeforeIt(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n"+
+		"  - { type: docker, name: qits/project-agent }\n"+
+		"  - { type: docker, name: qits/projects-daemon }\n")
+	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
+	sha := f.fold(r, requests.Released, map[string]string{"docker/Dockerfile.projects": "FROM scratch\n"})
+	rel := f.released(r, sha, true)
+	b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilding, Detail: "lease 7"}}
+	f.s.Builds = b
+	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+	if err != nil || out.State != requests.PhasePending || !strings.Contains(out.Detail, "the image qits/projects-daemon is building") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if len(b.builds) != 1 || b.builds[0].Name != "qits/projects-daemon" {
+		t.Fatalf("the agent image was asked for before its daemon image was built: %+v", b.builds)
+	}
+	b.builds = nil
+	b.state = checkout.ImageState{State: checkout.ImageBuilt}
+	out, err = f.s.Publish(f.ctx, r, rel, release.Plan{})
+	if err != nil || out.State != requests.PhasePassed || len(out.Published) != 2 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if len(b.builds) != 2 || b.builds[0].Name != "qits/projects-daemon" || b.builds[1].Name != "qits/project-agent" {
+		t.Fatalf("%+v", b.builds)
+	}
+	daemon, agent := b.builds[0], b.builds[1]
+	if daemon.Dockerfile != "Dockerfile" || daemon.DockerfileDir != "docker" || daemon.BuildArgs["DAEMON_IMAGE"] != "" {
+		t.Fatalf("the daemon image is built as any other: %+v", daemon)
+	}
+	want := "registry.qits.example.org/qits/projects-daemon:" + relVersion
+	if agent.DockerfileDir != "docker" || agent.Dockerfile != "Dockerfile.projects" || agent.Target != "" ||
+		agent.BuildArgs["DAEMON_IMAGE"] != want || len(agent.BuildArgs) != 1 || agent.Version != relVersion {
+		t.Fatalf("agent build %+v, want docker/Dockerfile.projects with DAEMON_IMAGE=%s", agent, want)
+	}
+}
+
+func TestTheProjectAgentImageWithoutOneDaemonImageFails(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/project-agent }\n")
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, true)
+	b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilt}}
+	f.s.Builds = b
+	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+	if err != nil || out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "declares 0 other docker artifact(s)") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if len(b.builds) != 0 {
+		t.Fatalf("an image was built: %+v", b.builds)
+	}
+}
+
 // SystemImageBuilds checks out the release worktree first, starts a
 // platform-owned IMAGE_BUILD lease with push=true and registry push auth,
 // polls idempotently, ends the lease and revokes its push token on exit, and

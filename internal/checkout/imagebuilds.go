@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -358,6 +359,10 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		key = v.WorkKey
 	}
 	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
+	names, daemon, why := projectAgentLast(names)
+	if why != "" {
+		return nil, ImageFailed, why, nil
+	}
 	for _, name := range names {
 		ib := ImageBuild{
 			RequestID: r.ID, WorkKey: key, Version: rel.Version, Generation: generation,
@@ -389,6 +394,22 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 			if s.Platform.Domain != "" {
 				ib.BuildArgs = map[string]string{
 					"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:" + rel.Version,
+				}
+			}
+		case name == projectAgentImage:
+			// qits-projects-daemon's agent image (qits-3756): workspace-base
+			// with the daemon image this release just pushed layered on. The
+			// base and its pin are the Dockerfile's own (ARG BASE, qualified
+			// with the QITS_DOMAIN every build gets); the daemon is the
+			// repository's other docker artifact at this version, which
+			// projectAgentLast has the loop build and push first.
+			ib.DockerfileDir = "docker"
+			ib.Dockerfile = "Dockerfile.projects"
+			// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
+			ib.TimeoutSeconds = 5400
+			if s.Platform.Domain != "" {
+				ib.BuildArgs = map[string]string{
+					"DAEMON_IMAGE": "registry.qits." + s.Platform.Domain + "/" + daemon + ":" + rel.Version,
 				}
 			}
 		case strings.HasPrefix(name, "qits/build-images/"):
@@ -433,4 +454,31 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		}
 	}
 	return built, state, why, nil
+}
+
+// projectAgentImage is the second docker artifact of qits-projects-daemon: a
+// project agent container, docker/Dockerfile.projects, which layers the
+// daemon image of the same release onto qits/workspace-base (qits-3756).
+const projectAgentImage = "qits/project-agent"
+
+// projectAgentLast orders names so that qits/project-agent is asked for last,
+// and answers the daemon image it layers: the release's one other docker
+// artifact. images asks for one image at a time and returns while one is not
+// BUILT, and BUILT means its lease exited 0 after pushing, so the agent's
+// build starts only once the daemon image it pulls is in the registry. why
+// says what is wrong when the agent image has no single daemon to layer.
+func projectAgentLast(names []string) (ordered []string, daemon, why string) {
+	if !slices.Contains(names, projectAgentImage) {
+		return names, "", ""
+	}
+	var others []string
+	for _, n := range names {
+		if n != projectAgentImage {
+			others = append(others, n)
+		}
+	}
+	if len(others) != 1 {
+		return nil, "", fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", projectAgentImage, len(others))
+	}
+	return append(others, projectAgentImage), others[0], ""
 }
