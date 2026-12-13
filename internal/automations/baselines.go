@@ -1,0 +1,574 @@
+package automations
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+)
+
+// Test baselines kept in qits-artifacts' ci-baselines blob store (qits-3013,
+// CLI tapes GIFs too). When a fold carries a .baselines/ directory, an
+// automation never commits the binary baseline files into git:
+//
+//  1. The tokenless stage (StageMain) scans the worktree's rendered baseline
+//     files (through os.OpenRoot, symlink-safe), hashes each one, skips those
+//     whose fold .baselines/<path>.ref already names that digest and size,
+//     copies the rest into its private staging directory, and puts their
+//     computed .baselines/<path>.ref files into the candidate commit.
+//  2. The tokenized publish step (PublishMain) re-hashes each staged copy and
+//     uploads it to ci-baselines (skipping blobs HEAD reports stored) BEFORE
+//     pushing the git commit. A failed upload stops the push, so no committed
+//     reference ever names an un-uploaded blob.
+//
+// An orphan .baselines/<path>.ref deleted by the run (e.g. screenshots:prune
+// or cli-tapes deleting a removed tape's ref) is committed as a deletion; any
+// worktree edit to a .baselines/*.ref without a matching rendered file on disk
+// is refused.
+
+const (
+	baselinesDir         = ".baselines"
+	baselineRefSuffix    = ".ref"
+	envBaselineDir       = "QITS_AUTOMATION_BASELINE_DIR"
+	baselineManifestName = "manifest.json"
+	baselineRepo         = "ci-baselines"
+	baselineParallelism  = 8
+	// maxBaselineBytes matches qits-artifacts' ci-baselines 64 MiB upload cap.
+	maxBaselineBytes int64 = 64 << 20
+)
+
+// StagedBaseline is one changed or new baseline copied out of the worktree by
+// the tokenless stage for PublishMain to upload to ci-baselines.
+type StagedBaseline struct {
+	Path      string `json:"path"`
+	RefPath   string `json:"refPath"`
+	SHA256    string `json:"sha256"`
+	Size      int64  `json:"size"`
+	MediaType string `json:"mediaType"`
+	Copy      string `json:"copy"`
+}
+
+// baselineGlobs are the working-tree baseline paths that move to ci-baselines
+// when a repository opts in with .baselines/.
+func baselineGlobs(kind string) []string {
+	switch kind {
+	case "cli-tapes":
+		return []string{"tapes/recordings/**"}
+	case "screenshot-baselines":
+		return []string{"**/__screenshots__/**", "**/testing/browser/freezes/**"}
+	default:
+		return nil
+	}
+}
+
+var baselineMediaTypes = map[string]string{
+	"png":   "image/png",
+	"gif":   "image/gif",
+	"html":  "text/html",
+	"json":  "application/json",
+	"woff2": "font/woff2",
+}
+
+func baselineMediaType(p string) string {
+	base := path.Base(p)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || dot == len(base)-1 {
+		return ""
+	}
+	return baselineMediaTypes[strings.ToLower(base[dot+1:])]
+}
+
+// hasBaselinesDir reports whether the fold's git tree carries .baselines/.
+func hasBaselinesDir(tree map[string]entry) bool {
+	for p := range tree {
+		if strings.HasPrefix(p, baselinesDir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// matchesBaselinePath reports whether p matches one of kind's baseline globs.
+func matchesBaselinePath(kind, p string) bool {
+	for _, g := range baselineGlobs(kind) {
+		if dsl.MatchGlob(g, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// baselineRefPath is the mirrored reference path for baseline file p.
+func baselineRefPath(p string) string {
+	return baselinesDir + "/" + p + baselineRefSuffix
+}
+
+// isBaselineRefPath reports whether p is a .baselines/<target>.ref whose
+// target matches one of kind's baseline globs.
+func isBaselineRefPath(kind, p string) bool {
+	inner, ok := strings.CutPrefix(p, baselinesDir+"/")
+	if !ok {
+		return false
+	}
+	target, ok := strings.CutSuffix(inner, baselineRefSuffix)
+	if !ok || target == "" {
+		return false
+	}
+	return matchesBaselinePath(kind, target)
+}
+
+func formatBaselineRef(sha256Hex string, size int64) string {
+	return fmt.Sprintf("sha256:%s %d\n", sha256Hex, size)
+}
+
+var baselineRefPattern = regexp.MustCompile(`^sha256:([0-9a-f]{64}) (0|[1-9][0-9]{0,18})\n$`)
+
+func parseBaselineRef(raw []byte) (sha256Hex string, size int64, ok bool) {
+	m := baselineRefPattern.FindSubmatch(raw)
+	if m == nil {
+		return "", 0, false
+	}
+	n, err := strconv.ParseInt(string(m[2]), 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	return string(m[1]), n, true
+}
+
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// scanBaselines walks the worktree for rendered baseline files matching
+// rules.Kind's baselineGlobs, compares each file's SHA-256 and size against
+// the fold's tracked .baselines/<path>.ref, copies changed/new files into
+// outDir, and returns the staged uploads, corresponding .ref git changes, and
+// the set of .ref paths backed by a rendered file on disk.
+func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, outDir string) ([]StagedBaseline, []change, map[string]bool, error) {
+	globs := baselineGlobs(rules.Kind)
+	if len(globs) == 0 {
+		return nil, nil, nil, nil
+	}
+	if outDir == "" || !filepath.IsAbs(outDir) || filepath.Clean(outDir) != outDir {
+		return nil, nil, nil, fmt.Errorf("%s is not set for baseline staging", envBaselineDir)
+	}
+	var matched []string
+	seen := 0
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if seen++; seen > maxWalk {
+			return fmt.Errorf("the worktree holds more than %d entries", maxWalk)
+		}
+		if p == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || d.Name() == "node_modules" || p == baselinesDir || nested(root, p) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !matchesBaselinePath(rules.Kind, p) {
+			return nil
+		}
+		if !safePath(p) {
+			return fmt.Errorf("the run left %q, a baseline path no automation takes", p)
+		}
+		if !printableASCII(p) {
+			return fmt.Errorf("the baseline path %q holds non-ASCII characters the store refuses", p)
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("the run made %s a link; an automation never uploads a link", p)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("the run left %s as no file; an automation uploads only files", p)
+		}
+		if baselineMediaType(p) == "" {
+			return fmt.Errorf("the run left %s, whose extension ci-baselines does not accept", p)
+		}
+		matched = append(matched, p)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sort.Strings(matched)
+
+	var staged []StagedBaseline
+	var refChanges []change
+	handled := map[string]bool{}
+	for i, p := range matched {
+		refPath := baselineRefPath(p)
+		copyPath := filepath.Join(outDir, "blob-"+strconv.Itoa(i))
+		sum, size, err := copyAndHashBaseline(root, p, copyPath)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		handled[refPath] = true
+
+		wantRef := formatBaselineRef(sum, size)
+		if e, ok := tree[refPath]; ok && e.mode == "100644" {
+			existing, err := r.git(nil, "cat-file", "blob", e.id)
+			if err != nil {
+				_ = os.Remove(copyPath)
+				return nil, nil, nil, err
+			}
+			if oldHash, oldSize, valid := parseBaselineRef(existing); valid && oldHash == sum && oldSize == size {
+				_ = os.Remove(copyPath)
+				continue
+			}
+		}
+
+		refCopy := filepath.Join(r.work, "baseline-ref-"+strconv.Itoa(i))
+		if err := os.WriteFile(refCopy, []byte(wantRef), 0o600); err != nil {
+			return nil, nil, nil, err
+		}
+		staged = append(staged, StagedBaseline{
+			Path:      p,
+			RefPath:   refPath,
+			SHA256:    sum,
+			Size:      size,
+			MediaType: baselineMediaType(p),
+			Copy:      copyPath,
+		})
+		refChanges = append(refChanges, change{
+			path: refPath,
+			mode: "100644",
+			copy: refCopy,
+		})
+	}
+	return staged, refChanges, handled, nil
+}
+
+func copyAndHashBaseline(root *os.Root, p, dst string) (string, int64, error) {
+	in, info, err := openFile(root, p)
+	if err != nil {
+		return "", 0, err
+	}
+	defer in.Close()
+	if info.Size() > maxBaselineBytes {
+		return "", 0, fmt.Errorf("the run left %s at %d bytes; ci-baselines accepts at most %d", p, info.Size(), maxBaselineBytes)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, maxBaselineBytes+1))
+	cerr := out.Close()
+	if err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(dst)
+		return "", 0, err
+	}
+	if n > maxBaselineBytes {
+		_ = os.Remove(dst)
+		return "", 0, fmt.Errorf("the run left %s over %d bytes", p, maxBaselineBytes)
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// baselineRegistryBase is the artifacts store's origin; tests override it.
+var baselineRegistryBase = func(domain string) string { return "https://registry.qits." + domain }
+
+// baselineHTTPClient is the HTTP client for ci-baselines uploads; tests override it.
+var baselineHTTPClient = &http.Client{Timeout: 5 * time.Minute}
+
+// baselineRetryWaits is the backoff schedule for transient 5xx/transport errors; tests override it.
+var baselineRetryWaits = []time.Duration{0, 1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+
+type baselineStore struct {
+	base, token, repoName string
+	client                *http.Client
+}
+
+// do sends one HTTP request to qits-artifacts. Listed in
+// internal/contracts/contracts_test.go (qits-artifacts publishes no Go golden
+// masters for its blobs API).
+func (b *baselineStore) do(req *http.Request) (*http.Response, error) {
+	return b.client.Do(req)
+}
+
+func (b *baselineStore) blobURL(sha256Hex string) string {
+	return strings.TrimRight(b.base, "/") + "/artifacts/api/repositories/" + baselineRepo + "/blobs/" + sha256Hex
+}
+
+func (b *baselineStore) uploadURL() string {
+	return strings.TrimRight(b.base, "/") + "/artifacts/api/repositories/" + baselineRepo + "/blobs"
+}
+
+type baselineError struct {
+	transient bool
+	msg       string
+}
+
+func (e *baselineError) Error() string { return e.msg }
+
+func (b *baselineStore) has(ctx context.Context, sha256Hex string) (bool, error) {
+	var lastErr error
+	for _, wait := range baselineRetryWaits {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return false, &baselineError{transient: true, msg: ctx.Err().Error()}
+			case <-time.After(wait):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, b.blobURL(sha256Hex), nil)
+		if err != nil {
+			return false, &baselineError{msg: err.Error()}
+		}
+		req.Header.Set("Authorization", "Bearer "+b.token)
+		res, err := b.do(req)
+		if err != nil {
+			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("HEAD %s: %v", sha256Hex, err)}
+			continue
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		switch {
+		case res.StatusCode == http.StatusOK:
+			return true, nil
+		case res.StatusCode == http.StatusNotFound:
+			return false, nil
+		case res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == http.StatusGatewayTimeout:
+			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("HEAD %s answered HTTP %d", sha256Hex, res.StatusCode)}
+			continue
+		default:
+			return false, &baselineError{transient: res.StatusCode >= 500, msg: fmt.Sprintf("HEAD %s answered HTTP %d", sha256Hex, res.StatusCode)}
+		}
+	}
+	return false, lastErr
+}
+
+func (b *baselineStore) upload(ctx context.Context, item StagedBaseline) error {
+	var lastErr error
+	for _, wait := range baselineRetryWaits {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return &baselineError{transient: true, msg: ctx.Err().Error()}
+			case <-time.After(wait):
+			}
+		}
+		f, err := os.Open(item.Copy)
+		if err != nil {
+			return &baselineError{msg: fmt.Sprintf("open staged %s: %v", item.Path, err)}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.uploadURL(), f)
+		if err != nil {
+			f.Close()
+			return &baselineError{msg: err.Error()}
+		}
+		req.ContentLength = item.Size
+		req.Header.Set("Authorization", "Bearer "+b.token)
+		req.Header.Set("Content-Type", item.MediaType)
+		req.Header.Set("X-Artifacts-Meta-git.repository.name", b.repoName)
+		req.Header.Set("X-Artifacts-Meta-qits.path", item.Path)
+		res, err := b.do(req)
+		f.Close()
+		if err != nil {
+			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("upload %s: %v", item.Path, err)}
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		res.Body.Close()
+		switch {
+		case res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated:
+			var reply struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(body, &reply); err != nil || strings.ToLower(strings.TrimPrefix(reply.ID, "sha256:")) != item.SHA256 {
+				return &baselineError{msg: fmt.Sprintf("upload %s answered unexpected content id %q (want %s)", item.Path, reply.ID, item.SHA256)}
+			}
+			return nil
+		case res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == http.StatusGatewayTimeout:
+			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("upload %s answered HTTP %d: %s", item.Path, res.StatusCode, strings.TrimSpace(string(body)))}
+			continue
+		default:
+			return &baselineError{transient: res.StatusCode >= 500, msg: fmt.Sprintf("upload %s answered HTTP %d: %s", item.Path, res.StatusCode, strings.TrimSpace(string(body)))}
+		}
+	}
+	return lastErr
+}
+
+// verifyStagedBaseline ensures copy lives directly inside outDir and its bytes
+// match item.SHA256 and item.Size before the tokenized step sends them.
+func verifyStagedBaseline(outDir string, item StagedBaseline) error {
+	cleanDir := filepath.Clean(outDir)
+	cleanCopy := filepath.Clean(item.Copy)
+	if filepath.Dir(cleanCopy) != cleanDir {
+		return fmt.Errorf("staged baseline %s is outside the staging directory", item.Path)
+	}
+	f, err := os.Open(cleanCopy)
+	if err != nil {
+		return fmt.Errorf("staged baseline %s cannot be opened: %v", item.Path, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, maxBaselineBytes+1))
+	if err != nil {
+		return fmt.Errorf("staged baseline %s cannot be read: %v", item.Path, err)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if n != item.Size || got != item.SHA256 {
+		return fmt.Errorf("staged baseline %s digest mismatch (got sha256:%s %d, want sha256:%s %d)",
+			item.Path, got, n, item.SHA256, item.Size)
+	}
+	return nil
+}
+
+// uploadBaselines uploads every staged baseline to ci-baselines in parallel.
+// Returns (exitCode, error) where exitCode is 0 on success, ExitPushRefused on
+// transient/5xx failures, or 1 on policy/4xx failures.
+func uploadBaselines(ctx context.Context, domain, repoName, token, outDir string, items []StagedBaseline, stdout, stderr io.Writer) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if domain == "" {
+		return 2, errors.New("QITS_DOMAIN is not set; cannot upload baselines")
+	}
+	if repoName == "" {
+		return 2, errors.New("QITS_CI_REPO_NAME is not set; cannot label baseline uploads")
+	}
+	if token == "" {
+		return 2, errors.New("QITS_TOKEN is not set; cannot upload baselines")
+	}
+	for _, item := range items {
+		if err := verifyStagedBaseline(outDir, item); err != nil {
+			return 1, err
+		}
+	}
+
+	store := &baselineStore{
+		base:     baselineRegistryBase(domain),
+		token:    token,
+		repoName: repoName,
+		client:   baselineHTTPClient,
+	}
+
+	type result struct {
+		item     StagedBaseline
+		uploaded bool
+		err      error
+	}
+	results := make([]result, len(items))
+	sem := make(chan struct{}, min(baselineParallelism, len(items)))
+	var wg sync.WaitGroup
+	for i, item := range items {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, it StagedBaseline) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			present, err := store.has(ctx, it.SHA256)
+			if err != nil {
+				results[idx] = result{item: it, err: err}
+				return
+			}
+			if present {
+				results[idx] = result{item: it, uploaded: false}
+				return
+			}
+			if err := store.upload(ctx, it); err != nil {
+				results[idx] = result{item: it, err: err}
+				return
+			}
+			results[idx] = result{item: it, uploaded: true}
+		}(i, item)
+	}
+	wg.Wait()
+
+	uploaded, stored := 0, 0
+	var errs []error
+	allTransient := true
+	for _, res := range results {
+		if res.err != nil {
+			errs = append(errs, res.err)
+			var be *baselineError
+			if !errors.As(res.err, &be) || !be.transient {
+				allTransient = false
+			}
+			continue
+		}
+		if res.uploaded {
+			uploaded++
+		} else {
+			stored++
+		}
+	}
+	fmt.Fprintf(stdout, "baselines: %d file(s), %d uploaded, %d already stored\n", len(items), uploaded, stored)
+	if len(errs) > 0 {
+		for i, err := range errs {
+			if i == 20 {
+				fmt.Fprintf(stderr, "qits-release: ... and %d more baseline upload error(s)\n", len(errs)-20)
+				break
+			}
+			fmt.Fprintf(stderr, "qits-release: %s\n", redact(err.Error()))
+		}
+		code := 1
+		if allTransient {
+			code = ExitPushRefused
+		}
+		return code, fmt.Errorf("%d of %d baseline(s) could not be uploaded to %s", len(errs), len(items), baselineRepo)
+	}
+	return 0, nil
+}
+
+func writeBaselineManifest(outDir string, items []StagedBaseline) error {
+	if len(items) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(outDir, baselineManifestName), raw, 0o600)
+}
+
+func readBaselineManifest(outDir string) ([]StagedBaseline, error) {
+	if outDir == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(outDir, baselineManifestName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var items []StagedBaseline
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("staged baseline manifest is unreadable: %v", err)
+	}
+	return items, nil
+}
+
+// Verify that our buffer helper matches bytes.Equal if needed.
+var _ = bytes.Equal

@@ -2,6 +2,7 @@ package automations
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -131,7 +132,13 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 
 	// 2. The stage, with no token.
-	summary, code := runStage(r, getenv, stderr)
+	baselineDir, err := os.MkdirTemp("", "qits-auto-baselines-")
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: "+err.Error())
+		return 1
+	}
+	defer os.RemoveAll(baselineDir)
+	summary, code := runStage(r, baselineDir, getenv, stderr)
 	if code != 0 {
 		return code
 	}
@@ -139,6 +146,21 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "unchanged at fold %s: the %s regeneration changed nothing under the commit paths\n", base[:12], rules.Kind)
 		printSummary(stdout, tool.Bound(getenv), summary)
 		return 0
+	}
+
+	// 2b. Upload any staged baselines to ci-baselines before pushing the commit,
+	// so no committed .ref ever names a blob the store does not hold.
+	stagedBaselines, err := readBaselineManifest(baselineDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: "+err.Error())
+		return 1
+	}
+	if len(stagedBaselines) > 0 {
+		if ucode, uerr := uploadBaselines(context.Background(), getenv("QITS_DOMAIN"), getenv("QITS_CI_REPO_NAME"),
+			getenv("QITS_TOKEN"), baselineDir, stagedBaselines, stdout, stderr); uerr != nil {
+			fmt.Fprintln(stderr, "qits-release: "+redact(uerr.Error()))
+			return ucode
+		}
 	}
 
 	// 3. Check and push.
@@ -170,8 +192,8 @@ func printSummary(w io.Writer, bound string, s Summary) {
 
 // runStage runs the stage with only what it needs: no token, no variable
 // of the step's beyond the rules and the worktree.
-func runStage(r *repo, getenv func(string) string, stderr io.Writer) (Summary, int) {
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir}
+func runStage(r *repo, baselineDir string, getenv func(string) string, stderr io.Writer) (Summary, int) {
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir, envBaselineDir + "=" + baselineDir}
 	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, "QITS_DOMAIN"} {
 		env = append(env, k+"="+getenv(k))
 	}

@@ -71,7 +71,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(work)
 	r := &repo{dir: dir, work: work, timeout: 10 * time.Minute}
-	summary, err := stage(r, rules, wt, base)
+	summary, err := stage(r, rules, wt, base, getenv(envBaselineDir))
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+rules.Kind+" is refused: "+err.Error())
 		return 1
@@ -81,7 +81,7 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
+func stage(r *repo, rules Rules, wt, base, baselineDir string) (Summary, error) {
 	summary := Summary{Kind: rules.Kind, Paths: []string{}}
 	info, err := os.Lstat(wt)
 	if err != nil || !info.IsDir() {
@@ -96,7 +96,8 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 		return summary, err
 	}
 	defer root.Close()
-	changes, err := compare(root, rules, tree)
+	useBaselines := len(baselineGlobs(rules.Kind)) > 0 && hasBaselinesDir(tree)
+	changes, modifiedRefs, err := compare(root, rules, tree, useBaselines)
 	if err != nil {
 		return summary, err
 	}
@@ -104,11 +105,26 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
-	news, err := untracked(root, rules, tree, ignore, false)
+	news, err := untracked(root, rules, tree, ignore, false, useBaselines)
 	if err != nil {
 		return summary, err
 	}
 	changes = append(changes, news...)
+	var stagedBaselines []StagedBaseline
+	if useBaselines {
+		var refChanges []change
+		var handled map[string]bool
+		stagedBaselines, refChanges, handled, err = scanBaselines(r, root, rules, tree, baselineDir)
+		if err != nil {
+			return summary, err
+		}
+		for _, p := range modifiedRefs {
+			if !handled[p] {
+				return summary, fmt.Errorf("the run changed %s without rendering its baseline file", p)
+			}
+		}
+		changes = append(changes, refChanges...)
+	}
 	if rules.Bump {
 		if changes, err = bumpManifests(r, rules, tree, root, changes); err != nil {
 			return summary, err
@@ -133,6 +149,11 @@ func stage(r *repo, rules Rules, wt, base string) (Summary, error) {
 	commit, paths, err := build(r, rules, base, tree, changes)
 	if err != nil {
 		return summary, err
+	}
+	if len(stagedBaselines) > 0 {
+		if err := writeBaselineManifest(baselineDir, stagedBaselines); err != nil {
+			return summary, err
+		}
 	}
 	summary.Commit, summary.Paths = commit, paths
 	return summary, nil
@@ -214,13 +235,17 @@ func state(root *os.Root, p string) (id, mode, kind string, err error) {
 
 // compare reads every path the fold tracks. One outside the allowlist that
 // differs fails the run, named; one inside it that differs is a change.
-func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error) {
+// When useBaselines is true, a tracked baseline .ref modified in the worktree
+// is returned in modifiedRefs rather than staged directly, so scanBaselines
+// must back it with a rendered file on disk before it may change.
+func compare(root *os.Root, rules Rules, tree map[string]entry, useBaselines bool) ([]change, []string, error) {
 	paths := make([]string, 0, len(tree))
 	for p := range tree {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 	var changes []change
+	var modifiedRefs []string
 	for _, p := range paths {
 		e := tree[p]
 		if e.mode == "160000" {
@@ -230,7 +255,7 @@ func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error
 		}
 		id, mode, kind, err := state(root, p)
 		if err != nil {
-			return nil, fmt.Errorf("%s cannot be read: %v", p, err)
+			return nil, nil, fmt.Errorf("%s cannot be read: %v", p, err)
 		}
 		same := id == e.id && (e.mode == "120000") == (kind == "link")
 		if rules.allowed(p) {
@@ -240,26 +265,30 @@ func compare(root *os.Root, rules Rules, tree map[string]entry) ([]change, error
 			continue
 		}
 		if !rules.allowed(p) {
-			return nil, fmt.Errorf("the run changed %s, which is outside what %s may commit (%s)", p, rules.Kind, strings.Join(rules.Paths, ", "))
+			return nil, nil, fmt.Errorf("the run changed %s, which is outside what %s may commit (%s)", p, rules.Kind, strings.Join(rules.Paths, ", "))
 		}
 		switch kind {
 		case "":
 			changes = append(changes, change{path: p, removed: true})
 		case "file":
+			if useBaselines && isBaselineRefPath(rules.Kind, p) {
+				modifiedRefs = append(modifiedRefs, p)
+				continue
+			}
 			changes = append(changes, change{path: p, mode: mode})
 		case "link":
-			return nil, fmt.Errorf("the run made %s a link; an automation never commits a link", p)
+			return nil, nil, fmt.Errorf("the run made %s a link; an automation never commits a link", p)
 		default:
-			return nil, fmt.Errorf("the run left %s as no file (a %s); an automation commits only files", p, kind)
+			return nil, nil, fmt.Errorf("the run left %s as no file (a %s); an automation commits only files", p, kind)
 		}
 	}
-	return changes, nil
+	return changes, modifiedRefs, nil
 }
 
 // untracked finds the new files the allowlist admits. A nested repository
 // is skipped, as git skips it, unless strict (the QA check): there a new
 // output inside one is still found, so a planted .git hides nothing.
-func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreRules, strict bool) ([]change, error) {
+func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreRules, strict, useBaselines bool) ([]change, error) {
 	if len(rules.Paths) == 0 {
 		return nil, nil
 	}
@@ -282,9 +311,12 @@ func untracked(root *os.Root, rules Rules, tree map[string]entry, ignore ignoreR
 			return nil
 		}
 		if d.IsDir() {
-			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || (rules.Kind == "screenshot-baselines" && p == ".baselines") || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
+			if _, isGitlink := tree[p]; isGitlink || d.Name() == ".git" || ((rules.SkipBaselines || useBaselines) && p == baselinesDir) || !tracked[p] && ignore.ignored(p, true) || !strict && nested(root, p) {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if useBaselines && matchesBaselinePath(rules.Kind, p) {
 			return nil
 		}
 		if _, known := tree[p]; known || !rules.allowed(p) || ignore.ignored(p, false) {

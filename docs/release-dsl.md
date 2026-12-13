@@ -477,8 +477,8 @@ steps of the fold, then two steps:
 |---|---|---|
 | estate pins | none (no run step: the service reads the gitlinks) | the gitlinks it computed |
 | dependency bump | 2000 | the manifests it moves, the lockfiles beside them (`package-lock.json`, `pnpm-lock.yaml`, `go.sum`), every pom for a pact adopt, and the gitlinks the service resolved |
-| screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` |
-| CLI tapes | 6000 | `tapes/golden/**`, `tapes/recordings/**` |
+| screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` (or `.baselines/**` when opted in) |
+| CLI tapes | 6000 | `tapes/golden/**`, `.baselines/tapes/recordings/**` (norm, GIFs in `ci-baselines`; legacy `tapes/recordings/**` without `.baselines/`) |
 | entity diagram | 3000 | `docs/database/**` |
 | entity exposure | 3000 | the entity map (`contracts.entities`, default `docs/entities.json`) |
 | golden recordings (Maven) | 6000 | `pacts/*.json` |

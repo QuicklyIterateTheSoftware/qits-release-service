@@ -387,12 +387,15 @@ as steps of the request.
   once each is the fold's blob (the service lists their ids with the kind's outputs). Not read, on
   purpose: `.git/info/exclude`, `core.excludesFile` and a `.gitignore` the run added or changed.
   Every `.git` and, in the publish step, every nested repository are skipped, as git skips them.
-- **Baselines in the blob store** (`.baselines/`, qits-3013) are not supported: Java's run pulled
-  and pushed them with `qits artifacts baselines`, which needs a token, and no step running the
-  repository's code holds one. Such a repository's `screenshot-baselines` fails before it runs,
-  saying so. Supporting it takes the upload into a platform step (the publish step pushing the
-  rendered files and writing the `.ref` files, with an artifacts scope commissioned beside its
-  githost one) and the pull before the run into another.
+- **Baselines in the blob store** (`.baselines/`, qits-3013, and CLI tape GIFs). When a fold carries
+  a `.baselines/` directory, the tokenless run step renders baseline files without downloading or
+  uploading them (`cli-tapes` renders GIFs only for changed goldens or missing `.ref`s;
+  `screenshot-baselines` matches against `.baselines/` without downloading). The tokenless stage
+  copies only changed or new baseline files out of the worktree into a private directory and builds
+  the candidate `.baselines/<path>.ref` commit; the tokenized publish step re-hashes each staged
+  copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
+  commit. A failed upload stops the push, so no committed `.ref` ever names an un-uploaded blob, and
+  an edited `.ref` with no rendered file on disk is refused.
 - **The list** (`GET …/automations`) answers Java's view. `runIds` are the kind's step runs at the
   fold, oldest first (the CLI shows the newest); `bumpId` is null, since qits-maintenance asks for
   the bump without naming its job, and no consumer reads it.

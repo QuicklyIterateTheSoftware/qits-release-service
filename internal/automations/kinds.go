@@ -129,7 +129,7 @@ var Kinds = []Kind{
 		MemoryMB: 6000, TimeoutSeconds: 1800, QitsCli: true, Script: script("screenshot-baselines"),
 	},
 	{
-		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**"},
+		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**", ".baselines/tapes/recordings/**"},
 		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
 		// A platform-owned IMAGE_BUILD step (`build cli-tapes`) exports docker/Dockerfile's
 		// `tapes-kit` target into `.qits-tapes-kit` first (qits-3750), and then `run cli-tapes`

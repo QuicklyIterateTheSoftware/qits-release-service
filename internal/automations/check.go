@@ -37,6 +37,11 @@ const maxManifest = 96 << 10
 
 var manifestLine = regexp.MustCompile(`^(100644|100755|120000) ([0-9a-f]{40}) (.+)$`)
 
+// checkRules returns the allowlist rules for QA's check-outputs step.
+func checkRules(k Kind) Rules {
+	return Rules{Kind: k.Name, Paths: k.Paths, SkipBaselines: k.Name == "screenshot-baselines"}
+}
+
 // Manifest is what the fold holds under the kind's paths, as the check
 // step's environment carries it: "<mode> <blob id> <path>" per line,
 // from the githost's listing of the fold against the empty tree.
@@ -44,7 +49,7 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 	if all.Truncated {
 		return "", errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
 	}
-	rules := Rules{Kind: k.Name, Paths: k.Paths}
+	rules := checkRules(k)
 	var lines []string
 	for _, f := range all.Files {
 		// The fold's .gitignore files ride along: the check reads git's
@@ -70,7 +75,7 @@ type TreeFile struct {
 // listing holds keeps the listing's mode and blob id; any other file under
 // the kind's paths, and any .gitignore, is read and hashed here.
 func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (string, error) {
-	rules := Rules{Kind: k.Name, Paths: k.Paths}
+	rules := checkRules(k)
 	known := map[string]githost.FileChange{}
 	for _, f := range listed.Files {
 		if f.NewMode != nil && f.NewSha != nil {
@@ -186,7 +191,7 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "qits-release: %s names no kind QA checks\n", EnvCheckKind)
 		return 2
 	}
-	rules := Rules{Kind: k.Name, Paths: k.Paths}
+	rules := checkRules(k)
 	tree, ignores, err := manifestFrom(getenv(EnvCheckManifest), rules)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
@@ -225,11 +230,11 @@ func staleOutputs(wt string, rules Rules, tree, ignores map[string]entry) ([]str
 	if err != nil {
 		return nil, err
 	}
-	changed, err := compare(root, rules, tree)
+	changed, _, err := compare(root, rules, tree, false)
 	if err != nil {
 		return nil, err
 	}
-	added, err := untracked(root, rules, tree, ignore, true)
+	added, err := untracked(root, rules, tree, ignore, true, false)
 	if err != nil {
 		return nil, err
 	}

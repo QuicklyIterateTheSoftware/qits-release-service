@@ -545,6 +545,9 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// pin each path, header and answer against a fake store.
 		"internal/publish.registry.do":            "qits-artifacts publishes no Go golden masters for its publish APIs",
 		"internal/publish.registry.doWithHeaders": "qits-artifacts publishes no Go golden masters for its publish APIs",
+		// Baseline blob HEAD/POST to ci-baselines from the automation publish step.
+		// internal/automations/baselines_test.go pins the paths, headers and retries.
+		"internal/automations.baselineStore.do": "qits-artifacts publishes no Go golden masters for its blobs API",
 		// The image registry's manifest API (a HEAD on /v2/<name>/manifests/<tag>)
 		// is the OCI distribution protocol, served by qits-artifacts, which
 		// publishes no Go golden masters. internal/imagepins' own tests pin

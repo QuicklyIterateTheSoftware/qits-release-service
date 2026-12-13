@@ -28,14 +28,13 @@ env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
     npm_config_replace_registry_host="$npm_replace_host" \
     npm ci --ignore-scripts --no-audit --no-fund
 
-# A repository that keeps its baselines in the blob store (qits-3013) - `.baselines/` at its root
-# says so - has none of the files in its checkout, so every referenced one is downloaded first:
-# the tree then holds what a checkout of committed files held. That is what keeps a reference the
-# run does not re-render (a test that skipped itself, qits-2107): without this pull, the push below
-# would delete the reference of every baseline this run did not render. No --include: everything
-# referenced. Under `-e`: a missing or mismatched blob fails the run (and QA's check).
-if [ -d .baselines ] && [ -n "${QITS_TOKEN:-}" ]; then
-  qits artifacts baselines pull
+# A repository that keeps its baselines in the blob store (qits-3013, qits-3418) - `.baselines/`
+# at its root says so - matches screenshots against `.baselines/` without downloading and relies
+# on the platform publish step to upload newly rendered files and commit their `.ref` pointers.
+# Clear any stale gitignored baseline directories left on the standing worktree by an earlier run.
+if [ -d .baselines ]; then
+  find . \( -path './.git' -o -path './node_modules' -o -path './.baselines' \) -prune \
+    -o -type d \( -name '__screenshots__' -o -path '*/testing/browser/freezes' \) -exec rm -rf {} +
 fi
 
 # Writes every reference that is missing or differs. A spec that fails for any
@@ -43,17 +42,6 @@ fi
 UPDATE_SNAPSHOT=all npm run test:browser
 
 # Deletes the references no test asked for in the run above (a deleted spec, a renamed
-# screenshot). The postlude stages the deletions with the new images. A repository without
-# the script keeps its orphans.
+# screenshot). The postlude stages the deletions with the new images (or `.baselines/*.ref`
+# deletions). A repository without the script keeps its orphans.
 npm run --if-present screenshots:prune
-
-# The opted-in repository's other half (qits-3013): upload what the run rendered and refresh the
-# references under `.baselines/`, which are what the postlude then commits. A reference is deleted
-# only when its file is gone, and after the pull above that means the prune deleted it - the same
-# rule as for committed files. Here, before the postlude, so nothing is pushed that names a blob
-# the store lacks. Without the directory nothing is pulled or uploaded and the files themselves are
-# committed, as always. Under `-e`: a failed upload fails the run (and QA's check).
-if [ -d .baselines ] && [ -n "${QITS_TOKEN:-}" ]; then
-  qits artifacts baselines push \
-    --include '**/__screenshots__/**' --include '**/testing/browser/freezes/**'
-fi

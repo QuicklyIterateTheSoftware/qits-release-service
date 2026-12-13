@@ -24,7 +24,7 @@ const (
 var (
 	maxFileBytes  int64 = 32 << 20
 	maxTotalBytes int64 = 256 << 20
-	maxFiles            = 5000
+	maxFiles            = 20000
 	maxBodyBytes        = 64 << 10
 	// maxWalk bounds the entries the stage looks at in a worktree.
 	maxWalk = 2_000_000
@@ -120,6 +120,10 @@ type Rules struct {
 	// Changes are a bump's changes, which the publish step plans the
 	// manifest edits of again (manifests.go).
 	Changes []Change
+	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
+	// for screenshot-baselines (qits-3382), where thousands of .ref files are
+	// verified by the test runner itself and would overflow the 96 KiB manifest.
+	SkipBaselines bool
 }
 
 // The environment of the publish step.
@@ -219,7 +223,7 @@ func safePath(p string) bool {
 
 // allowed says whether a file path is in the allowlist.
 func (r Rules) allowed(p string) bool {
-	if r.Kind == "screenshot-baselines" && strings.HasPrefix(p, ".baselines/") {
+	if r.SkipBaselines && strings.HasPrefix(p, ".baselines/") {
 		return false
 	}
 	for _, g := range r.Paths {
