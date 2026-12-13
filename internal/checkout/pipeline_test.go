@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // spyStep is a repository dependency step, run in the preparer, that
@@ -981,4 +982,126 @@ func TestAnEndingStepOnAQueuedContainerFinishesAfterRestart(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// waitingSteps are the repository's steps with a preparer step that runs
+// until the volume holds the file go, then two more preparer steps.
+const waitingSteps = `dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: |
+      while [ ! -f /workspace/go ]; do sleep 0.05; done
+  - name: fetch more
+    key: [deps.txt]
+    script: 'true'
+  - name: fetch the rest
+    key: [deps.txt]
+    script: 'true'
+build:
+  - name: build
+    memory: 1
+    script: 'true'
+`
+
+// overlap plays a rolling deploy (qits-3876): the old replica starts a
+// request's preparer command, the new one reads it to its end, and the old
+// one is left to drive the request alone. It answers the old replica's
+// service; f.s is it again.
+func (f *fixture) overlap(id string) {
+	f.t.Helper()
+	f.until("the old replica runs the fetch", func() bool {
+		for _, s := range f.steps(id) {
+			if s.Step == "fetch" && s.State == checkout.StepRunning {
+				return true
+			}
+		}
+		return false
+	})
+	old := f.s
+	f.restart()
+	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	f.until("the new replica reads the fetch to its end", func() bool {
+		for _, s := range f.steps(id) {
+			if s.Step == "fetch" && s.State != checkout.StepSucceeded {
+				return false
+			}
+		}
+		return true
+	})
+	f.s = old
+}
+
+// A replica gives back the preparer turn of a command another replica read
+// to its end: the request's next preparer command runs (qits-3876: as
+// qits-release rolled out, qorcs-rr-15, qlana-rr-33 and qplam-rr-23 each
+// kept a step LEASED and never started for four hours, their folds in
+// CHECKOUT and DEPENDENCIES).
+func TestAReplicaGivesBackThePreparerTurnAnotherReplicaSawEnd(t *testing.T) {
+	f := newFixture(t)
+	f.usePipeline(4)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", waitingSteps)
+	r, _ := f.folded()
+	f.overlap(r.ID)
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	for _, name := range []string{"fetch more", "fetch the rest"} {
+		if s := f.step(r.ID, checkout.KindFold, name); s.State != checkout.StepSucceeded || s.Attempt != 1 {
+			t.Fatalf("%s: %+v", name, s)
+		}
+	}
+}
+
+// A READY request whose release commit is asked for after a rolling deploy
+// is committed: its step is not held behind a preparer turn the replica
+// kept for a command another one saw end (qits-3876: qorcs-rr-15, READY
+// with every gate passed, was never tagged).
+func TestAReadyRequestIsCommittedAfterARollingDeploy(t *testing.T) {
+	f := newFixture(t)
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	f.usePipeline(4)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", waitingSteps)
+	r := f.open(requests.Pending)
+	sha := f.fold(r, requests.Ready, map[string]string{"package.json": packageJSON})
+	f.overlap(r.ID)
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	rel := f.cutting(r, sha, nil)
+	if out := f.commitUntil(r, rel); out.State != requests.PhasePassed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+}
+
+// A QA rerun of a fold stuck in its phase, its step asked for and never
+// started for a while, resets the fold instead of refusing it; one that
+// only just waits is refused as before (qits-3876: qlana-rr-33's rerun
+// answered 409 "its fold worktree is CHECKOUT" for hours).
+func TestAQARerunResetsAFoldStuckInItsPhase(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.usePipeline(2)
+	f.broken.breakNext("RunBusy", 1<<20)
+	r, _ := f.folded()
+	f.until("the checkout waits for the target", f.stepIs(r.ID, "checkout", checkout.StepLeased))
+	f.pass()
+	f.pass()
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); !strings.Contains(detail(s.Detail), "the target runs as many commands") {
+		t.Fatalf("the wait is not said on the step: %+v", s)
+	}
+	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout {
+		t.Fatalf("%+v", w)
+	}
+	if err := f.s.Rerun(f.ctx, r.ID); !errors.Is(err, checkout.ErrNotRerunnable) {
+		t.Fatalf("a rerun of a fold that only just waits: %v", err)
+	}
+	c.add(11 * time.Minute)
+	if err := f.s.Rerun(f.ctx, r.ID); err != nil {
+		t.Fatalf("a rerun of a stuck fold: %v", err)
+	}
+	f.broken.mu.Lock()
+	f.broken.fail["RunBusy"] = 0
+	f.broken.mu.Unlock()
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
 }

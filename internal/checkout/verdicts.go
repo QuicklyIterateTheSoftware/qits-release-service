@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -170,7 +171,16 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 		return err
 	}
 	if w.State != Ready && w.State != Failed {
-		return fmt.Errorf("%w: its fold worktree is %s", ErrNotRerunnable, w.State)
+		live, err := q.ListLiveStepsOfRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !s.stuck(live) {
+			return fmt.Errorf("%w: its fold worktree is %s", ErrNotRerunnable, w.State)
+		}
+		if err := s.unstick(ctx, w, live); err != nil {
+			return err
+		}
 	}
 	at := s.now()
 	if err := q.RestartAttemptIfFinished(ctx, store.RestartAttemptIfFinishedParams{ID: r.ID, At: at}); err != nil {
@@ -182,6 +192,71 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	}
 	s.worktreeChanged(ctx, moved)
 	s.Kick()
+	return nil
+}
+
+// stuckAfter is how long nothing of a request may have moved, none of its
+// steps started, before a QA rerun takes its fold as stuck in its phase
+// (stuck).
+const stuckAfter = 10 * time.Minute
+
+// ReasonRerun ends the lease of a step a QA rerun found stuck.
+const ReasonRerun = "a QA rerun found it waiting and never started; it is asked for again or superseded"
+
+// stuck says whether the request's live steps are stuck in their phase:
+// none runs or ends, none ever started (no command ran for any of them),
+// and none changed for stuckAfter. A request whose steps wait like that
+// moves no more by itself: qits-3876 kept qlana-rr-33's fold in CHECKOUT
+// and qplam-rr-23's in DEPENDENCIES for four hours behind preparer
+// commands this service no longer followed, and a QA rerun answered 409.
+// A worktree in a phase with no live step at all is stuck too.
+func (s *Service) stuck(live []store.ReleaseStepRun) bool {
+	for _, run := range live {
+		if run.StartedAt != nil || run.State != StepQueued && run.State != StepStarting && run.State != StepLeased ||
+			s.now().Sub(run.UpdatedAt) < stuckAfter {
+			return false
+		}
+	}
+	return true
+}
+
+// unstick lets go of every step of the request a stuck fold waits for
+// (stuck): each lease or command asked for and never started is ended. The
+// fold's own steps are superseded, as its move (Rerun) plans them anew;
+// another worktree's step is asked for again under its owner ref on the
+// next pass, as after a restart, when the pipeline runs it (a lease of
+// qits-system is left to it: that one is followed from qits-system).
+func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live []store.ReleaseStepRun) error {
+	for _, run := range live {
+		if run.State == StepQueued {
+			continue
+		}
+		ours := run.WorktreeID == fold.ID
+		if !ours && s.pipe == nil {
+			continue
+		}
+		ref := run.LeaseID
+		if ref == nil {
+			ref = run.OwnerRef
+		}
+		if ref != nil {
+			if err := s.System.EndStep(ctx, *ref, ReasonRerun); err != nil {
+				s.log().Warn("a stuck step's lease could not be ended; the sweep ends it", "step", run.ID, "lease", *ref, "error", err)
+			}
+		}
+		if ours {
+			if err := s.finish(ctx, run, StepSuperseded, "Superseded: "+ReasonRerun+"."); err != nil {
+				return err
+			}
+			continue
+		}
+		run.State, run.LeaseID, run.GrantedAt = StepStarting, nil, nil
+		run.Detail = ptr("A QA rerun found its command waiting and never started; it is asked for again.")
+		if err := s.saveStep(ctx, run); err != nil {
+			return err
+		}
+	}
+	s.log().Info("a QA rerun resets a fold stuck in its phase", "request", fold.RequestID, "state", fold.State)
 	return nil
 }
 

@@ -519,8 +519,14 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if s.tokenTooShort(ctx, r, run) {
 			return s.renew(ctx, run, l)
 		}
-		if run.State != StepLeased || run.GrantedAt != nil {
-			run.State, run.GrantedAt = StepLeased, nil
+		// What it waits for is said on the step: a wait no one can read
+		// held three requests for four hours unseen (qits-3876).
+		waits := run.Detail
+		if l.Detail != "" {
+			waits = ptr(clip("Waiting: " + l.Detail))
+		}
+		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) {
+			run.State, run.GrantedAt, run.Detail = StepLeased, nil, waits
 			return true, s.saveStep(ctx, run)
 		}
 		return true, nil
