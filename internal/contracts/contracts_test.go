@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +24,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/matchers"
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
+	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -30,6 +33,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -163,7 +167,66 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		idpTokensPact(t),
 		systemPact(t),
 		projectsPact(t),
+		artifactsBaselinesPact(t),
 	}
+}
+
+// artifactsBaselinesPact is the automation publish step's calls to
+// qits-artifacts-goservice's ci-baselines blob store (HEAD before upload, and
+// POST when absent).
+func artifactsBaselinesPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
+	const client = "internal/automations.BaselineStore.do"
+	trigger := contracts.OnSchedule("automations.PublishMain")
+	return gm.Pact(t, "qits-release-service", nil,
+		contracts.GoldenRow{
+			Trigger: trigger, State: "a ci-baselines repository holding a blob",
+			OperationID: "headBlob", Variant: "stored", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				present, err := automations.NewBaselineStore(base, "ci-run-token", "qits-platform-access-monorepo", http.DefaultClient).
+					Has(ctx, op.Params["id"])
+				if err == nil && !present {
+					err = errors.New("expected blob to be stored")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger: trigger, State: "a ci-baselines repository without the blob",
+			OperationID: "headBlob", Variant: "missing", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				present, err := automations.NewBaselineStore(base, "ci-run-token", op.Params["repositoryName"], http.DefaultClient).
+					Has(ctx, op.Params["id"])
+				if err == nil && present {
+					err = errors.New("expected blob to be missing")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger: trigger, State: "a ci-baselines repository without the blob",
+			OperationID: "uploadBlob", Client: client,
+			RequestHeaders: map[string]string{
+				"X-Artifacts-Meta-git.repository.name": "{repositoryName}",
+				"X-Artifacts-Meta-qits.path":           "{path}",
+			},
+			Consumes: []string{"id"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				tmp := filepath.Join(t.TempDir(), "blob")
+				if err := os.WriteFile(tmp, op.BinaryBody, 0o600); err != nil {
+					return err
+				}
+				return automations.NewBaselineStore(base, "ci-run-token", op.Params["repositoryName"], http.DefaultClient).
+					Upload(ctx, automations.StagedBaseline{
+						Path:      op.Params["path"],
+						SHA256:    op.Params["id"],
+						Size:      int64(len(op.BinaryBody)),
+						MediaType: op.ContentType,
+						Copy:      tmp,
+					})
+			},
+		},
+	)
 }
 
 // projectsClient is the call site of the calls to qits-projects' work API.
@@ -545,9 +608,6 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// pin each path, header and answer against a fake store.
 		"internal/publish.registry.do":            "qits-artifacts publishes no Go golden masters for its publish APIs",
 		"internal/publish.registry.doWithHeaders": "qits-artifacts publishes no Go golden masters for its publish APIs",
-		// Baseline blob HEAD/POST to ci-baselines from the automation publish step.
-		// internal/automations/baselines_test.go pins the paths, headers and retries.
-		"internal/automations.baselineStore.do": "qits-artifacts publishes no Go golden masters for its blobs API",
 		// The image registry's manifest API (a HEAD on /v2/<name>/manifests/<tag>)
 		// is the OCI distribution protocol, served by qits-artifacts, which
 		// publishes no Go golden masters. internal/imagepins' own tests pin

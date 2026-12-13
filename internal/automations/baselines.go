@@ -303,15 +303,23 @@ var baselineHTTPClient = &http.Client{Timeout: 5 * time.Minute}
 // baselineRetryWaits is the backoff schedule for transient 5xx/transport errors; tests override it.
 var baselineRetryWaits = []time.Duration{0, 1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
 
-type baselineStore struct {
+// BaselineStore is the ci-baselines HTTP client used by the automation publish
+// step (and exercised directly by the consumer pact tests in internal/contracts).
+type BaselineStore struct {
 	base, token, repoName string
 	client                *http.Client
 }
 
-// do builds and sends one HTTP request to qits-artifacts. Listed in
-// internal/contracts/contracts_test.go (qits-artifacts publishes no Go golden
-// masters for its blobs API).
-func (b *baselineStore) do(ctx context.Context, method, target string, body io.Reader, size int64, headers map[string]string) (*http.Response, error) {
+// NewBaselineStore constructs a BaselineStore against base.
+func NewBaselineStore(base, token, repoName string, client *http.Client) *BaselineStore {
+	if client == nil {
+		client = baselineHTTPClient
+	}
+	return &BaselineStore{base: base, token: token, repoName: repoName, client: client}
+}
+
+// do builds and sends one HTTP request to qits-artifacts.
+func (b *BaselineStore) do(ctx context.Context, method, target string, body io.Reader, size int64, headers map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
@@ -326,11 +334,11 @@ func (b *baselineStore) do(ctx context.Context, method, target string, body io.R
 	return b.client.Do(req)
 }
 
-func (b *baselineStore) blobURL(sha256Hex string) string {
+func (b *BaselineStore) blobURL(sha256Hex string) string {
 	return strings.TrimRight(b.base, "/") + "/artifacts/api/repositories/" + baselineRepo + "/blobs/" + sha256Hex
 }
 
-func (b *baselineStore) uploadURL() string {
+func (b *BaselineStore) uploadURL() string {
 	return strings.TrimRight(b.base, "/") + "/artifacts/api/repositories/" + baselineRepo + "/blobs"
 }
 
@@ -341,7 +349,8 @@ type baselineError struct {
 
 func (e *baselineError) Error() string { return e.msg }
 
-func (b *baselineStore) has(ctx context.Context, sha256Hex string) (bool, error) {
+// Has reports whether ci-baselines already holds sha256Hex.
+func (b *BaselineStore) Has(ctx context.Context, sha256Hex string) (bool, error) {
 	var lastErr error
 	for _, wait := range baselineRetryWaits {
 		if wait > 0 {
@@ -373,7 +382,8 @@ func (b *baselineStore) has(ctx context.Context, sha256Hex string) (bool, error)
 	return false, lastErr
 }
 
-func (b *baselineStore) upload(ctx context.Context, item StagedBaseline) error {
+// Upload sends item's staged bytes to ci-baselines and verifies the returned id.
+func (b *BaselineStore) Upload(ctx context.Context, item StagedBaseline) error {
 	var lastErr error
 	headers := map[string]string{
 		"Content-Type":                        item.MediaType,
@@ -467,12 +477,7 @@ func uploadBaselines(ctx context.Context, domain, repoName, token, outDir string
 		}
 	}
 
-	store := &baselineStore{
-		base:     baselineRegistryBase(domain),
-		token:    token,
-		repoName: repoName,
-		client:   baselineHTTPClient,
-	}
+	store := NewBaselineStore(baselineRegistryBase(domain), token, repoName, baselineHTTPClient)
 
 	type result struct {
 		item     StagedBaseline
@@ -488,7 +493,7 @@ func uploadBaselines(ctx context.Context, domain, repoName, token, outDir string
 		go func(idx int, it StagedBaseline) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			present, err := store.has(ctx, it.SHA256)
+			present, err := store.Has(ctx, it.SHA256)
 			if err != nil {
 				results[idx] = result{item: it, err: err}
 				return
@@ -497,7 +502,7 @@ func uploadBaselines(ctx context.Context, domain, repoName, token, outDir string
 				results[idx] = result{item: it, uploaded: false}
 				return
 			}
-			if err := store.upload(ctx, it); err != nil {
+			if err := store.Upload(ctx, it); err != nil {
 				results[idx] = result{item: it, err: err}
 				return
 			}
