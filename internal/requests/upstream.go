@@ -178,3 +178,11 @@ func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string,
 	}
 	return s.view(ctx, r.ID)
 }
+
+// repoName is r's repository name, "" when the request does not carry one.
+func repoName(r store.ReleaseRequest) string {
+	if r.RepoName != nil {
+		return *r.RepoName
+	}
+	return ""
+}

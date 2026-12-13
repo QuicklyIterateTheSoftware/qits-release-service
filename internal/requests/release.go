@@ -210,7 +210,7 @@ func (s *Service) drive(ctx context.Context, requestID, fold string) error {
 // planRelease decides the release of r's fold and stores it.
 func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error {
 	q := s.queries()
-	in := release.Input{RepoID: r.RepoID, QualifiedID: r.QualifiedID, FoldSha: *r.MergedSha, At: now()}
+	in := release.Input{RepoID: r.RepoID, RepoName: repoName(r), QualifiedID: r.QualifiedID, FoldSha: *r.MergedSha, At: now()}
 	p, err := release.Make(ctx, s.Releases, in)
 	if errors.Is(err, release.ErrRead) {
 		s.log().Warn("a release could not be planned; the next pass tries again", "request", r.QualifiedID, "error", err)
@@ -399,7 +399,7 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 			}
 			return err
 		}
-		in := release.Input{RepoID: cur.RepoID, QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: now()}
+		in := release.Input{RepoID: cur.RepoID, RepoName: repoName(cur), QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: now()}
 		if rel.Attempts > 0 || rel.Stage == StageFailed {
 			in.At = laterThan(rel.Version, now())
 		}
@@ -551,7 +551,7 @@ func (s *Service) stamped(ctx context.Context, r store.ReleaseRequest, rel store
 	if !ok {
 		return release.Plan{}, "the stored version " + rel.Version + " is no release version", false
 	}
-	p, err := release.Make(ctx, s.Releases, release.Input{RepoID: r.RepoID, QualifiedID: r.QualifiedID, FoldSha: rel.FoldSha, At: at})
+	p, err := release.Make(ctx, s.Releases, release.Input{RepoID: r.RepoID, RepoName: repoName(r), QualifiedID: r.QualifiedID, FoldSha: rel.FoldSha, At: at})
 	switch {
 	case errors.Is(err, release.ErrRead):
 		return p, "the githost could not be read: " + err.Error(), true
