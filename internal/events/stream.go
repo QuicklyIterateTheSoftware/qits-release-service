@@ -179,8 +179,13 @@ func watchOnce(ctx context.Context, wsURL string, names []string, ownerApp strin
 			continue
 		}
 		if ownerApp != "" && len(frame.Payload) > 0 {
+			raw := frame.Payload
+			var asString string
+			if json.Unmarshal(raw, &asString) == nil {
+				raw = []byte(asString)
+			}
 			var p ownerPayload
-			if json.Unmarshal(frame.Payload, &p) == nil && p.OwnerApp != "" && p.OwnerApp != ownerApp {
+			if json.Unmarshal(raw, &p) == nil && p.OwnerApp != "" && p.OwnerApp != ownerApp {
 				continue
 			}
 		}

@@ -35,10 +35,11 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 			return
 		}
 		subscribed.Store(string(msg))
-		// Other app's event should be ignored.
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-ci-service"}}`))
-		// Release service's event should wake.
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-release-service"}}`))
+		// Other app's event (both string-encoded payload as qits-events sends and object payload) should be ignored.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":"{\"ownerApp\":\"qits-ci\"}"}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-workspaces"}}`))
+		// Release service's event (string-encoded payload) should wake.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":"{\"ownerApp\":\"qits-release\"}"}`))
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
@@ -52,7 +53,7 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 		Watch(ctx, WatchOptions{
 			EventsURL:      srv.URL,
 			Tokens:         staticToken("tok-123"),
-			OwnerApp:       "qits-release-service",
+			OwnerApp:       "qits-release",
 			InitialBackoff: 50 * time.Millisecond,
 			OnWake:         func() { woke <- struct{}{} },
 		})

@@ -250,7 +250,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	go events.Watch(ctx, events.WatchOptions{
 		Domain:   cfg.Domain,
 		Tokens:   tokens,
-		OwnerApp: Publisher,
+		OwnerApp: "qits-release",
 		Logger:   log,
 		OnWake: func() {
 			co.Kick()
