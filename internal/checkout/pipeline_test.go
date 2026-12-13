@@ -3,10 +3,12 @@ package checkout_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1103,5 +1105,96 @@ func TestAQARerunResetsAFoldStuckInItsPhase(t *testing.T) {
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
+	}
+}
+
+type syncingTarget struct {
+	target.Target
+	mu        sync.Mutex
+	pending   bool
+	synced    int
+	busyCalls int
+}
+
+func (s *syncingTarget) SyncPreparer(_ context.Context, busy bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.pending {
+		return nil
+	}
+	if busy {
+		s.busyCalls++
+		return nil
+	}
+	s.pending = false
+	s.synced++
+	return nil
+}
+
+func (s *syncingTarget) PreparerPendingUpdate() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending
+}
+
+// When a newer standing preparer image digest is pending, the pipeline pauses
+// starting new preparer commands so in-flight ones finish cleanly, then applies
+// the preparer update as soon as nothing runs in a preparer.
+func TestPipelineDrainsPreparerBeforeUpdatingImage(t *testing.T) {
+	f := newFixture(t)
+	f.usePipeline(4)
+	f.s.System = f.sys
+	st := &syncingTarget{Target: f.broken}
+	f.s.UsePipeline(st, 4)
+
+	gateFile := filepath.Join(t.TempDir(), "release-gate")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", fmt.Sprintf(`dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: |
+      while [ ! -f %q ]; do sleep 0.05; done
+build:
+  - name: build
+    memory: 100
+    script: 'true'
+`, gateFile))
+
+	r1, _ := f.folded()
+	f.until("r1 fetch runs in preparer", f.stepIs(r1.ID, "fetch", checkout.StepRunning))
+
+	// A newer release-tools digest arrives while r1's fetch is running.
+	st.mu.Lock()
+	st.pending = true
+	st.mu.Unlock()
+
+	// Opening a second request while draining holds its checkout in LEASED
+	// instead of starting on the stale preparer.
+	r2, _ := f.folded()
+	f.until("r2 checkout waits for preparer update", f.stepIs(r2.ID, "checkout", checkout.StepLeased))
+	f.pass()
+	if s := f.step(r2.ID, checkout.KindFold, "checkout"); !strings.Contains(detail(s.Detail), "updating to a newer image") {
+		t.Fatalf("expected draining wait detail on r2 checkout, got %+v", s)
+	}
+	st.mu.Lock()
+	busyCalls, synced := st.busyCalls, st.synced
+	st.mu.Unlock()
+	if busyCalls == 0 || synced != 0 {
+		t.Fatalf("expected busy sync without premature replacement: busyCalls=%d synced=%d", busyCalls, synced)
+	}
+
+	// Let r1's preparer command finish: SyncPreparer applies the update and
+	// both requests complete cleanly.
+	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("both requests ready", func() bool {
+		return f.all(r1.ID, checkout.Ready)() && f.all(r2.ID, checkout.Ready)()
+	})
+	st.mu.Lock()
+	synced = st.synced
+	pending := st.pending
+	st.mu.Unlock()
+	if synced != 1 || pending {
+		t.Fatalf("expected preparer update applied once after drain: synced=%d pending=%v", synced, pending)
 	}
 }

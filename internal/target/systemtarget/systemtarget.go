@@ -29,14 +29,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
+
+// DefaultRefreshEvery is how often a pinned preparer image's tag is re-read
+// from the registry.
+const DefaultRefreshEvery = time.Minute
 
 // The roots of a request's volume, as qits-system's runner mounts it. Both
 // containers see the request's directory at <root>/<work key>, so a path
@@ -67,11 +73,29 @@ type Leases interface {
 // Target drives qits-system's leases.
 type Target struct {
 	L Leases
-	// Preparer is the spec of the standing preparers, put once per process.
+	// Spec is the spec of the standing preparers. When Pin is set, Spec.Image
+	// is replaced with the digest Pin resolves from the registry so runners
+	// pull each new release-tools image instead of reusing a stale tag.
 	Spec leases.LeaseSpec
+	// Pin resolves the standing preparer's image tag to an immutable digest
+	// reference. Nil keeps Spec.Image as configured (tests).
+	Pin func(ctx context.Context) (string, error)
+	// RefreshEvery is how often Pin is called again to detect a newer
+	// preparer image. DefaultRefreshEvery when <= 0.
+	RefreshEvery time.Duration
+	// Now is the clock for RefreshEvery; time.Now when nil.
+	Now func() time.Time
+	// Logger records preparer image refreshes; slog.Default() when nil.
+	Logger *slog.Logger
 
 	mu  sync.Mutex
 	put bool
+	// putImage is the image last put to qits-system for the standing preparer;
+	// wantedImage is the newest image resolved by Pin (differing from putImage
+	// while in-flight preparer commands drain before replacement).
+	putImage    string
+	wantedImage string
+	checkedAt   time.Time
 	// ids maps lease/caller exec id to qits-system's exec id.
 	ids map[string]string
 	// preparers are the preparer leases' ids.
@@ -83,31 +107,180 @@ var _ target.Target = (*Target)(nil)
 // New is a target on l whose preparers run spec.
 func New(l Leases, spec leases.LeaseSpec) *Target { return &Target{L: l, Spec: spec} }
 
-// Preparer answers the standing preparer of targetID, putting the spec
+func (t *Target) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
+}
+
+func (t *Target) refreshEvery() time.Duration {
+	if t.RefreshEvery > 0 {
+		return t.RefreshEvery
+	}
+	return DefaultRefreshEvery
+}
+
+func (t *Target) log() *slog.Logger {
+	if t.Logger != nil {
+		return t.Logger
+	}
+	return slog.Default()
+}
+
+// PreparerPendingUpdate says a newer preparer image digest was resolved from
+// the registry and is waiting for active preparer commands to finish before
+// qits-system replaces the standing preparers.
+func (t *Target) PreparerPendingUpdate() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.put && t.wantedImage != "" && t.wantedImage != t.putImage
+}
+
+// SyncPreparer resolves the preparer image digest (on startup and every
+// RefreshEvery) and puts the updated spec to qits-system so standing preparers
+// automatically roll onto new release-tools releases. When busy is true and a
+// pinned spec was already put, the replacement waits for active preparer
+// commands to drain instead of cutting them mid-flight.
+func (t *Target) SyncPreparer(ctx context.Context, busy bool) error {
+	_, _, err := t.syncPreparer(ctx, busy)
+	return err
+}
+
+func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePreparer, bool, error) {
+	t.mu.Lock()
+	put := t.put
+	putImage := t.putImage
+	wantedImage := t.wantedImage
+	checkedAt := t.checkedAt
+	t.mu.Unlock()
+
+	now := t.now()
+	if t.Pin != nil && (!put || checkedAt.IsZero() || now.Sub(checkedAt) >= t.refreshEvery()) {
+		img, err := t.Pin(ctx)
+		if err != nil {
+			if !put {
+				return leases.ReleasePreparer{}, false, err
+			}
+			t.mu.Lock()
+			t.checkedAt = now
+			t.mu.Unlock()
+			t.log().Warn("could not refresh release preparer image; keeping current digest", "image", putImage, "error", err)
+			return leases.ReleasePreparer{}, false, nil
+		}
+		t.mu.Lock()
+		t.checkedAt = now
+		t.wantedImage = img
+		wantedImage = img
+		t.mu.Unlock()
+	} else if t.Pin == nil && wantedImage == "" {
+		t.mu.Lock()
+		t.wantedImage = t.Spec.Image
+		wantedImage = t.Spec.Image
+		t.mu.Unlock()
+	}
+
+	if put && wantedImage == putImage {
+		return leases.ReleasePreparer{}, false, nil
+	}
+	if put && busy {
+		return leases.ReleasePreparer{}, false, nil
+	}
+
+	spec := t.Spec
+	spec.Image = wantedImage
+	p, err := t.L.PutReleasePreparer(ctx, spec)
+	if err != nil {
+		return leases.ReleasePreparer{}, false, err
+	}
+	t.mu.Lock()
+	prev := t.putImage
+	t.put = true
+	t.putImage = wantedImage
+	t.mu.Unlock()
+	if prev != "" && prev != wantedImage {
+		t.log().Info("updated standing release preparer image", "previous", prev, "image", wantedImage)
+	} else if prev == "" && t.Pin != nil {
+		t.log().Info("configured standing release preparer image", "image", wantedImage)
+	}
+	return p, true, nil
+}
+
+// Preparer answers the standing preparer of targetID, putting the pinned spec
 // first when qits-system holds another or none.
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
 	t.mu.Lock()
 	put := t.put
 	t.mu.Unlock()
+
 	var p leases.ReleasePreparer
+	var haveP bool
 	var err error
-	if put {
-		p, err = t.L.GetReleasePreparer(ctx)
-	}
-	if err == nil && (!put || p.OwnerApp == "") {
-		if p, err = t.L.PutReleasePreparer(ctx, t.Spec); err == nil {
-			t.mu.Lock()
-			t.put = true
-			t.mu.Unlock()
+	if !put {
+		if p, haveP, err = t.syncPreparer(ctx, false); err != nil {
+			return target.Container{}, err
 		}
 	}
-	if err != nil {
-		return target.Container{}, err
+	if !haveP {
+		if p, err = t.L.GetReleasePreparer(ctx); err != nil {
+			return target.Container{}, err
+		}
+		t.mu.Lock()
+		want := t.putImage
+		t.mu.Unlock()
+		switch {
+		case p.OwnerApp == "":
+			spec := t.Spec
+			if want != "" {
+				spec.Image = want
+			}
+			if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
+				return target.Container{}, err
+			}
+			t.mu.Lock()
+			t.put = true
+			if want != "" {
+				t.putImage = want
+			}
+			t.mu.Unlock()
+		case t.Pin != nil && want != "" && p.Spec != nil && p.Spec.Image != want:
+			// Another replica (or an older process) put a different spec. Ask
+			// the registry what the tag resolves to now so replicas never
+			// downgrade each other.
+			if img, perr := t.Pin(ctx); perr == nil {
+				now := t.now()
+				if p.Spec.Image == img {
+					t.mu.Lock()
+					t.checkedAt = now
+					t.wantedImage = img
+					t.putImage = img
+					t.mu.Unlock()
+				} else {
+					spec := t.Spec
+					spec.Image = img
+					if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
+						return target.Container{}, err
+					}
+					t.mu.Lock()
+					t.checkedAt = now
+					t.wantedImage = img
+					t.putImage = img
+					t.mu.Unlock()
+				}
+			}
+		}
 	}
 	l, ok := p.PreparerOn(targetID)
 	if !ok {
 		return target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot,
 			Detail: "qits-system keeps no preparer on this target yet"}, nil
+	}
+	t.mu.Lock()
+	want := t.putImage
+	t.mu.Unlock()
+	if l.State == leases.StateRunning && want != "" && l.Spec != nil && l.Spec.Image != "" && l.Spec.Image != want {
+		return target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot,
+			Detail: "the preparer is being replaced with the newer image"}, nil
 	}
 	t.mu.Lock()
 	if t.preparers == nil {

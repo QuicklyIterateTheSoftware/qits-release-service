@@ -204,14 +204,28 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
+	// Every step image and the standing preparer by digest (qits-3377): a
+	// runner never pulls a tag it has again, so a lease or preparer naming
+	// :latest ran a stale image forever.
+	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
 	// qits-3601: a fold's preparation runs in the target's standing
 	// preparer, the rest in one RELEASE lease per request, as commands.
-	// The preparer runs the tools image (ci-slot with this binary).
+	// The preparer runs the tools image (ci-slot with this binary), pinned
+	// to its registry digest and refreshed periodically so targets roll
+	// onto each new release-tools image automatically.
 	// The registries' addresses are in the spec, so the runner puts its
 	// node's in their place (checkout.Platform.Registries).
-	co.UsePipeline(systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
-		Env: platform.Registries()}),
-		cfg.PreparerExecs)
+	preparerTarget := systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
+		Env: platform.Registries()})
+	preparerTarget.Pin = func(ctx context.Context) (string, error) {
+		pinned, err := co.Images.Pin(ctx, cfg.ToolsImage)
+		if err != nil {
+			return "", err
+		}
+		return platform.Image(pinned), nil
+	}
+	preparerTarget.Logger = log
+	co.UsePipeline(preparerTarget, cfg.PreparerExecs)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co
@@ -220,9 +234,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// standing checkout, with docker image builds dispatched as platform-owned
 	// IMAGE_BUILD leases in qits-system.
 	co.Releases, rr.Publish = gh, co
-	// Every step image by digest (qits-3377): a runner never pulls a tag
-	// it has again, so a lease naming ci-slot:latest ran a stale image.
-	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
 	co.Builds = &checkout.SystemImageBuilds{
 		System: co.System, Credentials: co.Credentials, Platform: co.Platform,
 		Image: cfg.ToolsImage, Pin: co.PinImage, Log: log,

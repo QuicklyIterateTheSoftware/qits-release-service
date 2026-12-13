@@ -160,6 +160,32 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	return c, nil
 }
 
+// preparerSyncer is implemented by targets that pin and periodically refresh
+// the standing release preparer's image digest (systemtarget.Target).
+type preparerSyncer interface {
+	SyncPreparer(ctx context.Context, busy bool) error
+	PreparerPendingUpdate() bool
+}
+
+func (p *pipeline) preparerBusy() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.prepping) > 0
+}
+
+// syncPreparer pins and periodically refreshes the standing release preparers'
+// image digest so targets roll onto newly released tools images automatically.
+func (p *pipeline) syncPreparer(ctx context.Context) error {
+	syncer, ok := p.t.(preparerSyncer)
+	if !ok {
+		return nil
+	}
+	if err := syncer.SyncPreparer(ctx, p.preparerBusy()); err != nil {
+		p.s.log().Warn("standing release preparer image could not be synced; a later pass tries again", "error", err)
+	}
+	return nil
+}
+
 // errWaitContainer: the request's container runs another image.
 var errWaitContainer = errors.New("the request's container runs another image; this step waits until it ends")
 
@@ -169,6 +195,15 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	var c target.Container
 	var err error
 	if l.Place == PlacePreparer {
+		if syncer, ok := p.t.(preparerSyncer); ok && syncer.PreparerPendingUpdate() {
+			if !p.preparerBusy() {
+				_ = syncer.SyncPreparer(ctx, false)
+			}
+			if syncer.PreparerPendingUpdate() {
+				out.Detail = "the preparer is updating to a newer image; this step waits"
+				return out, nil
+			}
+		}
 		c, err = p.t.Preparer(ctx, l.TargetID)
 	} else {
 		c, err = p.container(ctx, l)
@@ -186,6 +221,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// An ended one: the barrier pass ends its row, and the next ask
 		// starts a new one.
 		out.Detail = "its container waits for a target"
+		if c.Detail != "" {
+			out.Detail = c.Detail
+		}
 		return out, nil
 	case target.Starting:
 		out.State = system.Granted

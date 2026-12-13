@@ -435,3 +435,131 @@ func TestARefusedStartIsNoCommand(t *testing.T) {
 		t.Fatalf("a remembered refused start read as a command: %v", err)
 	}
 }
+
+// The standing preparer image is pinned to its registry digest on startup,
+// refreshed periodically, drained cleanly when commands are running, and never
+// falls back to an unpinned tag or downgrades across replicas.
+func TestPreparerImagePinAndRefresh(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
+
+	const (
+		imgTag = "registry.test/qits/build-images/release-tools:latest"
+		imgD1  = "registry.test/qits/build-images/release-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		imgD2  = "registry.test/qits/build-images/release-tools@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		imgD3  = "registry.test/qits/build-images/release-tools@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	)
+
+	current := imgD1
+	var pinErr error
+	pinCalls := 0
+	tg := New(f, leases.LeaseSpec{Image: imgTag, User: "1000:1000"})
+	tg.Pin = func(context.Context) (string, error) {
+		pinCalls++
+		if pinErr != nil {
+			return "", pinErr
+		}
+		return current, nil
+	}
+	tg.RefreshEvery = time.Minute
+	tg.Now = func() time.Time { return now }
+
+	// Cold start: if Pin fails, never fall back to the unpinned :latest tag.
+	pinErr = errors.New("registry down")
+	if err := tg.SyncPreparer(ctx, false); err == nil {
+		t.Fatal("expected cold-start pin error")
+	}
+	if f.puts != 0 {
+		t.Fatalf("put unpinned tag on pin failure: puts=%d", f.puts)
+	}
+
+	// Cold start succeeds: puts digest D1 to qits-system.
+	pinErr = nil
+	if err := tg.SyncPreparer(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.puts != 1 || f.preparer == nil || f.preparer.Spec.Image != imgD1 {
+		t.Fatalf("expected put of D1, got puts=%d spec=%+v", f.puts, f.preparer)
+	}
+	if tg.PreparerPendingUpdate() {
+		t.Fatal("unexpected pending update")
+	}
+
+	// Within RefreshEvery: no extra Pin or Put calls.
+	now = now.Add(30 * time.Second)
+	if err := tg.SyncPreparer(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if pinCalls != 2 || f.puts != 1 {
+		t.Fatalf("refreshed too early: pinCalls=%d puts=%d", pinCalls, f.puts)
+	}
+
+	// After RefreshEvery with transient Pin error: keep running on D1 without failing.
+	now = now.Add(time.Minute)
+	pinErr = errors.New("registry blip")
+	if err := tg.SyncPreparer(ctx, false); err != nil {
+		t.Fatalf("transient refresh error should not fail: %v", err)
+	}
+	if f.puts != 1 || f.preparer.Spec.Image != imgD1 {
+		t.Fatalf("transient error changed preparer: puts=%d spec=%+v", f.puts, f.preparer.Spec)
+	}
+
+	// Digest moves to D2 while preparer commands are running (busy=true):
+	// enters drain state without cutting in-flight commands.
+	pinErr = nil
+	current = imgD2
+	now = now.Add(time.Minute)
+	if err := tg.SyncPreparer(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if !tg.PreparerPendingUpdate() {
+		t.Fatal("expected PreparerPendingUpdate while busy")
+	}
+	if f.puts != 1 || f.preparer.Spec.Image != imgD1 {
+		t.Fatalf("replaced preparer while busy: puts=%d spec=%+v", f.puts, f.preparer.Spec)
+	}
+
+	// Once in-flight commands drain (busy=false): immediately puts D2.
+	if err := tg.SyncPreparer(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if tg.PreparerPendingUpdate() {
+		t.Fatal("pending update did not clear after put")
+	}
+	if f.puts != 2 || f.preparer.Spec.Image != imgD2 {
+		t.Fatalf("expected put of D2, got puts=%d spec=%+v", f.puts, f.preparer.Spec)
+	}
+
+	// While qits-system still lists a RUNNING preparer carrying the old image
+	// D1, Preparer() refuses to hand it out and reports Queued until replaced.
+	f.mu.Lock()
+	f.preparer.Leases[0].Spec = &leases.LeaseSpec{Image: imgD1}
+	f.mu.Unlock()
+	c, err := tg.Preparer(ctx, "t-1")
+	if err != nil || c.State != target.Queued || !strings.Contains(c.Detail, "replaced") {
+		t.Fatalf("expected Queued while old preparer still running, got %+v %v", c, err)
+	}
+	// Once qits-system reports the preparer on D2, Preparer() returns Running.
+	f.mu.Lock()
+	f.preparer.Leases[0].Spec = &leases.LeaseSpec{Image: imgD2}
+	f.mu.Unlock()
+	c, err = tg.Preparer(ctx, "t-1")
+	if err != nil || c.State != target.Running {
+		t.Fatalf("expected Running on D2, got %+v %v", c, err)
+	}
+
+	// Multi-replica safety: another replica already updated qits-system to D3.
+	// Reading Preparer() checks Pin, adopts D3, and does NOT downgrade to D2.
+	current = imgD3
+	f.mu.Lock()
+	f.preparer.Spec = &leases.LeaseSpec{Image: imgD3}
+	f.preparer.Leases[0].Spec = &leases.LeaseSpec{Image: imgD3}
+	f.mu.Unlock()
+	putsBefore := f.puts
+	c, err = tg.Preparer(ctx, "t-1")
+	if err != nil || c.State != target.Running || f.puts != putsBefore || f.preparer.Spec.Image != imgD3 {
+		t.Fatalf("replica downgraded or failed to adopt D3: c=%+v err=%v puts=%d->%d spec=%+v",
+			c, err, putsBefore, f.puts, f.preparer.Spec)
+	}
+}

@@ -240,12 +240,13 @@ func (s *Service) Pass(ctx context.Context) error {
 	phases := []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
-		// store before any step is followed or started (qits-3876).
-		phases = append(phases, s.pipe.prune)
+		// store before any step is followed or started (qits-3876), and
+		// the standing release preparer's image digest is kept current.
+		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
 	}
 	phases = append(phases, s.steps, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
-		phases = append(phases, s.pipe.barriers)
+		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
 	var failed []error
 	for _, phase := range phases {
