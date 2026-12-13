@@ -78,6 +78,27 @@
     "deployHoldBy": "a-person",
     "deployHoldAt": "2026-01-01T00:00:00Z",
     "deployHoldReason": "Hold it for the maintenance window.",
-    "release": null
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": []
+    }
   }
 }

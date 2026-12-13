@@ -64,6 +64,9 @@ type View struct {
 	// Release is the newest release of the request (new): its mode, stage
 	// and plan. A shadow release shows here what it would have done.
 	Release *ReleaseView `json:"release"`
+	// Pipeline is the request's phases (QA, PUBLISH, and DEPLOY when the
+	// release deploys) and the gates between them (Java ReleasePipelineDto).
+	Pipeline *PipelineView `json:"pipeline"`
 }
 
 // ReleaseView is one release of a fold (release_release).
@@ -89,16 +92,17 @@ type ReleaseView struct {
 	UpdatedAt     string          `json:"updatedAt"`
 }
 
-// releaseView adds the request's release fields and its newest release.
-func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
+// releaseView adds the request's release fields and its newest release,
+// returning the release row (or nil when none exists yet).
+func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) (*store.ReleaseRelease, error) {
 	v.Version, v.Retryable, v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.Version, r.Retryable, r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
 	v.DeployHoldAt = instantOf(r.DeployHoldAt)
 	rel, err := q.GetLatestRelease(ctx, r.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if rel.TaggedAt != nil {
 		v.ReleasedSha = rel.ReleaseSha
@@ -109,7 +113,7 @@ func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, 
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
 		MergedSha: rel.MergedSha, MergedAt: instantOf(rel.MergedAt), Detail: rel.Detail,
 		CreatedAt: events.Instant(rel.CreatedAt), UpdatedAt: events.Instant(rel.UpdatedAt)}
-	return nil
+	return &rel, nil
 }
 
 func instantOf(t *time.Time) *string {
@@ -235,9 +239,10 @@ func (s *Service) GetInProject(ctx context.Context, project, ref string) (View, 
 }
 
 // List reads a repository's requests, newest first. state is "" for the
-// open ones, "all", or one state's name.
+// open ones (including RELEASED) plus the last RecentFinalizedLimit finalized
+// requests, "all", or one state's name (Java ReleaseRequests.listByRepo).
 func (s *Service) List(ctx context.Context, repoID, state string) ([]View, error) {
-	keep, err := stateFilter(state)
+	keep, recentFinalized, err := stateFilter(state)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +250,14 @@ func (s *Service) List(ctx context.Context, repoID, state string) ([]View, error
 	if err != nil {
 		return nil, err
 	}
-	return s.render(ctx, s.queries(), filter(rows, keep))
+	return s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
 }
 
 // ListProject reads a project's requests (its id or slug), most recently
-// changed first.
+// changed first. state is "" for the open ones (including RELEASED) plus the
+// last RecentFinalizedLimit finalized requests (Java ReleaseRequests.listByProject).
 func (s *Service) ListProject(ctx context.Context, project, state string) ([]View, error) {
-	keep, err := stateFilter(state)
+	keep, recentFinalized, err := stateFilter(state)
 	if err != nil {
 		return nil, err
 	}
@@ -259,25 +265,53 @@ func (s *Service) ListProject(ctx context.Context, project, state string) ([]Vie
 	if err != nil {
 		return nil, err
 	}
-	return s.render(ctx, s.queries(), filter(rows, keep))
+	return s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
 }
 
-func stateFilter(state string) ([]string, error) {
+func stateFilter(state string) (states []string, recentFinalized bool, err error) {
 	switch w := strings.ToUpper(strings.TrimSpace(state)); {
 	case w == "":
-		return OpenStates, nil
+		return ListedOpenStates, true, nil
 	case w == "ALL":
-		return AllStates, nil
+		return AllStates, false, nil
 	case slices.Contains(AllStates, w):
-		return []string{w}, nil
+		return []string{w}, false, nil
 	}
-	return nil, refuse(http.StatusBadRequest, "state must be all or one of %s, not %q.", strings.Join(AllStates, ", "), state)
+	return nil, false, refuse(http.StatusBadRequest, "state must be all or one of %s, not %q.", strings.Join(AllStates, ", "), state)
 }
 
-func filter(rows []store.ReleaseRequest, keep []string) []store.ReleaseRequest {
-	out := rows[:0]
+// filterListing keeps every row whose state is in keep and, when
+// recentFinalized is true, up to RecentFinalizedLimit FINALIZED rows with
+// the newest UpdatedAt, preserving rows' input order.
+func filterListing(rows []store.ReleaseRequest, keep []string, recentFinalized bool) []store.ReleaseRequest {
+	var recentIDs map[string]bool
+	if recentFinalized {
+		var finalized []store.ReleaseRequest
+		for _, r := range rows {
+			if r.State == Finalized {
+				finalized = append(finalized, r)
+			}
+		}
+		if len(finalized) > 0 {
+			slices.SortFunc(finalized, func(a, b store.ReleaseRequest) int {
+				if !a.UpdatedAt.Equal(b.UpdatedAt) {
+					if a.UpdatedAt.After(b.UpdatedAt) {
+						return -1
+					}
+					return 1
+				}
+				return strings.Compare(a.ID, b.ID)
+			})
+			limit := min(len(finalized), RecentFinalizedLimit)
+			recentIDs = make(map[string]bool, limit)
+			for _, r := range finalized[:limit] {
+				recentIDs[r.ID] = true
+			}
+		}
+	}
+	out := make([]store.ReleaseRequest, 0, len(rows))
 	for _, r := range rows {
-		if slices.Contains(keep, r.State) {
+		if slices.Contains(keep, r.State) || recentIDs[r.ID] {
 			out = append(out, r)
 		}
 	}
@@ -290,7 +324,7 @@ func (s *Service) view(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	views, err := s.render(ctx, q, []store.ReleaseRequest{r})
+	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, true)
 	if err != nil {
 		return View{}, err
 	}
@@ -298,7 +332,7 @@ func (s *Service) view(ctx context.Context, id string) (View, error) {
 }
 
 // render builds the views of rows, with a few queries for all of them.
-func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest) ([]View, error) {
+func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest, askDeploy bool) ([]View, error) {
 	out := make([]View, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
@@ -413,7 +447,11 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if err := threadsView(ctx, q, r, &v); err != nil {
 			return nil, err
 		}
-		if err := releaseView(ctx, q, r, &v); err != nil {
+		rel, err := releaseView(ctx, q, r, &v)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.pipelineView(ctx, q, r, rel, &v, askDeploy); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

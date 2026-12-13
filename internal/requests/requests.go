@@ -56,8 +56,12 @@ const (
 
 var (
 	// OpenStates are the states a source may join, move or leave in. A
-	// FAILED release is open: a new fold re-arms it (Java).
+	// FAILED release is open: a new fold re-arms it (Java UNRELEASED).
 	OpenStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed}
+	// ListedOpenStates are the states a default listing treats as open:
+	// OpenStates plus RELEASED, whose tag is cut and whose publish, deploy
+	// and merge to main are still in flight (Java ReleaseRequestRepository.OPEN).
+	ListedOpenStates = append(slices.Clone(OpenStates), Released)
 	// FoldStates are the states a request folds in.
 	FoldStates = []string{Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed}
 	// VolumeStates are the states a request keeps its volume in: open, or
@@ -68,6 +72,10 @@ var (
 	// AllStates are every state, for the list filter.
 	AllStates = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected, Ready, Failed, Released, Finalized, Obsolete, Withdrawn}
 )
+
+// RecentFinalizedLimit is how many recently finalized requests a default
+// listing appends behind the open ones (Java ReleaseRequests.RECENT_RELEASED).
+const RecentFinalizedLimit = 10
 
 // Priorities, lowest first. A source that states none is MEDIUM.
 var Priorities = []string{"LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHER", "BLOCKING"}
@@ -121,6 +129,10 @@ type Service struct {
 	// Committer makes the release commit in the request's store (the
 	// pipeline runner, qits-3545); nil: the githost writes it.
 	Committer ReleaseCommitter
+	// Deployments reads qits-deployments' deployment requests for a
+	// released version on single-request reads (Java DeploymentRequests);
+	// nil falls back to the stored deploy verdict only.
+	Deployments DeploymentRequests
 
 	// folding serialises the folds of one request in this process.
 	folding sync.Map

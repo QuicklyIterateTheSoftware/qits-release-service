@@ -47,6 +47,10 @@ type Config struct {
 	// else https://maintenance.qits.<QITS_DOMAIN>): the downstream dependency
 	// closure for the upstream-in-flight gate.
 	MaintenanceURL string
+	// DeploymentsURL is qits-deployments' origin (QITS_RELEASE_DEPLOYMENTS_URL,
+	// else https://deployments.qits.<QITS_DOMAIN>): the live deployment request
+	// linked on single-request reads.
+	DeploymentsURL string
 	// FoldInterval is how often the folder retries the folds still owed
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
@@ -156,6 +160,15 @@ func Load() (Config, error) {
 		}
 	} else if c.Domain != "" {
 		if c.MaintenanceURL, err = origin("QITS_RELEASE_MAINTENANCE_URL", "maintenance"); err != nil {
+			return Config{}, err
+		}
+	}
+	if v := get("QITS_RELEASE_DEPLOYMENTS_URL", ""); v != "" {
+		if c.DeploymentsURL, err = origin("QITS_RELEASE_DEPLOYMENTS_URL", "deployments"); err != nil {
+			return Config{}, err
+		}
+	} else if c.Domain != "" {
+		if c.DeploymentsURL, err = origin("QITS_RELEASE_DEPLOYMENTS_URL", "deployments"); err != nil {
 			return Config{}, err
 		}
 	}

@@ -68,7 +68,8 @@
       "deployHoldBy": null,
       "deployHoldAt": null,
       "deployHoldReason": null,
-      "release": null
+      "release": null,
+      "pipeline": null
     },
     {
       "id": "00000000-0000-4000-8000-000000000011",
@@ -162,6 +163,26 @@
           "checks": [],
           "runId": null,
           "link": null
+        },
+        {
+          "kind": "publish",
+          "label": "Publish",
+          "position": "publish-deploy",
+          "state": "PASSED",
+          "detail": null,
+          "checks": [],
+          "runId": null,
+          "link": null
+        },
+        {
+          "kind": "deployment",
+          "label": "Deployment",
+          "position": "deploy-finalized",
+          "state": "PASSED",
+          "detail": null,
+          "checks": [],
+          "runId": null,
+          "link": null
         }
       ],
       "buildVerdict": {
@@ -225,6 +246,66 @@
         "detail": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": "The build of a1b2c3d4e5 passed."
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          },
+          {
+            "phase": "DEPLOY",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          }
+        ],
+        "gates": [
+          {
+            "between": "PRE_RUN_QA",
+            "kind": "AUTOMATIONS",
+            "state": "PASSED",
+            "detail": "No automation is owed on this fold."
+          },
+          {
+            "between": "QA_PUBLISH",
+            "kind": "CI",
+            "state": "PASSED",
+            "detail": "The build of a1b2c3d4e5 passed."
+          },
+          {
+            "between": "QA_PUBLISH",
+            "kind": "APPROVAL",
+            "state": "PASSED",
+            "detail": "Approved by a-person."
+          },
+          {
+            "between": "PUBLISH_DEPLOY",
+            "kind": "PUBLISH",
+            "state": "PASSED",
+            "detail": null
+          },
+          {
+            "between": "DEPLOY_FINALIZED",
+            "kind": "DEPLOYMENT",
+            "state": "PASSED",
+            "detail": null
+          }
+        ]
       }
     }
   ]

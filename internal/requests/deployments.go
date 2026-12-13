@@ -107,6 +107,28 @@ func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, appli
 	return nil
 }
 
+// DeploymentRequestView is one deployment request returned by qits-deployments
+// (GET /deployments/api/deployment-requests?repoId=...&version=...), newest
+// first (Java DeploymentRequests.DeploymentRequestView).
+type DeploymentRequestView struct {
+	ID               string
+	DeploymentStatus *string
+	CreatedAt        *string
+	QualityGate      *string
+	GateSettledAt    *string
+	GateDetail       *string
+	DeployHold       *bool
+	DeclinedBy       *string
+	DeclinedAt       *string
+	Variants         []string
+}
+
+// DeploymentRequests reads qits-deployments' deployment requests for a
+// released version (Java DeploymentRequests.forRelease).
+type DeploymentRequests interface {
+	ForRelease(ctx context.Context, repoID, version string) ([]DeploymentRequestView, error)
+}
+
 // applicationOf is the application a deployments.yml names, else the
 // repository's name (qits-ci's CiReleaseConsistency rule).
 func applicationOf(deployments string, r store.ReleaseRequest) string {

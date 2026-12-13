@@ -78,6 +78,27 @@
     "deployHoldBy": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
-    "release": null
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": []
+    }
   }
 }

@@ -67,7 +67,8 @@
     "deployHoldBy": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
-    "release": null
+    "release": null,
+    "pipeline": null
   },
   "checkout": {
     "volume": {

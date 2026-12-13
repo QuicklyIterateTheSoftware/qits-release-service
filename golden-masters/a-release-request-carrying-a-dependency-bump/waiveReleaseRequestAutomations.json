@@ -108,6 +108,46 @@
     "deployHoldBy": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
-    "release": null
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "Waiting for the build of baf04cab5e to start."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": [
+        {
+          "between": "PRE_RUN_QA",
+          "kind": "AUTOMATIONS",
+          "state": "PASSED",
+          "detail": "A person waived the automations for this fold."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "CI",
+          "state": "PENDING",
+          "detail": "Waiting for the build of baf04cab5e to start."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "APPROVAL",
+          "state": "PENDING",
+          "detail": "Waits for the gates before it."
+        }
+      ]
+    }
   }
 }

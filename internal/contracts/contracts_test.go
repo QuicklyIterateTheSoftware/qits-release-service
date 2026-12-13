@@ -560,6 +560,11 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// publishes no Go golden masters; internal/maintenance's own tests pin
 		// the path, response shape, cache TTL and error fallback.
 		"internal/maintenance.Client.do": "qits-maintenance publishes no Go golden masters for its downstream API",
+		// Deployment requests for a released version from qits-deployments (GET
+		// /deployments/api/deployment-requests?repoId=...&version=...). qits-deployments
+		// publishes golden masters for Maven and npm only, not Go; internal/deployments'
+		// own tests pin the path, query, response shape and fail-closed errors.
+		"internal/deployments.Client.do": "qits-deployments publishes no Go golden masters for its deployment-requests API",
 	}})
 }
 

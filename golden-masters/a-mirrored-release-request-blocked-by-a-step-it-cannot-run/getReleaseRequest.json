@@ -115,7 +115,47 @@
     "deployHoldBy": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
-    "release": null
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "build/build image: Building images needs BuildKit and a credential, which a build step does not get yet."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": [
+        {
+          "between": "PRE_RUN_QA",
+          "kind": "AUTOMATIONS",
+          "state": "PASSED",
+          "detail": "No automation is owed on this fold."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "CI",
+          "state": "PENDING",
+          "detail": "The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "APPROVAL",
+          "state": "PENDING",
+          "detail": "Waits for the gates before it."
+        }
+      ]
+    }
   },
   "checkout": {
     "volume": {

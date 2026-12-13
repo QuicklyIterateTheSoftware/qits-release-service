@@ -35,6 +35,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
+	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -174,6 +175,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// repositories pin a repository, cached 5 minutes per repository.
 	if cfg.MaintenanceURL != "" {
 		rr.Downstream = maintenance.New(cfg.MaintenanceURL, tokens)
+	}
+	// Live deployment requests on single-request reads (Java DeploymentRequests).
+	if cfg.DeploymentsURL != "" {
+		rr.Deployments = deployments.New(cfg.DeploymentsURL, tokens)
 	}
 	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
 	bus, err := eventstream.New(eventstream.Options{
