@@ -63,10 +63,19 @@ for tape in tapes/*.tape; do
         echo "cli-tapes: vhs failed playing $tape into $gif" >&2
         exit 1
       fi
-      mkdir -p "$(dirname "$ref")"
-      sha=$(sha256sum "$gif" | awk '{print $1}')
-      size=$(wc -c < "$gif" | tr -d ' ')
-      printf 'sha256:%s %s\n' "$sha" "$size" > "$ref"
+      # In an automation worktree (*/auto/*), leave .ref creation to the
+      # tokenized automation-publish step so a .ref is never committed unless
+      # the GIF has been uploaded to ci-baselines. Outside */auto/* (QA's
+      # check-outputs step), write the expected .ref so staleness is caught.
+      case "${QITS_WORKTREE:-}" in
+        */auto/*) ;;
+        *)
+          mkdir -p "$(dirname "$ref")"
+          sha=$(sha256sum "$gif" | awk '{print $1}')
+          size=$(wc -c < "$gif" | tr -d ' ')
+          printf 'sha256:%s %s\n' "$sha" "$size" > "$ref"
+          ;;
+      esac
     else
       echo "cli-tapes: $golden unchanged and $ref present - no GIF render"
     fi
