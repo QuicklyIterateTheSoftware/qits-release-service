@@ -1,6 +1,7 @@
 package automations
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -56,27 +57,68 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 	return formatManifest(k.Name, lines)
 }
 
-// ManifestFromTree builds the same check manifest from the githost's full
-// tree listing and blob reads when Changes(..., EmptyTree) is truncated on
-// large repositories (more files than the changes endpoint's cap).
-func ManifestFromTree(k Kind, paths []string, readFile func(string) (string, error)) (string, error) {
+// TreeFile is one fold file as the tree fallback reads it from the
+// githost: its mode and its bytes, binary or not (a link's are its target).
+type TreeFile struct {
+	Mode    string
+	Content []byte
+}
+
+// ManifestFromTree builds the same check manifest when the githost's
+// listing of the fold against the empty tree is truncated (more files than
+// its changes cap): paths is the fold's whole tree. A file the truncated
+// listing holds keeps the listing's mode and blob id; any other file under
+// the kind's paths, and any .gitignore, is read and hashed here.
+func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (string, error) {
 	rules := Rules{Kind: k.Name, Paths: k.Paths}
+	known := map[string]githost.FileChange{}
+	for _, f := range listed.Files {
+		if f.NewMode != nil && f.NewSha != nil {
+			known[f.Path] = f
+		}
+	}
 	var lines []string
 	for _, p := range paths {
 		if !rules.allowed(p) && path.Base(p) != ".gitignore" {
 			continue
 		}
-		content, err := readFile(p)
+		if f, ok := known[p]; ok {
+			if *f.NewMode != "160000" {
+				lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+p)
+			}
+			continue
+		}
+		file, err := read(p)
 		if err != nil {
 			return "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
 		}
-		sha, err := blobID(strings.NewReader(content), int64(len(content)))
+		if file.Mode != "100644" && file.Mode != "100755" && file.Mode != "120000" {
+			return "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
+		}
+		sha, err := blobID(bytes.NewReader(file.Content), int64(len(file.Content)))
 		if err != nil {
 			return "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
 		}
-		lines = append(lines, "100644 "+sha+" "+p)
+		lines = append(lines, file.Mode+" "+sha+" "+p)
 	}
 	return formatManifest(k.Name, lines)
+}
+
+var addedMode = regexp.MustCompile(`(?m)^new file mode ([0-7]{6})$`)
+
+// AddedMode is the mode the githost's patch of one file against the empty
+// tree gives it ("new file mode …", binary files' included). A patch past
+// the githost's diff cap (1 MiB) comes without its text: no link's target
+// is that long, so it is a file, taken as 100644; the exec bit of a file
+// that large is the one thing the fallback cannot read.
+func AddedMode(d githost.FileDiff) (string, error) {
+	if m := addedMode.FindStringSubmatch(d.Diff); m != nil {
+		return m[1], nil
+	}
+	if d.Truncated && d.Diff == "" {
+		return "100644", nil
+	}
+	return "", fmt.Errorf("the githost's patch of %s names no new file mode", d.Path)
 }
 
 func formatManifest(kind string, lines []string) (string, error) {

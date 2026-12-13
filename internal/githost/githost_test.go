@@ -430,3 +430,39 @@ func TestGitlink(t *testing.T) {
 		}
 	}
 }
+
+// The raw read answers a file's bytes as git holds them, binary ones
+// included, which the file read refuses; a missing path is ErrNotFound and
+// a body past the githost's cap is an error, not a short blob.
+func TestTheRawRead(t *testing.T) {
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	f := &fake{status: 200, body: png}
+	c := f.client(t)
+	got, err := c.Raw(ctx, "r/1", "fold", "src/__screenshots__/a b.png")
+	if err != nil || string(got) != png {
+		t.Fatalf("%q %v", got, err)
+	}
+	if f.seen.URL.EscapedPath() != "/githost/api/repositories/r%2F1/raw" || f.seen.Method != http.MethodGet ||
+		f.seen.URL.Query().Get("rev") != "fold" || f.seen.URL.Query().Get("path") != "src/__screenshots__/a b.png" {
+		t.Errorf("%s %s", f.seen.Method, f.seen.URL)
+	}
+	if _, err := c.File(ctx, "r1", "fold", "a.png"); err == nil {
+		t.Error("the file read is no JSON here and answered")
+	}
+	f.status, f.body = 404, `{"error":"no-such-path"}`
+	if _, err := c.Raw(ctx, "r1", "fold", "gone.png"); !errors.Is(err, githost.ErrNotFound) {
+		t.Errorf("404: %v", err)
+	}
+	f.status, f.body = 413, `{"error":"too-large","size":20000000}`
+	if _, err := c.Raw(ctx, "r1", "fold", "big.png"); err == nil || !strings.Contains(err.Error(), "413") {
+		t.Errorf("413: %v", err)
+	}
+	f.status, f.body = 200, strings.Repeat("x", githost.MaxRawBytes+1)
+	if _, err := c.Raw(ctx, "r1", "fold", "big.bin"); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Errorf("past the cap: %v", err)
+	}
+	f.body = strings.Repeat("x", githost.MaxRawBytes)
+	if got, err := c.Raw(ctx, "r1", "fold", "cap.bin"); err != nil || len(got) != githost.MaxRawBytes {
+		t.Errorf("at the cap: %d %v", len(got), err)
+	}
+}

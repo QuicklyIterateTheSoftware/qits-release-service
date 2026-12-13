@@ -244,6 +244,29 @@ func (c *Client) File(ctx context.Context, repoID, rev, path string) (string, er
 	return file.Content, nil
 }
 
+// MaxRawBytes is the largest blob the githost's raw read answers; past it
+// the githost answers 413.
+const MaxRawBytes = 16 << 20
+
+// Raw reads one file's bytes at rev as git holds them, binary or not (a
+// link's are its target); ErrNotFound when the repository, the revision or
+// the path is not there.
+func (c *Client) Raw(ctx context.Context, repoID, rev, path string) ([]byte, error) {
+	q := url.Values{"rev": {rev}, "path": {path}}
+	status, body, err := c.do(ctx, http.MethodGet, "/githost/api/repositories/"+url.PathEscape(repoID)+"/raw?"+q.Encode(), nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusNotFound:
+		return nil, ErrNotFound
+	case status != http.StatusOK:
+		return nil, answered(status, body)
+	case len(body) > MaxRawBytes:
+		return nil, fmt.Errorf("githost: %s at %s is over %d bytes", path, rev, MaxRawBytes)
+	}
+	return body, nil
+}
+
 // Branch reads where a branch stands; ErrNotFound when it is not there.
 func (c *Client) Branch(ctx context.Context, repoID, name string) (Branch, error) {
 	status, body, err := c.do(ctx, http.MethodGet, "/githost/api/repositories/"+url.PathEscape(repoID)+"/branches/"+escapeBranch(name), nil)
@@ -458,7 +481,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (int,
 		return 0, nil, fmt.Errorf("githost: %s %s: %w", method, path, err)
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxRawBytes+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("githost: %s %s: %w", method, path, err)
 	}

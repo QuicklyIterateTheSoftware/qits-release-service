@@ -2,8 +2,10 @@ package automations
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -210,28 +212,43 @@ func TestTheOutputCheckReadsTheFoldsIgnoreRules(t *testing.T) {
 	}
 }
 
+// The tree fallback gives the manifest the untruncated listing would: a
+// file the truncated listing holds keeps its entry unread, any other under
+// the kind's paths or named .gitignore is read and hashed with its mode, an
+// executable's, a link's and a binary file's included.
 func TestManifestFromTreeMatchesManifest(t *testing.T) {
 	k, _ := KindOf("entity-diagram")
-	files := map[string]string{
-		"docs/database/projects.md": "erDiagram\n",
-		"docs/database/epics.md":    "erDiagram\n  A ||--o{ B : x\n",
-		".gitignore":                "target/\n",
-		"src/Main.java":             "class Main {}\n",
+	type file struct {
+		mode    string
+		content string
 	}
-	var changes githost.Changes
+	files := map[string]file{
+		"docs/database/projects.md": {"100644", "erDiagram\n"},
+		"docs/database/epics.md":    {"100644", "erDiagram\n  A ||--o{ B : x\n"},
+		"docs/database/render.sh":   {"100755", "#!/bin/sh\n"},
+		"docs/database/current.md":  {"120000", "projects.md"},
+		"docs/database/diagram.png": {"100644", "\x89PNG\r\n\x1a\n\x00\x00\xff"},
+		".gitignore":                {"100644", "target/\n"},
+		"src/Main.java":             {"100644", "class Main {}\n"},
+	}
+	var full githost.Changes
 	var paths []string
-	for p, c := range files {
+	for p, f := range files {
 		paths = append(paths, p)
-		changes.Files = append(changes.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
+		full.Files = append(full.Files, githost.FileChange{Path: p, NewMode: ptr(f.mode), NewSha: ptr(blob(t, f.content))})
 	}
-	want, err := Manifest(k, changes)
+	sort.Strings(paths)
+	want, err := Manifest(k, full)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readCount := 0
-	got, err := ManifestFromTree(k, paths, func(p string) (string, error) {
-		readCount++
-		return files[p], nil
+	// The listing cut after its first two files: .gitignore and one diagram.
+	sort.Slice(full.Files, func(i, j int) bool { return full.Files[i].Path < full.Files[j].Path })
+	listed := githost.Changes{Files: full.Files[:2], Truncated: true, Total: len(full.Files)}
+	var read []string
+	got, err := ManifestFromTree(k, listed, paths, func(p string) (TreeFile, error) {
+		read = append(read, p)
+		return TreeFile{Mode: files[p].mode, Content: []byte(files[p].content)}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +256,39 @@ func TestManifestFromTreeMatchesManifest(t *testing.T) {
 	if got != want {
 		t.Fatalf("ManifestFromTree:\n%s\nwant:\n%s", got, want)
 	}
-	if readCount != 3 {
-		t.Fatalf("read %d files, want 3 (only matching outputs and .gitignore)", readCount)
+	if strings.Join(read, " ") != "docs/database/diagram.png docs/database/epics.md docs/database/projects.md docs/database/render.sh" {
+		t.Fatalf("read %v: only the kind's files and .gitignore files the listing does not hold", read)
+	}
+	// A mode the check cannot compare, and a read that fails, fail it.
+	if _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
+		return TreeFile{Mode: "040000"}, nil
+	}); err == nil || !strings.Contains(err.Error(), "mode") {
+		t.Fatalf("a tree's mode: %v", err)
+	}
+	if _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
+		return TreeFile{}, errors.New("down")
+	}); err == nil || !strings.Contains(err.Error(), "down") {
+		t.Fatalf("a failed read: %v", err)
+	}
+}
+
+// AddedMode reads the mode off a patch against the empty tree; a patch past
+// the cap is a file's, and a patch naming none fails.
+func TestAddedMode(t *testing.T) {
+	for _, c := range []struct {
+		diff githost.FileDiff
+		want string
+	}{
+		{githost.FileDiff{Path: "a", Diff: "diff --git a/a b/a\nnew file mode 100755\nindex 0000000..e69de29\n"}, "100755"},
+		{githost.FileDiff{Path: "l", Diff: "diff --git a/l b/l\nnew file mode 120000\nindex 0000000..1234567\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+t\n\\ No newline at end of file\n"}, "120000"},
+		{githost.FileDiff{Path: "p.png", Diff: "diff --git a/p.png b/p.png\nnew file mode 100644\nindex 0000000..1234567\nBinary files /dev/null and b/p.png differ\n"}, "100644"},
+		{githost.FileDiff{Path: "big", ChangeType: "ADDED", Truncated: true}, "100644"},
+	} {
+		if got, err := AddedMode(c.diff); err != nil || got != c.want {
+			t.Errorf("%s: %q %v", c.diff.Path, got, err)
+		}
+	}
+	if _, err := AddedMode(githost.FileDiff{Path: "x", Diff: "diff --git a/x b/x\nindex 1..2 100644\n"}); err == nil {
+		t.Error("a patch with no new file mode")
 	}
 }

@@ -292,22 +292,16 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 	}
 	var manifest string
 	if all.Truncated {
-		lister, ok := s.Githost.(interface {
-			Tree(ctx context.Context, repoID, rev string) ([]string, error)
-		})
+		tree, ok := s.Githost.(treeGithost)
 		if !ok {
 			return nil, errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
 		}
-		paths, err := lister.Tree(ctx, r.RepoID, run.Sha)
+		paths, err := tree.Tree(ctx, r.RepoID, run.Sha)
 		if err != nil {
 			return nil, fmt.Errorf("%w: the fold's tree: %v", errUnreachable, err)
 		}
-		manifest, err = automations.ManifestFromTree(k, paths, func(p string) (string, error) {
-			content, err := s.Githost.File(ctx, r.RepoID, run.Sha, p)
-			if err != nil {
-				return "", fmt.Errorf("%w: %v", errUnreachable, err)
-			}
-			return content, nil
+		manifest, err = automations.ManifestFromTree(k, all, paths, func(p string) (automations.TreeFile, error) {
+			return foldFile(ctx, tree, r.RepoID, run.Sha, p)
 		})
 		if err != nil {
 			return nil, err
@@ -319,6 +313,33 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 		}
 	}
 	return map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}, nil
+}
+
+// treeGithost is what the output check reads of a fold whose changes
+// listing the githost cut short: its whole tree, and each file it must read
+// by its bytes (raw, so binary ones too) and its mode (from its patch
+// against the empty tree). *githost.Client is one.
+type treeGithost interface {
+	Tree(ctx context.Context, repoID, rev string) ([]string, error)
+	Raw(ctx context.Context, repoID, rev, path string) ([]byte, error)
+	Diff(ctx context.Context, repoID, commit, base, path string) (githost.FileDiff, error)
+}
+
+// foldFile is one file of the fold at sha, as the output check hashes it.
+func foldFile(ctx context.Context, g treeGithost, repoID, sha, p string) (automations.TreeFile, error) {
+	content, err := g.Raw(ctx, repoID, sha, p)
+	if err != nil {
+		return automations.TreeFile{}, fmt.Errorf("%w: %v", errUnreachable, err)
+	}
+	d, err := g.Diff(ctx, repoID, sha, githost.EmptyTree, p)
+	if err != nil {
+		return automations.TreeFile{}, fmt.Errorf("%w: %v", errUnreachable, err)
+	}
+	mode, err := automations.AddedMode(d)
+	if err != nil {
+		return automations.TreeFile{}, err
+	}
+	return automations.TreeFile{Mode: mode, Content: content}, nil
 }
 
 // kindOf is a kind as it runs: AutomationSteps' run step, when set, in

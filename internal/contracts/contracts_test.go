@@ -288,7 +288,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 // Not pacted: getCommitFileDiff (…/changes/diff), because the githost
 // recorded it only without a parent, and this service always sends the
 // fold's base as parent. A pact without a recording would bind nothing the
-// githost has promised.
+// githost has promised. Nor getRaw (…/raw), the output check's read of a
+// fold file the truncated changes listing does not hold (qits-3764): the
+// githost recorded it only for an image, with no body to bind;
+// internal/githost's own tests pin its path, query, 404 and cap.
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	const client = "internal/githost.Client.do"
