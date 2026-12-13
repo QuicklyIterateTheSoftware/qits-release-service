@@ -129,26 +129,89 @@ func TestAnAutomationThatFails(t *testing.T) {
 	}
 }
 
-// The cli-tapes run step builds through BuildKit, so it is planned OWED,
-// never run nor failed, and its outcome names the reason (interim,
-// qits-3750); another kind's run step still runs.
-func TestCliTapesRunIsOwed(t *testing.T) {
+// cli-tapes exports tapes-kit through a platform-owned IMAGE_BUILD lease
+// (`build cli-tapes`) and then runs `run cli-tapes` without BuildKit (qits-3750).
+func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
 	f.s.Automations = rules{}
 	r := f.open(requests.Pending)
 	f.fold(r, requests.Folded, nil)
 	k, ok := automations.KindOf("cli-tapes")
-	if !ok || !k.Buildkit {
+	if !ok || !k.TapesKit || k.Buildkit {
 		t.Fatalf("cli-tapes: %+v", k)
 	}
-	k.MemoryMB, k.TimeoutSeconds, k.Script = 100, 60, "touch ran\nexit 3\n"
+	k.MemoryMB, k.TimeoutSeconds, k.Script = 100, 60, "exit 0\n"
+	sha := f.mergedSha(r.ID)
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: k.Name + sha[:8], RequestID: r.ID, Sha: sha, Kind: k.Name,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
+		if kind == k.Name {
+			return automations.Steps(k, f.s.ToolsImage), true
+		}
+		return nil, false
+	}
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, k.Name, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.until("build cli-tapes asks for an IMAGE_BUILD lease", func() bool {
+		for _, st := range f.steps(r.ID) {
+			if st.Step == automations.BuildStep("cli-tapes") && st.State == checkout.StepLeased {
+				return true
+			}
+		}
+		return false
+	})
+	bs := f.step(r.ID, checkout.KindAutomation, automations.BuildStep("cli-tapes"))
+	var found *system.StepLease
+	for _, sl := range f.sys.leaseList() {
+		if sl.ImageBuild != nil {
+			c := sl
+			found = &c
+		}
+	}
+	if found == nil || found.ImageBuild.Target != "tapes-kit" || found.ImageBuild.OutputDir != ".qits-tapes-kit" || found.ImageBuild.DockerfileDir != "docker" {
+		t.Fatalf("unexpected IMAGE_BUILD spec: %+v", found)
+	}
+	f.sys.set(*bs.LeaseID, system.Exited, code(0), false)
+	var o automations.Outcome
+	f.until("cli-tapes automation settles", func() bool {
+		var err error
+		o, err = f.s.Outcome(f.ctx, r.ID, k.Name, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Done
+	})
+	if o.Failure != nil || o.Summary == nil {
+		t.Fatalf("unexpected outcome: %+v", o)
+	}
+	rs := f.step(r.ID, checkout.KindAutomation, automations.RunStep("cli-tapes"))
+	if rs.State != checkout.StepSucceeded {
+		t.Fatalf("run cli-tapes: %+v", rs)
+	}
+}
+
+// An unrecognized BuildKit automation run step stays OWED, never run nor failed.
+func TestUnrecognizedBuildkitAutomationIsOwed(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	k := automations.Kind{
+		Name: "custom-buildkit", Label: "Custom BuildKit", Stage: automations.StageDerived,
+		MemoryMB: 100, TimeoutSeconds: 60, Buildkit: true, Script: "touch ran\nexit 3\n",
+	}
 	o := f.automationOf(r, k)
-	if o.Failure == nil || o.Failure.Step != "automation/run cli-tapes" || o.Failure.Reason != automations.OwedBuildkit ||
-		o.Failure.ExitCode != nil || !strings.Contains(o.Failure.Excerpt, "qits-3750") {
+	if o.Failure == nil || o.Failure.Step != "automation/run custom-buildkit" || o.Failure.Reason != automations.OwedBuildkit ||
+		o.Failure.ExitCode != nil {
 		t.Fatalf("%+v", o.Failure)
 	}
-	s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("cli-tapes"))
+	s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("custom-buildkit"))
 	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}

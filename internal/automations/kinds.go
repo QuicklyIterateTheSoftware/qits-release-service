@@ -69,8 +69,13 @@ type Kind struct {
 	// Buildkit: its run step builds through BuildKit. No release lease
 	// carries a builder, and the run step gets no credential, so the step
 	// is OWED, never run: the kind reads as owed to the platform until a
-	// person waives the fold's automations (cli-tapes, qits-3750).
+	// person waives the fold's automations.
 	Buildkit bool
+	// TapesKit: before running the kind's script, a platform-owned IMAGE_BUILD
+	// step builds docker/Dockerfile target `tapes-kit` into `.qits-tapes-kit`
+	// so tapes/prepare.sh plays the tapes via QITS_TAPES_KIT without needing
+	// BuildKit inside the automation step container (qits-3750).
+	TapesKit bool
 }
 
 // OwedBuildkit is a Failure's Reason when the run step was owed a BuildKit
@@ -126,12 +131,11 @@ var Kinds = []Kind{
 	{
 		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**"},
 		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
-		// The CLI's build (tapes/prepare.sh), vhs, ttyd, ffmpeg and a chromium:
-		// DefaultImage (ci-slot / release-tools) carries them and the build user.
-		// prepare.sh builds the CLI through BuildKit, which needs a builder and
-		// a credential no run step gets: interim, the run is OWED until a tapes
-		// kit exists (qits-3750).
-		MemoryMB: 6000, TimeoutSeconds: 3600, Buildkit: true, Script: script("cli-tapes"),
+		// A platform-owned IMAGE_BUILD step (`build cli-tapes`) exports docker/Dockerfile's
+		// `tapes-kit` target into `.qits-tapes-kit` first (qits-3750), and then `run cli-tapes`
+		// plays the VHS tapes inside DefaultImage (ci-slot, which carries vhs, ttyd, ffmpeg,
+		// chromium and java) via QITS_TAPES_KIT with no BuildKit access required.
+		MemoryMB: 6000, TimeoutSeconds: 3600, TapesKit: true, Script: script("cli-tapes"),
 	},
 	{
 		Name: "entity-diagram", Label: "Entity diagram", Stage: StageDerived, Paths: []string{"docs/database/**"},
@@ -188,11 +192,13 @@ const DefaultEntitiesPath = "docs/entities.json"
 
 // The steps of a kind, in the automation phase.
 const (
+	buildPrefix   = "build "
 	runPrefix     = "run "
 	publishPrefix = "publish "
 )
 
-// RunStep and PublishStep name a kind's two steps.
+// BuildStep, RunStep and PublishStep name a kind's steps.
+func BuildStep(kind string) string   { return buildPrefix + kind }
 func RunStep(kind string) string     { return runPrefix + kind }
 func PublishStep(kind string) string { return publishPrefix + kind }
 
@@ -201,14 +207,26 @@ func KindOfStep(name string) (kind string, publish bool) {
 	if k, ok := strings.CutPrefix(name, publishPrefix); ok {
 		return k, true
 	}
+	if k, ok := strings.CutPrefix(name, buildPrefix); ok {
+		return k, false
+	}
 	return strings.TrimPrefix(name, runPrefix), false
 }
 
-// Steps are a kind's steps: its run (the repository's code, no token,
-// the kind's memory) when it has one, then the publish step (the platform's,
-// this service's binary in toolsImage, 0 MB, the only one with a token).
+// Steps are a kind's steps: an optional platform-owned BuildKit pre-step
+// (e.g. cli-tapes' tapes-kit export), its run (the repository's code, no
+// token, the kind's memory) when it has one, then the publish step (the
+// platform's, this service's binary in toolsImage, 0 MB, the only one with
+// a token).
 func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 	var steps []dsl.PlanStep
+	if k.TapesKit {
+		steps = append(steps, dsl.PlanStep{
+			Phase: dsl.Automation, Name: BuildStep(k.Name), Owner: dsl.OwnerPlatform,
+			Image: dsl.DefaultImage, User: dsl.DefaultUser,
+			TimeoutSeconds: 5400, MemoryMB: 4000, LimitMB: 4000, Buildkit: true,
+		})
+	}
 	if k.Script != "" {
 		image, user := k.Image, k.User
 		if image == "" {

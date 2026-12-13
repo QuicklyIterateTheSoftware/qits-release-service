@@ -29,13 +29,25 @@ func TestStepsOfEachKind(t *testing.T) {
 			}
 			continue
 		}
-		run := steps[0]
-		if len(steps) != 2 || run.Name != RunStep(k.Name) || run.MemoryMB != k.MemoryMB || run.MemoryMB == 0 || run.Script != k.Script || run.Image != dsl.DefaultImage || run.User == "" {
+		wantSteps := 2
+		runIdx := 0
+		if k.TapesKit {
+			wantSteps = 3
+			runIdx = 1
+			build := steps[0]
+			if build.Name != BuildStep(k.Name) || !build.Buildkit || build.MemoryMB != 4000 || build.Phase != dsl.Automation {
+				t.Errorf("%s build step: %+v", k.Name, build)
+			}
+			if kind, pub := KindOfStep(build.Name); kind != k.Name || pub {
+				t.Errorf("%s build step kind: %s %v", k.Name, kind, pub)
+			}
+		}
+		run := steps[runIdx]
+		if len(steps) != wantSteps || run.Name != RunStep(k.Name) || run.MemoryMB != k.MemoryMB || run.MemoryMB == 0 || run.Script != k.Script || run.Image != dsl.DefaultImage || run.User == "" {
 			t.Errorf("%s: %+v", k.Name, run)
 		}
-		// Only cli-tapes builds through BuildKit, so only its run is owed (qits-3750).
-		if run.Buildkit != (k.Name == "cli-tapes") || publish.Buildkit {
-			t.Errorf("%s: buildkit %v", k.Name, run.Buildkit)
+		if run.Buildkit || publish.Buildkit {
+			t.Errorf("%s: unexpected buildkit on run=%v publish=%v", k.Name, run.Buildkit, publish.Buildkit)
 		}
 		if kind, pub := KindOfStep(run.Name); kind != k.Name || pub {
 			t.Errorf("%s: %s %v", k.Name, kind, pub)

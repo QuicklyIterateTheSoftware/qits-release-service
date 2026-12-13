@@ -157,10 +157,12 @@ func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
 }
 
 // imageBuildOf returns the structured IMAGE_BUILD spec for a buildkit step
-// that runs as a platform-owned IMAGE_BUILD lease (qits-3379), or false when
-// the step is not a standard image build (such as cli's check tapes).
+// that runs as a platform-owned IMAGE_BUILD lease (qits-3379, qits-3750), or
+// false when the step is not a recognized platform image build.
 func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
-	if !step.Buildkit || !(step.Phase == dsl.Build || (step.Phase == dsl.Publish && step.Owner == dsl.OwnerPlatform)) {
+	if !step.Buildkit || !(step.Phase == dsl.Build ||
+		(step.Phase == dsl.Automation && step.Owner == dsl.OwnerPlatform) ||
+		(step.Phase == dsl.Publish && step.Owner == dsl.OwnerPlatform)) {
 		return nil, false
 	}
 	relWorktree := strings.TrimPrefix(w.Path, dsl.VolumeRoot+"/")
@@ -229,6 +231,19 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			Target:     "sourcemaps",
 			OutputDir:  ".qits-sourcemaps",
 			BuildArgs:  args,
+		}, true
+	case automations.BuildStep("cli-tapes"):
+		if s.Platform.Domain != "" {
+			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
+		}
+		return &leases.ImageBuild{
+			Worktree:      relWorktree,
+			Context:       ".",
+			DockerfileDir: "docker",
+			Dockerfile:    "Dockerfile",
+			Target:        "tapes-kit",
+			OutputDir:     ".qits-tapes-kit",
+			BuildArgs:     args,
 		}, true
 	default:
 		return nil, false

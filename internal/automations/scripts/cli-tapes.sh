@@ -9,6 +9,12 @@ fi
 # A step container is no place for chromium's user-namespace sandbox.
 export VHS_NO_SANDBOX="${VHS_NO_SANDBOX:-true}"
 
+# When the preceding platform IMAGE_BUILD step exported the tapes-kit into the
+# worktree (qits-3750), point tapes/prepare.sh at it so it needs no buildctl.
+if [ -d .qits-tapes-kit ]; then
+  export QITS_TAPES_KIT="$PWD/.qits-tapes-kit"
+fi
+
 # The repository's hook, SOURCED: what it exports (PATH, QITS_URL_*) reaches every tape.
 . ./tapes/prepare.sh
 
@@ -64,5 +70,5 @@ for output in tapes/golden/*.txt tapes/recordings/*.gif; do
   fi
 done
 
-rm -rf "$tapes_dir"
+rm -rf "$tapes_dir" .qits-tapes-kit
 echo "cli-tapes: played $played tape(s)"
