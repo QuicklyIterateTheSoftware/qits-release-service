@@ -308,10 +308,21 @@ type baselineStore struct {
 	client                *http.Client
 }
 
-// do sends one HTTP request to qits-artifacts. Listed in
+// do builds and sends one HTTP request to qits-artifacts. Listed in
 // internal/contracts/contracts_test.go (qits-artifacts publishes no Go golden
 // masters for its blobs API).
-func (b *baselineStore) do(req *http.Request) (*http.Response, error) {
+func (b *baselineStore) do(ctx context.Context, method, target string, body io.Reader, size int64, headers map[string]string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return nil, err
+	}
+	if size >= 0 {
+		req.ContentLength = size
+	}
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	return b.client.Do(req)
 }
 
@@ -340,12 +351,7 @@ func (b *baselineStore) has(ctx context.Context, sha256Hex string) (bool, error)
 			case <-time.After(wait):
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, b.blobURL(sha256Hex), nil)
-		if err != nil {
-			return false, &baselineError{msg: err.Error()}
-		}
-		req.Header.Set("Authorization", "Bearer "+b.token)
-		res, err := b.do(req)
+		res, err := b.do(ctx, http.MethodHead, b.blobURL(sha256Hex), nil, -1, nil)
 		if err != nil {
 			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("HEAD %s: %v", sha256Hex, err)}
 			continue
@@ -369,6 +375,11 @@ func (b *baselineStore) has(ctx context.Context, sha256Hex string) (bool, error)
 
 func (b *baselineStore) upload(ctx context.Context, item StagedBaseline) error {
 	var lastErr error
+	headers := map[string]string{
+		"Content-Type":                        item.MediaType,
+		"X-Artifacts-Meta-git.repository.name": b.repoName,
+		"X-Artifacts-Meta-qits.path":           item.Path,
+	}
 	for _, wait := range baselineRetryWaits {
 		if wait > 0 {
 			select {
@@ -381,17 +392,7 @@ func (b *baselineStore) upload(ctx context.Context, item StagedBaseline) error {
 		if err != nil {
 			return &baselineError{msg: fmt.Sprintf("open staged %s: %v", item.Path, err)}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.uploadURL(), f)
-		if err != nil {
-			f.Close()
-			return &baselineError{msg: err.Error()}
-		}
-		req.ContentLength = item.Size
-		req.Header.Set("Authorization", "Bearer "+b.token)
-		req.Header.Set("Content-Type", item.MediaType)
-		req.Header.Set("X-Artifacts-Meta-git.repository.name", b.repoName)
-		req.Header.Set("X-Artifacts-Meta-qits.path", item.Path)
-		res, err := b.do(req)
+		res, err := b.do(ctx, http.MethodPost, b.uploadURL(), f, item.Size, headers)
 		f.Close()
 		if err != nil {
 			lastErr = &baselineError{transient: true, msg: fmt.Sprintf("upload %s: %v", item.Path, err)}
