@@ -45,12 +45,18 @@ type pipeline struct {
 	// container each started command runs in.
 	pending map[string]system.StepLease
 	started map[string]string
-	// busy counts the commands running in each preparer; need is the
-	// memory each command running in a request's container declared.
-	busy map[string]int
+	// need is the memory each command running in a request's container
+	// declared.
 	need map[string]map[string]int
 	// prepping is the command each request runs in a preparer: one at a
-	// time per request, as the runner runs them.
+	// time per request, as the runner runs them. The commands a preparer
+	// runs are counted from it (preparing).
+	//
+	// All of this is what this process saw, and another process may see a
+	// command end: during a rolling deploy two replicas pass in turns, and
+	// the one that reads a command's exit is not always the one that
+	// started it. prune forgets, on every pass, each command whose step the
+	// store no longer holds under that ref (qits-3876).
 	prepping map[string]string
 	// recovered are the request containers whose running commands' memory
 	// this process read back (recover).
@@ -59,7 +65,7 @@ type pipeline struct {
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
 	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
-		started: map[string]string{}, busy: map[string]int{}, need: map[string]map[string]int{}, prepping: map[string]string{},
+		started: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
 		recovered: map[string]bool{}}
 }
 
@@ -191,7 +197,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		}
 	}
 	p.mu.Lock()
-	if l.Place == PlacePreparer && p.busy[c.ID] >= p.execs {
+	if l.Place == PlacePreparer && p.preparing(c.ID) >= p.execs {
 		p.mu.Unlock()
 		out.Detail = fmt.Sprintf("the preparer runs %d commands; this one waits for its turn", p.execs)
 		return out, nil
@@ -269,7 +275,6 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	delete(p.pending, l.OwnerRef)
 	p.started[l.OwnerRef] = c.ID
 	if l.Place == PlacePreparer {
-		p.busy[c.ID]++
 		p.prepping[l.WorkKey] = l.OwnerRef
 	} else {
 		if p.need[c.ID] == nil {
@@ -346,6 +351,80 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string) err
 	return nil
 }
 
+// preparing counts the commands this process runs in the preparer
+// containerID. The caller holds p.mu.
+func (p *pipeline) preparing(containerID string) int {
+	n := 0
+	for _, ref := range p.prepping {
+		if p.started[ref] == containerID {
+			n++
+		}
+	}
+	return n
+}
+
+// prune forgets every command this process holds (waiting, running in a
+// preparer, or holding memory in a request's container) whose step the
+// store no longer holds under that ref: it ended, was superseded, or was
+// asked for again under a new attempt, and possibly read by another
+// process. Its preparer turn and its memory are given back (done).
+//
+// Without it a process kept a request's preparer turn for a command
+// another replica had read to its end, and every later preparer command
+// of that request waited for that turn for good (qits-3876: qorcs-rr-15,
+// qlana-rr-33 and qplam-rr-23 on workstation from 07:09:56Z on
+// 2026-12-13, as qits-release 2026.1213.70639 rolled out, with their
+// steps LEASED and never started for four hours; qorcs-rr-15's release
+// commit, READY, waited behind one of them for the object store and was
+// never tagged).
+func (p *pipeline) prune(ctx context.Context) error {
+	live, err := p.s.queries().ListLiveSteps(ctx)
+	if err != nil {
+		return err
+	}
+	held := make(map[string]bool, len(live))
+	for _, run := range live {
+		if run.OwnerRef != nil {
+			held[*run.OwnerRef] = true
+		}
+		if run.LeaseID != nil {
+			held[*run.LeaseID] = true
+		}
+	}
+	type command struct{ container, ref string }
+	var gone []command
+	seen := map[string]bool{}
+	forget := func(container, ref string) {
+		if !held[ref] && !seen[ref] && stepOwnerRef.MatchString(ref) {
+			seen[ref] = true
+			gone = append(gone, command{container, ref})
+		}
+	}
+	p.mu.Lock()
+	for ref := range p.pending {
+		if !held[ref] && stepOwnerRef.MatchString(ref) {
+			delete(p.pending, ref)
+		}
+	}
+	for ref, container := range p.started {
+		forget(container, ref)
+	}
+	for _, ref := range p.prepping {
+		forget(p.started[ref], ref)
+	}
+	for container, refs := range p.need {
+		for ref := range refs {
+			forget(container, ref)
+		}
+	}
+	p.mu.Unlock()
+	for _, c := range gone {
+		p.s.log().Info("a command this process held is no longer its step's; its turn and memory are given back", "command", c.ref)
+		p.done(ctx, c.container, c.ref)
+	}
+	return nil
+}
+
 // leaseOf maps a command's state onto a lease's.
 func leaseOf(ref, targetID string, e target.ExecState) system.Lease {
 	l := system.Lease{ID: ref, OwnerRef: ref, TargetID: targetID, SlotType: "RELEASE"}
@@ -370,9 +449,6 @@ func (p *pipeline) done(ctx context.Context, containerID, ref string) {
 	for key, r := range p.prepping {
 		if r == ref {
 			delete(p.prepping, key)
-			if n := p.busy[containerID]; n > 0 {
-				p.busy[containerID] = n - 1
-			}
 		}
 	}
 	had, ok := p.need[containerID][ref]
