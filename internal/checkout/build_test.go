@@ -453,7 +453,12 @@ func TestRerunTheBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.pass()
-	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+	f.through(r.ID, "checkout")
+	for _, name := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
+		if s := f.step(r.ID, checkout.KindFold, name); s.Generation != 2 || s.State != checkout.StepSkipped {
+			t.Fatalf("%s: %+v", name, s)
+		}
+	}
 	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
 		t.Fatalf("%+v", s)
 	}

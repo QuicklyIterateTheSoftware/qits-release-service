@@ -185,33 +185,35 @@ type ReleaseRelease struct {
 }
 
 type ReleaseRequest struct {
-	ID               string
-	RepoID           string
-	ProjectID        string
-	ProjectSlug      *string
-	RepoName         *string
-	ShortSlug        string
-	Number           int64
-	QualifiedID      string
-	FoldBranch       string
-	MainBranch       string
-	State            string
-	QueuedBehind     *string
-	MergedSha        *string
-	Detail           *string
-	Conflict         []byte
-	FoldOwedAt       *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	RefsDeletedAt    *time.Time
-	RefsAttempts     int32
-	RefsDueAt        *time.Time
-	Version          *string
-	Retryable        bool
-	DeployHold       bool
-	DeployHoldBy     *string
-	DeployHoldAt     *time.Time
-	DeployHoldReason *string
+	ID                string
+	RepoID            string
+	ProjectID         string
+	ProjectSlug       *string
+	RepoName          *string
+	ShortSlug         string
+	Number            int64
+	QualifiedID       string
+	FoldBranch        string
+	MainBranch        string
+	State             string
+	QueuedBehind      *string
+	MergedSha         *string
+	Detail            *string
+	Conflict          []byte
+	FoldOwedAt        *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	RefsDeletedAt     *time.Time
+	RefsAttempts      int32
+	RefsDueAt         *time.Time
+	Version           *string
+	Retryable         bool
+	DeployHold        bool
+	DeployHoldBy      *string
+	DeployHoldAt      *time.Time
+	DeployHoldReason  *string
+	AttemptStartedAt  time.Time
+	AttemptFinishedAt *time.Time
 }
 
 type ReleaseRequestFold struct {

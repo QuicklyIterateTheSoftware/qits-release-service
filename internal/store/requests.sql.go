@@ -114,7 +114,7 @@ func (q *Queries) EnsureCounter(ctx context.Context, repoID string) error {
 }
 
 const getProjectRequest = `-- name: GetProjectRequest :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
 where (project_id = $1::text or project_slug = $1::text)
   and (id = $2::text or lower(qualified_id) = lower($2::text))
 order by created_at desc
@@ -158,12 +158,14 @@ func (q *Queries) GetProjectRequest(ctx context.Context, arg GetProjectRequestPa
 		&i.DeployHoldBy,
 		&i.DeployHoldAt,
 		&i.DeployHoldReason,
+		&i.AttemptStartedAt,
+		&i.AttemptFinishedAt,
 	)
 	return i, err
 }
 
 const getRequest = `-- name: GetRequest :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where id = $1
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where id = $1
 `
 
 func (q *Queries) GetRequest(ctx context.Context, id string) (ReleaseRequest, error) {
@@ -197,12 +199,14 @@ func (q *Queries) GetRequest(ctx context.Context, id string) (ReleaseRequest, er
 		&i.DeployHoldBy,
 		&i.DeployHoldAt,
 		&i.DeployHoldReason,
+		&i.AttemptStartedAt,
+		&i.AttemptFinishedAt,
 	)
 	return i, err
 }
 
 const getRequestByQualifiedID = `-- name: GetRequestByQualifiedID :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where repo_id = $1 and lower(qualified_id) = lower($2::text)
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where repo_id = $1 and lower(qualified_id) = lower($2::text)
 `
 
 type GetRequestByQualifiedIDParams struct {
@@ -241,6 +245,8 @@ func (q *Queries) GetRequestByQualifiedID(ctx context.Context, arg GetRequestByQ
 		&i.DeployHoldBy,
 		&i.DeployHoldAt,
 		&i.DeployHoldReason,
+		&i.AttemptStartedAt,
+		&i.AttemptFinishedAt,
 	)
 	return i, err
 }
@@ -339,8 +345,8 @@ func (q *Queries) InsertMove(ctx context.Context, arg InsertMoveParams) error {
 const insertRequest = `-- name: InsertRequest :exec
 insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number,
                              qualified_id, fold_branch, main_branch, state, queued_behind,
-                             fold_owed_at, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+                             fold_owed_at, created_at, updated_at, attempt_started_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14)
 `
 
 type InsertRequestParams struct {
@@ -570,7 +576,7 @@ func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]Relea
 }
 
 const listProjectRequests = `-- name: ListProjectRequests :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
 where project_id = $1::text or project_slug = $1::text
 order by updated_at desc, id
 `
@@ -613,6 +619,8 @@ func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]Re
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -654,7 +662,7 @@ func (q *Queries) ListReposWithStrandedQueue(ctx context.Context, openStates []s
 }
 
 const listRepositoryRequests = `-- name: ListRepositoryRequests :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where repo_id = $1 order by created_at desc, number desc
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where repo_id = $1 order by created_at desc, number desc
 `
 
 // Newest first.
@@ -695,6 +703,8 @@ func (q *Queries) ListRepositoryRequests(ctx context.Context, repoID string) ([]
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -707,7 +717,7 @@ func (q *Queries) ListRepositoryRequests(ctx context.Context, repoID string) ([]
 }
 
 const listRequestsInStates = `-- name: ListRequestsInStates :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
 where repo_id = $1 and state = any($2::text[])
 order by created_at, number
 `
@@ -755,6 +765,8 @@ func (q *Queries) ListRequestsInStates(ctx context.Context, arg ListRequestsInSt
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -767,7 +779,7 @@ func (q *Queries) ListRequestsInStates(ctx context.Context, arg ListRequestsInSt
 }
 
 const listRequestsOwingRefCleanup = `-- name: ListRequestsOwingRefCleanup :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
 where state = any($1::text[]) and refs_deleted_at is null
   and (refs_due_at is null or refs_due_at <= $2::timestamptz)
 order by updated_at, id
@@ -817,6 +829,8 @@ func (q *Queries) ListRequestsOwingRefCleanup(ctx context.Context, arg ListReque
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -829,7 +843,7 @@ func (q *Queries) ListRequestsOwingRefCleanup(ctx context.Context, arg ListReque
 }
 
 const listRequestsQueuedBehind = `-- name: ListRequestsQueuedBehind :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where queued_behind = $1 and state = any($2::text[]) order by created_at
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where queued_behind = $1 and state = any($2::text[]) order by created_at
 `
 
 type ListRequestsQueuedBehindParams struct {
@@ -874,6 +888,8 @@ func (q *Queries) ListRequestsQueuedBehind(ctx context.Context, arg ListRequests
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -976,7 +992,7 @@ func (q *Queries) NextNumber(ctx context.Context, repoID string) (int64, error) 
 }
 
 const openRequestsOfBranch = `-- name: OpenRequestsOfBranch :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_request r
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at from release_request r
 join release_request_source s on s.request_id = r.id
 where r.repo_id = $1 and s.branch = $2::text and r.state = any($3::text[])
 order by r.created_at
@@ -1026,6 +1042,8 @@ func (q *Queries) OpenRequestsOfBranch(ctx context.Context, arg OpenRequestsOfBr
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1038,7 +1056,19 @@ func (q *Queries) OpenRequestsOfBranch(ctx context.Context, arg OpenRequestsOfBr
 }
 
 const oweFold = `-- name: OweFold :exec
-update release_request set fold_owed_at = clock_timestamp() where id = $1
+update release_request
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then clock_timestamp()
+        else attempt_started_at
+    end,
+    attempt_finished_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then null
+        else attempt_finished_at
+    end
+where id = $1
 `
 
 func (q *Queries) OweFold(ctx context.Context, id string) error {
@@ -1047,7 +1077,18 @@ func (q *Queries) OweFold(ctx context.Context, id string) error {
 }
 
 const oweFoldsOfBranch = `-- name: OweFoldsOfBranch :many
-update release_request r set fold_owed_at = clock_timestamp()
+update release_request r
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when r.state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or r.attempt_finished_at is not null
+        then clock_timestamp()
+        else r.attempt_started_at
+    end,
+    attempt_finished_at = case
+        when r.state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or r.attempt_finished_at is not null
+        then null
+        else r.attempt_finished_at
+    end
 where r.repo_id = $1 and r.state = any($2::text[])
   and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = $3::text)
 returning r.id
@@ -1143,7 +1184,7 @@ func (q *Queries) QueuedNextOf(ctx context.Context, ids []string) ([]QueuedNextO
 }
 
 const requestOfFoldBranch = `-- name: RequestOfFoldBranch :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where repo_id = $1 and fold_branch = $2
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where repo_id = $1 and fold_branch = $2
 `
 
 type RequestOfFoldBranchParams struct {
@@ -1182,8 +1223,29 @@ func (q *Queries) RequestOfFoldBranch(ctx context.Context, arg RequestOfFoldBran
 		&i.DeployHoldBy,
 		&i.DeployHoldAt,
 		&i.DeployHoldReason,
+		&i.AttemptStartedAt,
+		&i.AttemptFinishedAt,
 	)
 	return i, err
+}
+
+const restartAttemptIfFinished = `-- name: RestartAttemptIfFinished :exec
+update release_request
+set attempt_started_at = $2::timestamptz,
+    attempt_finished_at = null
+where id = $1
+  and (state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null)
+`
+
+type RestartAttemptIfFinishedParams struct {
+	ID string
+	At time.Time
+}
+
+// Moves attempt_started_at to @at and clears attempt_finished_at when a finished attempt is rerun.
+func (q *Queries) RestartAttemptIfFinished(ctx context.Context, arg RestartAttemptIfFinishedParams) error {
+	_, err := q.db.Exec(ctx, restartAttemptIfFinished, arg.ID, arg.At)
+	return err
 }
 
 const setFreeze = `-- name: SetFreeze :exec
@@ -1261,18 +1323,21 @@ func (q *Queries) SetSourcePriority(ctx context.Context, arg SetSourcePriorityPa
 
 const updateRequest = `-- name: UpdateRequest :exec
 update release_request
-set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7
+set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7,
+    attempt_started_at = $8, attempt_finished_at = $9
 where id = $1
 `
 
 type UpdateRequestParams struct {
-	ID           string
-	State        string
-	Detail       *string
-	Conflict     []byte
-	MergedSha    *string
-	QueuedBehind *string
-	UpdatedAt    time.Time
+	ID                string
+	State             string
+	Detail            *string
+	Conflict          []byte
+	MergedSha         *string
+	QueuedBehind      *string
+	UpdatedAt         time.Time
+	AttemptStartedAt  time.Time
+	AttemptFinishedAt *time.Time
 }
 
 func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) error {
@@ -1284,6 +1349,8 @@ func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) er
 		arg.MergedSha,
 		arg.QueuedBehind,
 		arg.UpdatedAt,
+		arg.AttemptStartedAt,
+		arg.AttemptFinishedAt,
 	)
 	return err
 }

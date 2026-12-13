@@ -14,8 +14,8 @@ select clock_timestamp()::timestamptz as now;
 -- name: InsertRequest :exec
 insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number,
                              qualified_id, fold_branch, main_branch, state, queued_behind,
-                             fold_owed_at, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14);
+                             fold_owed_at, created_at, updated_at, attempt_started_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14);
 
 -- name: GetRequest :one
 select * from release_request where id = $1;
@@ -60,19 +60,51 @@ order by w.repo_id;
 
 -- name: UpdateRequest :exec
 update release_request
-set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7
+set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7,
+    attempt_started_at = $8, attempt_finished_at = $9
 where id = $1;
 
 -- name: OweFold :exec
-update release_request set fold_owed_at = clock_timestamp() where id = $1;
+update release_request
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then clock_timestamp()
+        else attempt_started_at
+    end,
+    attempt_finished_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then null
+        else attempt_finished_at
+    end
+where id = $1;
 
 -- name: OweFoldsOfBranch :many
 -- Owes a fold to every request in the given states that has the branch as a
 -- source, and answers their ids.
-update release_request r set fold_owed_at = clock_timestamp()
+update release_request r
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when r.state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or r.attempt_finished_at is not null
+        then clock_timestamp()
+        else r.attempt_started_at
+    end,
+    attempt_finished_at = case
+        when r.state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or r.attempt_finished_at is not null
+        then null
+        else r.attempt_finished_at
+    end
 where r.repo_id = $1 and r.state = any(@states::text[])
   and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = @branch::text)
 returning r.id;
+
+-- name: RestartAttemptIfFinished :exec
+-- Moves attempt_started_at to @at and clears attempt_finished_at when a finished attempt is rerun.
+update release_request
+set attempt_started_at = @at::timestamptz,
+    attempt_finished_at = null
+where id = $1
+  and (state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null);
 
 -- name: ListOwedFolds :many
 select id from release_request

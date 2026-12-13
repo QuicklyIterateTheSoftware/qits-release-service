@@ -1,0 +1,86 @@
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+type staticToken string
+
+func (t staticToken) Token(context.Context) (string, error) { return string(t), nil }
+
+func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
+	var subscribed atomic.Value
+	var gotAuth atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/events/stream" {
+			http.NotFound(w, r)
+			return
+		}
+		gotAuth.Store(r.Header.Get("Authorization"))
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+		_, msg, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		subscribed.Store(string(msg))
+		// Other app's event should be ignored.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-ci-service"}}`))
+		// Release service's event should wake.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-release-service"}}`))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	woke := make(chan struct{}, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Watch(ctx, WatchOptions{
+			EventsURL:      srv.URL,
+			Tokens:         staticToken("tok-123"),
+			OwnerApp:       "qits-release-service",
+			InitialBackoff: 50 * time.Millisecond,
+			OnWake:         func() { woke <- struct{}{} },
+		})
+	}()
+
+	select {
+	case <-woke:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Watch did not wake on matching TargetExecChanged")
+	}
+	select {
+	case <-woke:
+		t.Fatal("Watch woke more than once (should ignore other ownerApp)")
+	case <-time.After(150 * time.Millisecond):
+	}
+	cancel()
+	<-done
+
+	if gotAuth.Load() != "Bearer tok-123" {
+		t.Fatalf("auth header = %v, want Bearer tok-123", gotAuth.Load())
+	}
+	var sub struct {
+		Subscribe []string `json:"subscribe"`
+	}
+	if err := json.Unmarshal([]byte(subscribed.Load().(string)), &sub); err != nil {
+		t.Fatalf("bad subscribe frame: %v", err)
+	}
+	if len(sub.Subscribe) != 2 || sub.Subscribe[0] != NameTargetLeaseChanged || sub.Subscribe[1] != NameTargetExecChanged {
+		t.Fatalf("subscribe = %v", sub.Subscribe)
+	}
+}

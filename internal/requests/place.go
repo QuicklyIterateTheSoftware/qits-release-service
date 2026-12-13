@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
@@ -721,12 +722,44 @@ func (s *Service) participate(ctx context.Context, q *store.Queries, id string, 
 	return q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *principal})
 }
 
+// isAttemptFinish reports whether state concludes a release attempt ($finish):
+// a rejection, conflict, missing source, release failure, withdrawal or
+// finalization. A subsequent commit, rerun or retry starts a fresh attempt
+// ($start) at that new event point.
+func isAttemptFinish(state string) bool {
+	switch state {
+	case Rejected, Conflicted, SourceMissing, Failed, Withdrawn, Finalized:
+		return true
+	}
+	return false
+}
+
+// applyAttemptTiming updates after's AttemptStartedAt and AttemptFinishedAt on
+// a state transition at instant at.
+func applyAttemptTiming(before, after *store.ReleaseRequest, at time.Time) {
+	if before.State == after.State {
+		return
+	}
+	if isAttemptFinish(after.State) {
+		after.AttemptFinishedAt = &at
+		return
+	}
+	if before.State == Queued || isAttemptFinish(before.State) || before.AttemptFinishedAt != nil {
+		if before.State == Queued || after.AttemptFinishedAt != nil {
+			after.AttemptStartedAt = at
+			after.AttemptFinishedAt = nil
+		}
+	}
+}
+
 // save writes after over before, and announces a state that moved.
 func (s *Service) save(ctx context.Context, q *store.Queries, before, after store.ReleaseRequest, box *outbox) error {
 	after.UpdatedAt = now()
+	applyAttemptTiming(&before, &after, after.UpdatedAt)
 	if err := q.UpdateRequest(ctx, store.UpdateRequestParams{
 		ID: after.ID, State: after.State, Detail: after.Detail, Conflict: after.Conflict,
 		MergedSha: after.MergedSha, QueuedBehind: after.QueuedBehind, UpdatedAt: after.UpdatedAt,
+		AttemptStartedAt: after.AttemptStartedAt, AttemptFinishedAt: after.AttemptFinishedAt,
 	}); err != nil {
 		return err
 	}

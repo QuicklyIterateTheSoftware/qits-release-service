@@ -565,6 +565,78 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 	return i, err
 }
 
+const lastGoodCliStepOfRequest = `-- name: LastGoodCliStepOfRequest :one
+select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id from release_step_run r
+join release_pipeline p on p.worktree_id = r.worktree_id and p.generation = r.generation
+where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
+  and p.cli_version is not distinct from (
+      select p2.cli_version from release_pipeline p2
+      where p2.worktree_id = $5 and p2.generation = $6
+  )
+order by r.id desc
+limit 1
+`
+
+type LastGoodCliStepOfRequestParams struct {
+	RequestID  string
+	Phase      string
+	Step       string
+	Digest     string
+	WorktreeID int64
+	Generation int64
+}
+
+// Any worktree of the request that already fetched the exact same CLI version onto the volume.
+func (q *Queries) LastGoodCliStepOfRequest(ctx context.Context, arg LastGoodCliStepOfRequestParams) (ReleaseStepRun, error) {
+	row := q.db.QueryRow(ctx, lastGoodCliStepOfRequest,
+		arg.RequestID,
+		arg.Phase,
+		arg.Step,
+		arg.Digest,
+		arg.WorktreeID,
+		arg.Generation,
+	)
+	var i ReleaseStepRun
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Position,
+		&i.Phase,
+		&i.Step,
+		&i.Owner,
+		&i.Sha,
+		&i.Digest,
+		&i.State,
+		&i.OwnerRef,
+		&i.LeaseID,
+		&i.Attempt,
+		&i.ExitCode,
+		&i.OomKilled,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+		&i.CredentialID,
+		&i.Failure,
+		&i.LogTail,
+		&i.MemoryMb,
+		&i.TargetID,
+		&i.Nonce,
+		&i.GrantedAt,
+		&i.StartTimeouts,
+		&i.TimeoutSeconds,
+		&i.TokenExpiresAt,
+		&i.TokenRenewals,
+		&i.ExitedAt,
+		&i.SourceDigest,
+		&i.JobID,
+	)
+	return i, err
+}
+
 const lastGoodStep = `-- name: LastGoodStep :one
 select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 'SUCCEEDED'
@@ -586,6 +658,71 @@ func (q *Queries) LastGoodStep(ctx context.Context, arg LastGoodStepParams) (Rel
 		arg.Phase,
 		arg.Step,
 		arg.Digest,
+	)
+	var i ReleaseStepRun
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Position,
+		&i.Phase,
+		&i.Step,
+		&i.Owner,
+		&i.Sha,
+		&i.Digest,
+		&i.State,
+		&i.OwnerRef,
+		&i.LeaseID,
+		&i.Attempt,
+		&i.ExitCode,
+		&i.OomKilled,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+		&i.CredentialID,
+		&i.Failure,
+		&i.LogTail,
+		&i.MemoryMb,
+		&i.TargetID,
+		&i.Nonce,
+		&i.GrantedAt,
+		&i.StartTimeouts,
+		&i.TimeoutSeconds,
+		&i.TokenExpiresAt,
+		&i.TokenRenewals,
+		&i.ExitedAt,
+		&i.SourceDigest,
+		&i.JobID,
+	)
+	return i, err
+}
+
+const lastGoodStepOfRequestAtSha = `-- name: LastGoodStepOfRequestAtSha :one
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
+where request_id = $1 and phase = $2 and step = $3 and digest = $4 and sha = $5 and state = 'SUCCEEDED'
+order by id desc
+limit 1
+`
+
+type LastGoodStepOfRequestAtShaParams struct {
+	RequestID string
+	Phase     string
+	Step      string
+	Digest    string
+	Sha       string
+}
+
+// Any worktree of the request that already succeeded on this exact step, digest and commit.
+func (q *Queries) LastGoodStepOfRequestAtSha(ctx context.Context, arg LastGoodStepOfRequestAtShaParams) (ReleaseStepRun, error) {
+	row := q.db.QueryRow(ctx, lastGoodStepOfRequestAtSha,
+		arg.RequestID,
+		arg.Phase,
+		arg.Step,
+		arg.Digest,
+		arg.Sha,
 	)
 	var i ReleaseStepRun
 	err := row.Scan(
@@ -1305,7 +1442,7 @@ func (q *Queries) ListVolumesOfEndedRequests(ctx context.Context, openStates []s
 }
 
 const listVolumesToSync = `-- name: ListVolumesToSync :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at from release_volume v
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at from release_volume v
 join release_request r on r.id = v.request_id
 where v.state = 'HELD' and r.state = any($1::text[])
   and r.merged_sha is not null and r.merged_sha is distinct from v.synced_sha
@@ -1357,6 +1494,8 @@ func (q *Queries) ListVolumesToSync(ctx context.Context, states []string) ([]Lis
 			&i.ReleaseRequest.DeployHoldBy,
 			&i.ReleaseRequest.DeployHoldAt,
 			&i.ReleaseRequest.DeployHoldReason,
+			&i.ReleaseRequest.AttemptStartedAt,
+			&i.ReleaseRequest.AttemptFinishedAt,
 			&i.ReleaseVolume.RequestID,
 			&i.ReleaseVolume.WorkKey,
 			&i.ReleaseVolume.State,

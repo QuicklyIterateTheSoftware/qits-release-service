@@ -223,7 +223,7 @@ func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams
 }
 
 const listFoldWorktrees = `-- name: ListFoldWorktrees :many
-select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason from release_worktree w
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at from release_worktree w
 join release_request r on r.id = w.request_id
 where w.kind = 'FOLD' and w.state <> 'LEFT' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
   and r.state in ('FOLDED', 'REJECTED', 'READY')
@@ -288,6 +288,8 @@ func (q *Queries) ListFoldWorktrees(ctx context.Context) ([]ListFoldWorktreesRow
 			&i.ReleaseRequest.DeployHoldBy,
 			&i.ReleaseRequest.DeployHoldAt,
 			&i.ReleaseRequest.DeployHoldReason,
+			&i.ReleaseRequest.AttemptStartedAt,
+			&i.ReleaseRequest.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -437,7 +439,7 @@ func (q *Queries) ListOverrides(ctx context.Context, requestID string) ([]Releas
 }
 
 const listProjectRequestsInStates = `-- name: ListProjectRequestsInStates :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where project_id = $1 and state = any($2::text[]) order by created_at, id
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where project_id = $1 and state = any($2::text[]) order by created_at, id
 `
 
 type ListProjectRequestsInStatesParams struct {
@@ -483,6 +485,8 @@ func (q *Queries) ListProjectRequestsInStates(ctx context.Context, arg ListProje
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -495,7 +499,7 @@ func (q *Queries) ListProjectRequestsInStates(ctx context.Context, arg ListProje
 }
 
 const listRequestsToEvaluate = `-- name: ListRequestsToEvaluate :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason from release_request where state = any($1::text[]) and merged_sha is not null order by updated_at, id limit 500
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request where state = any($1::text[]) and merged_sha is not null order by updated_at, id limit 500
 `
 
 // The requests whose gates are read again on a pass.
@@ -536,6 +540,8 @@ func (q *Queries) ListRequestsToEvaluate(ctx context.Context, states []string) (
 			&i.DeployHoldBy,
 			&i.DeployHoldAt,
 			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -683,14 +689,18 @@ func (q *Queries) RequirementsRead(ctx context.Context, arg RequirementsReadPara
 }
 
 const setRequestState = `-- name: SetRequestState :exec
-update release_request set state = $2, detail = $3, updated_at = $4 where id = $1
+update release_request
+set state = $2, detail = $3, updated_at = $4, attempt_started_at = $5, attempt_finished_at = $6
+where id = $1
 `
 
 type SetRequestStateParams struct {
-	ID        string
-	State     string
-	Detail    *string
-	UpdatedAt time.Time
+	ID                string
+	State             string
+	Detail            *string
+	UpdatedAt         time.Time
+	AttemptStartedAt  time.Time
+	AttemptFinishedAt *time.Time
 }
 
 func (q *Queries) SetRequestState(ctx context.Context, arg SetRequestStateParams) error {
@@ -699,6 +709,8 @@ func (q *Queries) SetRequestState(ctx context.Context, arg SetRequestStateParams
 		arg.State,
 		arg.Detail,
 		arg.UpdatedAt,
+		arg.AttemptStartedAt,
+		arg.AttemptFinishedAt,
 	)
 	return err
 }

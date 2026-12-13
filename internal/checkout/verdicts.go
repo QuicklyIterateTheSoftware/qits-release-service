@@ -111,7 +111,7 @@ func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps
 		case run.Sha != sha:
 			passed = false
 		case run.State == StepSucceeded:
-		case run.State == StepSkipped && (run.Phase == string(dsl.Dependencies) || (run.Phase == string(dsl.Build) && slices.Equal(step.CheckOutputs, []string{"cli-tapes"}))):
+		case run.State == StepSkipped && (run.Phase == string(dsl.Dependencies) || isOriginCheck(run.Phase, run.Step) || (run.Phase == string(dsl.Build) && slices.Equal(step.CheckOutputs, []string{"cli-tapes"}))):
 		case run.State == StepOwed:
 			passed = false
 			if owed == nil {
@@ -172,7 +172,11 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if w.State != Ready && w.State != Failed {
 		return fmt.Errorf("%w: its fold worktree is %s", ErrNotRerunnable, w.State)
 	}
-	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
+	at := s.now()
+	if err := q.RestartAttemptIfFinished(ctx, store.RestartAttemptIfFinishedParams{ID: r.ID, At: at}); err != nil {
+		return err
+	}
+	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: at})
 	if err != nil {
 		return err
 	}

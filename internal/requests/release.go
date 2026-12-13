@@ -1202,8 +1202,12 @@ func (s *Service) moveState(ctx context.Context, q *store.Queries, before, after
 		return nil
 	}
 	after.UpdatedAt = now()
-	n, err := q.SetRequestStateFrom(ctx, store.SetRequestStateFromParams{ID: after.ID, State: after.State, Detail: after.Detail,
-		UpdatedAt: after.UpdatedAt, FromState: before.State})
+	applyAttemptTiming(&before, &after, after.UpdatedAt)
+	n, err := q.SetRequestStateFrom(ctx, store.SetRequestStateFromParams{
+		ID: after.ID, State: after.State, Detail: after.Detail, UpdatedAt: after.UpdatedAt,
+		AttemptStartedAt: after.AttemptStartedAt, AttemptFinishedAt: after.AttemptFinishedAt,
+		FromState: before.State,
+	})
 	if err != nil {
 		return err
 	}

@@ -148,19 +148,28 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 	return s.settle(ctx, w)
 }
 
+// isOriginCheck reports whether (phase, step) is one of the platform's
+// three read-only checkout origin checks. They inspect committed files and
+// do not mutate the shared git object store on fold/source/automation
+// worktrees, so they never need the store lock and can be skipped when
+// another worktree of the same request already passed them at the same SHA.
+func isOriginCheck(phase, step string) bool {
+	if phase != string(dsl.Checkout) {
+		return false
+	}
+	switch step {
+	case "check lockfile origins", "check migration versions", "check go module origins":
+		return true
+	}
+	return false
+}
+
 // writesStore says whether a step writes the request's object store on
-// the volume: every step of the checkout phase (the platform's checkout
-// makes the store, fetches into it, adds and moves worktrees and checks
-// the store, putting back what it does not expect; the archetype's and the
-// repository's checkout steps may write it too); the release worktree has
-// a checkout phase of its own. A request runs one such step at a time (qits-3377): the first
-// checkout makes the store and fetches the history, the next fetches only
-// what it lacks, and one step's check of the store never meets another's
-// worktree half made. Build, dependency and automation steps are not held
-// back: they make no worktree, and the check leaves git's own lock files
-// in place (internal/dsl/platform/checkout.sh).
+// the volume: checkout itself and any declared submodule checkout steps
+// mutate the shared git store, whereas the platform's three read-only
+// origin checks do not and may run concurrently across worktrees.
 func writesStore(run store.ReleaseStepRun) bool {
-	return run.Phase == string(dsl.Checkout)
+	return run.Phase == string(dsl.Checkout) && !isOriginCheck(run.Phase, run.Step)
 }
 
 // storeHolder is the step of run's request, on another worktree, that
@@ -824,10 +833,38 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 	return s.setWorktree(ctx, w)
 }
 
-// unchanged says whether a dependency step can be skipped: it succeeded in
-// this worktree doing what it does now, and no file its key names changed
-// since that commit. A githost that cannot say runs the step.
+// unchanged says whether a step can be skipped:
+//   - a read-only checkout origin check that already succeeded on any worktree
+//     of this request at the exact same commit (never skipped on a release
+//     worktree, where migration-versions also compares against main);
+//   - the volume-shared qits CLI fetch when another worktree of this request
+//     already fetched the same CLI version onto the volume;
+//   - a dependency step that succeeded in this worktree doing what it does now
+//     with no key file changed since that commit.
 func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, string, error) {
+	if isOriginCheck(run.Phase, run.Step) && w.Kind != KindRelease {
+		_, err := s.queries().LastGoodStepOfRequestAtSha(ctx, store.LastGoodStepOfRequestAtShaParams{
+			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Sha: run.Sha,
+		})
+		if err == nil {
+			return true, "Skipped: already verified on this commit in another worktree.", nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, "", err
+		}
+	}
+	if step.Phase == dsl.Dependencies && run.Step == dsl.CliStepName {
+		_, err := s.queries().LastGoodCliStepOfRequest(ctx, store.LastGoodCliStepOfRequestParams{
+			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest,
+			WorktreeID: w.ID, Generation: w.Generation,
+		})
+		if err == nil {
+			return true, "Skipped: the qits CLI is already fetched on this request's volume.", nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, "", err
+		}
+	}
 	if step.Phase != dsl.Dependencies || len(step.Key) == 0 {
 		return false, "", nil
 	}

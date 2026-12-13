@@ -180,6 +180,9 @@ type Service struct {
 	StartTimeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED
+	// so the automations loop wakes without waiting for its next tick.
+	OnWorktreeSettled func()
 
 	mu    sync.Mutex
 	pipe  *pipeline

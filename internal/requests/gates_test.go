@@ -564,7 +564,7 @@ func TestTheUpstreamGate(t *testing.T) {
 	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, alice)
 	refusal(t, err, http.StatusConflict, "not waiting")
 	// A READY upstream request is in flight as well.
-	if err := store.New(s.DB).SetRequestState(ctx, store.SetRequestStateParams{ID: up.Request.ID, State: requests.Ready, UpdatedAt: time.Now()}); err != nil {
+	if err := store.New(s.DB).SetRequestState(ctx, store.SetRequestStateParams{ID: up.Request.ID, State: requests.Ready, UpdatedAt: time.Now(), AttemptStartedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	w := refold(t, s, gh, v, "ticket/qits-1")
@@ -586,14 +586,14 @@ func TestTheLastHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := open(t, s, branch(gh, "ticket/qits-2")).Request
-	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Ready, UpdatedAt: time.Now()}); err != nil {
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Ready, UpdatedAt: time.Now(), AttemptStartedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	verdict(t, s, w, requests.VerdictGreen, "")
 	if w = evaluate(t, s, w); w.State != requests.Folded || !strings.Contains(text(w.Detail), "ci-rr-1") {
 		t.Fatalf("%s %s", w.State, text(w.Detail))
 	}
-	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Withdrawn, UpdatedAt: time.Now()}); err != nil {
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: v.ID, State: requests.Withdrawn, UpdatedAt: time.Now(), AttemptStartedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.OweFold(ctx, w.ID); err != nil {
@@ -694,5 +694,45 @@ func TestSameProjectGoldenMastersNeedsNoContractApproval(t *testing.T) {
 	v = evaluate(t, s, v)
 	if len(v.ApprovalRequirements) != 0 || v.State != requests.Ready {
 		t.Fatalf("expected no contract requirement for same-project consumer: state=%s reqs=%+v", v.State, v.ApprovalRequirements)
+	}
+}
+
+// Attempt timing tracks $start -> $finish: a rejection sets AttemptFinishedAt,
+// and a subsequent commit moves AttemptStartedAt forward and clears AttemptFinishedAt.
+func TestAttemptTimingLifecycle(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if v.AttemptStartedAt == "" || v.AttemptFinishedAt != nil {
+		t.Fatalf("initial attempt timing: start=%q finish=%v", v.AttemptStartedAt, v.AttemptFinishedAt)
+	}
+	firstStart, err := time.Parse(time.RFC3339Nano, v.AttemptStartedAt)
+	if err != nil {
+		t.Fatalf("parse initial start: %v", err)
+	}
+	verdict(t, s, v, requests.VerdictRed, "STEP_FAILED")
+	v = evaluate(t, s, v)
+	if v.State != requests.Rejected || v.AttemptFinishedAt == nil {
+		t.Fatalf("after rejection: state=%s finish=%v", v.State, v.AttemptFinishedAt)
+	}
+	rejectedAt, err := time.Parse(time.RFC3339Nano, *v.AttemptFinishedAt)
+	if err != nil || rejectedAt.Before(firstStart) {
+		t.Fatalf("rejectedAt=%v firstStart=%v err=%v", rejectedAt, firstStart, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	// A new commit on the branch owes a fold, moving $start to the new event point.
+	gh.PushFiles(repo, "ticket/qits-1", "fix.txt")
+	if err := s.BranchMoved(ctx, repo, "ticket/qits-1"); err != nil {
+		t.Fatal(err)
+	}
+	v2, err := s.Get(ctx, repo, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v2.AttemptFinishedAt != nil {
+		t.Fatalf("expected attemptFinishedAt cleared after new commit, got %v", *v2.AttemptFinishedAt)
+	}
+	secondStart, err := time.Parse(time.RFC3339Nano, v2.AttemptStartedAt)
+	if err != nil || !secondStart.After(rejectedAt) {
+		t.Fatalf("secondStart=%v want > rejectedAt=%v (err=%v)", secondStart, rejectedAt, err)
 	}
 }

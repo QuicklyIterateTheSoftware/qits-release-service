@@ -37,8 +37,10 @@ type View struct {
 	FeatureFreeze           FreezeView    `json:"featureFreeze"`
 	Participants            []string      `json:"participants"`
 	SourceMoves             []MoveView    `json:"sourceMoves"`
-	CreatedAt               string        `json:"createdAt"`
-	UpdatedAt               string        `json:"updatedAt"`
+	CreatedAt         string  `json:"createdAt"`
+	UpdatedAt         string  `json:"updatedAt"`
+	AttemptStartedAt  string  `json:"attemptStartedAt"`
+	AttemptFinishedAt *string `json:"attemptFinishedAt"`
 
 	// The fold's gates and approval (qits-3377), the Java DTO's names.
 	QualityGates         []QualityGateView `json:"qualityGates"`
@@ -397,6 +399,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			BackingBranch: r.FoldBranch, MergedSha: r.MergedSha, State: r.State, Detail: r.Detail,
 			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]), SourceMoves: []MoveView{},
 			CreatedAt: events.Instant(r.CreatedAt), UpdatedAt: events.Instant(r.UpdatedAt),
+			AttemptStartedAt: events.Instant(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
 		}
 		if r.QueuedBehind != nil {
 			if name, ok := qualified[*r.QueuedBehind]; ok {

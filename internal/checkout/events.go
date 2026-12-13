@@ -39,7 +39,8 @@ func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 // new fold moves the worktrees, without waiting for the next tick.
 type KickingBus struct {
 	events.Bus
-	Checkout *Service
+	Checkout    *Service
+	Automations interface{ Kick() }
 }
 
 // Publish publishes e, then kicks on a request change.
@@ -47,6 +48,9 @@ func (b KickingBus) Publish(ctx context.Context, e eventstream.Event) (string, e
 	id, err := b.Bus.Publish(ctx, e)
 	if strings.HasSuffix(e.Name, events.NameStateChanged) || strings.HasSuffix(e.Name, events.NameChanged) {
 		b.Checkout.Kick()
+		if b.Automations != nil {
+			b.Automations.Kick()
+		}
 	}
 	return id, err
 }

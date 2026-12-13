@@ -128,6 +128,25 @@ where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 
 order by id desc
 limit 1;
 
+-- name: LastGoodStepOfRequestAtSha :one
+-- Any worktree of the request that already succeeded on this exact step, digest and commit.
+select * from release_step_run
+where request_id = $1 and phase = $2 and step = $3 and digest = $4 and sha = $5 and state = 'SUCCEEDED'
+order by id desc
+limit 1;
+
+-- name: LastGoodCliStepOfRequest :one
+-- Any worktree of the request that already fetched the exact same CLI version onto the volume.
+select r.* from release_step_run r
+join release_pipeline p on p.worktree_id = r.worktree_id and p.generation = r.generation
+where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
+  and p.cli_version is not distinct from (
+      select p2.cli_version from release_pipeline p2
+      where p2.worktree_id = @worktree_id and p2.generation = @generation
+  )
+order by r.id desc
+limit 1;
+
 -- name: ListStepRuns :many
 -- A request's step runs, newest first.
 select * from release_step_run where request_id = $1 order by id desc limit 1000;

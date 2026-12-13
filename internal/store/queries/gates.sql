@@ -109,7 +109,9 @@ select * from release_request where project_id = $1 and state = any(@states::tex
 select * from release_request where state = any(@states::text[]) and merged_sha is not null order by updated_at, id limit 500;
 
 -- name: SetRequestState :exec
-update release_request set state = $2, detail = $3, updated_at = $4 where id = $1;
+update release_request
+set state = $2, detail = $3, updated_at = $4, attempt_started_at = $5, attempt_finished_at = $6
+where id = $1;
 
 -- name: ListNoticesAt :many
 -- The requirements announced on one fold.

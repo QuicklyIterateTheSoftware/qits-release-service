@@ -356,9 +356,16 @@ func (f *fakeSystem) stop() {
 	f.steps.Wait()
 }
 
-// writesStore says whether l runs a step of the checkout phase.
+// writesStore says whether l runs a store-mutating step of the checkout phase
+// (excluding the three read-only origin checks).
 func writesStore(l system.StepLease) bool {
-	return strings.Contains(l.Env["QITS_RELEASE_STEP"], "prologue: checkout/")
+	s := l.Env["QITS_RELEASE_STEP"]
+	if !strings.Contains(s, "prologue: checkout/") {
+		return false
+	}
+	return !strings.Contains(s, "prologue: checkout/check lockfile origins") &&
+		!strings.Contains(s, "prologue: checkout/check migration versions") &&
+		!strings.Contains(s, "prologue: checkout/check go module origins")
 }
 
 // stepEnv is the environment a step process starts with, as the tools

@@ -46,7 +46,9 @@ update release_request set version = $2, retryable = $3 where id = $1 and state 
 
 -- name: SetRequestStateFrom :execrows
 -- A state change of the release, only from the state its writer read.
-update release_request set state = $2, detail = $3, updated_at = $4 where id = $1 and state = @from_state;
+update release_request
+set state = $2, detail = $3, updated_at = $4, attempt_started_at = $5, attempt_finished_at = $6
+where id = $1 and state = @from_state;
 
 -- name: SetDeployHoldFrom :execrows
 -- The deploy hold route: only while the request stands at the state its

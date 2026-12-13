@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -116,6 +117,9 @@ type Service struct {
 	Registries func() (registry, mirror string)
 	// Events publishes each row's change (ReleaseRequestAutomationChanged).
 	Events *events.Publisher
+
+	kick chan struct{}
+	once sync.Once
 }
 
 // changed publishes a's row as it now stands, its detail redacted.
@@ -228,7 +232,7 @@ func driveOrder(live []store.ListLiveAutomationsRow) {
 	})
 }
 
-// Run passes every interval until ctx ends.
+// Run passes every interval, and at once when Kick is called, until ctx ends.
 func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -240,8 +244,22 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.kicks():
 		}
 	}
+}
+
+// Kick asks Run to pass now.
+func (s *Service) Kick() {
+	select {
+	case s.kicks() <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) kicks() chan struct{} {
+	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
+	return s.kick
 }
 
 var errGithost = errors.New("the githost could not be read")

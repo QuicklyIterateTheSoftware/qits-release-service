@@ -241,10 +241,22 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	co.Reports = checkout.UnsentReports{}
 	co.Events = &events.Publisher{Bus: bus, Log: log}
 	au.Events = co.Events
-	// A request change kicks the standing checkout: a new request gets its
-	// volume, a new fold moves its worktrees, at once.
-	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co}, Log: log}
+	// A request change kicks the standing checkout and automations: a new
+	// request gets its volume, a new fold moves its worktrees and decides its
+	// automations, at once.
+	co.OnWorktreeSettled = au.Kick
+	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log}
 	go bus.Run(ctx)
+	go events.Watch(ctx, events.WatchOptions{
+		Domain:   cfg.Domain,
+		Tokens:   tokens,
+		OwnerApp: Publisher,
+		Logger:   log,
+		OnWake: func() {
+			co.Kick()
+			au.Kick()
+		},
+	})
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
 	go au.Run(ctx, cfg.StepInterval)

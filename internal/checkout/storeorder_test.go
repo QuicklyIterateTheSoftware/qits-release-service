@@ -43,15 +43,13 @@ func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 	}
 	f.pass()
 	f.exit(r.ID, firstKind, "checkout", 0, false)
-	// The first worktree's checkout phase goes on; the second still waits.
-	if s := f.step(r.ID, secondKind, "checkout"); s.State != checkout.StepQueued {
-		t.Fatalf("%+v", s)
+	// The first worktree's checkout step ended; its read-only origin checks run
+	// concurrently with the second worktree's checkout step.
+	if s := f.step(r.ID, secondKind, "checkout"); s.State != checkout.StepLeased {
+		t.Fatalf("the second checkout did not start once the first checkout step ended: %+v%s", s, f.describe())
 	}
 	for _, name := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, firstKind, name, 0, false)
-	}
-	if s := f.step(r.ID, secondKind, "checkout"); s.State != checkout.StepLeased {
-		t.Fatalf("the second checkout did not start once the first ended: %+v%s", s, f.describe())
 	}
 	// The first worktree's dependency step runs beside the second checkout.
 	if s := f.step(r.ID, firstKind, "fetch"); s.State != checkout.StepLeased {

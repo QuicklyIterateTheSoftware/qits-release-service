@@ -336,6 +336,9 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		return err
 	}
 	s.worktreeChanged(ctx, w)
+	if s.OnWorktreeSettled != nil && (w.State == Ready || w.State == Failed) {
+		s.OnWorktreeSettled()
+	}
 	return nil
 }
 
@@ -467,6 +470,9 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 		return err
 	}
 	s.worktreeChanged(ctx, w)
+	if s.OnWorktreeSettled != nil && (w.State == Ready || w.State == Failed) {
+		s.OnWorktreeSettled()
+	}
 	return nil
 }
 

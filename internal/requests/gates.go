@@ -340,7 +340,11 @@ func (s *Service) saveState(ctx context.Context, q *store.Queries, before, after
 		return nil
 	}
 	after.UpdatedAt = now()
-	if err := q.SetRequestState(ctx, store.SetRequestStateParams{ID: after.ID, State: after.State, Detail: after.Detail, UpdatedAt: after.UpdatedAt}); err != nil {
+	applyAttemptTiming(&before, &after, after.UpdatedAt)
+	if err := q.SetRequestState(ctx, store.SetRequestStateParams{
+		ID: after.ID, State: after.State, Detail: after.Detail, UpdatedAt: after.UpdatedAt,
+		AttemptStartedAt: after.AttemptStartedAt, AttemptFinishedAt: after.AttemptFinishedAt,
+	}); err != nil {
 		return err
 	}
 	if before.State == after.State {
