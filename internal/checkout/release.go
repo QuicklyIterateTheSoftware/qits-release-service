@@ -36,6 +36,12 @@ type ReleaseReads interface {
 	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)
 }
 
+// rawGithost is a Githost that reads raw bytes (so binary files inside a Go
+// module's testdata bind cleanly). *githost.Client is one.
+type rawGithost interface {
+	Raw(ctx context.Context, repoID, rev, path string) ([]byte, error)
+}
+
 // Publish runs the publish phase of a tagged release and says how it
 // stands (requests.PublishPhase). Before anything runs, the tag must stand
 // at the release commit, and every artifact the tag's release.yml declares
@@ -294,7 +300,7 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 		}
 	}
 	err = publish.Bind(&m, func(p string) ([]byte, error) {
-		b, err := s.file(ctx, r.RepoID, sha, p)
+		b, err := s.raw(ctx, r.RepoID, sha, p)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, p, short(sha), err)
 		}
@@ -303,6 +309,22 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 	m.CommitSha = sha
 	m.Repository = text(r.RepoName)
 	return m, blocked, tree, err
+}
+
+// raw reads one file's exact bytes at a commit (binary or text); nil when it
+// is not there. Falls back to text File when Githost has no Raw method.
+func (s *Service) raw(ctx context.Context, repoID, sha, path string) ([]byte, error) {
+	if g, ok := s.Githost.(rawGithost); ok {
+		b, err := g.Raw(ctx, repoID, sha, path)
+		if errors.Is(err, githost.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, path, sha, err)
+		}
+		return b, nil
+	}
+	return s.file(ctx, repoID, sha, path)
 }
 
 // noPackageArtifacts reports whether a release worktree's tag declares no

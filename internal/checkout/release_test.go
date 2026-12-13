@@ -2,9 +2,13 @@ package checkout_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -615,5 +619,69 @@ func TestSystemImageBuildsBindsManifestWithDockerAndPacts(t *testing.T) {
 	}
 	if len(m.Artifacts) != 1 || m.Artifacts[0].ContractKind != publish.ContractKindPacts || len(m.Artifacts[0].Tag) != 1 {
 		t.Fatalf("expected 1 bound pact artifact, got: %+v", m.Artifacts)
+	}
+}
+
+type binaryRejectingGithost struct {
+	*gitGithost
+}
+
+func (g binaryRejectingGithost) File(ctx context.Context, repoID, rev, path string) (string, error) {
+	if strings.HasSuffix(path, ".bin") {
+		return "", fmt.Errorf("githost: %s at %s is binary", path, rev)
+	}
+	return g.gitGithost.File(ctx, repoID, rev, path)
+}
+
+func (g binaryRejectingGithost) Raw(_ context.Context, repoID, rev, path string) ([]byte, error) {
+	if err := g.fail(); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("git", "-C", g.repo.Bare(), "show", rev+":"+path)
+	cmd.Env = gitserver.Env(g.t)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, githost.ErrNotFound
+	}
+	return out, nil
+}
+
+// Binding a Go module's manifest must read raw bytes so binary files inside
+// the module (such as testdata/*.bin) do not trip githost's text-only File API.
+func TestPublishManifestBindsBinaryFilesViaRaw(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Githost = binaryRejectingGithost{gitGithost: f.gh}
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", goRelease)
+	f.repo.Commit(r.FoldBranch, "golib/go.mod", "module qits.example.org/qits-x\n\ngo 1.27\n")
+	binPayload := string([]byte{0x00, 0x01, 0x02, 0xff, 'o', 'k'})
+	sha := f.fold(r, requests.Released, map[string]string{
+		"golib/x.go":                "package x\n",
+		"golib/testdata/client.bin": binPayload,
+	})
+	rel := f.released(r, sha, true)
+
+	var stageManifest string
+	f.until("stage artifacts lease receives bound manifest with binary file", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range f.sys.leaseList() {
+			if raw := l.Env[publish.EnvManifest]; raw != "" {
+				stageManifest = raw
+				return true
+			}
+		}
+		return false
+	})
+	m, err := publish.ParseManifest(stageManifest)
+	if err != nil {
+		t.Fatalf("ParseManifest failed: %v", err)
+	}
+	wantSum := sha256.Sum256([]byte(binPayload))
+	if got := m.Artifacts[0].Tag["testdata/client.bin"]; got != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("binary file digest = %q, want %x", got, wantSum)
 	}
 }
