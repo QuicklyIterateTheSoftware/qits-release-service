@@ -272,6 +272,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if in.HasDaemonSbom {
 			s := platformStep(Publish, ExportDaemonSbomStep, "", 5400)
 			s.Buildkit = true
+			s.OutputDir = in.DaemonSbomDir
 			s.MemoryMB, s.LimitMB = 4000, 4000
 			out = append(out, s)
 		}

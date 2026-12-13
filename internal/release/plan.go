@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 
@@ -84,7 +85,9 @@ func (p Plan) Content() map[string]string {
 
 // Input is what a plan is made for.
 type Input struct {
-	RepoID      string
+	RepoID string
+	// RepoName names the repository in a refusal; "" for its id.
+	RepoName    string
 	QualifiedID string
 	FoldSha     string
 	// At stamps the version.
@@ -187,6 +190,19 @@ func artifacts(ctx context.Context, gh Githost, in Input, last string, declared 
 		}
 		if a.Publish == "" {
 			a.Publish = "always"
+		}
+		if sbom := str(entry["sbom"]); a.Type == "daemon" && sbom != "" {
+			// The daemon SBOM export writes <dir>/sbom.json where the
+			// declaration says; a path it cannot write is refused before
+			// a tag is cut, not found missing at staging (qits-3879).
+			if _, err := dsl.DaemonSbomDir(sbom); err != nil {
+				repo := in.RepoName
+				if repo == "" {
+					repo = in.RepoID
+				}
+				return nil, fmt.Errorf("%w: .config/qits/release.yml: repository %s: daemon %s declares sbom: %q, which the daemon SBOM export cannot write: %v",
+					ErrManifest, repo, a.Name, sbom, err)
+			}
 		}
 		switch {
 		case a.Type == "docker" || a.Type == "daemon":

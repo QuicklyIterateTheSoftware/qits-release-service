@@ -1,0 +1,251 @@
+{
+  "consumer": {
+    "name": "qits-release-service"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "headBlob"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "automations.PublishMain"
+          }
+        }
+      },
+      "description": "automations.PublishMain: headBlob missing",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a ci-baselines repository without the blob",
+          "params": {
+            "id": "4887258618fcf9681113327885cc6f141a6197b4581f096d3a60afd0d4b32eff",
+            "path": "baselines/contract/uploaded.png",
+            "repository": "ci-baselines",
+            "repositoryName": "contract-baselines-app"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/api/repositories/${repository}/blobs/${id}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "HEAD",
+        "path": "/artifacts/api/repositories/ci-baselines/blobs/4887258618fcf9681113327885cc6f141a6197b4581f096d3a60afd0d4b32eff"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "headBlob"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "automations.PublishMain"
+          }
+        }
+      },
+      "description": "automations.PublishMain: headBlob stored",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a ci-baselines repository holding a blob",
+          "params": {
+            "id": "330cd821b065be158d5316ca02decbaed6f5534c0d0ab3cbcc75967834a2849f",
+            "repository": "ci-baselines"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/api/repositories/${repository}/blobs/${id}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "HEAD",
+        "path": "/artifacts/api/repositories/ci-baselines/blobs/330cd821b065be158d5316ca02decbaed6f5534c0d0ab3cbcc75967834a2849f"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "uploadBlob"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "automations.PublishMain"
+          }
+        }
+      },
+      "description": "automations.PublishMain: uploadBlob",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a ci-baselines repository without the blob",
+          "params": {
+            "id": "4887258618fcf9681113327885cc6f141a6197b4581f096d3a60afd0d4b32eff",
+            "path": "baselines/contract/uploaded.png",
+            "repository": "ci-baselines",
+            "repositoryName": "contract-baselines-app"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAwEwAB",
+          "contentType": "image/png",
+          "encoded": "base64"
+        },
+        "generators": {
+          "header": {
+            "X-Artifacts-Meta-git.repository.name": {
+              "expression": "${repositoryName}",
+              "type": "ProviderState"
+            },
+            "X-Artifacts-Meta-qits.path": {
+              "expression": "${path}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/artifacts/api/repositories/${repository}/blobs",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "image/png"
+          ],
+          "X-Artifacts-Meta-git.repository.name": [
+            "contract-baselines-app"
+          ],
+          "X-Artifacts-Meta-qits.path": [
+            "baselines/contract/uploaded.png"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "X-Artifacts-Meta-git.repository.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "X-Artifacts-Meta-qits.path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/artifacts/api/repositories/ci-baselines/blobs"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "id": "4887258618fcf9681113327885cc6f141a6197b4581f096d3a60afd0d4b32eff"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-artifacts-goservice"
+  }
+}

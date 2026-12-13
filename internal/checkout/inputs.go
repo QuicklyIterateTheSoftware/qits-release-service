@@ -214,13 +214,20 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 		if s.Platform.Domain != "" {
 			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
 		}
+		// The SBOM lands where release.yml's daemon sbom: declares it,
+		// which is where staging reads it (qits-3879); "out" for a plan
+		// that names no directory.
+		outputDir := step.OutputDir
+		if outputDir == "" {
+			outputDir = "out"
+		}
 		return &leases.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
 			DockerfileDir: "docker",
 			Dockerfile:    "Dockerfile",
 			Target:        "sbom",
-			OutputDir:     "out",
+			OutputDir:     outputDir,
 			BuildArgs:     args,
 		}, true
 	case dsl.ExportSourcemapsStep:

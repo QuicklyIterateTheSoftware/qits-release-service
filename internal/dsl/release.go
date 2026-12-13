@@ -1,6 +1,10 @@
 package dsl
 
 import (
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,6 +27,9 @@ type ReleaseFacts struct {
 	HasSourcemaps     bool
 	HasDaemon         bool
 	HasDaemonSbom     bool
+	// DaemonSbomDir is where the daemon SBOM export writes sbom.json: the
+	// directory of the daemon artifact's declared sbom: path.
+	DaemonSbomDir string
 }
 
 // ReadRelease reads the facts of a release.yml.
@@ -62,10 +69,48 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 			}
 		case "daemon":
 			f.HasDaemon = true
-			if strings.TrimSpace(a.Sbom) != "" {
-				f.HasDaemonSbom = true
+			if sbom := strings.TrimSpace(a.Sbom); sbom != "" {
+				dir, err := DaemonSbomDir(sbom)
+				if err != nil {
+					return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the daemon artifact %s declares sbom: %q, %v", strings.TrimSpace(a.Name), sbom, err)}
+				}
+				if f.HasDaemonSbom && dir != f.DaemonSbomDir {
+					return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the daemon artifacts declare SBOMs in %s and %s; the daemon SBOM export writes one sbom.json", f.DaemonSbomDir, dir)}
+				}
+				f.HasDaemonSbom, f.DaemonSbomDir = true, dir
 			}
 		}
 	}
 	return f, nil
+}
+
+// DaemonSbomFile is the one file the daemon SBOM export writes: the
+// Dockerfile's sbom target holds /sbom.json, exported as it is.
+const DaemonSbomFile = "sbom.json"
+
+// sbomDirRule is the system runner's rule for an IMAGE_BUILD output
+// directory (qits-system-runner-daemon ImageBuild.normalizePath).
+var sbomDirRule = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
+
+// DaemonSbomDir is the directory the "export daemon sbom" step exports
+// into for a daemon artifact's declared sbom: path, relative to the
+// release's worktree, as staging reads that path (qits-3879). The export
+// writes exactly <dir>/sbom.json, so the declaration must name a file
+// sbom.json in a directory of the worktree the system runner takes as an
+// output directory; anything else is an error saying why.
+func DaemonSbomDir(sbom string) (string, error) {
+	parts := strings.Split(sbom, "/")
+	switch {
+	case path.IsAbs(sbom):
+		return "", fmt.Errorf("an absolute path; the export writes inside the release's worktree")
+	case path.Clean(sbom) != sbom || slices.Contains(parts, "..") || slices.Contains(parts, ".") || strings.Contains(sbom, ".."):
+		return "", fmt.Errorf("not a clean path inside the release's worktree")
+	case !sbomDirRule.MatchString(sbom):
+		return "", fmt.Errorf("a path with characters the export's output directory does not take")
+	case parts[0] == ".git":
+		return "", fmt.Errorf("a path inside .git")
+	case path.Base(sbom) != DaemonSbomFile:
+		return "", fmt.Errorf("the export writes %s, so the declared file must be named %s", DaemonSbomFile, DaemonSbomFile)
+	}
+	return path.Dir(sbom), nil
 }

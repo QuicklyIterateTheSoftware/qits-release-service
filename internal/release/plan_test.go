@@ -3,6 +3,7 @@ package release_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,3 +152,29 @@ func TestPlanFailures(t *testing.T) {
 type unreadable struct{ *fakeGithost }
 
 func (unreadable) File(context.Context, string, string, string) (string, error) { return "", errDown }
+
+// A daemon sbom: the export can write plans; one it cannot write is
+// refused at plan time, before a tag is cut, naming the repository and
+// the path (qits-3879).
+func TestPlanDaemonSbom(t *testing.T) {
+	daemon := func(sbom string) *fakeGithost {
+		return &fakeGithost{files: files{"package.json": `{"version":"0"}`,
+			".config/qits/release.yml": "artifacts:\n  - { type: daemon, name: qits-workspace-daemon, sbom: \"" + sbom + "\" }\n"}}
+	}
+	named := in
+	named.RepoName = "qits-workspace-daemon"
+	for _, sbom := range []string{".sbom/sbom.json", "out/sbom.json"} {
+		if _, err := release.Make(context.Background(), daemon(sbom), named); err != nil {
+			t.Errorf("%s: %v", sbom, err)
+		}
+	}
+	for _, sbom := range []string{"/tmp/sbom.json", "../sbom.json", ".sbom/bom.json"} {
+		_, err := release.Make(context.Background(), daemon(sbom), named)
+		if !errors.Is(err, release.ErrManifest) || !strings.Contains(err.Error(), "repository qits-workspace-daemon") || !strings.Contains(err.Error(), sbom) {
+			t.Errorf("%s: %v", sbom, err)
+		}
+	}
+	if _, err := release.Make(context.Background(), daemon("/tmp/sbom.json"), in); err == nil || !strings.Contains(err.Error(), "repository r1") {
+		t.Errorf("no name: %v", err)
+	}
+}

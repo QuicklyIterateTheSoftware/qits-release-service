@@ -65,6 +65,10 @@ type PlanStep struct {
 	// Repository is the githost id of the one repository a submodule
 	// step's token is bound to; "" for every other step.
 	Repository string
+	// OutputDir is the worktree directory a platform export writes into,
+	// when the plan decides it (the daemon SBOM export); "" for the
+	// export's fixed one.
+	OutputDir string
 }
 
 // Ref names the step.
@@ -93,6 +97,7 @@ type Inputs struct {
 	HasSourcemaps bool
 	HasDaemon     bool
 	HasDaemonSbom bool
+	DaemonSbomDir string
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -298,6 +303,9 @@ func (p Plan) Text() string {
 			}
 			if s.Buildkit {
 				b.WriteString("buildkit: true\n")
+			}
+			if s.OutputDir != "" {
+				fmt.Fprintf(&b, "output: %s\n", s.OutputDir)
 			}
 			if s.QitsCli {
 				b.WriteString("qits-cli: true\n")
