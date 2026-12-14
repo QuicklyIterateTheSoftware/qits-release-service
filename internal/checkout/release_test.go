@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/release"
@@ -915,5 +916,180 @@ func TestEarlierPublishAttemptsOnRecord(t *testing.T) {
 	pub(rel, checkout.StepFailed, &zero, nonce, "")
 	if e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry); err != nil || !e.Completed || len(e.Stored) != 1 {
 		t.Fatalf("%+v %v", e, err)
+	}
+}
+
+// bootstrapShim stands a shim in for the step binary: the commands named
+// in fail exit 1 as a release-tools binary that cannot speak the service's
+// stage/publish protocol would; a publish step that does not fail answers
+// its summary (the store is not reachable from a test); everything else
+// runs the real binary.
+func (f *fixture) bootstrapShim(t *testing.T, fail ...string) {
+	t.Helper()
+	f.sys.shim = t.TempDir()
+	shim := "#!/bin/sh\n"
+	for _, c := range fail {
+		shim += "if [ \"$1\" = " + c + " ]; then echo 'stale release-tools: unknown protocol' >&2; exit 1; fi\n"
+	}
+	shim += "if [ \"$1\" = publish-artifacts ]; then\n" +
+		"  test -n \"$QITS_TOKEN\" || exit 7\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bootstrapRelease releases a qits-build-images-oci-shaped tag:
+// docker artifacts only, release-tools among them, each Dockerfile where
+// the image build reads it. It drives the publish phase until it settles,
+// letting every image build that starts succeed, whichever order the
+// images and the stage and publish steps run in. It answers the manifest
+// the publish step was told ("" when it never started), the phase's last
+// outcome and the images whose build ran, by name.
+func (f *fixture) bootstrapRelease(t *testing.T) (store.ReleaseRequest, string, requests.PublishOutcome, map[string]bool) {
+	t.Helper()
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &checkout.SystemImageBuilds{
+		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+	}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n"+
+		"  - { type: docker, name: qits/build-images/ci-slot }\n"+
+		"  - { type: docker, name: qits/build-images/release-tools }\n")
+	f.repo.Commit(r.FoldBranch, "ci-slot/Dockerfile", "FROM debian:12\n")
+	f.repo.Commit(r.FoldBranch, "release-tools.Dockerfile", "ARG CI_SLOT_IMAGE\nFROM alpine:3.20 AS qits-release\nFROM ${CI_SLOT_IMAGE}\n")
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, true)
+	var manifest string
+	var out requests.PublishOutcome
+	built := map[string]bool{}
+	code0 := 0
+	f.until("the publish phase settles", func() bool {
+		var err error
+		if out, err = f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range f.sys.leaseList() {
+			if strings.Contains(l.Env["QITS_RELEASE_STEP"], "publish-artifacts") {
+				manifest = l.Env[publish.EnvManifest]
+			}
+		}
+		// Every image build that started succeeds.
+		f.sys.mu.Lock()
+		for i, l := range f.sys.started {
+			if l.ImageBuild == nil {
+				continue
+			}
+			for _, name := range []string{"qits/build-images/ci-slot", "qits/build-images/release-tools"} {
+				if strings.Contains(l.ImageBuild.Image, "/"+name+":") {
+					built[name] = true
+				}
+			}
+			if lease := f.sys.leases[f.sys.order[i]]; lease.State != system.Exited {
+				lease.State, lease.ExitCode = system.Exited, &code0
+			}
+		}
+		f.sys.mu.Unlock()
+		return out.State != requests.PhasePending
+	})
+	return r, manifest, out, built
+}
+
+// assertImagesBuilt checks that the phase passed with both images built.
+func (f *fixture) assertImagesBuilt(out requests.PublishOutcome, built map[string]bool) {
+	f.t.Helper()
+	if out.State != requests.PhasePassed || !built["qits/build-images/ci-slot"] || !built["qits/build-images/release-tools"] {
+		f.t.Fatalf("%+v, images built %v\n%s", out, built, f.describe())
+	}
+}
+
+// qits-3941: a qits-build-images-oci release (docker artifacts only,
+// release-tools among them) runs its stage and publish steps, and the
+// publish step is told an SBOM for each image it builds; the images are
+// built and the phase passes.
+func TestABootstrapReleaseSubmitsAnSbomForEachImage(t *testing.T) {
+	f := newFixtureOf(t, checkout.BootstrapRepository)
+	f.bootstrapShim(t)
+	r, manifest, out, built := f.bootstrapRelease(t)
+	f.assertImagesBuilt(out, built)
+	for _, step := range []string{dsl.StageArtifactsStep, dsl.PublishArtifactsStep} {
+		if st := f.stateOf(r.ID, checkout.KindRelease, step); st != checkout.StepSucceeded {
+			t.Fatalf("%s is %s, want it run\n%s", step, st, f.describe())
+		}
+	}
+	m, err := publish.ParseManifest(manifest)
+	if err != nil {
+		t.Fatalf("the publish step was told no manifest: %v\n%s", err, f.describe())
+	}
+	sboms := map[string]string{}
+	for _, img := range m.Images {
+		sboms[img.Name] = string(img.Sbom)
+	}
+	if len(m.Artifacts) != 0 || len(m.Images) != 2 || len(sboms) != 2 ||
+		!strings.Contains(sboms["qits/build-images/ci-slot"], `"purl":"pkg:docker/debian@12"`) ||
+		!strings.Contains(sboms["qits/build-images/release-tools"], `"purl":"pkg:docker/qits/build-images/release-tools@`+relVersion+`"`) {
+		t.Fatalf("%+v %v", m, sboms)
+	}
+}
+
+// qits-3941, the deadlock 025808b closed: a qits-build-images-oci release
+// whose release-tools cannot run the stage step (a stale binary) skips the
+// stage and publish steps instead of failing, and builds its images, so
+// the release-tools that can is built.
+func TestABootstrapReleaseWhoseStageFailsStillBuildsItsImages(t *testing.T) {
+	f := newFixtureOf(t, checkout.BootstrapRepository)
+	f.bootstrapShim(t, "stage-artifacts")
+	r, _, out, built := f.bootstrapRelease(t)
+	f.assertImagesBuilt(out, built)
+	if st := f.step(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st.State != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+		t.Fatalf("stage-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
+	}
+	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st != checkout.StepSkipped {
+		t.Fatalf("publish-artifacts is %s, want skipped\n%s", st, f.describe())
+	}
+}
+
+// The same when it is the publish step the stale binary cannot run,
+// whether it runs before the images or waits for them (qits-3884).
+func TestABootstrapReleaseWhosePublishFailsStillBuildsItsImages(t *testing.T) {
+	f := newFixtureOf(t, checkout.BootstrapRepository)
+	f.bootstrapShim(t, "publish-artifacts")
+	r, _, out, built := f.bootstrapRelease(t)
+	f.assertImagesBuilt(out, built)
+	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st != checkout.StepSucceeded {
+		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
+	}
+	if st := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st.State != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+		t.Fatalf("publish-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
+	}
+}
+
+// Only the bootstrap repository: any other repository's image-only release
+// whose publish step fails fails its publish phase, whatever its images did.
+func TestAnotherRepositorysFailedPublishStillFailsTheRelease(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapShim(t, "publish-artifacts")
+	r, _, out, _ := f.bootstrapRelease(t)
+	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "publish artifacts failed") {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st != checkout.StepFailed {
+		t.Fatalf("publish-artifacts is %s\n%s", st, f.describe())
+	}
+}
+
+// Nor is another repository's failed stage step skipped: the phase fails.
+func TestAnotherRepositorysFailedStageStillFailsTheRelease(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapShim(t, "stage-artifacts")
+	r, _, out, _ := f.bootstrapRelease(t)
+	if out.State != requests.PhaseFailed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st != checkout.StepFailed {
+		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
 	}
 }

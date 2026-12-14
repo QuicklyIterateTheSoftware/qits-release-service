@@ -507,14 +507,42 @@ func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest
 	if err != nil {
 		return false, err
 	}
-	// qits-build-images-oci builds release-tools itself: skipping stage/publish
-	// when it declares only Docker images breaks the bootstrap deadlock when
-	// qits-release changes stage/publish protocol (e.g. qits-3934 empty staged
-	// files) before release-tools:latest carries the matching binary.
-	if len(m.Artifacts) == 0 && m.ContractDocs == nil && text(r.RepoName) == "qits-build-images-oci" {
-		return true, nil
-	}
 	return len(m.Artifacts) == 0 && len(m.Images) == 0, nil
+}
+
+// BootstrapRepository builds release-tools, the image the platform's stage
+// and publish steps run in, which carries this service's binary as it was
+// at the qits-release version the image pins.
+const BootstrapRepository = "qits-build-images-oci"
+
+// bootstrapRelease says whether a release worktree is an image-only
+// release of BootstrapRepository: no package artifact, no contract docs,
+// only images, whose SBOMs are all its stage and publish steps carry.
+//
+// Those two steps run in the release-tools image this very release is
+// about to replace. When qits-release changes the stage/publish protocol
+// (qits-3934's empty staged record was the case), the steps run the old
+// binary, which cannot speak it, and fail; the release fails before its
+// image build, so the release-tools that would speak it is never built:
+// a deadlock (025808b). So for such a release a failure of either step is
+// no reason to stop it (failSoftly): the SBOMs are submitted whenever the
+// binary can, and the images are built either way (qits-3941).
+func (s *Service) bootstrapRelease(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
+	if w.Kind != KindRelease || s.Releases == nil || text(r.RepoName) != BootstrapRepository {
+		return false, nil
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return false, err
+	}
+	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
+		return false, nil
+	}
+	m, _, _, err := s.manifest(ctx, r, rel)
+	if err != nil {
+		return false, err
+	}
+	return len(m.Artifacts) == 0 && m.ContractDocs == nil, nil
 }
 
 // releaseManifest is the manifest the platform's stage and publish steps

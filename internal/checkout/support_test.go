@@ -708,6 +708,8 @@ type fixture struct {
 	repo *gitserver.Repo
 	bus  *bus
 	n    int
+	// name is the repository's: qits-x unless newFixtureOf names another.
+	name string
 
 	creds *creds
 	// tgt and execs: the pipeline runner's target, when it runs the steps.
@@ -833,8 +835,14 @@ build:
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureOf(t, "qits-x")
+}
+
+// newFixtureOf is newFixture for a repository called name.
+func newFixtureOf(t *testing.T, name string) *fixture {
+	t.Helper()
 	srv := gitserver.New(t)
-	repo := srv.Repo(t, "qits", "qits-x")
+	repo := srv.Repo(t, "qits", name)
 	repo.Commit("main", ".config/qits/release.yml", releaseYML)
 	repo.Commit("main", ".config/qits/release-steps.yml", stepsYML)
 	repo.Commit("main", "deps.txt", "a\nb\n")
@@ -848,7 +856,7 @@ func newFixture(t *testing.T) *fixture {
 	cr := newCreds()
 	gh := &gitGithost{repo: repo, t: t}
 	platform := checkout.NewPlatform("example.org", "", "")
-	platform.GithostURL = strings.TrimSuffix(repo.URL, "/git/qits/qits-x")
+	platform.GithostURL = strings.TrimSuffix(repo.URL, "/git/qits/"+name)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -857,7 +865,7 @@ func newFixture(t *testing.T) *fixture {
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Log: log},
 		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
 	}
-	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr}
+	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr, name: name}
 }
 
 // open stores an open request of the repository with its sources, at
@@ -867,7 +875,7 @@ func (f *fixture) open(state string, sources ...string) store.ReleaseRequest {
 	f.n++
 	id := fmt.Sprintf("req-%d", f.n)
 	at := time.Now().UTC()
-	name, slug := "qits-x", "qits"
+	name, slug := f.name, "qits"
 	if err := f.q.InsertRequest(f.ctx, store.InsertRequestParams{
 		ID: id, RepoID: "repo-1", ProjectID: "project-1", ProjectSlug: &slug, RepoName: &name, ShortSlug: "qx", Number: int64(f.n),
 		QualifiedID: fmt.Sprintf("qx-rr-%d", f.n), FoldBranch: fmt.Sprintf("rel/qx-rr-%d/fold", f.n), MainBranch: "main",
