@@ -415,6 +415,13 @@ func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest
 	if err != nil {
 		return false, err
 	}
+	// qits-build-images-oci builds release-tools itself: skipping stage/publish
+	// when it declares only Docker images breaks the bootstrap deadlock when
+	// qits-release changes stage/publish protocol (e.g. qits-3934 empty staged
+	// files) before release-tools:latest carries the matching binary.
+	if len(m.Artifacts) == 0 && m.ContractDocs == nil && text(r.RepoName) == "qits-build-images-oci" {
+		return true, nil
+	}
 	return len(m.Artifacts) == 0 && len(m.Images) == 0, nil
 }
 
