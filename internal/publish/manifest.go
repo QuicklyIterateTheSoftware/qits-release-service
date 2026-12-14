@@ -97,6 +97,11 @@ type Artifact struct {
 	// module, and a Maven module's pom.xml. The check holds the staged
 	// files to them, so their content is the tag's.
 	Tag map[string]string `json:"tag,omitempty"`
+	// Pom is a Maven module's published pom, as Bind made it from the tag
+	// and the BOMs it imports (qits-3888): the stage step writes these
+	// bytes, since it reads no Maven repository itself. Tag["pom.xml"] is
+	// their digest.
+	Pom []byte `json:"pom,omitempty"`
 }
 
 // Blocked is a declared artifact this phase does not publish, and why.
@@ -316,8 +321,9 @@ var digestRule = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Bind records the tag's digests in m: read gives a file of the release
 // commit, by its path in the repository. A file the tag does not hold is
-// an error.
-func Bind(m *Manifest, read func(path string) ([]byte, error)) error {
+// an error. poms reads the BOMs a Maven module imports; a module whose
+// published pom would leave a dependency with no version is an error.
+func Bind(m *Manifest, read func(path string) ([]byte, error), poms PomSource) error {
 	for i := range m.Artifacts {
 		a := &m.Artifacts[i]
 		var paths []string
@@ -327,12 +333,13 @@ func Bind(m *Manifest, read func(path string) ([]byte, error)) error {
 		case a.Type == TypeGo:
 			paths = a.Files
 		case a.Type == TypeMaven:
-			b, err := flattenMavenPom(read, a.Path)
+			b, err := flattenMavenPom(read, a.Path, poms)
 			if err != nil {
 				return err
 			}
 			sum := sha256.Sum256(b)
 			a.Tag = map[string]string{"pom.xml": hex.EncodeToString(sum[:])}
+			a.Pom = b
 			continue
 		case a.Type == TypeDocs && a.DocsKind == DocsKindOpenAPI:
 			paths = []string{""}
@@ -638,6 +645,10 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 			}
 		case a.Type == TypeMaven:
 			ok = ok && mavenRule.MatchString(a.Name) && digestRule.MatchString(a.Tag["pom.xml"]) && len(a.Tag) == 1
+			if len(a.Pom) > 0 {
+				sum := sha256.Sum256(a.Pom)
+				ok = ok && hex.EncodeToString(sum[:]) == a.Tag["pom.xml"]
+			}
 		case a.Type == TypeNpm:
 			ok = ok && npmRule.MatchString(a.Name) && len(a.Tag) == 0
 		case a.Type == TypeGo:

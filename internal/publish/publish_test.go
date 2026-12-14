@@ -120,7 +120,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	// The tag is what the worktree holds now; the service reads it from the
 	// githost.
-	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(m)

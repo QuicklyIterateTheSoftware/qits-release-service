@@ -51,7 +51,7 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 	if len(m.Artifacts) != 7 || m.ContractDocs == nil {
 		t.Fatalf("want 7 artifacts + ContractDocs, got %d, cdocs=%v", len(m.Artifacts), m.ContractDocs)
 	}
-	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.CommitSha = strings.Repeat("b", 40)

@@ -130,6 +130,12 @@ type Gates interface {
 	EvaluateAll(ctx context.Context) error
 }
 
+// Poms reads a released pom by its coordinates; nil, nil when no
+// repository holds it. *mavenpoms.Client is one.
+type Poms interface {
+	Pom(ctx context.Context, group, artifact, version string) ([]byte, error)
+}
+
 // Service runs the standing checkouts.
 type Service struct {
 	DB      *db.Pool
@@ -172,7 +178,11 @@ type Service struct {
 	// no version (QITS_ARTIFACTS_CLI_VERSION): a fold's plan reads it once
 	// and records it with its pipeline (clireleases). Nil: only the pin.
 	CLIReleases CLIReleases
-	Log         *slog.Logger
+	// Poms reads released Maven poms: the BOMs a Maven module of a release
+	// imports, so its published pom names every dependency's version
+	// (qits-3888). Nil: a module whose dependency needs one is refused.
+	Poms Poms
+	Log  *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// StartTimeout is how long a step's lease may stay granted and not

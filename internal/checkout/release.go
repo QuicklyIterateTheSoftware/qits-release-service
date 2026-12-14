@@ -305,10 +305,27 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, p, short(sha), err)
 		}
 		return b, nil
-	})
+	}, s.pomSource(ctx))
 	m.CommitSha = sha
 	m.Repository = text(r.RepoName)
 	return m, blocked, tree, err
+}
+
+// pomSource reads the BOMs a Maven module imports through s.Poms; nil when
+// no Poms is set, so a module that needs one is refused (qits-3888). A
+// repository that does not answer is errUnreachable: the read is tried
+// again, never taken for an answer.
+func (s *Service) pomSource(ctx context.Context) publish.PomSource {
+	if s.Poms == nil {
+		return nil
+	}
+	return func(group, artifact, version string) ([]byte, error) {
+		b, err := s.Poms.Pom(ctx, group, artifact, version)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the pom of %s:%s:%s: %v", errUnreachable, group, artifact, version, err)
+		}
+		return b, nil
+	}
 }
 
 // raw reads one file's exact bytes at a commit (binary or text); nil when it

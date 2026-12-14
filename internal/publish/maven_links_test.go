@@ -64,7 +64,7 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	if m.Artifacts[0].LinkGroup == "" || m.Artifacts[0].LinkGroup != m.Artifacts[1].LinkGroup {
 		t.Fatalf("expected shared LinkGroup, got %+v", m.Artifacts)
 	}
-	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.Repository = "qits-x-service"

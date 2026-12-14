@@ -43,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
 	"qits.wohlben.eu/qits-release-service/internal/maintenance"
+	"qits.wohlben.eu/qits-release-service/internal/mavenpoms"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -241,6 +242,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// The newest released qits CLI, read once per fold's plan when no
 	// version is pinned (qits-3601).
 	co.CLIReleases = clireleases.New("https://registry.qits."+cfg.Domain, tokens)
+	// The BOMs a released Maven module imports, read so its published pom
+	// names every dependency's version (qits-3888).
+	poms := mavenpoms.New(cfg.Domain, tokens)
+	poms.Log = log
+	co.Poms = poms
 	// The automations (qits-3378): decided per fold, run as steps of the
 	// standing checkout, folded in by the requests' folder.
 	cl := changelogs.New("https://registry.qits."+cfg.Domain, tokens)

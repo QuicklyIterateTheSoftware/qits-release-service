@@ -628,6 +628,12 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// publishes golden masters for Maven and npm only, not Go; internal/deployments'
 		// own tests pin the path, query, response shape and fail-closed errors.
 		"internal/deployments.Client.do": "qits-deployments publishes no Go golden masters for its deployment-requests API",
+		// Released poms (the BOMs a Maven module imports, qits-3888), read
+		// over the Maven repository layout from qits-artifacts' hosted
+		// repository and qits-mirror's Central cache: a wire protocol whose
+		// client is Maven, with no golden masters. internal/mavenpoms' own
+		// tests pin the paths, the order, the 404 and the retry.
+		"internal/mavenpoms.Client.read": "the Maven repository layout is a wire protocol with no golden masters",
 	}})
 }
 

@@ -96,9 +96,16 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 		case TypeMaven:
 			_, artifact, _ := strings.Cut(a.Name, ":")
 			if out[a.ID+".jar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".jar"), capOf(".jar")); err == nil {
-				out[a.ID+".pom"], err = flattenMavenPom(func(p string) ([]byte, error) {
-					return readRegularMaybe(wt, p, capOf(".pom"))
-				}, a.Path)
+				if len(a.Pom) > 0 {
+					out[a.ID+".pom"] = a.Pom
+				} else {
+					// A manifest from a service before qits-3888: flatten
+					// here, with no BOM read, so an import that a
+					// dependency's version needs is refused.
+					out[a.ID+".pom"], err = flattenMavenPom(func(p string) ([]byte, error) {
+						return readRegularMaybe(wt, p, capOf(".pom"))
+					}, a.Path, nil)
+				}
 			}
 		case TypeNpm:
 			flat := strings.ReplaceAll(strings.TrimPrefix(a.Name, "@"), "/", "-")

@@ -38,7 +38,7 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	if err != nil || len(blocked) != 0 || len(m.Artifacts) != 3 {
 		t.Fatalf("Declare failed: m=%+v blocked=%+v err=%v", m, blocked, err)
 	}
-	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }); err != nil {
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.CommitSha = strings.Repeat("a", 40)

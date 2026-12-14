@@ -228,6 +228,9 @@ func checkMaven(a Artifact, version string, pom, jar, sbom []byte) (string, erro
 	if g != group || art != artifact || v != version {
 		return "", fmt.Errorf("the pom names %s:%s:%s, and the release is %s:%s", g, art, v, a.Name, version)
 	}
+	if err := consumablePom(pom); err != nil {
+		return "", err
+	}
 	entries, err := readZip(jar)
 	if err != nil {
 		return "", fmt.Errorf("the jar: %v", err)
@@ -423,4 +426,68 @@ func modulePath(goMod []byte) string {
 		}
 	}
 	return ""
+}
+
+// consumablePom refuses a pom Maven would reject as a dependency's
+// (qits-3888): every dependency it lists names a version, or the pom has a
+// <parent> or a dependencyManagement that can supply one (an entry for it,
+// or an imported BOM), and a version's placeholder is one the pom or its
+// parent can define. Maven drops every transitive dependency of an artifact
+// whose pom it rejects, so each consumer that bumps onto it breaks.
+func consumablePom(pom []byte) error {
+	p, err := parseRawPom(pom)
+	if err != nil {
+		return fmt.Errorf("the pom is not well-formed XML: %v", err)
+	}
+	props := map[string]bool{}
+	for _, e := range p.Properties.Entries {
+		props[e.Key] = true
+	}
+	managed, imports := map[string]bool{}, false
+	if p.DepMgmt != nil {
+		for _, d := range p.DepMgmt.Dependencies {
+			if strings.TrimSpace(d.Scope) == "import" {
+				imports = true
+			}
+			managed[strings.TrimSpace(d.GroupID)+":"+strings.TrimSpace(d.ArtifactID)] = true
+		}
+	}
+	var bad []string
+	for _, d := range p.Dependencies {
+		ga := strings.TrimSpace(d.GroupID) + ":" + strings.TrimSpace(d.ArtifactID)
+		v := strings.TrimSpace(d.Version)
+		switch {
+		case p.Parent != nil:
+		case v == "" && !managed[ga] && !imports:
+			bad = append(bad, ga+" (no version)")
+		case strings.Contains(v, "${"):
+			for _, key := range placeholders(v) {
+				if !props[key] && !strings.HasPrefix(key, "project.") && !strings.HasPrefix(key, "pom.") {
+					bad = append(bad, ga+" ("+v+")")
+					break
+				}
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("the pom lists %s, and nothing in it supplies a version: Maven rejects it, so it is not published", strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// placeholders are the ${...} keys s names.
+func placeholders(s string) []string {
+	var out []string
+	for {
+		i := strings.Index(s, "${")
+		if i < 0 {
+			return out
+		}
+		j := strings.IndexByte(s[i+2:], '}')
+		if j < 0 {
+			return append(out, s[i+2:])
+		}
+		out = append(out, s[i+2:i+2+j])
+		s = s[i+2+j+1:]
+	}
 }
