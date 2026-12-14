@@ -27,15 +27,19 @@ components:
         resolved:
           type: boolean
         resolvedBy:
-          type: string
+          type: [string, "null"]
         resolvedAt:
-          type: string
+          type: [string, "null"]
         anchor:
-          $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+            - type: "null"
         original:
-          $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+            - type: "null"
         unattendedTicket:
-          type: string
+          type: [string, "null"]
         comments:
           type: array
           items:
@@ -65,7 +69,7 @@ components:
         createdAt:
           type: string
         editedAt:
-          type: string
+          type: [string, "null"]
         revision:
           type: integer
         read:
@@ -364,7 +368,9 @@ components:
         satisfied:
           type: boolean
         satisfiedBy:
-          $ref: "#/components/schemas/SatisfiedBy"
+          oneOf:
+            - $ref: "#/components/schemas/SatisfiedBy"
+            - type: "null"
     ApproveReleaseRequest:
       type: object
       required:
@@ -466,19 +472,21 @@ components:
         path:
           type: string
         oldPath:
-          type: string
+          type: [string, "null"]
         changeType:
           type: string
         oldMode:
-          type: string
+          type: [string, "null"]
         newMode:
-          type: string
+          type: [string, "null"]
         oldSha:
-          type: string
+          type: [string, "null"]
         newSha:
-          type: string
+          type: [string, "null"]
         submodule:
-          $ref: "#/components/schemas/SubmoduleRefDto"
+          oneOf:
+            - $ref: "#/components/schemas/SubmoduleRefDto"
+            - type: "null"
     CommitFileDiffDto:
       type: object
       properties:
@@ -550,9 +558,9 @@ components:
         role:
           type: string
         source:
-          type: string
+          type: [string, "null"]
         ref:
-          type: string
+          type: [string, "null"]
     FoldSourceDto:
       type: object
       properties:
@@ -563,7 +571,7 @@ components:
         ref:
           type: string
         tipSha:
-          type: string
+          type: [string, "null"]
     Instant:
       type: string
       format: date-time
@@ -637,9 +645,9 @@ components:
       type: object
       properties:
         version:
-          type: string
+          type: [string, "null"]
         releasedSha:
-          type: string
+          type: [string, "null"]
         deployable:
           type: boolean
         artifacts:
@@ -647,7 +655,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseArtifactDto"
         detail:
-          type: string
+          type: [string, "null"]
     ReleaseAutomationDto:
       type: object
       properties:
@@ -686,7 +694,7 @@ components:
       type: object
       properties:
         commitSha:
-          type: string
+          type: [string, "null"]
         ecosystem:
           type: string
         manifestPath:
@@ -694,11 +702,11 @@ components:
         name:
           type: string
         from:
-          type: string
+          type: [string, "null"]
         to:
           type: string
         upstreamRepository:
-          type: string
+          type: [string, "null"]
         versions:
           type: array
           items:
@@ -777,7 +785,7 @@ components:
         state:
           type: string
         detail:
-          type: string
+          type: [string, "null"]
     ReleasePreRunDto:
       type: object
       properties:
@@ -795,16 +803,16 @@ components:
         state:
           type: string
         detail:
-          type: string
+          type: [string, "null"]
         checks:
           type: array
           description: "The names of the checks the gate holds (qits-release answers names, not Java's check objects)."
           items:
             type: string
         runId:
-          type: string
+          type: [string, "null"]
         link:
-          type: string
+          type: [string, "null"]
     ReleaseRequestApprovalDto:
       type: object
       properties:
@@ -817,7 +825,7 @@ components:
         actor:
           type: string
         note:
-          type: string
+          type: [string, "null"]
         decidedAt:
           $ref: "#/components/schemas/Instant"
         roles:
@@ -828,11 +836,11 @@ components:
       type: object
       properties:
         mergedSha:
-          type: string
+          type: [string, "null"]
         base:
-          type: string
+          type: [string, "null"]
         baseTag:
-          type: string
+          type: [string, "null"]
         files:
           type: array
           items:
@@ -843,18 +851,18 @@ components:
           type: integer
           format: int32
         detail:
-          type: string
+          type: [string, "null"]
     ReleaseRequestCommitsDto:
       type: object
       properties:
         mergedSha:
-          type: string
+          type: [string, "null"]
         commits:
           type: array
           items:
             $ref: "#/components/schemas/CommitDto"
         detail:
-          type: string
+          type: [string, "null"]
         foldParents:
           type: array
           items:
@@ -867,13 +875,13 @@ components:
       type: object
       properties:
         mergedSha:
-          type: string
+          type: [string, "null"]
         dependencies:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseDependencyChangeDto"
         detail:
-          type: string
+          type: [string, "null"]
     ReleaseRequestDto:
       type: object
       properties:
@@ -887,7 +895,7 @@ components:
         repoId:
           type: string
         repoName:
-          type: string
+          type: [string, "null"]
         backingBranch:
           type: string
         sources:
@@ -897,7 +905,7 @@ components:
         priority:
           type: string
         mergedSha:
-          type: string
+          type: [string, "null"]
         state:
           type: string
         unattended:
@@ -905,19 +913,23 @@ components:
         gateTicketId:
           type: string
         detail:
-          type: string
+          type: [string, "null"]
         buildVerdict:
-          $ref: "#/components/schemas/ReleaseBuildVerdictDto"
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseBuildVerdictDto"
+            - type: "null"
         approvalRequired:
           type: boolean
         approvalState:
-          type: string
+          type: [string, "null"]
         approvedBy:
-          type: string
+          type: [string, "null"]
         approvedAt:
-          $ref: "#/components/schemas/Instant"
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
         approvalNote:
-          type: string
+          type: [string, "null"]
         approvalRequirements:
           type: array
           items:
@@ -932,17 +944,21 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseAutomationDto"
         conflict:
-          $ref: "#/components/schemas/MergeConflictDto"
+          oneOf:
+            - $ref: "#/components/schemas/MergeConflictDto"
+            - type: "null"
         version:
-          type: string
+          type: [string, "null"]
         supersededBy:
           type: string
         supersededByQualifiedId:
           type: string
         releasedSha:
-          type: string
+          type: [string, "null"]
         mergedToMainAt:
-          $ref: "#/components/schemas/Instant"
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
         retryable:
           type: boolean
         createdAt:
@@ -952,9 +968,13 @@ components:
         attemptStartedAt:
           $ref: "#/components/schemas/Instant"
         attemptFinishedAt:
-          $ref: "#/components/schemas/Instant"
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
         pipeline:
-          $ref: "#/components/schemas/ReleasePipelineDto"
+          oneOf:
+            - $ref: "#/components/schemas/ReleasePipelineDto"
+            - type: "null"
         qualityGates:
           type: array
           items:
@@ -962,13 +982,13 @@ components:
         preRun:
           $ref: "#/components/schemas/ReleasePreRunDto"
         queuedBehind:
-          type: string
+          type: [string, "null"]
         queuedBehindQualifiedId:
-          type: string
+          type: [string, "null"]
         queuedNext:
-          type: string
+          type: [string, "null"]
         queuedNextQualifiedId:
-          type: string
+          type: [string, "null"]
         featureFreeze:
           $ref: "#/components/schemas/FeatureFreezeDto"
         participants:
@@ -986,11 +1006,13 @@ components:
         deployHold:
           type: boolean
         deployHoldBy:
-          type: string
+          type: [string, "null"]
         deployHoldAt:
-          $ref: "#/components/schemas/Instant"
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
         deployHoldReason:
-          type: string
+          type: [string, "null"]
         release:
           oneOf:
             - $ref: "#/components/schemas/ReleaseDto"
@@ -1219,13 +1241,13 @@ components:
         path:
           type: string
         repositoryId:
-          type: string
+          type: [string, "null"]
         name:
-          type: string
+          type: [string, "null"]
         oldSha:
-          type: string
+          type: [string, "null"]
         newSha:
-          type: string
+          type: [string, "null"]
         commits:
           type: array
           items:
@@ -1237,20 +1259,20 @@ components:
         truncated:
           type: boolean
         detail:
-          type: string
+          type: [string, "null"]
     SubmoduleRefDto:
       type: object
       properties:
         repositoryId:
-          type: string
+          type: [string, "null"]
         name:
-          type: string
+          type: [string, "null"]
         oldSha:
-          type: string
+          type: [string, "null"]
         newSha:
-          type: string
+          type: [string, "null"]
         detail:
-          type: string
+          type: [string, "null"]
     WaiveReleaseRequestAutomations:
       type: object
       required:
