@@ -131,6 +131,12 @@ const (
 	manifestGzipPrefix = "gz:"
 )
 
+// hasGeneratedSbom reports whether the platform generates the SBOM for a
+// during staging (pact and golden-master contract packages, qits-3927).
+func (a Artifact) hasGeneratedSbom() bool {
+	return a.ContractKind == ContractKindGoldenMasters || a.ContractKind == ContractKindPacts
+}
+
 // FilesOf are the release directory's files of a, in order.
 func FilesOf(a Artifact) []string {
 	var out []string
@@ -146,7 +152,7 @@ func FilesOf(a Artifact) []string {
 	case TypeDocs:
 		out = []string{a.ID + ".tgz"}
 	}
-	if a.Sbom != "" {
+	if a.Sbom != "" || a.hasGeneratedSbom() {
 		out = append(out, a.ID+".sbom.json")
 	}
 	return out

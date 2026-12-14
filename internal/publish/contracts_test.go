@@ -77,6 +77,8 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 
 	var puts []string
 	var cdocsTgz []byte
+	sboms := map[string][]byte{}
+	sbomCT := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/artifacts/content-hashes/"):
@@ -88,8 +90,13 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 				t.Errorf("contract npm package must not PUT dist-tags/main: %s", r.URL.Path)
 			}
 			puts = append(puts, r.URL.Path)
+			body, _ := io.ReadAll(r.Body)
 			if r.URL.Path == "/artifacts/docs/docs/@contracts/qits-demo/-/"+version {
-				cdocsTgz, _ = io.ReadAll(r.Body)
+				cdocsTgz = body
+			}
+			if strings.HasPrefix(r.URL.Path, "/artifacts/sboms/") {
+				sboms[r.URL.Path] = body
+				sbomCT[r.URL.Path] = r.Header.Get("Content-Type")
 			}
 			w.WriteHeader(http.StatusCreated)
 		default:
@@ -164,6 +171,132 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 	}
 	if !strings.Contains(string(byName["contracts.json"]), `"coordinate": "eu.wohlben.qits:qits-demo-golden-masters"`) {
 		t.Errorf("contracts.json missing maven coordinate: %s", string(byName["contracts.json"]))
+	}
+	// Verify every pact and golden-master package published a CycloneDX 1.6 SBOM (qits-3927),
+	// and neither docs nor routes did.
+	wantSboms := map[string]struct {
+		purl    string
+		name    string
+		version string
+	}{
+		"/artifacts/sboms/maven/eu.wohlben.qits:qits-demo-golden-masters/-/" + version: {
+			purl:    "pkg:maven/eu.wohlben.qits/qits-demo-golden-masters@" + version,
+			name:    "qits-demo-golden-masters",
+			version: version,
+		},
+		"/artifacts/sboms/npm/@qits/demo-golden-masters/-/" + version: {
+			purl:    "pkg:npm/%40qits/demo-golden-masters@" + version,
+			name:    "@qits/demo-golden-masters",
+			version: version,
+		},
+		"/artifacts/sboms/go/qits-demo-golden-masters/-/" + version: {
+			purl:    "pkg:golang/qits." + domain + "/qits-demo-golden-masters@" + goVersion + "?type=module",
+			name:    "qits." + domain + "/qits-demo-golden-masters",
+			version: goVersion,
+		},
+		"/artifacts/sboms/maven/eu.wohlben.qits:qits-demo-service-pacts-qits-idp-service/-/" + version: {
+			purl:    "pkg:maven/eu.wohlben.qits/qits-demo-service-pacts-qits-idp-service@" + version,
+			name:    "qits-demo-service-pacts-qits-idp-service",
+			version: version,
+		},
+		"/artifacts/sboms/npm/@qits/demo-service-pacts-qits-idp-service/-/" + version: {
+			purl:    "pkg:npm/%40qits/demo-service-pacts-qits-idp-service@" + version,
+			name:    "@qits/demo-service-pacts-qits-idp-service",
+			version: version,
+		},
+		"/artifacts/sboms/go/qits-demo-service-pacts-qits-idp-service/-/" + version: {
+			purl:    "pkg:golang/qits." + domain + "/qits-demo-service-pacts-qits-idp-service@" + goVersion + "?type=module",
+			name:    "qits." + domain + "/qits-demo-service-pacts-qits-idp-service",
+			version: goVersion,
+		},
+	}
+	if len(sboms) != len(wantSboms) {
+		t.Fatalf("want %d contract SBOMs, got %d (%v)", len(wantSboms), len(sboms), keysOf(sboms))
+	}
+	for path, want := range wantSboms {
+		rawSbom, ok := sboms[path]
+		if !ok {
+			t.Errorf("missing SBOM PUT %s", path)
+			continue
+		}
+		if gotCT := sbomCT[path]; gotCT != "application/vnd.cyclonedx+json" {
+			t.Errorf("%s Content-Type = %q, want application/vnd.cyclonedx+json", path, gotCT)
+		}
+		var doc struct {
+			BomFormat   string `json:"bomFormat"`
+			SpecVersion string `json:"specVersion"`
+			Version     int    `json:"version"`
+			Metadata    struct {
+				Component struct {
+					BomRef  string `json:"bom-ref"`
+					Type    string `json:"type"`
+					Name    string `json:"name"`
+					Version string `json:"version"`
+					Purl    string `json:"purl"`
+				} `json:"component"`
+			} `json:"metadata"`
+			Components   []any `json:"components"`
+			Dependencies []struct {
+				Ref       string   `json:"ref"`
+				DependsOn []string `json:"dependsOn"`
+			} `json:"dependencies"`
+		}
+		if err := json.Unmarshal(rawSbom, &doc); err != nil {
+			t.Errorf("%s invalid JSON: %v", path, err)
+			continue
+		}
+		if doc.BomFormat != "CycloneDX" || doc.SpecVersion != "1.6" || doc.Version != 1 {
+			t.Errorf("%s header = %+v", path, doc)
+		}
+		c := doc.Metadata.Component
+		if c.BomRef != want.purl || c.Purl != want.purl || c.Name != want.name || c.Version != want.version || c.Type != "library" {
+			t.Errorf("%s component = %+v, want %+v", path, c, want)
+		}
+		if doc.Components == nil || len(doc.Components) != 0 {
+			t.Errorf("%s components = %#v, want empty non-nil array", path, doc.Components)
+		}
+		if len(doc.Dependencies) != 1 || doc.Dependencies[0].Ref != want.purl || doc.Dependencies[0].DependsOn == nil || len(doc.Dependencies[0].DependsOn) != 0 {
+			t.Errorf("%s dependencies = %+v, want single empty dependsOn for %s", path, doc.Dependencies, want.purl)
+		}
+	}
+}
+
+func TestContractSbomNotGeneratedForOrdinaryPackagesAndTamperingRejected(t *testing.T) {
+	// Ordinary package without sbom: must not get a generated SBOM (qits-3927).
+	ordinary := Artifact{ID: "a1", Type: TypeNpm, Name: "@qits/plain"}
+	for _, f := range FilesOf(ordinary) {
+		if strings.HasSuffix(f, ".sbom.json") {
+			t.Fatalf("ordinary package without sbom: must not include %s", f)
+		}
+	}
+	// Tampered contract SBOM on volume must be refused by Check.
+	vol := t.TempDir()
+	wt := filepath.Join(vol, "rel", version)
+	write(t, filepath.Join(wt, "pacts/qits-demo-service_qits-idp-service.json"), `{"consumer":"qits-demo-service"}`)
+	releaseYML := "contracts:\n  pacts:\n    qits-idp-service:\n      packages: [npm]\n"
+	m, blocked, err := DeclareWithRepo([]byte(releaseYML), []string{"pacts/qits-demo-service_qits-idp-service.json"}, "qits-demo-service", version, goVersion, domain)
+	if err != nil || len(blocked) != 0 {
+		t.Fatalf("DeclareWithRepo: blocked=%+v err=%v", blocked, err)
+	}
+	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(m)
+	env := map[string]string{EnvManifest: string(raw), "QITS_WORKTREE": wt}
+	var out, errBuf bytes.Buffer
+	if code := StageMain(func(k string) string { return env[k] }, &out, &errBuf); code != 0 {
+		t.Fatalf("StageMain exit %d: %s", code, errBuf.String())
+	}
+	relDir := filepath.Join(vol, "state", "release", version)
+	tampered := `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"bom-ref":"x"}},"components":[],"dependencies":[{"ref":"x","dependsOn":[]}]}`
+	write(t, filepath.Join(relDir, "a1.sbom.json"), tampered)
+	root, err := os.OpenRoot(relDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := Check(root, m, t.TempDir()); err == nil || !strings.Contains(err.Error(), "contract SBOM does not match") {
+		t.Fatalf("expected Check to reject tampered contract SBOM, got: %v", err)
 	}
 }
 

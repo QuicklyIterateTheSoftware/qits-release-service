@@ -350,6 +350,92 @@ func writeStoredJar(files []entry) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// contractSbom builds a deterministic CycloneDX 1.6 SBOM for a pact or
+// golden-master contract package (qits-3927). Contract packages contain only
+// static data files (plus a stdlib-only embed.go for Go) and carry no external
+// dependencies.
+func contractSbom(a Artifact, m Manifest) ([]byte, error) {
+	if !a.hasGeneratedSbom() {
+		return nil, fmt.Errorf("artifact %s is not a contract package", a.Name)
+	}
+	type sbomComponent struct {
+		BomRef  string `json:"bom-ref"`
+		Type    string `json:"type"`
+		Group   string `json:"group,omitempty"`
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		Purl    string `json:"purl"`
+	}
+	type sbomMetadata struct {
+		Component sbomComponent `json:"component"`
+	}
+	type sbomDependency struct {
+		Ref       string   `json:"ref"`
+		DependsOn []string `json:"dependsOn"`
+	}
+	type sbomDocument struct {
+		BomFormat    string           `json:"bomFormat"`
+		SpecVersion  string           `json:"specVersion"`
+		Version      int              `json:"version"`
+		Metadata     sbomMetadata     `json:"metadata"`
+		Components   []sbomComponent  `json:"components"`
+		Dependencies []sbomDependency `json:"dependencies"`
+	}
+	var comp sbomComponent
+	switch a.Type {
+	case TypeMaven:
+		group, artifact, _ := strings.Cut(a.Name, ":")
+		purl := "pkg:maven/" + group + "/" + artifact + "@" + m.Version
+		comp = sbomComponent{
+			BomRef:  purl,
+			Type:    "library",
+			Group:   group,
+			Name:    artifact,
+			Version: m.Version,
+			Purl:    purl,
+		}
+	case TypeNpm:
+		encoded := a.Name
+		if strings.HasPrefix(encoded, "@") {
+			encoded = "%40" + encoded[1:]
+		}
+		purl := "pkg:npm/" + encoded + "@" + m.Version
+		comp = sbomComponent{
+			BomRef:  purl,
+			Type:    "library",
+			Name:    a.Name,
+			Version: m.Version,
+			Purl:    purl,
+		}
+	case TypeGo:
+		purl := "pkg:golang/" + a.Module + "@" + m.GoVersion + "?type=module"
+		comp = sbomComponent{
+			BomRef:  purl,
+			Type:    "library",
+			Name:    a.Module,
+			Version: m.GoVersion,
+			Purl:    purl,
+		}
+	default:
+		return nil, fmt.Errorf("unsupported contract ecosystem %q", a.Type)
+	}
+	doc := sbomDocument{
+		BomFormat:   "CycloneDX",
+		SpecVersion: "1.6",
+		Version:     1,
+		Metadata:    sbomMetadata{Component: comp},
+		Components:  []sbomComponent{},
+		Dependencies: []sbomDependency{
+			{Ref: comp.BomRef, DependsOn: []string{}},
+		},
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
 // stageContract builds the staged files for a contract package (maven, npm, go).
 func stageContract(wt *os.Root, a Artifact, m Manifest, now time.Time, out map[string][]byte) error {
 	root := contractRoot(a.ContractKind)
@@ -364,6 +450,10 @@ func stageContract(wt *os.Root, a Artifact, m Manifest, now time.Time, out map[s
 	if len(files) == 0 {
 		return fmt.Errorf("contract %s holds no files", a.Name)
 	}
+	sbomBytes, err := contractSbom(a, m)
+	if err != nil {
+		return err
+	}
 	switch a.Type {
 	case TypeMaven:
 		group, artifact, _ := strings.Cut(a.Name, ":")
@@ -373,6 +463,7 @@ func stageContract(wt *os.Root, a Artifact, m Manifest, now time.Time, out map[s
 		}
 		out[a.ID+".jar"] = jar
 		out[a.ID+".pom"] = contractPomXML(group, artifact, m.Version, contractDescription(a))
+		out[a.ID+".sbom.json"] = sbomBytes
 		return nil
 	case TypeNpm:
 		pkgDoc, _ := json.MarshalIndent(struct {
@@ -399,6 +490,7 @@ func stageContract(wt *os.Root, a Artifact, m Manifest, now time.Time, out map[s
 			return err
 		}
 		out[a.ID+".tgz"] = tgz
+		out[a.ID+".sbom.json"] = sbomBytes
 		return nil
 	case TypeGo:
 		goMod := []byte("module " + a.Module + "\n\ngo 1.18\n")
@@ -432,6 +524,7 @@ func stageContract(wt *os.Root, a Artifact, m Manifest, now time.Time, out map[s
 			Time    string `json:"Time"`
 		}{m.GoVersion, now.UTC().Format(time.RFC3339)})
 		out[a.ID+".info"] = info
+		out[a.ID+".sbom.json"] = sbomBytes
 		return nil
 	}
 	return fmt.Errorf("unsupported contract ecosystem %q", a.Type)

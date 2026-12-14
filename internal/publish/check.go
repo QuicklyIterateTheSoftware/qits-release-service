@@ -170,10 +170,19 @@ func readRegular(dir *os.Root, name string, max int64) ([]byte, error) {
 // content hash.
 func checkArtifact(a Artifact, m Manifest, read map[string][]byte) (string, error) {
 	var sbom []byte
-	if a.Sbom != "" {
+	if a.Sbom != "" || a.hasGeneratedSbom() {
 		sbom = read[a.ID+".sbom.json"]
 		if err := checkSbom(sbom); err != nil {
 			return "", err
+		}
+		if a.hasGeneratedSbom() {
+			want, err := contractSbom(a, m)
+			if err != nil {
+				return "", err
+			}
+			if !bytes.Equal(sbom, want) {
+				return "", errors.New("contract SBOM does not match generated CycloneDX document")
+			}
 		}
 	}
 	if a.ContractKind != "" {
