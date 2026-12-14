@@ -791,3 +791,55 @@ func TestPublishManifestBindsBinaryFilesViaRaw(t *testing.T) {
 		t.Fatalf("binary file digest = %q, want %x", got, wantSum)
 	}
 }
+
+// qits-3934: an image-only release whose Dockerfile names an upstream runs
+// the platform's stage and publish steps, and the publish step (the one
+// holding the token) is told the image's SBOM, keyed by the image's name;
+// the image is then built and the phase passes as before.
+func TestAnImageOnlyReleaseTellsThePublishStepItsSbom(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &checkout.SystemImageBuilds{
+		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+	}
+	// The store is not reachable from a test: the shim stands in for the
+	// publish step and answers its summary.
+	f.sys.shim = t.TempDir()
+	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+		"  test -n \"$QITS_TOKEN\" || exit 7\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x }\n")
+	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM alpine:3.20\n")
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, true)
+	var manifest string
+	f.until("the IMAGE_BUILD lease starts after the publish step", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		started := false
+		for _, l := range f.sys.leaseList() {
+			if strings.Contains(l.Env["QITS_RELEASE_STEP"], "publish-artifacts") {
+				manifest = l.Env[publish.EnvManifest]
+			}
+			started = started || l.ImageBuild != nil
+		}
+		return started
+	})
+	m, err := publish.ParseManifest(manifest)
+	if err != nil {
+		t.Fatalf("the publish step was told no manifest: %v\n%s", err, f.describe())
+	}
+	if len(m.Artifacts) != 0 || len(m.Images) != 1 || m.Images[0].Name != "qits/x" ||
+		!strings.Contains(string(m.Images[0].Sbom), `"purl":"pkg:docker/alpine@3.20"`) ||
+		!strings.Contains(string(m.Images[0].Sbom), `"purl":"pkg:docker/qits/x@`+relVersion+`"`) {
+		t.Fatalf("%+v %s", m, m.Images)
+	}
+}

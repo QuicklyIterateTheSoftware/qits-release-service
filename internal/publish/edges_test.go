@@ -228,6 +228,9 @@ func TestStagedRecord(t *testing.T) {
 			t.Errorf("%q was taken", raw)
 		}
 	}
+	if _, err := stagedOf(`{"files":{}}`); err != nil {
+		t.Errorf("a release that stages no file (images only) was refused: %v", err)
+	}
 	if _, ok := ParseStaged("nothing"); ok {
 		t.Fatal("no record was read")
 	}

@@ -235,7 +235,10 @@ func stagedOf(raw string) (Staged, error) {
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil || len(s.Files) == 0 {
+	// An empty record is a release that stages no file: one whose only
+	// artifacts are images, whose SBOMs the publish step submits (qits-3934).
+	// The check holds the record to the manifest, so it cannot hide a file.
+	if err := dec.Decode(&s); err != nil || s.Files == nil {
 		return s, errors.New("it names no staged files")
 	}
 	for name, sum := range s.Files {

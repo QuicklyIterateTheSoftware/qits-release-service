@@ -276,6 +276,11 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			summary.Artifacts = append(summary.Artifacts, *p)
 		}
 	}
+	// The images' SBOMs (qits-3934), last: a failed submit is logged and
+	// fails nothing.
+	for _, img := range m.Images {
+		r.imageSbom(img, m.Version, stderr)
+	}
 	b, _ := json.Marshal(summary)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
