@@ -139,6 +139,21 @@ type ReleaseGate struct {
 	UpdatedAt time.Time
 }
 
+type ReleaseImageBuild struct {
+	OwnerRef     string
+	RequestID    string
+	Version      string
+	Generation   int64
+	Name         string
+	LeaseID      *string
+	CredentialID *string
+	State        string
+	Detail       string
+	Digest       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type ReleaseJob struct {
 	ID         int64
 	PipelineID int64

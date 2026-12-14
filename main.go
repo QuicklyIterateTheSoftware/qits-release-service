@@ -238,6 +238,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	co.Builds = &checkout.SystemImageBuilds{
 		System: co.System, Credentials: co.Credentials, Platform: co.Platform,
 		Image: cfg.ToolsImage, Pin: co.PinImage, Log: log,
+		// Each image's outcome survives a restart (qits-3882).
+		DB: co.DB,
 	}
 	// The newest released qits CLI, read once per fold's plan when no
 	// version is pinned (qits-3601).
