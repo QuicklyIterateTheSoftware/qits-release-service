@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -208,11 +209,11 @@ func TestParseOverridesErrors(t *testing.T) {
 }
 
 func TestReadRelease(t *testing.T) {
-	f, err := ReadRelease([]byte("archetype: java-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\ncontracts:\n  application: x\n  provider: qits-x-service\n  golden-masters: { from: gm/ }\nrelease-request:\n  - script: echo\n"))
+	f, err := ReadRelease([]byte("archetype: java-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\ncontracts:\n  application: x\n  provider: qits-x-service\n  golden-masters: { from: gm/ }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f != (ReleaseFacts{Archetype: "java-service", Provider: "qits-x-service", GoldenMasters: true, GoldenMastersFrom: "gm/"}) {
+	if !reflect.DeepEqual(f, ReleaseFacts{Archetype: "java-service", Provider: "qits-x-service", GoldenMasters: true, GoldenMastersFrom: "gm/"}) {
 		t.Errorf("facts = %+v", f)
 	}
 	if f, _ := ReadRelease([]byte("archetype: oci\n")); f.GoldenMasters {
@@ -237,5 +238,38 @@ func TestParseOverridesRefusesSubmodules(t *testing.T) {
 	if _, err := ParseOverrides(OverridesPath, []byte("submodules:\n  service/webui: qits-x-frontend\n")); err == nil ||
 		!strings.Contains(err.Error(), `unknown key "submodules"`) {
 		t.Fatal(err)
+	}
+}
+
+func TestReadReleaseRefusesUnrunSlots(t *testing.T) {
+	cases := []struct {
+		name, yml string
+		want      []string // slots named in the refusal; nil: no refusal
+		line      int
+	}{
+		{"release-request", "archetype: oci\nrelease-request:\n  - script: echo\n", []string{"release-request"}, 2},
+		{"release", "release:\n  - script: echo\n", []string{"release"}, 1},
+		{"build", "archetype: oci\nartifacts: []\nbuild:\n  - script: echo\n", []string{"build"}, 3},
+		{"two", "release-request: []\nrelease: []\n", []string{"release-request", "release"}, 1},
+		{"none", "archetype: oci\nartifacts: []\n", nil, 0},
+		{"nested release key", "artifacts:\n  - type: docker\n    name: x\n    release:\n      a: b\ncontracts:\n  build: x\n", nil, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, err := ReadRelease([]byte(c.yml))
+			if c.want == nil {
+				if err != nil || len(f.Slots) != 0 {
+					t.Fatalf("facts %+v, err %v; want no refusal", f, err)
+				}
+				return
+			}
+			var de *Error
+			if !errors.As(err, &de) || de.Line != c.line || !reflect.DeepEqual(f.Slots, c.want) {
+				t.Fatalf("err = %v, slots = %v; want slots %v at line %d", err, f.Slots, c.want, c.line)
+			}
+			if !strings.Contains(err.Error(), "declares "+strings.Join(c.want, ":, ")+": ") || !strings.Contains(err.Error(), "release-steps.yml") {
+				t.Errorf("message = %q", err.Error())
+			}
+		})
 	}
 }

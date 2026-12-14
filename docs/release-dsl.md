@@ -8,17 +8,14 @@ How qits-release describes a release: its phases, the steps in each, and the mem
 
 - **An archetype** says how a kind of repository releases (`java-service`, `go-library`, …). The
   ten archetypes ship inside qits-release. A repository names one in `.config/qits/release.yml`
-  with `archetype: <name>`, the same key qits-ci reads.
+  with `archetype: <name>`.
 - **`.config/qits/release-steps.yml`** is the repository's own changes: memory per step, and steps
   that replace or add to the archetype's. It is optional.
 
-The overrides are not in `release.yml` because qits-ci refuses an unknown top-level key there
-(`CiReleaseSlotParser`: no run, and the release request hangs). qits-ci never reads
-`release-steps.yml`, and qits-release reads only `archetype:` and `contracts.golden-masters` from
-`release.yml`. So both flows read the same `release.yml` until qits-ci is removed.
-
-A repository with its own `release-request:` or `release:` slots in `release.yml` must repeat
-them as steps in `release-steps.yml`: qits-release does not read the slots.
+qits-ci is retired, and qits-release is the only reader of `release.yml`. It reads `archetype:`,
+`artifacts:` and `contracts:` there. It refuses `release-request:`, `release:` and `build:` at
+planning, naming each one it finds, because nothing runs those slots; the refusal holds whether or
+not the repository has a `release-steps.yml`. A repository's own steps go in `release-steps.yml`.
 
 ## Phases
 
