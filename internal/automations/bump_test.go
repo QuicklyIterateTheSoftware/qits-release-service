@@ -1076,3 +1076,91 @@ func TestTheServiceSkipsANewerPin(t *testing.T) {
 		t.Fatalf("%+v %v", rules, err)
 	}
 }
+
+// releaseArg moves the qits-release image olderArg pins to to.
+func releaseArg(to string) Change {
+	return chg(EcoDocker, "Dockerfile", "qits/qits-release", "", to, "arg:QITS_RELEASE_IMAGE")
+}
+
+const olderArg = "ARG QITS_RELEASE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-release:2026.1214.1\nFROM ${QITS_RELEASE_IMAGE}\n"
+
+// ask replaces the request's ask, as a newer ask of qits-maintenance does.
+func (w *world) ask(changes ...Change) {
+	w.t.Helper()
+	raw, _ := json.Marshal(changes)
+	if _, err := w.q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: "r", Changes: raw, AskedBy: "m",
+		AskedAt: clock, Opened: true}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A late release (qits-3933): the fold was decided with one ask, and a
+// newer one replaced it before the bump started. The run is told the newer
+// list, the row keeps it, and the commit it proves is the newer one's.
+func TestTheBumpRunsTheNewestAsk(t *testing.T) {
+	w := bumpWorld(t, map[string]string{"Dockerfile": olderArg}, releaseArg("2026.1214.132217"))
+	if err := w.s.decide(ctx, mustRequest(t, w)); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.row(sha1Fold, "dependency-bump"); a.State != Requested || !strings.Contains(string(a.Changes), "2026.1214.132217") {
+		t.Fatalf("%+v", a)
+	}
+	w.ask(releaseArg("2026.1214.144512"))
+	w.pass()
+	a := w.row(sha1Fold, "dependency-bump")
+	if a.State != Running || !strings.Contains(string(a.Changes), "2026.1214.144512") || strings.Contains(string(a.Changes), "132217") {
+		t.Fatalf("%+v", a)
+	}
+	rules, err := w.s.Rules(ctx, mustRequest(t, w), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := rules.Run[EnvBumpChanges]; !strings.Contains(run, `"to":"2026.1214.144512"`) || strings.Contains(run, "132217") {
+		t.Fatal(run)
+	}
+	if !strings.Contains(rules.Message, "2026.1214.144512") || strings.Contains(rules.Message, "132217") {
+		t.Fatal(rules.Message)
+	}
+	commit := strings.Repeat("c", 40)
+	w.pushed("dependency-bump", commit, sha1Fold, "Dockerfile")
+	w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Commit: &commit, Paths: []string{"Dockerfile"}}}
+	w.pass()
+	if a := w.row(sha1Fold, "dependency-bump"); a.State != Committed || *a.ResultSha != commit || !strings.Contains(string(a.Changes), "2026.1214.144512") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+}
+
+// A bump carried FRESH from the last fold runs again when the request's ask
+// is no longer the list it ran with; the same list still carries.
+func TestANewerAskIsNotCarried(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		reask   Change
+		carried bool
+	}{
+		{"a newer list", releaseArg("2026.1214.144512"), false},
+		{"the same list", releaseArg("2026.1214.132217"), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := bumpWorld(t, map[string]string{"Dockerfile": olderArg}, releaseArg("2026.1214.132217"))
+			w.pass()
+			w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Paths: []string{}}}
+			w.pass()
+			if a := w.row(sha1Fold, "dependency-bump"); a.State != Fresh {
+				t.Fatalf("%+v", a)
+			}
+			w.ask(c.reask)
+			w.fold(sha2Fold, map[string]string{"Dockerfile": olderArg}, "src/A.java")
+			a := w.row(sha2Fold, "dependency-bump")
+			if c.carried {
+				if a.State != Fresh || !strings.Contains(*a.Detail, "carried from fold") || w.run.runs["dependency-bump"] != 1 {
+					t.Fatalf("%+v %s", a, *a.Detail)
+				}
+				return
+			}
+			if a.State != Running || w.run.runs["dependency-bump"] != 2 || !strings.Contains(string(a.Changes), "2026.1214.144512") {
+				t.Fatalf("%+v %s", a, *a.Detail)
+			}
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -51,6 +52,22 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 // start runs a requested kind. The estate pins are computed first: nothing
 // to pin is fresh at once.
 func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.ReleaseRequest) error {
+	if a.Kind == "dependency-bump" {
+		// The bump runs the request's current ask, not the list its row was
+		// decided with: a newer ask replaced it (qits-3933). The row keeps
+		// what this run plans, so the run's environment, the proof of its
+		// commit and the next fold's carry-over all read that one list.
+		bump, err := s.q().GetDependencyBump(ctx, r.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && !SameChanges(a.Changes, bump.Changes) {
+			a.Changes = bump.Changes
+			if err := s.update(ctx, a, a.State, text(a.Detail), a.Generation, a.ResultSha, a.Failure); err != nil {
+				return err
+			}
+		}
+	}
 	changes := a.Changes
 	skipped := ""
 	if a.Kind == "estate-pins" {

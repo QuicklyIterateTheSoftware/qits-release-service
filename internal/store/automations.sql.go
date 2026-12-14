@@ -28,6 +28,19 @@ func (q *Queries) AutomationOutputFoldedAt(ctx context.Context, arg AutomationOu
 	return exists, err
 }
 
+const countBumpRestart = `-- name: CountBumpRestart :one
+update release_dependency_bump set restarts = restarts + 1 where request_id = $1
+returning restarts
+`
+
+// A newer ask ran the request's bump again (qits-3933).
+func (q *Queries) CountBumpRestart(ctx context.Context, requestID string) (int32, error) {
+	row := q.db.QueryRow(ctx, countBumpRestart, requestID)
+	var restarts int32
+	err := row.Scan(&restarts)
+	return restarts, err
+}
+
 const getAutomation = `-- name: GetAutomation :one
 select id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at from release_automation where request_id = $1 and sha = $2 and kind = $3
 `
@@ -85,7 +98,7 @@ func (q *Queries) GetAutomationFold(ctx context.Context, arg GetAutomationFoldPa
 }
 
 const getDependencyBump = `-- name: GetDependencyBump :one
-select request_id, changes, asked_by, asked_at, opened from release_dependency_bump where request_id = $1
+select request_id, changes, asked_by, asked_at, opened, restarts from release_dependency_bump where request_id = $1
 `
 
 func (q *Queries) GetDependencyBump(ctx context.Context, requestID string) (ReleaseDependencyBump, error) {
@@ -97,6 +110,7 @@ func (q *Queries) GetDependencyBump(ctx context.Context, requestID string) (Rele
 		&i.AskedBy,
 		&i.AskedAt,
 		&i.Opened,
+		&i.Restarts,
 	)
 	return i, err
 }
@@ -513,6 +527,45 @@ func (q *Queries) NewestDecidedFold(ctx context.Context, arg NewestDecidedFoldPa
 	return i, err
 }
 
+const noteOnAutomation = `-- name: NoteOnAutomation :one
+update release_automation
+set detail = left(coalesce(detail || '; ', '') || $1::text, 4000), updated_at = $2::timestamptz
+where id = $3::text and position($1::text in coalesce(detail, '')) = 0
+returning id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at
+`
+
+type NoteOnAutomationParams struct {
+	Note string
+	At   time.Time
+	ID   string
+}
+
+// Adds a note to a row's detail once: a row that carries it already is
+// left as it is, and nothing is answered.
+func (q *Queries) NoteOnAutomation(ctx context.Context, arg NoteOnAutomationParams) (ReleaseAutomation, error) {
+	row := q.db.QueryRow(ctx, noteOnAutomation, arg.Note, arg.At, arg.ID)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Sha,
+		&i.Kind,
+		&i.State,
+		&i.Detail,
+		&i.Trigger,
+		&i.Attempt,
+		&i.Generation,
+		&i.ResultSha,
+		&i.Paths,
+		&i.Failure,
+		&i.FoldedSha,
+		&i.Changes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const requestAutomationAgain = `-- name: RequestAutomationAgain :one
 update release_automation
 set state = 'REQUESTED', trigger = 'MANUAL', attempt = attempt + 1, detail = $1::text, generation = null,
@@ -530,6 +583,54 @@ type RequestAutomationAgainParams struct {
 // Owes a kind's row a run again (regenerate): REQUESTED, with no outcome.
 func (q *Queries) RequestAutomationAgain(ctx context.Context, arg RequestAutomationAgainParams) (ReleaseAutomation, error) {
 	row := q.db.QueryRow(ctx, requestAutomationAgain, arg.Detail, arg.At, arg.ID)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Sha,
+		&i.Kind,
+		&i.State,
+		&i.Detail,
+		&i.Trigger,
+		&i.Attempt,
+		&i.Generation,
+		&i.ResultSha,
+		&i.Paths,
+		&i.Failure,
+		&i.FoldedSha,
+		&i.Changes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const requestBumpAgain = `-- name: RequestBumpAgain :one
+update release_automation
+set state = 'REQUESTED', detail = $1::text, changes = $2::jsonb, generation = null,
+    result_sha = null, paths = '{}', failure = null, folded_sha = null, updated_at = $3::timestamptz
+where id = $4::text and state = $5::text
+returning id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at
+`
+
+type RequestBumpAgainParams struct {
+	Detail  string
+	Changes []byte
+	At      time.Time
+	ID      string
+	Was     string
+}
+
+// Owes a fold's dependency bump a run with a newer ask's changes
+// (qits-3933), unless the row moved on from the state it was read in.
+func (q *Queries) RequestBumpAgain(ctx context.Context, arg RequestBumpAgainParams) (ReleaseAutomation, error) {
+	row := q.db.QueryRow(ctx, requestBumpAgain,
+		arg.Detail,
+		arg.Changes,
+		arg.At,
+		arg.ID,
+		arg.Was,
+	)
 	var i ReleaseAutomation
 	err := row.Scan(
 		&i.ID,
@@ -683,7 +784,7 @@ values ($1, $2, $3, $4, $5)
 on conflict (request_id) do update
 set changes = excluded.changes, asked_by = excluded.asked_by, asked_at = excluded.asked_at,
     opened = release_dependency_bump.opened or excluded.opened
-returning request_id, changes, asked_by, asked_at, opened
+returning request_id, changes, asked_by, asked_at, opened, restarts
 `
 
 type UpsertDependencyBumpParams struct {
@@ -710,6 +811,7 @@ func (q *Queries) UpsertDependencyBump(ctx context.Context, arg UpsertDependency
 		&i.AskedBy,
 		&i.AskedAt,
 		&i.Opened,
+		&i.Restarts,
 	)
 	return i, err
 }
