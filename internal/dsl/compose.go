@@ -98,7 +98,6 @@ type Inputs struct {
 	HasDaemon     bool
 	HasDaemonSbom bool
 	DaemonSbomDir string
-	HasOciMaven   bool
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -158,7 +157,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	reserved := map[string]bool{
 		"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
-		PublishOciMavenStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
+		DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {
@@ -207,7 +206,7 @@ func override(phase Phase, steps []PlanStep, over *Overrides, d Defaults) ([]Pla
 		p := resolve(phase, s, d, OwnerRepository, over.Source)
 		where := fmt.Sprintf("%s step %q", phase, s.Name)
 		if i := slices.IndexFunc(steps, func(x PlanStep) bool { return x.Name == s.Name }); i >= 0 {
-			if s.Before != "" || s.After != "" {
+			if (s.Before != "" || s.After != "") && !keepsPlace(steps, i, s.Before, s.After) {
 				return nil, &Error{Source: over.Source, Msg: where + " replaces the archetype's step of that name, which keeps its place; drop before:/after:"}
 			}
 			if phase.Leased() && s.MemoryMB == 0 {
@@ -233,6 +232,25 @@ func override(phase Phase, steps []PlanStep, over *Overrides, d Defaults) ([]Pla
 		steps = slices.Insert(steps, at, p)
 	}
 	return steps, nil
+}
+
+// keepsPlace says whether a replacement's before:/after: already holds for
+// the place of the step it replaces (index i): a step a repository added
+// with `before: build daemon` keeps working once the archetype brings a step
+// of that name in that place (qits-3756). Any other anchor is refused.
+func keepsPlace(steps []PlanStep, i int, before, after string) bool {
+	if before != "" && after != "" {
+		return false
+	}
+	anchor := first(before, after)
+	j := slices.IndexFunc(steps, func(x PlanStep) bool { return x.Name == anchor })
+	if j < 0 {
+		return false
+	}
+	if before != "" {
+		return i < j
+	}
+	return i > j
 }
 
 func names(steps []PlanStep) string {

@@ -7,7 +7,68 @@
 # above each build and publish step.
 archetype: daemon
 
+dependencies:
+  # The JVM suite's and the jar's dependencies (qits-3756): java-service's `maven dependencies`,
+  # with a guard for a tree that has no root pom.xml. Every daemon repository today is a Maven
+  # (Quarkus) reactor; reactor siblings are not fetched, the build makes them.
+  - name: maven dependencies
+    key: ["**/pom.xml", ".mvn/wrapper/maven-wrapper.properties"]
+    script: |
+      if [ ! -f pom.xml ]; then
+        echo "no pom.xml at the repository root, so this daemon has no Maven dependencies to fetch"
+        exit 0
+      fi
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+      settings=""
+      if [ -f .qits-maven-settings.xml ]; then
+        settings="-s .qits-maven-settings.xml"
+      fi
+      mvn_go_offline() {
+          ./mvnw -B -ntp $settings \
+          -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+          -Dquarkus.quinoa=false \
+          org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
+          -DexcludeReactor=true
+      }
+      # A read through the node mirror can time out; go-offline fetches only what is missing, so it
+      # runs again, 3 times at most (as java-service's maven dependencies step).
+      attempt=1
+      while :; do
+        status=0
+        mvn_go_offline > "$QITS_STEP_TMP/mvn-deps.log" 2>&1 || status=$?
+        cat "$QITS_STEP_TMP/mvn-deps.log"
+        [ "$status" = 0 ] && break
+        if [ "$attempt" -ge 3 ] || ! grep -Eqi 'read timed out|connect timed out|connection reset|premature end of|status code: 5[0-9][0-9]|transfer failed for' "$QITS_STEP_TMP/mvn-deps.log"; then
+          exit "$status"
+        fi
+        echo "qits-release: a Maven download failed for the network (attempt $attempt of 3); trying again in 10s" >&2
+        sleep 10
+        attempt=$((attempt + 1))
+      done
+
 build:
+  # 6000 MB and 2400 s: java-service's `build and test`, the same kind of reactor `verify` (its
+  # evidence: 2303-4797 MB over 21 QA runs, 2026-12). The JVM suite the retired qits-ci
+  # `release-request:` slot ran (qits-3756), from the root, so it builds and tests the whole
+  # reactor. BEFORE `build daemon`: a red suite costs no native compile, and a red suite and a
+  # broken native build are told apart by the step that failed. The default image (ci-slot) has
+  # real git and `git http-backend`, which suites with a githost stand-in need.
+  - name: build and test
+    memory: 6000
+    timeout: 2400
+    script: |
+      if [ ! -f pom.xml ]; then
+        echo "no pom.xml at the repository root, so this daemon has no Maven suite to run"
+        exit 0
+      fi
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+      ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+        -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+
   # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
   # memory and the target's shared buildkitd (qits-3886): a GraalVM native-image build, like a
   # java-service's image.

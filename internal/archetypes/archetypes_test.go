@@ -236,28 +236,200 @@ func TestGoServiceChecksItsOwnPacts(t *testing.T) {
 	}
 }
 
-// An oci repository that also declares a Maven artifact (such as
-// qits-workspace-editor-oci's version coordinate jar) gets a publish step to
-// package the jar and SBOM before stage-artifacts runs.
-func TestOciWithMavenArtifactAddsPublishOciJarsStep(t *testing.T) {
-	yml := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-editor }\n  - { type: maven, name: \"eu.wohlben.qits:qits-workspace-editor-image\", sbom: target/sbom.json }\n"
-	plan, err := Plan([]byte(yml), nil, false)
+// planStep finds a step of a plan by phase and name, and its index.
+func planStep(t *testing.T, plan dsl.Plan, phase dsl.Phase, name string) (dsl.PlanStep, int) {
+	t.Helper()
+	for _, ph := range plan.Phases {
+		if ph.Phase != phase {
+			continue
+		}
+		for i, s := range ph.Steps {
+			if s.Name == name {
+				return s, i
+			}
+		}
+	}
+	t.Fatalf("the plan has no %s step %q", phase, name)
+	return dsl.PlanStep{}, -1
+}
+
+// A daemon release runs the Maven suite before the native compile, with
+// the dependencies fetched first (qits-3756).
+func TestDaemonRunsTheMavenSuiteBeforeTheNativeBuild(t *testing.T) {
+	plan, err := Plan([]byte("archetype: daemon\n"), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := plan.Phases[3].Steps
-	jarIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.PublishOciMavenStep })
-	stageIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.StageArtifactsStep })
-	if jarIdx < 0 || stageIdx < 0 || jarIdx >= stageIdx {
-		t.Fatalf("publish steps = %v, want %q before %q", pub, dsl.PublishOciMavenStep, dsl.StageArtifactsStep)
+	planStep(t, plan, dsl.Dependencies, "maven dependencies")
+	test, ti := planStep(t, plan, dsl.Build, "build and test")
+	_, di := planStep(t, plan, dsl.Build, "build daemon")
+	if ti >= di {
+		t.Errorf("build and test is step %d, build daemon %d: the suite runs first", ti, di)
 	}
+	if test.MemoryMB != 6000 || test.TimeoutSeconds != 2400 || test.Image != dsl.DefaultImage {
+		t.Errorf("build and test = %d MB, %ds, %s", test.MemoryMB, test.TimeoutSeconds, test.Image)
+	}
+	if !strings.Contains(test.Script, "./mvnw -B -ntp -s .qits-maven-settings.xml verify") {
+		t.Errorf("build and test does not run verify:\n%s", test.Script)
+	}
+}
+
+// The daemon repositories that carried their own `build and test` (with
+// before: build daemon, as qits-mirror-node-daemon's) still compose once
+// the archetype has one: theirs replaces it in its place.
+func TestDaemonRepositoryBuildAndTestStillReplacesTheArchetypes(t *testing.T) {
+	overrides := "build:\n  - name: build and test\n    before: build daemon\n    memory: 6000\n    timeout: 2400\n    script: ./mvnw verify\n"
+	plan, err := Plan([]byte("archetype: daemon\n"), []byte(overrides), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, ti := planStep(t, plan, dsl.Build, "build and test")
+	_, di := planStep(t, plan, dsl.Build, "build daemon")
+	if test.Owner != dsl.OwnerRepository || strings.TrimSpace(test.Script) != "./mvnw verify" || ti >= di {
+		t.Errorf("build and test = %+v at %d (build daemon at %d)", test, ti, di)
+	}
+	var n int
+	for _, s := range plan.Phases[2].Steps {
+		if s.Name == "build and test" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d build and test steps", n)
+	}
+}
+
+// The oci archetype's Maven steps: in the plan of every oci repository, in
+// order, and its publish jars is daemon's (the DSL cannot share a step).
+func TestOciHasTheMavenSteps(t *testing.T) {
+	plan, err := Plan([]byte("archetype: oci\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planStep(t, plan, dsl.Dependencies, "maven dependencies")
+	_, ti := planStep(t, plan, dsl.Build, "build and test")
+	_, bi := planStep(t, plan, dsl.Build, "build image")
+	if ti >= bi {
+		t.Errorf("build and test is step %d, build image %d", ti, bi)
+	}
+	jars, ji := planStep(t, plan, dsl.Publish, "publish jars")
+	_, si := planStep(t, plan, dsl.Publish, dsl.StageArtifactsStep)
+	if ji >= si {
+		t.Errorf("publish jars is step %d, stage artifacts %d", ji, si)
+	}
+	daemon, err := Plan([]byte("archetype: daemon\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	djars, _ := planStep(t, daemon, dsl.Publish, "publish jars")
+	if strings.ReplaceAll(djars.Script, "this daemon release", "this oci release") != jars.Script {
+		t.Error("oci's publish jars is no longer daemon's; change the two together")
+	}
+}
+
+// runStep runs a step's own script (not the platform prologue) in dir,
+// with a ./mvnw that records its arguments, and answers its output and
+// the recorded calls.
+func runStep(t *testing.T, s dsl.PlanStep, dir string) (string, string) {
+	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bash, "-n")
-	cmd.Stdin = strings.NewReader(dsl.Render(pub[jarIdx]))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("bash -n: %v\n%s", err, out)
+	calls := filepath.Join(dir, "mvnw.calls")
+	mvnw := "#!/bin/sh\necho \"$*\" >> " + calls + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "mvnw"), []byte(mvnw), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "-c", "set -eu\n"+s.Script)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "QITS_DOMAIN=example.test", "QITS_STEP_TMP="+t.TempDir(), "QITS_VERSION=2026.1.1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s/%s: %v\n%s", s.Phase, s.Name, err, out)
+	}
+	b, _ := os.ReadFile(calls)
+	return string(out), string(b)
+}
+
+func repoDir(t *testing.T, release string, pom bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".config", "qits"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".config", "qits", "release.yml"), []byte(release), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if pom {
+		if err := os.WriteFile(filepath.Join(dir, "pom.xml"), []byte("<project/>\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// An oci repository with no maven artifact (qits-workspace-oci has a
+// pom.xml and declares only its image) runs no Maven; one that declares
+// it (qits-workspace-editor-oci) fetches, verifies and packages it.
+func TestOciMavenStepsRunOnlyForADeclaredMavenArtifact(t *testing.T) {
+	imageOnly := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-base, sbom: sbom.json }\n"
+	editor := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-editor, sbom: sbom.json }\n" +
+		"  # a { type: maven } in a comment does not count\n" +
+		"  - { type: maven, name: \"eu.wohlben.qits:qits-workspace-editor-image\", sbom: target/sbom.json }\n"
+	plan, err := Plan([]byte(imageOnly), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps, _ := planStep(t, plan, dsl.Dependencies, "maven dependencies")
+	test, _ := planStep(t, plan, dsl.Build, "build and test")
+	jars, _ := planStep(t, plan, dsl.Publish, "publish jars")
+	for _, s := range []dsl.PlanStep{deps, test, jars} {
+		for _, pom := range []bool{false, true} {
+			out, calls := runStep(t, s, repoDir(t, imageOnly, pom))
+			if calls != "" || !strings.Contains(out, "declares no maven artifact") {
+				t.Errorf("%s/%s with pom.xml %v, no maven artifact: ran %q, said %q", s.Phase, s.Name, pom, calls, out)
+			}
+		}
+	}
+	for _, s := range []dsl.PlanStep{deps, test} {
+		out, calls := runStep(t, s, repoDir(t, editor, false))
+		if calls != "" || !strings.Contains(out, "no pom.xml") {
+			t.Errorf("%s/%s with no pom.xml: ran %q, said %q", s.Phase, s.Name, calls, out)
+		}
+	}
+	want := map[string]string{
+		deps.Name: "maven-dependency-plugin:3.8.1:go-offline",
+		test.Name: "-s .qits-maven-settings.xml verify",
+		jars.Name: "-pl . -am -DskipTests package org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom",
+	}
+	for _, s := range []dsl.PlanStep{deps, test, jars} {
+		_, calls := runStep(t, s, repoDir(t, editor, true))
+		if !strings.Contains(calls, want[s.Name]) {
+			t.Errorf("%s/%s ran %q, want %q", s.Phase, s.Name, calls, want[s.Name])
+		}
+	}
+}
+
+// A daemon tree without a root pom.xml has no suite: the steps say so and
+// pass.
+func TestDaemonMavenStepsPassWithoutAPom(t *testing.T) {
+	plan, err := Plan([]byte("archetype: daemon\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []struct {
+		phase dsl.Phase
+		name  string
+	}{{dsl.Dependencies, "maven dependencies"}, {dsl.Build, "build and test"}} {
+		s, _ := planStep(t, plan, ref.phase, ref.name)
+		out, calls := runStep(t, s, repoDir(t, "archetype: daemon\n", false))
+		if calls != "" || !strings.Contains(out, "no pom.xml") {
+			t.Errorf("%s/%s: ran %q, said %q", s.Phase, s.Name, calls, out)
+		}
+		_, calls = runStep(t, s, repoDir(t, "archetype: daemon\n", true))
+		if calls == "" {
+			t.Errorf("%s/%s ran no Maven with a pom.xml", s.Phase, s.Name)
+		}
 	}
 }

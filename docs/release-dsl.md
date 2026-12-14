@@ -62,7 +62,7 @@ publish:      [ <step>, … ]
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
-| `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. |
+| `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. A step that replaces the archetype's step of its name keeps that step's place; it may still say `before:`/`after:` when that place already satisfies it (a repository's `build and test` with `before: build daemon` once the daemon archetype has one), and any other anchor is refused. |
 
 Every parse error names the file, the line and what to write instead.
 
@@ -498,6 +498,24 @@ under the kind's paths with what the fold holds, read from the githost. The publ
 only in a release's worktree, after the tag, so it is not part of the verdict. The build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 
+## The Maven steps of daemon and oci
+
+Two archetypes that build an image or a native binary also carry Maven steps (qits-3756), so a
+repository of that kind needs no `release-steps.yml` for them:
+
+- **daemon**: `dependencies/maven dependencies` (java-service's go-offline) and `build/build and
+  test`, the reactor's `./mvnw -B -ntp -s .qits-maven-settings.xml verify` from the root, before
+  `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile. Both print why and pass
+  when the tree has no root `pom.xml`. `publish/publish jars` packages the declared maven artifacts.
+- **oci**: the same three steps (`maven dependencies`, `build and test` before `build image`,
+  `publish jars`), each of which runs only when release.yml declares a `type: maven` artifact and a
+  `pom.xml` sits at the root; for any other oci repository each prints why and passes. The DSL has
+  no way for two archetypes to share a step, so oci's `publish jars` is daemon's, duplicated
+  (`TestOciHasTheMavenSteps` holds them equal).
+
+A repository that still declares its own `build and test` or `publish jars` replaces the
+archetype's step of that name, so those files keep working and can be deleted when convenient.
+
 ## Which archetype can reach GREEN
 
 With the service as deployed (no BuildKit builder), a fold that passes every
@@ -551,7 +569,9 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
 
 1. **The archetype's publish steps**, with no token: they build the packages into the worktree
    (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,
-   npm-library runs `npm pack` into its dist directory).
+   npm-library runs `npm pack` into its dist directory; java-service, daemon and oci run `publish
+   jars`, which packages each `type: maven` module release.yml declares with the CycloneDX plugin
+   and does nothing when none is declared).
 2. **`stage artifacts`** (internal/publish, no token): for each artifact the manifest names, it
    reads the files from the worktree as an `os.Root` (no link leaves it, a link is refused) and
    writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:

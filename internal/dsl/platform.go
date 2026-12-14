@@ -145,7 +145,6 @@ const (
 	ExportDaemonStep     = "export daemon"
 	ExportDaemonSbomStep = "export daemon sbom"
 	FetchBaselinesStep   = "fetch baselines"
-	PublishOciMavenStep  = "publish oci jars"
 	StageArtifactsStep   = "stage artifacts"
 	PublishArtifactsStep = "publish artifacts"
 )
@@ -280,27 +279,6 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if in.RoutesFrom != "" {
 			s := platformFileStep(Publish, FetchBaselinesStep, "baselines.sh", checkTimeout)
 			s.Script = "export QITS_BASELINES_PREFIX=" + shellQuote(in.RoutesFrom) + "\n" + s.Script
-			out = append(out, s)
-		}
-		if in.HasOciMaven {
-			script := "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}\n" +
-				"export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"\n" +
-				"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"\n" +
-				"settings=\"\"\n" +
-				"if [ -f .qits-maven-settings.xml ]; then\n" +
-				"  settings=\"-s .qits-maven-settings.xml\"\n" +
-				"fi\n" +
-				"mvn_cmd=\"./mvnw\"\n" +
-				"if [ ! -x ./mvnw ]; then\n" +
-				"  mvn_cmd=\"mvn\"\n" +
-				"fi\n" +
-				"\"$mvn_cmd\" -B -ntp $settings -DskipTests \\\n" +
-				"  package \\\n" +
-				"  org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \\\n" +
-				"  -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \\\n" +
-				"  -Dqits.maven.repository.url=\"$QITS_MAVEN_REPOSITORY_URL\"\n"
-			s := platformStep(Publish, PublishOciMavenStep, script, 1800)
-			s.MemoryMB, s.LimitMB = 2000, 2000
 			out = append(out, s)
 		}
 		out = append(out,

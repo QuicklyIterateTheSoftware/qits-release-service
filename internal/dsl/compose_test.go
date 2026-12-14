@@ -196,6 +196,34 @@ func TestComposeOverrideErrors(t *testing.T) {
 	}
 }
 
+// A replacement may keep a before:/after: that its place already
+// satisfies: a repository's step written before the archetype had one of
+// that name keeps composing (qits-3756).
+func TestComposeReplacementWithAnchorItsPlaceHolds(t *testing.T) {
+	for _, over := range []string{
+		"build:\n  - name: build and test\n    after: build image\n    script: s\n",
+		"build:\n  - name: build image\n    before: build and test\n    script: s\n",
+	} {
+		p, err := Compose(mustArchetype(t, base), mustOverrides(t, over), Inputs{})
+		if err != nil {
+			t.Fatalf("%q: %v", over, err)
+		}
+		var declared []string
+		for _, n := range stepNames(p, Build) {
+			if n == "build image" || n == "build and test" {
+				declared = append(declared, n)
+			}
+		}
+		if !slices.Equal(declared, []string{"build image", "build and test"}) {
+			t.Errorf("%q: build steps %v", over, stepNames(p, Build))
+		}
+	}
+	over := mustOverrides(t, "build:\n  - name: build image\n    before: nope\n    script: s\n")
+	if _, err := Compose(mustArchetype(t, base), over, Inputs{}); err == nil || !strings.Contains(err.Error(), "drop before:/after:") {
+		t.Errorf("an anchor that names no step: err = %v", err)
+	}
+}
+
 func TestComposeWithoutArchetype(t *testing.T) {
 	if _, err := Compose(nil, nil, Inputs{}); err == nil || !strings.Contains(err.Error(), OverridesPath+": the plan has no build step") {
 		t.Fatalf("err = %v", err)

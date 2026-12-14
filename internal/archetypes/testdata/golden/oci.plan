@@ -33,7 +33,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (1 steps)
+## phase dependencies (2 steps)
 
 ### dependencies 1: fetch the qits CLI
 owner: platform
@@ -44,7 +44,56 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/qits-cli.sh
 
-## phase build (4 steps)
+### dependencies 2: maven dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/pom.xml, .mvn/wrapper/maven-wrapper.properties, .config/qits/release.yml
+script:
+  declared=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)
+  if [ -z "$declared" ]; then
+    echo "release.yml declares no maven artifact, so this oci release fetches no Maven dependencies"
+    exit 0
+  fi
+  if [ ! -f pom.xml ]; then
+    echo "release.yml declares a maven artifact and there is no pom.xml at the repository root, so there is nothing to fetch (publish jars fails on it)" >&2
+    exit 0
+  fi
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+  mvn_go_offline() {
+      ./mvnw -B -ntp $settings \
+      -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+      -Dquarkus.quinoa=false \
+      org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline \
+      -DexcludeReactor=true
+  }
+  # A read through the node mirror can time out; go-offline fetches only what is missing, so it
+  # runs again, 3 times at most (as java-service's maven dependencies step).
+  attempt=1
+  while :; do
+    status=0
+    mvn_go_offline > "$QITS_STEP_TMP/mvn-deps.log" 2>&1 || status=$?
+    cat "$QITS_STEP_TMP/mvn-deps.log"
+    [ "$status" = 0 ] && break
+    if [ "$attempt" -ge 3 ] || ! grep -Eqi 'read timed out|connect timed out|connection reset|premature end of|status code: 5[0-9][0-9]|transfer failed for' "$QITS_STEP_TMP/mvn-deps.log"; then
+      exit "$status"
+    fi
+    echo "qits-release: a Maven download failed for the network (attempt $attempt of 3); trying again in 10s" >&2
+    sleep 10
+    attempt=$((attempt + 1))
+  done
+
+## phase build (5 steps)
 
 ### build 1: check application consistency
 owner: platform
@@ -54,7 +103,31 @@ builtin: check-consistency, brought by qits-3377
 owner: platform
 builtin: check-pact-parity, brought by qits-3377
 
-### build 3: build image
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 2400s
+lease: 2000 MB, limit 2000 MB
+script:
+  declared=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)
+  if [ -z "$declared" ]; then
+    echo "release.yml declares no maven artifact, so this oci release runs no Maven suite"
+    exit 0
+  fi
+  if [ ! -f pom.xml ]; then
+    echo "release.yml declares a maven artifact and there is no pom.xml at the repository root, so there is no suite to run (publish jars fails on it)" >&2
+    exit 0
+  fi
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+
+### build 4: build image
 owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
 runs on: fold
 image: qits/build-images/ci-slot:latest
@@ -70,12 +143,12 @@ script:
   buildctl build --frontend dockerfile.v0 \
     --local context=. --local dockerfile="$dockerfile_dir"
 
-### build 4: submit reports
+### build 5: submit reports
 owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (3 steps)
+## phase publish (4 steps)
 
 ### publish 1: publish image
 owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
@@ -120,10 +193,65 @@ script:
     --dockerfile "$dockerfile_dir/Dockerfile" \
     -o .sbom/sbom.json
 
-### publish 2: stage artifacts
+### publish 2: publish jars
+owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2000 MB, limit 2000 MB
+script:
+  declared=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*maven[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count maven artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: maven, name: \"g:a\", path: <module>, sbom: <module>/target/sbom.json }'." >&2
+    exit 1
+  fi
+  if [ "$count" = 0 ]; then
+    echo "release.yml declares no maven artifact, so this oci release builds no jar"
+    exit 0
+  fi
+
+  modules=$(printf '%s\n' "$flow" | while IFS= read -r entry; do
+    path=$(printf '%s' "$entry" \
+      | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    printf '%s\n' "${path:-.}"
+  done)
+  for module in $modules; do
+    case "$module" in
+      /*|*..*|*[!A-Za-z0-9._/-]*)
+        echo "release.yml's maven artifact path is not a module under the reactor root: $module" >&2
+        exit 1 ;;
+    esac
+  done
+  projects=$(printf '%s\n' $modules | tr '\n' ',')
+  projects=${projects%,}
+
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+
+  settings=""
+  if [ -f .qits-maven-settings.xml ]; then
+    settings="-s .qits-maven-settings.xml"
+  fi
+
+  echo "building the declared maven module(s): $projects"
+  ./mvnw -B -ntp $settings -pl "$projects" -am -DskipTests \
+    package \
+    org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
+    -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
+    -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+
+### publish 3: stage artifacts
 owner: platform
 builtin: stage-artifacts, brought by qits-3379
 
-### publish 3: publish artifacts
+### publish 4: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379
