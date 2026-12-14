@@ -3,6 +3,7 @@ package publish
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -276,6 +277,9 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			summary.Artifacts = append(summary.Artifacts, *p)
 		}
 	}
+	// The release is published; heal the SBOMs its contract packages'
+	// earlier versions lack (qits-3927). Never fails the step.
+	r.backfillSboms(m, stderr)
 	b, _ := json.Marshal(summary)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
@@ -369,7 +373,12 @@ func (r registry) load(work string, c Checked) (map[string][]byte, error) {
 // do sends one request with the token and answers the status and at most
 // 1 MiB of the body.
 func (r registry) do(method, url string, body []byte, ctype string, headers map[string]string) (int, []byte, error) {
-	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	return r.doContext(context.Background(), method, url, body, ctype, headers)
+}
+
+// doContext is do bounded by ctx as well as by the client's timeout.
+func (r registry) doContext(ctx context.Context, method, url string, body []byte, ctype string, headers map[string]string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -419,11 +420,105 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 		return a, err
 	}
 	stored, _ := json.Marshal(list)
-	if _, err := s.queries().UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: a.Request.ID, Changes: stored,
-		AskedBy: c.name(), AskedAt: now(), Opened: a.Placement.Outcome == Created}); err != nil {
+	var changed []store.ReleaseAutomation
+	err = s.tx(ctx, repoID, func(q *store.Queries) error {
+		changed, err = s.reask(ctx, q, a, stored, c)
+		return err
+	})
+	if err != nil {
 		return a, err
 	}
+	for _, row := range changed {
+		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row))
+	}
+	if len(changed) > 0 && s.KickAutomations != nil {
+		s.KickAutomations()
+	}
 	return a, nil
+}
+
+// BumpRestarts is how often a newer ask may run a request's bump again once
+// it ran (qits-3933, owner decision): past it the request keeps the list it
+// has and ships, and the newer versions wait for the next request.
+const BumpRestarts = 3
+
+// bumpWaits is the note a bump's detail carries once a newer ask no longer
+// restarts it.
+var bumpWaits = fmt.Sprintf("qits-maintenance asked for newer versions; they wait for the next request, as this request's bump "+
+	"already ran again for %d newer asks", BumpRestarts)
+
+// reask stores the ask on the request and, when it is a newer list than the
+// one stored, owes the current fold's bump a run with it (qits-3933): a
+// bump that has not started just runs the newer list; one that ran is
+// owed a run again, and one that runs is left to end, the next fold
+// running it again (its carry-over compares the lists). Either counts as a
+// restart, and past BumpRestarts the stored list stays as it is and the
+// bump's detail says the newer versions wait. It answers the rows it
+// changed.
+func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored []byte, c Caller) ([]store.ReleaseAutomation, error) {
+	params := store.UpsertDependencyBumpParams{RequestID: a.Request.ID, Changes: stored, AskedBy: c.name(), AskedAt: now(),
+		Opened: a.Placement.Outcome == Created}
+	prev, err := q.GetDependencyBump(ctx, a.Request.ID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && automations.SameChanges(prev.Changes, stored) {
+		_, err = q.UpsertDependencyBump(ctx, params)
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	r, err := q.GetRequest(ctx, a.Request.ID)
+	if err != nil {
+		return nil, err
+	}
+	var row *store.ReleaseAutomation
+	if r.MergedSha != nil && slices.Contains(GateStates, r.State) {
+		got, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: "dependency-bump"})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			row = &got
+		}
+	}
+	// A row that has not started runs whatever is stored when it starts; a
+	// fold not decided yet decides with it.
+	restart := row != nil && slices.Contains([]string{automations.Running, automations.Committed, automations.Fresh, automations.Failed}, row.State)
+	if restart && prev.Restarts >= BumpRestarts {
+		noted, err := q.NoteOnAutomation(ctx, store.NoteOnAutomationParams{ID: row.ID, Note: bumpWaits, At: now()})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return []store.ReleaseAutomation{noted}, err
+	}
+	if _, err := q.UpsertDependencyBump(ctx, params); err != nil {
+		return nil, err
+	}
+	if row == nil || row.State == automations.Running {
+		// A running bump ends with the list it was told; the fold its commit
+		// makes runs it again with this one.
+		if restart {
+			_, err = q.CountBumpRestart(ctx, r.ID)
+		}
+		return nil, err
+	}
+	switch row.State {
+	case automations.Requested, automations.Waiting:
+	case automations.Committed, automations.Fresh, automations.Failed:
+		if _, err := q.CountBumpRestart(ctx, r.ID); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, nil
+	}
+	again, err := q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: stored, At: now(),
+		Detail: "owed a run at this fold: " + c.name() + " asked for newer versions"})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []store.ReleaseAutomation{again}, nil
 }
 
 // safeManifest is a relative path that stays inside the repository.

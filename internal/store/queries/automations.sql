@@ -103,3 +103,25 @@ select * from release_dependency_bump where request_id = $1;
 -- name: ListAutomationFolds :many
 -- A request's decided folds, newest first.
 select * from release_automation_fold where request_id = $1 order by decided_at desc limit $2;
+
+-- name: CountBumpRestart :one
+-- A newer ask ran the request's bump again (qits-3933).
+update release_dependency_bump set restarts = restarts + 1 where request_id = $1
+returning restarts;
+
+-- name: RequestBumpAgain :one
+-- Owes a fold's dependency bump a run with a newer ask's changes
+-- (qits-3933), unless the row moved on from the state it was read in.
+update release_automation
+set state = 'REQUESTED', detail = @detail::text, changes = @changes::jsonb, generation = null,
+    result_sha = null, paths = '{}', failure = null, folded_sha = null, updated_at = @at::timestamptz
+where id = @id::text and state = @was::text
+returning *;
+
+-- name: NoteOnAutomation :one
+-- Adds a note to a row's detail once: a row that carries it already is
+-- left as it is, and nothing is answered.
+update release_automation
+set detail = left(coalesce(detail || '; ', '') || @note::text, 4000), updated_at = @at::timestamptz
+where id = @id::text and position(@note::text in coalesce(detail, '')) = 0
+returning *;

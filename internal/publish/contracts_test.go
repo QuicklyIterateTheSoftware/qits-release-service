@@ -85,6 +85,9 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/artifacts/docs/docs/"):
 			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodGet && isVersionListing(r.URL.EscapedPath()):
+			// The SBOM backfill's listings: no earlier version (qits-3927).
+			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPut:
 			if strings.Contains(r.URL.Path, "/dist-tags/main") {
 				t.Errorf("contract npm package must not PUT dist-tags/main: %s", r.URL.Path)

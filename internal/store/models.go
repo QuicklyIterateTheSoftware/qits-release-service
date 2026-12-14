@@ -127,6 +127,7 @@ type ReleaseDependencyBump struct {
 	AskedBy   string
 	AskedAt   time.Time
 	Opened    bool
+	Restarts  int32
 }
 
 type ReleaseGate struct {

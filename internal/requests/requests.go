@@ -117,6 +117,9 @@ type Service struct {
 	Automations Automations
 	Downstream  Downstream
 	Releaser    Releaser
+	// KickAutomations asks the automations service to pass now: a newer
+	// bump ask owed a fold's bump a run (qits-3933). nil waits for its tick.
+	KickAutomations func()
 	// Work files the ticket of a review thread nobody could be told about
 	// (qits-3639); nil files none.
 	Work Work
