@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -102,6 +105,10 @@ type SystemImageBuilds struct {
 	Image string
 	// Pin, when set, resolves Image to a pinned digest for the request.
 	Pin func(ctx context.Context, requestID, image string) (string, error)
+	// DB keeps each image build's lease, push token and outcome
+	// (qits-3882): a restart follows the lease or answers the outcome
+	// instead of building a pushed image again. Nil keeps them in memory.
+	DB *db.Pool
 
 	mu   sync.Mutex
 	runs map[string]*imageRun
@@ -154,29 +161,64 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 	}
 	sb.mu.Unlock()
 
+	// The stored build is the authority (qits-3882): the memory is empty
+	// after a restart.
+	if sb.DB != nil {
+		row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return ImageState{}, err
+		case row.State == ImageBuilt || row.State == ImageFailed:
+			st := ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}
+			sb.recordTerminal(ownerRef, st)
+			return st, nil
+		case row.LeaseID != nil:
+			leaseID, credID = *row.LeaseID, ""
+			if row.CredentialID != nil {
+				credID = *row.CredentialID
+			}
+		}
+	}
+
 	var l system.Lease
 	var found bool
 	var err error
 	if leaseID != "" {
 		l, found, err = sb.System.Step(ctx, leaseID)
-	} else {
-		l, found, err = sb.System.FindStep(ctx, ownerRef)
+		if err != nil {
+			return ImageState{}, err
+		}
+		// A lease ended elsewhere answers no outcome: find or start another.
+		found = found && l.State != system.Ended
 	}
-	if err != nil {
-		return ImageState{}, err
+	if !found {
+		l, found, err = sb.System.FindStep(ctx, ownerRef)
+		if err != nil {
+			return ImageState{}, err
+		}
+		if found && l.ID != leaseID {
+			if err := sb.storeLease(ctx, b, ownerRef, l.ID, ""); err != nil {
+				return ImageState{}, err
+			}
+		}
 	}
 	if found {
-		return sb.followLease(ctx, ownerRef, credID, l)
+		return sb.followLease(ctx, b, ownerRef, credID, l)
+	}
+	if credID != "" {
+		// The lease that held it is gone.
+		sb.Credentials.Delete(ctx, credID)
 	}
 	return sb.startLease(ctx, ownerRef, b)
 }
 
-func (sb *SystemImageBuilds) followLease(ctx context.Context, ownerRef, credID string, l system.Lease) (ImageState, error) {
+func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, ownerRef, credID string, l system.Lease) (ImageState, error) {
 	switch l.State {
 	case system.Queued, system.Granted, system.Running, system.Ending:
 		sb.mu.Lock()
 		if sb.runs[ownerRef] == nil {
-			sb.runs[ownerRef] = &imageRun{leaseID: l.ID}
+			sb.runs[ownerRef] = &imageRun{leaseID: l.ID, credentialID: credID}
 		} else {
 			sb.runs[ownerRef].leaseID = l.ID
 		}
@@ -200,11 +242,16 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, ownerRef, credID s
 				}
 			}
 		}
-		sb.cleanup(ctx, l.ID, ReasonExited, credID)
 		st := ImageState{State: ImageFailed, Detail: clip(detail)}
 		if ok {
 			st = ImageState{State: ImageBuilt, Digest: l.Digest}
 		}
+		// Stored before the lease ends (qits-3882): an ended lease is no
+		// longer found.
+		if err := sb.finish(ctx, b, ownerRef, l.ID, st); err != nil {
+			return ImageState{}, err
+		}
+		sb.cleanup(ctx, l.ID, ReasonExited, credID)
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	case system.Failed:
@@ -212,8 +259,11 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, ownerRef, credID s
 		if detail == "" {
 			detail = "image build lease " + l.ID + " failed"
 		}
-		sb.cleanup(ctx, l.ID, ReasonFailed, credID)
 		st := ImageState{State: ImageFailed, Detail: clip(detail)}
+		if err := sb.finish(ctx, b, ownerRef, l.ID, st); err != nil {
+			return ImageState{}, err
+		}
+		sb.cleanup(ctx, l.ID, ReasonFailed, credID)
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	default:
@@ -299,13 +349,19 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 			return ImageState{}, ferr
 		}
 		if found {
-			return sb.followLease(ctx, ownerRef, "", foundLease)
+			if err := sb.storeLease(ctx, b, ownerRef, foundLease.ID, ""); err != nil {
+				return ImageState{}, err
+			}
+			return sb.followLease(ctx, b, ownerRef, "", foundLease)
 		}
 		return ImageState{}, err
 	}
 	if system.Permanent(err) {
 		sb.Credentials.Delete(ctx, issued.TokenID)
 		st := ImageState{State: ImageFailed, Detail: clip("qits-system refused the image build lease: " + err.Error())}
+		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
+			return ImageState{}, err
+		}
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	}
@@ -316,6 +372,9 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	sb.mu.Lock()
 	sb.runs[ownerRef] = &imageRun{leaseID: got.ID, credentialID: issued.TokenID}
 	sb.mu.Unlock()
+	if err := sb.storeLease(ctx, b, ownerRef, got.ID, issued.TokenID); err != nil {
+		return ImageState{}, err
+	}
 	return ImageState{State: ImageBuilding, Detail: "lease " + got.ID + " started"}, nil
 }
 
@@ -326,6 +385,38 @@ func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credI
 	if credID != "" {
 		sb.Credentials.Delete(ctx, credID)
 	}
+}
+
+// storeLease records the lease of a BUILDING image build, and its push
+// token unless credID is "" (qits-3882).
+func (sb *SystemImageBuilds) storeLease(ctx context.Context, b ImageBuild, ownerRef, leaseID, credID string) error {
+	if sb.DB == nil {
+		return nil
+	}
+	p := store.UpsertImageBuildLeaseParams{
+		OwnerRef: ownerRef, RequestID: b.RequestID, Version: b.Version, Generation: b.Generation, Name: b.Name,
+		LeaseID: &leaseID,
+	}
+	if credID != "" {
+		p.CredentialID = &credID
+	}
+	return store.Open(sb.DB).UpsertImageBuildLease(ctx, p)
+}
+
+// finish records an image build's outcome (qits-3882); a stored outcome
+// stays.
+func (sb *SystemImageBuilds) finish(ctx context.Context, b ImageBuild, ownerRef, leaseID string, st ImageState) error {
+	if sb.DB == nil {
+		return nil
+	}
+	p := store.FinishImageBuildParams{
+		OwnerRef: ownerRef, RequestID: b.RequestID, Version: b.Version, Generation: b.Generation, Name: b.Name,
+		State: st.State, Detail: st.Detail, Digest: st.Digest,
+	}
+	if leaseID != "" {
+		p.LeaseID = &leaseID
+	}
+	return store.Open(sb.DB).FinishImageBuild(ctx, p)
 }
 
 func (sb *SystemImageBuilds) recordTerminal(ownerRef string, st ImageState) {

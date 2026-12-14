@@ -697,6 +697,11 @@ shows in `publishState` and `publishDetail`. The standing builder is `NoImageBui
 "unavailable", so every image archetype (java-service, go-service, oci, daemon, cli) stays `BLOCKED`
 until qits-system offers the lease and a client for it replaces it.
 
+`SystemImageBuilds` keeps each image's outcome in Postgres (`release_image_build`, qits-3882): its
+lease, its push credential, its state and the pushed digest, per request, version, generation and
+image. A restart of qits-release-service follows the stored lease or answers the stored outcome, so
+a release resumes at its next unfinished image; a Republish's new generation builds afresh.
+
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its
