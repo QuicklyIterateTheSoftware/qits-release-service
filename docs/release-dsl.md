@@ -624,6 +624,14 @@ What binds the published bytes to the tag:
   of another worktree of the request starts, and the stage step waits until none holds a lease
   (`volumeWindow`), so nothing on the volume can change the staged files between the record and
   the read.
+- **A retry keeps what its release already stored.** The store never overwrites a version. A
+  native daemon binary is not byte-for-byte reproducible, so a PUBLISH rerun that rebuilds it meets
+  the earlier attempt's bytes under the same version. The publish step adopts them, and never
+  uploads its own, only when this release's own record says it stored them: the service hands the
+  step (`QITS_PUBLISH_EARLIER`) the earlier runs of the same release worktree's publish step, that
+  is, a run that exited 0 (even one whose log went unread) and the `qits-release-stored:` lines a
+  failed run printed, bound to its nonce, as each upload landed. Other bytes with no such record
+  stop the release as before.
 
 What stays trusted is the build itself: a jar's classes, an npm package's built files and an SBOM
 come from the repository's code run by the archetype's step at the release commit, which is the

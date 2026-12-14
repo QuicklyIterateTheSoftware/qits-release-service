@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The release's side of the standing checkout (feature qits-3379): the
@@ -387,6 +388,14 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 			return nil, err
 		}
 		env[publish.EnvStaged] = staged
+		earlier, err := s.earlierPublishes(ctx, w, run)
+		if err != nil {
+			return nil, err
+		}
+		if !earlier.Empty() {
+			raw, _ := json.Marshal(earlier)
+			env[publish.EnvEarlier] = string(raw)
+		}
 	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
 		m, _, _, err := s.manifest(ctx, r, rel)
@@ -412,6 +421,33 @@ func (s *Service) Republish(ctx context.Context, requestID, version string) erro
 		return err
 	}
 	return s.leave(ctx, w, "its publish phase runs again")
+}
+
+// earlierPublishes is what the earlier runs of this release's publish
+// step left on record: the same request and release worktree, so the same
+// version. A run that exited 0 completed the publish (its log may still
+// have gone unread, when the runner dropped before it was read); a run
+// that failed after uploads has their StoredPrefix lines in its log tail.
+func (s *Service) earlierPublishes(ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (publish.Earlier, error) {
+	var e publish.Earlier
+	runs, err := s.queries().ListEarlierStepRuns(ctx, store.ListEarlierStepRunsParams{
+		WorktreeID: w.ID, Phase: string(dsl.Publish), Step: dsl.PublishArtifactsStep, Owner: string(dsl.OwnerPlatform), ID: run.ID,
+	})
+	if err != nil {
+		return e, err
+	}
+	for _, st := range runs {
+		if st.RequestID != run.RequestID || st.Sha != run.Sha {
+			continue
+		}
+		if st.ExitCode != nil && *st.ExitCode == 0 {
+			e.Completed = true
+		}
+		if st.LogTail != nil && st.Nonce != nil {
+			e.Stored = append(e.Stored, publish.ParseStored(tool.BoundLines(*st.LogTail, *st.Nonce))...)
+		}
+	}
+	return e, nil
 }
 
 // stagedOf is what the stage step of run's move wrote, as recorded when it

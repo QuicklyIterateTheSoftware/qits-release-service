@@ -791,3 +791,59 @@ func TestPublishManifestBindsBinaryFilesViaRaw(t *testing.T) {
 		t.Fatalf("binary file digest = %q, want %x", got, wantSum)
 	}
 }
+
+// A release's publish step is told what its earlier attempts left on
+// record: a run of the same release worktree that exited 0, and the uploads
+// a failed run's log tail records under its nonce. Another worktree's
+// (another version's) runs are not this release's.
+func TestEarlierPublishAttemptsOnRecord(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	sha := f.repo.Commit(r.FoldBranch, "f", "1\n")
+	at := time.Now().UTC()
+	tree := func(name string) store.ReleaseWorktree {
+		w, err := f.q.InsertWorktree(f.ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: checkout.KindRelease, Name: name, Path: "/workspace/" + name, Branch: r.FoldBranch, UpdatedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, err = f.q.MoveWorktree(f.ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: &sha, UpdatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	pub := func(w store.ReleaseWorktree, state string, exit *int32, nonce, tail string) store.ReleaseStepRun {
+		run, err := f.q.InsertStepRun(f.ctx, store.InsertStepRunParams{RequestID: r.ID, WorktreeID: w.ID, Generation: w.Generation, Position: 2,
+			Phase: "publish", Step: "publish artifacts", Owner: "platform", Sha: sha, Digest: "d", State: state, CreatedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set exit_code = $1, nonce = nullif($2, ''), log_tail = nullif($3, '') where id = $4", exit, nonce, tail, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	zero, one := int32(0), int32(1)
+	nonce := strings.Repeat("ab", 16)
+	digest := "sha256:" + strings.Repeat("5", 64)
+	stored := `qits-release-stored: {"type":"daemon","name":"qits-demo-daemon","version":"` + relVersion + `","digest":"` + digest + `"}`
+
+	rel, other := tree(relVersion), tree("2026.1201.999999")
+	// Another version's completed publish is no record of this one's.
+	pub(other, checkout.StepSucceeded, &zero, "", "")
+	retry := pub(rel, checkout.StepQueued, nil, "", "")
+	if e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry); err != nil || !e.Empty() {
+		t.Fatalf("a record where none is: %+v %v", e, err)
+	}
+	// A failed run's tail: only the line bound to its nonce counts.
+	pub(rel, checkout.StepFailed, &one, nonce, "2026-12-13T23:45:30Z "+nonce+" "+stored+"\n"+strings.Replace(stored, digest, "sha256:"+strings.Repeat("6", 64), 1)+"\n")
+	e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry)
+	if err != nil || e.Completed || len(e.Stored) != 1 || e.Stored[0].Digest != digest || e.Stored[0].Name != "qits-demo-daemon" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	// A run that exited 0 whose log went unread (the runner dropped) still
+	// completed the publish.
+	pub(rel, checkout.StepFailed, &zero, nonce, "")
+	if e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry); err != nil || !e.Completed || len(e.Stored) != 1 {
+		t.Fatalf("%+v %v", e, err)
+	}
+}
