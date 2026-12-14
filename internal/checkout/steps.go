@@ -294,6 +294,16 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return true, s.wait(ctx, run, clip(wait))
 		}
 	}
+	if step.Owner == dsl.OwnerPlatform && step.Builtin == dsl.BuiltinPublishArtifacts && text(r.RepoName) == BootstrapRepository {
+		// A bootstrap release whose stage step failed softly has no record
+		// of what it staged: its publish step has nothing to hold the files
+		// to, and is skipped likewise (failSoftly).
+		if skipped, err := s.stageSkipped(ctx, *w, run); err != nil {
+			return false, err
+		} else if skipped {
+			return false, s.finish(ctx, run, StepSkipped, "Skipped: the stage step was skipped, so there is no record of what it staged to publish.")
+		}
+	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
 }
 
@@ -812,6 +822,13 @@ func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
 // worktree's newest move, the worktree fails and the rest of that move is
 // skipped.
 func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, failure, why string) error {
+	if soft, err := s.failSoftly(ctx, *w, run, failure); err != nil {
+		return err
+	} else if soft {
+		s.log().Warn("a bootstrap release's stage or publish step failed; its images are built without what it would have submitted",
+			"request", w.RequestID, "worktree", w.Name, "step", run.Step, "failure", failure, "why", why)
+		return s.finish(ctx, run, StepSkipped, BootstrapSkipNote+failure+": "+why)
+	}
 	if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: &failure}); err != nil {
 		return err
 	}
@@ -832,6 +849,58 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	w.State, w.Detail = Failed, ptr(clip(run.Phase+"/"+run.Step+" failed: "+why))
 	return s.setWorktree(ctx, *w)
+}
+
+// BootstrapSkipNote starts the detail of a bootstrap release's stage or
+// publish step that failed and was skipped instead (failSoftly).
+const BootstrapSkipNote = "Skipped, not failed: this release builds release-tools, the image this step runs in, so its failure does not stop the image build (qits-3941). It failed with "
+
+// softFailures are the failures of a step's own run: what a stale binary
+// in release-tools does (exits non-zero, prints no record, hangs, dies).
+// A plan, a lease or an image the platform cannot give fails any release
+// alike and is no sign of the bootstrap.
+var softFailures = []string{FailStep, FailMemory, FailTimeout, FailLeaseLost}
+
+// failSoftly says whether run, failing for failure, is the platform's
+// stage or publish step of a bootstrap release (bootstrapRelease), which
+// is skipped rather than failed. A release that cannot be read fails as
+// any other.
+func (s *Service) failSoftly(ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun, failure string) (bool, error) {
+	if !stageOrPublish(run) || !slices.Contains(softFailures, failure) || run.Generation != w.Generation || w.State == Left {
+		return false, nil
+	}
+	r, err := s.queries().GetRequest(ctx, w.RequestID)
+	if err != nil {
+		return false, err
+	}
+	soft, err := s.bootstrapRelease(ctx, r, w, run)
+	if err != nil {
+		s.log().Warn("whether a release is a bootstrap release is not known; the step fails", "request", w.RequestID, "step", run.Step, "error", err)
+		return false, nil
+	}
+	return soft, nil
+}
+
+// stageOrPublish says whether run is the platform's stage or publish step.
+func stageOrPublish(run store.ReleaseStepRun) bool {
+	return run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform) &&
+		(run.Step == dsl.StageArtifactsStep || run.Step == dsl.PublishArtifactsStep)
+}
+
+// stageSkipped says whether the stage step of run's move was skipped: then
+// there is no record of what it staged for the publish step to hold the
+// files to.
+func (s *Service) stageSkipped(ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
+	runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: run.Generation})
+	if err != nil {
+		return false, err
+	}
+	for _, st := range runs {
+		if st.Step == dsl.StageArtifactsStep && st.Phase == string(dsl.Publish) && st.Owner == string(dsl.OwnerPlatform) {
+			return st.State == StepSkipped, nil
+		}
+	}
+	return false, nil
 }
 
 // finish ends a step in a final state.
