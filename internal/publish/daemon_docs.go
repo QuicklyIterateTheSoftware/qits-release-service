@@ -306,6 +306,7 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 	case http.StatusCreated, http.StatusOK:
 		p.Outcome = OutcomePublished
 		fmt.Fprintf(log, "qits-release: published daemon %s %s\n", a.Name, m.Version)
+		r.recordStored(Stored{Type: TypeDaemon, Name: a.Name, Version: m.Version, Digest: hash})
 		return p, r.sbom(a, m.Version, files)
 	case http.StatusConflict:
 		hStatus, hdr, _, herr := r.doWithHeaders(http.MethodHead, url, nil, "", nil)
@@ -320,12 +321,15 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 			stored, ok = normalizeSha256(hdr.Get("ETag"))
 		}
 		if ok && stored != hash {
-			// Native daemon binaries (GraalVM / ELF build-ids) are not
-			// byte-for-byte reproducible across a publish retry after a
-			// runner disconnect. The version tag is uniquely owned by this
-			// release and the store refuses overwrites, so adopt as present
-			// with a warning (the same rule publishDocs uses on 409).
-			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists with %s (local rebuild is %s); adopting stored binary\n", a.Name, m.Version, stored, hash)
+			// A native daemon binary is not byte-for-byte reproducible, so
+			// a retry of this release rebuilds other bytes than the ones an
+			// earlier attempt stored. Those are adopted, never overwritten,
+			// but only when the record says this release stored them.
+			why, mine := r.earlier.storedBy(TypeDaemon, a.Name, m.Version, stored)
+			if !mine {
+				return p, fmt.Errorf("daemon %s@%s already holds other bytes: store has %s, local is %s, and no earlier publish attempt of this release is on record as storing them; never overwritten", a.Name, m.Version, stored, hash)
+			}
+			fmt.Fprintf(log, "qits-release: daemon %s@%s: the store holds %s from an earlier attempt of this release (%s); keeping those bytes, this attempt's rebuild %s is not uploaded\n", a.Name, m.Version, stored, why, hash)
 		} else if !ok {
 			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
 		}

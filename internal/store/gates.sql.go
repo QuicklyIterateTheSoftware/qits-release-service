@@ -222,6 +222,85 @@ func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams
 	return items, nil
 }
 
+const listEarlierStepRuns = `-- name: ListEarlierStepRuns :many
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id from release_step_run
+where worktree_id = $1 and phase = $2 and step = $3 and owner = $4 and id <> $5
+order by id
+limit 200
+`
+
+type ListEarlierStepRunsParams struct {
+	WorktreeID int64
+	Phase      string
+	Step       string
+	Owner      string
+	ID         int64
+}
+
+// The other runs of one step of a worktree, every generation, oldest
+// first: what a release's earlier attempts of that step left on record.
+func (q *Queries) ListEarlierStepRuns(ctx context.Context, arg ListEarlierStepRunsParams) ([]ReleaseStepRun, error) {
+	rows, err := q.db.Query(ctx, listEarlierStepRuns,
+		arg.WorktreeID,
+		arg.Phase,
+		arg.Step,
+		arg.Owner,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseStepRun
+	for rows.Next() {
+		var i ReleaseStepRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.WorktreeID,
+			&i.Generation,
+			&i.Position,
+			&i.Phase,
+			&i.Step,
+			&i.Owner,
+			&i.Sha,
+			&i.Digest,
+			&i.State,
+			&i.OwnerRef,
+			&i.LeaseID,
+			&i.Attempt,
+			&i.ExitCode,
+			&i.OomKilled,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.UpdatedAt,
+			&i.CredentialID,
+			&i.Failure,
+			&i.LogTail,
+			&i.MemoryMb,
+			&i.TargetID,
+			&i.Nonce,
+			&i.GrantedAt,
+			&i.StartTimeouts,
+			&i.TimeoutSeconds,
+			&i.TokenExpiresAt,
+			&i.TokenRenewals,
+			&i.ExitedAt,
+			&i.SourceDigest,
+			&i.JobID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFoldWorktrees = `-- name: ListFoldWorktrees :many
 select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at from release_worktree w
 join release_request r on r.id = w.request_id

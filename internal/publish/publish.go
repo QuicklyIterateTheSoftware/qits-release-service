@@ -211,7 +211,12 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release:", err)
 		return 1
 	}
-	r := registry{base: registryBase(domain), token: token}
+	earlier, err := earlierOf(getenv(EnvEarlier))
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: this step was told no record of the release's earlier publish attempts:", err)
+		return 2
+	}
+	r := registry{base: registryBase(domain), token: token, earlier: earlier, record: stdout, bound: tool.Bound(getenv)}
 	var summary Summary
 	doneGroup := map[string]bool{}
 	for i, a := range m.Artifacts {
@@ -351,6 +356,11 @@ func (e storeError) Error() string { return e.msg }
 
 type registry struct {
 	base, token string
+	// earlier is this release's earlier publish attempts (EnvEarlier).
+	earlier Earlier
+	// record gets the StoredPrefix lines, each after bound (the nonce).
+	record io.Writer
+	bound  string
 }
 
 // load reads the check's copies and holds each to the SHA-256 the check

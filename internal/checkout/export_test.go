@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -18,6 +19,11 @@ func VolumeWindow(s *Service, ctx context.Context, r store.ReleaseRequest, w sto
 // StagedOf is s.stagedOf, for the tests.
 func StagedOf(s *Service, ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
 	return s.stagedOf(ctx, w, run)
+}
+
+// EarlierPublishes is s.earlierPublishes, for the tests.
+func EarlierPublishes(s *Service, ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (publish.Earlier, error) {
+	return s.earlierPublishes(ctx, w, run)
 }
 
 // PublishOutcome is s.publishOutcome, for the tests.
