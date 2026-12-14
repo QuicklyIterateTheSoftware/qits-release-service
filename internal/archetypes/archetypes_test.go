@@ -300,7 +300,8 @@ func TestDaemonRepositoryBuildAndTestStillReplacesTheArchetypes(t *testing.T) {
 }
 
 // The oci archetype's Maven steps: in the plan of every oci repository, in
-// order, and its publish jars is daemon's (the DSL cannot share a step).
+// order. It packages no jar itself: the platform's publish oci jars does,
+// where release.yml declares a maven artifact.
 func TestOciHasTheMavenSteps(t *testing.T) {
 	plan, err := Plan([]byte("archetype: oci\n"), nil, false)
 	if err != nil {
@@ -312,18 +313,10 @@ func TestOciHasTheMavenSteps(t *testing.T) {
 	if ti >= bi {
 		t.Errorf("build and test is step %d, build image %d", ti, bi)
 	}
-	jars, ji := planStep(t, plan, dsl.Publish, "publish jars")
-	_, si := planStep(t, plan, dsl.Publish, dsl.StageArtifactsStep)
-	if ji >= si {
-		t.Errorf("publish jars is step %d, stage artifacts %d", ji, si)
-	}
-	daemon, err := Plan([]byte("archetype: daemon\n"), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	djars, _ := planStep(t, daemon, dsl.Publish, "publish jars")
-	if strings.ReplaceAll(djars.Script, "this daemon release", "this oci release") != jars.Script {
-		t.Error("oci's publish jars is no longer daemon's; change the two together")
+	for _, s := range plan.Phases[3].Steps {
+		if s.Name == "publish jars" || s.Name == dsl.PublishOciMavenStep {
+			t.Errorf("an oci repository with no maven artifact has a publish step %q", s.Name)
+		}
 	}
 }
 
@@ -371,7 +364,7 @@ func repoDir(t *testing.T, release string, pom bool) string {
 
 // An oci repository with no maven artifact (qits-workspace-oci has a
 // pom.xml and declares only its image) runs no Maven; one that declares
-// it (qits-workspace-editor-oci) fetches, verifies and packages it.
+// it (qits-workspace-editor-oci) fetches its dependencies and verifies it.
 func TestOciMavenStepsRunOnlyForADeclaredMavenArtifact(t *testing.T) {
 	imageOnly := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-base, sbom: sbom.json }\n"
 	editor := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-editor, sbom: sbom.json }\n" +
@@ -383,8 +376,7 @@ func TestOciMavenStepsRunOnlyForADeclaredMavenArtifact(t *testing.T) {
 	}
 	deps, _ := planStep(t, plan, dsl.Dependencies, "maven dependencies")
 	test, _ := planStep(t, plan, dsl.Build, "build and test")
-	jars, _ := planStep(t, plan, dsl.Publish, "publish jars")
-	for _, s := range []dsl.PlanStep{deps, test, jars} {
+	for _, s := range []dsl.PlanStep{deps, test} {
 		for _, pom := range []bool{false, true} {
 			out, calls := runStep(t, s, repoDir(t, imageOnly, pom))
 			if calls != "" || !strings.Contains(out, "declares no maven artifact") {
@@ -401,9 +393,8 @@ func TestOciMavenStepsRunOnlyForADeclaredMavenArtifact(t *testing.T) {
 	want := map[string]string{
 		deps.Name: "maven-dependency-plugin:3.8.1:go-offline",
 		test.Name: "-s .qits-maven-settings.xml verify",
-		jars.Name: "-pl . -am -DskipTests package org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom",
 	}
-	for _, s := range []dsl.PlanStep{deps, test, jars} {
+	for _, s := range []dsl.PlanStep{deps, test} {
 		_, calls := runStep(t, s, repoDir(t, editor, true))
 		if !strings.Contains(calls, want[s.Name]) {
 			t.Errorf("%s/%s ran %q, want %q", s.Phase, s.Name, calls, want[s.Name])
@@ -431,5 +422,31 @@ func TestDaemonMavenStepsPassWithoutAPom(t *testing.T) {
 		if calls == "" {
 			t.Errorf("%s/%s ran no Maven with a pom.xml", s.Phase, s.Name)
 		}
+	}
+}
+
+// An oci repository that also declares a Maven artifact (such as
+// qits-workspace-editor-oci's version coordinate jar) gets a publish step to
+// package the jar and SBOM before stage-artifacts runs.
+func TestOciWithMavenArtifactAddsPublishOciJarsStep(t *testing.T) {
+	yml := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-editor }\n  - { type: maven, name: \"eu.wohlben.qits:qits-workspace-editor-image\", sbom: target/sbom.json }\n"
+	plan, err := Plan([]byte(yml), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := plan.Phases[3].Steps
+	jarIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.PublishOciMavenStep })
+	stageIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.StageArtifactsStep })
+	if jarIdx < 0 || stageIdx < 0 || jarIdx >= stageIdx {
+		t.Fatalf("publish steps = %v, want %q before %q", pub, dsl.PublishOciMavenStep, dsl.StageArtifactsStep)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(dsl.Render(pub[jarIdx]))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, out)
 	}
 }

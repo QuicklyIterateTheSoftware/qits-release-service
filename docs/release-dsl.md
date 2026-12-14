@@ -507,14 +507,17 @@ repository of that kind needs no `release-steps.yml` for them:
   test`, the reactor's `./mvnw -B -ntp -s .qits-maven-settings.xml verify` from the root, before
   `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile. Both print why and pass
   when the tree has no root `pom.xml`. `publish/publish jars` packages the declared maven artifacts.
-- **oci**: the same three steps (`maven dependencies`, `build and test` before `build image`,
-  `publish jars`), each of which runs only when release.yml declares a `type: maven` artifact and a
-  `pom.xml` sits at the root; for any other oci repository each prints why and passes. The DSL has
-  no way for two archetypes to share a step, so oci's `publish jars` is daemon's, duplicated
-  (`TestOciHasTheMavenSteps` holds them equal).
+- **oci**: `maven dependencies` and `build and test` (the same `verify`, before `build image`),
+  each of which runs only when release.yml declares a `type: maven` artifact and a `pom.xml` sits
+  at the root; for any other oci repository each prints why and passes. The archetype packages no
+  jar: the platform's publish step `publish oci jars`, which the plan adds whenever an oci
+  release.yml declares a `type: maven` artifact, packages it and writes its SBOM. The DSL has no way
+  for two archetypes to share a step, so oci's `maven dependencies` is daemon's, duplicated.
 
 A repository that still declares its own `build and test` or `publish jars` replaces the
-archetype's step of that name, so those files keep working and can be deleted when convenient.
+archetype's step of that name (an oci repository's own `publish jars` is added beside the platform's
+`publish oci jars`, so it packages the jar a second time until it is deleted), so those files keep
+working and can be deleted when convenient.
 
 ## Which archetype can reach GREEN
 
@@ -569,9 +572,11 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
 
 1. **The archetype's publish steps**, with no token: they build the packages into the worktree
    (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,
-   npm-library runs `npm pack` into its dist directory; java-service, daemon and oci run `publish
+   npm-library runs `npm pack` into its dist directory; java-service and daemon run `publish
    jars`, which packages each `type: maven` module release.yml declares with the CycloneDX plugin
-   and does nothing when none is declared).
+   and does nothing when none is declared). For an oci repository that declares a `type: maven`
+   artifact the platform adds its own step, `publish oci jars` (`-DskipTests package` and
+   `makeBom` from the root), after the archetype's steps.
 2. **`stage artifacts`** (internal/publish, no token): for each artifact the manifest names, it
    reads the files from the worktree as an `os.Root` (no link leaves it, a link is refused) and
    writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:

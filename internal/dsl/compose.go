@@ -98,6 +98,7 @@ type Inputs struct {
 	HasDaemon     bool
 	HasDaemonSbom bool
 	DaemonSbomDir string
+	HasOciMaven   bool
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -157,7 +158,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	reserved := map[string]bool{
 		"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
-		DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
+		PublishOciMavenStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {
