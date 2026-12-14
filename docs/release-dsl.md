@@ -713,6 +713,18 @@ lease, its push credential, its state and the pushed digest, per request, versio
 image. A restart of qits-release-service follows the stored lease or answers the stored outcome, so
 a release resumes at its next unfinished image; a Republish's new generation builds afresh.
 
+A release's images are built before anything of it is published (qits-3884). `SystemImageBuilds`
+builds from the release worktree, so the worktree's steps run first, up to and including `stage
+artifacts`; the `publish artifacts` step, the one that holds a token and publishes the maven, npm,
+go, contract and daemon artifacts and the SBOMs, stays `QUEUED` ("Waiting for the release's images
+before publishing") until every image of the worktree's generation is `BUILT`. While one builds the
+phase is pending; when one fails the phase fails with the image's reason and `publish artifacts` is
+skipped without ever running, so a failed image leaves nothing of the version published. Only once
+every image is built does `publish artifacts` run, and the phase passes with what it published and
+the images. The hold is decided from the stored builds (`release_image_build`), never from memory, so
+a restart holds or releases the step the same way; a Republish's new generation is held for its own
+builds.
+
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its

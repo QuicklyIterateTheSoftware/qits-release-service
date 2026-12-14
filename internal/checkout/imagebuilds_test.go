@@ -227,7 +227,11 @@ func TestARestartedReleaseResumesAtTheNextImage(t *testing.T) {
 		t.Fatalf("%d image leases started, want 2", n)
 	}
 	f.sys.set(leaseOf("qits/b"), system.Exited, &code0, false)
-	out = publish(requests.PhasePassed)
+	// qits-3884: publish artifacts runs only now, once both images are built.
+	out = f.publishUntil(r, rel)
+	if out.State != requests.PhasePassed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
 	if len(out.Published) != 2 || len(f.imageLeases()) != 2 || f.creds.liveCount() != 0 {
 		t.Fatalf("%+v, %d image leases, %d live tokens", out.Published, len(f.imageLeases()), f.creds.liveCount())
 	}

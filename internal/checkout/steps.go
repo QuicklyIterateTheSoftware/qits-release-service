@@ -271,6 +271,21 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		}
 		return false, s.finish(ctx, run, StepSkipped, why)
 	}
+	if step.Owner == dsl.OwnerPlatform && step.Builtin == dsl.BuiltinPublishArtifacts {
+		// qits-3884: a release's images are built before anything of it is
+		// published, and a failed one leaves nothing published.
+		state, why, err := s.imageHold(ctx, r, *w, run)
+		switch {
+		case errors.Is(err, errUnreachable):
+			return true, s.wait(ctx, run, clip("Waiting for the githost to read the release manifest: "+err.Error()))
+		case err != nil:
+			return false, s.fail(ctx, w, run, FailPlan, err.Error())
+		case state == ImageFailed:
+			return false, s.finish(ctx, run, StepSkipped, "Skipped: nothing of the version is published, as "+why+".")
+		case state != "" && state != ImageBuilt:
+			return true, s.wait(ctx, run, clip(imageWaitNote+why))
+		}
+	}
 	if step.Owner == dsl.OwnerPlatform && (step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts) {
 		if empty, err := s.noPackageArtifacts(ctx, r, *w, run); err != nil {
 			if errors.Is(err, errUnreachable) {
@@ -305,6 +320,10 @@ func (s *Service) noTapes(ctx context.Context, r store.ReleaseRequest, run store
 // automations or upstream work pending). The pipeline's barrier pass reads
 // it: only such a wait lets a request's container end.
 const gateWait = "Waiting for the gates before the build: "
+
+// imageWaitNote starts the detail of a publish artifacts step held for the
+// release's images (qits-3884).
+const imageWaitNote = "Waiting for the release's images before publishing: "
 
 // wait keeps run queued, saying why.
 func (s *Service) wait(ctx context.Context, run store.ReleaseStepRun, why string) error {

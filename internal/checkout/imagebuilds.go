@@ -84,8 +84,13 @@ type ImageBuilds interface {
 
 // worktreeImageBuilds is an optional capability of an ImageBuilds whose
 // leases build from the request's checked-out release worktree on the volume.
+// Such a release's publish artifacts step waits for its images (qits-3884),
+// and Stored is how it reads them without starting or following a lease.
 type worktreeImageBuilds interface {
 	NeedsWorktree() bool
+	// Stored answers the outcome recorded for b (BUILT or FAILED), or an
+	// empty State while none is: it never starts or follows a lease.
+	Stored(ctx context.Context, b ImageBuild) (ImageState, error)
 }
 
 // NoImageBuilds is the builder when no SystemImageBuilds is configured:
@@ -128,6 +133,32 @@ type imageRun struct {
 // release worktree on the work volume, so checkout and pre-image publish steps
 // run before the IMAGE_BUILD lease starts.
 func (*SystemImageBuilds) NeedsWorktree() bool { return true }
+
+// Stored answers b's recorded outcome, BUILT or FAILED, from memory or the
+// database, and an empty State while there is none (qits-3884). It starts and
+// follows nothing: Build does.
+func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageState, error) {
+	ownerRef := imageBuildOwnerRef(b)
+	sb.mu.Lock()
+	run := sb.runs[ownerRef]
+	sb.mu.Unlock()
+	if run != nil && (run.state.State == ImageBuilt || run.state.State == ImageFailed) {
+		return run.state, nil
+	}
+	if sb.DB == nil {
+		return ImageState{}, nil
+	}
+	row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ImageState{}, nil
+	case err != nil:
+		return ImageState{}, err
+	case row.State == ImageBuilt || row.State == ImageFailed:
+		return ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}, nil
+	}
+	return ImageState{}, nil
+}
 
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
 // image of one release generation.
@@ -468,50 +499,101 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 	if err == nil {
 		key = v.WorkKey
 	}
-	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
 	memory := s.imageMemoryMB(ctx, r, text(rel.ReleaseSha))
-	names, daemon, why := projectAgentLast(names)
+	asks, why := s.imageAsks(r, rel, generation, dockerfileDir, names)
 	if why != "" {
 		return nil, ImageFailed, why, nil
 	}
-	for _, name := range names {
-		ib, alsoLatest := s.imageSpec(name, daemon, rel.Version, dockerfileDir)
-		ib.RequestID, ib.WorkKey, ib.Generation = r.ID, key, generation
-		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, text(rel.ReleaseSha)
-		ib.Worktree, ib.MemoryMB = relWorktree, max(ib.MemoryMB, memory)
+	for _, ib := range asks {
+		ib.WorkKey, ib.MemoryMB = key, max(ib.MemoryMB, memory)
 		st, err := s.imageBuilds().Build(ctx, ib)
 		if err != nil {
 			return nil, "", "", err
 		}
-		switch st.State {
-		case ImageBuilt:
-			if alsoLatest {
-				latest := ib
-				latest.Tag = "latest"
-				lst, err := s.imageBuilds().Build(ctx, latest)
-				if err != nil {
-					return nil, "", "", err
-				}
-				switch lst.State {
-				case ImageBuilt:
-				case ImageBuilding:
-					return nil, ImageBuilding, "the image " + name + ":latest is building: " + lst.Detail, nil
-				case ImageFailed:
-					return nil, ImageFailed, "the image " + name + ":latest failed: " + lst.Detail, nil
-				default:
-					return nil, ImageUnavailable, "image " + name + ":latest: " + lst.Detail, nil
-				}
-			}
-			built = append(built, publish.Published{Type: "docker", Name: name, Version: rel.Version, Outcome: publish.OutcomePublished})
-		case ImageBuilding:
-			return nil, ImageBuilding, "the image " + name + " is building: " + st.Detail, nil
-		case ImageFailed:
-			return nil, ImageFailed, "the image " + name + " failed: " + st.Detail, nil
-		default:
-			return nil, ImageUnavailable, "image " + name + ": " + st.Detail, nil
+		if st.State != ImageBuilt {
+			state, why := imageWait(ib, st)
+			return nil, state, why, nil
+		}
+		if ib.Tag == "" {
+			built = append(built, publish.Published{Type: "docker", Name: ib.Name, Version: rel.Version, Outcome: publish.OutcomePublished})
 		}
 	}
-	return built, state, why, nil
+	return built, "", "", nil
+}
+
+// imagesStored says how the release's image builds stand from what the
+// worktree builder recorded, starting and following nothing (qits-3884):
+// ImageBuilt once every one is, ImageFailed with the reason once one failed,
+// else ImageBuilding. Its answers survive a restart where the builder keeps
+// them in the database (SystemImageBuilds).
+func (s *Service) imagesStored(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (state, why string, err error) {
+	wb, ok := s.Builds.(worktreeImageBuilds)
+	if !ok {
+		return ImageBuilding, "the image builder records no outcome", nil
+	}
+	asks, why := s.imageAsks(r, rel, generation, dockerfileDir, names)
+	if why != "" {
+		return ImageFailed, why, nil
+	}
+	for _, ib := range asks {
+		st, err := wb.Stored(ctx, ib)
+		if err != nil {
+			return "", "", err
+		}
+		switch st.State {
+		case ImageBuilt:
+		case ImageFailed:
+			state, why := imageWait(ib, st)
+			return state, why, nil
+		default:
+			state, why := imageWait(ib, ImageState{State: ImageBuilding, Detail: "not built yet"})
+			return state, why, nil
+		}
+	}
+	return ImageBuilt, "", nil
+}
+
+// imageAsks are the image builds of the release's images, in the order they
+// are built: each image at its version, followed by its latest tag where it
+// is also pushed as latest. MemoryMB and WorkKey are left to images, as
+// neither is part of a build's key. why says what is wrong when the images
+// cannot be built at all.
+func (s *Service) imageAsks(r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) ([]ImageBuild, string) {
+	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
+	names, daemon, why := projectAgentLast(names)
+	if why != "" {
+		return nil, why
+	}
+	var asks []ImageBuild
+	for _, name := range names {
+		ib, alsoLatest := s.imageSpec(name, daemon, rel.Version, dockerfileDir)
+		ib.RequestID, ib.Generation = r.ID, generation
+		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, text(rel.ReleaseSha)
+		ib.Worktree = relWorktree
+		asks = append(asks, ib)
+		if alsoLatest {
+			latest := ib
+			latest.Tag = "latest"
+			asks = append(asks, latest)
+		}
+	}
+	return asks, ""
+}
+
+// imageWait is the state and reason of an image build ib that is not BUILT.
+func imageWait(ib ImageBuild, st ImageState) (state, why string) {
+	name := ib.Name
+	if ib.Tag != "" {
+		name += ":" + ib.Tag
+	}
+	switch st.State {
+	case ImageBuilding:
+		return ImageBuilding, "the image " + name + " is building: " + st.Detail
+	case ImageFailed:
+		return ImageFailed, "the image " + name + " failed: " + st.Detail
+	default:
+		return ImageUnavailable, "image " + name + ": " + st.Detail
+	}
 }
 
 // imageSpec is where the image name of a release at version is built from:

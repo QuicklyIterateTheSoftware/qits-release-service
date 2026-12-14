@@ -686,9 +686,11 @@ func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
 	f.sys.leases[secondID].ExitCode = &code0
 	f.sys.leases[secondID].Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	f.sys.mu.Unlock()
-	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
-	if err != nil || out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Type != "docker" || out.Published[0].Name != "qits/x" {
-		t.Fatalf("expected passed publish with docker artifact: %+v %v", out, err)
+	// qits-3884: the publish artifacts step runs only once the image is
+	// built, so the phase passes after the passes that run it.
+	out := f.publishUntil(r, rel)
+	if out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Type != "docker" || out.Published[0].Name != "qits/x" {
+		t.Fatalf("expected passed publish with docker artifact: %+v\n%s", out, f.describe())
 	}
 	if f.creds.liveCount() != 0 {
 		t.Fatalf("push token leaked after successful image build: %d live", f.creds.liveCount())
@@ -808,7 +810,7 @@ func TestPublishManifestBindsBinaryFilesViaRaw(t *testing.T) {
 // qits-3934: an image-only release whose Dockerfile names an upstream runs
 // the platform's stage and publish steps, and the publish step (the one
 // holding the token) is told the image's SBOM, keyed by the image's name;
-// the image is then built and the phase passes as before.
+// the image is built before it (qits-3884).
 func TestAnImageOnlyReleaseTellsThePublishStepItsSbom(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
@@ -832,19 +834,22 @@ func TestAnImageOnlyReleaseTellsThePublishStepItsSbom(t *testing.T) {
 	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM alpine:3.20\n")
 	sha := f.fold(r, requests.Released, nil)
 	rel := f.released(r, sha, true)
+	// qits-3884: the image is built first, and the publish step runs once
+	// it is BUILT.
+	imageID := f.untilImageLease(r, rel, "")
+	code0 := 0
+	f.sys.set(imageID, system.Exited, &code0, false)
 	var manifest string
-	f.until("the IMAGE_BUILD lease starts after the publish step", func() bool {
+	f.until("the publish step starts after the image is built", func() bool {
 		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 			t.Fatal(err)
 		}
-		started := false
 		for _, l := range f.sys.leaseList() {
 			if strings.Contains(l.Env["QITS_RELEASE_STEP"], "publish-artifacts") {
 				manifest = l.Env[publish.EnvManifest]
 			}
-			started = started || l.ImageBuild != nil
 		}
-		return started
+		return manifest != ""
 	})
 	m, err := publish.ParseManifest(manifest)
 	if err != nil {

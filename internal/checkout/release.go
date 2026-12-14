@@ -25,8 +25,12 @@ import (
 // head, which the tag names). Its steps are the plan's checkout and
 // dependency phases, then the publish phase: the archetype's steps, with
 // no token, then stage artifacts (no token) and publish artifacts (a token
-// of its own). Nothing of the old fold worktree is reused, and nothing on
-// the volume is read as git data with a token in reach.
+// of its own). Where the release builds images from the worktree
+// (SystemImageBuilds), they are built after stage artifacts and before
+// publish artifacts, which stays queued until every one is BUILT and never
+// runs once one FAILED (qits-3884): a failed image leaves nothing of the
+// version published. Nothing of the old fold worktree is reused, and
+// nothing on the volume is read as git data with a token in reach.
 
 // KindRelease is a release's worktree.
 const KindRelease = "RELEASE"
@@ -102,8 +106,9 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	}
 	dockerfileDir := dockerfileDirOf(tree)
 	// When the builder needs the release worktree checked out on the volume
-	// (SystemImageBuilds), run the release worktree's checkout, dependency and
-	// non-buildkit publish steps first, then build/push the image(s).
+	// (SystemImageBuilds), run the release worktree's steps up to publish
+	// artifacts first, then build/push the image(s), and only then publish
+	// artifacts (qits-3884: imageHold keeps it queued until then).
 	if len(images) > 0 && s.imageBuildsNeedWorktree() {
 		w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
 		if err != nil {
@@ -116,9 +121,9 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 			s.Kick()
 			return pending("The release's worktree is checked out at " + short(sha) + ".")
 		}
-		out, err := s.publishOutcomeWith(ctx, w, m)
-		if err != nil || out.State != requests.PhasePassed {
-			return out, err
+		before, err := s.stepsOutcome(ctx, w, m, true)
+		if err != nil || before.State != requests.PhasePassed {
+			return before, err
 		}
 		built, state, why, err := s.images(ctx, r, rel, w.Generation, dockerfileDir, images)
 		if err != nil {
@@ -131,6 +136,13 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 			return failed(why)
 		case ImageBuilding:
 			return pending(why)
+		}
+		out, err := s.publishOutcomeWith(ctx, w, m)
+		if err != nil || out.State != requests.PhasePassed {
+			if err == nil && out.State == requests.PhasePending {
+				s.Kick() // the images are built: publish artifacts may start
+			}
+			return out, err
 		}
 		out.Published = append(out.Published, built...)
 		if len(m.Artifacts) == 0 {
@@ -175,6 +187,34 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	out, err := s.publishOutcomeWith(ctx, w, m)
 	out.Published = append(out.Published, built...)
 	return out, err
+}
+
+// imageHold is the publish artifacts step's wait for the release's images
+// (qits-3884): where they are built from the release worktree, run is held
+// while one is not BUILT at run's generation, so a failed image leaves
+// nothing of the version published. It answers ImageBuilt (or "") when run
+// may start, ImageFailed when it must never run, else ImageBuilding; why says
+// why. It reads only what the builder recorded, so a restart decides the same.
+func (s *Service) imageHold(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (state, why string, err error) {
+	if w.Kind != KindRelease || !isPublishArtifacts(run) || s.Releases == nil || !s.imageBuildsNeedWorktree() {
+		return "", "", nil
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
+		return "", "", nil // releaseEnv refuses the step, saying so
+	}
+	_, blocked, tree, err := s.manifest(ctx, r, rel)
+	if err != nil {
+		return "", "", err
+	}
+	images := s.imageNames(ctx, r, run.Sha, blocked)
+	if len(images) == 0 {
+		return "", "", nil
+	}
+	return s.imagesStored(ctx, r, rel, run.Generation, dockerfileDirOf(tree), images)
 }
 
 // imageNames are the images a release builds: release.yml's docker
@@ -257,6 +297,19 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 // exited 0 with its log unread (qits-3937) passes without one, with what
 // m says it published.
 func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktree, m publish.Manifest) (requests.PublishOutcome, error) {
+	return s.stepsOutcome(ctx, w, m, false)
+}
+
+// isPublishArtifacts says whether run is the platform's publish artifacts
+// step, the one that holds a token and publishes.
+func isPublishArtifacts(run store.ReleaseStepRun) bool {
+	return run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform)
+}
+
+// stepsOutcome is publishOutcomeWith, or, when beforePublish, how the steps
+// before publish artifacts stand: PASSED once every one of them passed, which
+// is when a release's images are built (qits-3884).
+func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m publish.Manifest, beforePublish bool) (requests.PublishOutcome, error) {
 	needSummary := len(m.Artifacts) > 0
 	w, err := s.queries().GetWorktree(ctx, w.ID)
 	if err != nil {
@@ -275,6 +328,9 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 	var summary *publish.Summary
 	unread := ""
 	for _, run := range runs {
+		if beforePublish && isPublishArtifacts(run) {
+			break
+		}
 		what := run.Phase + "/" + run.Step
 		switch run.State {
 		case StepFailed, StepSuperseded:
@@ -286,7 +342,7 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 		case StepOwed:
 			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip(what + ": " + text(run.Detail))}, nil
 		case StepSucceeded, StepSkipped:
-			if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
+			if isPublishArtifacts(run) {
 				if sum, ok := publish.ParseSummary(text(run.LogTail)); ok {
 					summary = &sum
 				} else if d := text(run.Detail); strings.HasPrefix(d, LogUnreadNote) {
@@ -296,6 +352,9 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 		default:
 			return requests.PublishOutcome{State: requests.PhasePending, Detail: clip(what + " is " + strings.ToLower(run.State) + ".")}, nil
 		}
+	}
+	if beforePublish {
+		return requests.PublishOutcome{State: requests.PhasePassed, Detail: "The steps before publish artifacts passed."}, nil
 	}
 	if summary == nil {
 		if !needSummary {
