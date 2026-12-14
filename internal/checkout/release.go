@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -75,18 +76,12 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	}
 	// Docker images go to the build lease (imagebuilds.go); everything else
 	// blocked (contracts, daemon binaries, docs, link/include) stays blocked.
-	var images []string
+	images := s.imageNames(ctx, r, sha, blocked)
 	var other []publish.Blocked
 	for _, b := range blocked {
-		if b.Type == "docker" && b.Reason == publish.ImageBlocked {
-			images = append(images, b.Name)
-		} else {
+		if !(b.Type == "docker" && b.Reason == publish.ImageBlocked) {
 			other = append(other, b)
 		}
-	}
-	if len(images) == 0 {
-		steps := s.imageSteps(ctx, r, sha)
-		images = append(images, steps...)
 	}
 	if len(other) > 0 {
 		// Something no build lease can lift blocks the phase: say all of it.
@@ -180,6 +175,63 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	out, err := s.publishOutcome(ctx, w)
 	out.Published = append(out.Published, built...)
 	return out, err
+}
+
+// imageNames are the images a release builds: release.yml's docker
+// artifacts, or, when it declares none, the publish steps that build one.
+func (s *Service) imageNames(ctx context.Context, r store.ReleaseRequest, sha string, blocked []publish.Blocked) []string {
+	var images []string
+	for _, b := range blocked {
+		if b.Type == "docker" && b.Reason == publish.ImageBlocked {
+			images = append(images, b.Name)
+		}
+	}
+	if len(images) == 0 {
+		images = append(images, s.imageSteps(ctx, r, sha)...)
+	}
+	return images
+}
+
+// imageSboms are the SBOMs of the images a release builds (qits-3934), for
+// the publish step to submit: each from its Dockerfile at the release
+// commit, as the githost serves it, and the build args its build gets. An
+// image whose SBOM cannot be made is logged and left out: its SBOM is no
+// reason to stop the release. A githost that does not answer is an error
+// (errUnreachable), so the step waits for it rather than lose the SBOM.
+func (s *Service) imageSboms(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, blocked []publish.Blocked, tree []string) ([]publish.ImageSbom, error) {
+	sha := text(rel.ReleaseSha)
+	names := s.imageNames(ctx, r, sha, blocked)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	return s.imageSbomsOf(ctx, r.RepoID, sha, rel.Version, names, dockerfileDirOf(tree))
+}
+
+func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string) ([]publish.ImageSbom, error) {
+	names, daemon, why := projectAgentLast(names)
+	if why != "" {
+		return nil, nil // the image build fails the release on it, saying so
+	}
+	var out []publish.ImageSbom
+	for _, name := range names {
+		ib, _ := s.imageSpec(name, daemon, version, dockerfileDir)
+		p := path.Join(ib.DockerfileDir, ib.Dockerfile)
+		content, err := s.raw(ctx, repoID, sha, p)
+		if err != nil {
+			return nil, err
+		}
+		if content == nil {
+			s.log().Warn("an image's SBOM is not made: its Dockerfile is not at the release commit", "image", name, "dockerfile", p, "version", version)
+			continue
+		}
+		doc, err := publish.DockerfileSbom(name, version, content, imageBuildArgs(s.Platform.Domain, ib.BuildArgs))
+		if err != nil {
+			s.log().Warn("an image's SBOM is not made", "image", name, "dockerfile", p, "version", version, "error", err)
+			continue
+		}
+		out = append(out, publish.ImageSbom{Name: name, Sbom: doc})
+	}
+	return out, nil
 }
 
 // imageSteps names the publish steps that build an image.
@@ -346,8 +398,8 @@ func (s *Service) raw(ctx context.Context, repoID, sha, path string) ([]byte, er
 }
 
 // noPackageArtifacts reports whether a release worktree's tag declares no
-// package artifacts (maven, npm, go), so stage/publish artifacts can be skipped
-// for image-only releases.
+// package artifacts (maven, npm, go) and builds no image with an SBOM to
+// submit (qits-3934), so stage/publish artifacts can be skipped.
 func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
 	if w.Kind != KindRelease || s.Releases == nil {
 		return false, nil
@@ -359,11 +411,22 @@ func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest
 	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
 		return false, nil
 	}
-	m, _, _, err := s.manifest(ctx, r, rel)
+	m, err := s.releaseManifest(ctx, r, rel)
 	if err != nil {
 		return false, err
 	}
-	return len(m.Artifacts) == 0, nil
+	return len(m.Artifacts) == 0 && len(m.Images) == 0, nil
+}
+
+// releaseManifest is the manifest the platform's stage and publish steps
+// are told: what the tag publishes, and the SBOMs of the images it builds.
+func (s *Service) releaseManifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, error) {
+	m, blocked, tree, err := s.manifest(ctx, r, rel)
+	if err != nil {
+		return m, err
+	}
+	m.Images, err = s.imageSboms(ctx, r, rel, blocked, tree)
+	return m, err
 }
 
 // releaseEnv is what a step of a release worktree is told beyond any
@@ -398,7 +461,7 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		}
 	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
-		m, _, _, err := s.manifest(ctx, r, rel)
+		m, err := s.releaseManifest(ctx, r, rel)
 		if err != nil {
 			return nil, err
 		}

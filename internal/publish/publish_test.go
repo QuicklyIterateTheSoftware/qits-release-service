@@ -326,14 +326,18 @@ func TestStageRefusesAPlantedStateLink(t *testing.T) {
 
 // store is a fake qits-artifacts: the content-hash ledger and the uploads.
 type store struct {
-	mu      sync.Mutex
-	hashes  map[string]string // eco/name/-/version → hash
-	puts    map[string][]byte
-	auth    []string
-	sboms   map[string][]byte
-	refuse  int
-	putNo   int
-	answers []string
+	mu     sync.Mutex
+	hashes map[string]string // eco/name/-/version → hash
+	puts   map[string][]byte
+	auth   []string
+	sboms  map[string][]byte
+	// sbomTypes are the Content-Type of each SBOM PUT; sbomStatus, when
+	// set, answers every SBOM PUT under /artifacts/sboms/docker/ instead.
+	sbomTypes  map[string]string
+	sbomStatus int
+	refuse     int
+	putNo      int
+	answers    []string
 	// origins are the release origins (type/name/-/version → repository,
 	// "" for an origin with none); originsStatus, when set, answers the
 	// release-origin read instead.
@@ -343,7 +347,7 @@ type store struct {
 }
 
 func newStore(t *testing.T) (*store, *httptest.Server) {
-	s := &store{hashes: map[string]string{}, puts: map[string][]byte{}, sboms: map[string][]byte{}}
+	s := &store{hashes: map[string]string{}, puts: map[string][]byte{}, sboms: map[string][]byte{}, sbomTypes: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -392,6 +396,11 @@ func newStore(t *testing.T) (*store, *httptest.Server) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPut && strings.HasPrefix(p, "/artifacts/sboms/"):
+			if s.sbomStatus != 0 && strings.HasPrefix(p, "/artifacts/sboms/docker/") {
+				w.WriteHeader(s.sbomStatus)
+				return
+			}
+			s.sbomTypes[p] = r.Header.Get("Content-Type")
 			if held, ok := s.sboms[p]; ok {
 				_ = json.NewEncoder(w).Encode(map[string]any{"alreadyPublished": true, "digest": "sha256:" + sha(held)})
 				return

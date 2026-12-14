@@ -59,6 +59,10 @@ type Manifest struct {
 	Repository   string            `json:"repository,omitempty"`
 	Artifacts    []Artifact        `json:"artifacts"`
 	ContractDocs *ContractDocsSpec `json:"contractDocs,omitempty"`
+	// Images are the release's docker images with the SBOM the publish step
+	// submits for each (qits-3934): the service built them from the tag's
+	// Dockerfiles. The images themselves are pushed by the build lease.
+	Images []ImageSbom `json:"images,omitempty"`
 }
 
 // Artifact is one package of the release.
@@ -646,6 +650,11 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 	}
 	if !versionRule.MatchString(m.Version) || !goVerRule.MatchString(m.GoVersion) {
 		return m, errors.New("the manifest names no release version")
+	}
+	for _, img := range m.Images {
+		if !imageNameRule.MatchString(img.Name) || len(img.Sbom) == 0 || len(img.Sbom) > maxImageSbom {
+			return m, fmt.Errorf("the manifest names an image SBOM a step is not told: %q", img.Name)
+		}
 	}
 	ids := map[string]bool{}
 	for _, a := range m.Artifacts {

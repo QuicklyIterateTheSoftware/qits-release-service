@@ -314,13 +314,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		timeout = 3600
 	}
 	ref := host + "/" + b.Name + ":" + b.Version
-	args := map[string]string{
-		"QITS_DOMAIN": sb.Platform.Domain,
-		"GONOSUMDB":   "qits." + sb.Platform.Domain,
-	}
-	for k, v := range b.BuildArgs {
-		args[k] = v
-	}
+	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
 	ib := &leases.ImageBuild{
 		Worktree:      b.Worktree,
 		Context:       ".",
@@ -376,6 +370,19 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		return ImageState{}, err
 	}
 	return ImageState{State: ImageBuilding, Detail: "lease " + got.ID + " started"}, nil
+}
+
+// imageBuildArgs are the Dockerfile build args of an image build: the
+// QITS_DOMAIN and GONOSUMDB every build gets, and the image's own.
+func imageBuildArgs(domain string, extra map[string]string) map[string]string {
+	args := map[string]string{
+		"QITS_DOMAIN": domain,
+		"GONOSUMDB":   "qits." + domain,
+	}
+	for k, v := range extra {
+		args[k] = v
+	}
+	return args
 }
 
 func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credID string) {
@@ -456,65 +463,10 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		return nil, ImageFailed, why, nil
 	}
 	for _, name := range names {
-		ib := ImageBuild{
-			RequestID: r.ID, WorkKey: key, Version: rel.Version, Generation: generation,
-			ProjectID: r.ProjectID, Repository: r.RepoID, Sha: text(rel.ReleaseSha),
-			Worktree: relWorktree, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile",
-			MemoryMB: memory, TimeoutSeconds: 3600,
-		}
-		alsoLatest := false
-		switch {
-		case name == "qits/qits-platform-access-mcp-service":
-			ib.Target = "service"
-			ib.TimeoutSeconds = 5400
-			ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-			if s.Platform.Domain != "" {
-				ib.BuildArgs = map[string]string{
-					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-				}
-			}
-		case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
-			ib.TimeoutSeconds = 5400
-			ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-			if s.Platform.Domain != "" {
-				ib.BuildArgs = map[string]string{
-					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-				}
-			}
-		case name == "qits/build-images/release-tools":
-			alsoLatest = true
-			ib.DockerfileDir = "."
-			ib.Dockerfile = "release-tools.Dockerfile"
-			if s.Platform.Domain != "" {
-				ib.BuildArgs = map[string]string{
-					"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:" + rel.Version,
-				}
-			}
-		case name == projectAgentImage:
-			// qits-projects-daemon's agent image (qits-3756): workspace-base
-			// with the daemon image this release just pushed layered on. The
-			// base and its pin are the Dockerfile's own (ARG BASE, qualified
-			// with the QITS_DOMAIN every build gets); the daemon is the
-			// repository's other docker artifact at this version, which
-			// projectAgentLast has the loop build and push first.
-			ib.DockerfileDir = "docker"
-			ib.Dockerfile = "Dockerfile.projects"
-			// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
-			ib.TimeoutSeconds = 5400
-			if s.Platform.Domain != "" {
-				ib.BuildArgs = map[string]string{
-					"DAEMON_IMAGE": "registry.qits." + s.Platform.Domain + "/" + daemon + ":" + rel.Version,
-				}
-			}
-		case strings.HasPrefix(name, "qits/build-images/"):
-			alsoLatest = true
-			dir := strings.TrimPrefix(name, "qits/build-images/")
-			ib.DockerfileDir = dir
-			ib.Dockerfile = "Dockerfile"
-			if dir == "ci-slot" {
-				ib.Target = "ci-slot"
-			}
-		}
+		ib, alsoLatest := s.imageSpec(name, daemon, rel.Version, dockerfileDir)
+		ib.RequestID, ib.WorkKey, ib.Generation = r.ID, key, generation
+		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, text(rel.ReleaseSha)
+		ib.Worktree, ib.MemoryMB = relWorktree, max(ib.MemoryMB, memory)
 		st, err := s.imageBuilds().Build(ctx, ib)
 		if err != nil {
 			return nil, "", "", err
@@ -548,6 +500,67 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		}
 	}
 	return built, state, why, nil
+}
+
+// imageSpec is where the image name of a release at version is built from:
+// its Dockerfile, target, build args and the lease's size (the rest of an
+// ImageBuild is the request's), and whether it is also pushed as latest.
+// daemon is the image qits/project-agent layers (projectAgentLast).
+func (s *Service) imageSpec(name, daemon, version, dockerfileDir string) (ib ImageBuild, alsoLatest bool) {
+	ib = ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}
+	switch {
+	case name == "qits/qits-platform-access-mcp-service":
+		ib.Target = "service"
+		ib.TimeoutSeconds = 5400
+		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
+		if s.Platform.Domain != "" {
+			ib.BuildArgs = map[string]string{
+				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
+			}
+		}
+	case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
+		ib.TimeoutSeconds = 5400
+		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
+		if s.Platform.Domain != "" {
+			ib.BuildArgs = map[string]string{
+				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
+			}
+		}
+	case name == "qits/build-images/release-tools":
+		alsoLatest = true
+		ib.DockerfileDir = "."
+		ib.Dockerfile = "release-tools.Dockerfile"
+		if s.Platform.Domain != "" {
+			ib.BuildArgs = map[string]string{
+				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:" + version,
+			}
+		}
+	case name == projectAgentImage:
+		// qits-projects-daemon's agent image (qits-3756): workspace-base
+		// with the daemon image this release just pushed layered on. The
+		// base and its pin are the Dockerfile's own (ARG BASE, qualified
+		// with the QITS_DOMAIN every build gets); the daemon is the
+		// repository's other docker artifact at this version, which
+		// projectAgentLast has the loop build and push first.
+		ib.DockerfileDir = "docker"
+		ib.Dockerfile = "Dockerfile.projects"
+		// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
+		ib.TimeoutSeconds = 5400
+		if s.Platform.Domain != "" {
+			ib.BuildArgs = map[string]string{
+				"DAEMON_IMAGE": "registry.qits." + s.Platform.Domain + "/" + daemon + ":" + version,
+			}
+		}
+	case strings.HasPrefix(name, "qits/build-images/"):
+		alsoLatest = true
+		dir := strings.TrimPrefix(name, "qits/build-images/")
+		ib.DockerfileDir = dir
+		ib.Dockerfile = "Dockerfile"
+		if dir == "ci-slot" {
+			ib.Target = "ci-slot"
+		}
+	}
+	return ib, alsoLatest
 }
 
 // DefaultImageBuildMB is what a release image build asks of qits-system when
