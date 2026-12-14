@@ -198,9 +198,8 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			BuildArgs:  args,
 		}, true
 	case "build daemon", dsl.ExportDaemonStep:
-		if s.Platform.Domain != "" {
-			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
-		}
+		// No BUILDER_IMAGE (qits-3883): the Dockerfile's own inline musl
+		// toolchain stage is the builder; the layer cache makes it cheap.
 		return &leases.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
@@ -211,9 +210,8 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			BuildArgs:     args,
 		}, true
 	case dsl.ExportDaemonSbomStep:
-		if s.Platform.Domain != "" {
-			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
-		}
+		// No BUILDER_IMAGE (qits-3883): the Dockerfile's own inline musl
+		// toolchain stage is the builder; the layer cache makes it cheap.
 		// The SBOM lands where release.yml's daemon sbom: declares it,
 		// which is where staging reads it (qits-3879); "out" for a plan
 		// that names no directory.
@@ -240,9 +238,8 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			BuildArgs:  args,
 		}, true
 	case automations.BuildStep("cli-tapes"):
-		if s.Platform.Domain != "" {
-			args["BUILDER_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"
-		}
+		// No BUILDER_IMAGE (qits-3883): the Dockerfile's own inline musl
+		// toolchain stage is the builder; the layer cache makes it cheap.
 		return &leases.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
