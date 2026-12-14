@@ -113,6 +113,8 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 		"  test -n \"$QITS_TOKEN\" || exit 7\n" +
 		"  ls \"$QITS_WORKTREE/../../state/release/" + relVersion + "/a1.zip\" >/dev/null || exit 8\n" +
 		"  n=$QITS_STEP_NONCE; if [ -f \"$(dirname \"$0\")/forge\" ]; then n=$(cat \"$(dirname \"$0\")/forge\"); fi\n" +
+		"  echo 'qits-release: warning: qits-x had no SBOM; submitted' >&2\n" +
+		"  echo 'qits-release-publish: {\"artifacts\":[]}'\n" +
 		"  echo \"$n \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"published\"}]}'\n" +
 		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
@@ -140,6 +142,17 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 	w := f.worktree(r.ID, checkout.KindRelease)
 	if w.Path != "/workspace/rel/"+relVersion {
 		t.Fatalf("%+v", w)
+	}
+	// The stored log keeps what the step printed before its summary, and
+	// ends with the summary read from the lines bound to its nonce: the
+	// unbound summary line it printed is not kept (qits-3939).
+	var tail string
+	if err := f.s.DB.QueryRow(f.ctx, "select log_tail from release_step_run where worktree_id = $1 and step = 'publish artifacts' and state = $2 order by id desc limit 1", w.ID, checkout.StepSucceeded).Scan(&tail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tail, "qits-x had no SBOM; submitted") || strings.Contains(tail, `{"artifacts":[]}`) ||
+		!strings.HasSuffix(tail, "\n"+publish.SummaryPrefix+`{"artifacts":[{"id":"a1","type":"go","name":"qits-x","version":"`+relGo+`","outcome":"published"}]}`) {
+		t.Fatalf("%q", tail)
 	}
 	tokens := 0
 	for _, l := range f.sys.leaseList() {
