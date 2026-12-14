@@ -1,8 +1,10 @@
 package publish
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The self-healing SBOM backfill (qits-3927). Contract packages (pacts and
@@ -23,10 +26,24 @@ import (
 // It never fails the release: anything but a 404 on the SBOM read, and any
 // failure of a listing or a submission, is logged in the step's output and
 // left. A held SBOM is never overwritten: only a 404 leads to a PUT.
+//
+// Nor may it hold the release up: each request has backfillRequestTimeout
+// rather than the publish path's five minutes, the whole backfill has
+// backfillBudget, and the first request the store does not answer at all
+// (a transport error or a timeout, not an answered status) stops it, since
+// a store that does not answer one will not answer the next. What is not
+// reached is left for the next release.
 
 // backfillNewest bounds the backfill to the newest versions of a package.
 // The GC keeps the newest two of each, so five covers what is left.
 const backfillNewest = 5
+
+// backfillRequestTimeout bounds each backfill request, backfillBudget the
+// whole backfill of a release. Variables so tests can shrink them.
+var (
+	backfillRequestTimeout = 10 * time.Second
+	backfillBudget         = 60 * time.Second
+)
 
 // calverRule is a release version: YYYY.MDD.HMMSS.
 var calverRule = regexp.MustCompile(`^[1-9][0-9]{3}\.[1-9][0-9]{2,3}\.(?:0|[1-9][0-9]{0,5})$`)
@@ -66,19 +83,79 @@ func calverNewer(a, b string) int {
 // version the SBOM is keyed by, and the Go module version for a Go module.
 type storedVersion struct{ version, goVersion string }
 
+// backfill is one release's run of the SBOM backfill: the store, the
+// deadline of its budget and whether it has stopped.
+type backfill struct {
+	r        registry
+	deadline time.Time
+	log      io.Writer
+	stopped  bool
+}
+
 // backfillSboms runs the backfill for every contract package of m.
 func (r registry) backfillSboms(m Manifest, log io.Writer) {
+	b := &backfill{r: r, deadline: time.Now().Add(backfillBudget), log: log}
 	for _, a := range m.Artifacts {
+		if b.stopped {
+			return
+		}
 		if a.hasGeneratedSbom() {
-			r.backfillSbom(a, m.Version, log)
+			b.sbom(a, m.Version)
 		}
 	}
 }
 
-// backfillSbom submits the generated SBOM for each of a's newest stored
-// versions (other than this release's) the store holds none for.
-func (r registry) backfillSbom(a Artifact, current string, log io.Writer) {
-	versions, err := r.storedVersions(a)
+// errBackfillStopped answers every request once the backfill has stopped.
+var errBackfillStopped = errors.New("the sbom backfill has stopped")
+
+// do sends one request bounded by backfillRequestTimeout and the budget.
+// It answers errBackfillStopped, having logged once and stopped the
+// backfill, when the budget is spent or the store did not answer; an
+// answered status, a 5xx included, is the caller's to judge.
+func (b *backfill) do(method, url string, body []byte, ctype string) (int, []byte, error) {
+	if b.stopped {
+		return 0, nil, errBackfillStopped
+	}
+	if !time.Now().Before(b.deadline) {
+		b.stop(nil)
+		return 0, nil, errBackfillStopped
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), backfillRequestTimeout)
+	defer cancel()
+	ctx, cancelBudget := context.WithDeadline(ctx, b.deadline)
+	defer cancelBudget()
+	status, answer, err := b.r.doContext(ctx, method, url, body, ctype, nil)
+	var se storeError
+	if status == 0 && errors.As(err, &se) {
+		if !time.Now().Before(b.deadline) {
+			b.stop(nil)
+		} else {
+			b.stop(err)
+		}
+		return 0, nil, errBackfillStopped
+	}
+	return status, answer, err
+}
+
+// stop ends the backfill, saying why: the store's failure, or with nil
+// that the budget is spent.
+func (b *backfill) stop(err error) {
+	b.stopped = true
+	if err == nil {
+		fmt.Fprintf(b.log, "qits-release: sbom backfill: out of time; the rest is left for the next release\n")
+		return
+	}
+	fmt.Fprintf(b.log, "qits-release: sbom backfill: %s; the rest is left for the next release\n", redact(err.Error()))
+}
+
+// sbom submits the generated SBOM for each of a's newest stored versions
+// (other than this release's) the store holds none for.
+func (b *backfill) sbom(a Artifact, current string) {
+	log := b.log
+	versions, err := b.storedVersions(a)
+	if errors.Is(err, errBackfillStopped) {
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(log, "qits-release: sbom backfill: %s %s: the versions cannot be listed: %s; left\n", a.Type, a.Name, redact(err.Error()))
 		return
@@ -90,9 +167,11 @@ func (r registry) backfillSbom(a Artifact, current string, log io.Writer) {
 		versions = versions[:backfillNewest]
 	}
 	for _, v := range versions {
-		url := r.base + "/artifacts/sboms/" + a.Type + "/" + a.Name + "/-/" + v.version
-		status, _, err := r.do(http.MethodGet, url, nil, "", nil)
+		url := b.r.base + "/artifacts/sboms/" + a.Type + "/" + a.Name + "/-/" + v.version
+		status, _, err := b.do(http.MethodGet, url, nil, "")
 		switch {
+		case errors.Is(err, errBackfillStopped):
+			return
 		case err != nil:
 			fmt.Fprintf(log, "qits-release: sbom backfill: %s %s %s: %s; left\n", a.Type, a.Name, v.version, redact(err.Error()))
 			continue
@@ -107,8 +186,10 @@ func (r registry) backfillSbom(a Artifact, current string, log io.Writer) {
 			fmt.Fprintf(log, "qits-release: sbom backfill: %s %s %s: %v; left\n", a.Type, a.Name, v.version, err)
 			continue
 		}
-		status, body, err := r.do(http.MethodPut, url, doc, "application/vnd.cyclonedx+json", nil)
+		status, body, err := b.do(http.MethodPut, url, doc, "application/vnd.cyclonedx+json")
 		switch {
+		case errors.Is(err, errBackfillStopped):
+			return
 		case err != nil:
 			fmt.Fprintf(log, "qits-release: sbom backfill: %s %s %s: %s; left\n", a.Type, a.Name, v.version, redact(err.Error()))
 		case status != http.StatusOK && status != http.StatusCreated:
@@ -122,7 +203,8 @@ func (r registry) backfillSbom(a Artifact, current string, log io.Writer) {
 // storedVersions lists the versions the store holds of a, from the
 // ecosystem's own listing: maven-metadata.xml, the npm packument, the Go
 // module's @v/list. A package the store does not hold has none.
-func (r registry) storedVersions(a Artifact) ([]storedVersion, error) {
+func (b *backfill) storedVersions(a Artifact) ([]storedVersion, error) {
+	r := b.r
 	var url string
 	switch a.Type {
 	case TypeMaven:
@@ -135,7 +217,7 @@ func (r registry) storedVersions(a Artifact) ([]storedVersion, error) {
 	default:
 		return nil, fmt.Errorf("the type %q has no version listing", a.Type)
 	}
-	status, body, err := r.do(http.MethodGet, url, nil, "", nil)
+	status, body, err := b.do(http.MethodGet, url, nil, "")
 	switch {
 	case err != nil:
 		return nil, err
