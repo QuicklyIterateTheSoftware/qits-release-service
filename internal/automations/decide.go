@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -349,8 +350,8 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 			state, detail = NotApplicable, facts.why(k)
 		case kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name):
 			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
-		case hasPrev && s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived)) != "":
-			state, detail = Fresh, s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived))
+		case hasPrev && s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump) != "":
+			state, detail = Fresh, s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
 		case streak >= breaker:
 			state, detail = Failed, fmt.Sprintf("not converging after %d commits: the automations' own output keeps changing at every fold", breaker)
 		case kind.Stage == StageDerived && sourcesOwed:
@@ -397,10 +398,15 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 // carries says why a kind's state carries from the previous fold, or ""
 // when it does not (Java's carry-over): it was FRESH or COMMITTED there, and
 // no changed path is one of its inputs, or, for a kind without inputs,
-// every changed path is the automations' own output.
-func (s *Service) carries(ctx context.Context, r store.ReleaseRequest, prev string, k Kind, changed, union []string) string {
+// every changed path is the automations' own output. The dependency bump
+// carries only when the request's ask is the list it ran with there: a
+// newer ask runs it again (qits-3933).
+func (s *Service) carries(ctx context.Context, r store.ReleaseRequest, prev string, k Kind, changed, union []string, bump []byte) string {
 	was, err := s.q().GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
 	if err != nil || was.State != Fresh && was.State != Committed {
+		return ""
+	}
+	if k.Name == "dependency-bump" && !SameChanges(was.Changes, bump) {
 		return ""
 	}
 	if k.Inputs != nil {
@@ -411,6 +417,16 @@ func (s *Service) carries(ctx context.Context, r store.ReleaseRequest, prev stri
 		return ""
 	}
 	return fmt.Sprintf("fresh: carried from fold %s, where it was %s — only automation output changed since", short(prev), was.State)
+}
+
+// SameChanges says whether two stored change lists are one list: the same
+// entries in the same order, whatever the order of their keys.
+func SameChanges(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 // touched says whether a path matches a glob.

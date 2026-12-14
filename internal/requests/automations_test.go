@@ -363,3 +363,78 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 }
 
 func ignore[T any](_ T, err error) error { return err }
+
+// A newer ask of qits-maintenance (qits-3933) replaces the request's list
+// and owes the fold's bump a run with it; the same list changes nothing. A
+// running bump is left to end, and a bump that ran again for three newer
+// asks keeps its list: its detail says the newer versions wait.
+func TestANewerAskRunsTheBumpAgain(t *testing.T) {
+	_, s, gh := setup(t)
+	kicks := 0
+	s.KickAutomations = func() { kicks++ }
+	b := branch(gh, "maintenance/bump")
+	q := store.New(s.DB)
+	ask := func(version string) requests.Asked {
+		t.Helper()
+		a, err := s.AskBump(ctx, repo, b, "", json.RawMessage(`[{"ecosystem":"docker","manifestPath":"Dockerfile","name":"qits/qits-release",`+
+			`"to":"`+version+`","location":"arg:QITS_RELEASE_IMAGE"}]`), system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	v := ask("2026.1214.132217").Request
+	if v.MergedSha == nil {
+		t.Fatal("no fold")
+	}
+	decided(t, q, v, map[string]string{"dependency-bump": "FRESH"})
+	bump := func() (store.ReleaseAutomation, store.ReleaseDependencyBump) {
+		t.Helper()
+		a, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "dependency-bump"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := q.GetDependencyBump(ctx, v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, d
+	}
+
+	// The same list: nothing moves.
+	ask("2026.1214.132217")
+	if a, d := bump(); a.State != "FRESH" || d.Restarts != 0 || kicks != 0 {
+		t.Fatalf("%+v %+v %d", a, d, kicks)
+	}
+	// A running bump ends with its list; the next fold runs the newer one.
+	a, _ := bump()
+	setState(t, q, a, "RUNNING", nil)
+	ask("2026.1214.144512")
+	if a, d := bump(); a.State != "RUNNING" || d.Restarts != 1 || !strings.Contains(string(d.Changes), "2026.1214.144512") {
+		t.Fatalf("%+v %+v", a, d)
+	}
+	// A bump that ran is owed a run with the newer list, and the service is
+	// kicked, up to the cap.
+	for i, version := range []string{"2026.1214.150000", "2026.1214.160000"} {
+		a, _ := bump()
+		setState(t, q, a, "FRESH", nil)
+		ask(version)
+		a, d := bump()
+		if a.State != "REQUESTED" || !strings.Contains(string(a.Changes), version) || !strings.Contains(string(d.Changes), version) ||
+			d.Restarts != int32(i+2) || kicks != i+1 || !strings.Contains(*a.Detail, "asked for newer versions") {
+			t.Fatalf("%d: %+v %+v %d", i, a, d, kicks)
+		}
+	}
+	// The fourth newer ask restarts nothing: the list stays, and the detail
+	// says why, once.
+	a, _ = bump()
+	setState(t, q, a, "COMMITTED", ptr("c"))
+	for range 2 {
+		ask("2026.1214.170000")
+	}
+	a, d := bump()
+	if a.State != "COMMITTED" || d.Restarts != 3 || strings.Contains(string(d.Changes), "170000") || !strings.Contains(string(d.Changes), "160000") ||
+		strings.Count(*a.Detail, "they wait for the next request") != 1 || !strings.HasPrefix(*a.Detail, "set by the test; ") {
+		t.Fatalf("%+v %+v %s", a, d, *a.Detail)
+	}
+}

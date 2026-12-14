@@ -254,6 +254,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log,
 		Domain: cfg.Domain, Changelogs: cl}
 	co.Automations = au
+	rr.KickAutomations = au.Kick
 	rr.Automations = requests.StoredAutomations{Service: rr}
 	co.Reports = checkout.UnsentReports{}
 	co.Events = &events.Publisher{Bus: bus, Log: log}
