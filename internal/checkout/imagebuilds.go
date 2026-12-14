@@ -77,6 +77,9 @@ type ImageBuild struct {
 // pushes says whether b is the push of its image, not a check or an export.
 func (b ImageBuild) pushes() bool { return b.Check == "" && b.OutputDir == "" }
 
+// exports says whether b is the export of its image's sbom-target.
+func (b ImageBuild) exports() bool { return b.Check == "" && b.OutputDir != "" }
+
 // The states of an image build.
 const (
 	ImageUnavailable = "UNAVAILABLE"
@@ -99,8 +102,13 @@ type ImageBuilds interface {
 
 // worktreeImageBuilds is an optional capability of an ImageBuilds whose
 // leases build from the request's checked-out release worktree on the volume.
+// Such a release's publish artifacts step waits for its images (qits-3884),
+// and Stored is how it reads them without starting or following a lease.
 type worktreeImageBuilds interface {
 	NeedsWorktree() bool
+	// Stored answers the outcome recorded for b (BUILT or FAILED), or an
+	// empty State while none is: it never starts or follows a lease.
+	Stored(ctx context.Context, b ImageBuild) (ImageState, error)
 }
 
 // NoImageBuilds is the builder when no SystemImageBuilds is configured:
@@ -143,6 +151,32 @@ type imageRun struct {
 // release worktree on the work volume, so checkout and pre-image publish steps
 // run before the IMAGE_BUILD lease starts.
 func (*SystemImageBuilds) NeedsWorktree() bool { return true }
+
+// Stored answers b's recorded outcome, BUILT or FAILED, from memory or the
+// database, and an empty State while there is none (qits-3884). It starts and
+// follows nothing: Build does.
+func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageState, error) {
+	ownerRef := imageBuildOwnerRef(b)
+	sb.mu.Lock()
+	run := sb.runs[ownerRef]
+	sb.mu.Unlock()
+	if run != nil && (run.state.State == ImageBuilt || run.state.State == ImageFailed) {
+		return run.state, nil
+	}
+	if sb.DB == nil {
+		return ImageState{}, nil
+	}
+	row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ImageState{}, nil
+	case err != nil:
+		return ImageState{}, err
+	case row.State == ImageBuilt || row.State == ImageFailed:
+		return ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}, nil
+	}
+	return ImageState{}, nil
+}
 
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
 // image build of one release generation. The push build keeps the key it
@@ -488,35 +522,115 @@ func (s *Service) imageBuildsNeedWorktree() bool {
 // built, and the reason the phase waits or is blocked ("" when every
 // image is built).
 //
-// Each image is asked for in the order imagePlans gives, one at a time: its
+// The builds are imageAsks', asked one at a time in that order: an image's
 // check targets first (qits-3883), each a build that pushes nothing, then
 // its push, which pushes <name>:<version> and, for latest, :latest from the
 // same build, then the export of its sbom-target. An image waits for the one
 // before it, so an image that names another in ${IMAGE:…} is built after it
-// is pushed.
+// is pushed. A failed export is logged and fails nothing: the publish step
+// submits the Dockerfile's SBOM instead.
 func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (built []publish.Published, state, why string, err error) {
 	v, err := s.queries().GetVolume(ctx, r.ID)
 	key := ""
 	if err == nil {
 		key = v.WorkKey
 	}
+	asks, why, err := s.imageAsks(ctx, r, rel, generation, dockerfileDir, names)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if why != "" {
+		return nil, ImageFailed, why, nil
+	}
+	memory := s.imageMemoryMB(ctx, r, text(rel.ReleaseSha))
+	for _, ib := range asks {
+		ib.WorkKey, ib.MemoryMB = key, max(ib.MemoryMB, memory)
+		st, err := s.imageBuilds().Build(ctx, ib)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if st.State == ImageFailed && ib.exports() {
+			// The image is pushed; its SBOM is no reason to stop the
+			// release. The publish step submits the Dockerfile's.
+			s.log().Warn("an image's SBOM export failed; the Dockerfile's SBOM stands in", "image", ib.Name, "version", rel.Version, "target", ib.Target, "detail", st.Detail)
+			continue
+		}
+		if st.State != ImageBuilt {
+			state, why := imageWait(ib, st)
+			return nil, state, why, nil
+		}
+		if ib.pushes() {
+			built = append(built, publish.Published{Type: "docker", Name: ib.Name, Version: rel.Version, Outcome: publish.OutcomePublished})
+		}
+	}
+	return built, "", "", nil
+}
+
+// imagesStored says how the release's image builds stand from what the
+// worktree builder recorded, starting and following nothing (qits-3884):
+// ImageBuilt once every one is, ImageFailed with the reason once one failed,
+// else ImageBuilding. An export that failed is done, as images takes it
+// (qits-3883). Its answers survive a restart where the builder keeps them in
+// the database (SystemImageBuilds). err is errUnreachable while the githost
+// does not answer for release.yml.
+func (s *Service) imagesStored(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (state, why string, err error) {
+	wb, ok := s.Builds.(worktreeImageBuilds)
+	if !ok {
+		return ImageBuilding, "the image builder records no outcome", nil
+	}
+	asks, why, err := s.imageAsks(ctx, r, rel, generation, dockerfileDir, names)
+	if err != nil {
+		return "", "", err
+	}
+	if why != "" {
+		return ImageFailed, why, nil
+	}
+	for _, ib := range asks {
+		st, err := wb.Stored(ctx, ib)
+		if err != nil {
+			return "", "", err
+		}
+		switch st.State {
+		case ImageBuilt:
+		case ImageFailed:
+			if ib.exports() {
+				continue
+			}
+			state, why := imageWait(ib, st)
+			return state, why, nil
+		default:
+			state, why := imageWait(ib, ImageState{State: ImageBuilding, Detail: "not built yet"})
+			return state, why, nil
+		}
+	}
+	return ImageBuilt, "", nil
+}
+
+// imageAsks are the image builds of the release's images, in the order they
+// are built: for each image in imagePlans' order, its check builds, then its
+// push (with :latest among its Tags for a latest image, its cache exported
+// inline and imported from CacheFrom), then the export of its sbom-target.
+// images and imagesStored both read them, so they agree on every build's
+// key. MemoryMB and WorkKey are left to images, as neither is part of a
+// build's key. why says what is wrong when the images cannot be built at
+// all; err is errUnreachable while the githost does not answer.
+func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (asks []ImageBuild, why string, err error) {
 	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
 	sha := text(rel.ReleaseSha)
 	decls, err := s.imageDecls(ctx, r.RepoID, sha)
 	if errors.Is(err, errUnreachable) {
-		return nil, "", "", err
+		return nil, "", err
 	}
 	if err != nil {
-		return nil, ImageFailed, err.Error(), nil
+		return nil, err.Error(), nil
 	}
 	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir)
 	if why != "" {
-		return nil, ImageFailed, why, nil
+		return nil, why, nil
 	}
-	memory := s.imageMemoryMB(ctx, r, sha)
 	prev, err := s.previousVersion(ctx, r.RepoID, rel.Version)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", err
 	}
 	host := ""
 	if s.Platform.Domain != "" {
@@ -525,9 +639,9 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 	for _, p := range plans {
 		name := p.ib.Name
 		ib := p.ib
-		ib.RequestID, ib.WorkKey, ib.Generation = r.ID, key, generation
+		ib.RequestID, ib.Generation = r.ID, generation
 		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, sha
-		ib.Worktree, ib.MemoryMB = relWorktree, max(ib.MemoryMB, memory)
+		ib.Worktree = relWorktree
 		// The layer cache (qits-3883): a latest image's :latest, else the
 		// image of the repository's release before this one. A ref that is
 		// not there costs only the cache.
@@ -541,60 +655,54 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		for _, c := range p.checks {
 			cb := ib
 			cb.Check, cb.Target = c, c
-			st, err := s.imageBuilds().Build(ctx, cb)
-			if err != nil {
-				return nil, "", "", err
-			}
-			switch st.State {
-			case ImageBuilt:
-			case ImageBuilding:
-				return nil, ImageBuilding, "the check target " + c + " of the image " + name + " is building: " + st.Detail, nil
-			case ImageFailed:
-				return nil, ImageFailed, "the image " + name + " failed its check target " + c + ", so nothing of it is pushed: " + st.Detail, nil
-			default:
-				return nil, ImageUnavailable, "image " + name + " (check target " + c + "): " + st.Detail, nil
-			}
+			asks = append(asks, cb)
 		}
 		push := ib
 		push.CacheInline = true
 		if p.latest && host != "" {
 			push.Tags = []string{host + "/" + name + ":latest"}
 		}
-		st, err := s.imageBuilds().Build(ctx, push)
-		if err != nil {
-			return nil, "", "", err
-		}
-		switch st.State {
-		case ImageBuilt:
-		case ImageBuilding:
-			return nil, ImageBuilding, "the image " + name + " is building: " + st.Detail, nil
-		case ImageFailed:
-			return nil, ImageFailed, "the image " + name + " failed: " + st.Detail, nil
-		default:
-			return nil, ImageUnavailable, "image " + name + ": " + st.Detail, nil
-		}
+		asks = append(asks, push)
 		if p.sbomTarget != "" {
 			eb := ib
 			eb.Target, eb.OutputDir = p.sbomTarget, p.sbomDir
-			st, err := s.imageBuilds().Build(ctx, eb)
-			if err != nil {
-				return nil, "", "", err
-			}
-			switch st.State {
-			case ImageBuilt:
-			case ImageBuilding:
-				return nil, ImageBuilding, "the SBOM of the image " + name + " is exported (target " + p.sbomTarget + "): " + st.Detail, nil
-			case ImageFailed:
-				// The image is pushed; its SBOM is no reason to stop the
-				// release. The publish step submits the Dockerfile's.
-				s.log().Warn("an image's SBOM export failed; the Dockerfile's SBOM stands in", "image", name, "version", rel.Version, "target", p.sbomTarget, "detail", st.Detail)
-			default:
-				return nil, ImageUnavailable, "image " + name + " (SBOM export): " + st.Detail, nil
-			}
+			asks = append(asks, eb)
 		}
-		built = append(built, publish.Published{Type: "docker", Name: name, Version: rel.Version, Outcome: publish.OutcomePublished})
 	}
-	return built, "", "", nil
+	return asks, "", nil
+}
+
+// imageWait is the state and reason of an image build ib that is not BUILT.
+func imageWait(ib ImageBuild, st ImageState) (state, why string) {
+	name := ib.Name
+	switch {
+	case ib.Check != "":
+		switch st.State {
+		case ImageBuilding:
+			return ImageBuilding, "the check target " + ib.Check + " of the image " + name + " is building: " + st.Detail
+		case ImageFailed:
+			return ImageFailed, "the image " + name + " failed its check target " + ib.Check + ", so nothing of it is pushed: " + st.Detail
+		default:
+			return ImageUnavailable, "image " + name + " (check target " + ib.Check + "): " + st.Detail
+		}
+	case ib.exports():
+		switch st.State {
+		case ImageBuilding:
+			return ImageBuilding, "the SBOM of the image " + name + " is exported (target " + ib.Target + "): " + st.Detail
+		case ImageFailed:
+			return ImageFailed, "the SBOM export of the image " + name + " (target " + ib.Target + ") failed: " + st.Detail
+		default:
+			return ImageUnavailable, "image " + name + " (SBOM export): " + st.Detail
+		}
+	}
+	switch st.State {
+	case ImageBuilding:
+		return ImageBuilding, "the image " + name + " is building: " + st.Detail
+	case ImageFailed:
+		return ImageFailed, "the image " + name + " failed: " + st.Detail
+	default:
+		return ImageUnavailable, "image " + name + ": " + st.Detail
+	}
 }
 
 // previousVersion is the newest version of the repository whose publish

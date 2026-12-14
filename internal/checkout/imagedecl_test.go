@@ -197,11 +197,11 @@ func TestImagesThatCannotBeOrderedFail(t *testing.T) {
 	}
 }
 
-// qits-3883: a release with an image that exports its SBOM builds its
-// images before its stage step: the push, then the export into the release
-// worktree, and only then the stage and publish steps, whose manifest names
-// the exported file for the publish step to submit.
-func TestAnExportedSbomIsBuiltBeforeTheStageStep(t *testing.T) {
+// qits-3883: an image that exports its SBOM is pushed, then exported into
+// the release worktree, and only then does the publish step run (qits-3884
+// holds it for every image build, the export included), whose manifest names
+// the exported file for it to submit.
+func TestAnExportedSbomIsBuiltBeforeThePublishStep(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
 	f.s.Builds = &checkout.SystemImageBuilds{
@@ -244,11 +244,14 @@ func TestAnExportedSbomIsBuiltBeforeTheStageStep(t *testing.T) {
 	})
 	pushID, _ := imageLease(false)
 	f.pass()
-	if stepStarted("stage-artifacts") != "" {
-		t.Fatalf("the stage step started before the image was built\n%s", f.describe())
+	if stepStarted("publish-artifacts") != "" {
+		t.Fatalf("the publish step started before the image was built\n%s", f.describe())
 	}
 	f.sys.set(pushID, system.Exited, &code0, false)
 	f.until("the SBOM export lease starts", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
 		id, _ := imageLease(true)
 		return id != ""
 	})
@@ -257,12 +260,15 @@ func TestAnExportedSbomIsBuiltBeforeTheStageStep(t *testing.T) {
 		t.Fatalf("%+v", ib)
 	}
 	f.pass()
-	if stepStarted("stage-artifacts") != "" {
-		t.Fatalf("the stage step started before the SBOM was exported\n%s", f.describe())
+	if stepStarted("publish-artifacts") != "" {
+		t.Fatalf("the publish step started before the SBOM was exported\n%s", f.describe())
 	}
 	f.sys.set(exportID, system.Exited, &code0, false)
 	var manifest string
 	f.until("the publish step starts", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
 		manifest = stepStarted("publish-artifacts")
 		return manifest != ""
 	})

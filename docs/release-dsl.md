@@ -713,6 +713,18 @@ lease, its push credential, its state and the pushed digest, per request, versio
 image. A restart of qits-release-service follows the stored lease or answers the stored outcome, so
 a release resumes at its next unfinished image; a Republish's new generation builds afresh.
 
+A release's images are built before anything of it is published (qits-3884). `SystemImageBuilds`
+builds from the release worktree, so the worktree's steps run first, up to and including `stage
+artifacts`; the `publish artifacts` step, the one that holds a token and publishes the maven, npm,
+go, contract and daemon artifacts and the SBOMs, stays `QUEUED` ("Waiting for the release's images
+before publishing") until every image of the worktree's generation is `BUILT`. While one builds the
+phase is pending; when one fails the phase fails with the image's reason and `publish artifacts` is
+skipped without ever running, so a failed image leaves nothing of the version published. Only once
+every image is built does `publish artifacts` run, and the phase passes with what it published and
+the images. The hold is decided from the stored builds (`release_image_build`), never from memory, so
+a restart holds or releases the step the same way; a Republish's new generation is held for its own
+builds.
+
 ### The `build:` map of a docker artifact
 
 qits-3883. A `docker` artifact of `release.yml` says how its image is built in an optional `build:`
@@ -739,10 +751,10 @@ artifacts:
 |---|---|
 | `dockerfile` | The Dockerfile, relative to the repository; its directory and name go to the lease apart. Without it, `Dockerfile` in the repository's root, or in `docker/` when only that one exists. |
 | `target` | The stage built and pushed. Default: the last. |
-| `check` | Stages built before the push, from the same Dockerfile and args, pushing nothing, each a lease of its own. One that fails fails the image and the release, naming the stage, and nothing of the image is pushed. |
+| `check` | Stages built before the push, from the same Dockerfile and args, pushing nothing, each a lease of its own. One that fails fails the image and the release, naming the stage, and nothing of the image is pushed; `publish artifacts` is then skipped like after any failed image (qits-3884). |
 | `args` | Build args, `[A-Za-z_][A-Za-z0-9_]*` names. A value may hold `${QITS_DOMAIN}`, `${VERSION}` (the release's) and `${IMAGE:<name>}`, which is `registry.qits.<domain>/<name>:<version>`: the image `<name>` this release pushes. `<name>` must be another docker artifact of the same `release.yml`; the image is then built after it is pushed. A reference to an image that is not declared, to itself, or a cycle refuses the file. Every build also gets `QITS_DOMAIN` and `GONOSUMDB`. |
 | `latest` | Also tags the push `:latest`. It is the same build, so `:latest` and `:<version>` share one digest. |
-| `sbom-target` | After the push, this stage is exported (a build that pushes nothing) into the directory of the artifact's `sbom:` path in the release worktree, and the publish step submits that file as the image's SBOM. Needs `sbom:`, a `.json` file in a directory of its own (`out/sbom.json`, not `sbom.json`). The file must be a CycloneDX JSON document; when it is not there, not readable or not CycloneDX, or the export fails, the document derived from the Dockerfile's `FROM` lines is submitted instead. Such a release builds its images before its `stage artifacts` step, so the file is there when `publish artifacts` runs; other releases build them after it. |
+| `sbom-target` | After the push, this stage is exported (a build that pushes nothing) into the directory of the artifact's `sbom:` path in the release worktree, and the publish step submits that file as the image's SBOM. Needs `sbom:`, a `.json` file in a directory of its own (`out/sbom.json`, not `sbom.json`). The file must be a CycloneDX JSON document; when it is not there, not readable or not CycloneDX, or the export fails, the document derived from the Dockerfile's `FROM` lines is submitted instead. The export is one of the image's builds, so `publish artifacts`, held until every build of the release's images is done (qits-3884), runs only once the file is there; a failed export is done too, and does not hold it. |
 | `central` | `direct` sets the build arg `QITS_MAVEN_CENTRAL_URL` empty, which keeps the runner from pointing it at the node's mirror of qits-mirror (for qits-mirror itself, which must not build through itself). The one value; it cannot go with an `args:` of the same name. |
 | `memory-mb`, `timeout-seconds` | The build lease's memory (at least what the plan's buildkit build steps declare, and 4000) and its limit (default 3600). |
 
