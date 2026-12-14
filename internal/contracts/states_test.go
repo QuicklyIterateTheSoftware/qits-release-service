@@ -36,6 +36,9 @@ const (
 	stateMemory       = "a mirrored release request waiting for release memory"
 	stateBlocked      = "a mirrored release request blocked by a step it cannot run"
 	stateProjectFinal = "a project with a finalized release request"
+	// The released request qits-deployments' held deploy issue pass reads
+	// by its qualified id (qits-3875).
+	stateHeld = "a released request whose deploy is held for a ticket"
 )
 
 const (
@@ -128,6 +131,10 @@ func (s *states) handlers() map[string]func() params {
 		stateProjectFinal: func() params {
 			s.finalized()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
+		},
+		stateHeld: func() params {
+			s.held()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": qualifiedID}
 		},
 	}
 	for name, setup := range s.flows() {
@@ -442,6 +449,36 @@ func (s *states) finalized() {
 		values ($1, $2, $9, $10, $3, $3, '{}', 1, $4, $5, $11, $11, $4, $6, $7, $8, $6)`,
 		requestID, foldSHA, version, mainSHA, minutes(45), minutes(60), repoName, minutes(41),
 		requests.ModeReal, requests.StageFinalized, requests.PhasePassed)
+}
+
+// heldReason is the reason the deploy of stateHeld was held with.
+const heldReason = "Hold it until qits-12 is verified on dev."
+
+// held: the request carrying ticket/qits-12 (a branch naming work item
+// qits-12) was held for its deploy by a-person before it released, then
+// released as 2026.1208.170000: tagged and published, its deploy waiting.
+func (s *states) held() {
+	version := "2026.1208.170000"
+	s.insertRequest(request{id: requestID, qualifiedID: qualifiedID, number: 1, state: requests.Released, mergedSHA: ptr(foldSHA),
+		version: &version, created: instant(-60), updated: instant(600)})
+	s.exec(`update release_request set deploy_hold = true, deploy_hold_by = $2, deploy_hold_at = $3, deploy_hold_reason = $4 where id = $1`,
+		requestID, person, instant(30), heldReason)
+	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+		requestID, foldSHA, requests.VerdictGreen, at, instant(greenSeconds))
+	for kind, detail := range map[string]string{
+		requests.KindAutomations: "No automation is owed on this fold.",
+		requests.KindUpstream:    "No upstream release is in flight.",
+		requests.KindBuild:       "The build of " + foldSHA[:10] + " passed.",
+		requests.KindApproval:    "No approval is required.",
+	} {
+		s.exec(`insert into release_gate (request_id, sha, kind, state, detail, updated_at) values ($1, $2, $3, $4, $5, $6)`,
+			requestID, foldSHA, kind, requests.GatePassed, detail, instant(greenSeconds))
+	}
+	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, release_sha, tagged_at,
+		publish_state, deploy_state, application, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $5, '{}', 1, $6, $7, $8, $9, $10, $11, $12)`,
+		requestID, foldSHA, requests.ModeReal, requests.StageDeploying, version, mainSHA, instant(400),
+		requests.PhasePassed, requests.PhasePending, repoName, instant(320), instant(600))
 }
 
 // endedLeases is qits-system once the steps' leases ended: no log page, so

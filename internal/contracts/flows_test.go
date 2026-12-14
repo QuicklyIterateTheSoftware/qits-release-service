@@ -26,23 +26,27 @@ import (
 
 // The states, by name.
 const (
-	stateBranch      = "a repository with a branch to release"
-	stateNoSlug      = "a repository without a short slug"
-	stateOpen        = "a folded release request with two branches"
-	stateApproval    = "a release request waiting for approval by a person"
-	stateThread      = "a release request with a review thread"
-	stateResolved    = "a release request with a resolved review thread"
-	stateBump        = "a release request carrying a dependency bump"
-	stateMissing     = "no release request with the given id"
+	stateBranch   = "a repository with a branch to release"
+	stateNoSlug   = "a repository without a short slug"
+	stateOpen     = "a folded release request with two branches"
+	stateApproval = "a release request waiting for approval by a person"
+	stateThread   = "a release request with a review thread"
+	stateResolved = "a release request with a resolved review thread"
+	stateBump     = "a release request carrying a dependency bump"
+	// The branch a dependency bump pushed, not asked for yet: the state of
+	// qits-maintenance's ask, with its priority and changes (qits-3875).
+	stateBumpBranch   = "a repository with a dependency bump to release"
+	bumpBranch        = "maintenance/bump-qits-integrations"
+	stateMissing      = "no release request with the given id"
 	stateNoDelivery   = "a branch with no delivery"
 	stateUpstreamHeld = "a release request held by an upstream request"
 	statePipeline     = "a release request whose build ran as a pipeline"
 	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
 	upstreamRepoName  = "contract-suite-lib"
 	upstreamShortSlug = "csl"
-	person           = "a-person"
-	branchA, branchB = sourceBranch, "ticket/qits-13"
-	branchC          = "ticket/qits-14"
+	person            = "a-person"
+	branchA, branchB  = sourceBranch, "ticket/qits-13"
+	branchC           = "ticket/qits-14"
 	// missingID names no request: the refusals' id.
 	missingID = "00000000-0000-4000-8000-000000000099"
 	// automationID is the failed automation of the bump's fold.
@@ -87,8 +91,8 @@ func (s *states) flows() map[string]func() params {
 		stateBump: func() params {
 			s.repository(shortSlug)
 			s.env.Deps.Requests.Automations = requests.StoredAutomations{Service: s.env.Deps.Requests}
-			s.env.Githost.Push(repoID, "maintenance/bump-qits-integrations")
-			asked := s.call("POST", requestPath(""), `{"branch":"maintenance/bump-qits-integrations","changes":[{"ecosystem":"npm",`+
+			s.env.Githost.Push(repoID, bumpBranch)
+			asked := s.call("POST", requestPath(""), `{"branch":"`+bumpBranch+`","changes":[{"ecosystem":"npm",`+
 				`"manifestPath":"package.json","name":"@qits/ui-components","from":"2026.1201.90000","to":"2026.1209.120000"}]}`)
 			request, _ := asked["request"].(map[string]any)
 			id, sha := request["id"].(string), request["mergedSha"].(string)
@@ -96,6 +100,12 @@ func (s *states) flows() map[string]func() params {
 			s.exec(`insert into release_automation (id, request_id, sha, kind, state, detail, trigger, created_at, updated_at)
 				values ($1, $2, $3, 'cli-tapes', 'FAILED', 'The tapes differ from the recorded ones.', 'FOLD', $4, $4)`, automationID, id, sha, at)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "foldSha": sha}
+		},
+		stateBumpBranch: func() params {
+			s.repository(shortSlug)
+			s.env.Deps.Requests.Automations = requests.StoredAutomations{Service: s.env.Deps.Requests}
+			s.env.Githost.Push(repoID, bumpBranch)
+			return repo
 		},
 		stateMissing: func() params {
 			s.repository(shortSlug)

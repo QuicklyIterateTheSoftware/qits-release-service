@@ -1,0 +1,227 @@
+{
+  "request": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "qualifiedId": "csa-rr-1",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repoName": "contract-suite-app",
+    "backingBranch": "rel/csa-rr-1/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000001"
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-12",
+        "ref": "refs/heads/ticket/qits-12",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000002"
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": "0000000000000000000000000000000000000003",
+    "state": "RELEASED",
+    "detail": null,
+    "conflict": null,
+    "queuedBehind": null,
+    "queuedBehindQualifiedId": null,
+    "queuedNext": null,
+    "queuedNextQualifiedId": null,
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "a-person"
+    ],
+    "sourceMoves": [],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "attemptStartedAt": "2026-01-01T00:00:00Z",
+    "attemptFinishedAt": null,
+    "qualityGates": [
+      {
+        "kind": "automations",
+        "label": "Automations",
+        "position": "pre-run-qa",
+        "state": "PASSED",
+        "detail": "No automation is owed on this fold.",
+        "checks": [],
+        "runId": null,
+        "link": null
+      },
+      {
+        "kind": "upstream-in-flight",
+        "label": "Upstream releases",
+        "position": "pre-run-qa",
+        "state": "PASSED",
+        "detail": "No upstream release is in flight.",
+        "checks": [],
+        "runId": null,
+        "link": null
+      },
+      {
+        "kind": "ci",
+        "label": "Build",
+        "position": "qa-publish",
+        "state": "PASSED",
+        "detail": "The build of a1b2c3d4e5 passed.",
+        "checks": [],
+        "runId": null,
+        "link": null
+      },
+      {
+        "kind": "approval",
+        "label": "Approval",
+        "position": "qa-publish",
+        "state": "PASSED",
+        "detail": "No approval is required.",
+        "checks": [],
+        "runId": null,
+        "link": null
+      },
+      {
+        "kind": "publish",
+        "label": "Publish",
+        "position": "publish-deploy",
+        "state": "PASSED",
+        "detail": null,
+        "checks": [],
+        "runId": null,
+        "link": null
+      },
+      {
+        "kind": "deployment",
+        "label": "Deployment",
+        "position": "deploy-finalized",
+        "state": "PENDING",
+        "detail": null,
+        "checks": [],
+        "runId": null,
+        "link": null
+      }
+    ],
+    "buildVerdict": {
+      "sha": "0000000000000000000000000000000000000003",
+      "state": "GREEN",
+      "reason": null,
+      "stepRunId": null,
+      "detail": null,
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    "approvalRequired": false,
+    "approvalState": null,
+    "approvedBy": null,
+    "approvedAt": null,
+    "approvalNote": null,
+    "approvalRequirements": [],
+    "version": "2026.1208.170000",
+    "releasedSha": "0000000000000000000000000000000000000001",
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": true,
+    "deployHoldBy": "a-person",
+    "deployHoldAt": "2026-01-01T00:00:00Z",
+    "deployHoldReason": "Hold it until qits-12 is verified on dev.",
+    "release": {
+      "foldSha": "0000000000000000000000000000000000000003",
+      "mode": "REAL",
+      "stage": "DEPLOYING",
+      "version": "2026.1208.170000",
+      "goVersion": null,
+      "tag": "2026.1208.170000",
+      "plan": {},
+      "attempts": 1,
+      "releaseSha": "0000000000000000000000000000000000000001",
+      "taggedAt": "2026-01-01T00:00:00Z",
+      "publishState": "PASSED",
+      "publishDetail": null,
+      "deployState": "PENDING",
+      "deployDetail": null,
+      "mergedSha": null,
+      "mergedAt": null,
+      "detail": null,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SUCCESS",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "The build of a1b2c3d4e5 passed."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "SUCCESS",
+          "runId": null,
+          "startedAt": "2026-01-01T00:00:00Z",
+          "finishedAt": "2026-01-01T00:00:00Z",
+          "detail": null
+        },
+        {
+          "phase": "DEPLOY",
+          "state": "RUNNING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": [
+        {
+          "between": "PRE_RUN_QA",
+          "kind": "AUTOMATIONS",
+          "state": "PASSED",
+          "detail": "No automation is owed on this fold."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "CI",
+          "state": "PASSED",
+          "detail": "The build of a1b2c3d4e5 passed."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "APPROVAL",
+          "state": "PASSED",
+          "detail": "No approval is required."
+        },
+        {
+          "between": "PUBLISH_DEPLOY",
+          "kind": "PUBLISH",
+          "state": "PASSED",
+          "detail": null
+        },
+        {
+          "between": "DEPLOY_FINALIZED",
+          "kind": "DEPLOYMENT",
+          "state": "PENDING",
+          "detail": null
+        }
+      ]
+    }
+  },
+  "checkout": {
+    "volume": null,
+    "worktrees": [],
+    "steps": []
+  }
+}

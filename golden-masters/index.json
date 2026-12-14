@@ -375,6 +375,37 @@
           }
         },
         {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "query": {
+            "state": "all"
+          },
+          "status": 200,
+          "file": "a-project-with-a-finalized-release-request/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].approvedAt",
+              "$.requests[*].approvalRequirements[*].satisfiedBy.at",
+              "$.requests[*].mergedToMainAt",
+              "$.requests[*].release.taggedAt",
+              "$.requests[*].release.mergedAt",
+              "$.requests[*].release.createdAt",
+              "$.requests[*].release.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listReleaseRequestApprovals",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
@@ -417,6 +448,43 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a released request whose deploy is held for a ticket",
+      "slug": "a-released-request-whose-deploy-is-held-for-a-ticket",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "csa-rr-1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-released-request-whose-deploy-is-held-for-a-ticket/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.request.deployHoldAt",
+              "$.request.release.taggedAt",
+              "$.request.release.createdAt",
+              "$.request.release.updatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -478,6 +546,50 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repository with a dependency bump to release",
+      "slug": "a-repository-with-a-dependency-bump-to-release",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "body": {
+            "branch": "maintenance/bump-qits-integrations",
+            "priority": "LOWEST",
+            "changes": [
+              {
+                "ecosystem": "npm",
+                "manifestPath": "package.json",
+                "name": "@qits/ui-components",
+                "from": "2026.1201.90000",
+                "to": "2026.1209.120000"
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.projectId",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
