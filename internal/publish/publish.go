@@ -276,6 +276,9 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			summary.Artifacts = append(summary.Artifacts, *p)
 		}
 	}
+	// The release is published; heal the SBOMs its contract packages'
+	// earlier versions lack (qits-3927). Never fails the step.
+	r.backfillSboms(m, stderr)
 	b, _ := json.Marshal(summary)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
