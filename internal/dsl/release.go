@@ -10,14 +10,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ReleasePath is the release file qits-ci and qits-release both read.
+// ReleasePath is the release file qits-release reads.
 const ReleasePath = ".config/qits/release.yml"
+
+// refusedSlots are the top-level keys of release.yml that belonged to the
+// Java flow (qits-ci, retired by qits-3382). Nothing runs them any more, so
+// a release.yml that still declares one is refused rather than left to
+// look as if it did something.
+var refusedSlots = []string{"release-request", "release", "build"}
 
 // ReleaseFacts is what qits-release reads from a repository's release.yml:
 // the archetype, whether contracts: declares golden masters or routes, and
-// whether artifacts: declares sourcemaps or a daemon binary. Every other
-// key there is qits-ci's (and, later, the publish builtins'); none is
-// refused here, so the one file serves both flows.
+// whether artifacts: declares sourcemaps or a daemon binary. The Java-flow
+// slots (release-request:, release:, build:) are refused by ReadRelease,
+// because nothing runs them; Slots lists the ones found, in document order.
 type ReleaseFacts struct {
 	Archetype         string
 	Provider          string
@@ -33,6 +39,9 @@ type ReleaseFacts struct {
 	// HasOciMaven is true when an oci repository also declares a Maven
 	// artifact (e.g. qits-workspace-editor-oci's version coordinate jar).
 	HasOciMaven bool
+	// Slots are the refused top-level keys the file declares, in document
+	// order. ReadRelease returns them together with its refusal.
+	Slots []string
 }
 
 // ReadRelease reads the facts of a release.yml.
@@ -56,6 +65,28 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	}
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
+	}
+	var top yaml.Node
+	if err := yaml.Unmarshal(content, &top); err != nil {
+		return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
+	}
+	var slots []string
+	firstLine := 0
+	if len(top.Content) == 1 && top.Content[0].Kind == yaml.MappingNode {
+		m := top.Content[0].Content
+		for i := 0; i+1 < len(m); i += 2 {
+			if slices.Contains(refusedSlots, m[i].Value) {
+				if firstLine == 0 {
+					firstLine = m[i].Line
+				}
+				slots = append(slots, m[i].Value)
+			}
+		}
+	}
+	if len(slots) > 0 {
+		return ReleaseFacts{Slots: slots}, &Error{Source: ReleasePath, Line: firstLine, Msg: fmt.Sprintf(
+			"declares %s: \u2014 qits-release never runs these qits-ci slots (qits-ci is retired); move each step into %s (docs/release-dsl.md) or delete it",
+			strings.Join(slots, ":, ")+"", OverridesPath)}
 	}
 	// A docker artifact's build: map (qits-3883) is refused here when it is
 	// wrong, so the fold's plan says so before any release is cut.

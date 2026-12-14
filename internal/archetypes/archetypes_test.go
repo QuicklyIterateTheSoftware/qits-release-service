@@ -185,6 +185,8 @@ func TestPlanErrors(t *testing.T) {
 		"bad release yaml":       {"archetype: [", "", "not YAML"},
 		"unknown archetype":      {"archetype: rust-service\n", "", `no archetype "rust-service"`},
 		"bad overrides":          {"archetype: oci\n", "steps: []\n", `unknown key "steps"`},
+		"release-request slot":   {"archetype: oci\nrelease-request:\n  - script: echo\n", "", "declares release-request:"},
+		"slot beside overrides":  {"archetype: oci\nrelease:\n  - script: echo\n", "build:\n  - name: check\n    memory: 500\n    script: ./check.sh\n", "declares release:"},
 		"no archetype, no build": {"artifacts: []\n", "checkout:\n  - name: x\n    script: echo\n", "no build step"},
 	}
 	for name, c := range cases {
@@ -204,7 +206,7 @@ func TestPlanErrors(t *testing.T) {
 // A repository with no archetype composes from its overrides alone, as the
 // wrapper's release.yml (no archetype:) would.
 func TestPlanWithoutArchetype(t *testing.T) {
-	plan, err := Plan([]byte("release-request:\n  - script: echo\n"), []byte("build:\n  - name: check\n    memory: 500\n    script: ./check.sh\n"), true)
+	plan, err := Plan([]byte("artifacts: []\n"), []byte("build:\n  - name: check\n    memory: 500\n    script: ./check.sh\n"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
