@@ -37,10 +37,10 @@ type View struct {
 	FeatureFreeze           FreezeView    `json:"featureFreeze"`
 	Participants            []string      `json:"participants"`
 	SourceMoves             []MoveView    `json:"sourceMoves"`
-	CreatedAt         string  `json:"createdAt"`
-	UpdatedAt         string  `json:"updatedAt"`
-	AttemptStartedAt  string  `json:"attemptStartedAt"`
-	AttemptFinishedAt *string `json:"attemptFinishedAt"`
+	CreatedAt               string        `json:"createdAt"`
+	UpdatedAt               string        `json:"updatedAt"`
+	AttemptStartedAt        string        `json:"attemptStartedAt"`
+	AttemptFinishedAt       *string       `json:"attemptFinishedAt"`
 
 	// The fold's gates and approval (qits-3377), the Java DTO's names.
 	QualityGates         []QualityGateView `json:"qualityGates"`
@@ -63,11 +63,14 @@ type View struct {
 	DeployHoldBy     *string `json:"deployHoldBy"`
 	DeployHoldAt     *string `json:"deployHoldAt"`
 	DeployHoldReason *string `json:"deployHoldReason"`
-	// Release is the newest release of the request (new): its mode, stage
-	// and plan. A shadow release shows here what it would have done.
+	// Release is the release of the request's current fold (new): its
+	// mode, stage and plan, null until that fold has one (an earlier
+	// fold's release is in GET …/builds). A shadow release shows here what
+	// it would have done.
 	Release *ReleaseView `json:"release"`
-	// Pipeline is the request's phases (QA, PUBLISH, and DEPLOY when the
-	// release deploys) and the gates between them (Java ReleasePipelineDto).
+	// Pipeline is the phases of the request's current fold (QA, PUBLISH,
+	// and DEPLOY when the release deploys) and the gates between them
+	// (Java ReleasePipelineDto).
 	Pipeline *PipelineView `json:"pipeline"`
 }
 
@@ -94,28 +97,48 @@ type ReleaseView struct {
 	UpdatedAt     string          `json:"updatedAt"`
 }
 
-// releaseView adds the request's release fields and its newest release,
-// returning the release row (or nil when none exists yet).
+// releaseView adds the request's release fields and the release of its
+// current fold, returning the release row (or nil when the fold has none
+// yet). A release of an earlier fold is history (Builds), never the
+// request's status (qits-3929): the version and retryable it left on the
+// request are shown only while the current fold's release carries them.
 func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) (*store.ReleaseRelease, error) {
-	v.Version, v.Retryable, v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.Version, r.Retryable, r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
+	v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
 	v.DeployHoldAt = instantOf(r.DeployHoldAt)
-	rel, err := q.GetLatestRelease(ctx, r.ID)
+	rel, err := currentRelease(ctx, q, r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if r.Version != nil && *r.Version == rel.Version {
+		v.Version = r.Version
+	}
+	v.Retryable = r.Retryable
 	if rel.TaggedAt != nil {
 		v.ReleasedSha = rel.ReleaseSha
 	}
 	v.MergedToMainAt = instantOf(rel.MergedAt)
-	v.Release = &ReleaseView{FoldSha: rel.FoldSha, Mode: rel.Mode, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
+	v.Release = releaseViewOf(rel)
+	return &rel, nil
+}
+
+// currentRelease is the release of r's current fold (r.MergedSha):
+// pgx.ErrNoRows when the request has no fold or its fold no release yet.
+func currentRelease(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (store.ReleaseRelease, error) {
+	if r.MergedSha == nil {
+		return store.ReleaseRelease{}, pgx.ErrNoRows
+	}
+	return q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: r.ID, FoldSha: *r.MergedSha})
+}
+
+func releaseViewOf(rel store.ReleaseRelease) *ReleaseView {
+	return &ReleaseView{FoldSha: rel.FoldSha, Mode: rel.Mode, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
 		Tag: rel.Tag, Plan: json.RawMessage(rel.Plan), Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: instantOf(rel.TaggedAt),
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
 		MergedSha: rel.MergedSha, MergedAt: instantOf(rel.MergedAt), Detail: rel.Detail,
 		CreatedAt: events.Instant(rel.CreatedAt), UpdatedAt: events.Instant(rel.UpdatedAt)}
-	return &rel, nil
 }
 
 func instantOf(t *time.Time) *string {

@@ -81,6 +81,7 @@ const (
 	taskAutomation = "qits-3378" // automations as steps of the request
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
 	taskThreads    = "qits-3639" // review threads on a request
+	taskBuilds     = "qits-3929" // a request's history by fold
 )
 
 // Prefix is where the REST API is served.
@@ -129,6 +130,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "GET", Path: request + "/{requestId}/checkout", Roles: callers, Task: taskCheckout},
 	{Method: "GET", Path: request + "/{requestId}/steps", Roles: callers, Task: taskCheckout},
 	{Method: "GET", Path: request + "/{requestId}/pipelines", Roles: callers, Task: taskPipeline},
+	// Every fold of the request with its release and build attempts (new
+	// with qits-3929): the request's own read shows the current fold only.
+	{Method: "GET", Path: request + "/{requestId}/builds", Roles: callers, Task: taskBuilds},
 	// A step run's log, paged (new with qits-3377).
 	{Method: "GET", Path: request + "/{requestId}/steps/{stepRunId}/log", Roles: callers, Task: taskGates},
 	// The bumps a fold carries are the dependency-bump automation's.

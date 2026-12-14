@@ -110,6 +110,7 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 	hasFoldSteps, hasBuildSteps := false, false
 	var started, finished *time.Time
 	allBuildDone := true
+	attempt := buildAttempt(runs, sha)
 	for _, run := range runs {
 		if run.Sha != sha {
 			continue
@@ -120,6 +121,9 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 		case "build":
 			hasFoldSteps = true
 			hasBuildSteps = true
+			if run.WorktreeID != attempt.worktree || run.Generation != attempt.generation {
+				continue
+			}
 			if run.StartedAt != nil && (started == nil || run.StartedAt.Before(*started)) {
 				t := *run.StartedAt
 				started = &t
@@ -184,6 +188,27 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 		phase.Detail = gateDetail(ciGate)
 	}
 	return phase
+}
+
+// moveKey is one move of a worktree: one attempt of the steps it plans.
+type moveKey struct {
+	worktree   int64
+	generation int64
+}
+
+// buildAttempt is the newest move that ran build steps at sha: the current
+// attempt of the fold's build, whose steps alone time the QA phase. An
+// earlier attempt of the same fold (a rerun) or of an earlier fold is
+// history (qits-3929). runs are newest first.
+func buildAttempt(runs []store.ReleaseStepRun, sha string) moveKey {
+	var key moveKey
+	var newest int64
+	for _, run := range runs {
+		if run.Sha == sha && run.Phase == "build" && run.ID > newest {
+			newest, key = run.ID, moveKey{run.WorktreeID, run.Generation}
+		}
+	}
+	return key
 }
 
 func publishPhaseAndGate(rel *store.ReleaseRelease, runs []store.ReleaseStepRun) (PhaseView, *QualityGateView) {

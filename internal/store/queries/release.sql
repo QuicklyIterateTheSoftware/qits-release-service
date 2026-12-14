@@ -10,6 +10,10 @@ select * from release_release where request_id = $1 and fold_sha = $2;
 -- name: GetLatestRelease :one
 select * from release_release where request_id = $1 order by id desc limit 1;
 
+-- name: ListReleasesOfRequest :many
+-- Every release of the request, one per fold, newest first (qits-3929).
+select * from release_release where request_id = $1 order by id desc;
+
 -- name: ListLiveReleases :many
 -- The releases a pass drives: not ended, and due.
 select * from release_release

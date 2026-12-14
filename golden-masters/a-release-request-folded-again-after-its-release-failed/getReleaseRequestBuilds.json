@@ -1,0 +1,214 @@
+{
+  "currentFoldSha": "0000000000000000000000000000000000000001",
+  "folds": [
+    {
+      "foldSha": "0000000000000000000000000000000000000001",
+      "current": true,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": {
+        "sha": "0000000000000000000000000000000000000001",
+        "state": "GREEN",
+        "reason": null,
+        "stepRunId": null,
+        "detail": null,
+        "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SUCCESS",
+          "runId": null,
+          "startedAt": "2026-01-01T00:00:00Z",
+          "finishedAt": "2026-01-01T00:00:00Z",
+          "detail": "The build of a1b2c3d4e5 passed."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "pipelines": [
+        {
+          "id": 1,
+          "worktreeId": 11,
+          "generation": 2,
+          "sha": "0000000000000000000000000000000000000001",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "jobs": [
+            {
+              "id": 1,
+              "position": 0,
+              "name": "prepare",
+              "place": "PREPARER",
+              "steps": [
+                {
+                  "id": 102,
+                  "worktreeId": 11,
+                  "generation": 2,
+                  "position": 0,
+                  "phase": "checkout",
+                  "step": "checkout",
+                  "owner": "platform",
+                  "sha": "0000000000000000000000000000000000000001",
+                  "state": "SUCCEEDED",
+                  "attempt": 1,
+                  "leaseId": "00000000-0000-4000-8000-000000000012",
+                  "jobId": 1,
+                  "memoryMb": 0,
+                  "targetId": "00000000-0000-4000-8000-000000000001",
+                  "exitCode": 0,
+                  "oomKilled": false,
+                  "detail": null,
+                  "createdAt": "2026-01-01T00:00:00Z",
+                  "startedAt": "2026-01-01T00:00:00Z",
+                  "finishedAt": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "id": 103,
+                  "worktreeId": 11,
+                  "generation": 2,
+                  "position": 1,
+                  "phase": "dependencies",
+                  "step": "npm ci",
+                  "owner": "archetype",
+                  "sha": "0000000000000000000000000000000000000001",
+                  "state": "SUCCEEDED",
+                  "attempt": 1,
+                  "leaseId": "00000000-0000-4000-8000-000000000013",
+                  "jobId": 1,
+                  "memoryMb": 0,
+                  "targetId": "00000000-0000-4000-8000-000000000001",
+                  "exitCode": 0,
+                  "oomKilled": false,
+                  "detail": null,
+                  "createdAt": "2026-01-01T00:00:00Z",
+                  "startedAt": "2026-01-01T00:00:00Z",
+                  "finishedAt": "2026-01-01T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "id": 2,
+              "position": 1,
+              "name": "build",
+              "place": "CONTAINER",
+              "steps": [
+                {
+                  "id": 104,
+                  "worktreeId": 11,
+                  "generation": 2,
+                  "position": 2,
+                  "phase": "build",
+                  "step": "npm test",
+                  "owner": "archetype",
+                  "sha": "0000000000000000000000000000000000000001",
+                  "state": "SUCCEEDED",
+                  "attempt": 1,
+                  "leaseId": "00000000-0000-4000-8000-000000000014",
+                  "jobId": 2,
+                  "memoryMb": 2048,
+                  "targetId": "00000000-0000-4000-8000-000000000001",
+                  "exitCode": 0,
+                  "oomKilled": false,
+                  "detail": null,
+                  "createdAt": "2026-01-01T00:00:00Z",
+                  "startedAt": "2026-01-01T00:00:00Z",
+                  "finishedAt": "2026-01-01T00:00:00Z"
+                },
+                {
+                  "id": 105,
+                  "worktreeId": 11,
+                  "generation": 2,
+                  "position": 3,
+                  "phase": "build",
+                  "step": "submit reports",
+                  "owner": "platform",
+                  "sha": "0000000000000000000000000000000000000001",
+                  "state": "SUCCEEDED",
+                  "attempt": 1,
+                  "leaseId": "00000000-0000-4000-8000-000000000015",
+                  "jobId": 2,
+                  "memoryMb": 0,
+                  "targetId": "00000000-0000-4000-8000-000000000001",
+                  "exitCode": 0,
+                  "oomKilled": false,
+                  "detail": null,
+                  "createdAt": "2026-01-01T00:00:00Z",
+                  "startedAt": "2026-01-01T00:00:00Z",
+                  "finishedAt": "2026-01-01T00:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "foldSha": "0000000000000000000000000000000000000002",
+      "current": false,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": {
+        "sha": "0000000000000000000000000000000000000002",
+        "state": "GREEN",
+        "reason": null,
+        "stepRunId": null,
+        "detail": null,
+        "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "release": {
+        "foldSha": "0000000000000000000000000000000000000002",
+        "mode": "REAL",
+        "stage": "FAILED",
+        "version": "2026.1208.164100",
+        "goVersion": null,
+        "tag": "2026.1208.164100",
+        "plan": {},
+        "attempts": 1,
+        "releaseSha": null,
+        "taggedAt": null,
+        "publishState": null,
+        "publishDetail": null,
+        "deployState": null,
+        "deployDetail": null,
+        "mergedSha": null,
+        "mergedAt": null,
+        "detail": "Main moved since the fold: the request folds again.",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SUCCESS",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "FAILED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "Main moved since the fold: the request folds again."
+        }
+      ],
+      "pipelines": [
+        {
+          "id": 2,
+          "worktreeId": 11,
+          "generation": 1,
+          "sha": "0000000000000000000000000000000000000002",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "jobs": []
+        }
+      ]
+    }
+  ]
+}

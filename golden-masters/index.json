@@ -1503,6 +1503,45 @@
       ]
     },
     {
+      "name": "a release request folded again after its release failed",
+      "slug": "a-release-request-folded-again-after-its-release-failed",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestBuilds",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/builds",
+          "status": 200,
+          "file": "a-release-request-folded-again-after-its-release-failed/getReleaseRequestBuilds.json",
+          "frozen": {
+            "ids": [
+              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].targetId"
+            ],
+            "instants": [
+              "$.folds[*].foldedAt",
+              "$.folds[*].buildVerdict.updatedAt",
+              "$.folds[*].release.createdAt",
+              "$.folds[*].release.updatedAt",
+              "$.folds[*].phases[*].startedAt",
+              "$.folds[*].phases[*].finishedAt",
+              "$.folds[*].pipelines[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].startedAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a branch with no delivery",
       "slug": "a-branch-with-no-delivery",
       "params": {

@@ -41,6 +41,11 @@ const (
 	stateNoDelivery   = "a branch with no delivery"
 	stateUpstreamHeld = "a release request held by an upstream request"
 	statePipeline     = "a release request whose build ran as a pipeline"
+	// The pipeline's request folded again after its release failed
+	// (qits-3929): its builds by fold.
+	stateRefolded = "a release request folded again after its release failed"
+	// earlierSHA is stateRefolded's earlier fold.
+	earlierSHA        = "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1"
 	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
 	upstreamRepoName  = "contract-suite-lib"
 	upstreamShortSlug = "csl"
@@ -131,6 +136,10 @@ func (s *states) flows() map[string]func() params {
 			s.pipeline()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
+		stateRefolded: func() params {
+			s.refolded()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
+		},
 	}
 }
 
@@ -157,6 +166,25 @@ func (s *states) pipeline() {
 	s.exec(`insert into release_job (id, pipeline_id, position, name, place) values (1, 1, 0, 'prepare', 'PREPARER'), (2, 1, 1, 'build', 'CONTAINER')`)
 	s.exec(`update release_step_run set job_id = case when phase = $1 then 2 else 1 end where request_id = $2 and generation = 2`,
 		string(dsl.Build), requestID)
+}
+
+// refolded is the pipeline's request as it stands after folding again
+// (qits-3929): its earlier fold, earlierSHA, built GREEN in a pipeline of
+// its own and its release FAILED when main moved past it; the request then
+// folded onto foldSHA, whose build ran as the pipeline of pipeline().
+func (s *states) refolded() {
+	s.pipeline()
+	s.exec(`insert into release_request_fold (request_id, started_at, finished_at, outcome, sha, parents, heads)
+		values ($1, $2, $2, 'FOLDED', $3, '{}', '[]'), ($1, $4, $4, 'FOLDED', $5, '{}', '[]')`,
+		requestID, instant(-600), earlierSHA, instant(-60), foldSHA)
+	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+		requestID, earlierSHA, requests.VerdictGreen, instant(-590), instant(-480))
+	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, detail, created_at, updated_at)
+		values ($1, $2, $3, $4, '2026.1208.164100', '2026.1208.164100', '{}', 1, $5, $6, $7)`,
+		requestID, earlierSHA, requests.ModeReal, requests.StageFailed,
+		"Main moved since the fold: the request folds again.", instant(-470), instant(-460))
+	s.exec(`insert into release_pipeline (id, request_id, worktree_id, generation, sha, created_at) values (2, $1, $2, 1, $3, $4)`,
+		requestID, foldWorktree, earlierSHA, instant(-590))
 }
 
 // requestPath is the path of request id of the repository; "" the

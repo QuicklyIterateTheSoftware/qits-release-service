@@ -37,6 +37,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + request + "/{requestId}/checkout":                                  h.serve(h.checkout),
 		"GET " + request + "/{requestId}/steps":                                     h.serve(h.steps),
 		"GET " + request + "/{requestId}/pipelines":                                 h.serve(h.pipelines),
+		"GET " + request + "/{requestId}/builds":                                    h.serve(h.builds),
 		"GET " + request + "/{requestId}/steps/{stepRunId}/log":                     h.serve(h.stepLog),
 		"POST " + request + "/{requestId}/approve":                                  h.serve(h.decide(requests.DecisionApproved)),
 		"POST " + request + "/{requestId}/decline":                                  h.serve(h.decide(requests.DecisionDeclined)),
@@ -231,6 +232,16 @@ func (h handlers) pipelines(r *http.Request) (int, any, error) {
 	}
 	p, err := h.c.Pipelines(r.Context(), v.ID)
 	return http.StatusOK, pipelinesBody{p}, err
+}
+
+// builds answers the request's history by fold, newest first: each fold's
+// verdict, release, phases and pipelines (qits-3929).
+func (h handlers) builds(r *http.Request) (int, any, error) {
+	b, err := requests.ReadBuilds(r.Context(), h.s, r.PathValue("repoId"), r.PathValue("requestId"), h.c.Pipelines,
+		func(p checkout.PipelineView) requests.BuildAttempt {
+			return requests.BuildAttempt{Sha: p.Sha, At: p.CreatedAt}
+		})
+	return http.StatusOK, b, err
 }
 
 // decisionBody is the body of approve and decline (Java ApprovalDecisionRequest).
