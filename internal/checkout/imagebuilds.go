@@ -257,7 +257,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	}
 	mem := b.MemoryMB
 	if mem <= 0 {
-		mem = 4000
+		mem = DefaultImageBuildMB
 	}
 	timeout := b.TimeoutSeconds
 	if timeout <= 0 {
@@ -359,6 +359,7 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		key = v.WorkKey
 	}
 	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
+	memory := s.imageMemoryMB(ctx, r, text(rel.ReleaseSha))
 	names, daemon, why := projectAgentLast(names)
 	if why != "" {
 		return nil, ImageFailed, why, nil
@@ -368,13 +369,14 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 			RequestID: r.ID, WorkKey: key, Version: rel.Version, Generation: generation,
 			ProjectID: r.ProjectID, Repository: r.RepoID, Sha: text(rel.ReleaseSha),
 			Worktree: relWorktree, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile",
-			MemoryMB: 4000, TimeoutSeconds: 3600,
+			MemoryMB: memory, TimeoutSeconds: 3600,
 		}
 		alsoLatest := false
 		switch {
 		case name == "qits/qits-platform-access-mcp-service":
 			ib.Target = "service"
 			ib.TimeoutSeconds = 5400
+			ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
 			if s.Platform.Domain != "" {
 				ib.BuildArgs = map[string]string{
 					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
@@ -382,6 +384,7 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 			}
 		case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
 			ib.TimeoutSeconds = 5400
+			ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
 			if s.Platform.Domain != "" {
 				ib.BuildArgs = map[string]string{
 					"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
@@ -454,6 +457,44 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		}
 	}
 	return built, state, why, nil
+}
+
+// DefaultImageBuildMB is what a release image build asks of qits-system when
+// nothing larger is declared: the MB qits-system holds it to, against the
+// target's release memory and its shared buildkitd (qits-3886).
+const DefaultImageBuildMB = 4000
+
+// NativeImageBuildMB is what a GraalVM native-image build asks (qits-3886):
+// native-image runs with -Xmx4g beside maven, all in the shared buildkitd,
+// so 4000 let two of them into an 8 GiB builder, which the kernel then
+// killed. 6000 keeps them one at a time there, and fits a 6000 MB pool.
+const NativeImageBuildMB = 6000
+
+// imageMemoryMB is what the release's image builds ask (qits-3886): the
+// largest memory the plan's build phase declares for a buildkit step (the
+// archetype's "build image" or "build daemon" verifies the same Dockerfile,
+// and a repository's release.yml memory: overrides it), never below
+// DefaultImageBuildMB. A plan that cannot be read asks the default.
+func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha string) int {
+	mb := DefaultImageBuildMB
+	if sha == "" {
+		return mb
+	}
+	plan, err := s.planOf(ctx, r, sha)
+	if err != nil {
+		return mb
+	}
+	for _, ph := range plan.Phases {
+		if ph.Phase != dsl.Build {
+			continue
+		}
+		for _, st := range ph.Steps {
+			if st.Buildkit && st.MemoryMB > mb {
+				mb = st.MemoryMB
+			}
+		}
+	}
+	return mb
 }
 
 // projectAgentImage is the second docker artifact of qits-projects-daemon: a

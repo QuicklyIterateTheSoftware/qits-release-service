@@ -419,6 +419,9 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	if got := b.builds[0]; got.Sha != sha || got.Repository != r.RepoID || got.Name != "qits/x" || got.Version != relVersion || got.RequestID != r.ID {
 		t.Fatalf("%+v", got)
 	}
+	if got := b.builds[0].MemoryMB; got != checkout.DefaultImageBuildMB {
+		t.Fatalf("an image of a plan that declares no build memory asks %d MB, want the default %d", got, checkout.DefaultImageBuildMB)
+	}
 	b.state = checkout.ImageState{State: checkout.ImageFailed, Detail: "RUN exited 1"}
 	publishAs(requests.PhaseFailed, "the image qits/x failed: RUN exited 1")
 	b.state = checkout.ImageState{State: checkout.ImageBuilt}
@@ -431,6 +434,42 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	b.err = context.DeadlineExceeded
 	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err == nil {
 		t.Fatal("a builder that did not answer passed")
+	}
+}
+
+// qits-3886: a release image asks the memory its plan's build phase declares
+// for its buildkit build (a java-service's native "build image": 6000 MB, or
+// what release-steps.yml's memory: says), so qits-system holds it to the shared
+// builder; a GraalVM-built platform image never asks below 6000.
+func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
+	for _, c := range []struct {
+		name, yml, steps, image string
+		want                    int
+	}{
+		{"java-service", "archetype: java-service\n", "", "qits/x", checkout.NativeImageBuildMB},
+		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
+		{"native platform image", "", "", "qits/qits-system-runner", checkout.NativeImageBuildMB},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.s.Releases = tagReads{gitGithost: f.gh}
+			r := f.open(requests.Pending)
+			f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", c.yml+"artifacts:\n  - { type: docker, name: "+c.image+" }\n")
+			if c.steps != "" {
+				f.repo.Commit(r.FoldBranch, ".config/qits/release-steps.yml", c.steps)
+			}
+			sha := f.fold(r, requests.Released, nil)
+			rel := f.released(r, sha, false)
+			gitserver.Git(t, f.repo.Bare(), "tag", relVersion, sha)
+			b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilding, Detail: "lease 7"}}
+			f.s.Builds = b
+			if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.builds) != 1 || b.builds[0].MemoryMB != c.want {
+				t.Fatalf("%+v, want %d MB", b.builds, c.want)
+			}
+		})
 	}
 }
 
@@ -555,6 +594,11 @@ func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
 	}
 	if ib.BuildArgs["QITS_DOMAIN"] != "example.org" || ib.BuildArgs["GONOSUMDB"] != "qits.example.org" {
 		t.Fatalf("unexpected BuildArgs: %+v", ib.BuildArgs)
+	}
+	// qits-3886: the lease reserves the build's memory, which qits-system
+	// holds against the release memory and the target's shared builder.
+	if imgLease.MemoryMB != checkout.DefaultImageBuildMB {
+		t.Fatalf("the IMAGE_BUILD lease asks %d MB, want %d", imgLease.MemoryMB, checkout.DefaultImageBuildMB)
 	}
 	var authDoc struct {
 		Auths map[string]struct {
