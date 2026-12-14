@@ -26,11 +26,9 @@ func (UnsentReports) Send(context.Context, string, string, reports.Summary) (str
 
 // sendReports reads the summary the step printed (its log, read before
 // its lease ended) and hands it to Reports.
-// A step that printed none failed: it did not collect what it says.
-func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, log string, logErr error) (detail string, failed string, err error) {
-	if logErr != nil {
-		return "", "its log cannot be read, so what it collected is unknown: " + logErr.Error(), nil
-	}
+// A step that printed none failed: it did not collect what it says. A
+// step whose log could not be read is not asked (qits-3937).
+func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, log string) (detail string, failed string, err error) {
 	summary, ok := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
 	if !ok {
 		return "", "it printed no report summary (a " + reports.SummaryPrefix + "line)", nil

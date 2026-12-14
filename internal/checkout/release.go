@@ -116,7 +116,7 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 			s.Kick()
 			return pending("The release's worktree is checked out at " + short(sha) + ".")
 		}
-		out, err := s.publishOutcomeWith(ctx, w, len(m.Artifacts) > 0)
+		out, err := s.publishOutcomeWith(ctx, w, m)
 		if err != nil || out.State != requests.PhasePassed {
 			return out, err
 		}
@@ -172,7 +172,7 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		s.Kick()
 		return pending("The release's worktree is checked out at " + short(sha) + ".")
 	}
-	out, err := s.publishOutcome(ctx, w)
+	out, err := s.publishOutcomeWith(ctx, w, m)
 	out.Published = append(out.Published, built...)
 	return out, err
 }
@@ -251,13 +251,13 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 	return names
 }
 
-// publishOutcome reads how the steps of the release worktree's move stand,
-// requiring a publish artifacts summary.
-func (s *Service) publishOutcome(ctx context.Context, w store.ReleaseWorktree) (requests.PublishOutcome, error) {
-	return s.publishOutcomeWith(ctx, w, true)
-}
-
-func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktree, needSummary bool) (requests.PublishOutcome, error) {
+// publishOutcomeWith reads how the steps of the release worktree's move
+// stand, for the release manifest m: a publish artifacts summary is
+// required when m declares an artifact. A publish step that
+// exited 0 with its log unread (qits-3937) passes without one, with what
+// m says it published.
+func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktree, m publish.Manifest) (requests.PublishOutcome, error) {
+	needSummary := len(m.Artifacts) > 0
 	w, err := s.queries().GetWorktree(ctx, w.ID)
 	if err != nil {
 		return requests.PublishOutcome{}, err
@@ -273,6 +273,7 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip("The publish phase could not be planned: " + text(w.Detail))}, nil
 	}
 	var summary *publish.Summary
+	unread := ""
 	for _, run := range runs {
 		what := run.Phase + "/" + run.Step
 		switch run.State {
@@ -288,6 +289,8 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 			if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 				if sum, ok := publish.ParseSummary(text(run.LogTail)); ok {
 					summary = &sum
+				} else if d := text(run.Detail); strings.HasPrefix(d, LogUnreadNote) {
+					unread = d
 				}
 			}
 		default:
@@ -297,6 +300,14 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 	if summary == nil {
 		if !needSummary {
 			return requests.PublishOutcome{State: requests.PhasePassed, Detail: "The release worktree is ready."}, nil
+		}
+		if unread != "" {
+			published, unknown := publishedOf(m)
+			why := "Published: the publish step exited 0, but its log could not be read, so no summary says how each artifact stands."
+			if len(unknown) > 0 {
+				why += " Not announced, as whether they were published is unknown (if-changed): " + strings.Join(unknown, ", ") + "."
+			}
+			return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip(why), Published: published}, nil
 		}
 		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: "The publish step printed no summary of what it published."}, nil
 	}
@@ -309,6 +320,28 @@ func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktre
 		parts = append(parts, part)
 	}
 	return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip("Published. " + strings.Join(parts, "; ")), Published: summary.Artifacts}, nil
+}
+
+// publishedOf is what the publish step of a release with manifest m
+// published when it exited 0 and printed no summary that could be read:
+// every artifact published always. An if-changed artifact may have been
+// left unchanged, so it is unknown and named instead.
+func publishedOf(m publish.Manifest) (published []publish.Published, unknown []string) {
+	for _, a := range m.Artifacts {
+		if a.IfChanged {
+			unknown = append(unknown, strings.TrimSpace(a.Type+" "+a.Name))
+			continue
+		}
+		version := m.Version
+		if a.Type == publish.TypeGo {
+			version = m.GoVersion
+		}
+		published = append(published, publish.Published{ID: a.ID, Type: a.Type, Name: a.Name, Version: version, Outcome: publish.OutcomePublished})
+	}
+	if m.ContractDocs != nil {
+		unknown = append(unknown, "contract docs")
+	}
+	return published, unknown
 }
 
 // dockerfileDirOf reports the directory holding the release's Dockerfile in

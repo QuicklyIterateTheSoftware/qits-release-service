@@ -341,7 +341,7 @@ func TestTheVolumeIsHeldWhileARelease(t *testing.T) {
 	}
 	outcome := func(state, detail string) {
 		t.Helper()
-		got, why, err := checkout.PublishOutcome(f.s, f.ctx, rel)
+		got, why, _, err := checkout.PublishOutcome(f.s, f.ctx, rel)
 		if err != nil || got != state || !strings.Contains(why, detail) {
 			t.Fatalf("%s %q %v, want %s %q", got, why, err, state, detail)
 		}

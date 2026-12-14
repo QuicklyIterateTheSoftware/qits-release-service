@@ -26,10 +26,15 @@ func EarlierPublishes(s *Service, ctx context.Context, w store.ReleaseWorktree, 
 	return s.earlierPublishes(ctx, w, run)
 }
 
-// PublishOutcome is s.publishOutcome, for the tests.
-func PublishOutcome(s *Service, ctx context.Context, w store.ReleaseWorktree) (string, string, error) {
-	out, err := s.publishOutcome(ctx, w)
-	return out.State, out.Detail, err
+// PublishOutcome is s.publishOutcomeWith for a manifest of m's artifacts
+// (one go artifact when none), for the tests.
+func PublishOutcome(s *Service, ctx context.Context, w store.ReleaseWorktree, m ...publish.Manifest) (string, string, []publish.Published, error) {
+	man := publish.Manifest{Version: "1.0.0", GoVersion: "v1.0.0", Artifacts: []publish.Artifact{{ID: "a1", Type: publish.TypeGo, Name: "qits-x"}}}
+	if len(m) > 0 {
+		man = m[0]
+	}
+	out, err := s.publishOutcomeWith(ctx, w, man)
+	return out.State, out.Detail, out.Published, err
 }
 
 // TokenLife is s.tokenLife, for the tests.

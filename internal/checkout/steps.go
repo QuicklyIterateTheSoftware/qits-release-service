@@ -615,8 +615,11 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
 	// The log is read before the lease ends: ending it removes the
 	// container, and the log with it. A read that fails for a while (a
-	// slow runner, a 5xx) is tried again on the next passes, the lease
-	// held; past logPatience the lease ends all the same.
+	// slow runner, a 5xx, a runner that dropped and answers 409
+	// TARGET_UNAVAILABLE until it is back) is tried again on the next
+	// passes, the lease held; past logPatience (exitedLogPatience for a
+	// step that exited 0, whose summary is worth the wait) the lease ends
+	// all the same.
 	var log string
 	var logErr error
 	if needsLog(run, *l.ExitCode) {
@@ -625,7 +628,11 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			if run.ExitedAt == nil {
 				run.ExitedAt = ptr(s.now())
 			}
-			if s.now().Sub(*run.ExitedAt) < logPatience {
+			patience := logPatience
+			if *l.ExitCode == 0 {
+				patience = exitedLogPatience
+			}
+			if s.now().Sub(*run.ExitedAt) < patience {
 				run.Detail = ptr(clip("It exited; its log is read again before its lease ends: " + logErr.Error()))
 				return true, s.saveStep(ctx, run)
 			}
@@ -637,24 +644,30 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
 	if *l.ExitCode == 0 {
+		// A step that exited 0 succeeded: a log that could not be read
+		// loses what it printed, never its verdict (qits-3937). The note
+		// says so on the run.
 		detail := ""
+		if logErr != nil && needsLog(run, 0) {
+			detail = unreadLog(logErr)
+		}
 		if run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
-			d, failed, err := s.sendReports(ctx, run, log, logErr)
-			if err != nil {
-				return false, err
+			if logErr == nil {
+				d, failed, err := s.sendReports(ctx, run, log)
+				if err != nil {
+					return false, err
+				}
+				if failed != "" {
+					return false, s.fail(ctx, w, run, FailStep, failed)
+				}
+				detail = d
 			}
-			if failed != "" {
-				return false, s.fail(ctx, w, run, FailStep, failed)
-			}
-			detail = d
 		}
 		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish && run.Owner == string(dsl.OwnerPlatform) {
 			// What the publish step made, for the automation's outcome; read
-			// before the lease ends and its container goes.
-			if err := logErr; err != nil {
-				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it pushed is unknown: "+err.Error())
-			}
-			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); ok {
+			// before the lease ends and its container goes. Unread, the
+			// automation has no summary to prove, and says so.
+			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); logErr == nil && ok {
 				b, _ := json.Marshal(sum)
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(automations.SummaryPrefix + string(b))}); err != nil {
 					return false, err
@@ -663,9 +676,11 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.StageArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the stage step wrote, recorded as it ends: the publish
-			// step's check holds the files to it.
+			// step's check holds the files to it. Unread, there is no
+			// record to hold them to, so the step stages again: it only
+			// writes the release's files from the tag.
 			if err := logErr; err != nil {
-				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it staged is unknown: "+err.Error())
+				return s.lost(ctx, w, run, "its log cannot be read, so what it staged is unknown: "+err.Error())
 			}
 			staged, ok := publish.ParseStaged(tool.BoundLines(log, text(run.Nonce)))
 			if !ok {
@@ -678,16 +693,18 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the release published, read before the lease ends.
-			if err := logErr; err != nil {
-				return false, s.fail(ctx, w, run, FailStep, "its log cannot be read, so what it published is unknown: "+err.Error())
-			}
-			sum, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
-			if !ok {
-				return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
-			}
-			b, _ := json.Marshal(sum)
-			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.SummaryPrefix + string(b))}); err != nil {
-				return false, err
+			// Unread, it published all the same: the run keeps its exit
+			// code and the note, which the publish outcome and a later
+			// attempt's record (earlierPublishes) read.
+			if logErr == nil {
+				sum, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
+				if !ok {
+					return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
+				}
+				b, _ := json.Marshal(sum)
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.SummaryPrefix + string(b))}); err != nil {
+					return false, err
+				}
 			}
 		}
 		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
@@ -723,6 +740,19 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 // logPatience is how long after a step exited its log may fail to be read
 // before its lease is ended all the same.
 const logPatience = 2 * time.Minute
+
+// exitedLogPatience is logPatience for a step that exited 0 and prints a
+// summary: a runner that dropped is usually back within minutes, and its
+// summary is what the release records of it (qits-3937).
+const exitedLogPatience = 10 * time.Minute
+
+// LogUnreadNote starts the detail of a step that exited 0 and whose log
+// could not be read: it succeeded on its exit code, and what it printed
+// is lost.
+const LogUnreadNote = "It exited 0; its log could not be read, so it succeeded on its exit code and what it printed is unknown: "
+
+// unreadLog is the note on a step that exited 0 with its log unread.
+func unreadLog(err error) string { return LogUnreadNote + err.Error() }
 
 // needsLog says whether the verdict of a step that exited with exit reads
 // its log: a failed step's tail, and the summaries the platform's report,
