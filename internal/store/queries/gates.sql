@@ -118,3 +118,11 @@ where id = $1;
 select distinct requirement_id from release_approval_notice
 where request_id = $1 and sha = $2 and requirement_id <> ''
 order by requirement_id;
+
+-- name: ListEarlierStepRuns :many
+-- The other runs of one step of a worktree, every generation, oldest
+-- first: what a release's earlier attempts of that step left on record.
+select * from release_step_run
+where worktree_id = @worktree_id and phase = @phase and step = @step and owner = @owner and id <> @id
+order by id
+limit 200;

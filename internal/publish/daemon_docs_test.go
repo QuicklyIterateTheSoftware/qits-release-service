@@ -134,6 +134,9 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 			t.Fatalf("want published, got %+v", a)
 		}
 	}
+	if got := ParseStored(pubOut.String()); len(got) != 1 || got[0].Digest != binDigest || got[0].Name != "qits-demo-daemon" || got[0].Version != version {
+		t.Fatalf("the upload left no record: %+v (%s)", got, pubOut.String())
+	}
 	if docsMeta["commit"] != m.CommitSha || docsMeta["repo"] != m.Repository || !strings.HasPrefix(docsMeta["hash"], "sha256:") {
 		t.Fatalf("unexpected docs metadata headers: %+v", docsMeta)
 	}
@@ -176,14 +179,19 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 		t.Fatalf("unexpected replay outcomes: %+v", sum2.Artifacts)
 	}
 
-	// Third run: daemon 409 + HEAD 200 with a different digest (non-reproducible
-	// native rebuild on publish retry) logs a warning and adopts as present.
+	// Third run: daemon 409 + HEAD 200 with a different digest (a native
+	// rebuild on a publish retry is not byte-for-byte reproducible). The
+	// stored bytes are adopted only when this release's earlier attempt is
+	// on record as storing them; they are never overwritten.
+	storedDigest := "sha256:" + strings.Repeat("0", 64)
+	var daemonPuts int
 	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/artifacts/daemons/qits-demo-daemon/"+version:
+			daemonPuts++
 			w.WriteHeader(http.StatusConflict)
 		case r.Method == http.MethodHead && r.URL.Path == "/artifacts/daemons/qits-demo-daemon/"+version:
-			w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("0", 64))
+			w.Header().Set("Docker-Content-Digest", storedDigest)
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPut && r.URL.Path == "/artifacts/sboms/daemon/qits-demo-daemon/-/"+version:
 			w.WriteHeader(http.StatusOK)
@@ -200,13 +208,47 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	}))
 	defer srv3.Close()
 	registryBase = func(string) string { return srv3.URL }
-	pubOut.Reset()
-	pubErr.Reset()
-	if code := PublishMain(getenv, &pubOut, &pubErr); code != 0 || !strings.Contains(pubErr.String(), "adopting stored binary") {
-		t.Fatalf("expected daemon 409 adoption with warning, got exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+	storedLine := func(v, d string) string {
+		return `{"type":"daemon","name":"qits-demo-daemon","version":"` + v + `","digest":"` + d + `"}`
 	}
-	if sum3, ok := ParseSummary(pubOut.String()); !ok || len(sum3.Artifacts) != 3 || sum3.Artifacts[0].Outcome != OutcomePresent {
-		t.Fatalf("unexpected 409 adoption summary: %+v", sum3)
+	cases := []struct {
+		name, earlier string
+		adopt         bool
+	}{
+		{name: "no record: another release's bytes", earlier: ""},
+		{name: "a record of other bytes", earlier: `{"stored":[` + storedLine(version, "sha256:"+strings.Repeat("1", 64)) + `]}`},
+		{name: "a record of another version", earlier: `{"stored":[` + storedLine("2026.1201.2", storedDigest) + `]}`},
+		{name: "an earlier attempt stored these bytes", earlier: `{"stored":[` + storedLine(version, storedDigest) + `]}`, adopt: true},
+		{name: "an earlier attempt exited 0", earlier: `{"completed":true}`, adopt: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env[EnvEarlier] = tc.earlier
+			defer delete(env, EnvEarlier)
+			daemonPuts = 0
+			pubOut.Reset()
+			pubErr.Reset()
+			code := PublishMain(getenv, &pubOut, &pubErr)
+			if daemonPuts != 1 {
+				t.Fatalf("the daemon was PUT %d times; a 409 is never followed by an overwrite", daemonPuts)
+			}
+			if !tc.adopt {
+				if code != 1 || !strings.Contains(pubErr.String(), "already holds other bytes") || !strings.Contains(pubErr.String(), "never overwritten") {
+					t.Fatalf("expected the refusal, got exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+				}
+				return
+			}
+			if code != 0 || !strings.Contains(pubErr.String(), "keeping those bytes") || strings.Contains(pubOut.String(), StoredPrefix) {
+				t.Fatalf("expected the adoption, got exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+			}
+			if sum3, ok := ParseSummary(pubOut.String()); !ok || len(sum3.Artifacts) != 3 || sum3.Artifacts[0].Outcome != OutcomePresent {
+				t.Fatalf("unexpected 409 adoption summary: %+v", sum3)
+			}
+		})
+	}
+	env[EnvEarlier] = "{not json"
+	if code := PublishMain(getenv, &pubOut, &pubErr); code != 2 {
+		t.Fatalf("a malformed record was accepted: exit %d", code)
 	}
 }
 
