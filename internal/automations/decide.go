@@ -330,11 +330,22 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	if err != nil {
 		return err
 	}
+	// The streak counts automation-only folds under one ask: a fold whose
+	// bump ran another list than this fold's moved because qits-maintenance
+	// asked again, not because the output does not settle, and ends it
+	// (qits-3938).
 	streak := 0
 	if automationOnly {
 		streak = 1
 		for _, f := range folds {
 			if !f.AutomationOnly {
+				break
+			}
+			ran, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: f.Sha, Kind: "dependency-bump"})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if !sameAsk(ran.Changes, facts.bump) {
 				break
 			}
 			streak++
@@ -427,6 +438,15 @@ func SameChanges(a, b []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// sameAsk says whether two bump lists are one ask; no list is one ask with
+// no list only.
+func sameAsk(a, b []byte) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	return SameChanges(a, b)
 }
 
 // touched says whether a path matches a glob.

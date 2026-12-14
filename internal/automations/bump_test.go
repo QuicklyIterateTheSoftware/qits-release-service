@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1162,5 +1163,55 @@ func TestANewerAskIsNotCarried(t *testing.T) {
 				t.Fatalf("%+v %s", a, *a.Detail)
 			}
 		})
+	}
+}
+
+// bumpFolds folds the bump's output once per step, a step asking first
+// for the qits-release image at its version when it names one, and answers
+// the bump's state at each fold (qits-3938).
+func bumpFolds(t *testing.T, steps ...string) []string {
+	w := bumpWorld(t, map[string]string{"Dockerfile": olderArg}, releaseArg("2026.1214.100000"))
+	w.pass()
+	prev := sha1Fold
+	var got []string
+	for i, v := range steps {
+		if v != "" {
+			w.ask(releaseArg(v))
+		}
+		sha := strings.Repeat(fmt.Sprint(i+2), 40)
+		w.foldOutput(prev, "dependency-bump", sha, map[string]string{"Dockerfile": olderArg}, "Dockerfile")
+		if f, err := w.q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: "r", Sha: sha}); err != nil || !f.AutomationOnly {
+			t.Fatalf("fold %d: %+v %v", i+1, f, err)
+		}
+		got = append(got, w.row(sha, "dependency-bump").State)
+		prev = sha
+	}
+	return got
+}
+
+// qbuio-rr-53 (qits-3938): qits-release released four times, each release
+// asked again and each bump moved the pin once more. Output that changes
+// because the ask changed is no output that does not settle.
+func TestReasksDoNotTripTheBreaker(t *testing.T) {
+	got := bumpFolds(t, "2026.1214.110000", "2026.1214.120000", "2026.1214.130000", "2026.1214.140000")
+	if !slices.Equal(got, []string{Running, Running, Running, Running}) {
+		t.Fatal(got)
+	}
+}
+
+// Output that keeps changing under one ask still stops at the third fold.
+func TestUnsettledOutputUnderOneAskTripsTheBreaker(t *testing.T) {
+	got := bumpFolds(t, "", "", "")
+	if !slices.Equal(got, []string{Running, Running, Failed}) {
+		t.Fatal(got)
+	}
+}
+
+// A newer ask after two unsettled folds starts the count again: the fold
+// that runs it is the first of a new streak, which stops at its third.
+func TestAReaskResetsTheStreak(t *testing.T) {
+	got := bumpFolds(t, "", "", "2026.1214.110000", "", "")
+	if !slices.Equal(got, []string{Running, Running, Running, Running, Failed}) {
+		t.Fatal(got)
 	}
 }
