@@ -210,6 +210,18 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	}
 }
 
+func TestSameSbomIgnoringReleaseHashes(t *testing.T) {
+	base := `{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:1","metadata":{"timestamp":"t1","component":{"bom-ref":"root","version":"` + version + `"}},"components":[{"bom-ref":"sib","name":"proto","version":"` + version + `","hashes":[{"alg":"SHA-256","content":"aaaa"}]},{"bom-ref":"ext","name":"ext","version":"1.0.0","hashes":[{"alg":"SHA-256","content":"bbbb"}]}],"dependencies":[{"ref":"root","dependsOn":["sib","ext"]}]}`
+	rebuiltSib := strings.Replace(base, `"aaaa"`, `"cccc"`, 1)
+	if !sameSbomIgnoringReleaseHashes([]byte(base), []byte(rebuiltSib), version) {
+		t.Fatal("expected reactor-sibling hash difference at release version to be adopted")
+	}
+	changedExt := strings.Replace(base, `"bbbb"`, `"dddd"`, 1)
+	if sameSbomIgnoringReleaseHashes([]byte(base), []byte(changedExt), version) {
+		t.Fatal("expected external dependency hash difference to be refused")
+	}
+}
+
 func TestDeclareDocsVariants(t *testing.T) {
 	cases := []struct {
 		name     string

@@ -330,10 +330,84 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
 		}
 		p.Outcome = OutcomePresent
-		return p, r.sbom(a, m.Version, files)
+		if err := r.sbom(a, m.Version, files); err != nil {
+			if adopted, aerr := r.adoptDaemonSbom(a, m.Version, files, log); aerr == nil && adopted {
+				return p, nil
+			}
+			return p, err
+		}
+		return p, nil
 	default:
 		return p, fmt.Errorf("PUT %s answered %d: %s", url, status, excerpt(answer))
 	}
+}
+
+// adoptDaemonSbom checks whether the store already holds a daemon SBOM for
+// (a, version) that matches the rebuilt SBOM once non-reproducible hashes on
+// reactor-sibling components at the same release version are ignored (a
+// Maven multi-module daemon rebuild produces fresh JAR timestamps for its
+// sibling modules on a publish retry).
+func (r registry) adoptDaemonSbom(a Artifact, version string, files map[string][]byte, log io.Writer) (bool, error) {
+	doc, ok := files[a.ID+".sbom.json"]
+	if !ok {
+		return false, nil
+	}
+	url := r.base + "/artifacts/sboms/" + a.Type + "/" + a.Name + "/-/" + version
+	status, held, err := r.do(http.MethodGet, url, nil, "", nil)
+	if err != nil || status != http.StatusOK {
+		return false, err
+	}
+	if !sameSbomIgnoringReleaseHashes(held, doc, version) {
+		return false, nil
+	}
+	fmt.Fprintf(log, "qits-release: warning: daemon %s@%s SBOM differs only in reactor-sibling hashes for %s; adopting stored SBOM\n", a.Name, version, version)
+	return true, nil
+}
+
+// sameSbomIgnoringReleaseHashes is sameSbom, also ignoring hashes on any
+// component whose version equals releaseVersion (reactor siblings built in the
+// same release, whose JAR entry timestamps differ across retries).
+func sameSbomIgnoringReleaseHashes(a, b []byte, releaseVersion string) bool {
+	norm := func(raw []byte) (string, bool) {
+		v, err := decode(raw)
+		doc, ok := v.(map[string]any)
+		if err != nil || !ok {
+			return "", false
+		}
+		delete(doc, "serialNumber")
+		if meta, ok := doc["metadata"].(map[string]any); ok {
+			delete(meta, "timestamp")
+			if comp, ok := meta["component"].(map[string]any); ok {
+				if ver, _ := textOf(comp, "version"); ver == releaseVersion {
+					delete(comp, "hashes")
+				}
+			}
+		}
+		var strip func([]any)
+		strip = func(list []any) {
+			for _, item := range list {
+				c, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if ver, _ := textOf(c, "version"); ver == releaseVersion {
+					delete(c, "hashes")
+				}
+				if nested, ok := c["components"].([]any); ok {
+					strip(nested)
+				}
+			}
+		}
+		if comps, ok := doc["components"].([]any); ok {
+			strip(comps)
+		}
+		var s strings.Builder
+		canonical(doc, &s)
+		return s.String(), true
+	}
+	x, okA := norm(a)
+	y, okB := norm(b)
+	return okA && okB && x == y
 }
 
 func (r registry) newestDocs(site string) (version, contentHash string, found bool, err error) {
