@@ -931,3 +931,148 @@ func TestBumpRunRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A bump never downgrades a pin (qits-3930): a change whose pin the fold
+// already carries at a newer version, as a ticket branch may have moved it,
+// is skipped and named; the others go ahead. A pin the guard cannot read or
+// compare is bumped as before.
+func TestPlanBumpSkipsANewerPinOnTheFold(t *testing.T) {
+	image := "qits/qits-release"
+	// The near-miss of 2026-12-14: ticket/qits-3888 pinned 2026.1214.4808 on
+	// the fold, main's bump planned 2026.1213.224315.
+	arg := chg(EcoDocker, "Dockerfile", image, "2026.1213.1", "2026.1213.224315", "arg:QITS_RELEASE_IMAGE")
+	arg.Changelog = &Changelog{Repository: "qits-release-service", Versions: []string{"2026.1213.224315"}}
+	from := chg(EcoDocker, "build.Dockerfile", "qits/go", "2026.1201.1", "2026.1213.5", "")
+	property := chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-x", "1.0", "1.9", "property:qits-x.version")
+	dependency := chg(EcoMaven, "a/pom.xml", "eu.wohlben.qits:qits-y", "3.0", "3.1", "dependency:eu.wohlben.qits:qits-y")
+	gomod := chg(EcoGo, "go.mod", "qits.wohlben.eu/x", "v0.20261201.1", "2026.1213.224315", "")
+	npm := chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", "")
+	link := chg(EcoGitlink, "components/b", "qits-b", "", "2026.1213.1", "")
+	// Older on the fold, or not comparable: bumped as before.
+	older := chg(EcoDocker, "old.Dockerfile", image, "", "2026.1213.224315", "")
+	odd := chg(EcoDocker, "odd.Dockerfile", image, "", "2026.1213.224315", "")
+	in := inputs(arg, from, property, dependency, gomod, npm, link, older, odd)
+	in.tree = []string{"Dockerfile", "build.Dockerfile", "old.Dockerfile", "odd.Dockerfile", "pom.xml", "a/pom.xml", "go.mod", "web/package.json"}
+	in.read = files(map[string]string{
+		"Dockerfile":       "ARG QITS_RELEASE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-release:2026.1214.4808\nFROM ${QITS_RELEASE_IMAGE}\n",
+		"build.Dockerfile": "FROM qits/go:2026.1213.10@sha256:abc AS build\n",
+		"old.Dockerfile":   "FROM qits/qits-release:2026.1213.1\n",
+		"odd.Dockerfile":   "FROM qits/qits-release:latest\n",
+		"pom.xml":          strings.Replace(usesPom("qits-x.version", "eu.wohlben.qits:qits-x"), ">1.0<", ">1.10<", 1),
+		"a/pom.xml": "<project>\n  <dependencies>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n      <artifactId>qits-y</artifactId>\n" +
+			"      <version>3.2</version>\n    </dependency>\n  </dependencies>\n</project>\n",
+		"go.mod":           "module m\n\nrequire qits.wohlben.eu/x v0.20261214.4808\n",
+		"web/package.json": `{"dependencies":{"@qits/ui":"^1.2.0"}}`,
+	})
+	in.tags = func(string, string) (string, error) { return strings.Repeat("b", 40), nil }
+	in.linked = func(p, sibling string) (string, error) {
+		if p == "components/b" && sibling == "qits-b" {
+			return "2026.1214.2", nil
+		}
+		return "", nil
+	}
+	rules, err := planBump(in, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker qits/qits-release -> 2026.1213.224315 (Dockerfile arg:QITS_RELEASE_IMAGE): the fold pins 2026.1214.4808, which is newer",
+		"docker qits/go -> 2026.1213.5 (build.Dockerfile): the fold pins 2026.1213.10, which is newer",
+		"maven eu.wohlben.qits:qits-x -> 1.9 (pom.xml property:qits-x.version): the fold pins 1.10, which is newer",
+		"maven eu.wohlben.qits:qits-y -> 3.1 (a/pom.xml dependency:eu.wohlben.qits:qits-y): the fold pins 3.2, which is newer",
+		"go qits.wohlben.eu/x -> 2026.1213.224315 (go.mod): the fold pins v0.20261214.4808, which is newer",
+		"npm @qits/ui -> 1.1.0 (web/package.json): the fold pins 1.2.0, which is newer",
+		"gitlink qits-b -> 2026.1213.1 (components/b): the fold pins 2026.1214.2, which is newer",
+	}
+	if strings.Join(rules.Skipped, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("%q", rules.Skipped)
+	}
+	if d := rules.SkippedDetail(); !strings.HasPrefix(d, "skipped 7 edit(s) that would downgrade a pin: docker qits/qits-release -> 2026.1213.224315") {
+		t.Fatal(d)
+	}
+	// The other edits go ahead: the run, the publish step and the message
+	// take only them, and no skipped change's changelog.
+	if len(rules.Changes) != 2 || rules.Changes[0].ManifestPath != "old.Dockerfile" || rules.Changes[1].ManifestPath != "odd.Dockerfile" ||
+		len(rules.Gitlinks) != 0 || strings.Join(rules.Paths, " ") != "odd.Dockerfile old.Dockerfile" {
+		t.Fatalf("%+v", rules)
+	}
+	if rules.Message != "bump(qits-12): 2 dependencies\n\n- docker qits/qits-release  -> 2026.1213.224315 (old.Dockerfile)\n"+
+		"- docker qits/qits-release  -> 2026.1213.224315 (odd.Dockerfile)\n" {
+		t.Fatalf("%q", rules.Message)
+	}
+	var run []Change
+	if err := json.Unmarshal([]byte(rules.Run[EnvBumpChanges]), &run); err != nil || len(run) != 2 {
+		t.Fatal(rules.Run[EnvBumpChanges], err)
+	}
+	// A pin the fold does not carry is bumped as before.
+	arg.Changelog = nil
+	only, err := planBump(inputs(arg), domain)
+	if err != nil || len(only.Skipped) != 0 || only.Message == "" {
+		t.Fatal("an unreadable pin is bumped as before", only, err)
+	}
+	// Every change skipped: nothing to run, no message, every skip named.
+	in = inputs(arg)
+	in.read = files(map[string]string{"Dockerfile": "ARG QITS_RELEASE_IMAGE=qits/qits-release:2026.1214.4808\n"})
+	if none, err := planBump(in, domain); err != nil || len(none.Skipped) != 1 || none.Message != "" || len(none.Changes) != 0 {
+		t.Fatal(none, err)
+	}
+	// A skip never lets a refused change through, and a githost that does
+	// not answer is waited on rather than guessed past.
+	in = inputs(arg, chg(EcoDocker, "Dockerfile", "library/alpine", "", "2", ""))
+	in.read = files(map[string]string{"Dockerfile": "ARG QITS_RELEASE_IMAGE=qits/qits-release:2026.1214.4808\n"})
+	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "only the platform's own images") {
+		t.Fatal(err)
+	}
+	in = inputs(arg)
+	in.read = func(string) ([]byte, error) { return nil, errors.New("githost down") }
+	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "githost down") {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		current, to string
+		want        bool
+	}{
+		{"2026.1214.4808", "2026.1213.224315", true}, {"2026.1213.224315", "2026.1214.4808", false}, {"2026.1214.4808", "2026.1214.4808", false},
+		{"v0.20261214.4808", "v0.20261213.224315", true}, {"1.10", "1.9", true}, {"latest", "1", false}, {"2.0-SNAPSHOT", "1.0", false},
+		{"v0.0.0-20261214-abc", "v0.20261213.1", false},
+	} {
+		if got := newer(c.current, c.to); got != c.want {
+			t.Errorf("newer(%s, %s) = %v", c.current, c.to, got)
+		}
+	}
+}
+
+// The service reads the fold's gitlink and the sibling's tag at it, and says
+// what it skipped in the kind's detail: running with the rest, or fresh when
+// nothing is left.
+func TestTheServiceSkipsANewerPin(t *testing.T) {
+	newerArg := "ARG QITS_RELEASE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-release:2026.1214.4808\nFROM ${QITS_RELEASE_IMAGE}\n"
+	arg := chg(EcoDocker, "Dockerfile", "qits/qits-release", "", "2026.1213.224315", "arg:QITS_RELEASE_IMAGE")
+	w := bumpWorld(t, map[string]string{"Dockerfile": newerArg}, arg)
+	w.pass()
+	a := w.row(sha1Fold, "dependency-bump")
+	if a.State != Fresh || w.run.runs["dependency-bump"] != 0 || !strings.Contains(*a.Detail, "unchanged at fold") ||
+		!strings.Contains(*a.Detail, "skipped 1 edit(s) that would downgrade a pin: docker qits/qits-release -> 2026.1213.224315 (Dockerfile arg:QITS_RELEASE_IMAGE): the fold pins 2026.1214.4808") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	gitmodules := "[submodule \"qits-b\"]\n\tpath = b\n\turl = ../qits-b.git\n"
+	link := chg(EcoGitlink, "b", "qits-b", "", "1", "")
+	w = bumpWorld(t, map[string]string{"Dockerfile": newerArg, ".gitmodules": gitmodules}, arg, link)
+	w.gh.links[sha1Fold] = map[string]string{"b": strings.Repeat("0", 40)}
+	w.gh.repos = []githost.Repository{{ID: "b", Name: ptr("qits-b")}}
+	w.gh.tags["b"] = []githost.Tag{{Name: "0", CommitSha: strings.Repeat("0", 40)}, {Name: "1", CommitSha: strings.Repeat("1", 40)}}
+	w.pass()
+	a = w.row(sha1Fold, "dependency-bump")
+	if a.State != Running || w.run.runs["dependency-bump"] != 1 || !strings.HasPrefix(*a.Detail, "its steps run; skipped 1 edit(s)") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	rules, err := w.s.Rules(ctx, mustRequest(t, w), a)
+	if err != nil || rules.Gitlinks["b"] != strings.Repeat("1", 40) || len(rules.Skipped) != 1 {
+		t.Fatalf("%+v %v", rules, err)
+	}
+	// The gitlink already at a newer release is skipped too.
+	w.gh.tags["b"] = []githost.Tag{{Name: "2", CommitSha: strings.Repeat("0", 40)}, {Name: "1", CommitSha: strings.Repeat("1", 40)}}
+	if rules, err := w.s.Rules(ctx, mustRequest(t, w), a); err != nil || len(rules.Skipped) != 2 || rules.Message != "" {
+		t.Fatalf("%+v %v", rules, err)
+	}
+}

@@ -52,6 +52,7 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 // to pin is fresh at once.
 func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.ReleaseRequest) error {
 	changes := a.Changes
+	skipped := ""
 	if a.Kind == "estate-pins" {
 		pins, err := s.pins(ctx, r, a.Sha)
 		if err != nil {
@@ -67,10 +68,15 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 		// refuses (a third-party coordinate, a tag that is not there) fails
 		// the kind before any step runs.
 		var refused *Refusal
-		if _, err := s.Rules(ctx, r, a); errors.As(err, &refused) {
+		rules, err := s.Rules(ctx, r, a)
+		if errors.As(err, &refused) {
 			return s.update(ctx, a, Failed, refused.Reason, nil, nil, nil)
 		} else if err != nil {
 			return err
+		}
+		if skipped = rules.SkippedDetail(); skipped != "" && rules.Message == "" {
+			// Every change was skipped: the fold pins each one newer (qits-3930).
+			return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: %s", short(a.Sha), skipped), nil, nil, nil)
 		}
 	}
 	gen, err := s.Runner.RunAutomation(ctx, r.ID, a.Kind, a.Sha)
@@ -78,7 +84,7 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 		return err
 	}
 	a.Changes = changes
-	return s.update(ctx, a, Running, "its steps run", &gen, nil, nil)
+	return s.update(ctx, a, Running, withSkipped("its steps run", skipped), &gen, nil, nil)
 }
 
 // follow takes a running kind's outcome.
@@ -107,7 +113,7 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 	case o.Summary.Commit == nil:
 		return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: the %s regeneration changed nothing under the commit paths", short(a.Sha), a.Kind), a.Generation, nil, nil)
 	}
-	commit, paths, why, err := s.proven(ctx, r, a, *o.Summary.Commit)
+	commit, paths, why, skipped, err := s.proven(ctx, r, a, *o.Summary.Commit)
 	if err != nil {
 		return err
 	}
@@ -115,7 +121,7 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 		return s.update(ctx, a, Failed, why, a.Generation, nil, nil)
 	}
 	a.Paths = paths
-	if err := s.update(ctx, a, Committed, "committed "+short(commit)+"; the next fold takes it in", a.Generation, &commit, nil); err != nil {
+	if err := s.update(ctx, a, Committed, withSkipped("committed "+short(commit)+"; the next fold takes it in", skipped), a.Generation, &commit, nil); err != nil {
 		return err
 	}
 	return s.Folder.OweFold(ctx, r.ID)
@@ -127,28 +133,30 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 // fold, and every path it changes against the fold must be one the kind's
 // rules admit, read from the githost. The fold takes in that commit by its
 // id, so a later push to the branch is never folded.
-func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation, reported string) (commit string, paths []string, why string, err error) {
+//
+// skipped is what the bump's detail says of the changes it skipped.
+func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation, reported string) (commit string, paths []string, why, skipped string, err error) {
 	b, err := s.Githost.Branch(ctx, r.RepoID, Branch(r.FoldBranch, a.Kind))
 	switch {
 	case errors.Is(err, githost.ErrNotFound):
-		return "", nil, "its publish step reported " + short(reported) + ", but its branch is not in the githost", nil
+		return "", nil, "its publish step reported " + short(reported) + ", but its branch is not in the githost", "", nil
 	case err != nil:
-		return "", nil, "", githostErr("the branch of "+a.Kind, err)
+		return "", nil, "", "", githostErr("the branch of "+a.Kind, err)
 	case b.SHA != reported:
-		return "", nil, fmt.Sprintf("its publish step reported %s, but its branch stands at %s", short(reported), short(b.SHA)), nil
+		return "", nil, fmt.Sprintf("its publish step reported %s, but its branch stands at %s", short(reported), short(b.SHA)), "", nil
 	case len(b.Parents) != 1 || b.Parents[0] != a.Sha:
-		return "", nil, fmt.Sprintf("its commit %s is not one commit on the fold %s", short(b.SHA), short(a.Sha)), nil
+		return "", nil, fmt.Sprintf("its commit %s is not one commit on the fold %s", short(b.SHA), short(a.Sha)), "", nil
 	}
 	rules, err := s.Rules(ctx, r, a)
 	if err != nil {
-		return "", nil, "", err
+		return "", nil, "", "", err
 	}
 	changes, err := s.Githost.Changes(ctx, r.RepoID, b.SHA, a.Sha)
 	if err != nil {
-		return "", nil, "", githostErr("the changes of "+short(b.SHA), err)
+		return "", nil, "", "", githostErr("the changes of "+short(b.SHA), err)
 	}
 	if changes.Truncated {
-		return "", nil, fmt.Sprintf("its commit %s changes more paths than the githost lists; an automation commits no such commit", short(b.SHA)), nil
+		return "", nil, fmt.Sprintf("its commit %s changes more paths than the githost lists; an automation commits no such commit", short(b.SHA)), "", nil
 	}
 	for _, f := range changes.Files {
 		paths = append(paths, f.Path)
@@ -158,17 +166,25 @@ func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.Re
 			}
 			if f.Gitlink() {
 				if want, ok := rules.Gitlinks[*p]; !ok || f.NewSha == nil || *f.NewSha != want {
-					return "", nil, fmt.Sprintf("its commit %s moves the gitlink %s, which %s does not set so", short(b.SHA), *p, a.Kind), nil
+					return "", nil, fmt.Sprintf("its commit %s moves the gitlink %s, which %s does not set so", short(b.SHA), *p, a.Kind), "", nil
 				}
 				continue
 			}
 			if !rules.allowed(*p) {
-				return "", nil, fmt.Sprintf("its commit %s changes %s, which is outside what %s may commit", short(b.SHA), *p, a.Kind), nil
+				return "", nil, fmt.Sprintf("its commit %s changes %s, which is outside what %s may commit", short(b.SHA), *p, a.Kind), "", nil
 			}
 		}
 	}
 	sort.Strings(paths)
-	return b.SHA, paths, "", nil
+	return b.SHA, paths, "", rules.SkippedDetail(), nil
+}
+
+// withSkipped adds what a bump skipped to a detail.
+func withSkipped(detail, skipped string) string {
+	if skipped == "" {
+		return detail
+	}
+	return detail + "; " + skipped
 }
 
 func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, detail string, gen *int64, result *string, failure []byte) error {

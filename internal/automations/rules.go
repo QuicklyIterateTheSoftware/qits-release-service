@@ -120,6 +120,9 @@ type Rules struct {
 	// Changes are a bump's changes, which the publish step plans the
 	// manifest edits of again (manifests.go).
 	Changes []Change
+	// Skipped names a bump's changes left out because the fold already pins
+	// a newer version (qits-3930); the automation's detail says them.
+	Skipped []string
 	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
 	// for screenshot-baselines (qits-3382), where thousands of .ref files are
 	// verified by the test runner itself and would overflow the 96 KiB manifest.

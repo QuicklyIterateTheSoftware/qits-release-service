@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -283,6 +284,9 @@ type bumpInputs struct {
 	// gitmodules is the fold's .gitmodules: a gitlink bump sets only the
 	// path of the submodule its name is.
 	gitmodules string
+	// linked is the newest tag of sibling at the fold's gitlink path, ""
+	// when the gitlink or its commit's tag is not there (qits-3930).
+	linked func(path, sibling string) (string, error)
 }
 
 // internalGroup is the platform's own Maven group or one of its subgroups.
@@ -307,6 +311,25 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 		}
 	}
 	sort.Strings(poms)
+	// A change whose pin the fold already carries newer is skipped, named,
+	// and the rest go ahead (qits-3930). Every change is checked first: a
+	// skip never lets a refused one pass.
+	for _, c := range in.changes {
+		if err := CheckChange(c, domain); err != nil {
+			return rules, err
+		}
+	}
+	kept, skipped, err := splitDowngrades(in, poms)
+	if err != nil {
+		return rules, err
+	}
+	for _, s := range skipped {
+		rules.Skipped = append(rules.Skipped, s.String())
+	}
+	if len(kept) == 0 {
+		return rules, nil
+	}
+	in.changes = kept
 	var body []string
 	applied := map[string]bool{}
 	for _, c := range in.changes {
@@ -801,6 +824,42 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 			return "", refusef("no tag %s in %s", tag, sibling)
 		}
 		return "", refusef("refusing to bump the gitlink %s: no repository of the project has that name", sibling)
+	}
+	in.linked = func(p, sibling string) (string, error) {
+		all, err := s.Githost.Changes(ctx, r.RepoID, a.Sha, githost.EmptyTree)
+		if err != nil {
+			return "", githostErr("the fold's gitlinks", err)
+		}
+		current := ""
+		for _, f := range all.Files {
+			if f.Path == p && f.NewMode != nil && *f.NewMode == "160000" && f.NewSha != nil {
+				current = *f.NewSha
+			}
+		}
+		if current == "" {
+			return "", nil
+		}
+		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+		if err != nil {
+			return "", githostErr("the project's repositories", err)
+		}
+		for _, row := range repos {
+			if row.Name == nil || *row.Name != sibling || row.Archived {
+				continue
+			}
+			tags, err := s.Githost.TagList(ctx, row.ID)
+			if err != nil {
+				return "", githostErr("the tags of "+sibling, err)
+			}
+			var at []string
+			for _, t := range tags {
+				if t.CommitSha == current {
+					at = append(at, t.Name)
+				}
+			}
+			return newest(at), nil
+		}
+		return "", nil
 	}
 	in.changelog = func(repository, version string) (string, error) {
 		if s.Changelogs == nil {
