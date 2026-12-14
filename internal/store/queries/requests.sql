@@ -188,6 +188,12 @@ select * from release_request_fold
 where request_id = $1 and sha = $2 and outcome in ('FOLDED', 'UNCHANGED')
 order by id desc limit 1;
 
+-- name: ListLandedFolds :many
+-- Every fold of the request that landed on a commit, newest first (qits-3929).
+select * from release_request_fold
+where request_id = $1 and sha is not null and outcome in ('FOLDED', 'UNCHANGED')
+order by id desc limit 1000;
+
 -- name: SetFreeze :exec
 update repository_counter set freeze_threshold = $2, freeze_source = $3 where repo_id = $1;
 

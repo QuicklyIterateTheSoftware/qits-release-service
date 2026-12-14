@@ -53,7 +53,7 @@ func rerunTarget(ctx context.Context, q *store.Queries, id, phase string) (store
 	if err != nil {
 		return r, store.ReleaseRelease{}, err
 	}
-	rel, err := q.GetLatestRelease(ctx, r.ID)
+	rel, err := currentRelease(ctx, q, r)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && rel.ReleaseSha == nil || r.Version == nil {
 		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s has not released, so there is no version to %s: the %s phase begins at the tag.",
 			r.QualifiedID, map[string]string{"DEPLOY": "deploy", "PUBLISH": "publish"}[phase], strings.ToLower(map[string]string{"DEPLOY": "deployment", "PUBLISH": "publish"}[phase]))}
@@ -247,7 +247,7 @@ func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsV
 		return ArtifactsView{}, err
 	}
 	out := ArtifactsView{Artifacts: []ArtifactView{}}
-	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	rel, err := currentRelease(ctx, s.queries(), r)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (rel.ReleaseSha == nil || r.Version == nil) {
 		out.Detail = ptr("Not released yet")
 		return out, nil

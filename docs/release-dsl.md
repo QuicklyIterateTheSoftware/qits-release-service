@@ -245,6 +245,12 @@ So a fold is two jobs, its preparation and then the rest. `GET …/release-reque
 shows the pipelines, newest first, with their jobs and steps. `GET …/steps` is unchanged; each step
 now also names its `jobId`.
 
+The request's own read shows its current fold alone: its `release` and `pipeline` are the
+release and phases of the fold at `mergedSha`, so a fold made after a failed release starts at
+PUBLISH PENDING. `GET …/release-requests/{id}/builds` keeps every fold (qits-3929): the current
+one first, then the earlier ones newest first, each with its build verdict, its release, its phases
+as they ended there and its pipelines.
+
 Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUNNER`:
 
 - `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.

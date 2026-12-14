@@ -470,6 +470,45 @@ func (q *Queries) ListAutomationKindsOfRequest(ctx context.Context, requestID st
 	return items, nil
 }
 
+const listLandedFolds = `-- name: ListLandedFolds :many
+select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold
+where request_id = $1 and sha is not null and outcome in ('FOLDED', 'UNCHANGED')
+order by id desc limit 1000
+`
+
+// Every fold of the request that landed on a commit, newest first (qits-3929).
+func (q *Queries) ListLandedFolds(ctx context.Context, requestID string) ([]ReleaseRequestFold, error) {
+	rows, err := q.db.Query(ctx, listLandedFolds, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseRequestFold
+	for rows.Next() {
+		var i ReleaseRequestFold
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Outcome,
+			&i.Sha,
+			&i.Parents,
+			&i.Heads,
+			&i.Conflict,
+			&i.MissingSource,
+			&i.Detail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMovesOf = `-- name: ListMovesOf :many
 select m.id, m.branch, m.from_request, f.qualified_id as from_qualified_id, m.to_request,
        t.qualified_id as to_qualified_id, m.moved_by, m.reason, m.moved_at

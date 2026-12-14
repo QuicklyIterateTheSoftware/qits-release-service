@@ -1,6 +1,10 @@
 -- name: GetVerdict :one
 select * from release_build_verdict where request_id = $1 and sha = $2;
 
+-- name: ListVerdictsOfRequest :many
+-- The build verdict of every fold commit of the request (qits-3929).
+select * from release_build_verdict where request_id = $1;
+
 -- name: UpsertVerdict :one
 -- Stores a fold's build verdict; created_at stays the first one's.
 insert into release_build_verdict (request_id, sha, state, reason, step_run_id, detail, created_at, updated_at)

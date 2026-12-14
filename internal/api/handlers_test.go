@@ -194,6 +194,20 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("GET", base+"/ci-rr-9/pipelines", ""); code != http.StatusNotFound {
 		t.Fatalf("the pipelines of an unknown request: %d %v", code, body)
 	}
+	// The history by fold (qits-3929): the one fold, current, with no
+	// release and no pipeline yet.
+	code, body = sys.do("GET", base+"/ci-rr-2/builds", "")
+	folds, _ := body["folds"].([]any)
+	if code != http.StatusOK || body["currentFoldSha"] == nil || len(folds) != 1 {
+		t.Fatalf("builds: %d %v", code, body)
+	}
+	if f, _ := folds[0].(map[string]any); f["foldSha"] != body["currentFoldSha"] || f["current"] != true || f["release"] != nil ||
+		len(f["pipelines"].([]any)) != 0 || len(f["phases"].([]any)) != 2 {
+		t.Fatalf("builds' fold: %v", f)
+	}
+	if code, body = sys.do("GET", base+"/ci-rr-9/builds", ""); code != http.StatusNotFound {
+		t.Fatalf("the builds of an unknown request: %d %v", code, body)
+	}
 	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "no-slug"})
 	if code, body = sys.do("POST", "/release/api/repositories/r2/release-requests", `{"branch":"ticket/qits-1"}`); code != http.StatusConflict || body["code"] != "NO_SHORT_SLUG" {
 		t.Fatalf("no short slug: %d %v", code, body)

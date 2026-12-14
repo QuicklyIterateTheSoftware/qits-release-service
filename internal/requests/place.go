@@ -473,7 +473,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		switch {
 		case open(r.State):
 		case r.State == Released && c.person():
-			rel, err := q.GetLatestRelease(ctx, r.ID)
+			rel, err := currentRelease(ctx, q, r)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}

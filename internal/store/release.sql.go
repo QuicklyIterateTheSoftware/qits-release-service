@@ -382,6 +382,57 @@ func (q *Queries) ListReleasesDeploying(ctx context.Context, arg ListReleasesDep
 	return items, nil
 }
 
+const listReleasesOfRequest = `-- name: ListReleasesOfRequest :many
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure from release_release where request_id = $1 order by id desc
+`
+
+// Every release of the request, one per fold, newest first (qits-3929).
+func (q *Queries) ListReleasesOfRequest(ctx context.Context, requestID string) ([]ReleaseRelease, error) {
+	rows, err := q.db.Query(ctx, listReleasesOfRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseRelease
+	for rows.Next() {
+		var i ReleaseRelease
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.FoldSha,
+			&i.Mode,
+			&i.Stage,
+			&i.Version,
+			&i.GoVersion,
+			&i.Tag,
+			&i.Plan,
+			&i.Attempts,
+			&i.ReleaseSha,
+			&i.TaggedAt,
+			&i.PublishState,
+			&i.PublishDetail,
+			&i.DeployState,
+			&i.DeployDetail,
+			&i.MergedSha,
+			&i.MergedAt,
+			&i.Detail,
+			&i.DueAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Application,
+			&i.TaggingSha,
+			&i.Failure,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReleasesToRetry = `-- name: ListReleasesToRetry :many
 select rr.id, rr.request_id, rr.fold_sha, rr.mode, rr.stage, rr.version, rr.go_version, rr.tag, rr.plan, rr.attempts, rr.release_sha, rr.tagged_at, rr.publish_state, rr.publish_detail, rr.deploy_state, rr.deploy_detail, rr.merged_sha, rr.merged_at, rr.detail, rr.due_at, rr.created_at, rr.updated_at, rr.application, rr.tagging_sha, rr.failure from release_release rr join release_request r on r.id = rr.request_id
 where rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable and r.merged_sha = rr.fold_sha

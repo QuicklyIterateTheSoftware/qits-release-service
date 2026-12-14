@@ -736,6 +736,40 @@ func (q *Queries) ListStepsOfMove(ctx context.Context, arg ListStepsOfMoveParams
 	return items, nil
 }
 
+const listVerdictsOfRequest = `-- name: ListVerdictsOfRequest :many
+select request_id, sha, state, reason, step_run_id, detail, created_at, updated_at from release_build_verdict where request_id = $1
+`
+
+// The build verdict of every fold commit of the request (qits-3929).
+func (q *Queries) ListVerdictsOfRequest(ctx context.Context, requestID string) ([]ReleaseBuildVerdict, error) {
+	rows, err := q.db.Query(ctx, listVerdictsOfRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseBuildVerdict
+	for rows.Next() {
+		var i ReleaseBuildVerdict
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.Sha,
+			&i.State,
+			&i.Reason,
+			&i.StepRunID,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markRequirementsRead = `-- name: MarkRequirementsRead :exec
 insert into release_approval_reading (request_id, sha, read_at) values ($1, $2, $3) on conflict do nothing
 `
