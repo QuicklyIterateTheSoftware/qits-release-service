@@ -1,7 +1,10 @@
 package checkout_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -227,5 +230,39 @@ func TestARestartedReleaseResumesAtTheNextImage(t *testing.T) {
 	out = publish(requests.PhasePassed)
 	if len(out.Published) != 2 || len(f.imageLeases()) != 2 || f.creds.liveCount() != 0 {
 		t.Fatalf("%+v, %d image leases, %d live tokens", out.Published, len(f.imageLeases()), f.creds.liveCount())
+	}
+}
+
+// qits-3882: a later release of the same request (same generation, a new
+// version) pushes :latest again; the versioned key is unchanged.
+func TestALaterReleaseOfARequestPushesLatestAgain(t *testing.T) {
+	f := newFixture(t)
+	r := f.open(requests.Pending)
+	b := f.imageBuild(r, "qits/build-images/x")
+	b.Version, b.Tag = "v1", "latest"
+	f.build(f.storedBuilds(), b, checkout.ImageBuilding)
+	id := f.sys.order[len(f.sys.order)-1]
+	code0 := 0
+	f.sys.set(id, system.Exited, &code0, false)
+	f.build(f.storedBuilds(), b, checkout.ImageBuilt)
+	b.Version = "v2"
+	f.build(f.storedBuilds(), b, checkout.ImageBuilding)
+	ls := f.imageLeases()
+	if len(ls) != 2 {
+		t.Fatalf("%d leases started, want 2", len(ls))
+	}
+	if img := ls[1].ImageBuild.Image; !strings.HasSuffix(img, "/qits/build-images/x:latest") {
+		t.Fatalf("pushed %q, want a :latest ref", img)
+	}
+
+	// A versioned build keeps the key it had before Tag existed.
+	v := f.imageBuild(r, "qits/build-images/y")
+	v.Version = "v1"
+	f.build(f.storedBuilds(), v, checkout.ImageBuilding)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%s", v.RequestID, v.Version, v.Generation, v.Name)))
+	want := "img-" + hex.EncodeToString(sum[:8])
+	ls = f.imageLeases()
+	if got := ls[len(ls)-1].OwnerRef; got != want {
+		t.Fatalf("owner ref %q, want %q", got, want)
 	}
 }

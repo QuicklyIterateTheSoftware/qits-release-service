@@ -40,6 +40,10 @@ type ImageBuild struct {
 	// Generation is the release worktree's move generation; a Republish bumps
 	// it so a retried image build gets a fresh lease.
 	Generation int64
+	// Tag is the tag pushed; empty means Version. A moving tag such as
+	// "latest" is part of the build's key, so a later release of the same
+	// request pushes it again (qits-3882).
+	Tag string
 	// ProjectID and Repository name the githost repository; Sha the release
 	// commit.
 	ProjectID, Repository, Sha string
@@ -128,7 +132,11 @@ func (*SystemImageBuilds) NeedsWorktree() bool { return true }
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
 // image of one release generation.
 func imageBuildOwnerRef(b ImageBuild) string {
-	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%s", b.RequestID, b.Version, b.Generation, b.Name)))
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", b.RequestID, b.Version, b.Generation, b.Name)
+	if b.Tag != "" && b.Tag != b.Version {
+		key += "\x00" + b.Tag // qits-3882; versioned builds keep their key
+	}
+	h := sha256.Sum256([]byte(key))
 	return "img-" + hex.EncodeToString(h[:8])
 }
 
@@ -313,7 +321,11 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	if timeout <= 0 {
 		timeout = 3600
 	}
-	ref := host + "/" + b.Name + ":" + b.Version
+	tag := b.Tag
+	if tag == "" {
+		tag = b.Version
+	}
+	ref := host + "/" + b.Name + ":" + tag
 	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
 	ib := &leases.ImageBuild{
 		Worktree:      b.Worktree,
@@ -475,7 +487,7 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		case ImageBuilt:
 			if alsoLatest {
 				latest := ib
-				latest.Version = "latest"
+				latest.Tag = "latest"
 				lst, err := s.imageBuilds().Build(ctx, latest)
 				if err != nil {
 					return nil, "", "", err
