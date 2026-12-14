@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 func TestHelpers(t *testing.T) {
@@ -143,5 +145,42 @@ func TestPlaceOf(t *testing.T) {
 		if got := placeOf(c.step); got != c.want {
 			t.Errorf("%s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
 		}
+	}
+}
+
+// A summary step's stored log keeps its output and its summary; a long
+// output gives way to the summary, never the other way (qits-3939).
+func TestSummaryTailKeepsTheOutputAndTheSummary(t *testing.T) {
+	nonce := strings.Repeat("ab", 16)
+	sum := `{"artifacts":[{"id":"a1","type":"go","name":"qits-x","version":"v1","outcome":"present"}]}`
+	stored := nonce + ` qits-release-stored: {"type":"go","name":"qits-x","version":"v1","digest":"sha256:` + strings.Repeat("5", 64) + `"}`
+	log := "2026-12-14T10:00:00Z qits-release: warning: image SBOM not submitted\n" + stored + "\n" +
+		"qits-release-publish: {\"artifacts\":[]}\n" + nonce + " qits-release-publish: " + sum + "\n"
+	got := summaryTail(log, "qits-release-publish: ", sum)
+	if !strings.Contains(got, "image SBOM not submitted") || strings.Count(got, "qits-release-publish: ") != 1 ||
+		!strings.HasSuffix(got, "\nqits-release-publish: "+sum) {
+		t.Fatalf("%q", got)
+	}
+	if s, ok := publish.ParseSummary(got); !ok || len(s.Artifacts) != 1 || s.Artifacts[0].Outcome != "present" {
+		t.Fatalf("%+v %v", s, ok)
+	}
+	if st := publish.ParseStored(tool.BoundLines(got, nonce)); len(st) != 1 || st[0].Name != "qits-x" {
+		t.Fatalf("%+v", st)
+	}
+	long := strings.Repeat(strings.Repeat("x", 99)+"\n", 3*maxLogTail/100) + log
+	got = summaryTail(long, "qits-release-publish: ", sum)
+	if len(got) > maxLogTail || !strings.HasSuffix(got, "\nqits-release-publish: "+sum) || !strings.Contains(got, "image SBOM not submitted") {
+		t.Fatalf("%d %q", len(got), got[len(got)-200:])
+	}
+	if s, ok := publish.ParseSummary(got); !ok || len(s.Artifacts) != 1 {
+		t.Fatalf("%+v %v", s, ok)
+	}
+	// A summary larger than the bound is kept whole, alone.
+	big := `{"artifacts":[` + strings.Repeat(" ", maxLogTail) + `]}`
+	if got := summaryTail(long, "qits-release-publish: ", big); got != "qits-release-publish: "+big {
+		t.Fatalf("%d", len(got))
+	}
+	if got := summaryTail("", "qits-release-staged: ", "{}"); got != "qits-release-staged: {}" {
+		t.Fatalf("%q", got)
 	}
 }

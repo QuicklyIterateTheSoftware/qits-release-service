@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -674,6 +675,11 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 					return false, s.fail(ctx, w, run, FailStep, failed)
 				}
 				detail = d
+				sum, _ := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
+				b, _ := json.Marshal(sum)
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, reports.SummaryPrefix, string(b)))}); err != nil {
+					return false, err
+				}
 			}
 		}
 		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish && run.Owner == string(dsl.OwnerPlatform) {
@@ -682,7 +688,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			// automation has no summary to prove, and says so.
 			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); logErr == nil && ok {
 				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(automations.SummaryPrefix + string(b))}); err != nil {
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, automations.SummaryPrefix, string(b)))}); err != nil {
 					return false, err
 				}
 			}
@@ -700,7 +706,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 				return false, s.fail(ctx, w, run, FailStep, "it printed no record of what it staged")
 			}
 			b, _ := json.Marshal(staged)
-			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.StagedPrefix + string(b))}); err != nil {
+			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.StagedPrefix, string(b)))}); err != nil {
 				return false, err
 			}
 		}
@@ -715,7 +721,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 					return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
 				}
 				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(publish.SummaryPrefix + string(b))}); err != nil {
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.SummaryPrefix, string(b)))}); err != nil {
 					return false, err
 				}
 			}
@@ -1083,12 +1089,38 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (string, error) {
 // logTail is the newest whole lines of log, at most maxLogTail bytes,
 // every bearer redacted, with no NUL byte and nothing that is not UTF-8
 // (store.Text): a step's output is whatever its commands printed.
-func logTail(log string) string {
+func logTail(log string) string { return logTailOf(log, maxLogTail) }
+
+// summaryTail is what a summary step that succeeded keeps of its log
+// (qits-3939): its output's tail, with every line that carries prefix
+// taken out, and last the summary as the service read it from the lines
+// bound to the run's nonce: prefix + summary. Its readers take the last
+// prefix line, so they read that one and never a line the step's output
+// merely printed. The output gives way to the summary within maxLogTail:
+// a long output never pushes the summary out.
+func summaryTail(log, prefix, summary string) string {
+	line := prefix + summary
+	lines := strings.Split(log, "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		if !strings.Contains(l, prefix) {
+			kept = append(kept, l)
+		}
+	}
+	rest := strings.TrimRight(logTailOf(strings.Join(kept, "\n"), max(maxLogTail-len(line)-1, 0)), "\n")
+	if rest == "" {
+		return line
+	}
+	return rest + "\n" + line
+}
+
+// logTailOf is logTail at most limit bytes.
+func logTailOf(log string, limit int) string {
 	log = store.Text(redact(log))
-	if len(log) <= maxLogTail {
+	if len(log) <= limit {
 		return log
 	}
-	log = log[len(log)-maxLogTail:]
+	log = log[len(log)-limit:]
 	if i := strings.IndexByte(log, '\n'); i >= 0 {
 		log = log[i+1:]
 	}
