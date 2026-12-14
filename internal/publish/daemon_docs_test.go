@@ -176,13 +176,23 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 		t.Fatalf("unexpected replay outcomes: %+v", sum2.Artifacts)
 	}
 
-	// Third run: daemon 409 + HEAD with MISMATCHED digest must fail hard!
+	// Third run: daemon 409 + HEAD 200 with a different digest (non-reproducible
+	// native rebuild on publish retry) logs a warning and adopts as present.
 	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/artifacts/daemons/qits-demo-daemon/"+version:
 			w.WriteHeader(http.StatusConflict)
 		case r.Method == http.MethodHead && r.URL.Path == "/artifacts/daemons/qits-demo-daemon/"+version:
 			w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("0", 64))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPut && r.URL.Path == "/artifacts/sboms/daemon/qits-demo-daemon/-/"+version:
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/artifacts/docs/docs/@apidocs/qits-demo":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"@apidocs/qits-demo","versions":[{"version":"2026.1201.1","metadata":{"content.hash":"` + apidocsHash + `"}}]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/artifacts/docs/docs/@sourcemaps/qits-demo/-/"+version:
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodGet && r.URL.Path == "/artifacts/docs/docs/@sourcemaps/qits-demo/-/"+version:
 			w.WriteHeader(http.StatusOK)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -192,7 +202,61 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	registryBase = func(string) string { return srv3.URL }
 	pubOut.Reset()
 	pubErr.Reset()
-	if code := PublishMain(getenv, &pubOut, &pubErr); code != 1 || !strings.Contains(pubErr.String(), "already holds other bytes") {
-		t.Fatalf("expected daemon digest mismatch failure, got exit %d: %s", code, pubErr.String())
+	if code := PublishMain(getenv, &pubOut, &pubErr); code != 0 || !strings.Contains(pubErr.String(), "adopting stored binary") {
+		t.Fatalf("expected daemon 409 adoption with warning, got exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+	}
+	if sum3, ok := ParseSummary(pubOut.String()); !ok || len(sum3.Artifacts) != 3 || sum3.Artifacts[0].Outcome != OutcomePresent {
+		t.Fatalf("unexpected 409 adoption summary: %+v", sum3)
+	}
+}
+
+func TestDeclareDocsVariants(t *testing.T) {
+	cases := []struct {
+		name     string
+		yml      string
+		tree     []string
+		wantKind string
+		wantPath string
+	}{
+		{
+			name:     "guides dir",
+			yml:      "archetype: java-service\nartifacts:\n  - { type: docs, name: \"@guides/qits-platform\" }\n",
+			tree:     []string{"docs/guides/intro.md"},
+			wantKind: DocsKindDir,
+			wantPath: "docs/guides",
+		},
+		{
+			name:     "apidocs default openapi.yml",
+			yml:      "archetype: java-service\nartifacts:\n  - { type: docs, name: \"@apidocs/qits-ci\" }\n",
+			tree:     []string{"docs/openapi.yml"},
+			wantKind: DocsKindOpenAPI,
+			wantPath: "docs/openapi.yml",
+		},
+		{
+			name:     "npm-library storybook",
+			yml:      "archetype: npm-library\nartifacts:\n  - { type: docs, name: \"@qits/ui-components\" }\n",
+			tree:     []string{"package.json"},
+			wantKind: DocsKindDir,
+			wantPath: "storybook-static",
+		},
+		{
+			name:     "explicit directory path",
+			yml:      "archetype: java-service\nartifacts:\n  - { type: docs, name: \"@guides/custom\", path: site/out }\n",
+			tree:     []string{"site/out/index.html"},
+			wantKind: DocsKindDir,
+			wantPath: "site/out",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, blocked, err := Declare([]byte(tc.yml), tc.tree, version, goVersion, "example.test")
+			if err != nil || len(blocked) != 0 || len(m.Artifacts) != 1 {
+				t.Fatalf("Declare: artifacts=%+v blocked=%+v err=%v", m.Artifacts, blocked, err)
+			}
+			a := m.Artifacts[0]
+			if a.Type != TypeDocs || a.DocsKind != tc.wantKind || a.Path != tc.wantPath {
+				t.Fatalf("got %+v, want kind=%s path=%s", a, tc.wantKind, tc.wantPath)
+			}
+		})
 	}
 }

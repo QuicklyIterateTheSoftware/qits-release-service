@@ -30,6 +30,9 @@ type ReleaseFacts struct {
 	// DaemonSbomDir is where the daemon SBOM export writes sbom.json: the
 	// directory of the daemon artifact's declared sbom: path.
 	DaemonSbomDir string
+	// HasOciMaven is true when an oci repository also declares a Maven
+	// artifact (e.g. qits-workspace-editor-oci's version coordinate jar).
+	HasOciMaven bool
 }
 
 // ReadRelease reads the facts of a release.yml.
@@ -66,6 +69,10 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		case "docs":
 			if strings.HasPrefix(strings.TrimSpace(a.Name), "@sourcemaps/") {
 				f.HasSourcemaps = true
+			}
+		case "maven":
+			if strings.TrimSpace(doc.Archetype) == "oci" {
+				f.HasOciMaven = true
 			}
 		case "daemon":
 			f.HasDaemon = true

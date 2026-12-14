@@ -320,9 +320,13 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 			stored, ok = normalizeSha256(hdr.Get("ETag"))
 		}
 		if ok && stored != hash {
-			return p, fmt.Errorf("daemon %s@%s already holds other bytes: store has %s, local is %s; never overwritten", a.Name, m.Version, stored, hash)
-		}
-		if !ok {
+			// Native daemon binaries (GraalVM / ELF build-ids) are not
+			// byte-for-byte reproducible across a publish retry after a
+			// runner disconnect. The version tag is uniquely owned by this
+			// release and the store refuses overwrites, so adopt as present
+			// with a warning (the same rule publishDocs uses on 409).
+			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists with %s (local rebuild is %s); adopting stored binary\n", a.Name, m.Version, stored, hash)
+		} else if !ok {
 			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
 		}
 		p.Outcome = OutcomePresent

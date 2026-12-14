@@ -197,6 +197,7 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		return m, nil, fmt.Errorf("the release %q (%q) of %q cannot name its packages", version, goVersion, domain)
 	}
 	var file struct {
+		Archetype string           `yaml:"archetype"`
 		Artifacts []map[string]any `yaml:"artifacts"`
 		Contracts map[string]any   `yaml:"contracts"`
 	}
@@ -221,17 +222,30 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			continue
 		case TypeMaven, TypeNpm, TypeGo, TypeDaemon:
 		case TypeDocs:
-			isOpenAPI := a.Path != "." && (strings.HasSuffix(a.Path, ".yml") || strings.HasSuffix(a.Path, ".yaml") || strings.HasSuffix(a.Path, ".json"))
-			isSourcemaps := a.Path == "." && strings.HasPrefix(a.Name, "@sourcemaps/")
-			if !docsRule.MatchString(a.Name) || (!isOpenAPI && !isSourcemaps) {
+			if !docsRule.MatchString(a.Name) {
 				blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
 				continue
 			}
-			if isOpenAPI {
+			switch {
+			case a.Path != "." && (strings.HasSuffix(a.Path, ".yml") || strings.HasSuffix(a.Path, ".yaml") || strings.HasSuffix(a.Path, ".json")):
 				a.DocsKind = DocsKindOpenAPI
-			} else {
+			case a.Path != ".":
+				a.DocsKind = DocsKindDir
+			case strings.HasPrefix(a.Name, "@sourcemaps/"):
 				a.DocsKind = DocsKindDir
 				a.Path = ".qits-sourcemaps"
+			case strings.HasPrefix(a.Name, "@guides/") && hasTreePrefix(tree, "docs/guides/"):
+				a.DocsKind = DocsKindDir
+				a.Path = "docs/guides"
+			case strings.HasPrefix(a.Name, "@apidocs/") && slices.Contains(tree, "docs/openapi.yml"):
+				a.DocsKind = DocsKindOpenAPI
+				a.Path = "docs/openapi.yml"
+			case strings.TrimSpace(file.Archetype) == "npm-library":
+				a.DocsKind = DocsKindDir
+				a.Path = "storybook-static"
+			default:
+				blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
+				continue
 			}
 		default:
 			blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
@@ -422,6 +436,15 @@ func text(v any) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
+}
+
+func hasTreePrefix(tree []string, prefix string) bool {
+	for _, p := range tree {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // moduleFiles are the files of the Go module at dir, relative to it: the

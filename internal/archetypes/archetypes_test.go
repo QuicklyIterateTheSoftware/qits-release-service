@@ -235,3 +235,29 @@ func TestGoServiceChecksItsOwnPacts(t *testing.T) {
 		t.Error("the script ends in an exit, so the appended check never runs")
 	}
 }
+
+// An oci repository that also declares a Maven artifact (such as
+// qits-workspace-editor-oci's version coordinate jar) gets a publish step to
+// package the jar and SBOM before stage-artifacts runs.
+func TestOciWithMavenArtifactAddsPublishOciJarsStep(t *testing.T) {
+	yml := "archetype: oci\nartifacts:\n  - { type: docker, name: qits/workspace-editor }\n  - { type: maven, name: \"eu.wohlben.qits:qits-workspace-editor-image\", sbom: target/sbom.json }\n"
+	plan, err := Plan([]byte(yml), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := plan.Phases[3].Steps
+	jarIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.PublishOciMavenStep })
+	stageIdx := slices.IndexFunc(pub, func(s dsl.PlanStep) bool { return s.Name == dsl.StageArtifactsStep })
+	if jarIdx < 0 || stageIdx < 0 || jarIdx >= stageIdx {
+		t.Fatalf("publish steps = %v, want %q before %q", pub, dsl.PublishOciMavenStep, dsl.StageArtifactsStep)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(dsl.Render(pub[jarIdx]))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, out)
+	}
+}
