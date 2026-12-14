@@ -716,6 +716,60 @@ lease, its push credential, its state and the pushed digest, per request, versio
 image. A restart of qits-release-service follows the stored lease or answers the stored outcome, so
 a release resumes at its next unfinished image; a Republish's new generation builds afresh.
 
+### The `build:` map of a docker artifact
+
+qits-3883. A `docker` artifact of `release.yml` says how its image is built in an optional `build:`
+map; every key is optional:
+
+```yaml
+artifacts:
+  - type: docker
+    name: qits/qits-system-runner
+    sbom: out/sbom.json
+    build:
+      dockerfile: docker/Dockerfile   # repository-relative; default <dir>/Dockerfile
+      target: image                   # the stage pushed; default the last
+      check: [check]                  # stages built without a push before the push
+      args: { CI_SLOT_IMAGE: "${IMAGE:qits/build-images/ci-slot}" }
+      latest: true                    # also push :latest, from the same build
+      sbom-target: sbom               # export this stage as the image's SBOM
+      central: direct                 # resolve Maven Central directly, not through qits-mirror
+      memory-mb: 6000
+      timeout-seconds: 5400
+```
+
+| Key | What it does |
+|---|---|
+| `dockerfile` | The Dockerfile, relative to the repository; its directory and name go to the lease apart. Without it, `Dockerfile` in the repository's root, or in `docker/` when only that one exists. |
+| `target` | The stage built and pushed. Default: the last. |
+| `check` | Stages built before the push, from the same Dockerfile and args, pushing nothing, each a lease of its own. One that fails fails the image and the release, naming the stage, and nothing of the image is pushed. |
+| `args` | Build args, `[A-Za-z_][A-Za-z0-9_]*` names. A value may hold `${QITS_DOMAIN}`, `${VERSION}` (the release's) and `${IMAGE:<name>}`, which is `registry.qits.<domain>/<name>:<version>`: the image `<name>` this release pushes. `<name>` must be another docker artifact of the same `release.yml`; the image is then built after it is pushed. A reference to an image that is not declared, to itself, or a cycle refuses the file. Every build also gets `QITS_DOMAIN` and `GONOSUMDB`. |
+| `latest` | Also tags the push `:latest`. It is the same build, so `:latest` and `:<version>` share one digest. |
+| `sbom-target` | After the push, this stage is exported (a build that pushes nothing) into the directory of the artifact's `sbom:` path in the release worktree, and the publish step submits that file as the image's SBOM. Needs `sbom:`, a `.json` file in a directory of its own (`out/sbom.json`, not `sbom.json`). The file must be a CycloneDX JSON document; when it is not there, not readable or not CycloneDX, or the export fails, the document derived from the Dockerfile's `FROM` lines is submitted instead. Such a release builds its images before its `stage artifacts` step, so the file is there when `publish artifacts` runs; other releases build them after it. |
+| `central` | `direct` sets the build arg `QITS_MAVEN_CENTRAL_URL` empty, which keeps the runner from pointing it at the node's mirror of qits-mirror (for qits-mirror itself, which must not build through itself). The one value; it cannot go with an `args:` of the same name. |
+| `memory-mb`, `timeout-seconds` | The build lease's memory (at least what the plan's buildkit build steps declare, and 4000) and its limit (default 3600). |
+
+A key it does not know, a target or check that is not `[A-Za-z0-9._-]+`, a path that is absolute,
+not clean or inside `.git`, or any value it cannot use refuses `release.yml`: the fold's plan fails
+with the line and the reason, and no release is cut.
+
+**The layer cache.** Every push exports its layer cache inline (`--export-cache type=inline`:
+metadata in the image's config, no extra blobs) and imports one (`--import-cache
+type=registry`): `:latest` for a `latest` image, otherwise the image at the repository's previous
+published release; none at its first. A ref that is not there costs only the cache. Checks and
+exports import the same cache.
+
+**Leases and keys.** A check, the push and the export are three kinds of `IMAGE_BUILD` lease of the
+same image, each with its own owner ref; the push keeps the key it always had. Every lease gets the
+registry credential for BuildKit's client session, a check and an export too: the platform's images
+and the cache are not pulled anonymously. Nothing reaches a `RUN` step.
+
+**Without a `build:` map** the image is built as before qits-3883: `<dir>/Dockerfile`, no target,
+the default memory and limit. Until the repositories that need more declare it, a fallback keyed on
+the image name keeps their builds (qits-platform-access-mcp-service, qits-system-runner,
+qits-mirror-node, the build-images, qits/project-agent after the daemon image of its release); it
+applies only to an image with no `build:` map and goes once they have one.
+
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its
