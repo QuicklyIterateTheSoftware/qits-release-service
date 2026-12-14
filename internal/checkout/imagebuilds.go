@@ -775,11 +775,11 @@ func (s *Service) imagePlans(names []string, decls map[string]dsl.ImageDecl, ver
 }
 
 // imagePlanOf is the plan of the image name: from its build: map when
-// release.yml declares one (qits-3883), else imageSpec's.
+// release.yml declares one (qits-3883), else the plain default of imageSpec.
 func (s *Service) imagePlanOf(name string, names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string) (imagePlan, string) {
 	d, ok := decls[name]
 	if !ok || d.Build == nil {
-		return s.imageSpec(name, names, version, dockerfileDir)
+		return imageSpec(name, version, dockerfileDir), ""
 	}
 	b := d.Build
 	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", Target: b.Target, TimeoutSeconds: 3600}
@@ -841,90 +841,13 @@ func orderImages(names []string, deps map[string][]string) ([]string, string) {
 	return out, ""
 }
 
-// imageSpec is the fallback plan of an image that declares no build: map:
-// its Dockerfile, target, build args, the lease's size, and whether it is
-// also pushed as latest, by its name.
-//
-// qits-3883: fallback until every repository declares build: in its
-// release.yml (qits-build-images-oci, qits-system-runner-daemon,
-// qits-mirror-node-daemon, qits-platform-access-monorepo, qits-projects-
-// daemon); a later commit removes the cases and keeps only the default.
-func (s *Service) imageSpec(name string, names []string, version, dockerfileDir string) (imagePlan, string) {
-	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}
-	p := imagePlan{}
-	switch {
-	case name == "qits/qits-platform-access-mcp-service":
-		ib.Target = "service"
-		ib.TimeoutSeconds = 5400
-		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-			}
-		}
-	case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
-		ib.TimeoutSeconds = 5400
-		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-			}
-		}
-	case name == "qits/build-images/release-tools":
-		p.latest = true
-		ib.DockerfileDir = "."
-		ib.Dockerfile = "release-tools.Dockerfile"
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/" + ciSlot + ":" + version,
-			}
-		}
-		// It layers the ci-slot this release pushes, so it is built after it.
-		if slices.Contains(names, "qits/build-images/"+ciSlot) {
-			p.deps = []string{"qits/build-images/" + ciSlot}
-		}
-	case name == projectAgentImage:
-		// qits-projects-daemon's agent image (qits-3756): workspace-base
-		// with the daemon image this release just pushed layered on. The
-		// base and its pin are the Dockerfile's own (ARG BASE, qualified
-		// with the QITS_DOMAIN every build gets); the daemon is the
-		// repository's one other docker artifact at this version, built and
-		// pushed before it.
-		var others []string
-		for _, n := range names {
-			if n != projectAgentImage {
-				others = append(others, n)
-			}
-		}
-		if len(others) != 1 {
-			return imagePlan{}, fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", projectAgentImage, len(others))
-		}
-		daemon := others[0]
-		p.deps = []string{daemon}
-		ib.DockerfileDir = "docker"
-		ib.Dockerfile = "Dockerfile.projects"
-		// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
-		ib.TimeoutSeconds = 5400
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"DAEMON_IMAGE": "registry.qits." + s.Platform.Domain + "/" + daemon + ":" + version,
-			}
-		}
-	case strings.HasPrefix(name, "qits/build-images/"):
-		p.latest = true
-		dir := strings.TrimPrefix(name, "qits/build-images/")
-		ib.DockerfileDir = dir
-		ib.Dockerfile = "Dockerfile"
-		if dir == ciSlot {
-			ib.Target = ciSlot
-		}
-	}
-	p.ib = ib
-	return p, ""
+// imageSpec is the plan of an image that declares no build: map, and there
+// is no other: <dockerfileDir>/Dockerfile, no target, no build args, the
+// lease's default size and limit, not also pushed as latest, no checks. What
+// an image needs beyond that, it declares in its build: map.
+func imageSpec(name, version, dockerfileDir string) imagePlan {
+	return imagePlan{ib: ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}}
 }
-
-// ciSlot is the build image release-tools layers (the fallback's).
-const ciSlot = "ci-slot"
 
 // DefaultImageBuildMB is what a release image build asks of qits-system when
 // nothing larger is declared: the MB qits-system holds it to, against the
@@ -963,9 +886,3 @@ func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha
 	}
 	return mb
 }
-
-// projectAgentImage is the second docker artifact of qits-projects-daemon: a
-// project agent container, docker/Dockerfile.projects, which layers the
-// daemon image of the same release onto qits/workspace-base (qits-3756).
-// Without a build: map its fallback plan builds it after that daemon image.
-const projectAgentImage = "qits/project-agent"

@@ -773,11 +773,9 @@ same image, each with its own owner ref; the push keeps the key it always had. E
 registry credential for BuildKit's client session, a check and an export too: the platform's images
 and the cache are not pulled anonymously. Nothing reaches a `RUN` step.
 
-**Without a `build:` map** the image is built as before qits-3883: `<dir>/Dockerfile`, no target,
-the default memory and limit. Until the repositories that need more declare it, a fallback keyed on
-the image name keeps their builds (qits-platform-access-mcp-service, qits-system-runner,
-qits-mirror-node, the build-images, qits/project-agent after the daemon image of its release); it
-applies only to an image with no `build:` map and goes once they have one.
+**Without a `build:` map** the image is built plain: `<dir>/Dockerfile`, no target, no build args,
+the default memory and limit, not also pushed as `:latest`, no checks. There is no fallback keyed on
+the image name; whatever an image needs beyond that, it declares.
 
 ## The deployed pacts
 
