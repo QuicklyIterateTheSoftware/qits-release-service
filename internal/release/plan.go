@@ -168,6 +168,11 @@ func artifacts(ctx context.Context, gh Githost, in Input, last string, declared 
 	if err := yaml.Unmarshal(raw, &file); err != nil {
 		return nil, fmt.Errorf("%w: .config/qits/release.yml: it is not YAML: %v", ErrManifest, err)
 	}
+	// A docker artifact's build: map that is wrong is refused before a tag
+	// is cut (qits-3883).
+	if _, err := dsl.ReadImages(raw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
+	}
 	var changed []string
 	changedKnown := false
 	if last != "" {

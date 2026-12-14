@@ -47,6 +47,28 @@ func (q *Queries) GetLatestRelease(ctx context.Context, requestID string) (Relea
 	return i, err
 }
 
+const getPreviousPublishedVersion = `-- name: GetPreviousPublishedVersion :one
+select rr.version from release_release rr join release_request r on r.id = rr.request_id
+where r.repo_id = $1 and rr.publish_state = 'PASSED' and rr.version <> $2
+order by rr.tagged_at desc nulls last, rr.id desc
+limit 1
+`
+
+type GetPreviousPublishedVersionParams struct {
+	RepoID  string
+	Version string
+}
+
+// The newest version of a repository whose publish passed, other than
+// @version: the release whose images seed an image build's layer cache
+// (qits-3883).
+func (q *Queries) GetPreviousPublishedVersion(ctx context.Context, arg GetPreviousPublishedVersionParams) (string, error) {
+	row := q.db.QueryRow(ctx, getPreviousPublishedVersion, arg.RepoID, arg.Version)
+	var version string
+	err := row.Scan(&version)
+	return version, err
+}
+
 const getReleaseOfFold = `-- name: GetReleaseOfFold :one
 select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure from release_release where request_id = $1 and fold_sha = $2
 `

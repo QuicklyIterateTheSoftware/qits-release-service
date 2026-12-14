@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -32,7 +33,9 @@ import (
 // DOCKER_CONFIG (never as a --secret to Dockerfile RUN steps).
 
 // ImageBuild is one image to build: what this service asks of the build
-// lease.
+// lease. A build is one of three kinds: the push of the image (the default),
+// a check of it (Check set: Target built, nothing pushed), or the export of
+// a stage into the release worktree (OutputDir set, nothing pushed).
 type ImageBuild struct {
 	// RequestID and Version name the release; WorkKey is the request's
 	// volume key, whose memory the build counts against.
@@ -40,10 +43,6 @@ type ImageBuild struct {
 	// Generation is the release worktree's move generation; a Republish bumps
 	// it so a retried image build gets a fresh lease.
 	Generation int64
-	// Tag is the tag pushed; empty means Version. A moving tag such as
-	// "latest" is part of the build's key, so a later release of the same
-	// request pushes it again (qits-3882).
-	Tag string
 	// ProjectID and Repository name the githost repository; Sha the release
 	// commit.
 	ProjectID, Repository, Sha string
@@ -54,13 +53,29 @@ type ImageBuild struct {
 	// builds it); DockerfileDir, Dockerfile, and Target locate the build
 	// target in the tree.
 	Name, DockerfileDir, Dockerfile, Target string
+	// Check names the check target of a check build (qits-3883): Target is
+	// built without a push, and nothing is exported.
+	Check string
+	// OutputDir is where an export build writes Target's files, relative to
+	// the release worktree (qits-3883); nothing is pushed.
+	OutputDir string
 	// BuildArgs are extra Dockerfile build args beyond QITS_DOMAIN and GONOSUMDB.
 	BuildArgs map[string]string
+	// Tags are further full image refs the push build pushes beside
+	// <name>:<version>, from the same build (qits-3883: :latest).
+	Tags []string
+	// CacheFrom is the image ref whose inline layer cache the build imports;
+	// CacheInline exports the push build's cache inline in its image.
+	CacheFrom   string
+	CacheInline bool
 	// MemoryMB is what the build asks of the release memory; TimeoutSeconds
 	// bounds the build lease.
 	MemoryMB       int
 	TimeoutSeconds int
 }
+
+// pushes says whether b is the push of its image, not a check or an export.
+func (b ImageBuild) pushes() bool { return b.Check == "" && b.OutputDir == "" }
 
 // The states of an image build.
 const (
@@ -130,11 +145,16 @@ type imageRun struct {
 func (*SystemImageBuilds) NeedsWorktree() bool { return true }
 
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
-// image of one release generation.
+// image build of one release generation. The push build keeps the key it
+// always had; a check build adds its check target, an export its target and
+// directory (qits-3883).
 func imageBuildOwnerRef(b ImageBuild) string {
 	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", b.RequestID, b.Version, b.Generation, b.Name)
-	if b.Tag != "" && b.Tag != b.Version {
-		key += "\x00" + b.Tag // qits-3882; versioned builds keep their key
+	switch {
+	case b.Check != "":
+		key += "\x00check\x00" + b.Check
+	case b.OutputDir != "":
+		key += "\x00export\x00" + b.Target + "\x00" + b.OutputDir
 	}
 	h := sha256.Sum256([]byte(key))
 	return "img-" + hex.EncodeToString(h[:8])
@@ -321,11 +341,6 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	if timeout <= 0 {
 		timeout = 3600
 	}
-	tag := b.Tag
-	if tag == "" {
-		tag = b.Version
-	}
-	ref := host + "/" + b.Name + ":" + tag
 	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
 	ib := &leases.ImageBuild{
 		Worktree:      b.Worktree,
@@ -333,9 +348,19 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		DockerfileDir: b.DockerfileDir,
 		Dockerfile:    dockerfile,
 		Target:        b.Target,
-		Image:         ref,
-		Push:          true,
 		BuildArgs:     args,
+		CacheFrom:     b.CacheFrom,
+	}
+	if b.pushes() {
+		ib.Image, ib.Push = host+"/"+b.Name+":"+b.Version, true
+		ib.Tags = slices.Clone(b.Tags)
+		ib.CacheInline = b.CacheInline
+	} else {
+		// A check or an export pushes nothing (qits-3883); the token below
+		// still reaches BuildKit's client session, for the pulls of the
+		// platform's own images and of the cache, which the registry does not
+		// answer anonymously.
+		ib.OutputDir = b.OutputDir
 	}
 	got, err := sb.System.StartStep(ctx, system.StepLease{
 		OwnerRef:       ownerRef,
@@ -462,6 +487,13 @@ func (s *Service) imageBuildsNeedWorktree() bool {
 // images asks for the release's image builds. It answers the images
 // built, and the reason the phase waits or is blocked ("" when every
 // image is built).
+//
+// Each image is asked for in the order imagePlans gives, one at a time: its
+// check targets first (qits-3883), each a build that pushes nothing, then
+// its push, which pushes <name>:<version> and, for latest, :latest from the
+// same build, then the export of its sbom-target. An image waits for the one
+// before it, so an image that names another in ${IMAGE:…} is built after it
+// is pushed.
 func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (built []publish.Published, state, why string, err error) {
 	v, err := s.queries().GetVolume(ctx, r.ID)
 	key := ""
@@ -469,40 +501,71 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		key = v.WorkKey
 	}
 	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
-	memory := s.imageMemoryMB(ctx, r, text(rel.ReleaseSha))
-	names, daemon, why := projectAgentLast(names)
+	sha := text(rel.ReleaseSha)
+	decls, err := s.imageDecls(ctx, r.RepoID, sha)
+	if errors.Is(err, errUnreachable) {
+		return nil, "", "", err
+	}
+	if err != nil {
+		return nil, ImageFailed, err.Error(), nil
+	}
+	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir)
 	if why != "" {
 		return nil, ImageFailed, why, nil
 	}
-	for _, name := range names {
-		ib, alsoLatest := s.imageSpec(name, daemon, rel.Version, dockerfileDir)
+	memory := s.imageMemoryMB(ctx, r, sha)
+	prev, err := s.previousVersion(ctx, r.RepoID, rel.Version)
+	if err != nil {
+		return nil, "", "", err
+	}
+	host := ""
+	if s.Platform.Domain != "" {
+		host = "registry.qits." + s.Platform.Domain
+	}
+	for _, p := range plans {
+		name := p.ib.Name
+		ib := p.ib
 		ib.RequestID, ib.WorkKey, ib.Generation = r.ID, key, generation
-		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, text(rel.ReleaseSha)
+		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, sha
 		ib.Worktree, ib.MemoryMB = relWorktree, max(ib.MemoryMB, memory)
-		st, err := s.imageBuilds().Build(ctx, ib)
+		// The layer cache (qits-3883): a latest image's :latest, else the
+		// image of the repository's release before this one. A ref that is
+		// not there costs only the cache.
+		switch {
+		case host == "":
+		case p.latest:
+			ib.CacheFrom = host + "/" + name + ":latest"
+		case prev != "":
+			ib.CacheFrom = host + "/" + name + ":" + prev
+		}
+		for _, c := range p.checks {
+			cb := ib
+			cb.Check, cb.Target = c, c
+			st, err := s.imageBuilds().Build(ctx, cb)
+			if err != nil {
+				return nil, "", "", err
+			}
+			switch st.State {
+			case ImageBuilt:
+			case ImageBuilding:
+				return nil, ImageBuilding, "the check target " + c + " of the image " + name + " is building: " + st.Detail, nil
+			case ImageFailed:
+				return nil, ImageFailed, "the image " + name + " failed its check target " + c + ", so nothing of it is pushed: " + st.Detail, nil
+			default:
+				return nil, ImageUnavailable, "image " + name + " (check target " + c + "): " + st.Detail, nil
+			}
+		}
+		push := ib
+		push.CacheInline = true
+		if p.latest && host != "" {
+			push.Tags = []string{host + "/" + name + ":latest"}
+		}
+		st, err := s.imageBuilds().Build(ctx, push)
 		if err != nil {
 			return nil, "", "", err
 		}
 		switch st.State {
 		case ImageBuilt:
-			if alsoLatest {
-				latest := ib
-				latest.Tag = "latest"
-				lst, err := s.imageBuilds().Build(ctx, latest)
-				if err != nil {
-					return nil, "", "", err
-				}
-				switch lst.State {
-				case ImageBuilt:
-				case ImageBuilding:
-					return nil, ImageBuilding, "the image " + name + ":latest is building: " + lst.Detail, nil
-				case ImageFailed:
-					return nil, ImageFailed, "the image " + name + ":latest failed: " + lst.Detail, nil
-				default:
-					return nil, ImageUnavailable, "image " + name + ":latest: " + lst.Detail, nil
-				}
-			}
-			built = append(built, publish.Published{Type: "docker", Name: name, Version: rel.Version, Outcome: publish.OutcomePublished})
 		case ImageBuilding:
 			return nil, ImageBuilding, "the image " + name + " is building: " + st.Detail, nil
 		case ImageFailed:
@@ -510,16 +573,177 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		default:
 			return nil, ImageUnavailable, "image " + name + ": " + st.Detail, nil
 		}
+		if p.sbomTarget != "" {
+			eb := ib
+			eb.Target, eb.OutputDir = p.sbomTarget, p.sbomDir
+			st, err := s.imageBuilds().Build(ctx, eb)
+			if err != nil {
+				return nil, "", "", err
+			}
+			switch st.State {
+			case ImageBuilt:
+			case ImageBuilding:
+				return nil, ImageBuilding, "the SBOM of the image " + name + " is exported (target " + p.sbomTarget + "): " + st.Detail, nil
+			case ImageFailed:
+				// The image is pushed; its SBOM is no reason to stop the
+				// release. The publish step submits the Dockerfile's.
+				s.log().Warn("an image's SBOM export failed; the Dockerfile's SBOM stands in", "image", name, "version", rel.Version, "target", p.sbomTarget, "detail", st.Detail)
+			default:
+				return nil, ImageUnavailable, "image " + name + " (SBOM export): " + st.Detail, nil
+			}
+		}
+		built = append(built, publish.Published{Type: "docker", Name: name, Version: rel.Version, Outcome: publish.OutcomePublished})
 	}
-	return built, state, why, nil
+	return built, "", "", nil
 }
 
-// imageSpec is where the image name of a release at version is built from:
-// its Dockerfile, target, build args and the lease's size (the rest of an
-// ImageBuild is the request's), and whether it is also pushed as latest.
-// daemon is the image qits/project-agent layers (projectAgentLast).
-func (s *Service) imageSpec(name, daemon, version, dockerfileDir string) (ib ImageBuild, alsoLatest bool) {
-	ib = ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}
+// previousVersion is the newest version of the repository whose publish
+// passed, other than version; "" when there is none (qits-3883).
+func (s *Service) previousVersion(ctx context.Context, repoID, version string) (string, error) {
+	prev, err := s.queries().GetPreviousPublishedVersion(ctx, store.GetPreviousPublishedVersionParams{RepoID: repoID, Version: version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return prev, err
+}
+
+// imageDecls are the docker artifacts the release.yml at sha declares, by
+// name. A release.yml that is not there declares none; one whose build: is
+// wrong is an error that says why, and a githost that does not answer is
+// errUnreachable.
+func (s *Service) imageDecls(ctx context.Context, repoID, sha string) (map[string]dsl.ImageDecl, error) {
+	content, err := s.file(ctx, repoID, sha, dsl.ReleasePath)
+	if err != nil {
+		return nil, err
+	}
+	list, err := dsl.ReadImages(content)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]dsl.ImageDecl, len(list))
+	for _, d := range list {
+		out[d.Name] = d
+	}
+	return out, nil
+}
+
+// imagePlan is how one image of a release is built: its push build, the
+// check targets built before it, and the stage exported after it as its
+// SBOM.
+type imagePlan struct {
+	// ib is the push build, with what the request adds left empty.
+	ib ImageBuild
+	// latest also pushes :latest from the same build.
+	latest bool
+	checks []string
+	// sbomTarget is exported into sbomDir, the directory of sbomPath.
+	sbomTarget, sbomDir, sbomPath string
+	// deps are the images of the release it is built after.
+	deps []string
+}
+
+// imagePlans are the plans of the images names, in the order they are
+// built: an image after each it names in ${IMAGE:…}, otherwise as declared.
+// why says what is wrong when they cannot be ordered.
+func (s *Service) imagePlans(names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string) ([]imagePlan, string) {
+	byName := make(map[string]imagePlan, len(names))
+	deps := make(map[string][]string, len(names))
+	for _, name := range names {
+		p, why := s.imagePlanOf(name, names, decls, version, dockerfileDir)
+		if why != "" {
+			return nil, why
+		}
+		byName[name], deps[name] = p, p.deps
+	}
+	ordered, why := orderImages(names, deps)
+	if why != "" {
+		return nil, why
+	}
+	out := make([]imagePlan, 0, len(ordered))
+	for _, name := range ordered {
+		out = append(out, byName[name])
+	}
+	return out, ""
+}
+
+// imagePlanOf is the plan of the image name: from its build: map when
+// release.yml declares one (qits-3883), else imageSpec's.
+func (s *Service) imagePlanOf(name string, names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string) (imagePlan, string) {
+	d, ok := decls[name]
+	if !ok || d.Build == nil {
+		return s.imageSpec(name, names, version, dockerfileDir)
+	}
+	b := d.Build
+	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", Target: b.Target, TimeoutSeconds: 3600}
+	if b.Dockerfile != "" {
+		ib.DockerfileDir, ib.Dockerfile = path.Dir(b.Dockerfile), path.Base(b.Dockerfile)
+	}
+	if b.TimeoutSeconds > 0 {
+		ib.TimeoutSeconds = b.TimeoutSeconds
+	}
+	ib.MemoryMB = b.MemoryMB
+	ib.BuildArgs = b.BuildArgs(s.Platform.Domain, version)
+	p := imagePlan{ib: ib, latest: b.Latest, checks: slices.Clone(b.Check), deps: b.ImageRefs()}
+	if b.SbomTarget != "" {
+		p.sbomTarget, p.sbomDir, p.sbomPath = b.SbomTarget, d.SbomDir(), d.Sbom
+	}
+	return p, ""
+}
+
+// orderImages orders names so that each comes after the images deps says it
+// is built after, and otherwise keeps their order. why says what is wrong
+// when an image names one the release does not build, or they name each
+// other in a cycle.
+func orderImages(names []string, deps map[string][]string) ([]string, string) {
+	for _, n := range names {
+		for _, d := range deps[n] {
+			if !slices.Contains(names, d) {
+				return nil, fmt.Sprintf("the image %s is built from ${IMAGE:%s}, which this release does not build", n, d)
+			}
+		}
+	}
+	placed := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for len(out) < len(names) {
+		progress := false
+		for _, n := range names {
+			if placed[n] {
+				continue
+			}
+			ready := true
+			for _, d := range deps[n] {
+				ready = ready && placed[d]
+			}
+			if ready {
+				placed[n], progress = true, true
+				out = append(out, n)
+				break
+			}
+		}
+		if !progress {
+			var left []string
+			for _, n := range names {
+				if !placed[n] {
+					left = append(left, n)
+				}
+			}
+			return nil, "the images " + strings.Join(left, ", ") + " are built from each other in a cycle through ${IMAGE:…}; none can be built first"
+		}
+	}
+	return out, ""
+}
+
+// imageSpec is the fallback plan of an image that declares no build: map:
+// its Dockerfile, target, build args, the lease's size, and whether it is
+// also pushed as latest, by its name.
+//
+// qits-3883: fallback until every repository declares build: in its
+// release.yml (qits-build-images-oci, qits-system-runner-daemon,
+// qits-mirror-node-daemon, qits-platform-access-monorepo, qits-projects-
+// daemon); a later commit removes the cases and keeps only the default.
+func (s *Service) imageSpec(name string, names []string, version, dockerfileDir string) (imagePlan, string) {
+	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}
+	p := imagePlan{}
 	switch {
 	case name == "qits/qits-platform-access-mcp-service":
 		ib.Target = "service"
@@ -539,21 +763,36 @@ func (s *Service) imageSpec(name, daemon, version, dockerfileDir string) (ib Ima
 			}
 		}
 	case name == "qits/build-images/release-tools":
-		alsoLatest = true
+		p.latest = true
 		ib.DockerfileDir = "."
 		ib.Dockerfile = "release-tools.Dockerfile"
 		if s.Platform.Domain != "" {
 			ib.BuildArgs = map[string]string{
-				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:" + version,
+				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/" + ciSlot + ":" + version,
 			}
+		}
+		// It layers the ci-slot this release pushes, so it is built after it.
+		if slices.Contains(names, "qits/build-images/"+ciSlot) {
+			p.deps = []string{"qits/build-images/" + ciSlot}
 		}
 	case name == projectAgentImage:
 		// qits-projects-daemon's agent image (qits-3756): workspace-base
 		// with the daemon image this release just pushed layered on. The
 		// base and its pin are the Dockerfile's own (ARG BASE, qualified
 		// with the QITS_DOMAIN every build gets); the daemon is the
-		// repository's other docker artifact at this version, which
-		// projectAgentLast has the loop build and push first.
+		// repository's one other docker artifact at this version, built and
+		// pushed before it.
+		var others []string
+		for _, n := range names {
+			if n != projectAgentImage {
+				others = append(others, n)
+			}
+		}
+		if len(others) != 1 {
+			return imagePlan{}, fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", projectAgentImage, len(others))
+		}
+		daemon := others[0]
+		p.deps = []string{daemon}
 		ib.DockerfileDir = "docker"
 		ib.Dockerfile = "Dockerfile.projects"
 		// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
@@ -564,16 +803,20 @@ func (s *Service) imageSpec(name, daemon, version, dockerfileDir string) (ib Ima
 			}
 		}
 	case strings.HasPrefix(name, "qits/build-images/"):
-		alsoLatest = true
+		p.latest = true
 		dir := strings.TrimPrefix(name, "qits/build-images/")
 		ib.DockerfileDir = dir
 		ib.Dockerfile = "Dockerfile"
-		if dir == "ci-slot" {
-			ib.Target = "ci-slot"
+		if dir == ciSlot {
+			ib.Target = ciSlot
 		}
 	}
-	return ib, alsoLatest
+	p.ib = ib
+	return p, ""
 }
+
+// ciSlot is the build image release-tools layers (the fallback's).
+const ciSlot = "ci-slot"
 
 // DefaultImageBuildMB is what a release image build asks of qits-system when
 // nothing larger is declared: the MB qits-system holds it to, against the
@@ -616,26 +859,5 @@ func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha
 // projectAgentImage is the second docker artifact of qits-projects-daemon: a
 // project agent container, docker/Dockerfile.projects, which layers the
 // daemon image of the same release onto qits/workspace-base (qits-3756).
+// Without a build: map its fallback plan builds it after that daemon image.
 const projectAgentImage = "qits/project-agent"
-
-// projectAgentLast orders names so that qits/project-agent is asked for last,
-// and answers the daemon image it layers: the release's one other docker
-// artifact. images asks for one image at a time and returns while one is not
-// BUILT, and BUILT means its lease exited 0 after pushing, so the agent's
-// build starts only once the daemon image it pulls is in the registry. why
-// says what is wrong when the agent image has no single daemon to layer.
-func projectAgentLast(names []string) (ordered []string, daemon, why string) {
-	if !slices.Contains(names, projectAgentImage) {
-		return names, "", ""
-	}
-	var others []string
-	for _, n := range names {
-		if n != projectAgentImage {
-			others = append(others, n)
-		}
-	}
-	if len(others) != 1 {
-		return nil, "", fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", projectAgentImage, len(others))
-	}
-	return append(others, projectAgentImage), others[0], ""
-}

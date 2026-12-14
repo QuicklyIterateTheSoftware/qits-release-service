@@ -208,13 +208,20 @@ func (s *Service) imageSboms(ctx context.Context, r store.ReleaseRequest, rel st
 }
 
 func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string) ([]publish.ImageSbom, error) {
-	names, daemon, why := projectAgentLast(names)
+	decls, err := s.imageDecls(ctx, repoID, sha)
+	if errors.Is(err, errUnreachable) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, nil // the image build fails the release on it, saying so
+	}
+	plans, why := s.imagePlans(names, decls, version, dockerfileDir)
 	if why != "" {
 		return nil, nil // the image build fails the release on it, saying so
 	}
 	var out []publish.ImageSbom
-	for _, name := range names {
-		ib, _ := s.imageSpec(name, daemon, version, dockerfileDir)
+	for _, pl := range plans {
+		name, ib := pl.ib.Name, pl.ib
 		p := path.Join(ib.DockerfileDir, ib.Dockerfile)
 		content, err := s.raw(ctx, repoID, sha, p)
 		if err != nil {
@@ -225,11 +232,19 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 			continue
 		}
 		doc, err := publish.DockerfileSbom(name, version, content, imageBuildArgs(s.Platform.Domain, ib.BuildArgs))
+		if err != nil && pl.sbomPath != "" {
+			// The exported file is the SBOM; the stand-in only keeps the
+			// manifest one an older publish step takes.
+			doc, err = publish.BareImageSbom(name, version)
+		}
 		if err != nil {
 			s.log().Warn("an image's SBOM is not made", "image", name, "dockerfile", p, "version", version, "error", err)
 			continue
 		}
-		out = append(out, publish.ImageSbom{Name: name, Sbom: doc})
+		// An image that exports its SBOM (sbom-target, qits-3883) names the
+		// file the export wrote in the release worktree: the publish step
+		// submits it, and the Dockerfile's document when it is not there.
+		out = append(out, publish.ImageSbom{Name: name, Sbom: doc, Path: pl.sbomPath})
 	}
 	return out, nil
 }
@@ -456,6 +471,51 @@ func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest
 		return true, nil
 	}
 	return len(m.Artifacts) == 0 && len(m.Images) == 0, nil
+}
+
+// imagesBeforeStage builds the release's images before its stage step
+// when one of them exports its SBOM (build: sbom-target, qits-3883): the
+// publish step after it submits the file that export writes into the
+// release worktree, so the export must be done first. wait says why the
+// stage step waits, failed why it fails ("" for neither). Other releases
+// build their images after the publish step, as before.
+func (s *Service) imagesBeforeStage(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (wait, failed string, err error) {
+	if w.Kind != KindRelease || s.Releases == nil || !s.imageBuildsNeedWorktree() {
+		return "", "", nil
+	}
+	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
+		return "", "", nil
+	}
+	decls, err := s.imageDecls(ctx, r.RepoID, run.Sha)
+	if err != nil {
+		return "", "", err
+	}
+	exports := false
+	for _, d := range decls {
+		exports = exports || d.Build != nil && d.Build.SbomTarget != ""
+	}
+	if !exports {
+		return "", "", nil
+	}
+	_, blocked, tree, err := s.manifest(ctx, r, rel)
+	if err != nil {
+		return "", "", err
+	}
+	names := s.imageNames(ctx, r, run.Sha, blocked)
+	_, state, why, err := s.images(ctx, r, rel, w.Generation, dockerfileDirOf(tree), names)
+	switch {
+	case err != nil:
+		return "", "", err
+	case state == "":
+		return "", "", nil
+	case state == ImageFailed:
+		return "", why, nil
+	}
+	return "Waiting for the release's images, built before its files are staged so the publish step submits the SBOM their build exports: " + why, "", nil
 }
 
 // releaseManifest is the manifest the platform's stage and publish steps

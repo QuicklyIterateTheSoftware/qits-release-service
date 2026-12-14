@@ -284,8 +284,17 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	// The images' SBOMs (qits-3934), last: a failed submit is logged and
 	// fails nothing.
+	var wt *os.Root
+	if slices.ContainsFunc(m.Images, func(img ImageSbom) bool { return img.Path != "" }) {
+		// The SBOMs the image builds exported are in the release worktree
+		// (qits-3883); one that cannot be read gives way to its Dockerfile's.
+		if root, code := tool.Worktree(getenv, io.Discard); code == 0 {
+			wt = root
+			defer root.Close()
+		}
+	}
 	for _, img := range m.Images {
-		r.imageSbom(img, m.Version, stderr)
+		r.imageSbom(img, m.Version, wt, stderr)
 	}
 	// The release is published; heal the SBOMs its contract packages'
 	// earlier versions lack (qits-3927). Never fails the step.

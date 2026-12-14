@@ -233,36 +233,58 @@ func TestARestartedReleaseResumesAtTheNextImage(t *testing.T) {
 	}
 }
 
-// qits-3882: a later release of the same request (same generation, a new
-// version) pushes :latest again; the versioned key is unchanged.
-func TestALaterReleaseOfARequestPushesLatestAgain(t *testing.T) {
+// qits-3883: :latest is a tag of the versioned push build, not a lease of
+// its own; the push imports and exports the layer cache, and its owner ref
+// is the one the versioned build always had. A check build and an export
+// build push nothing, each under an owner ref of its own.
+func TestAnImageBuildPushesLatestAsATagOfOneBuild(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
 	b := f.imageBuild(r, "qits/build-images/x")
-	b.Version, b.Tag = "v1", "latest"
-	f.build(f.storedBuilds(), b, checkout.ImageBuilding)
-	id := f.sys.order[len(f.sys.order)-1]
-	code0 := 0
-	f.sys.set(id, system.Exited, &code0, false)
-	f.build(f.storedBuilds(), b, checkout.ImageBuilt)
-	b.Version = "v2"
+	b.Version = "v1"
+	b.Tags = []string{"registry.qits.example.org/qits/build-images/x:latest"}
+	b.CacheFrom, b.CacheInline = "registry.qits.example.org/qits/build-images/x:latest", true
 	f.build(f.storedBuilds(), b, checkout.ImageBuilding)
 	ls := f.imageLeases()
-	if len(ls) != 2 {
-		t.Fatalf("%d leases started, want 2", len(ls))
+	if len(ls) != 1 {
+		t.Fatalf("%d leases started, want 1", len(ls))
 	}
-	if img := ls[1].ImageBuild.Image; !strings.HasSuffix(img, "/qits/build-images/x:latest") {
-		t.Fatalf("pushed %q, want a :latest ref", img)
+	ib := ls[0].ImageBuild
+	if !ib.Push || ib.Image != "registry.qits.example.org/qits/build-images/x:v1" || !slices.Equal(ib.Tags, b.Tags) ||
+		ib.CacheFrom != b.CacheFrom || !ib.CacheInline || ib.OutputDir != "" {
+		t.Fatalf("%+v", ib)
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%s", b.RequestID, b.Version, b.Generation, b.Name)))
+	want := "img-" + hex.EncodeToString(sum[:8])
+	if got := ls[0].OwnerRef; got != want {
+		t.Fatalf("owner ref %q, want the versioned build's %q", got, want)
 	}
 
-	// A versioned build keeps the key it had before Tag existed.
-	v := f.imageBuild(r, "qits/build-images/y")
-	v.Version = "v1"
-	f.build(f.storedBuilds(), v, checkout.ImageBuilding)
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%s", v.RequestID, v.Version, v.Generation, v.Name)))
-	want := "img-" + hex.EncodeToString(sum[:8])
+	check := b
+	check.Check, check.Target, check.Tags, check.CacheInline = "check", "check", nil, false
+	f.build(f.storedBuilds(), check, checkout.ImageBuilding)
+	export := b
+	export.Target, export.OutputDir, export.Tags, export.CacheInline = "sbom", "out", nil, false
+	f.build(f.storedBuilds(), export, checkout.ImageBuilding)
 	ls = f.imageLeases()
-	if got := ls[len(ls)-1].OwnerRef; got != want {
-		t.Fatalf("owner ref %q, want %q", got, want)
+	if len(ls) != 3 || ls[1].OwnerRef == want || ls[2].OwnerRef == want || ls[1].OwnerRef == ls[2].OwnerRef {
+		t.Fatalf("%d leases, owner refs %q %q", len(ls), ls[1].OwnerRef, ls[2].OwnerRef)
+	}
+	for _, l := range ls[1:] {
+		if l.ImageBuild.Push || l.ImageBuild.Image != "" || len(l.ImageBuild.Tags) != 0 || l.ImageBuild.CacheInline ||
+			l.ImageBuild.CacheFrom != b.CacheFrom {
+			t.Fatalf("a check or an export pushes nothing: %+v", l.ImageBuild)
+		}
+		// The registry is not read anonymously: the build's pulls keep the
+		// lease's own token.
+		if l.Env["QITS_IMAGE_BUILD_REGISTRY_AUTH"] == "" {
+			t.Fatalf("no registry auth for the pulls: %+v", l.Env)
+		}
+	}
+	if ls[1].ImageBuild.Target != "check" || ls[1].ImageBuild.OutputDir != "" {
+		t.Fatalf("%+v", ls[1].ImageBuild)
+	}
+	if ls[2].ImageBuild.Target != "sbom" || ls[2].ImageBuild.OutputDir != "out" {
+		t.Fatalf("%+v", ls[2].ImageBuild)
 	}
 }

@@ -57,6 +57,11 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
 	}
+	// A docker artifact's build: map (qits-3883) is refused here when it is
+	// wrong, so the fold's plan says so before any release is cut.
+	if _, err := ReadImages(content); err != nil {
+		return ReleaseFacts{}, err
+	}
 	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From

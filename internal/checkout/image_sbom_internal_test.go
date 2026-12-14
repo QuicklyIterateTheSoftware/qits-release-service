@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 )
@@ -77,5 +81,105 @@ func TestImageSbomsAreTheBuiltDockerfiles(t *testing.T) {
 	s.Githost = gh
 	if _, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x"}, ""); !errors.Is(err, errUnreachable) {
 		t.Fatalf("an unreachable githost: %v", err)
+	}
+}
+
+// qits-3883: an image that exports its SBOM (sbom-target) tells the publish
+// step the file's path in the release worktree, beside the Dockerfile's
+// document it falls back to; the Dockerfile is the one its build: names.
+func TestAnExportedImageSbomNamesItsPath(t *testing.T) {
+	gh := filesGithost{files: map[string]string{
+		".config/qits/release.yml": "artifacts:\n" +
+			"  - { type: docker, name: qits/x, sbom: out/sbom.json, build: { dockerfile: build/x.Dockerfile, sbom-target: sbom } }\n" +
+			"  - { type: docker, name: qits/y, sbom: y.json }\n",
+		"build/x.Dockerfile": "FROM alpine:3.20 AS image\nFROM scratch AS sbom\n",
+		"Dockerfile":         "FROM golang:1.25\n",
+	}}
+	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
+	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x", "qits/y"}, "")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got[0].Name != "qits/x" || got[0].Path != "out/sbom.json" || !strings.Contains(string(got[0].Sbom), "pkg:docker/alpine@3.20") {
+		t.Fatalf("%+v", got[0])
+	}
+	if got[1].Name != "qits/y" || got[1].Path != "" || !strings.Contains(string(got[1].Sbom), "pkg:docker/golang@1.25") {
+		t.Fatalf("an image with no sbom-target submits its Dockerfile's: %+v", got[1])
+	}
+}
+
+// qits-3883: until the repositories declare build:, an image without one is
+// built as imageSpec always built it, by its name.
+func TestTheFallbackKeepsTodaysImageSpecs(t *testing.T) {
+	s := &Service{Platform: Platform{Domain: "example.org"}}
+	const v = "2026.1214.1"
+	musl := map[string]string{"BUILDER_IMAGE": "registry.qits.example.org/qits/graalvmce-musl-builder:jdk-25"}
+	for _, c := range []struct {
+		name, dir, file, target string
+		args                    map[string]string
+		mb, timeout             int
+		latest                  bool
+	}{
+		{"qits/qits-platform-access-mcp-service", "docker", "Dockerfile", "service", musl, NativeImageBuildMB, 5400, false},
+		{"qits/qits-system-runner", "docker", "Dockerfile", "", musl, NativeImageBuildMB, 5400, false},
+		{"qits/qits-mirror-node", "docker", "Dockerfile", "", musl, NativeImageBuildMB, 5400, false},
+		{"qits/build-images/release-tools", ".", "release-tools.Dockerfile", "",
+			map[string]string{"CI_SLOT_IMAGE": "registry.qits.example.org/qits/build-images/ci-slot:" + v}, 0, 3600, true},
+		{"qits/build-images/ci-slot", "ci-slot", "Dockerfile", "ci-slot", nil, 0, 3600, true},
+		{"qits/build-images/node-base", "node-base", "Dockerfile", "", nil, 0, 3600, true},
+		{"qits/x", "docker", "Dockerfile", "", nil, 0, 3600, false},
+	} {
+		plans, why := s.imagePlans([]string{c.name}, nil, v, "docker")
+		if why != "" || len(plans) != 1 {
+			t.Fatalf("%s: %q", c.name, why)
+		}
+		p := plans[0]
+		ib := p.ib
+		if ib.Name != c.name || ib.DockerfileDir != c.dir || ib.Dockerfile != c.file || ib.Target != c.target || !maps.Equal(ib.BuildArgs, c.args) ||
+			ib.MemoryMB != c.mb || ib.TimeoutSeconds != c.timeout || p.latest != c.latest || len(p.checks) != 0 || p.sbomTarget != "" {
+			t.Errorf("%s: %+v %+v", c.name, ib, p)
+		}
+	}
+	// qits/project-agent layers the one other image, built before it.
+	plans, why := s.imagePlans([]string{projectAgentImage, "qits/projects-daemon"}, nil, v, "docker")
+	if why != "" || len(plans) != 2 || plans[0].ib.Name != "qits/projects-daemon" || plans[1].ib.Name != projectAgentImage {
+		t.Fatalf("%+v %q", plans, why)
+	}
+	agent := plans[1].ib
+	if agent.DockerfileDir != "docker" || agent.Dockerfile != "Dockerfile.projects" || agent.TimeoutSeconds != 5400 ||
+		!maps.Equal(agent.BuildArgs, map[string]string{"DAEMON_IMAGE": "registry.qits.example.org/qits/projects-daemon:" + v}) {
+		t.Fatalf("%+v", agent)
+	}
+	if _, why := s.imagePlans([]string{projectAgentImage}, nil, v, "docker"); !strings.Contains(why, "declares 0 other docker artifact(s)") {
+		t.Fatal(why)
+	}
+	// release-tools layers the ci-slot of its release, so it is built after it.
+	plans, _ = s.imagePlans([]string{"qits/build-images/release-tools", "qits/build-images/ci-slot"}, nil, v, "")
+	if plans[0].ib.Name != "qits/build-images/ci-slot" {
+		t.Fatalf("%+v", plans)
+	}
+	// A declared project-agent is built from its build: map and orders by
+	// its ${IMAGE:…}, with no daemon guessed.
+	decls := map[string]dsl.ImageDecl{projectAgentImage: {Name: projectAgentImage, Build: &dsl.ImageBuildDecl{
+		Dockerfile: "docker/Dockerfile.projects", Args: map[string]string{"DAEMON_IMAGE": "${IMAGE:qits/projects-daemon}"}}}}
+	plans, why = s.imagePlans([]string{projectAgentImage, "qits/projects-daemon", "qits/other"}, decls, v, "docker")
+	if why != "" || plans[0].ib.Name != "qits/projects-daemon" || plans[1].ib.Name != projectAgentImage || plans[2].ib.Name != "qits/other" {
+		t.Fatalf("%+v %q", plans, why)
+	}
+}
+
+// qits-3883: images are built after the images they name, otherwise in
+// their declared order; a name the release does not build, or a cycle, is
+// refused with the reason.
+func TestOrderImages(t *testing.T) {
+	got, why := orderImages([]string{"a", "b", "c", "d"}, map[string][]string{"a": {"c"}, "b": {"a", "d"}})
+	if why != "" || !slices.Equal(got, []string{"c", "a", "d", "b"}) {
+		t.Fatalf("%v %q", got, why)
+	}
+	if _, why := orderImages([]string{"a"}, map[string][]string{"a": {"z"}}); !strings.Contains(why, "${IMAGE:z}, which this release does not build") {
+		t.Fatal(why)
+	}
+	if _, why := orderImages([]string{"a", "b", "c"}, map[string][]string{"a": {"b"}, "b": {"a"}}); !strings.Contains(why, "the images a, b are built from each other in a cycle") {
+		t.Fatal(why)
 	}
 }

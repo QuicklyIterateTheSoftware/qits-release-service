@@ -2,6 +2,7 @@ package publish
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -157,6 +158,57 @@ func TestParseManifestRefusesABadImageSbom(t *testing.T) {
 		raw, _ := json.Marshal(m)
 		if _, err := ParseManifest(string(raw)); err == nil {
 			t.Fatalf("%+v was taken", img)
+		}
+	}
+}
+
+// qits-3883: an image whose build exported its SBOM names the file in the
+// release worktree; the publish step submits that file. A file that is not
+// there, or is no CycloneDX document, gives way to the Dockerfile's.
+func TestAnExportedImageSbomIsSubmittedInPlaceOfTheDockerfiles(t *testing.T) {
+	exported := `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"x"}]}` + "\n"
+	for _, c := range []struct {
+		name, file   string
+		wantExported bool
+		says         string
+	}{
+		{"exported", exported, true, "(the exported out/sbom.json)"},
+		{"missing", "", false, "is not used"},
+		{"not CycloneDX", `{"spdxVersion":"SPDX-2.3"}`, false, "no CycloneDX JSON document"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			f, doc := imageFixture(t, false)
+			f.m.Images[0].Path = "out/sbom.json"
+			raw, _ := json.Marshal(f.m)
+			f.env[EnvManifest] = string(raw)
+			if c.file != "" {
+				write(t, filepath.Join(f.wt, "out/sbom.json"), c.file)
+			}
+			f.stage(t)
+			code, _, errs := f.publishNow(t)
+			if code != 0 || !strings.Contains(errs, c.says) {
+				t.Fatalf("%d %s", code, errs)
+			}
+			want := string(doc)
+			if c.wantExported {
+				want = exported
+			}
+			if got := string(s.sboms[imageSbomPath]); got != want {
+				t.Fatalf("submitted %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// qits-3883: a manifest's image SBOM path is a clean JSON path inside the
+// worktree, or none.
+func TestParseManifestHoldsAnImageSbomPath(t *testing.T) {
+	for p, ok := range map[string]bool{"": true, "out/sbom.json": true, "../sbom.json": false, "/etc/sbom.json": false, "out/sbom.txt": false, ".": false} {
+		m := Manifest{Version: version, GoVersion: goVersion, Artifacts: []Artifact{}, Images: []ImageSbom{{Name: "qits/x", Sbom: []byte("{}"), Path: p}}}
+		raw, _ := json.Marshal(m)
+		if _, err := ParseManifest(string(raw)); (err == nil) != ok {
+			t.Errorf("%q: %v", p, err)
 		}
 	}
 }

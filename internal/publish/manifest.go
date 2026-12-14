@@ -87,8 +87,8 @@ type Artifact struct {
 	// contracts: section (qits-3379).
 	ContractKind     string `json:"contractKind,omitempty"`
 	ContractApp      string `json:"contractApp,omitempty"`
-	ContractProvider string   `json:"contractProvider,omitempty"`
-	NoMainTag        bool     `json:"noMainTag,omitempty"`
+	ContractProvider string `json:"contractProvider,omitempty"`
+	NoMainTag        bool   `json:"noMainTag,omitempty"`
 	// Maven link: and include: fields (qits-3379).
 	Link      []string `json:"link,omitempty"`
 	Include   []string `json:"include,omitempty"`
@@ -652,7 +652,8 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 		return m, errors.New("the manifest names no release version")
 	}
 	for _, img := range m.Images {
-		if !imageNameRule.MatchString(img.Name) || len(img.Sbom) == 0 || len(img.Sbom) > maxImageSbom {
+		if !imageNameRule.MatchString(img.Name) || len(img.Sbom) == 0 || len(img.Sbom) > maxImageSbom ||
+			img.Path != "" && (img.Path == "." || !cleanPath(img.Path) || !strings.HasSuffix(img.Path, ".json")) {
 			return m, fmt.Errorf("the manifest names an image SBOM a step is not told: %q", img.Name)
 		}
 	}

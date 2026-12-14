@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // The SBOM of a release's docker image (qits-3934). The retired CI path
@@ -33,8 +36,14 @@ type ImageSbom struct {
 	// Name is the image as release.yml (and qits-maintenance) names it,
 	// e.g. qits/qits-release.
 	Name string `json:"name"`
-	// Sbom is the CycloneDX document.
+	// Sbom is the CycloneDX document made from the image's Dockerfile.
 	Sbom []byte `json:"sbom"`
+	// Path, when set, is the SBOM the image's build exported (its
+	// sbom-target, qits-3883), relative to the release worktree: the publish
+	// step submits that file in place of Sbom, and Sbom when the file is
+	// not there or not a CycloneDX document. A publish step from before
+	// qits-3883 ignores it and submits Sbom.
+	Path string `json:"path,omitempty"`
 }
 
 // maxImageSbom bounds one image SBOM in the manifest.
@@ -104,6 +113,28 @@ func DockerfileSbom(rootName, rootVersion string, dockerfile []byte, buildArgs m
 		dep.DependsOn = append(dep.DependsOn, p)
 	}
 	doc.Dependencies = []dependency{dep}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// BareImageSbom is the CycloneDX 1.6 document of the image rootName at
+// rootVersion that names no upstream: the stand-in an image whose build
+// exports its SBOM (qits-3883) carries when its Dockerfile names no
+// upstream image, so the manifest stays one every publish step takes.
+func BareImageSbom(rootName, rootVersion string) ([]byte, error) {
+	if !imageNameRule.MatchString(rootName) || !referenceChars(rootVersion) || rootVersion == "" {
+		return nil, fmt.Errorf("the image %q at %q cannot be named in an SBOM", rootName, rootVersion)
+	}
+	root := dockerBase{rootName, rootVersion}.purl()
+	doc := map[string]any{
+		"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+		"metadata":     map[string]any{"component": map[string]string{"type": "container", "bom-ref": root, "name": rootName, "version": rootVersion, "purl": root}},
+		"components":   []any{},
+		"dependencies": []any{map[string]any{"ref": root, "dependsOn": []string{}}},
+	}
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -264,21 +295,50 @@ func referenceChars(s string) bool {
 	return true
 }
 
-// imageSbom submits one image's SBOM. The store keeps the first document
-// at a coordinate, so one already there is never overwritten: a 200 says it
-// holds one and keeps it. A failure is logged and is not the release's: the
-// image is pushed whatever its SBOM does.
-func (r registry) imageSbom(img ImageSbom, version string, log io.Writer) {
+// imageSbom submits one image's SBOM: the file its build exported when it
+// names one (img.Path, read from the release worktree wt) and it is a
+// CycloneDX document, else the Dockerfile's. The store keeps the first
+// document at a coordinate, so one already there is never overwritten: a
+// 200 says it holds one and keeps it. A failure is logged and is not the
+// release's: the image is pushed whatever its SBOM does.
+func (r registry) imageSbom(img ImageSbom, version string, wt *os.Root, log io.Writer) {
+	doc, from := img.Sbom, "its Dockerfile's"
+	if img.Path != "" {
+		if exported, why := exportedSbom(wt, img.Path); why != "" {
+			fmt.Fprintf(log, "qits-release: the exported SBOM %s of the image %s %s is not used (%s); its Dockerfile's is submitted\n", img.Path, img.Name, version, why)
+		} else {
+			doc, from = exported, "the exported "+img.Path
+		}
+	}
 	url := r.base + "/artifacts/sboms/docker/" + img.Name + "/-/" + version
-	status, body, err := r.do(http.MethodPut, url, img.Sbom, "application/vnd.cyclonedx+json", nil)
+	status, body, err := r.do(http.MethodPut, url, doc, "application/vnd.cyclonedx+json", nil)
 	switch {
 	case err != nil:
 		fmt.Fprintf(log, "qits-release: warning: the SBOM of the image %s %s is not submitted: %s\n", img.Name, version, redact(err.Error()))
 	case status == http.StatusCreated:
-		fmt.Fprintf(log, "qits-release: submitted the SBOM of the image %s %s\n", img.Name, version)
+		fmt.Fprintf(log, "qits-release: submitted the SBOM of the image %s %s (%s)\n", img.Name, version, from)
 	case status == http.StatusOK:
 		fmt.Fprintf(log, "qits-release: the store already holds an SBOM for the image %s %s; it is kept\n", img.Name, version)
 	default:
 		fmt.Fprintf(log, "qits-release: warning: the SBOM of the image %s %s is not submitted: PUT %s answered %d: %s\n", img.Name, version, url, status, excerpt(body))
 	}
+}
+
+// exportedSbom reads the SBOM an image build exported into the release
+// worktree; why says why it is not used.
+func exportedSbom(wt *os.Root, p string) ([]byte, string) {
+	if wt == nil {
+		return nil, "the release worktree cannot be opened"
+	}
+	b, err := readRegular(wt, p, capOf(".sbom.json"))
+	if err != nil {
+		return nil, err.Error()
+	}
+	var head struct {
+		BomFormat string `json:"bomFormat"`
+	}
+	if strict.JSON(b) != nil || json.Unmarshal(b, &head) != nil || head.BomFormat != "CycloneDX" {
+		return nil, "it is no CycloneDX JSON document"
+	}
+	return b, ""
 }
