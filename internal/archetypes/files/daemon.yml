@@ -8,9 +8,11 @@
 archetype: daemon
 
 build:
-  # 4000 MB: platform-owned IMAGE_BUILD lease accounting for buildkitd in the release memory pool (qits-3379).
+  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
+  # memory and the target's shared buildkitd (qits-3886): a GraalVM native-image build, like a
+  # java-service's image.
   - name: build daemon
-    memory: 4000
+    memory: 6000
     timeout: 3600
     buildkit: true
     script: |

@@ -103,9 +103,11 @@ build:
         (cd "$dir" && npm run build)
       done
 
-  # 4000 MB: platform-owned IMAGE_BUILD lease accounting for buildkitd in the release memory pool (qits-3379).
+  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
+  # memory and the target's shared buildkitd (qits-3886). The Dockerfile's native-image runs with
+  # -Xmx4g beside maven, so 4000 let two native builds into an 8 GiB builder and the kernel killed one.
   - name: build image
-    memory: 4000
+    memory: 6000
     timeout: 3600
     buildkit: true
     script: |
