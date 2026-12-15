@@ -708,6 +708,18 @@ shows in `publishState` and `publishDetail`. The standing builder is `NoImageBui
 "unavailable", so every image archetype (java-service, go-service, oci, daemon, cli) stays `BLOCKED`
 until qits-system offers the lease and a client for it replaces it.
 
+**The context comes from the git host** (qits-3952). A check and a push build the release commit
+itself: the lease names the repository, and its spec names the address
+(`QITS_IMAGE_BUILD_GIT_URL`), the commit (`QITS_IMAGE_BUILD_GIT_SHA`) and the lease's own token
+(`QITS_IMAGE_BUILD_GIT_TOKEN`), and no worktree. The runner fetches that one commit into the build
+container's `/tmp` and builds there with the same context, Dockerfile, args and cache. The request's
+volume does not pin such a lease, so qits-system places it on any release target with builder room
+and release memory, and a burst of builds runs on every target at once. Two builds still use the
+worktree and so run on the volume's target: an export (it writes into the worktree), and every build
+of a commit with a `.gitmodules` (its submodules, and what the steps built in them, are only in the
+worktree). A qits-system that refuses a repository on an image build (one from before qits-3952)
+gets the worktree build instead.
+
 `SystemImageBuilds` keeps each image's outcome in Postgres (`release_image_build`, qits-3882): its
 lease, its push credential, its state and the pushed digest, per request, version, generation and
 image. A restart of qits-release-service follows the stored lease or answers the stored outcome, so

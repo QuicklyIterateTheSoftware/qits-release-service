@@ -49,6 +49,12 @@ type ImageBuild struct {
 	// Worktree is the release worktree's path relative to the volume root
 	// (e.g. "rel/2026.1211.1").
 	Worktree string
+	// GitURL, when set, is the repository's git address: the build takes
+	// its context from the git host at Sha, not from Worktree, so its
+	// volume does not pin it and it runs on any release target with room
+	// (qits-3952). RepoName names the repository in ProjectID. Not part of
+	// the build's key.
+	GitURL, RepoName string
 	// Name is the image (release.yml's docker name, or the step that
 	// builds it); DockerfileDir, Dockerfile, and Target locate the build
 	// target in the tree.
@@ -72,6 +78,21 @@ type ImageBuild struct {
 	// bounds the build lease.
 	MemoryMB       int
 	TimeoutSeconds int
+}
+
+// The spec variables of an image build from git (qits-3952), as the runner
+// reads them: the address, the commit and the token that reads it.
+const (
+	GitURLEnv   = "QITS_IMAGE_BUILD_GIT_URL"
+	GitShaEnv   = "QITS_IMAGE_BUILD_GIT_SHA"
+	GitTokenEnv = "QITS_IMAGE_BUILD_GIT_TOKEN"
+)
+
+// fromGit says whether b takes its context from the git host (qits-3952):
+// it names the address and the repository, and its commit is a commit id.
+// An export never does: it writes into the worktree.
+func (b ImageBuild) fromGit() bool {
+	return b.GitURL != "" && b.RepoName != "" && b.OutputDir == "" && shaRule.MatchString(b.Sha)
 }
 
 // pushes says whether b is the push of its image, not a check or an export.
@@ -376,8 +397,17 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		timeout = 3600
 	}
 	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
+	env := map[string]string{"QITS_IMAGE_BUILD_REGISTRY_AUTH": string(authJSON)}
+	repo := ""
+	worktree := b.Worktree
+	if b.fromGit() {
+		// qits-3952: the context is the commit on the git host. The token
+		// reads it there; the runner hands it to git alone.
+		env[GitURLEnv], env[GitShaEnv], env[GitTokenEnv] = b.GitURL, b.Sha, issued.Token
+		repo, worktree = b.RepoName, ""
+	}
 	ib := &leases.ImageBuild{
-		Worktree:      b.Worktree,
+		Worktree:      worktree,
 		Context:       ".",
 		DockerfileDir: b.DockerfileDir,
 		Dockerfile:    dockerfile,
@@ -396,17 +426,31 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		// answer anonymously.
 		ib.OutputDir = b.OutputDir
 	}
-	got, err := sb.System.StartStep(ctx, system.StepLease{
+	lease := system.StepLease{
 		OwnerRef:       ownerRef,
 		WorkKey:        b.WorkKey,
 		ProjectID:      b.ProjectID,
+		Repository:     repo,
 		Image:          img,
 		User:           dsl.DefaultUser,
-		Env:            map[string]string{"QITS_IMAGE_BUILD_REGISTRY_AUTH": string(authJSON)},
+		Env:            env,
 		MemoryMB:       mem,
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
-	})
+	}
+	got, err := sb.System.StartStep(ctx, lease)
+	if b.fromGit() && system.Permanent(err) {
+		// A qits-system from before qits-3952 refuses a repository on an
+		// image build. The build then runs from the worktree, as before.
+		if sb.Log != nil {
+			sb.Log.Warn("qits-system refused an image build from git; building from the worktree", "image", b.Name, "version", b.Version, "err", err)
+		}
+		delete(env, GitURLEnv)
+		delete(env, GitShaEnv)
+		delete(env, GitTokenEnv)
+		ib.Worktree, lease.Repository = b.Worktree, ""
+		got, err = sb.System.StartStep(ctx, lease)
+	}
 	if system.Exists(err) {
 		sb.Credentials.Delete(ctx, issued.TokenID)
 		foundLease, found, ferr := sb.System.FindStep(ctx, ownerRef)
@@ -636,12 +680,19 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	if s.Platform.Domain != "" {
 		host = "registry.qits." + s.Platform.Domain
 	}
+	gitURL, err := s.imageGitURL(ctx, r, sha)
+	if err != nil {
+		return nil, "", err
+	}
 	for _, p := range plans {
 		name := p.ib.Name
 		ib := p.ib
 		ib.RequestID, ib.Generation = r.ID, generation
 		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, sha
 		ib.Worktree = relWorktree
+		if gitURL != "" {
+			ib.GitURL, ib.RepoName = gitURL, *r.RepoName
+		}
 		// The layer cache (qits-3883): a latest image's :latest, else the
 		// image of the repository's release before this one. A ref that is
 		// not there costs only the cache.
@@ -665,11 +716,41 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 		asks = append(asks, push)
 		if p.sbomTarget != "" {
 			eb := ib
+			// An export writes into the worktree, so it runs where the
+			// worktree is.
+			eb.GitURL, eb.RepoName = "", ""
 			eb.Target, eb.OutputDir = p.sbomTarget, p.sbomDir
 			asks = append(asks, eb)
 		}
 	}
 	return asks, "", nil
+}
+
+// imageGitURL is the git address the release's image builds take their
+// context from (qits-3952), or "" when they build from the worktree. A
+// commit with a .gitmodules builds from the worktree: the submodules, and
+// what the release's steps built in them, are there and not in the commit.
+// err is errUnreachable while the githost does not answer.
+func (s *Service) imageGitURL(ctx context.Context, r store.ReleaseRequest, sha string) (string, error) {
+	if r.RepoName == nil || *r.RepoName == "" || !shaRule.MatchString(sha) {
+		return "", nil
+	}
+	modules, err := s.file(ctx, r.RepoID, sha, ".gitmodules")
+	if err != nil {
+		return "", err
+	}
+	if modules != nil {
+		return "", nil
+	}
+	project := r.ProjectID
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		project = *r.ProjectSlug
+	}
+	u, err := s.Platform.RepositoryURL(project, *r.RepoName)
+	if err != nil {
+		return "", nil
+	}
+	return u, nil
 }
 
 // imageWait is the state and reason of an image build ib that is not BUILT.

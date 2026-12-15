@@ -603,7 +603,9 @@ func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
 	// Verify IMAGE_BUILD lease payload and push registry auth JSON.
 	ib := imgLease.ImageBuild
 	wantRef := "registry.qits.example.org/qits/x:" + relVersion
-	if !ib.Push || ib.Image != wantRef || ib.Worktree != "rel/"+relVersion || ib.DockerfileDir != "docker" || ib.Dockerfile != "Dockerfile" {
+	// qits-3952: from the git host at the release commit, not the worktree.
+	if !ib.Push || ib.Image != wantRef || ib.Worktree != "" || imgLease.Env[checkout.GitShaEnv] != sha ||
+		ib.DockerfileDir != "docker" || ib.Dockerfile != "Dockerfile" {
 		t.Fatalf("unexpected ImageBuild spec: %+v", ib)
 	}
 	if ib.BuildArgs["QITS_DOMAIN"] != "example.org" || ib.BuildArgs["GONOSUMDB"] != "qits.example.org" {

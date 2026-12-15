@@ -212,6 +212,9 @@ type fakeSystem struct {
 	existing bool
 	// hide makes FindStep and Step not see a lease.
 	hide bool
+	// refuseGit refuses an image build that names a repository, as a
+	// qits-system from before qits-3952 does.
+	refuseGit bool
 	// shim is a directory put first on a step's PATH.
 	shim string
 
@@ -314,6 +317,9 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 	defer f.mu.Unlock()
 	if f.startErr != nil {
 		return system.Lease{}, f.startErr
+	}
+	if f.refuseGit && l.ImageBuild != nil && l.Repository != "" {
+		return system.Lease{}, system.Refusal("createLease", 400, "BAD_REQUEST")
 	}
 	f.n++
 	slotType := "RELEASE"

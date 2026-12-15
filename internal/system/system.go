@@ -198,7 +198,11 @@ func (c *Client) StartStep(ctx context.Context, l StepLease) (Lease, error) {
 	repo := LeaseRepository(l.ProjectID, l.Repository)
 	if l.ImageBuild != nil {
 		slotType = leases.SlotImageBuild
-		repo = nil
+		// qits-3952: an image build names its repository only when it
+		// builds from git; then qits-system does not pin it to its volume.
+		if l.ImageBuild.Worktree != "" {
+			repo = nil
+		}
 	}
 	got, err := c.Leases.CreateLease(ctx, leases.CreateLease{
 		SlotType: slotType, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
