@@ -1,0 +1,601 @@
+package checkout
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+)
+
+// A release run builds its images itself (qits-3959). An image build — a
+// step's (build image, the exports) or a release image's (SystemImageBuilds)
+// — is a command in the request's own container, like any other step:
+// rootless BuildKit runs there for the one command, under the command's
+// memory, which grows the container as every step's does. No run waits for
+// another request's build at the node's one shared builder.
+//
+// The request's container asks for the builder in its spec
+// (ImageBuilderEnv, and a numeric uid). The runner gives it leave to make
+// user namespaces only where it can (qits-system-runner-daemon,
+// SlotPolicy.imageBuilder): not on a host with AppArmor, nor on an older
+// runner. Where it cannot, the command exits OwnBuildUnavailable before it
+// builds anything, and the build goes to the shared builder as an
+// IMAGE_BUILD lease, as before. That is the one fallback; the container is
+// then known to have no builder, and its later builds go there at once.
+//
+// The push token is the build's own, as on the shared builder
+// (SystemImageBuilds commissions it, scoped to the request's project and
+// repository, and deletes it when the build ends): it reaches the command
+// in its environment alone, is written to a private DOCKER_CONFIG for
+// BuildKit's client session, and is unset before buildkitd and buildctl
+// start, so no Dockerfile RUN step sees it.
+
+// ImageBuilderEnv and ImageBuilderRootless are the request container's ask
+// for its own image builder (the runner's SystemRunnerProtocol names).
+const (
+	ImageBuilderEnv      = "QITS_RELEASE_IMAGE_BUILDER"
+	ImageBuilderRootless = "rootless-buildkit"
+)
+
+// BuilderUID is the build user of the release images (ci-slot,
+// release-tools) by number: a container that may make user namespaces runs
+// as a numeric uid, as a name could be root in its image.
+const BuilderUID = "1001"
+
+// OwnBuildUnavailable is the exit code of an own build that found no
+// builder in its container; the build then goes to the shared builder.
+const OwnBuildUnavailable = 75
+
+// RegistryAuthEnv is the registry auth of an image build, as
+// SystemImageBuilds gives it (a docker config's auths, with the build's
+// own token).
+const RegistryAuthEnv = "QITS_IMAGE_BUILD_REGISTRY_AUTH"
+
+// The own build's variables. Each value is checked before it is set.
+const (
+	ownWorktree    = "QITS_IMAGE_BUILD_WORKTREE"
+	ownDockerDir   = "QITS_IMAGE_BUILD_DOCKERFILE_DIR"
+	ownDockerfile  = "QITS_IMAGE_BUILD_DOCKERFILE"
+	ownTarget      = "QITS_IMAGE_BUILD_TARGET"
+	ownNames       = "QITS_IMAGE_BUILD_NAMES"
+	ownOutputDir   = "QITS_IMAGE_BUILD_OUTPUT_DIR"
+	ownCacheFrom   = "QITS_IMAGE_BUILD_CACHE_FROM"
+	ownCacheInline = "QITS_IMAGE_BUILD_CACHE_INLINE"
+	ownArgCount    = "QITS_IMAGE_BUILD_ARGS"
+	ownArgPrefix   = "QITS_IMAGE_BUILD_ARG_"
+	ownTimeout     = "QITS_IMAGE_BUILD_TIMEOUT"
+)
+
+// imageRunRefRule is the command id of a release image's own build: its
+// owner ref's hash and the MB it holds, so a restarted process reads the
+// memory of a build still running back from the id alone (recover).
+var imageRunRefRule = regexp.MustCompile(`^imgr-([0-9a-f]{16})-([0-9]{1,6})$`)
+
+// imageOwnerRefRule is a release image build's owner ref
+// (imageBuildOwnerRef).
+var imageOwnerRefRule = regexp.MustCompile(`^img-([0-9a-f]{16})$`)
+
+// imageRunRef is the command id of ownerRef's own build of mb MB.
+func imageRunRef(ownerRef string, mb int) string {
+	return "imgr-" + strings.TrimPrefix(ownerRef, "img-") + "-" + strconv.Itoa(mb)
+}
+
+// imageRunOf answers the owner ref and MB of an own build's command id.
+func imageRunOf(ref string) (ownerRef string, mb int, ok bool) {
+	m := imageRunRefRule.FindStringSubmatch(ref)
+	if m == nil {
+		return "", 0, false
+	}
+	mb, _ = strconv.Atoi(m[2])
+	return "img-" + m[1], mb, true
+}
+
+// execRef says whether ref names a command the pipeline runs in a
+// container: a step's, or a release image's own build.
+func execRef(ref string) bool {
+	return stepOwnerRef.MatchString(ref) || imageRunRefRule.MatchString(ref)
+}
+
+var (
+	ownPathRule   = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]{0,255}$`)
+	ownNameRule   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	ownImageRule  = regexp.MustCompile(`^[a-z0-9.:-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128})?$`)
+	ownArgKeyRule = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	ownGitURLRule = regexp.MustCompile(`^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._-]+)+$`)
+	digestRule    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// ownPath checks a path relative to the worktree or the volume: no
+// absolute path, no step out of it.
+func ownPath(what, p string) error {
+	if !ownPathRule.MatchString(p) || slices.Contains(strings.Split(p, "/"), "..") {
+		return fmt.Errorf("the image build's %s %q is no plain relative path", what, p)
+	}
+	return nil
+}
+
+// ownBuildLease is l, an IMAGE_BUILD lease, as a command in the request's
+// container: the same build, push, digest, cache and output. err says why
+// it cannot be one (a value it cannot be given safely, a lease of no
+// request); such a build takes the shared builder.
+func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error) {
+	ib := l.ImageBuild
+	if ib == nil || l.WorkKey == "" || l.Place == PlacePreparer {
+		return system.StepLease{}, errors.New("it is no image build of a request")
+	}
+	id := l.OwnerRef
+	switch {
+	case imageOwnerRefRule.MatchString(l.OwnerRef):
+		id = imageRunRef(l.OwnerRef, commandMB(l.MemoryMB))
+	case !stepOwnerRef.MatchString(l.OwnerRef):
+		return system.StepLease{}, fmt.Errorf("its owner ref %q names no step and no release image", l.OwnerRef)
+	}
+	if ib.Context != "" && ib.Context != "." {
+		return system.StepLease{}, fmt.Errorf("its context %q is not its worktree", ib.Context)
+	}
+	env := map[string]string{}
+	if url := l.Env[GitURLEnv]; url != "" {
+		// A build from the commit on the git host (qits-3952): fetched
+		// into the volume, with the build's own token.
+		sha := l.Env[GitShaEnv]
+		if !ownGitURLRule.MatchString(url) || !shaRule.MatchString(sha) || l.Env[GitTokenEnv] == "" {
+			return system.StepLease{}, errors.New("its git context is no plain address and commit")
+		}
+		env[GitURLEnv], env[GitShaEnv], env[GitTokenEnv] = url, sha, l.Env[GitTokenEnv]
+	} else {
+		wt := ib.Worktree
+		if wt == "" {
+			wt = "."
+		}
+		if err := ownPath("worktree", wt); err != nil {
+			return system.StepLease{}, err
+		}
+		env[ownWorktree] = wt
+	}
+	dir := ib.DockerfileDir
+	if dir == "" {
+		dir = "."
+	}
+	if err := ownPath("Dockerfile directory", dir); err != nil {
+		return system.StepLease{}, err
+	}
+	env[ownDockerDir] = dir
+	dockerfile := ib.Dockerfile
+	if dockerfile == "" {
+		dockerfile = "Dockerfile"
+	}
+	if !ownNameRule.MatchString(dockerfile) {
+		return system.StepLease{}, fmt.Errorf("its Dockerfile %q is no plain file name", dockerfile)
+	}
+	env[ownDockerfile] = dockerfile
+	if ib.Target != "" {
+		if !ownNameRule.MatchString(ib.Target) {
+			return system.StepLease{}, fmt.Errorf("its target %q is no plain name", ib.Target)
+		}
+		env[ownTarget] = ib.Target
+	}
+	switch {
+	case ib.Push:
+		names := append([]string{ib.Image}, ib.Tags...)
+		for _, n := range names {
+			if !ownImageRule.MatchString(n) {
+				return system.StepLease{}, fmt.Errorf("it pushes %q, which is no plain image reference", n)
+			}
+		}
+		env[ownNames] = strings.Join(names, ",")
+		if ib.CacheInline {
+			env[ownCacheInline] = "1"
+		}
+	case ib.OutputDir != "":
+		if err := ownPath("output directory", ib.OutputDir); err != nil {
+			return system.StepLease{}, err
+		}
+		env[ownOutputDir] = ib.OutputDir
+	}
+	if ib.CacheFrom != "" {
+		if !ownImageRule.MatchString(ib.CacheFrom) {
+			return system.StepLease{}, fmt.Errorf("its cache %q is no plain image reference", ib.CacheFrom)
+		}
+		env[ownCacheFrom] = ib.CacheFrom
+	}
+	keys := make([]string, 0, len(ib.BuildArgs))
+	for k := range ib.BuildArgs {
+		if !ownArgKeyRule.MatchString(k) {
+			return system.StepLease{}, fmt.Errorf("its build arg %q is no plain name", k)
+		}
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for i, k := range keys {
+		env[ownArgPrefix+strconv.Itoa(i)] = k + "=" + ib.BuildArgs[k]
+	}
+	env[ownArgCount] = strconv.Itoa(len(keys))
+	switch auth := l.Env[RegistryAuthEnv]; {
+	case auth != "":
+		if !json.Valid([]byte(auth)) {
+			return system.StepLease{}, errors.New("its registry auth is no JSON")
+		}
+		env[RegistryAuthEnv] = auth
+	case l.Env["QITS_TOKEN"] != "":
+		// A step's build: its step token reads the platform's images.
+		b, _ := json.Marshal(map[string]any{"auths": map[string]any{registry: map[string]string{
+			"auth": base64.StdEncoding.EncodeToString([]byte("token:" + l.Env["QITS_TOKEN"]))}}})
+		env[RegistryAuthEnv] = string(b)
+	}
+	timeout := l.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 3600
+	}
+	env[ownTimeout] = strconv.Itoa(timeout)
+	env["QITS_RELEASE_STEP"] = OwnBuildScript
+	out := l
+	out.OwnerRef, out.Env, out.ImageBuild, out.Place = id, env, nil, PlaceContainer
+	return out, nil
+}
+
+// ownOwner is the owner ref the shared builder's lease of an own build
+// carries: the release image's, or the step's.
+func ownOwner(ref string) string {
+	if owner, _, ok := imageRunOf(ref); ok {
+		return owner
+	}
+	return ref
+}
+
+// digestFromLog reads an own build's digest from its log: the line
+// QITS_IMAGE_DIGEST=<digest> the script prints last, as the runner reads an
+// IMAGE_BUILD lease's.
+func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) string {
+	after, digest := "", ""
+	for range 256 {
+		page, err := p.t.Log(ctx, cid, ref, after)
+		if err != nil {
+			return digest
+		}
+		for _, line := range strings.Split(page.Text, "\n") {
+			if d, ok := strings.CutPrefix(strings.TrimSpace(line), "QITS_IMAGE_DIGEST="); ok && digestRule.MatchString(d) {
+				digest = d
+			}
+		}
+		if page.Next == "" || page.Next == after {
+			break
+		}
+		after = page.Next
+	}
+	return digest
+}
+
+// startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
+// on the shared builder where it cannot run there.
+func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	if !p.own {
+		return p.System.StartStep(ctx, l)
+	}
+	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)
+	if err != nil {
+		p.s.log().Info("an image build takes the shared builder", "owner", l.OwnerRef, "why", err)
+		return p.System.StartStep(ctx, l)
+	}
+	if p.noBuilder(ctx, l.WorkKey) {
+		return p.toShared(ctx, e.OwnerRef, l)
+	}
+	p.mu.Lock()
+	p.builds[e.OwnerRef] = l
+	p.pending[e.OwnerRef] = e
+	p.mu.Unlock()
+	return p.try(ctx, e)
+}
+
+// noBuilder says whether the request's live container is known to have no
+// image builder of its own.
+func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
+	q := p.s.queries()
+	v, err := q.GetVolumeByWorkKey(ctx, workKey)
+	if err != nil {
+		return false
+	}
+	row, err := q.LiveContainer(ctx, v.RequestID)
+	if err != nil || row.ContainerID == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.unbuilt[*row.ContainerID]
+}
+
+// toShared starts the shared builder's lease of the own build ref, l. Its
+// answer carries ref: the caller follows the build by it (sharedStep).
+func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease) (system.Lease, error) {
+	got, err := p.System.StartStep(ctx, l)
+	if system.Exists(err) {
+		var found bool
+		if got, found, err = p.System.FindStep(ctx, l.OwnerRef); err == nil && !found {
+			err = errors.New("qits-system holds a lease for " + l.OwnerRef + " and lists none")
+		}
+	}
+	if err != nil {
+		return system.Lease{}, err
+	}
+	p.mu.Lock()
+	p.shared[ref] = got.ID
+	delete(p.builds, ref)
+	delete(p.pending, ref)
+	p.mu.Unlock()
+	got.ID = ref
+	return got, nil
+}
+
+// sharedOf answers the shared builder's lease an own build ref went to.
+func (p *pipeline) sharedOf(ref string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id, ok := p.shared[ref]
+	return id, ok
+}
+
+// sharedStep reads the shared builder's lease id of the own build ref.
+func (p *pipeline) sharedStep(ctx context.Context, ref, id string) (system.Lease, bool, error) {
+	l, found, err := p.System.Step(ctx, id)
+	if err != nil || !found {
+		return l, found, err
+	}
+	l.ID = ref
+	return l, true, nil
+}
+
+// ownExited handles the exit of the own build ref in container cid: one
+// that found no builder goes to the shared builder, a build that pushed
+// answers its digest. Any other command's exit is l as it is.
+func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Lease) (system.Lease, bool, error) {
+	if l.State != system.Exited || l.ExitCode == nil {
+		return l, true, nil
+	}
+	_, _, image := imageRunOf(ref)
+	p.mu.Lock()
+	orig, known := p.builds[ref]
+	p.mu.Unlock()
+	if !image && !known {
+		// A step's own command, or a step's own build this process did
+		// not start: its exit stands, unless a shared lease took it over.
+		if *l.ExitCode == OwnBuildUnavailable {
+			if got, found, err := p.System.FindStep(ctx, ref); err == nil && found {
+				p.mu.Lock()
+				p.shared[ref] = got.ID
+				p.unbuilt[cid] = true
+				p.mu.Unlock()
+				got.ID = ref
+				return got, true, nil
+			}
+		}
+		return l, true, nil
+	}
+	if *l.ExitCode == 0 {
+		if image {
+			l.Digest = p.digestFromLog(ctx, cid, ref)
+		}
+		p.forget(ref)
+		return l, true, nil
+	}
+	if *l.ExitCode != OwnBuildUnavailable {
+		p.forget(ref)
+		return l, true, nil
+	}
+	p.mu.Lock()
+	p.unbuilt[cid] = true
+	p.mu.Unlock()
+	if known {
+		p.s.log().Info("the request's container has no image builder of its own; the build takes the shared builder", "command", ref, "container", cid)
+		got, err := p.toShared(ctx, ref, orig)
+		return got, err == nil, err
+	}
+	// A process that restarted: the shared builder's lease of it, if one
+	// was started; else the release image's build is asked again.
+	got, found, err := p.System.FindStep(ctx, ownOwner(ref))
+	if err != nil {
+		return system.Lease{}, false, err
+	}
+	if !found {
+		return system.Lease{}, false, nil
+	}
+	p.mu.Lock()
+	p.shared[ref] = got.ID
+	p.mu.Unlock()
+	got.ID = ref
+	return got, true, nil
+}
+
+// forget drops what the pipeline kept of an own build that ended.
+func (p *pipeline) forget(ref string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.builds, ref)
+}
+
+// ownWhere finds the container of a release image's own build after a
+// restart: its request's live container.
+func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
+	owner, _, ok := imageRunOf(ref)
+	if !ok {
+		return "", nil
+	}
+	q := p.s.queries()
+	b, err := q.GetImageBuild(ctx, owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	row, err := q.LiveContainer(ctx, b.RequestID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return *row.ContainerID, nil
+}
+
+// ownRunning reads back the release images' own builds still running in
+// the request's container (recover).
+func (p *pipeline) ownRunning(ctx context.Context, containerID, requestID string, found map[string]int) error {
+	builds, err := p.s.queries().ListBuildingImageBuilds(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	for _, b := range builds {
+		if b.LeaseID == nil {
+			continue
+		}
+		ref := *b.LeaseID
+		_, mb, ok := imageRunOf(ref)
+		if !ok {
+			continue
+		}
+		p.mu.Lock()
+		_, known := p.need[containerID][ref]
+		_, waits := p.pending[ref]
+		p.mu.Unlock()
+		if known || waits {
+			continue
+		}
+		e, err := p.t.State(ctx, containerID, ref)
+		if errors.Is(err, target.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if e.State == target.ExecRunning {
+			found[ref] = commandMB(mb)
+		}
+	}
+	return nil
+}
+
+// ownHeld says whether a release image's own build ref is still its
+// build's (prune): its build is not stored yet, or BUILDING under it.
+func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
+	owner, _, ok := imageRunOf(ref)
+	if !ok {
+		return false
+	}
+	b, err := p.s.queries().GetImageBuild(ctx, owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// SystemImageBuilds stores the build once its start answers.
+		return true
+	}
+	return err != nil || b.State == ImageBuilding && b.LeaseID != nil && *b.LeaseID == ref
+}
+
+// OwnBuildScript is the command of an own build, run by bash in the
+// request's container with the variables above. It never splices a value
+// into its text. It exits OwnBuildUnavailable, having built nothing, when
+// the container has no builder of its own or rootless BuildKit cannot start
+// in it.
+//
+// buildkitd's state is in the request's volume (.qits-buildkit), so every
+// build of the request — an image's check, push and export, the request's
+// other images and its next fold's — reuses the layers the one before it
+// made, and the layer cache of the release before (QITS_IMAGE_BUILD_CACHE_FROM)
+// comes in from the registry as on the shared builder. One build of the
+// request at a time holds that state (flock); a second waits for it.
+const OwnBuildScript = `set -euo pipefail
+exec 2>&1
+unavailable() { echo "qits-release: $1; this image builds on the node's shared builder"; exit 75; }
+secret() { local f="${1}_FILE"; if [ -n "${!f:-}" ]; then cat -- "${!f}"; else printf '%s' "${!1:-}"; fi; }
+[ "${QITS_RELEASE_IMAGE_BUILDER:-}" = rootless-buildkit ] || unavailable "this container has no image builder of its own"
+for c in buildkitd buildctl rootlesskit newuidmap newgidmap flock timeout git; do
+  command -v "$c" >/dev/null 2>&1 || unavailable "$c is not in this image"
+done
+root=${QITS_RELEASE_ROOT:?}
+state="$root/.qits-buildkit"
+mkdir -p "$state"
+exec 9>"$state.lock"
+flock 9
+run=$(mktemp -d /tmp/qits-buildkit.XXXXXX)
+cfg=$(mktemp -d /tmp/qits-docker-cfg.XXXXXX)
+meta=$(mktemp /tmp/qits-build-meta.XXXXXX)
+src=''
+bk=''
+cleanup() {
+  if [ -n "$bk" ]; then kill "$bk" 2>/dev/null || true; wait "$bk" 2>/dev/null || true; fi
+  rm -rf -- "$run" "$cfg" "$meta"
+  if [ -n "$src" ]; then rm -rf -- "$src"; fi
+}
+trap cleanup EXIT
+auth=$(secret QITS_IMAGE_BUILD_REGISTRY_AUTH)
+gittoken=$(secret QITS_IMAGE_BUILD_GIT_TOKEN)
+unset QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE QITS_IMAGE_BUILD_GIT_TOKEN QITS_IMAGE_BUILD_GIT_TOKEN_FILE
+( umask 077; if [ -n "$auth" ]; then printf '%s' "$auth" > "$cfg/config.json"; else printf '{}' > "$cfg/config.json"; fi )
+auth=''
+export DOCKER_CONFIG="$cfg"
+if [ -n "${QITS_IMAGE_BUILD_GIT_URL:-}" ]; then
+  # The commit on the git host (qits-3952), fetched into the volume with
+  # the build's token, which git reads from a private file.
+  src=$(mktemp -d "$root/.qits-build-src.XXXXXX")
+  ( umask 077; printf 'username=token\npassword=%s\n' "$gittoken" > "$cfg/git-credential" )
+  git init -q "$src"
+  git -C "$src" -c credential.helper="!f() { cat \"$cfg/git-credential\"; }; f" \
+    fetch -q --depth 1 "$QITS_IMAGE_BUILD_GIT_URL" "$QITS_IMAGE_BUILD_GIT_SHA"
+  git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  rm -f -- "$cfg/git-credential"
+  ctx="$src"
+else
+  ctx="$root/$QITS_IMAGE_BUILD_WORKTREE"
+fi
+gittoken=''
+export XDG_RUNTIME_DIR="$run"
+rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
+  buildkitd --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
+bk=$!
+addr="unix://$run/buildkitd.sock"
+up=''
+for _ in $(seq 1 60); do
+  if buildctl --addr "$addr" debug workers >/dev/null 2>&1; then up=1; break; fi
+  kill -0 "$bk" 2>/dev/null || break
+  sleep 1
+done
+if [ -z "$up" ]; then
+  tail -n 5 "$run/buildkitd.log" || true
+  unavailable "rootless BuildKit does not start in this container"
+fi
+cd "$ctx"
+args=(build --progress plain --frontend dockerfile.v0 --local "context=." --local "dockerfile=$QITS_IMAGE_BUILD_DOCKERFILE_DIR" --opt "filename=$QITS_IMAGE_BUILD_DOCKERFILE")
+if [ -n "${QITS_IMAGE_BUILD_TARGET:-}" ]; then args+=(--opt "target=$QITS_IMAGE_BUILD_TARGET"); fi
+declare -A explicit=()
+for ((i = 0; i < ${QITS_IMAGE_BUILD_ARGS:-0}; i++)); do
+  var="QITS_IMAGE_BUILD_ARG_$i"
+  kv="${!var}"
+  explicit["${kv%%=*}"]=1
+  args+=(--opt "build-arg:$kv")
+done
+for key in QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_CENTRAL_URL QITS_NPM_REGISTRY_URL QITS_NPM_PROXY_URL GOPROXY; do
+  if [ -n "${!key:-}" ] && [ -z "${explicit[$key]:-}" ]; then args+=(--opt "build-arg:$key=${!key}"); fi
+done
+if [ -n "${QITS_NPM_PROXY_URL:-}" ] && [ -z "${explicit[QITS_NPM_REPLACE_REGISTRY_HOST]:-}" ]; then
+  args+=(--opt "build-arg:QITS_NPM_REPLACE_REGISTRY_HOST=always")
+fi
+if [ -n "${QITS_IMAGE_BUILD_NAMES:-}" ]; then
+  args+=(--output "type=image,\"name=$QITS_IMAGE_BUILD_NAMES\",push=true")
+elif [ -n "${QITS_IMAGE_BUILD_OUTPUT_DIR:-}" ]; then
+  mkdir -p -- "$QITS_IMAGE_BUILD_OUTPUT_DIR"
+  args+=(--output "type=local,dest=$QITS_IMAGE_BUILD_OUTPUT_DIR")
+fi
+if [ -n "${QITS_IMAGE_BUILD_CACHE_FROM:-}" ]; then args+=(--import-cache "type=registry,ref=$QITS_IMAGE_BUILD_CACHE_FROM"); fi
+if [ -n "${QITS_IMAGE_BUILD_CACHE_INLINE:-}" ]; then args+=(--export-cache "type=inline"); fi
+args+=(--metadata-file "$meta")
+echo "qits-release: building in this request's own BuildKit"
+timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}"
+digest=$(sed -n 's/.*"containerimage\.digest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
+if [ -n "$digest" ]; then echo "QITS_IMAGE_DIGEST=$digest"; fi
+`
