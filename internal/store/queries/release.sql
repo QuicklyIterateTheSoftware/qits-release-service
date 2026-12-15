@@ -91,6 +91,15 @@ where id = $1 and stage = 'DEPLOYING' and deploy_state in ('PENDING', 'FAILED') 
 update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
 where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED';
 
+-- name: ListEarlierPublishedReleases :many
+-- The versions of a repository whose publish passed, other than @version,
+-- newest first, with the commit each tagged: the earlier releases whose
+-- images the SBOM backfill makes SBOMs for (qits-3949).
+select rr.version, rr.release_sha from release_release rr join release_request r on r.id = rr.request_id
+where r.repo_id = @repo_id and rr.publish_state = 'PASSED' and rr.version <> @version and rr.release_sha is not null
+order by rr.tagged_at desc nulls last, rr.id desc
+limit @max_rows;
+
 -- name: GetPreviousPublishedVersion :one
 -- The newest version of a repository whose publish passed, other than
 -- @version: the release whose images seed an image build's layer cache

@@ -299,6 +299,8 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	// The release is published; heal the SBOMs its contract packages'
 	// earlier versions lack (qits-3927). Never fails the step.
 	r.backfillSboms(m, stderr)
+	// And the SBOMs its images' earlier versions lack (qits-3949).
+	r.backfillImageSboms(m, stderr)
 	b, _ := json.Marshal(summary)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0

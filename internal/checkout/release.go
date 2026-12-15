@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -244,10 +245,14 @@ func (s *Service) imageSboms(ctx context.Context, r store.ReleaseRequest, rel st
 	if len(names) == 0 {
 		return nil, nil
 	}
-	return s.imageSbomsOf(ctx, r.RepoID, sha, rel.Version, names, dockerfileDirOf(tree))
+	return s.imageSbomsOf(ctx, r.RepoID, sha, rel.Version, names, dockerfileDirOf(tree), true)
 }
 
-func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string) ([]publish.ImageSbom, error) {
+// imageSbomsOf are the SBOMs of the images names at version, from the
+// Dockerfiles at sha. bare lets an image that exports its SBOM stand in
+// with BareImageSbom when its Dockerfile's cannot be made; without it such
+// an image is left out.
+func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string, bare bool) ([]publish.ImageSbom, error) {
 	decls, err := s.imageDecls(ctx, repoID, sha)
 	if errors.Is(err, errUnreachable) {
 		return nil, err
@@ -272,7 +277,7 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 			continue
 		}
 		doc, err := publish.DockerfileSbom(name, version, content, imageBuildArgs(s.Platform.Domain, ib.BuildArgs))
-		if err != nil && pl.sbomPath != "" {
+		if err != nil && pl.sbomPath != "" && bare {
 			// The exported file is the SBOM; the stand-in only keeps the
 			// manifest one an older publish step takes.
 			doc, err = publish.BareImageSbom(name, version)
@@ -563,12 +568,82 @@ func (s *Service) bootstrapRelease(ctx context.Context, r store.ReleaseRequest, 
 // releaseManifest is the manifest the platform's stage and publish steps
 // are told: what the tag publishes, and the SBOMs of the images it builds.
 func (s *Service) releaseManifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, error) {
+	m, _, err := s.releaseManifestOf(ctx, r, rel, false)
+	return m, err
+}
+
+// releaseManifestOf is releaseManifest, and with earlier (the publish
+// step's) also the SBOMs of its images at the repository's earlier
+// versions (qits-3949). dropped is the manifest without them, for when
+// the whole is more than a step is told.
+func (s *Service) releaseManifestOf(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, earlier bool) (m, dropped publish.Manifest, err error) {
 	m, blocked, tree, err := s.manifest(ctx, r, rel)
 	if err != nil {
-		return m, err
+		return m, m, err
 	}
 	m.Images, err = s.imageSboms(ctx, r, rel, blocked, tree)
-	return m, err
+	if err != nil || !earlier || len(m.Images) == 0 {
+		return m, m, err
+	}
+	dropped = m
+	names := s.imageNames(ctx, r, text(rel.ReleaseSha), blocked)
+	m.EarlierImages = s.earlierImageSboms(ctx, r, rel, names, dockerfileDirOf(tree))
+	return m, dropped, nil
+}
+
+// earlierImageBudget bounds the reads that make the earlier versions'
+// SBOMs of one publish step's manifest. A variable so tests can shrink it.
+var earlierImageBudget = 30 * time.Second
+
+// earlierRelease is one earlier released version and the commit it tagged.
+type earlierRelease struct{ version, sha string }
+
+// earlierImageSboms are the SBOMs of the images names at the repository's
+// newest publish.ImageBackfillVersions versions released before rel
+// (qits-3949), for the publish step to submit where the store holds none.
+// Nothing here fails the release: what cannot be read or made is logged
+// and left out.
+func (s *Service) earlierImageSboms(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, names []string, dockerfileDir string) []publish.EarlierImageSbom {
+	rows, err := s.queries().ListEarlierPublishedReleases(ctx, store.ListEarlierPublishedReleasesParams{
+		RepoID: r.RepoID, Version: rel.Version, MaxRows: int32(2 * publish.ImageBackfillVersions),
+	})
+	if err != nil {
+		s.log().Warn("the earlier releases are not read; their images' SBOMs are not backfilled", "request", r.ID, "version", rel.Version, "error", err)
+		return nil
+	}
+	var earlier []earlierRelease
+	for _, row := range rows {
+		if row.ReleaseSha != nil && *row.ReleaseSha != "" && publish.ReleasedBefore(row.Version, rel.Version) {
+			earlier = append(earlier, earlierRelease{row.Version, *row.ReleaseSha})
+		}
+	}
+	return s.earlierImageSbomsOf(ctx, r.RepoID, earlier, names, dockerfileDir)
+}
+
+// earlierImageSbomsOf makes the SBOMs of the images names at each of
+// earlier (newest first; the first publish.ImageBackfillVersions of them),
+// each from the Dockerfile at its commit and the build args its build got
+// there: its release.yml's build: map, or the fallback plan at that
+// version. A githost that stops answering, or the budget, ends it with
+// what is made.
+func (s *Service) earlierImageSbomsOf(ctx context.Context, repoID string, earlier []earlierRelease, names []string, dockerfileDir string) []publish.EarlierImageSbom {
+	if len(earlier) > publish.ImageBackfillVersions {
+		earlier = earlier[:publish.ImageBackfillVersions]
+	}
+	ctx, cancel := context.WithTimeout(ctx, earlierImageBudget)
+	defer cancel()
+	var out []publish.EarlierImageSbom
+	for _, e := range earlier {
+		docs, err := s.imageSbomsOf(ctx, repoID, e.sha, e.version, names, dockerfileDir, false)
+		if err != nil {
+			s.log().Warn("the earlier versions' image SBOMs are made only in part; the rest are left for the next release", "version", e.version, "made", len(out), "error", err)
+			break
+		}
+		for _, d := range docs {
+			out = append(out, publish.EarlierImageSbom{Name: d.Name, Version: e.version, Sbom: d.Sbom})
+		}
+	}
+	return out
 }
 
 // releaseEnv is what a step of a release worktree is told beyond any
@@ -603,12 +678,19 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		}
 	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
-		m, err := s.releaseManifest(ctx, r, rel)
+		m, dropped, err := s.releaseManifestOf(ctx, r, rel, step.Builtin == dsl.BuiltinPublishArtifacts)
 		if err != nil {
 			return nil, err
 		}
 		if err := publish.WriteManifestEnv(env, m); err != nil {
-			return nil, err
+			if len(m.EarlierImages) == 0 {
+				return nil, err
+			}
+			// The backfill is no reason to stop the release: it is left.
+			s.log().Warn("the earlier versions' image SBOMs do not fit the manifest; they are left", "version", rel.Version, "count", len(m.EarlierImages), "error", err)
+			if err := publish.WriteManifestEnv(env, dropped); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return env, nil
