@@ -99,6 +99,13 @@
         }
       ],
       "gates": []
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for its next step.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "to": {
@@ -181,6 +188,13 @@
     "deployHoldAt": null,
     "deployHoldReason": null,
     "release": null,
-    "pipeline": null
+    "pipeline": null,
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Queued behind csa-rr-1: it folds when that request ends or takes no more branches.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    }
   }
 }

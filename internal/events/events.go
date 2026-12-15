@@ -209,20 +209,28 @@ type CheckoutChanged struct {
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
 // standing checkout changed state.
 type StepChanged struct {
-	ReleaseRequestID string  `json:"releaseRequestId"`
-	StepRunID        int64   `json:"stepRunId"`
-	WorktreeID       int64   `json:"worktreeId"`
-	Generation       int64   `json:"generation"`
-	Phase            string  `json:"phase"`
-	Step             string  `json:"step"`
-	Sha              string  `json:"sha"`
-	State            string  `json:"state"`
-	Attempt          int32   `json:"attempt"`
-	LeaseID          *string `json:"leaseId,omitempty"`
-	ExitCode         *int32  `json:"exitCode,omitempty"`
-	OOMKilled        *bool   `json:"oomKilled,omitempty"`
-	Detail           *string `json:"detail,omitempty"`
-	ChangedAt        string  `json:"changedAt"`
+	ReleaseRequestID string `json:"releaseRequestId"`
+	// The request's project, repository and qualified id, and the step's
+	// target and memory, so a project's views follow its steps live
+	// (qits-3953).
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
+	ProjectID                 string  `json:"projectId,omitempty"`
+	RepoID                    string  `json:"repoId,omitempty"`
+	TargetID                  *string `json:"targetId,omitempty"`
+	MemoryMB                  *int32  `json:"memoryMb,omitempty"`
+	StepRunID                 int64   `json:"stepRunId"`
+	WorktreeID                int64   `json:"worktreeId"`
+	Generation                int64   `json:"generation"`
+	Phase                     string  `json:"phase"`
+	Step                      string  `json:"step"`
+	Sha                       string  `json:"sha"`
+	State                     string  `json:"state"`
+	Attempt                   int32   `json:"attempt"`
+	LeaseID                   *string `json:"leaseId,omitempty"`
+	ExitCode                  *int32  `json:"exitCode,omitempty"`
+	OOMKilled                 *bool   `json:"oomKilled,omitempty"`
+	Detail                    *string `json:"detail,omitempty"`
+	ChangedAt                 string  `json:"changedAt"`
 }
 
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind

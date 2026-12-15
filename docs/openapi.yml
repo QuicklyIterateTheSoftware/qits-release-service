@@ -179,6 +179,93 @@ components:
                 type: [object, "null"]
               reason:
                 type: [string, "null"]
+    ReleaseQueueDto:
+      description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval, a failed step, a conflict), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases oldest ask first on each target: every lease of this service has priority 0), then WAITING, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
+      type: object
+      required: [group, position, reason, predictedStartAt, predictedFinishAt]
+      properties:
+        group: {type: string, enum: [RUNNING, NEXT, WAITING, FINISHED]}
+        position: {type: [integer, "null"], format: int32}
+        reason: {type: [string, "null"], description: "Why it is not running: the lease's wait (for example 'target workstation has 4000 of 10000 MB free'), the step it waits for, or the request's gate. Null while it runs and once it ended."}
+        predictedStartAt: {type: [string, "null"], format: date-time}
+        predictedFinishAt: {type: [string, "null"], format: date-time}
+    ReleaseProjectStepRunsDto:
+      type: object
+      required: [steps, counts]
+      properties:
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseProjectStepRunDto"
+        counts:
+          type: object
+          required: [running, next, waiting, finished]
+          description: "How many steps of each group the filters match; finished counts only the rows answered (limit)."
+          properties:
+            running: {type: integer, format: int32}
+            next: {type: integer, format: int32}
+            waiting: {type: integer, format: int32}
+            finished: {type: integer, format: int32}
+    ReleaseProjectStepRunAnswerDto:
+      type: object
+      required: [step]
+      properties:
+        step:
+          $ref: "#/components/schemas/ReleaseProjectStepRunDto"
+    ReleaseStepRerunDto:
+      type: object
+      required: [step, scope, detail]
+      properties:
+        step:
+          $ref: "#/components/schemas/ReleaseProjectStepRunDto"
+        scope:
+          type: string
+          enum: [QA, AUTOMATION, PUBLISH, SOURCE]
+          description: "What runs again: a step never runs alone, since the steps before it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped."
+        detail: {type: string}
+    CancelReleaseStep:
+      type: object
+      properties:
+        reason: {type: string, description: "Why; kept in the step's detail."}
+    ReleaseProjectStepRunDto:
+      description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
+      type: object
+      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath]
+      properties:
+        id: {type: integer, format: int64}
+        requestId: {type: string}
+        requestQualifiedId: {type: string}
+        requestState: {type: string}
+        projectId: {type: string}
+        repoId: {type: string}
+        repository: {type: string}
+        worktreeId: {type: integer, format: int64}
+        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT]}
+        worktree: {type: string, description: "The worktree's name: the fold or source branch, the automation's kind, the release's version."}
+        generation: {type: integer, format: int64}
+        position: {type: integer, format: int32}
+        phase: {type: string}
+        step: {type: string}
+        owner: {type: string}
+        sha: {type: string}
+        state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
+        attempt: {type: integer, format: int32}
+        queue:
+          $ref: "#/components/schemas/ReleaseQueueDto"
+        targetId: {type: [string, "null"]}
+        targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when not placed or not known."}
+        memoryMb: {type: [integer, "null"], format: int32}
+        memoryHeldMb: {type: integer, format: int32}
+        exitCode: {type: [integer, "null"], format: int32}
+        oomKilled: {type: [boolean, "null"]}
+        failure: {type: [string, "null"], description: "Why it failed: MEMORY, STEP_FAILED, LEASE_REFUSED, LEASE_LOST, PLAN, BUILDKIT, LEASE_NOT_STARTED, TIMEOUT or CANCELLED."}
+        detail: {type: [string, "null"]}
+        queuedAt: {type: string, format: date-time}
+        startedAt: {type: [string, "null"], format: date-time}
+        finishedAt: {type: [string, "null"], format: date-time}
+        durationSeconds: {type: [integer, "null"], format: int64}
+        expectedSeconds: {type: [integer, "null"], format: int64}
+        logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
     ReleaseStepLogPageDto:
       type: object
       required: [stepRunId, text, truncated, next, source]
@@ -1017,6 +1104,8 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ReleaseDto"
             - type: "null"
+        queue:
+          $ref: "#/components/schemas/ReleaseQueueDto"
     ReleaseDto:
       description: "The release of the request's current fold (new; Java has no such field): its fold, mode, stage and plan, the tag and the commit it made, and how far publish, deploy and the merge to main got. Null until the current fold has a release: an earlier fold's release is in getReleaseRequestBuilds (qits-3929)."
       type: object
@@ -1336,10 +1425,99 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/projects/{projectId}/steps:
+    get:
+      summary: "The step runs of the project, in execution order"
+      description: "Every live step run of the project's release requests, across its repositories, then the newest ended ones (qits-3953). Running first, then what runs next in the scheduler's order (position 1, 2, …), then what waits on something, each with its reason, then ended steps newest first. {projectId} is the project's id or slug. state narrows to step states or groups, comma separated (RUNNING, NEXT, WAITING, FINISHED, LIVE, or QUEUED, LEASED, FAILED, …); repository to a repository's id or name; request to a request's id or qualified id. limit caps the ended steps (default 50, at most 500); live steps are always all answered. 400 for a state or limit this API does not know."
+      operationId: listProjectReleaseSteps
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: repository
+          in: query
+          schema:
+            type: string
+        - name: request
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseProjectStepRunsDto"
+        "400":
+          description: A state or limit this API does not know
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/projects/{projectId}/steps/{stepRunId}:
+    get:
+      summary: "One step run of the project, with its request and place in the queue"
+      description: "The same row as listProjectReleaseSteps answers, for one step run (qits-3953). Its log is at logPath. 404 for a step run of no request of the project."
+      operationId: getProjectReleaseStep
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stepRunId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseProjectStepRunAnswerDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such step run in the project
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/release-requests:
     get:
       summary: "The project's release requests, across all of its repositories"
-      description: "Most recently moved first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
+      description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
       operationId: listProjectReleaseRequests
       parameters:
         - name: projectId
@@ -1412,7 +1590,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests:
     get:
       summary: This repository's release requests
-      description: "Newest first. With no state the answer is the open requests — everything that can still move — plus the last 10 released, so that a release does not vanish off the page the moment it lands. Pass state=all for the whole history (WITHDRAWN included), or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
+      description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — everything that can still move — plus the last 10 released, so that a release does not vanish off the page the moment it lands. Pass state=all for the whole history (WITHDRAWN included), or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
       operationId: listRepositoryReleaseRequests
       parameters:
         - name: repoId
@@ -2071,6 +2249,105 @@ paths:
           description: Not Allowed
         "404":
           description: No such request in the repository
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel:
+    post:
+      summary: "Cancel a step run"
+      description: "Stops a live step (qits-3953): its lease or command ends, the step FAILS with failure CANCELLED and the caller and reason in its detail, and the rest of its pipeline is skipped, as for any failed step. The fold's build turns RED, and a rerun (rerunReleaseRequestStep, or the QA phase rerun) starts it again. 409 for a step that already ended, and for a publish step (stage or publish artifacts, an automation's publish): it may have pushed part of its output, so it is left to finish. 503 when the checkout is busy for longer than 15 seconds; ask again."
+      operationId: cancelReleaseRequestStep
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stepRunId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelReleaseStep"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseProjectStepRunAnswerDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request or step run
+        "409":
+          description: The step ended already, or is a publish step
+        "503":
+          description: The checkout is busy; ask again
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun:
+    post:
+      summary: "Run a step again"
+      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase, a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, and when the request is queued or ended."
+      operationId: rerunReleaseRequestStep
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stepRunId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseStepRerunDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such request or step run
+        "409":
+          description: Its pipeline still runs, the step is of an older move, or the request is queued or ended
       tags:
         - Release Request Controller
       security:

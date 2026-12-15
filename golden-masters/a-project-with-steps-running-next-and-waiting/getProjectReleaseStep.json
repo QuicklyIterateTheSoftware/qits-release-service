@@ -1,0 +1,43 @@
+{
+  "step": {
+    "id": 322,
+    "requestId": "00000000-0000-4000-8000-000000000023",
+    "requestQualifiedId": "csa-rr-3",
+    "requestState": "FOLDED",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repository": "contract-suite-app",
+    "worktreeId": 33,
+    "worktreeKind": "FOLD",
+    "worktree": "rel/csa-rr-3/fold",
+    "generation": 1,
+    "position": 1,
+    "phase": "build",
+    "step": "npm test",
+    "owner": "archetype",
+    "sha": "0000000000000000000000000000000000000001",
+    "state": "LEASED",
+    "attempt": 1,
+    "queue": {
+      "group": "NEXT",
+      "position": 1,
+      "reason": "Waiting: target workstation has 4000 of 10000 MB free",
+      "predictedStartAt": "2026-01-01T00:00:00Z",
+      "predictedFinishAt": "2026-01-01T00:00:00Z"
+    },
+    "targetId": "00000000-0000-4000-8000-000000000001",
+    "targetName": "workstation",
+    "memoryMb": 6000,
+    "memoryHeldMb": 0,
+    "exitCode": null,
+    "oomKilled": null,
+    "failure": null,
+    "detail": "Waiting: target workstation has 4000 of 10000 MB free",
+    "queuedAt": "2026-01-01T00:00:00Z",
+    "startedAt": null,
+    "finishedAt": null,
+    "durationSeconds": null,
+    "expectedSeconds": 300,
+    "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000023/steps/322/log"
+  }
+}

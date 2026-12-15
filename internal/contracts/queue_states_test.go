@@ -1,0 +1,138 @@
+package contracts_test
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/queue"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+)
+
+// The provider state of the project-wide step reads and the request
+// lists' order (qits-3953), as landing's Builds page and `qits
+// release-request steps` read them: one request built and finalized, one
+// whose test runs now, one whose test waits for release memory on the
+// same target, and one queued behind it.
+const stateQueue = "a project with steps running, next and waiting"
+
+// The requests of stateQueue, oldest first, and the steps the reads name.
+const (
+	queueDone    = "00000000-0000-4000-8000-000000000021"
+	queueRunning = "00000000-0000-4000-8000-000000000022"
+	queueNext    = "00000000-0000-4000-8000-000000000023"
+	queueQueued  = "00000000-0000-4000-8000-000000000024"
+	// nextStep waits for release memory: the stepRunId param.
+	nextStep    = 322
+	runningStep = 312
+)
+
+// queueNow is the clock of every place and prediction: 100 s after the
+// fold.
+var queueNow = at.Add(100 * time.Second)
+
+// targetName is the recorded target's name at qits-system.
+const targetName = "workstation"
+
+// namedTargets names the recorded target.
+type namedTargets struct{}
+
+func (namedTargets) TargetNames(context.Context) (map[string]string, error) {
+	return map[string]string{targetID: targetName}, nil
+}
+
+// EndStep ends nothing: a cancelled step's lease is already gone.
+func (endedLeases) EndStep(context.Context, string, string) error { return nil }
+
+// useQueueClock makes the places and predictions of every read fixed.
+func (s *states) useQueueClock() {
+	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Now: func() time.Time { return queueNow }}
+}
+
+func (s *states) queueStates() map[string]func() params {
+	return map[string]func() params{
+		stateQueue: func() params {
+			s.queue()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": queueNext, "stepRunId": fmt.Sprint(nextStep)}
+		},
+	}
+}
+
+// queue writes stateQueue.
+func (s *states) queue() {
+	type run struct {
+		id, worktree, generation, position int
+		phase, name, state                 string
+		memoryMB                           int
+		started, finished                  *int
+		exitCode                           *int
+		failure, detail                    *string
+		placed                             bool
+	}
+	requestOf := map[int]string{}
+	fold := func(id string, worktree, number int, state string, generation int, wtState string) {
+		qid := fmt.Sprintf("%s-rr-%d", shortSlug, number)
+		s.insertRequest(request{id: id, qualifiedID: qid, number: number, state: state, mergedSHA: ptr(foldSHA),
+			created: instant(-7200 + 60*number), updated: instant(-3600 + 60*number)})
+		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+			updated_at) values ($1, $2, $3, $4, $5, $4, $6, $7, $7, $6, $8, $9)`,
+			worktree, id, checkout.KindFold, "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, generation, wtState, at)
+		requestOf[worktree] = id
+	}
+	fold(queueDone, 31, 1, requests.Finalized, 2, checkout.Ready)
+	fold(queueRunning, 32, 2, requests.Folded, 1, checkout.InBuild)
+	fold(queueNext, 33, 3, requests.Folded, 1, checkout.InBuild)
+	s.insertRequest(request{id: queueQueued, qualifiedID: shortSlug + "-rr-4", number: 4, state: requests.Queued,
+		created: instant(-60), updated: instant(-60)})
+	s.exec(`update release_request set queued_behind = $1 where id = $2`, queueNext, queueQueued)
+	waiting := "Waiting: target " + targetName + " has 4000 of 10000 MB free"
+	runs := []run{
+		// csa-rr-1: its test failed once, then passed in 300 s: the time
+		// the others' tests are expected to take.
+		{id: 300, worktree: 31, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepFailed,
+			memoryMB: 6000, started: ptr(-4000), finished: ptr(-3900), exitCode: ptr(1), failure: ptr(checkout.FailStep),
+			detail: ptr("It exited with 1."), placed: true},
+		{id: 301, worktree: 31, generation: 2, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+			started: ptr(-3500), finished: ptr(-3440), exitCode: ptr(0), placed: true},
+		{id: 302, worktree: 31, generation: 2, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepSucceeded,
+			memoryMB: 6000, started: ptr(-3400), finished: ptr(-3100), exitCode: ptr(0), placed: true},
+		// csa-rr-2: its test runs; its report waits for it.
+		{id: 311, worktree: 32, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+			started: ptr(0), finished: ptr(30), exitCode: ptr(0), placed: true},
+		{id: runningStep, worktree: 32, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepRunning,
+			memoryMB: 6000, started: ptr(40), placed: true},
+		{id: 313, worktree: 32, generation: 1, position: 2, phase: string(dsl.Build), name: "submit reports", state: checkout.StepQueued},
+		// csa-rr-3: its test waits for release memory on the same target.
+		{id: 321, worktree: 33, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+			started: ptr(10), finished: ptr(50), exitCode: ptr(0), placed: true},
+		{id: nextStep, worktree: 33, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepLeased,
+			memoryMB: 6000, detail: ptr(waiting), placed: true},
+	}
+	for _, r := range runs {
+		var started, finished, target, lease any
+		if r.started != nil {
+			started = instant(*r.started)
+		}
+		if r.finished != nil {
+			finished = instant(*r.finished)
+		}
+		if r.placed {
+			target = targetID
+		}
+		if r.state == checkout.StepRunning || r.state == checkout.StepLeased {
+			lease = fmt.Sprintf("00000000-0000-4000-8000-%012d", r.id)
+		}
+		created := instant(-7200)
+		if r.worktree != 31 {
+			created = at
+		}
+		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+			state, lease_id, attempt, exit_code, detail, created_at, started_at, finished_at, updated_at, failure, memory_mb,
+			target_id, granted_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16, $17, $15, $18,
+			$19, $20, $16)`,
+			r.id, requestOf[r.worktree], r.worktree, r.generation, r.position, r.phase, r.name, string(dsl.OwnerArchetype), foldSHA,
+			digest, r.state, lease, r.exitCode, r.detail, created, started, finished, r.failure, r.memoryMB, target)
+	}
+}

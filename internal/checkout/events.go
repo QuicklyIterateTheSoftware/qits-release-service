@@ -3,8 +3,9 @@ package checkout
 import (
 	"context"
 	"strings"
+	"sync"
 
-	"qits.wohlben.eu/qits-eventstream-golib"
+	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -27,8 +28,10 @@ func (s *Service) worktreeChanged(ctx context.Context, w store.ReleaseWorktree) 
 }
 
 func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
+	k := s.requestKeys(ctx, run.RequestID)
 	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, events.StepChanged{
-		ReleaseRequestID: run.RequestID, StepRunID: run.ID, WorktreeID: run.WorktreeID, Generation: run.Generation,
+		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID, RepoID: k.RepoID,
+		TargetID: run.TargetID, MemoryMB: run.MemoryMb, StepRunID: run.ID, WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
 	})
@@ -53,4 +56,33 @@ func (b KickingBus) Publish(ctx context.Context, e eventstream.Event) (string, e
 		}
 	}
 	return id, err
+}
+
+// requestKey is what a step's event names of its request. None of it ever
+// changes, so it is read once per request and process.
+type requestKey struct{ QualifiedID, ProjectID, RepoID string }
+
+// keysOfRequests are the requests' keys by database and id.
+var keysOfRequests sync.Map
+
+// keyOf is a request's place in keysOfRequests.
+type keyOf struct {
+	db any
+	id string
+}
+
+// requestKeys answers the key of a request; empty when it cannot be read
+// (the event goes out without it).
+func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey {
+	if k, ok := keysOfRequests.Load(keyOf{s.DB, requestID}); ok {
+		return k.(requestKey)
+	}
+	r, err := s.queries().GetRequest(ctx, requestID)
+	if err != nil {
+		s.log().Warn("a step's request could not be read; its event names no project", "request", requestID, "error", err)
+		return requestKey{}
+	}
+	k := requestKey{r.QualifiedID, r.ProjectID, r.RepoID}
+	keysOfRequests.Store(keyOf{s.DB, requestID}, k)
+	return k
 }

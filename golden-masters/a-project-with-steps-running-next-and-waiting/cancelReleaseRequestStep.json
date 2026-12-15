@@ -1,0 +1,43 @@
+{
+  "step": {
+    "id": 322,
+    "requestId": "00000000-0000-4000-8000-000000000023",
+    "requestQualifiedId": "csa-rr-3",
+    "requestState": "FOLDED",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repository": "contract-suite-app",
+    "worktreeId": 33,
+    "worktreeKind": "FOLD",
+    "worktree": "rel/csa-rr-3/fold",
+    "generation": 1,
+    "position": 1,
+    "phase": "build",
+    "step": "npm test",
+    "owner": "archetype",
+    "sha": "0000000000000000000000000000000000000001",
+    "state": "FAILED",
+    "attempt": 1,
+    "queue": {
+      "group": "FINISHED",
+      "position": null,
+      "reason": null,
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    },
+    "targetId": "00000000-0000-4000-8000-000000000001",
+    "targetName": "workstation",
+    "memoryMb": 6000,
+    "memoryHeldMb": 0,
+    "exitCode": null,
+    "oomKilled": null,
+    "failure": "CANCELLED",
+    "detail": "Cancelled by a-person: It blocks a hotfix.",
+    "queuedAt": "2026-01-01T00:00:00Z",
+    "startedAt": null,
+    "finishedAt": "2026-01-01T00:00:00Z",
+    "durationSeconds": null,
+    "expectedSeconds": 300,
+    "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000023/steps/322/log"
+  }
+}

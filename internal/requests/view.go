@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -72,6 +73,16 @@ type View struct {
 	// and DEPLOY when the release deploys) and the gates between them
 	// (Java ReleasePipelineDto).
 	Pipeline *PipelineView `json:"pipeline"`
+	// Queue is where the request stands in the order the platform runs
+	// work (qits-3953); the lists answer in that order.
+	Queue queue.Place `json:"queue"`
+
+	// created and updated order the lists.
+	created, updated time.Time
+	// rank is the request's place among those with live steps; live says
+	// it has one.
+	rank int
+	live bool
 }
 
 // ReleaseView is one release of a fold (release_release).
@@ -275,7 +286,9 @@ func (s *Service) List(ctx context.Context, repoID, state string) ([]View, error
 	if err != nil {
 		return nil, err
 	}
-	return s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
+	views, err := s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
+	queueOrder(views)
+	return views, err
 }
 
 // ListProject reads a project's requests (its id or slug), most recently
@@ -290,7 +303,9 @@ func (s *Service) ListProject(ctx context.Context, project, state string) ([]Vie
 	if err != nil {
 		return nil, err
 	}
-	return s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
+	views, err := s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
+	queueOrder(views)
+	return views, err
 }
 
 func stateFilter(state string) (states []string, recentFinalized bool, err error) {
@@ -361,6 +376,10 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	out := make([]View, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
+	}
+	places, err := s.summaries(ctx, q, rows)
+	if err != nil {
+		return nil, err
 	}
 	var reqIDs, repoIDs, behind []string
 	for _, r := range rows {
@@ -480,6 +499,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if err := s.pipelineView(ctx, q, r, rel, &v, askDeploy); err != nil {
 			return nil, err
 		}
+		sum, live := places[r.ID]
+		v.Queue, v.created, v.updated = placeOf(v, sum, live), r.CreatedAt, r.UpdatedAt
+		v.rank, v.live = sum.Rank, live && v.Queue.Group != queue.Finished
 		out = append(out, v)
 	}
 	return out, nil

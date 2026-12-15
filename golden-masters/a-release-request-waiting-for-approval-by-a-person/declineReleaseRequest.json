@@ -169,6 +169,13 @@
           "detail": "Declined by a-person: The migration drops a column still read."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Rejected: Declined by a-person: The migration drops a column still read.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   }
 }

@@ -150,6 +150,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for Build: Waiting for the build of baf04cab5e to start.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   }
 }

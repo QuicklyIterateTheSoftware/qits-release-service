@@ -167,8 +167,9 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	}
 	// qits-3378 adds two: regenerate a kind, waive the automations;
 	// qits-3379 the deploy hold (and the PUBLISH and DEPLOY reruns above);
-	// qits-3639 four: start a thread, reply, edit, resolve.
-	if n != 16 {
-		t.Errorf("%d write routes, want 16", n)
+	// qits-3639 four: start a thread, reply, edit, resolve; qits-3953 two:
+	// a step's cancel and rerun.
+	if n != 18 {
+		t.Errorf("%d write routes, want 18", n)
 	}
 }

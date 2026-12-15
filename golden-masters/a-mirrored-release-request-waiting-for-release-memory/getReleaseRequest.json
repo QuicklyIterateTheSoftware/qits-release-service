@@ -157,6 +157,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "NEXT",
+      "position": 1,
+      "reason": "build/npm test: Waiting for a target with room for it.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {

@@ -157,6 +157,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "RUNNING",
+      "position": null,
+      "reason": null,
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {

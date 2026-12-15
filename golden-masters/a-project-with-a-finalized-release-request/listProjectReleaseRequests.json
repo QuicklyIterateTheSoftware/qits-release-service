@@ -71,7 +71,14 @@
       "deployHoldAt": null,
       "deployHoldReason": null,
       "release": null,
-      "pipeline": null
+      "pipeline": null,
+      "queue": {
+        "group": "WAITING",
+        "position": null,
+        "reason": "Waits for its fold.",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      }
     },
     {
       "id": "00000000-0000-4000-8000-000000000011",
@@ -310,6 +317,13 @@
             "detail": null
           }
         ]
+      },
+      "queue": {
+        "group": "FINISHED",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
       }
     }
   ]

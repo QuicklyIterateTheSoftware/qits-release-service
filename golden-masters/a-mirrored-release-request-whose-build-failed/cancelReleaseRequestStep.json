@@ -1,0 +1,4 @@
+{
+  "message": "Step 104 of csa-rr-1 is not cancelled: it ended already (FAILED).",
+  "code": "STEP_NOT_CANCELLABLE"
+}

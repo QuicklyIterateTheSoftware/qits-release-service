@@ -56,7 +56,11 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	// person's), who also holds qits:system (a dependency bump's ask).
 	bearer := env.Idp.MintWith(t, map[string]any{"preferred_username": person, "credential_type": "cli"}, "qits:admin", "qits:system")
 	prepare := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
-	return env, &states{t: t, env: env, prepare: prepare}, prepare
+	st := &states{t: t, env: env, prepare: prepare}
+	// The places and predictions of the request and step reads, at a
+	// fixed clock (qits-3953).
+	st.useQueueClock()
+	return env, st, prepare
 }
 
 // TestConsumerPacts verifies the pacts the consumers PUBLISHED for the
@@ -283,6 +287,8 @@ var systemCalls = []leasepact.Call{
 	// The pipeline runner (internal/target/systemtarget, qits-3601).
 	leasepact.StartLeaseExec, leasepact.ListLeaseExecs, leasepact.GetLeaseExec, leasepact.CancelLeaseExec,
 	leasepact.LeaseExecLogPage, leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
+	// The targets' names of the project-wide step reads (qits-3953).
+	leasepact.ListTargets,
 }
 
 // systemPact is this service's calls to qits-system (internal/system), one
@@ -342,6 +348,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+		// The project-wide step reads name each step's target (qits-3953).
+		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
+			Reads: []string{"$[*].id", "$[*].name"}},
 	)
 }
 

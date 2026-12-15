@@ -344,6 +344,53 @@ threads, and nothing of them is ported.
   The ticket's id shows as the thread's `unattendedTicket`; the same comment and revision twice adds
   nothing.
 
+## What runs, what runs next, what waits (qits-3953)
+
+`internal/queue`. One place answers, for the whole project, what runs now, what runs next and in
+which order, and what waits and why: the parity of the removed `qits ci runs`, `qits ci run`,
+`cancel` and `retry`, and the order of every request list.
+
+- **The order is the scheduler's.** A worktree runs one step at a time and asks for the next step's
+  lease when the one before it ends. qits-system grants release leases oldest ask first on each
+  target (this service gives every lease priority 0), and one that does not fit does not hold back
+  the ones behind it. So a step is:
+  - `RUNNING`: it runs, or its lease was granted (it holds its memory);
+  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1, oldest turn
+    first (the end of the step before it, else when it was planned); `reason` is the lease's wait
+    (`Waiting: target workstation has 4000 of 10000 MB free`);
+  - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
+    request; `reason` says which;
+  - `FINISHED`: it ended.
+- **A request** is `RUNNING` when one of its steps runs, `NEXT` (numbered by its first waiting
+  lease) when one waits for its lease, `WAITING` with a reason from its state and gates when it has
+  no live step (queued behind another, approval, a failed build, a conflict, its release), and
+  `FINISHED` once it ended. Every request answer carries this as `queue`, and the request lists
+  answer in that order: running, next, waiting (those with live steps first, then the oldest), then
+  ended, newest first.
+- **Predictions.** A step is expected to take the median of the last five good runs of the same
+  step of the same repository. A running step ends at its start and that time (now, once past it);
+  a `NEXT` step on a target starts when the k-th running step there ends; a step behind another
+  when that one ends. Nothing is predicted without a good run.
+- **`GET …/projects/{projectId}/steps`** answers the live steps of the project, all of them, then the
+  newest ended ones (`limit`, 50 by default, at most 500). `state` takes groups (`RUNNING`, `NEXT`,
+  `WAITING`, `FINISHED`, `LIVE`) and step states; `repository` a repository's id or name; `request` a
+  request's id or qualified id. Each row names its request, repository, worktree, target (by name,
+  from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
+  code, failure and the path of its log.
+- **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's
+  lock (it waits up to 15 s, then 503): the step's command or lease ends, and it fails as
+  `CANCELLED` with the caller and reason in its detail, as any failed step does: the rest of its
+  move is skipped, a fold's build turns red. A step that ended, one whose verdict is being read, and
+  a publish step (the publish phase, an automation's publish: it may have pushed part of its output)
+  are 409. A lease qits-system does not end is 503, and the step is left as it is.
+- **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the pipeline that holds the step again, at the
+  same commit: a step never runs alone, since the steps before it make what it reads; unchanged
+  dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
+  automation, a release's step its publish phase (when it failed), a source's step that source's
+  pipeline (once it ended). A step of an older move, a queued request and an ended one are 409.
+- **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
+  id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
+
 ## The release DSL
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
@@ -516,6 +563,7 @@ feature that implements it.
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` (served); `…/branch-deliveries` (501: it needs a delivery ledger) | 3 | qits-3379 |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
+| `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's

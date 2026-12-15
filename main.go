@@ -17,11 +17,13 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"syscall"
 	"time"
 
-	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/queue"
+
+	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
@@ -205,6 +207,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
+	// The project-wide step reads name each step's target (qits-3953).
+	rr.Queue = &queue.Reader{DB: pool, Targets: sys, Log: log}
 	// Every step image and the standing preparer by digest (qits-3377): a
 	// runner never pulls a tag it has again, so a lease or preparer naming
 	// :latest ran a stale image forever.

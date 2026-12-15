@@ -157,6 +157,13 @@
           "detail": "No approval is required."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Ready: waits for its release, behind an earlier ready request of its repository if there is one.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {
