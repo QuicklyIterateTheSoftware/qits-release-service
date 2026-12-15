@@ -13,8 +13,10 @@
 #    content, so it is the commit the gitlink pins, wherever it came from.
 # 2. Without the token (a new process with a clean environment), the submodule's repository at
 #    <worktree>/<path>/.git is made anew, whatever was there: repository code may have changed
-#    it. It takes the objects from the /tmp repository and checks the commit out. Files it does
-#    not track (installed packages) stay. No directory on the way may be a link.
+#    it. It takes the objects from the /tmp repository and checks the commit out. Where the
+#    submodule was at another commit, what it does not track is removed but its installed packages
+#    (node_modules), as the platform's checkout does (qits-3960); at the same commit everything
+#    stays. No directory on the way may be a link.
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -147,6 +149,11 @@ while :; do
 done
 [ -d "$wt" ] || qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"
 mkdir -p -- "$dir" || exit 1
+# The commit the old repository was at, read as text: a detached HEAD is its commit id alone.
+was=
+if [ -f "$dir/.git/HEAD" ] && [ ! -L "$dir/.git" ] && [ ! -L "$dir/.git/HEAD" ]; then
+  was=$(head -c 64 -- "$dir/.git/HEAD" 2>/dev/null | tr -d "\n")
+fi
 if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
   rm -rf -- "$dir/.git" || exit 1
 fi
@@ -160,6 +167,9 @@ rm -rf -- "$fetch"
 sub checkout --quiet --force --detach "$sha" -- || exit 1
 head=$(sub rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$dir is at $head after the checkout, not at $sha"
+if [ "$was" != "$sha" ]; then
+  sub clean -ffdxq -e node_modules || exit 1
+fi
 echo "qits-release: $dir is at $sha ($repo)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
