@@ -78,8 +78,17 @@ func TestThePreparerRunsOnTheVolumeOfEachCommand(t *testing.T) {
 	if _, err := f.Log(ctx, "nope", "x", ""); !errors.Is(err, target.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := f.Resize(ctx, p.ID, 10); !errors.Is(err, target.ErrNotFound) {
-		t.Fatal("the preparer resized")
+	// The preparer holds memory only while a command runs in it (qits-3950).
+	if c, err := f.Resize(ctx, p.ID, 10); err != nil || c.GrantedMB != 10 {
+		t.Fatalf("the preparer did not grow: %+v %v", c, err)
+	}
+	f.FixedPreparer = true
+	if _, err := f.Resize(ctx, p.ID, 0); !errors.Is(err, target.ErrFixed) {
+		t.Fatal("an older qits-system's preparer resized")
+	}
+	f.FixedPreparer = false
+	if c, _ := f.Resize(ctx, p.ID, 0); c.GrantedMB != 0 {
+		t.Fatalf("the preparer did not shrink: %+v", c)
 	}
 	if f.Most() != 1 || f.MostOfOne() != 1 || len(f.Ran()) != 1 || !f.Ran()[0].Preparer || f.Ran()[0].WorkKey != "rel-a" {
 		t.Fatalf("%d %+v", f.Most(), f.Ran())

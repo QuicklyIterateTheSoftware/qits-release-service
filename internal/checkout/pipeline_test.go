@@ -185,8 +185,15 @@ func (f *fixture) stepIs(id, name, state string) func() bool {
 // while it is queued for a target or for memory. Memory is asked for
 // before the step that declares it, and given back after.
 func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "true")
-	tgt.Capacity = 50
+	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	// The checkout's 1000 MB fit; while fetch runs, something else takes
+	// all but 50 MB of it, so build's 100 MB wait.
+	tgt.Capacity = 1000
+	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	tgt.Take(950)
+	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c := f.clock()
 	f.until("the build waits for its memory", func() bool {
 		for _, ct := range tgt.Containers() {
@@ -213,7 +220,7 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.restart()
 	f.pass()
 	f.pass()
-	tgt.Take(-100)
+	tgt.Take(-950)
 	// Giving the memory back fails once: the barrier pass gives it back.
 	f.broken.breakNext("Resize", 1)
 	f.until("the request is ready", f.all(id, checkout.Ready))
@@ -307,7 +314,9 @@ func TestACheckoutsContainerAsksForNoMemoryOfTheStepsBehindIt(t *testing.T) {
 	if _, err := p.StartStep(f.ctx, big); err == nil {
 		t.Fatal("the broken start made a container")
 	}
-	tgt.Capacity = 1000
+	// The checkout's 1000 MB fit; the 6000 MB step beside it does not.
+	tgt.Capacity = 8000
+	tgt.Take(2000)
 	tgt.Hold = true
 	co := lease("step-999999-1", 0)
 	if _, err := p.StartStep(f.ctx, co); err != nil {
@@ -322,7 +331,7 @@ func TestACheckoutsContainerAsksForNoMemoryOfTheStepsBehindIt(t *testing.T) {
 		t.Fatalf("the checkout waits: %+v %v", l, err)
 	}
 	if l, err := p.StartStep(f.ctx, big); err != nil || l.State != system.Queued ||
-		!strings.Contains(l.Detail, "6000 MB") {
+		!strings.Contains(l.Detail, "waits for 7000 MB") {
 		t.Fatalf("the 6000 MB step does not wait for its memory: %+v %v", l, err)
 	}
 }

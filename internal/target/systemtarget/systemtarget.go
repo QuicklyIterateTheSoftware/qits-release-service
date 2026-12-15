@@ -1,8 +1,9 @@
 // Package systemtarget is target.Target on qits-system's leases API
 // (qits-system-golib leases, qits-3601): the standing release preparer is
 // the RELEASE lease qits-system keeps per target from one spec (PUT
-// /release-preparer), a request's container is a RELEASE lease of 0 MB
-// that is resized in place, and a command is an exec in either.
+// /release-preparer), a request's container is a RELEASE lease of 0 MB,
+// both resized in place for each command (qits-3950), and a command is an
+// exec in either.
 //
 // What does not map one to one:
 //   - An exec's id is qits-system's. The caller's id rides as the start's
@@ -10,8 +11,10 @@
 //     started, also after a restart.
 //   - A command has no user of its own: it runs as its lease's user (the
 //     preparer's spec, a request lease's spec). Exec.User and
-//     Exec.MemoryMB are not sent; a preparer command shares the
-//     preparer's fixed limit (6144 MB).
+//     Exec.MemoryMB are not sent; a preparer's memory is the sum of its
+//     commands', resized as they start and end (qits-3950). An older
+//     qits-system refuses that (LEASE_IS_PREPARER): target.ErrFixed, and
+//     its commands share the preparer's fixed limit.
 //   - FAILED (its shell died, its container was recreated, its lease
 //     stopped) is target.ExecLost.
 //   - EXEC_BUSY and EXEC_LIMIT are target.ErrBusy: the command waits.
@@ -374,7 +377,7 @@ func containerOf(l leases.Lease, root string) target.Container {
 		// A queued lease holds nothing of what it asks for.
 		c.GrantedMB = 0
 	}
-	if l.State == leases.StateRunning && l.Role != leases.RolePreparer && c.GrantedMB > 0 {
+	if l.State == leases.StateRunning && c.GrantedMB > 0 {
 		c.GrantedMB = min(c.GrantedMB, appliedMB(l))
 	}
 	return c
@@ -550,13 +553,54 @@ func (t *Target) Cancel(ctx context.Context, containerID, id string) error {
 	return notFound(err)
 }
 
-// Resize asks for mb of release memory in place.
+// Codes of qits-system's resize refusals (qits-3950).
+const (
+	// codeLeaseIsPreparer: an older qits-system keeps a preparer's memory
+	// fixed.
+	codeLeaseIsPreparer = "LEASE_IS_PREPARER"
+	// codeNeverFits: more than the target's whole release memory.
+	codeNeverFits = "RELEASE_MEMORY_NEVER_FITS"
+)
+
+// Resize asks for mb of release memory in place, for a request's container
+// or a preparer.
 func (t *Target) Resize(ctx context.Context, containerID string, mb int) (target.Container, error) {
 	l, err := t.L.ResizeLeaseMemory(ctx, containerID, mb)
+	if r, ok := leases.AsRefused(err); ok {
+		switch r.Code {
+		case codeLeaseIsPreparer:
+			return target.Container{}, target.ErrFixed
+		case codeNeverFits:
+			return target.Container{}, &target.NeverFitsError{Detail: r.Message}
+		}
+	}
 	if err != nil {
 		return target.Container{}, notFound(err)
 	}
-	return containerOf(l, RequestRoot), nil
+	return containerOf(l, t.root(containerID)), nil
+}
+
+// Preparers answers every live standing preparer qits-system keeps for
+// this service.
+func (t *Target) Preparers(ctx context.Context) ([]target.Container, error) {
+	p, err := t.L.GetReleasePreparer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []target.Container
+	for _, l := range p.Leases {
+		if !l.State.Live() {
+			continue
+		}
+		t.mu.Lock()
+		if t.preparers == nil {
+			t.preparers = map[string]bool{}
+		}
+		t.preparers[l.ID] = true
+		t.mu.Unlock()
+		out = append(out, containerOf(l, PreparerRoot))
+	}
+	return out, nil
 }
 
 // End ends a request's lease; one gone is no error.

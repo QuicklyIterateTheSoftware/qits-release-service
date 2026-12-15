@@ -226,9 +226,8 @@ answer 401 to a step with no token.
 ## Memory
 
 - A checkout step, and a dependency step without `memory:`, leases nothing and runs under a 1000 MB
-  limit. With the
-  `pipeline` runner, the request's container also starts with this limit and 0 MB of release
-  memory.
+  limit. With the `pipeline` runner, every command holds its `memory:`, or 1000 MB without one,
+  while it runs, and nothing after (qits-3950).
 - A build or publish step leases its `memory:`. Its container limit is the same figure.
 - A repository changes a figure in `release-steps.yml` (`memory: { build/build and test: 8000 }`)
   or by replacing the step. A replacing step without `memory:` keeps the archetype's figure.
@@ -263,7 +262,7 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
 - `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.
 - `pipeline`: the steps run as commands (internal/target/systemtarget, on qits-system's API). The
   preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
-  /release-preparer`: the tools image, 6144 MB); a request's container is a RELEASE lease of 0 MB,
+  /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
   resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
   /leases/{id}/execs`), found again after a restart by an environment variable named after the
   step's attempt.
@@ -277,14 +276,22 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
     bearer. A command that named the public addresses would override the node's, and get 401: a
     step has no token for the registries.
   - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
-    its target. A command waits for its turn; that wait has no limit. A dependency step's
-    `memory:` (pnpm install: 3000 MB) is meant as its own command's limit in the preparer; until
-    qits-system takes a limit per command, every command shares the preparer's 6144 MB.
+    its target. A command waits for its turn; that wait has no limit.
+  - Release memory (qits-3950). A target's release memory is one budget for its preparer and every
+    request's container. Each holds memory only while a command runs in it: before a command, its
+    container is grown to what runs in it plus the command's `memory:` (1000 MB without one), and
+    the command starts once the runner applied that limit; after it, the container is given back
+    all but what still runs. Idle, qits-system holds each at a small floor
+    (`release.idle-memory`, 128 MB). A command that does not fit waits in qits-system's queue,
+    oldest first. One larger than the target's whole release memory waits for good, and its step
+    says so: raise the target's setting. A restarted runner gives back what no command uses.
+  - Requests ahead (qits-3950). A request's container is made with its first preparer command, so
+    it starts while the checkout runs. A target holds only as many requests as it runs at once;
+    when every target is full, qits-system answers the volume hold with `RELEASE_TARGETS_BUSY` and
+    the request waits, unprovisioned, asking again every 10 s.
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
-    with this service's binary), pinned once per request. It starts at 0 MB on the first container
-    step. Before a step that declares `memory:`, the runner asks for that memory in place; after
-    the step, it gives it back. A step waits, holding nothing, while the memory is not granted.
-    That wait has no limit either.
+    with this service's binary), pinned once per request. It starts at 0 MB. A step waits, holding
+    nothing, while its memory is not granted. That wait has no limit either.
   - The container ends at a real barrier:
     - a new fold;
     - a step that names an `image:` of its own. It gets a container of its own, which costs a
