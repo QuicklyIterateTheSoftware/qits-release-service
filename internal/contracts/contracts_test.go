@@ -351,6 +351,13 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// The project-wide step reads name each step's target (qits-3953).
 		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},
+		// The request reads say where each request runs (qits-3961): its
+		// node by name, and its container's lease, state and memory, from
+		// one list of this service's leases.
+		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
+			Variant: "placement", Reads: []string{"$[*].id", "$[*].name"}},
+		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: leasepact.RunningReleaseLease, Call: leasepact.ListLeases,
+			Reads: []string{"$[*].id", "$[*].state", "$[*].workKey", "$[*].slotType", "$[*].targetId", "$[*].releaseMemory"}},
 	)
 }
 

@@ -88,3 +88,38 @@ func TestWaitReason(t *testing.T) {
 		}
 	}
 }
+
+// Each wait of a request with no live step says its kind (qits-3961).
+func TestWaitKinds(t *testing.T) {
+	for _, c := range []struct {
+		v    View
+		want string
+	}{
+		{View{State: Queued}, queue.WaitRequest},
+		{View{State: Pending}, queue.WaitFold},
+		{View{State: Conflicted}, queue.WaitSources},
+		{View{State: Rejected}, queue.WaitPush},
+		{View{State: Failed, Retryable: true}, queue.WaitRetry},
+		{View{State: Ready}, queue.WaitRelease},
+		{View{State: Released}, queue.WaitDeploy},
+		{View{State: Folded, ApprovalRequired: true}, queue.WaitApproval},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindUpstream, State: GatePending}}}, queue.WaitUpstream},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindBuild, State: GatePending}}}, queue.WaitBuild},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindAutomations, State: GatePending}}}, queue.WaitGate},
+		{View{State: Folded}, queue.WaitTurn},
+	} {
+		if got := waitOf(c.v); got.Kind != c.want || got.Detail != waitReason(c.v) {
+			t.Errorf("%s: %+v, want kind %s", c.v.State, got, c.want)
+		}
+	}
+	if placementOf(View{State: Finalized}, queue.Facts{}, queue.Summary{}, false) != queue.Ended() {
+		t.Error("an ended request has a placement")
+	}
+}
+
+// The queue reads priorities as this package ranks them.
+func TestQueuePrioritiesAreTheRequests(t *testing.T) {
+	if Priorities[queue.DefaultPriority] != DefaultPriority {
+		t.Fatalf("queue's default priority %d is %s, not %s", queue.DefaultPriority, Priorities[queue.DefaultPriority], DefaultPriority)
+	}
+}

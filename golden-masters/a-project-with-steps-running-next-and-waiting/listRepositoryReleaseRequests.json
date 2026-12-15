@@ -98,6 +98,22 @@
         "reason": null,
         "predictedStartAt": null,
         "predictedFinishAt": null
+      },
+      "placement": {
+        "targetId": "00000000-0000-4000-8000-000000000001",
+        "node": "workstation",
+        "volume": "HELD",
+        "containerId": "lease-csa-rr-2",
+        "containerState": "RUNNING",
+        "memoryMb": 6000,
+        "requestedMb": null,
+        "stepRunId": 312,
+        "phase": "build",
+        "step": "npm test",
+        "since": "2026-01-01T00:00:00Z",
+        "wait": null,
+        "waitNode": null,
+        "detail": null
       }
     },
     {
@@ -198,6 +214,22 @@
         "reason": "build/npm test: Waiting: target workstation has 4000 of 10000 MB free",
         "predictedStartAt": "2026-01-01T00:00:00Z",
         "predictedFinishAt": "2026-01-01T00:00:00Z"
+      },
+      "placement": {
+        "targetId": "00000000-0000-4000-8000-000000000001",
+        "node": "workstation",
+        "volume": "HELD",
+        "containerId": "lease-csa-rr-3",
+        "containerState": "RUNNING",
+        "memoryMb": 1000,
+        "requestedMb": 6000,
+        "stepRunId": 322,
+        "phase": "build",
+        "step": "npm test",
+        "since": null,
+        "wait": "MEMORY",
+        "waitNode": "workstation",
+        "detail": "build/npm test: Waiting: target workstation has 4000 of 10000 MB free"
       }
     },
     {
@@ -278,6 +310,22 @@
         "reason": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches.",
         "predictedStartAt": null,
         "predictedFinishAt": null
+      },
+      "placement": {
+        "targetId": null,
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "wait": "REQUEST",
+        "waitNode": null,
+        "detail": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
       }
     },
     {
@@ -378,6 +426,22 @@
         "reason": null,
         "predictedStartAt": null,
         "predictedFinishAt": null
+      },
+      "placement": {
+        "targetId": null,
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "wait": null,
+        "waitNode": null,
+        "detail": null
       }
     }
   ]

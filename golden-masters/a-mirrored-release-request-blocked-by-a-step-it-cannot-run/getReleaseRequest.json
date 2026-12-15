@@ -164,6 +164,22 @@
       "reason": "Waits for Build: The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": "00000000-0000-4000-8000-000000000001",
+      "node": "workstation",
+      "volume": "HELD",
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "BUILD",
+      "waitNode": null,
+      "detail": "Waits for Build: The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet."
     }
   },
   "checkout": {

@@ -1,0 +1,171 @@
+package queue_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/queue"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+)
+
+// The steps that wait for their lease are in qits-system's order: the
+// higher priority first, then the run that started first, then the oldest
+// turn (qits-3961).
+func TestComputeOrdersNextByPriorityThenRunStart(t *testing.T) {
+	waits := func(id int64, request string, priority, runStart, turn int) queue.Row {
+		r := leased(row(id, request, id*10, 1, "test", "LEASED", turn), "t1", "Waiting: target ws has 0 of 10000 MB free")
+		r.Priority, r.RunStart = priority, at(runStart)
+		return r
+	}
+	rows := []queue.Row{
+		waits(1, "a", 2, 10, 10),
+		waits(2, "b", 4, 50, 90),
+		waits(3, "c", 2, 5, 80),
+		waits(4, "d", 2, 5, 70),
+	}
+	p := queue.Compute(rows, queue.Durations{}, at(100))
+	if got, want := ids(p), []int64{2, 4, 3, 1}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	if pos := p.Places[2].Position; pos == nil || *pos != 1 {
+		t.Fatalf("the higher priority is not first: %v", pos)
+	}
+}
+
+func facts(volumeTarget string) queue.Facts {
+	f := queue.Facts{Names: map[string]string{"t1": "laptop", "t2": "server"}}
+	f.Row = store.ListRequestPlacementsRow{RequestID: "a", WorkKey: ptr("rel-a"), VolumeState: ptr("HELD")}
+	if volumeTarget != "" {
+		f.Row.VolumeTargetID = ptr(volumeTarget)
+	}
+	return f
+}
+
+// A request a step of which runs shows its node, its container and the
+// step, since it started.
+func TestPlacementOfARunningRequest(t *testing.T) {
+	f := facts("t1")
+	f.Row.ContainerID = ptr("c1")
+	f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 6000}
+	r := running(row(4, "a", 10, 1, "test", "RUNNING", 40), 45, "t1")
+	p := queue.Compute([]queue.Row{r}, queue.Durations{}, at(100))
+	got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: queue.WaitTurn})
+	if got.Node == nil || *got.Node != "laptop" || *got.TargetID != "t1" || *got.Volume != "HELD" {
+		t.Fatalf("placement %+v", got)
+	}
+	if *got.ContainerID != "c1" || *got.ContainerState != system.Running || *got.MemoryMB != 6000 || got.RequestedMB != nil {
+		t.Fatalf("container %+v", got)
+	}
+	if *got.StepRunID != 4 || *got.Phase != "build" || *got.Step != "test" || !got.Since.Equal(at(45)) {
+		t.Fatalf("step %+v", got)
+	}
+	if got.Wait != nil || got.Detail != nil {
+		t.Fatalf("a running request waits: %+v", got)
+	}
+}
+
+// What a request whose next step does not run waits for, by what its
+// leases and its step say.
+func TestPlacementOfAWaitingRequest(t *testing.T) {
+	next := leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1", "Waiting: target laptop has 0 of 10000 MB free")
+	behind := row(3, "a", 20, 2, "report", "QUEUED", 90)
+	cases := []struct {
+		name string
+		rows []queue.Row
+		edit func(*queue.Facts)
+		kind string
+		node bool
+	}{
+		{name: "its container grows and waits for memory", rows: []queue.Row{row(2, "a", 20, 1, "test", "LEASED", 90)},
+			edit: func(f *queue.Facts) {
+				f.Row.ContainerID = ptr("c1")
+				f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 1000, RequestedMB: 6000}
+			}, kind: queue.WaitMemory, node: true},
+		{name: "its container waits for a node", rows: []queue.Row{row(2, "a", 20, 1, "test", "LEASED", 90)},
+			edit: func(f *queue.Facts) {
+				f.Row.ContainerID = ptr("c1")
+				f.Container = &system.Use{ID: "c1", State: system.Queued, RequestedMB: 1000, Detail: "target laptop is not connected"}
+			}, kind: queue.WaitNode},
+		{name: "an image build waits for a builder", rows: []queue.Row{next},
+			edit: func(f *queue.Facts) {
+				f.Builds = []system.Use{{ID: "b1", SlotType: "IMAGE_BUILD", State: system.Queued, Detail: "no builder is free"}}
+			}, kind: queue.WaitBuilder},
+		{name: "its step's lease waits for memory", rows: []queue.Row{next}, kind: queue.WaitMemory, node: true},
+		{name: "its step waits for the preparer", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"the preparer runs 2 commands; this one waits for its turn")}, kind: queue.WaitPreparer, node: true},
+		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: queue.WaitTurn},
+		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: queue.WaitStep},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := facts("t1")
+			if c.edit != nil {
+				c.edit(&f)
+			}
+			p := queue.Compute(c.rows, queue.Durations{}, at(100))
+			got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: queue.WaitTurn})
+			if got.Since != nil || got.Wait == nil || got.Step == nil || got.Detail == nil || *got.Detail == "" {
+				t.Fatalf("placement %+v", got)
+			}
+			if *got.Wait != c.kind {
+				t.Fatalf("wait %s, want %s: %s", *got.Wait, c.kind, *got.Detail)
+			}
+			if c.node != (got.WaitNode != nil) || c.node && *got.WaitNode != "laptop" {
+				t.Fatalf("wait node %v, want one: %t", got.WaitNode, c.node)
+			}
+		})
+	}
+}
+
+// A request with no live step waits for what the request says, and for a
+// node to hold its volume when it would build.
+func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
+	f := facts("")
+	f.Row.VolumeState, f.Row.VolumeDetail = ptr("COMMISSIONING"), ptr("every release target holds as many requests as it runs at once")
+	got := queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitBuild, Detail: "Waits for Build."})
+	if *got.Wait != queue.WaitNode || got.Node != nil || got.TargetID != nil || got.Step != nil {
+		t.Fatalf("placement %+v", got)
+	}
+	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitApproval, Detail: "Waits for approval by a person."})
+	if *got.Wait != queue.WaitApproval || *got.Detail != "Waits for approval by a person." {
+		t.Fatalf("placement %+v", got)
+	}
+}
+
+type uses struct {
+	calls int
+	err   error
+}
+
+func (u *uses) Uses(context.Context) ([]system.Use, error) {
+	u.calls++
+	if u.err != nil {
+		return nil, u.err
+	}
+	return []system.Use{{ID: "c1", WorkKey: "rel-a", State: system.Running}}, nil
+}
+
+// qits-system's leases are read once for many reads, and a failed read
+// keeps what was read before.
+func TestReaderKeepsTheLeasesForAWhile(t *testing.T) {
+	now := at(0)
+	u := &uses{}
+	r := &queue.Reader{Leases: u, Now: func() time.Time { return now }}
+	for range 3 {
+		if got := queue.UsesOf(r); len(got) != 1 {
+			t.Fatalf("uses %v", got)
+		}
+	}
+	if u.calls != 1 {
+		t.Fatalf("qits-system asked %d times, want once", u.calls)
+	}
+	now = now.Add(10 * time.Second)
+	u.err = errors.New("down")
+	if got := queue.UsesOf(r); len(got) != 1 || u.calls != 2 {
+		t.Fatalf("uses %v after %d calls", got, u.calls)
+	}
+}

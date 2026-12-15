@@ -208,7 +208,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	co.Platform, co.System = platform, sys
 	// The project-wide step reads name each step's target (qits-3953).
-	rr.Queue = &queue.Reader{DB: pool, Targets: sys, Log: log}
+	rr.Queue = &queue.Reader{DB: pool, Targets: sys, Leases: sys, Log: log}
 	// Every step image and the standing preparer by digest (qits-3377): a
 	// runner never pulls a tag it has again, so a lease or preparer naming
 	// :latest ran a stale image forever.
