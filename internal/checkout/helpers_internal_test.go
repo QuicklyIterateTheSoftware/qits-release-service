@@ -156,7 +156,7 @@ func TestSummaryTailKeepsTheOutputAndTheSummary(t *testing.T) {
 	stored := nonce + ` qits-release-stored: {"type":"go","name":"qits-x","version":"v1","digest":"sha256:` + strings.Repeat("5", 64) + `"}`
 	log := "2026-12-14T10:00:00Z qits-release: warning: image SBOM not submitted\n" + stored + "\n" +
 		"qits-release-publish: {\"artifacts\":[]}\n" + nonce + " qits-release-publish: " + sum + "\n"
-	got := summaryTail(log, "qits-release-publish: ", sum)
+	got := summaryTail(log, "qits-release-publish: ", sum, false)
 	if !strings.Contains(got, "image SBOM not submitted") || strings.Count(got, "qits-release-publish: ") != 1 ||
 		!strings.HasSuffix(got, "\nqits-release-publish: "+sum) {
 		t.Fatalf("%q", got)
@@ -168,19 +168,24 @@ func TestSummaryTailKeepsTheOutputAndTheSummary(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	long := strings.Repeat(strings.Repeat("x", 99)+"\n", 3*maxLogTail/100) + log
-	got = summaryTail(long, "qits-release-publish: ", sum)
+	got = summaryTail(long, "qits-release-publish: ", sum, false)
 	if len(got) > maxLogTail || !strings.HasSuffix(got, "\nqits-release-publish: "+sum) || !strings.Contains(got, "image SBOM not submitted") {
 		t.Fatalf("%d %q", len(got), got[len(got)-200:])
 	}
 	if s, ok := publish.ParseSummary(got); !ok || len(s.Artifacts) != 1 {
 		t.Fatalf("%+v %v", s, ok)
 	}
-	// A summary larger than the bound is kept whole, alone.
+	// The output it cut is marked so (qits-3944).
+	if !strings.HasPrefix(got, earlierCut+"\n") || !logCut(got) {
+		t.Fatalf("%q", got[:200])
+	}
+	// A summary larger than the bound is kept whole, after the mark of the
+	// output it left out.
 	big := `{"artifacts":[` + strings.Repeat(" ", maxLogTail) + `]}`
-	if got := summaryTail(long, "qits-release-publish: ", big); got != "qits-release-publish: "+big {
+	if got := summaryTail(long, "qits-release-publish: ", big, false); got != earlierCut+"\nqits-release-publish: "+big {
 		t.Fatalf("%d", len(got))
 	}
-	if got := summaryTail("", "qits-release-staged: ", "{}"); got != "qits-release-staged: {}" {
+	if got := summaryTail("", "qits-release-staged: ", "{}", false); got != "qits-release-staged: {}" {
 		t.Fatalf("%q", got)
 	}
 }

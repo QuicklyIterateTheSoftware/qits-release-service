@@ -650,10 +650,10 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	// passes, the lease held; past logPatience (exitedLogPatience for a
 	// step that exited 0, whose summary is worth the wait) the lease ends
 	// all the same.
-	var log string
+	var read stepLog
 	var logErr error
 	if needsLog(run, *l.ExitCode) {
-		log, logErr = s.readLog(ctx, l.ID)
+		read, logErr = s.readLog(ctx, l.ID)
 		if logErr != nil && !errors.Is(logErr, system.ErrNoLog) {
 			if run.ExitedAt == nil {
 				run.ExitedAt = ptr(s.now())
@@ -668,6 +668,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			}
 		}
 	}
+	log := read.Tail
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
@@ -693,7 +694,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 				detail = d
 				sum, _ := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
 				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, reports.SummaryPrefix, string(b)))}); err != nil {
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, reports.SummaryPrefix, string(b), read.Cut))}); err != nil {
 					return false, err
 				}
 			}
@@ -704,7 +705,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 			// automation has no summary to prove, and says so.
 			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); logErr == nil && ok {
 				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, automations.SummaryPrefix, string(b)))}); err != nil {
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, automations.SummaryPrefix, string(b), read.Cut))}); err != nil {
 					return false, err
 				}
 			}
@@ -722,7 +723,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 				return false, s.fail(ctx, w, run, FailStep, "it printed no record of what it staged")
 			}
 			b, _ := json.Marshal(staged)
-			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.StagedPrefix, string(b)))}); err != nil {
+			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.StagedPrefix, string(b), read.Cut))}); err != nil {
 				return false, err
 			}
 		}
@@ -737,7 +738,7 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 					return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
 				}
 				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.SummaryPrefix, string(b)))}); err != nil {
+				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.SummaryPrefix, string(b), read.Cut))}); err != nil {
 					return false, err
 				}
 			}
@@ -758,14 +759,16 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
 	}
-	// The tail was read above, before the lease ends and its container goes.
+	// The log was read above, before the lease ends and its container goes.
 	if logErr != nil {
 		why += "; its log cannot be read here (" + logErr.Error() + "); its lease was ended all the same"
 	} else if tail := lastLines(log, 20); tail != "" {
 		why += "; its log ends:\n" + tail
 	}
-	if log != "" {
-		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(logTail(log))}); err != nil {
+	// A failed step keeps its log whole up to a bound, and past it its
+	// head, its tail and every error line between them (qits-3944).
+	if read.Kept != "" {
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(read.Kept)}); err != nil {
 			return false, err
 		}
 	}
@@ -1128,43 +1131,59 @@ const (
 	// maxLogRead bounds one read of a log, all its pages, so a slow runner
 	// holds the pass no longer.
 	maxLogRead = 3 * time.Minute
-	// maxLogTail is the most of a failed step's log kept with its run.
+	// maxLogTail is the most of a log's tail kept with a summary step's
+	// run (a failed step keeps more: maxFailedLog).
 	maxLogTail = 64 << 10
 )
 
 // readLog reads a step's log from the start, page by page, as far as
-// qits-system has it now, and answers the newest part of at most
-// maxLogTail bytes, redacted. A step that exited still has its container,
-// so it is read before its lease ends. qits-system may drop lines at a
-// page boundary (ticket qits-3497).
-func (s *Service) readLog(ctx context.Context, leaseID string) (string, error) {
+// qits-system has it now: its newest part of at most maxLogTail bytes and
+// what a failed step keeps of it (logKeeper), both redacted. A step that
+// exited still has its container, so it is read before its lease ends.
+// qits-system may drop lines at a page boundary (ticket qits-3497).
+func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
 	defer cancel()
 	var b strings.Builder
+	var k logKeeper
+	cut := false
+	done := func(err error) (stepLog, error) {
+		// A read that failed past its first page leaves the rest unread;
+		// one that read nothing keeps nothing.
+		if err != nil && b.Len() > 0 {
+			k.unread = true
+		}
+		raw := b.String()
+		return stepLog{Tail: logTail(raw), Cut: cut || len(raw) > maxLogTail, Kept: k.text()}, err
+	}
 	after := ""
 	for range maxLogPages {
 		p, err := s.System.LogPage(ctx, leaseID, after)
 		if err != nil {
-			return logTail(b.String()), err
+			return done(err)
 		}
 		b.WriteString(p.Text)
+		k.write(p.Text)
 		if b.Len() > 2*maxLogTail {
-			kept := logTail(b.String())
+			kept := rawTail(b.String(), maxLogTail)
 			b.Reset()
 			b.WriteString(kept)
+			cut = true
 		}
 		if !p.Truncated || p.Next == "" || p.Next == after {
-			break
+			return done(nil)
 		}
 		after = p.Next
 	}
-	return logTail(b.String()), nil
+	// More pages than one read follows: the rest stays unread.
+	k.unread, cut = true, true
+	return done(nil)
 }
 
 // logTail is the newest whole lines of log, at most maxLogTail bytes,
 // every bearer redacted, with no NUL byte and nothing that is not UTF-8
 // (store.Text): a step's output is whatever its commands printed.
-func logTail(log string) string { return logTailOf(log, maxLogTail) }
+func logTail(log string) string { return store.Text(rawTail(redact(log), maxLogTail)) }
 
 // summaryTail is what a summary step that succeeded keeps of its log
 // (qits-3939): its output's tail, with every line that carries prefix
@@ -1172,8 +1191,10 @@ func logTail(log string) string { return logTailOf(log, maxLogTail) }
 // bound to the run's nonce: prefix + summary. Its readers take the last
 // prefix line, so they read that one and never a line the step's output
 // merely printed. The output gives way to the summary within maxLogTail:
-// a long output never pushes the summary out.
-func summaryTail(log, prefix, summary string) string {
+// a long output never pushes the summary out. Where output was left out
+// (cut says the log read was already only its tail), a cutLine says so
+// (qits-3944).
+func summaryTail(log, prefix, summary string, cut bool) string {
 	line := prefix + summary
 	lines := strings.Split(log, "\n")
 	kept := lines[:0]
@@ -1182,16 +1203,35 @@ func summaryTail(log, prefix, summary string) string {
 			kept = append(kept, l)
 		}
 	}
-	rest := strings.TrimRight(logTailOf(strings.Join(kept, "\n"), max(maxLogTail-len(line)-1, 0)), "\n")
+	rest := strings.TrimRight(logTailOf(strings.Join(kept, "\n"), max(maxLogTail-len(line)-1, 0), cut), "\n")
 	if rest == "" {
 		return line
 	}
 	return rest + "\n" + line
 }
 
-// logTailOf is logTail at most limit bytes.
-func logTailOf(log string, limit int) string {
+// earlierCut is the cutLine at the start of a log kept as its tail.
+var earlierCut = cutLine("earlier lines")
+
+// logTailOf is logTail at most limit bytes, with a cutLine first when
+// anything was left out: by this cut, or already (cut) by the read. When
+// limit leaves no room for its tail, the cutLine stands alone.
+func logTailOf(log string, limit int, cut bool) string {
 	log = store.Text(redact(log))
+	if !cut && len(log) <= limit {
+		return log
+	}
+	if log == "" {
+		return earlierCut + "\n"
+	}
+	rest := store.Text(rawTail(log, max(limit-len(earlierCut)-1, 0)))
+	return earlierCut + "\n" + rest
+}
+
+// rawTail is the newest whole lines of log, at most limit bytes. A cut
+// with no newline after it may start inside a character: store.Text
+// mends that where it is stored.
+func rawTail(log string, limit int) string {
 	if len(log) <= limit {
 		return log
 	}
@@ -1199,8 +1239,7 @@ func logTailOf(log string, limit int) string {
 	if i := strings.IndexByte(log, '\n'); i >= 0 {
 		log = log[i+1:]
 	}
-	// A cut with no newline after it may start inside a character.
-	return store.Text(log)
+	return log
 }
 
 // tokenQueue is the part of a step token's life kept for its lease's wait

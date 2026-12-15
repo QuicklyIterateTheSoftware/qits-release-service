@@ -266,8 +266,10 @@ type LogPage struct {
 	Text      string `json:"text"`
 	Truncated bool   `json:"truncated"`
 	Next      string `json:"next"`
-	// Source is LEASE (read from qits-system now) or STORED (the tail kept
-	// when the step failed, after its container went).
+	// Source is LEASE (read from qits-system now) or STORED (what was kept
+	// when the step ended, after its container went). A STORED page is
+	// truncated when lines were left out of it, each place marked by a
+	// line of its own (qits-3944); there is no later page to ask for.
 	Source string `json:"source"`
 }
 
@@ -292,7 +294,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		if run.LogTail == nil || after != "" {
 			return LogPage{StepRunID: run.ID, Source: "STORED"}, nil
 		}
-		return LogPage{StepRunID: run.ID, Text: *run.LogTail, Source: "STORED"}, nil
+		return LogPage{StepRunID: run.ID, Text: *run.LogTail, Truncated: logCut(*run.LogTail), Source: "STORED"}, nil
 	}
 	if run.LeaseID == nil {
 		if run.State == StepQueued || run.State == StepStarting {
