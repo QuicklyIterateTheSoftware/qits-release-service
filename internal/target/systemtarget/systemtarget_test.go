@@ -654,3 +654,54 @@ func TestThePreparersAreListedAndResized(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// ranking is a lease client with qits-system-golib's SetLeasePriority
+// (qits-3950): it moves a live lease's request, and answers found=false
+// for one that no longer waits or runs.
+type ranking struct {
+	*fake
+	asked []string
+}
+
+func (r *ranking) SetLeasePriority(_ context.Context, id string, priority int) (leases.Lease, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked = append(r.asked, fmt.Sprintf("%s=%d", id, priority))
+	l, ok := r.leases[id]
+	if !ok || !l.State.Live() {
+		return leases.Lease{}, false, nil
+	}
+	l.Priority = priority
+	return *l, true, nil
+}
+
+// Re-ranking moves the container's lease and never makes one: a lease
+// that is gone answers false and nothing is created. A lease client
+// without the call answers ErrFixed, and nothing is created either.
+func TestReRankingNeverMakesALease(t *testing.T) {
+	ctx := t.Context()
+	r := &ranking{fake: newFake()}
+	tg := New(r, leases.LeaseSpec{})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", Priority: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := tg.Rerank(ctx, c.ID, 5); err != nil || !found || r.leases[c.ID].Priority != 5 {
+		t.Fatalf("found %v, err %v, priority %d", found, err, r.leases[c.ID].Priority)
+	}
+	if _, _, err := r.EndLease(ctx, c.ID, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{c.ID, "lease-404"} {
+		if found, err := tg.Rerank(ctx, id, 1); err != nil || found {
+			t.Fatalf("%s: found %v, err %v", id, found, err)
+		}
+	}
+	if len(r.created) != 1 {
+		t.Fatalf("re-ranking made leases: %+v", r.created)
+	}
+	old := newFake()
+	if _, err := New(old, leases.LeaseSpec{}).Rerank(ctx, "lease-1", 5); !errors.Is(err, target.ErrFixed) || len(old.created) != 0 {
+		t.Fatalf("err %v, created %+v", err, old.created)
+	}
+}

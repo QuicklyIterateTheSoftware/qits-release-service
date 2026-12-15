@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
@@ -146,5 +147,68 @@ func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
 	// A finalized release cannot be withdrawn even by a person.
 	if _, err := s.Withdraw(ctx, repo, second.ID, "too late", person); err == nil {
 		t.Fatalf("expected person withdraw of FINALIZED to fail")
+	}
+}
+
+// A READY request held by an earlier RELEASED request of its repository
+// says so in its detail, naming the holder (qits-3954); once the holder's
+// publish failed it says a person can withdraw it. A pass that changes
+// nothing leaves the detail and updatedAt alone and announces nothing.
+// After a person withdraws the holder, the READY request releases and its
+// detail clears.
+func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
+	env, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	first := toReady(t, s, gh)
+	held := get(t, s, first.ID)
+	if held.State != requests.Released || held.Release.Stage != requests.StagePublishing || held.Version == nil {
+		t.Fatalf("first: %s %+v", held.State, held.Release)
+	}
+	version := *held.Version
+	second := open(t, s, branch(gh, "ticket/qits-2")).Request
+	verdict(t, s, second, requests.VerdictGreen, "")
+	second = evaluate(t, s, second)
+	want := "Waiting for ci-rr-1 (RELEASED " + version + ") to finish publishing before this request can release."
+	got := get(t, s, second.ID)
+	if got.State != requests.Ready || got.Release == nil || got.Release.Stage != requests.StagePlanned || text(got.Detail) != want {
+		t.Fatalf("second held: %s %q %+v", got.State, text(got.Detail), got.Release)
+	}
+	if got.QueuedBehind != nil {
+		t.Fatalf("queuedBehind is the fold queue's, not the release's: %v", *got.QueuedBehind)
+	}
+
+	// The holder's publish fails: the detail says how a person lets it go.
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+	if h := get(t, s, first.ID); h.State != requests.Released || text(h.Release.PublishState) != requests.PhaseFailed {
+		t.Fatalf("first publish: %s %+v", h.State, h.Release)
+	}
+	forceDue(t, s, second.ID)
+	pass(t, s)
+	want += " Its publish failed; a person can withdraw it (qits release-request withdraw --request ci-rr-1) to let this request release."
+	if got = get(t, s, second.ID); got.State != requests.Ready || text(got.Detail) != want {
+		t.Fatalf("second with failed holder: %s %q", got.State, text(got.Detail))
+	}
+
+	// Nothing changed: no write of the request, no state announced.
+	announced := func() int { return len(env.Bus.Of(events.NameStateChanged)) + len(env.Bus.Of(events.NameChanged)) }
+	changes := announced()
+	forceDue(t, s, second.ID)
+	pass(t, s)
+	if again := get(t, s, second.ID); again.UpdatedAt != got.UpdatedAt || text(again.Detail) != want ||
+		announced() != changes {
+		t.Fatalf("a pass that changed nothing churned: %s -> %s", got.UpdatedAt, again.UpdatedAt)
+	}
+
+	// A person withdraws the holder: the held request releases, its detail cleared.
+	person := requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}}
+	if _, err := s.Withdraw(ctx, repo, first.ID, "publish cannot pass", person); err != nil {
+		t.Fatalf("person withdraw failed: %v", err)
+	}
+	forceDue(t, s, second.ID)
+	pass(t, s)
+	if got = get(t, s, second.ID); got.State != requests.Released || got.Detail != nil || got.Version == nil {
+		t.Fatalf("second after withdraw: %s %q %+v", got.State, text(got.Detail), got.Release)
 	}
 }

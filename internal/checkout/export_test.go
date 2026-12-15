@@ -61,3 +61,6 @@ func Barriers(s *Service, ctx context.Context) error { return s.pipe.barriers(ct
 func EndRequest(s *Service, ctx context.Context, requestID string) error {
 	return s.pipe.endRequest(ctx, requestID)
 }
+
+// VolumePatience is volumePatience, for the tests.
+const VolumePatience = volumePatience

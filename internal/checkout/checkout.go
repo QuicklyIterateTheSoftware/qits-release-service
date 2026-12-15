@@ -257,7 +257,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		// the standing release preparer's image digest is kept current.
 		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
 	}
-	phases = append(phases, s.steps, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.steps, s.volumesAnew, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
@@ -420,13 +420,24 @@ func (s *Service) volumes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Requests are admitted in the order they opened (qits-3950): the
-	// oldest owed volume is asked for first, and once every release target
-	// is busy no younger one is asked this pass, so a place that frees goes
-	// to the oldest request that waits.
+	// Requests are admitted by priority, then in the order they opened
+	// (qits-3950): the first owed volume is asked for first, and once every
+	// release target is busy no later one is asked this pass, so a place
+	// that frees goes to the highest-priority, oldest request that waits.
+	ranks := map[string]int{}
+	for _, v := range due {
+		if v.State == VolumeCommissioning {
+			if ranks[v.RequestID], err = s.rank(ctx, v.RequestID); err != nil {
+				return err
+			}
+		}
+	}
 	slices.SortStableFunc(due, func(a, b store.ReleaseVolume) int {
 		if a.State != b.State {
 			return strings.Compare(a.State, b.State)
+		}
+		if ranks[a.RequestID] != ranks[b.RequestID] {
+			return ranks[b.RequestID] - ranks[a.RequestID]
 		}
 		return a.CreatedAt.Compare(b.CreatedAt)
 	})
@@ -450,6 +461,16 @@ func (s *Service) volumes(ctx context.Context) error {
 	return failed.err()
 }
 
+// rank is the request's priority, higher first (requests.Rank), read
+// from its sources now: a change re-ranks its work at once (qits-3950).
+func (s *Service) rank(ctx context.Context, requestID string) (int, error) {
+	sources, err := s.queries().ListSources(ctx, requestID)
+	if err != nil {
+		return 0, err
+	}
+	return requests.Rank(sources), nil
+}
+
 // targetsBusy is the detail of a volume that waits for a place on a
 // release target (qits-3950).
 const targetsBusy = "Every release target runs as many requests as it can at once; this one waits for a place."
@@ -460,6 +481,10 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if !workKeyRule.MatchString(v.WorkKey) {
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
+	}
+	// A volume held before goes first (holdAnew, qits-3956).
+	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
+		return false, err
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
 	if errors.Is(err, system.ErrTargetsBusy) {

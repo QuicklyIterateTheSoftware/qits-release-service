@@ -1,0 +1,15 @@
+-- name: InsertStepMemory :exec
+-- One measured command of a step (qits-3958).
+insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: ListStepMemory :many
+-- A step's newest measured commands, newest first.
+select peak_mb, limit_mb, oom_killed from release_step_memory
+where repo_id = $1 and phase = $2 and step = $3 and owner = $4
+order by id desc
+limit $5;
+
+-- name: SetStepMemorySizing :exec
+-- What the step declares, and how often it ran again at that after an OOM kill.
+update release_step_run set memory_declared_mb = $2, memory_retries = $3 where id = $1;

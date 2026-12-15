@@ -754,6 +754,10 @@ type brokenTarget struct {
 	target.Target
 	mu   sync.Mutex
 	fail map[string]int
+	// unheld, when set, refuses every preparer command of a work key it
+	// names, as a runner refuses one whose volume it made plain
+	// (qits-3956).
+	unheld func(workKey string) bool
 }
 
 // breakNext makes the next n calls of method fail.
@@ -803,6 +807,17 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 	}
 	if err := b.err("RunNotReady"); err != nil {
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
+	}
+	b.mu.Lock()
+	unheld := b.unheld
+	b.mu.Unlock()
+	if unheld != nil && e.WorkKey != "" && unheld(e.WorkKey) {
+		cs, _ := b.Target.Preparers(ctx)
+		for _, c := range cs {
+			if c.ID == id {
+				return target.ExecState{}, fmt.Errorf("%w: the work volume of %s is not held on this target", target.ErrNotReady, e.WorkKey)
+			}
+		}
 	}
 	return b.Target.Run(ctx, id, e)
 }

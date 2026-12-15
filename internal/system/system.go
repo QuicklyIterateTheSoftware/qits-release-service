@@ -60,6 +60,10 @@ type StepLease struct {
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned
 	// IMAGE_BUILD lease instead of a RELEASE lease (qits-3379).
 	ImageBuild *leases.ImageBuild
+	// Priority is the request's (requests.Rank), higher first: qits-system
+	// grants a request's work by it, then by when the request started
+	// (qits-3950).
+	Priority int
 }
 
 // Lease is a step's lease as this service reads it.
@@ -219,6 +223,7 @@ func (c *Client) StartStep(ctx context.Context, l StepLease) (Lease, error) {
 	got, err := c.Leases.CreateLease(ctx, leases.CreateLease{
 		SlotType: slotType, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
 		Spec:          leases.LeaseSpec{Image: l.Image, Env: l.Env, User: l.User},
+		Priority:      l.Priority,
 		ReleaseMemory: leases.ReleaseMB(l.MemoryMB),
 		Repository:    repo,
 		ImageBuild:    l.ImageBuild,
