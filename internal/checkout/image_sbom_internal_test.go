@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 )
@@ -49,7 +51,7 @@ func TestImageSbomsAreTheBuiltDockerfiles(t *testing.T) {
 	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
 	const version = "2026.1214.1"
 	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version,
-		[]string{"qits/project-agent", "qits/projects-daemon"}, "docker")
+		[]string{"qits/project-agent", "qits/projects-daemon"}, "docker", true)
 	if err != nil || len(got) != 2 || got[0].Name != "qits/projects-daemon" || got[1].Name != "qits/project-agent" {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -77,12 +79,12 @@ func TestImageSbomsAreTheBuiltDockerfiles(t *testing.T) {
 	// No Dockerfile, or one naming no upstream: no SBOM, and no error.
 	gh.files = map[string]string{"Dockerfile": "FROM scratch\n"}
 	s.Githost = gh
-	if got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x", "qits/build-images/y"}, ""); err != nil || len(got) != 0 {
+	if got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x", "qits/build-images/y"}, "", true); err != nil || len(got) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	gh.down = true
 	s.Githost = gh
-	if _, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x"}, ""); !errors.Is(err, errUnreachable) {
+	if _, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x"}, "", true); !errors.Is(err, errUnreachable) {
 		t.Fatalf("an unreachable githost: %v", err)
 	}
 }
@@ -99,7 +101,7 @@ func TestAnExportedImageSbomNamesItsPath(t *testing.T) {
 		"Dockerfile":         "FROM golang:1.25\n",
 	}}
 	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
-	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x", "qits/y"}, "")
+	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x", "qits/y"}, "", true)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -150,5 +152,82 @@ func TestOrderImages(t *testing.T) {
 	}
 	if _, why := orderImages([]string{"a", "b", "c"}, map[string][]string{"a": {"b"}, "b": {"a"}}); !strings.Contains(why, "the images a, b are built from each other in a cycle") {
 		t.Fatal(why)
+	}
+}
+
+// shaGithost answers File by commit: files[sha][path]; a sha in down
+// answers every read with an error.
+type shaGithost struct {
+	Githost
+	files map[string]map[string]string
+	down  map[string]bool
+	reads int
+}
+
+func (g *shaGithost) File(_ context.Context, _, sha, p string) (string, error) {
+	g.reads++
+	if g.down[sha] {
+		return "", errors.New("connection refused")
+	}
+	c, ok := g.files[sha][p]
+	if !ok {
+		return "", githost.ErrNotFound
+	}
+	return c, nil
+}
+
+// qits-3949: the SBOMs of a release's images at the repository's earlier
+// versions are each made from the Dockerfile at that version's commit,
+// with the build args that version's build got (release-tools layers the
+// ci-slot of its own version); an image whose Dockerfile is not at an
+// earlier commit is left out, and a githost that stops answering ends the
+// backfill with what is made, failing nothing.
+func TestEarlierImageSbomsAreTheTaggedDockerfiles(t *testing.T) {
+	gh := &shaGithost{files: map[string]map[string]string{
+		"sha2": {
+			"release-tools.Dockerfile": "ARG CI_SLOT_IMAGE\nFROM ${CI_SLOT_IMAGE}\n",
+			"ci-slot/Dockerfile":       "FROM debian:13 AS ci-slot\n",
+		},
+		"sha1": {
+			"release-tools.Dockerfile": "ARG CI_SLOT_IMAGE\nFROM golang:1.24 AS tools\nFROM ${CI_SLOT_IMAGE}\n",
+		},
+	}, down: map[string]bool{"sha0": true}}
+	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
+	names := []string{"qits/build-images/release-tools", "qits/build-images/ci-slot"}
+	got := s.earlierImageSbomsOf(context.Background(), "repo", []earlierRelease{
+		{"2026.1214.2", "sha2"}, {"2026.1214.1", "sha1"}, {"2026.1213.9", "sha0"}, {"2026.1213.8", "sha2"},
+	}, names, "")
+	var made []string
+	for _, e := range got {
+		made = append(made, e.Name+"@"+e.Version)
+	}
+	want := []string{"qits/build-images/ci-slot@2026.1214.2", "qits/build-images/release-tools@2026.1214.2", "qits/build-images/release-tools@2026.1214.1"}
+	if !slices.Equal(made, want) {
+		t.Fatalf("made %v, want %v", made, want)
+	}
+	for _, c := range []struct {
+		i     int
+		purls []string
+	}{
+		{1, []string{"pkg:docker/qits/build-images/release-tools@2026.1214.2", "pkg:docker/registry.qits.example.org/qits/build-images/ci-slot@2026.1214.2"}},
+		{2, []string{"pkg:docker/qits/build-images/release-tools@2026.1214.1", "pkg:docker/golang@1.24", "pkg:docker/registry.qits.example.org/qits/build-images/ci-slot@2026.1214.1"}},
+	} {
+		for _, p := range c.purls {
+			if !strings.Contains(string(got[c.i].Sbom), `"purl":"`+p+`"`) {
+				t.Errorf("%s lacks %s: %s", made[c.i], p, got[c.i].Sbom)
+			}
+		}
+	}
+
+	// The bound: at most publish.ImageBackfillVersions earlier versions are read.
+	gh = &shaGithost{files: map[string]map[string]string{}}
+	s.Githost = gh
+	var many []earlierRelease
+	for i := range publish.ImageBackfillVersions + 10 {
+		many = append(many, earlierRelease{fmt.Sprintf("2026.1201.%d", 1000-i), "sha"})
+	}
+	s.earlierImageSbomsOf(context.Background(), "repo", many, []string{"qits/x"}, "")
+	if gh.reads != 2*publish.ImageBackfillVersions { // release.yml and the Dockerfile per version
+		t.Fatalf("%d reads, want %d", gh.reads, 2*publish.ImageBackfillVersions)
 	}
 }

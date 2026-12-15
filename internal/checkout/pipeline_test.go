@@ -235,6 +235,55 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.until("the new fold is ready", f.all(id, checkout.Ready))
 }
 
+// A request's container holds the memory of its largest step while that
+// step runs: also the container made again for a newer fold (-c2), after
+// the first one already ran steps (qits-3945: rel-qargs-rr-19-c2 ran
+// entity-exposure, 3000 MB, at 0 MB under the checkout's 1 GiB). A
+// container made for a step is asked for that step's memory when it is
+// made.
+func TestARequestContainerHoldsItsLargestStepsMemory(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: entity-exposure\n    memory: 3000\n    timeout: 60\n    script: |\n"+
+		"      while [ ! -f /workspace/go ]; do sleep 0.05; done\n")
+	r, _ := f.folded()
+	gate := filepath.Join(f.sys.volume, "go")
+	holds := func(ref string) {
+		t.Helper()
+		f.until("entity-exposure runs in "+ref, func() bool {
+			cs := requestContainers(tgt)
+			return f.stepIs(r.ID, "entity-exposure", checkout.StepRunning)() && len(cs) > 0 &&
+				cs[len(cs)-1].State == target.Running
+		})
+		specs := tgt.Specs()
+		if last := specs[len(specs)-1]; !strings.HasSuffix(last.OwnerRef, ref) {
+			t.Fatalf("entity-exposure runs in %s, not %s", last.OwnerRef, ref)
+		}
+		cs := requestContainers(tgt)
+		if c := cs[len(cs)-1]; c.RequestedMB < 3000 || c.GrantedMB < 3000 {
+			t.Fatalf("%s runs entity-exposure holding %d MB (asked %d)", ref, c.GrantedMB, c.RequestedMB)
+		}
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.until("the request is ready", f.all(r.ID, checkout.Ready))
+		if err := os.Remove(gate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds("-c1")
+	f.pass()
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	holds("-c2")
+	for _, s := range tgt.Specs() {
+		if s.MemoryMB != 0 && s.MemoryMB < 3000 {
+			t.Fatalf("%s was made asking for %d MB", s.OwnerRef, s.MemoryMB)
+		}
+	}
+}
+
 // A request's container queued for a target is not timed out either.
 func TestAQueuedContainerIsNotTimedOut(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "true")

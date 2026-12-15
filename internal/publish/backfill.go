@@ -79,6 +79,12 @@ func calverNewer(a, b string) int {
 	return 0
 }
 
+// ReleasedBefore says whether v and current are release versions and v is
+// the older (qits-3949).
+func ReleasedBefore(v, current string) bool {
+	return calverRule.MatchString(v) && calverRule.MatchString(current) && calverNewer(v, current) > 0
+}
+
 // storedVersion is one version of a package in the store: the release
 // version the SBOM is keyed by, and the Go module version for a Go module.
 type storedVersion struct{ version, goVersion string }

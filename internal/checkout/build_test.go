@@ -532,7 +532,9 @@ func TestAStepsLog(t *testing.T) {
 	}
 }
 
-// A long log keeps its newest whole lines, at most 64 KiB.
+// A long log of a failed step keeps its head and its newest whole lines,
+// at most 512 KiB, with a line where the rest was left out, and reads as
+// truncated (qits-3944).
 func TestALongLogKeepsItsTail(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
@@ -545,7 +547,8 @@ func TestALongLogKeepsItsTail(t *testing.T) {
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: pages}
 	f.exit(r.ID, checkout.KindFold, "build", 1, false)
 	tail := text(f.run(s).LogTail)
-	if len(tail) > 64<<10 || len(tail) < 60<<10 || !strings.HasPrefix(tail, "x") {
+	if len(tail) > 513<<10 || len(tail) < 500<<10 || !strings.HasPrefix(tail, "x") ||
+		!strings.Contains(tail, " lines cut here] …\n") || !strings.HasSuffix(tail, "the rest of the log, unread, cut here] …\n") {
 		t.Fatalf("%d bytes", len(tail))
 	}
 	// 16 pages at most are read.
@@ -557,6 +560,11 @@ func TestALongLogKeepsItsTail(t *testing.T) {
 	}
 	if n != 16 {
 		t.Fatalf("%d pages read", n)
+	}
+	// What was left out shows: the stored log reads as truncated.
+	f.sys.logErr = system.ErrNoLog
+	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || !p.Truncated {
+		t.Fatalf("%+v %v", p.Truncated, err)
 	}
 }
 

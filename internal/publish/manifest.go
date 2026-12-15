@@ -63,6 +63,11 @@ type Manifest struct {
 	// submits for each (qits-3934): the service built them from the tag's
 	// Dockerfiles. The images themselves are pushed by the build lease.
 	Images []ImageSbom `json:"images,omitempty"`
+	// EarlierImages are the SBOMs of those images at the repository's
+	// earlier released versions (qits-3949), told the publish step only:
+	// it submits each one the store holds none for. A publish step from
+	// before qits-3949 ignores them.
+	EarlierImages []EarlierImageSbom `json:"earlierImages,omitempty"`
 }
 
 // Artifact is one package of the release.
@@ -655,6 +660,11 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 		if !imageNameRule.MatchString(img.Name) || len(img.Sbom) == 0 || len(img.Sbom) > maxImageSbom ||
 			img.Path != "" && (img.Path == "." || !cleanPath(img.Path) || !strings.HasSuffix(img.Path, ".json")) {
 			return m, fmt.Errorf("the manifest names an image SBOM a step is not told: %q", img.Name)
+		}
+	}
+	for _, e := range m.EarlierImages {
+		if !imageNameRule.MatchString(e.Name) || !calverRule.MatchString(e.Version) || len(e.Sbom) == 0 || len(e.Sbom) > maxImageSbom {
+			return m, fmt.Errorf("the manifest names an earlier image SBOM a step is not told: %q %q", e.Name, e.Version)
 		}
 	}
 	ids := map[string]bool{}

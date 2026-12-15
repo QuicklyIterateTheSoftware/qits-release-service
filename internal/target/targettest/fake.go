@@ -135,9 +135,11 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	case f.Hold:
 		state = target.Starting
 	}
-	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
+	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot, RequestedMB: max(s.MemoryMB, 0)},
+		false, s.WorkKey, s.OwnerRef)
 	b.env = s.Env
 	f.byRef[s.OwnerRef] = b.ID
+	f.grant()
 	return b.Container, nil
 }
 

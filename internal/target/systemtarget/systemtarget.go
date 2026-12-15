@@ -1,8 +1,9 @@
 // Package systemtarget is target.Target on qits-system's leases API
 // (qits-system-golib leases, qits-3601): the standing release preparer is
 // the RELEASE lease qits-system keeps per target from one spec (PUT
-// /release-preparer), a request's container is a RELEASE lease of 0 MB
-// that is resized in place, and a command is an exec in either.
+// /release-preparer), a request's container is a RELEASE lease of the
+// memory of the commands it is made for, resized in place, and a command
+// is an exec in either.
 //
 // What does not map one to one:
 //   - An exec's id is qits-system's. The caller's id rides as the start's
@@ -291,11 +292,12 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	return containerOf(l, PreparerRoot), nil
 }
 
-// Start asks for a request's lease of 0 MB, or answers the live one of its
-// owner ref.
+// Start asks for a request's lease of s.MemoryMB (qits-system sets its
+// limit to that many MB, or to its checkout limit for 0), or answers the
+// live one of its owner ref.
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
-	zero := 0
-	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &zero,
+	mb := max(s.MemoryMB, 0)
+	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &mb,
 		ProjectID: s.ProjectID, Repository: system.LeaseRepository(s.ProjectID, s.Repository),
 		Spec: leases.LeaseSpec{Image: s.Image, User: s.User, Env: s.Env}}
 	l, err := t.L.CreateLease(ctx, req)
@@ -373,7 +375,30 @@ func containerOf(l leases.Lease, root string) target.Container {
 		// A queued lease holds nothing of what it asks for.
 		c.GrantedMB = 0
 	}
+	if l.State == leases.StateRunning && l.Role != leases.RolePreparer && c.GrantedMB > 0 {
+		c.GrantedMB = min(c.GrantedMB, appliedMB(l))
+	}
 	return c
+}
+
+// appliedMB is the release memory a running request lease's container is
+// limited to now: the limit its runner last applied and reported, in MB as
+// qits-system writes it (<MB>m, MiB). 0 until the runner reported one.
+//
+// qits-system grants a resize in its own store at once (or when its pool
+// has room) and the runner applies it to the container with docker update
+// seconds later. Counted at the grant, a command started under the old
+// limit: on target 983a0438 at 2026-12-15 01:21:20Z rel-qargs-rr-19-c2
+// started entity-exposure (3000 MB) in a container still limited to the
+// checkout's 1 GiB, and the kernel killed its go compile six times before
+// the runner set 6000m at 01:21:37Z; at 01:21:53Z another command started
+// 2 s before its 3000m landed (qits-3945). Only what the container is
+// limited to counts as granted.
+func appliedMB(l leases.Lease) int {
+	if l.MemoryLimitBytes == nil || *l.MemoryLimitBytes <= 0 {
+		return 0
+	}
+	return int(*l.MemoryLimitBytes / (1 << 20))
 }
 
 // execKey is the start key of the caller's id: the id itself when

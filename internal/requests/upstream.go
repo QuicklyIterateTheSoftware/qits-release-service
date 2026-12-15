@@ -33,7 +33,7 @@ import (
 // upstreamGate reads the gate for r, whose fold's verdict is v.
 func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *store.ReleaseBuildVerdict) (Gate, error) {
 	if v != nil && v.State != VerdictWaiting {
-		return Gate{GatePassed, "The build started; upstream releases no longer hold it."}, nil
+		return Gate{State: GatePassed, Detail: "The build started; upstream releases no longer hold it."}, nil
 	}
 	q := s.queries()
 	candidates, err := q.ListProjectRequestsInStates(ctx, store.ListProjectRequestsInStatesParams{ProjectID: r.ProjectID, States: []string{Folded, Ready}})
@@ -45,7 +45,10 @@ func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *s
 		return Gate{}, err
 	}
 	own := repoNames(r)
-	var holding, unknown, overridden []string
+	// holding and overridden carry qualified ids, the upstreamRequestId an
+	// override takes (Override resolves an id or a qualified id); the
+	// detail adds who overrode. Candidates come in created_at, id order.
+	var holding, unknown, overridden, overriders []string
 	for _, c := range candidates {
 		if c.RepoID == r.RepoID {
 			continue
@@ -70,20 +73,21 @@ func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *s
 			continue
 		}
 		if i := slices.IndexFunc(overrides, func(o store.ReleaseUpstreamOverride) bool { return o.UpstreamRequestID == c.ID }); i >= 0 {
-			overridden = append(overridden, c.QualifiedID+" ("+overrides[i].DecidedBy+")")
+			overridden = append(overridden, c.QualifiedID)
+			overriders = append(overriders, c.QualifiedID+" ("+overrides[i].DecidedBy+")")
 			continue
 		}
 		holding = append(holding, c.QualifiedID)
 	}
 	switch {
 	case len(holding) > 0:
-		return Gate{GatePending, "Waiting for upstream releases: " + strings.Join(holding, ", ") + "."}, nil
+		return Gate{State: GatePending, Detail: "Waiting for upstream releases: " + strings.Join(holding, ", ") + ".", Checks: holding}, nil
 	case len(unknown) > 0:
-		return Gate{GateUnknown, "Requests in flight whose dependencies cannot be read, so they do not hold this one: " + strings.Join(unknown, ", ") + "."}, nil
+		return Gate{State: GateUnknown, Detail: "Requests in flight whose dependencies cannot be read, so they do not hold this one: " + strings.Join(unknown, ", ") + "."}, nil
 	case len(overridden) > 0:
-		return Gate{GatePassed, "Overridden: " + strings.Join(overridden, ", ") + "."}, nil
+		return Gate{State: GatePassed, Detail: "Overridden: " + strings.Join(overriders, ", ") + ".", Checks: overridden}, nil
 	}
-	return Gate{GatePassed, "No upstream release is in flight."}, nil
+	return Gate{State: GatePassed, Detail: "No upstream release is in flight."}, nil
 }
 
 // inFlight says whether c is in flight: READY, or its build runs.

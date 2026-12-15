@@ -33,7 +33,7 @@ func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v 
 		for _, row := range gates {
 			if row.Kind == g.kind {
 				v.QualityGates = append(v.QualityGates, QualityGateView{Kind: g.kind, Label: g.label, Position: g.position,
-					State: row.State, Detail: row.Detail, Checks: []string{}})
+					State: row.State, Detail: row.Detail, Checks: checksOf(row)})
 			}
 		}
 	}
@@ -79,4 +79,12 @@ func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v 
 		v.ApprovalRequirements = append(v.ApprovalRequirements, rv)
 	}
 	return nil
+}
+
+// checksOf is a stored gate's checks, never null on the wire.
+func checksOf(row store.ReleaseGate) []string {
+	if row.Checks == nil {
+		return []string{}
+	}
+	return row.Checks
 }

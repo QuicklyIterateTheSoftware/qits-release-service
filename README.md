@@ -702,7 +702,9 @@ from `internal/contracts`:
     makes it, through its own API against the test's githost, as a person's sign-in that also holds
     `qits:system`: a branch to open a request with (and a repository without a short slug, 409), a
     folded request with two branches (its reads, its sources' writes, withdraw, the deploy hold, a
-    thread, and the 409s of an upstream override and a publish rerun), a request waiting for a
+    thread, and the 409s of an upstream override and a publish rerun), a request held by a building upstream
+    request (its override) and the same request with its gates read (its upstream gate PENDING,
+    the upstream's qualified id its one check), a request waiting for a
     person's approval, one with a review thread and one with that thread resolved (opened again),
     one carrying a dependency bump with a failed automation, a pipeline runner's build, and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an

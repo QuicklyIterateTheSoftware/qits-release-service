@@ -98,11 +98,11 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 	why := fmt.Sprintf("it ran longer than its limit of %d s", int64(limit/time.Second))
 	// Its log so far, read while the container is still there.
 	tail := ""
-	if log, err := s.readLog(ctx, l.ID); err == nil && log != "" {
-		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(logTail(log))}); err != nil {
+	if read, err := s.readLog(ctx, l.ID); err == nil && read.Kept != "" {
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(read.Kept)}); err != nil {
 			return err
 		}
-		if t := lastLines(log, 20); t != "" {
+		if t := lastLines(read.Tail, 20); t != "" {
 			tail = "; its log ends:\n" + t
 		}
 	}

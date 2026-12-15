@@ -173,6 +173,47 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) (R
 	return i, err
 }
 
+const listEarlierPublishedReleases = `-- name: ListEarlierPublishedReleases :many
+select rr.version, rr.release_sha from release_release rr join release_request r on r.id = rr.request_id
+where r.repo_id = $1 and rr.publish_state = 'PASSED' and rr.version <> $2 and rr.release_sha is not null
+order by rr.tagged_at desc nulls last, rr.id desc
+limit $3
+`
+
+type ListEarlierPublishedReleasesParams struct {
+	RepoID  string
+	Version string
+	MaxRows int32
+}
+
+type ListEarlierPublishedReleasesRow struct {
+	Version    string
+	ReleaseSha *string
+}
+
+// The versions of a repository whose publish passed, other than @version,
+// newest first, with the commit each tagged: the earlier releases whose
+// images the SBOM backfill makes SBOMs for (qits-3949).
+func (q *Queries) ListEarlierPublishedReleases(ctx context.Context, arg ListEarlierPublishedReleasesParams) ([]ListEarlierPublishedReleasesRow, error) {
+	rows, err := q.db.Query(ctx, listEarlierPublishedReleases, arg.RepoID, arg.Version, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierPublishedReleasesRow
+	for rows.Next() {
+		var i ListEarlierPublishedReleasesRow
+		if err := rows.Scan(&i.Version, &i.ReleaseSha); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInFlightReleasesOfRepository = `-- name: ListInFlightReleasesOfRepository :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at from release_request r where r.repo_id = $1 and r.id <> $2
   and (r.state = 'RELEASED' or exists (select 1 from release_release rr

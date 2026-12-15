@@ -40,7 +40,10 @@ const (
 	stateMissing      = "no release request with the given id"
 	stateNoDelivery   = "a branch with no delivery"
 	stateUpstreamHeld = "a release request held by an upstream request"
-	statePipeline     = "a release request whose build ran as a pipeline"
+	// The same request with its gates read: its upstream gate PENDING,
+	// listing the upstream request as its one check (qits-3942).
+	stateUpstreamWaiting = "a release request waiting for an upstream request"
+	statePipeline        = "a release request whose build ran as a pipeline"
 	// The pipeline's request folded again after its release failed
 	// (qits-3929): its builds by fold.
 	stateRefolded = "a release request folded again after its release failed"
@@ -120,17 +123,14 @@ func (s *states) flows() map[string]func() params {
 			return params{"branch": branchA}
 		},
 		stateUpstreamHeld: func() params {
-			s.repository(shortSlug)
-			s.env.Githost.AddRepository(testkit.Repo{ID: upstreamRepoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: upstreamRepoName, ShortSlug: upstreamShortSlug})
-			s.env.Deps.Requests.Downstream = staticDownstream{upstreamRepoID: {repoName}}
-			s.env.Githost.Push(upstreamRepoID, branchA)
-			upAsked := s.call("POST", "/release/api/repositories/"+upstreamRepoID+"/release-requests", `{"branch":"`+branchA+`"}`)
-			upReq, _ := upAsked["request"].(map[string]any)
-			upID, upQID, upSHA := upReq["id"].(string), upReq["qualifiedId"].(string), upReq["mergedSha"].(string)
-			s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
-				upID, upSHA, requests.VerdictRunning, at, at)
-			id, _ := s.open(branchA)
-			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "upstreamRequestId": upQID}
+			return s.upstreamHeld()
+		},
+		stateUpstreamWaiting: func() params {
+			p := s.upstreamHeld()
+			if err := s.env.Deps.Requests.Evaluate(context.Background(), p["requestId"].(string)); err != nil {
+				s.t.Fatal(err)
+			}
+			return p
 		},
 		statePipeline: func() params {
 			s.pipeline()
@@ -185,6 +185,22 @@ func (s *states) refolded() {
 		"Main moved since the fold: the request folds again.", instant(-470), instant(-460))
 	s.exec(`insert into release_pipeline (id, request_id, worktree_id, generation, sha, created_at) values (2, $1, $2, 1, $3, $4)`,
 		requestID, foldWorktree, earlierSHA, instant(-590))
+}
+
+// upstreamHeld is a folded request whose upstream request, csl-rr-1 of
+// upstreamRepoID, is building; its gates are not read yet.
+func (s *states) upstreamHeld() params {
+	s.repository(shortSlug)
+	s.env.Githost.AddRepository(testkit.Repo{ID: upstreamRepoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: upstreamRepoName, ShortSlug: upstreamShortSlug})
+	s.env.Deps.Requests.Downstream = staticDownstream{upstreamRepoID: {repoName}}
+	s.env.Githost.Push(upstreamRepoID, branchA)
+	upAsked := s.call("POST", "/release/api/repositories/"+upstreamRepoID+"/release-requests", `{"branch":"`+branchA+`"}`)
+	upReq, _ := upAsked["request"].(map[string]any)
+	upID, upQID, upSHA := upReq["id"].(string), upReq["qualifiedId"].(string), upReq["mergedSha"].(string)
+	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+		upID, upSHA, requests.VerdictRunning, at, at)
+	id, _ := s.open(branchA)
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "upstreamRequestId": upQID}
 }
 
 // requestPath is the path of request id of the repository; "" the

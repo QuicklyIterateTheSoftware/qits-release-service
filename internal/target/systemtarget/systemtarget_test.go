@@ -51,9 +51,12 @@ func (f *fake) CreateLease(_ context.Context, req leases.CreateLease) (leases.Le
 	}
 	f.created = append(f.created, req)
 	f.n++
-	zero := 0
+	mb := 0
+	if req.ReleaseMemory != nil {
+		mb = *req.ReleaseMemory
+	}
 	l := &leases.Lease{ID: fmt.Sprintf("lease-%d", f.n), OwnerRef: req.OwnerRef, WorkKey: req.WorkKey, State: leases.StateQueued,
-		TargetID: "t-1", ReleaseMemory: &zero, Spec: &req.Spec}
+		TargetID: "t-1", ReleaseMemory: &mb, Spec: &req.Spec}
 	f.leases[l.ID] = l
 	return *l, nil
 }
@@ -561,5 +564,54 @@ func TestPreparerImagePinAndRefresh(t *testing.T) {
 	if err != nil || c.State != target.Running || f.puts != putsBefore || f.preparer.Spec.Image != imgD3 {
 		t.Fatalf("replica downgraded or failed to adopt D3: c=%+v err=%v puts=%d->%d spec=%+v",
 			c, err, putsBefore, f.puts, f.preparer.Spec)
+	}
+}
+
+// A request's container asks for the memory of the commands it is made
+// for, and counts as granted only what its runner has limited it to
+// (qits-3945: rel-qargs-rr-19-c2 ran entity-exposure, 3000 MB, under the
+// checkout's 1 GiB because the grant counted before docker update).
+func TestARequestLeaseAsksForItsLargestStepAndCountsTheAppliedLimit(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-qargs-rr-19-c2", WorkKey: "rel-qargs-rr-19", Image: "img", MemoryMB: 3000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.created[0].ReleaseMemory; got == nil || *got < 3000 {
+		t.Fatalf("the c2 lease asked for %v MB", got)
+	}
+	if c.RequestedMB < 3000 || c.GrantedMB != 0 {
+		t.Fatalf("a queued lease: %+v", c)
+	}
+	l := f.leases[c.ID]
+	l.State = leases.StateRunning
+	// Granted in qits-system's store, still limited to the checkout's 1 GiB.
+	gib := int64(1 << 30)
+	l.MemoryLimitBytes = &gib
+	if got, err := tg.Get(ctx, c.ID); err != nil || got.GrantedMB != 1024 || got.RequestedMB != 3000 {
+		t.Fatalf("a grant its runner has not applied counts: %+v %v", got, err)
+	}
+	l.MemoryLimitBytes = nil
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 0 {
+		t.Fatalf("a grant with no limit reported counts: %+v", got)
+	}
+	applied := int64(3000) << 20
+	l.MemoryLimitBytes = &applied
+	got, err := tg.Get(ctx, c.ID)
+	if err != nil || got.GrantedMB < 3000 || appliedMB(*l) < 3000 {
+		t.Fatalf("the applied limit: %+v %v", got, err)
+	}
+	// Grown to 6000 in the store, the container still limited to 3000.
+	six := 6000
+	l.ReleaseMemory = &six
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 {
+		t.Fatalf("a growth its runner has not applied: %+v", got)
+	}
+	// A lease asked for no memory is no grant to wait for.
+	z, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img"})
+	if err != nil || *f.created[1].ReleaseMemory != 0 || z.GrantedMB != 0 {
+		t.Fatal(z, err)
 	}
 }

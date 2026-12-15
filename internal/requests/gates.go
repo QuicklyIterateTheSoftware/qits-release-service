@@ -177,7 +177,7 @@ func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 	}
 	g, err := s.automations().Gate(ctx, r, sha)
 	if err != nil {
-		g = Gate{GatePending, "The automations cannot be read now: " + clip(err.Error())}
+		g = Gate{State: GatePending, Detail: "The automations cannot be read now: " + clip(err.Error())}
 	}
 	f.automation = g
 	if f.verdict, err = verdictAt(ctx, s.queries(), r.ID, sha); err != nil {
@@ -209,7 +209,7 @@ func (s *Service) decide(ctx context.Context, q *store.Queries, r store.ReleaseR
 		KindAutomations: f.automation,
 		KindUpstream:    f.upstream,
 		KindBuild:       buildGate(f.verdict, sha),
-		KindApproval:    {GatePending, "Waits for the gates before it."},
+		KindApproval:    {State: GatePending, Detail: "Waits for the gates before it."},
 	}
 	after := r
 	wait := func(detail string) store.ReleaseRequest {
@@ -238,7 +238,7 @@ func (s *Service) decide(ctx context.Context, q *store.Queries, r store.ReleaseR
 	}
 	for kind, g := range gates {
 		if err := q.UpsertGate(ctx, store.UpsertGateParams{RequestID: r.ID, Sha: sha, Kind: kind, State: g.State,
-			Detail: ptr(clip(g.Detail)), UpdatedAt: at}); err != nil {
+			Detail: ptr(clip(g.Detail)), UpdatedAt: at, Checks: g.Checks}); err != nil {
 			return r, err
 		}
 	}
@@ -261,7 +261,7 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 	case build.State != GatePassed:
 		return wait(build.Detail)
 	case f.reqsErr != nil:
-		gates[KindApproval] = Gate{GatePending, "The approval requirements are read once the githost answers."}
+		gates[KindApproval] = Gate{State: GatePending, Detail: "The approval requirements are read once the githost answers."}
 		return wait("Waiting for the githost to read the approval requirements of " + short(sha) + ".")
 	}
 	decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: sha})
@@ -292,7 +292,7 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 		if st.state == ApprovalWaiting {
 			why = st.open() + "; " + why
 		}
-		gates[KindApproval] = Gate{GatePending, "Waiting for approval: " + why + "."}
+		gates[KindApproval] = Gate{State: GatePending, Detail: "Waiting for approval: " + why + "."}
 		return wait("Waiting for approval of " + short(sha) + ": " + why)
 	}
 	if st.state == ApprovalWaiting {
@@ -317,20 +317,20 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 // buildGate is the build verdict of the fold as a gate.
 func buildGate(v *store.ReleaseBuildVerdict, sha string) Gate {
 	if v == nil {
-		return Gate{GatePending, "Waiting for the build of " + short(sha) + " to start."}
+		return Gate{State: GatePending, Detail: "Waiting for the build of " + short(sha) + " to start."}
 	}
 	detail := text(v.Detail)
 	switch v.State {
 	case VerdictGreen:
-		return Gate{GatePassed, "The build of " + short(sha) + " passed."}
+		return Gate{State: GatePassed, Detail: "The build of " + short(sha) + " passed."}
 	case VerdictRed:
-		return Gate{GateFailed, "The build of " + short(sha) + " failed (" + text(v.Reason) + "): " + detail}
+		return Gate{State: GateFailed, Detail: "The build of " + short(sha) + " failed (" + text(v.Reason) + "): " + detail}
 	case VerdictBlocked:
-		return Gate{GatePending, "The build of " + short(sha) + " is blocked: " + detail}
+		return Gate{State: GatePending, Detail: "The build of " + short(sha) + " is blocked: " + detail}
 	case VerdictRunning:
-		return Gate{GatePending, "Building " + short(sha) + "."}
+		return Gate{State: GatePending, Detail: "Building " + short(sha) + "."}
 	}
-	return Gate{GatePending, "Waiting for the build of " + short(sha) + " to start: " + detail}
+	return Gate{State: GatePending, Detail: "Waiting for the build of " + short(sha) + " to start: " + detail}
 }
 
 // saveState stores the request's state and detail when they changed, and
@@ -432,7 +432,7 @@ func (st standing) openReqs() []Requirement {
 func (st standing) gate() Gate {
 	switch st.state {
 	case ApprovalNotRequired:
-		return Gate{GatePassed, "No approval is required."}
+		return Gate{State: GatePassed, Detail: "No approval is required."}
 	case ApprovalApproved:
 		var by []string
 		for _, r := range st.reqs {
@@ -440,11 +440,11 @@ func (st standing) gate() Gate {
 				by = append(by, d.Actor)
 			}
 		}
-		return Gate{GatePassed, "Approved by " + strings.Join(by, ", ") + "."}
+		return Gate{State: GatePassed, Detail: "Approved by " + strings.Join(by, ", ") + "."}
 	case ApprovalDeclined:
-		return Gate{GateFailed, st.declined}
+		return Gate{State: GateFailed, Detail: st.declined}
 	}
-	return Gate{GatePending, "Waiting for approval: " + st.open()}
+	return Gate{State: GatePending, Detail: "Waiting for approval: " + st.open()}
 }
 
 // authorsOf are the request's authors: who added its branches (Java
