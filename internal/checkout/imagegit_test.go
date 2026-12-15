@@ -55,8 +55,8 @@ func TestAReleaseImageBuildsFromGitAtTheReleaseCommit(t *testing.T) {
 		!strings.HasSuffix(ib.Image, "/qits/a:"+relVersion) || !ib.CacheInline || ib.BuildArgs["QITS_DOMAIN"] == "" {
 		t.Fatalf("%+v\n%+v", l, ib)
 	}
-	if l.WorkKey == "" {
-		t.Fatalf("the lease keeps its request's work key, for whose release it is: %+v", l)
+	if l.WorkKey != "" {
+		t.Fatalf("a from-git lease carries no work key, or qits-system pins it to the volume: %+v", l)
 	}
 	if l.Env[checkout.GitURLEnv] != wantURL || l.Env[checkout.GitShaEnv] != sha || l.Env[checkout.GitTokenEnv] == "" {
 		t.Fatalf("git context %q %q, want %q %q", l.Env[checkout.GitURLEnv], l.Env[checkout.GitShaEnv], wantURL, sha)
@@ -89,6 +89,9 @@ func TestAQitsSystemThatRefusesGitBuildsGetsTheWorktreeBuild(t *testing.T) {
 	if l.Env["QITS_IMAGE_BUILD_REGISTRY_AUTH"] == "" {
 		t.Fatalf("no registry auth: %+v", l.Env)
 	}
+	if !strings.HasPrefix(l.WorkKey, "rel-") {
+		t.Fatalf("the worktree build needs the request's volume, got work key %q: %+v", l.WorkKey, l)
+	}
 }
 
 // An export writes into the worktree, so it never builds from git; a check
@@ -108,10 +111,10 @@ func TestAnExportBuildsFromTheWorktreeAndACheckFromGit(t *testing.T) {
 	if len(ls) != 2 {
 		t.Fatalf("%d leases", len(ls))
 	}
-	if ls[0].Repository != "x" || ls[0].ImageBuild.Worktree != "" || ls[0].Env[checkout.GitShaEnv] != b.Sha {
+	if ls[0].Repository != "x" || ls[0].ImageBuild.Worktree != "" || ls[0].Env[checkout.GitShaEnv] != b.Sha || ls[0].WorkKey != "" {
 		t.Fatalf("check: %+v %+v", ls[0], ls[0].ImageBuild)
 	}
-	if ls[1].Repository != "" || ls[1].ImageBuild.Worktree != b.Worktree || ls[1].Env[checkout.GitShaEnv] != "" {
+	if ls[1].Repository != "" || ls[1].ImageBuild.Worktree != b.Worktree || ls[1].Env[checkout.GitShaEnv] != "" || ls[1].WorkKey != b.WorkKey {
 		t.Fatalf("export: %+v %+v", ls[1], ls[1].ImageBuild)
 	}
 }

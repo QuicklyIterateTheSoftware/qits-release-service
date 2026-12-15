@@ -740,7 +740,7 @@ shows in `publishState` and `publishDetail`. The standing builder is `NoImageBui
 until qits-system offers the lease and a client for it replaces it.
 
 **The context comes from the git host** (qits-3952). A check and a push build the release commit
-itself: the lease names the repository, and its spec names the address
+itself: the lease names the repository and carries no work key, and its spec names the address
 (`QITS_IMAGE_BUILD_GIT_URL`), the commit (`QITS_IMAGE_BUILD_GIT_SHA`) and the lease's own token
 (`QITS_IMAGE_BUILD_GIT_TOKEN`), and no worktree. The runner fetches that one commit into the build
 container's `/tmp` and builds there with the same context, Dockerfile, args and cache. The request's
@@ -749,7 +749,7 @@ and release memory, and a burst of builds runs on every target at once. Two buil
 worktree and so run on the volume's target: an export (it writes into the worktree), and every build
 of a commit with a `.gitmodules` (its submodules, and what the steps built in them, are only in the
 worktree). A qits-system that refuses a repository on an image build (one from before qits-3952)
-gets the worktree build instead.
+gets the worktree build instead, and that lease carries the request's work key again.
 
 `SystemImageBuilds` keeps each image's outcome in Postgres (`release_image_build`, qits-3882): its
 lease, its push credential, its state and the pushed digest, per request, version, generation and
