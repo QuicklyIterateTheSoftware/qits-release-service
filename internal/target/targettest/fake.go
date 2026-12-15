@@ -48,6 +48,12 @@ type Fake struct {
 	// A Resize past what is free is granted later, oldest ask first, as
 	// qits-system grants it; one past Capacity is refused.
 	Capacity int
+	// KeepMB turns on qits-system's run order (qits-3950): asks go by
+	// their request's start (its first container), the preparer's by the
+	// oldest request's, then by ask time; and a request with a live
+	// container keeps max(its peak, KeepMB) less what it holds, which no
+	// request that started after it may take. 0 is plain ask order.
+	KeepMB int
 	// FixedPreparer is an older qits-system: the preparer's memory is
 	// fixed and a Resize of it is target.ErrFixed.
 	FixedPreparer bool
@@ -85,6 +91,10 @@ type Fake struct {
 	// other is memory held for something else (Take); seq orders the asks
 	// that wait; mostTaken is the most ever held.
 	other, seq, mostTaken int
+	// started and peak are each request's start and the most one of its
+	// containers held (KeepMB).
+	started map[string]int
+	peak    map[string]int
 }
 
 type box struct {
@@ -160,6 +170,13 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 		state = target.Starting
 	}
 	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
+	if f.started == nil {
+		f.started, f.peak = map[string]int{}, map[string]int{}
+	}
+	if _, ok := f.started[s.WorkKey]; !ok {
+		f.seq++
+		f.started[s.WorkKey] = f.seq
+	}
 	b.env = s.Env
 	b.limitMB = s.LimitMB
 	if f.memory > 0 && state == target.Running {
@@ -254,14 +271,62 @@ func (f *Fake) grant() {
 			waiting = append(waiting, b)
 		}
 	}
-	sort.Slice(waiting, func(i, j int) bool { return waiting[i].askedAt < waiting[j].askedAt })
+	sort.Slice(waiting, func(i, j int) bool {
+		if f.KeepMB > 0 {
+			if a, b := f.startOf(waiting[i]), f.startOf(waiting[j]); a != b {
+				return a < b
+			}
+		}
+		return waiting[i].askedAt < waiting[j].askedAt
+	})
 	for _, b := range waiting {
-		if f.Capacity > 0 && f.taken()+f.other-b.GrantedMB+b.RequestedMB > f.Capacity {
+		if f.Capacity > 0 && f.taken()+f.other+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
 			break
 		}
 		b.GrantedMB, b.askedAt = b.RequestedMB, 0
+		if !b.preparer && f.peak != nil {
+			f.peak[b.workKey] = max(f.peak[b.workKey], b.GrantedMB)
+		}
 	}
 	f.mostTaken = max(f.mostTaken, f.taken())
+}
+
+// startOf is the order key of b's asks (KeepMB): its request's start; the
+// preparer's is the oldest live request's.
+func (f *Fake) startOf(b *box) int {
+	if !b.preparer {
+		return f.started[b.workKey]
+	}
+	oldest := 0
+	for _, o := range f.containers {
+		if !o.preparer && o.State != target.Ended {
+			if s := f.started[o.workKey]; oldest == 0 || s < oldest {
+				oldest = s
+			}
+		}
+	}
+	return oldest
+}
+
+// keptFrom is what the requests that started before b's keep (KeepMB).
+// The preparer's asks see no keeps.
+func (f *Fake) keptFrom(b *box) int {
+	if f.KeepMB == 0 || b.preparer {
+		return 0
+	}
+	held := map[string]int{}
+	for _, o := range f.containers {
+		if !o.preparer && o.State != target.Ended {
+			held[o.workKey] += o.GrantedMB
+		}
+	}
+	kept := 0
+	for key, h := range held {
+		if key != b.workKey && f.started[key] < f.started[b.workKey] {
+			kept += max(0, max(f.peak[key], f.KeepMB)-h)
+		}
+	}
+	return kept
 }
 
 func (f *Fake) taken() int {

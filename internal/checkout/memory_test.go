@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,30 +164,75 @@ func TestAFixedPreparerStillRunsItsCommands(t *testing.T) {
 }
 
 // A request no release target has room for waits unprovisioned, without
-// backing off and without counting a failed attempt, and is held once a
-// target has room (qits-3950).
-func TestAVolumeWaitsWhileEveryTargetIsBusy(t *testing.T) {
+// backing off and without counting a failed attempt. The oldest waiting
+// request is asked for first, and no younger one while every target is
+// busy, so the next free place goes to the request that opened first
+// (qits-3950).
+func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 	f := newFixture(t)
-	c := f.clock()
+	f.clock()
 	f.sys.holdErr = system.ErrTargetsBusy
-	r, _ := f.folded()
+	first, _ := f.folded()
+	second, _ := f.folded()
 	f.pass()
-	v := f.view(r.ID).Volume
+	f.pass()
+	v := f.view(first.ID).Volume
 	if v.State != checkout.VolumeCommissioning || v.Attempts != 0 || !strings.Contains(detail(v.Detail), "waits for a place") {
 		t.Fatalf("%+v", v)
 	}
-	// Asked again after the short wait, never a longer one.
-	for range 5 {
-		c.add(11 * time.Second)
-		f.pass()
-	}
-	if v := f.view(r.ID).Volume; v.Attempts != 0 || len(f.sys.holds) != 6 {
-		t.Fatalf("%+v, asked %d times", v, len(f.sys.holds))
+	want := []string{"rel-qx-rr-1", "rel-qx-rr-1"}
+	if !slices.Equal(f.sys.holds, want) {
+		t.Fatalf("asked %v, not %v: a younger request was asked while every target was busy", f.sys.holds, want)
 	}
 	f.sys.holdErr = nil
-	c.add(11 * time.Second)
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeHeld || v.Detail != nil {
-		t.Fatalf("%+v", v)
+	if !slices.Equal(f.sys.holds[2:], []string{"rel-qx-rr-1", "rel-qx-rr-2"}) {
+		t.Fatalf("asked %v", f.sys.holds)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		if v := f.view(id).Volume; v.State != checkout.VolumeHeld || v.Detail != nil {
+			t.Fatalf("%+v", v)
+		}
+	}
+}
+
+// The core rule (qits-3601, qits-3950): a request that started first runs
+// from its checkout to its end before any request that started after it
+// takes the memory its steps need. Three requests on 10000 MB, each with
+// two 6000 MB steps: only one such step fits at once, and the gaps between
+// a request's steps are its own (qits-system's run keeps, KeepMB).
+func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity, tgt.KeepMB = 10000, 4000
+	ownVolumes(t, tgt)
+	c := f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.2'\n"+
+		"  - name: test\n    memory: 6000\n    script: 'sleep 0.2'\n")
+	var ids []string
+	for range 3 {
+		r, _ := f.folded()
+		ids = append(ids, r.ID)
+	}
+	untouched := func(id string) {
+		t.Helper()
+		for _, name := range []string{"compile", "test"} {
+			if s := f.step(id, checkout.KindFold, name); s.StartedAt != nil || s.State == checkout.StepSucceeded {
+				t.Fatalf("%s of a request that started later ran before the first ended: %+v", name, s)
+			}
+		}
+	}
+	for i, id := range ids {
+		f.until("request "+id+" is ready", f.all(id, checkout.Ready))
+		for _, later := range ids[i+1:] {
+			untouched(later)
+		}
+		// Its container ends once it idles at the gate: its run keeps
+		// nothing more.
+		c.add(3 * time.Minute)
+	}
+	if most := tgt.MostTaken(); most > 10000 {
+		t.Fatalf("%d MB held of 10000", most)
 	}
 }
