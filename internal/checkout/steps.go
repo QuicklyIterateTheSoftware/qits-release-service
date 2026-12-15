@@ -420,6 +420,18 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		}
 		l.Env[tool.EnvNonce] = *run.Nonce
 	}
+	if s.pipe != nil && l.ImageBuild == nil {
+		// qits-3958: the step asks for what it learned it needs, never more
+		// than it declares.
+		declared := commandMB(l.MemoryMB)
+		mb, err := s.sized(ctx, r, &run, declared)
+		if err != nil {
+			return err
+		}
+		if mb < declared {
+			l.MemoryMB = mb
+		}
+	}
 	if err := s.asks(ctx, &run, l.MemoryMB); err != nil {
 		return err
 	}
@@ -598,7 +610,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, nil
 	case system.Exited:
 		if l.ExitCode != nil {
-			return s.verdict(ctx, w, run, l)
+			return s.verdict(ctx, r, w, run, l)
 		}
 	}
 	why := "its lease is " + l.State + " without a verdict"
@@ -653,7 +665,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 // verdict stores the exit of a step and ends its lease. A failed step of
 // the worktree's newest move fails the worktree and skips the rest.
 // requeued says the step runs again.
-func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
+func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
 	// The log is read before the lease ends: ending it removes the
 	// container, and the log with it. A read that fails for a while (a
 	// slow runner, a 5xx, a runner that dropped and answers 409
@@ -680,6 +692,29 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 	}
 	log := read.Tail
+	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
+		// qits-3958: what the command used, for what the step asks next.
+		peakLog := log
+		if !needsLog(run, *l.ExitCode) {
+			peakLog = s.lastPage(ctx, l.ID)
+		}
+		if err := s.learn(ctx, r, run, peakLog, l.OOMKilled); err != nil {
+			s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
+		}
+		if l.OOMKilled && underLearned(run) {
+			// Killed under its learned figure: it runs once more at its
+			// declared one, charged to no attempt (lost).
+			if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
+				ID: run.ID, MemoryDeclaredMb: run.MemoryDeclaredMb, MemoryRetries: run.MemoryRetries + 1}); err != nil {
+				return false, err
+			}
+			s.end(ctx, l.ID, ReasonExited)
+			run.MemoryRetries++
+			run.Detail = ptr(fmt.Sprintf("Attempt %d was killed for its memory under the %d MB it learned; it runs again at the %d MB it declares.",
+				run.Attempt, *run.MemoryMb, *run.MemoryDeclaredMb))
+			return true, s.again(ctx, run)
+		}
+	}
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
@@ -824,7 +859,7 @@ func needsLog(run store.ReleaseStepRun, exit int) bool {
 func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) (requeued bool, err error) {
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))

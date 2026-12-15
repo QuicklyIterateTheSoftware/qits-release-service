@@ -417,7 +417,12 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if wt, ok := env["QITS_WORKTREE"]; ok {
 		env["QITS_WORKTREE"] = dsl.AtRoot(root, wt)
 	}
-	e := target.Exec{ID: l.OwnerRef, Script: l.Env["QITS_RELEASE_STEP"], Env: env,
+	script := l.Env["QITS_RELEASE_STEP"]
+	if script != "" {
+		// qits-3958: the command reports the most memory it used.
+		script = Measured(script)
+	}
+	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
 		Workdir: root, User: l.User, WorkKey: l.WorkKey}
 	if l.Place == PlacePreparer {
 		e.MemoryMB = l.MemoryMB
