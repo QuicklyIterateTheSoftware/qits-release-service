@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -51,7 +52,7 @@ func TestImageSbomsAreTheBuiltDockerfiles(t *testing.T) {
 	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
 	const version = "2026.1214.1"
 	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version,
-		[]string{"qits/project-agent", "qits/projects-daemon"}, "docker", true)
+		[]string{"qits/project-agent", "qits/projects-daemon"}, "docker", true, false)
 	if err != nil || len(got) != 2 || got[0].Name != "qits/projects-daemon" || got[1].Name != "qits/project-agent" {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -79,12 +80,12 @@ func TestImageSbomsAreTheBuiltDockerfiles(t *testing.T) {
 	// No Dockerfile, or one naming no upstream: no SBOM, and no error.
 	gh.files = map[string]string{"Dockerfile": "FROM scratch\n"}
 	s.Githost = gh
-	if got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x", "qits/build-images/y"}, "", true); err != nil || len(got) != 0 {
+	if got, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x", "qits/build-images/y"}, "", true, false); err != nil || len(got) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	gh.down = true
 	s.Githost = gh
-	if _, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x"}, "", true); !errors.Is(err, errUnreachable) {
+	if _, err := s.imageSbomsOf(context.Background(), "repo", "sha", version, []string{"qits/x"}, "", true, false); !errors.Is(err, errUnreachable) {
 		t.Fatalf("an unreachable githost: %v", err)
 	}
 }
@@ -101,7 +102,7 @@ func TestAnExportedImageSbomNamesItsPath(t *testing.T) {
 		"Dockerfile":         "FROM golang:1.25\n",
 	}}
 	s := &Service{Githost: gh, Platform: Platform{Domain: "example.org"}}
-	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x", "qits/y"}, "", true)
+	got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x", "qits/y"}, "", true, false)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -120,7 +121,7 @@ func TestAnImageWithoutABuildMapIsBuiltPlain(t *testing.T) {
 	const v = "2026.1214.1"
 	for _, name := range []string{"qits/qits-platform-access-mcp-service", "qits/qits-system-runner", "qits/qits-mirror-node",
 		"qits/build-images/release-tools", "qits/build-images/ci-slot", "qits/project-agent", "qits/x"} {
-		plans, why := s.imagePlans([]string{name}, nil, v, "docker")
+		plans, why := s.imagePlans([]string{name}, nil, v, "docker", false)
 		if why != "" || len(plans) != 1 {
 			t.Fatalf("%s: %q", name, why)
 		}
@@ -133,9 +134,68 @@ func TestAnImageWithoutABuildMapIsBuiltPlain(t *testing.T) {
 	// A declared image orders by its ${IMAGE:…}, with no dependency guessed.
 	decls := map[string]dsl.ImageDecl{"qits/project-agent": {Name: "qits/project-agent", Build: &dsl.ImageBuildDecl{
 		Dockerfile: "docker/Dockerfile.projects", Latest: true, Args: map[string]string{"DAEMON_IMAGE": "${IMAGE:qits/projects-daemon}"}}}}
-	plans, why := s.imagePlans([]string{"qits/project-agent", "qits/projects-daemon", "qits/other"}, decls, v, "docker")
+	plans, why := s.imagePlans([]string{"qits/project-agent", "qits/projects-daemon", "qits/other"}, decls, v, "docker", false)
 	if why != "" || plans[0].ib.Name != "qits/projects-daemon" || plans[1].ib.Name != "qits/project-agent" || plans[2].ib.Name != "qits/other" || !plans[1].latest {
 		t.Fatalf("%+v %q", plans, why)
+	}
+}
+
+// qits-3883: the SBOM of a version released before build: maps is made
+// from the spec its image was built with then, keyed on the image's name
+// (legacyImageSpec); a build: map at that version still wins.
+func TestAnEarlierVersionWithoutABuildMapUsesTheLegacySpec(t *testing.T) {
+	s := &Service{Platform: Platform{Domain: "example.org"}}
+	const v = "2026.1214.1"
+	musl := map[string]string{"BUILDER_IMAGE": "registry.qits.example.org/qits/graalvmce-musl-builder:jdk-25"}
+	for _, c := range []struct {
+		name, dir, file, target string
+		args                    map[string]string
+		mb, timeout             int
+		latest                  bool
+	}{
+		{"qits/qits-platform-access-mcp-service", "docker", "Dockerfile", "service", musl, NativeImageBuildMB, 5400, false},
+		{"qits/qits-system-runner", "docker", "Dockerfile", "", musl, NativeImageBuildMB, 5400, false},
+		{"qits/qits-mirror-node", "docker", "Dockerfile", "", musl, NativeImageBuildMB, 5400, false},
+		{"qits/build-images/release-tools", ".", "release-tools.Dockerfile", "",
+			map[string]string{"CI_SLOT_IMAGE": "registry.qits.example.org/qits/build-images/ci-slot:" + v}, 0, 3600, true},
+		{"qits/build-images/ci-slot", "ci-slot", "Dockerfile", "ci-slot", nil, 0, 3600, true},
+		{"qits/build-images/node-base", "node-base", "Dockerfile", "", nil, 0, 3600, true},
+		{"qits/x", "docker", "Dockerfile", "", nil, 0, 3600, false},
+	} {
+		plans, why := s.imagePlans([]string{c.name}, nil, v, "docker", true)
+		if why != "" || len(plans) != 1 {
+			t.Fatalf("%s: %q", c.name, why)
+		}
+		p := plans[0]
+		ib := p.ib
+		if ib.Name != c.name || ib.DockerfileDir != c.dir || ib.Dockerfile != c.file || ib.Target != c.target || !maps.Equal(ib.BuildArgs, c.args) ||
+			ib.MemoryMB != c.mb || ib.TimeoutSeconds != c.timeout || p.latest != c.latest || len(p.checks) != 0 || p.sbomTarget != "" {
+			t.Errorf("%s: %+v %+v", c.name, ib, p)
+		}
+	}
+	// qits/project-agent layered the one other image, built before it.
+	plans, why := s.imagePlans([]string{"qits/project-agent", "qits/projects-daemon"}, nil, v, "docker", true)
+	if why != "" || len(plans) != 2 || plans[0].ib.Name != "qits/projects-daemon" || plans[1].ib.Name != "qits/project-agent" {
+		t.Fatalf("%+v %q", plans, why)
+	}
+	agent := plans[1].ib
+	if agent.DockerfileDir != "docker" || agent.Dockerfile != "Dockerfile.projects" || agent.TimeoutSeconds != 5400 ||
+		!maps.Equal(agent.BuildArgs, map[string]string{"DAEMON_IMAGE": "registry.qits.example.org/qits/projects-daemon:" + v}) {
+		t.Fatalf("%+v", agent)
+	}
+	if _, why := s.imagePlans([]string{"qits/project-agent"}, nil, v, "docker", true); !strings.Contains(why, "declares 0 other docker artifact(s)") {
+		t.Fatal(why)
+	}
+	// release-tools layered the ci-slot of its release, so it was built after it.
+	plans, _ = s.imagePlans([]string{"qits/build-images/release-tools", "qits/build-images/ci-slot"}, nil, v, "", true)
+	if plans[0].ib.Name != "qits/build-images/ci-slot" {
+		t.Fatalf("%+v", plans)
+	}
+	// A build: map at that version is what its build read.
+	decls := map[string]dsl.ImageDecl{"qits/qits-system-runner": {Name: "qits/qits-system-runner", Build: &dsl.ImageBuildDecl{Dockerfile: "docker/Dockerfile"}}}
+	plans, _ = s.imagePlans([]string{"qits/qits-system-runner"}, decls, v, "docker", true)
+	if plans[0].ib.TimeoutSeconds != 3600 || plans[0].ib.BuildArgs != nil {
+		t.Fatalf("%+v", plans[0].ib)
 	}
 }
 

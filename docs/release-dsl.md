@@ -774,8 +774,12 @@ registry credential for BuildKit's client session, a check and an export too: th
 and the cache are not pulled anonymously. Nothing reaches a `RUN` step.
 
 **Without a `build:` map** the image is built plain: `<dir>/Dockerfile`, no target, no build args,
-the default memory and limit, not also pushed as `:latest`, no checks. There is no fallback keyed on
-the image name; whatever an image needs beyond that, it declares.
+the default memory and limit, not also pushed as `:latest`, no checks. No build is keyed on the image
+name; whatever an image needs beyond that, it declares. The name-keyed specs repositories were built
+with before they declared `build:` (qits-platform-access-mcp-service, qits-system-runner,
+qits-mirror-node, the build-images, qits/project-agent after the daemon image of its release) are
+kept only to make the SBOMs of earlier versions (qits-3949) whose release.yml declares no `build:`
+map for the image; the SBOM of the version being released is made from the plain build it gets.
 
 ## The deployed pacts
 

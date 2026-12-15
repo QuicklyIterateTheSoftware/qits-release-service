@@ -245,14 +245,16 @@ func (s *Service) imageSboms(ctx context.Context, r store.ReleaseRequest, rel st
 	if len(names) == 0 {
 		return nil, nil
 	}
-	return s.imageSbomsOf(ctx, r.RepoID, sha, rel.Version, names, dockerfileDirOf(tree), true)
+	return s.imageSbomsOf(ctx, r.RepoID, sha, rel.Version, names, dockerfileDirOf(tree), true, false)
 }
 
 // imageSbomsOf are the SBOMs of the images names at version, from the
 // Dockerfiles at sha. bare lets an image that exports its SBOM stand in
 // with BareImageSbom when its Dockerfile's cannot be made; without it such
-// an image is left out.
-func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string, bare bool) ([]publish.ImageSbom, error) {
+// an image is left out. legacy plans an image without a build: map by
+// legacyImageSpec, as a version released before build: maps built it;
+// without it such an image is plain, as this release builds it.
+func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string, bare, legacy bool) ([]publish.ImageSbom, error) {
 	decls, err := s.imageDecls(ctx, repoID, sha)
 	if errors.Is(err, errUnreachable) {
 		return nil, err
@@ -260,7 +262,7 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 	if err != nil {
 		return nil, nil // the image build fails the release on it, saying so
 	}
-	plans, why := s.imagePlans(names, decls, version, dockerfileDir)
+	plans, why := s.imagePlans(names, decls, version, dockerfileDir, legacy)
 	if why != "" {
 		return nil, nil // the image build fails the release on it, saying so
 	}
@@ -623,8 +625,9 @@ func (s *Service) earlierImageSboms(ctx context.Context, r store.ReleaseRequest,
 // earlierImageSbomsOf makes the SBOMs of the images names at each of
 // earlier (newest first; the first publish.ImageBackfillVersions of them),
 // each from the Dockerfile at its commit and the build args its build got
-// there: its release.yml's build: map, or the fallback plan at that
-// version. A githost that stops answering, or the budget, ends it with
+// there: its release.yml's build: map, or, for an image that declares none
+// there, the spec legacyImageSpec says it was built with before build:
+// maps (qits-3883), which nothing builds by any more. A githost that stops answering, or the budget, ends it with
 // what is made.
 func (s *Service) earlierImageSbomsOf(ctx context.Context, repoID string, earlier []earlierRelease, names []string, dockerfileDir string) []publish.EarlierImageSbom {
 	if len(earlier) > publish.ImageBackfillVersions {
@@ -634,7 +637,7 @@ func (s *Service) earlierImageSbomsOf(ctx context.Context, repoID string, earlie
 	defer cancel()
 	var out []publish.EarlierImageSbom
 	for _, e := range earlier {
-		docs, err := s.imageSbomsOf(ctx, repoID, e.sha, e.version, names, dockerfileDir, false)
+		docs, err := s.imageSbomsOf(ctx, repoID, e.sha, e.version, names, dockerfileDir, false, true)
 		if err != nil {
 			s.log().Warn("the earlier versions' image SBOMs are made only in part; the rest are left for the next release", "version", e.version, "made", len(out), "error", err)
 			break
