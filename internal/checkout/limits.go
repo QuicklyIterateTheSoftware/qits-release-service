@@ -78,6 +78,14 @@ func (s *Service) tokenTooShort(ctx context.Context, r store.ReleaseRequest, run
 		return false
 	}
 	need := s.startTimeout() + s.runLimit(ctx, r, run) + runGrace
+	if need > ReadCredentialMaxLife-tokenQueue {
+		// A token can never cover more than its kind's longest life: a
+		// repo-read token's 2 hours would be renewed forever otherwise. It
+		// is renewed once its queue allowance is spent.
+		if step, err := s.stepOf(ctx, r, run); err == nil {
+			need = min(need, s.tokenLife(step)-tokenQueue)
+		}
+	}
 	return run.TokenExpiresAt.Sub(s.now()) < need
 }
 

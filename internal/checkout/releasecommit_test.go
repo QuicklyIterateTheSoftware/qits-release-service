@@ -81,6 +81,10 @@ func TestTheReleaseCommitIsAStep(t *testing.T) {
 	var refs []any
 	for _, a := range f.creds.asked {
 		if g, _ := a["gitRefs"].([]string); len(g) > 0 {
+			// A push: only ever a ci-run token, never a repo-read one.
+			if a["kind"] != checkout.CredentialKind {
+				t.Fatalf("a %v token may push %v", a["kind"], g)
+			}
 			refs = append(refs, g)
 		}
 	}

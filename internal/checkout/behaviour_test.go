@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,12 +233,15 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 		spec.OwnerRef != "step-"+itoa(s.ID)+"-1" || strings.Contains(spec.Env["QITS_RELEASE_STEP"], gitserver.Token) {
 		t.Fatalf("%+v", spec)
 	}
-	// The checkout's token is its own: a ci-run token of the request's
-	// project, that may push nothing.
-	if len(f.creds.asked) != 1 || f.creds.asked[0]["kind"] != checkout.CredentialKind ||
+	// The checkout's token is its own: a repo-read token of the request's
+	// project and repository (qits-3509), asked for bound, that may push
+	// nothing and lives at most the 2 hours qits-idp gives the kind.
+	if len(f.creds.asked) != 1 || f.creds.asked[0]["kind"] != checkout.ReadCredentialKind || f.creds.asked[0]["bound"] != true ||
 		f.creds.asked[0]["contextId"] != "rel-qx-rr-1-step-"+itoa(s.ID)+"-1" ||
-		f.creds.asked[0]["claims"].(map[string]string)["project"] != "project-1" || len(f.creds.asked[0]["gitRefs"].([]string)) != 0 ||
-		f.creds.asked[0]["claims"].(map[string]string)["repository"] == "" || f.creds.asked[0]["expiresIn"] != 30*time.Minute+3*checkout.DefaultStartTimeout+900*time.Second+time.Minute {
+		!maps.Equal(f.creds.asked[0]["claims"].(map[string]string), map[string]string{"project": "project-1", "repository": r.RepoID}) ||
+		len(f.creds.asked[0]["gitRefs"].([]string)) != 0 ||
+		f.creds.asked[0]["expiresIn"] != 30*time.Minute+3*checkout.DefaultStartTimeout+900*time.Second+time.Minute ||
+		f.creds.asked[0]["expiresIn"].(time.Duration) > checkout.ReadCredentialMaxLife {
 		t.Fatalf("%+v", f.creds.asked)
 	}
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
@@ -782,9 +786,10 @@ func TestACheckoutStepsToken(t *testing.T) {
 	f.creds.mu.Lock()
 	f.creds.live["tok-orphan"] = idptokens.Live{TokenID: "tok-orphan", ContextKind: checkout.CredentialKind, ContextID: "rel-qx-rr-1-step-9-1", CreatedAt: c.now().Add(-time.Second)}
 	f.creds.live["tok-ci"] = idptokens.Live{TokenID: "tok-ci", ContextKind: checkout.CredentialKind, ContextID: "run-1", CreatedAt: c.now().Add(-time.Hour)}
+	f.creds.live["tok-read-orphan"] = idptokens.Live{TokenID: "tok-read-orphan", ContextKind: checkout.ReadCredentialKind, ContextID: "rel-qx-rr-1-step-8-1", CreatedAt: c.now().Add(-time.Second)}
 	f.creds.mu.Unlock()
 	f.pass()
-	if f.creds.liveCount() != 3 {
+	if f.creds.liveCount() != 4 {
 		t.Fatal("a young token was deleted")
 	}
 	c.add(3 * time.Minute)
@@ -792,9 +797,10 @@ func TestACheckoutStepsToken(t *testing.T) {
 	f.creds.mu.Lock()
 	_, orphan := f.creds.live["tok-orphan"]
 	_, ci := f.creds.live["tok-ci"]
+	_, readOrphan := f.creds.live["tok-read-orphan"]
 	f.creds.mu.Unlock()
-	if orphan || !ci || f.creds.liveCount() != 2 {
-		t.Fatalf("orphan %v, ci %v, live %d", orphan, ci, f.creds.liveCount())
+	if orphan || readOrphan || !ci || f.creds.liveCount() != 2 {
+		t.Fatalf("orphan %v, repo-read orphan %v, ci %v, live %d", orphan, readOrphan, ci, f.creds.liveCount())
 	}
 	f.creds.listOK = false
 	f.pass()

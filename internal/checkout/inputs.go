@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -119,14 +120,42 @@ func (p Platform) registries() map[string]string {
 	return env
 }
 
-// CredentialKind is the idp context kind of a checkout step's token. Its
-// role is qits:ci-run: the githost lets it clone and fetch, and it may
-// push nothing (no git refs). It is the narrowest kind whose token the
-// githost lets read; see the package comment for what it can reach.
+// CredentialKind is the idp context kind of the token of a step that
+// pushes a ref, reads or publishes to the registry: its role is
+// qits:ci-run, and it pushes only the git refs it is commissioned with.
+// A step that only fetches from the githost gets ReadCredentialKind.
 const CredentialKind = "ci-run"
 
-// getsToken says whether a step gets a token of its own: the platform's
-// checkout, the one step whose git reaches the githost, and the platform's
+// ReadCredentialKind is the idp context kind of a fetch-only step's token
+// (qits-3509): its one role is qits:git:read, qits-idp takes exactly the
+// project and repository claims and no git refs, and the githost lets it
+// run info/refs and upload-pack on that one repository and refuses every
+// push. It lives at most ReadCredentialMaxLife.
+const ReadCredentialKind = "repo-read"
+
+// ReadCredentialMaxLife is the longest expiresIn qits-idp takes for a
+// repo-read token.
+const ReadCredentialMaxLife = 2 * time.Hour
+
+// fetchOnly says whether a step's token is only ever used to fetch from
+// the githost: the platform's checkout and a submodule step. Each gets a
+// repo-read token of its one repository, never a ci-run one.
+func fetchOnly(s dsl.PlanStep) bool {
+	return s.Owner == dsl.OwnerPlatform && s.Builtin == "" &&
+		(s.Phase == dsl.Checkout && s.Name == "checkout" || dsl.IsSubmoduleStep(s) && s.Repository != "")
+}
+
+// credentialKindOf is the idp context kind of a step's token.
+func credentialKindOf(s dsl.PlanStep) string {
+	if fetchOnly(s) {
+		return ReadCredentialKind
+	}
+	return CredentialKind
+}
+
+// getsToken says whether a step gets a token of its own (of the kind
+// credentialKindOf names): the platform's checkout and submodule steps,
+// whose git reaches the githost, and the platform's
 // fetch of the deployed pacts and of the qits CLI (the registry reads
 // both only with a bearer). Each uses it outside the volume and drops it
 // before it touches the volume (internal/dsl/platform/checkout.sh,

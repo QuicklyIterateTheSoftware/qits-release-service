@@ -117,6 +117,9 @@ type CLIReleases interface {
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
 	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
+	// CommissionBound is Commission that never drops the repository claim:
+	// a fetch-only step's repo-read token is asked for this way.
+	CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
 	Delete(ctx context.Context, tokenID string) bool
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }
@@ -373,7 +376,7 @@ func (s *Service) revoke(ctx context.Context) error {
 		return err
 	}
 	for _, l := range live {
-		if l.ContextKind == CredentialKind && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
+		if (l.ContextKind == CredentialKind || l.ContextKind == ReadCredentialKind) && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
 			l.CreatedAt.Before(s.now().Add(-orphanAge)) {
 			s.Credentials.Delete(ctx, l.TokenID)
 		}

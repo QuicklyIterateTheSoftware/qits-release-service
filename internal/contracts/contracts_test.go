@@ -663,6 +663,13 @@ func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A fetch-only step's token (qits-3509): repo-read, exactly the project
+	// and repository claims, no git refs, at most 2 hours.
+	readBody, err := json.Marshal(map[string]any{"contextKind": checkout.ReadCredentialKind, "contextId": "rel-qx-rr-1-step-1-1", "claims": claims,
+		"gitRefs": []string{}, "expiresIn": 2700})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pass := contracts.OnSchedule("checkout.Service.Pass")
 	deleted := func(state, variant string) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: pass, State: state, OperationID: "deleteToken", Variant: variant,
@@ -685,6 +692,17 @@ func idpTokensPact(t *testing.T) contracts.ConsumerPact {
 					return err
 				}
 				_, err = c.Commission(ctx, checkout.CredentialKind, "rel-qx-rr-1-step-1-1", claims, []string{}, 45*time.Minute)
+				return err
+			}},
+		contracts.GoldenRow{Trigger: pass, State: "a service client with the system role", Variant: "(repo-read)",
+			OperationID: "commissionToken", Client: idpTokensClient, RequestHeaders: auth, Body: readBody, BodyType: "application/json",
+			Consumes: []string{"tokenId", "token", "subject"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := tokensOf(base, op)
+				if err != nil {
+					return err
+				}
+				_, err = c.CommissionBound(ctx, checkout.ReadCredentialKind, "rel-qx-rr-1-step-1-1", claims, []string{}, 45*time.Minute)
 				return err
 			}},
 		deleted("a commissioned token", ""),
