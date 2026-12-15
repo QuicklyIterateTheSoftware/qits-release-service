@@ -589,6 +589,50 @@ func (sb *SystemImageBuilds) finish(ctx context.Context, b ImageBuild, ownerRef,
 	return store.Open(sb.DB).FinishImageBuild(ctx, p)
 }
 
+// ReasonRebuild ends the lease or command of an image build a rerun of the
+// publish phase dropped.
+const ReasonRebuild = "the release's publish phase runs again; its image builds are asked again"
+
+// Forget drops the BUILDING image builds of a request (qits-3959): their
+// lease or command is ended, their push token deleted, and their record
+// removed, so the next pass asks each of them again from the start. A
+// rerun of the publish phase calls it: a build whose command was lost is
+// never waited for again. BUILT and FAILED builds stay.
+func (sb *SystemImageBuilds) Forget(ctx context.Context, requestID string) error {
+	if sb.DB == nil {
+		return nil
+	}
+	rows, err := store.Open(sb.DB).DeleteBuildingImageBuilds(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		sb.mu.Lock()
+		delete(sb.runs, row.OwnerRef)
+		sb.mu.Unlock()
+		if row.LeaseID != nil && sb.System != nil {
+			if err := sb.System.EndStep(ctx, *row.LeaseID, ReasonRebuild); err != nil && sb.Log != nil {
+				sb.Log.Warn("a dropped image build's lease could not be ended", "lease", *row.LeaseID, "error", err)
+			}
+		}
+		if row.CredentialID != nil && sb.Credentials != nil {
+			sb.Credentials.Delete(ctx, *row.CredentialID)
+		}
+	}
+	return nil
+}
+
+// ForgetImageBuilds drops the request's BUILDING image builds, where its
+// builder keeps them (SystemImageBuilds.Forget; requests.ImageForgetter).
+func (s *Service) ForgetImageBuilds(ctx context.Context, requestID string) error {
+	if f, ok := s.Builds.(interface {
+		Forget(context.Context, string) error
+	}); ok {
+		return f.Forget(ctx, requestID)
+	}
+	return nil
+}
+
 func (sb *SystemImageBuilds) recordTerminal(ownerRef string, st ImageState) {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()

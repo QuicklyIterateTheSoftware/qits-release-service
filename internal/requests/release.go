@@ -149,9 +149,16 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// One request's failure never stops the pass for the others: it is
+	// logged with the request, and the next pass tries it again.
+	var errs []error
 	for _, r := range ready {
 		if err := s.planRelease(ctx, r); err != nil && !errors.Is(err, errMoved) {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			s.log().Error("a release could not be planned; the next pass tries again", "request", r.QualifiedID, "error", err)
+			errs = append(errs, err)
 		}
 	}
 	live, err := q.ListLiveReleases(ctx, now())
@@ -164,10 +171,14 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 	}
 	for _, rel := range append(live, retry...) {
 		if err := s.drive(ctx, rel.RequestID, rel.FoldSha); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			s.log().Error("a release could not be driven; the next pass tries again", "request", rel.RequestID, "error", err)
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // drive moves the release of a request's fold on, stage after stage, until
@@ -1003,7 +1014,16 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	if len(p.Artifacts) > 0 {
 		var err error
 		if out, err = s.publishPhase().Publish(ctx, r, rel, p); err != nil {
-			return err
+			if errors.Is(err, errMoved) || ctx.Err() != nil {
+				return err
+			}
+			// Recorded on this release, which waits and is asked again;
+			// the pass goes on with the others.
+			s.log().Warn("a release's publish phase could not be read; it is asked again", "request", r.QualifiedID, "error", err)
+			rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
+			rel.PublishState = ptr(PhasePending)
+			rel.PublishDetail = ptr(clip("The publish phase could not be read; it is asked again: " + err.Error()))
+			return s.saveRelease(ctx, s.queries(), from, rel)
 		}
 	}
 	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))

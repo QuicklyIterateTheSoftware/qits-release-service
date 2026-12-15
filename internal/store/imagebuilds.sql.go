@@ -9,6 +9,46 @@ import (
 	"context"
 )
 
+const deleteBuildingImageBuilds = `-- name: DeleteBuildingImageBuilds :many
+delete from release_image_build where request_id = $1 and state = 'BUILDING' returning owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at
+`
+
+// Drops the BUILDING image builds of a request (qits-3959): a rerun of its
+// publish phase asks each of them again from the start. BUILT and FAILED
+// rows stay.
+func (q *Queries) DeleteBuildingImageBuilds(ctx context.Context, requestID string) ([]ReleaseImageBuild, error) {
+	rows, err := q.db.Query(ctx, deleteBuildingImageBuilds, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseImageBuild
+	for rows.Next() {
+		var i ReleaseImageBuild
+		if err := rows.Scan(
+			&i.OwnerRef,
+			&i.RequestID,
+			&i.Version,
+			&i.Generation,
+			&i.Name,
+			&i.LeaseID,
+			&i.CredentialID,
+			&i.State,
+			&i.Detail,
+			&i.Digest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishImageBuild = `-- name: FinishImageBuild :exec
 insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, state, detail, digest, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), clock_timestamp())

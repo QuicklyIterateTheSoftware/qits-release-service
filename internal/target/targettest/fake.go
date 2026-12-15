@@ -664,6 +664,22 @@ func (f *Fake) Cancel(_ context.Context, id, execID string) error {
 	return nil
 }
 
+// Forget makes the runner forget a command, as one that restarted and lost
+// it: its process is killed, and the command is unknown from then on.
+func (f *Fake) Forget(id, execID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return
+	}
+	if cmd := f.procs[id+"/"+execID]; cmd != nil && cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	delete(b.execs, execID)
+}
+
 // Ran answers every command given so far.
 func (f *Fake) Ran() []Ran {
 	f.mu.Lock()

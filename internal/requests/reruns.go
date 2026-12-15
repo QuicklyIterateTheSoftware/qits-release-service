@@ -20,6 +20,14 @@ type Republisher interface {
 	Republish(ctx context.Context, requestID, version string) error
 }
 
+// ImageForgetter drops a request's image builds that are not done yet, so
+// they are asked again from the start (checkout.Service.ForgetImageBuilds):
+// a rerun of the publish phase never waits for a build whose command was
+// lost.
+type ImageForgetter interface {
+	ForgetImageBuilds(ctx context.Context, requestID string) error
+}
+
 // lockWait is how long a rerun waits for a release pass that drives the
 // same request.
 var lockWait = 10 * time.Second
@@ -118,7 +126,8 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 
 // RerunPublish runs a failed publish phase again: the release's worktree
 // is moved again, so every step of it runs anew, and the release waits in
-// PUBLISHING. A phase that is still running or blocked is left as it is.
+// PUBLISHING. A phase that is still running or blocked is left as it is,
+// but for its image builds that are not done: those are asked again.
 func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller) (View, error) {
 	r, err := resolve(ctx, s.queries(), repoID, ref)
 	if err != nil {
@@ -139,6 +148,14 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 		}
 		if rel.Stage != StagePublishing && rel.Stage != StageTagged {
 			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is past its publish phase (%s): there is nothing to publish again.", r.QualifiedID, rel.Stage)}
+		}
+		// Image builds not done yet are asked again from the start, also
+		// while the phase waits for them: a build whose command was lost
+		// is never waited for again (qits-3959).
+		if f, ok := s.publishPhase().(ImageForgetter); ok {
+			if err := f.ForgetImageBuilds(ctx, r.ID); err != nil {
+				return err
+			}
 		}
 		if text(rel.PublishState) != PhaseFailed {
 			return nil

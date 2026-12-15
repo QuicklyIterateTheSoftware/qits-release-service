@@ -77,16 +77,29 @@ const (
 
 // imageRunRefRule is the command id of a release image's own build: its
 // owner ref's hash and the MB it holds, so a restarted process reads the
-// memory of a build still running back from the id alone (recover).
-var imageRunRefRule = regexp.MustCompile(`^imgr-([0-9a-f]{16})-([0-9]{1,6})$`)
+// memory of a build still running back from the id alone (recover), and,
+// from its second run on, the run's number: a build whose command ended
+// without a result runs again under a new id, as no command id is run
+// twice.
+var imageRunRefRule = regexp.MustCompile(`^imgr-([0-9a-f]{16})-([0-9]{1,6})(?:-([0-9]{1,2}))?$`)
+
+// ownRunsMax is how often a release image's build runs in the request's
+// container when its command ends without a result (the runner lost it, its
+// container went). Then it takes the shared builder.
+const ownRunsMax = 3
 
 // imageOwnerRefRule is a release image build's owner ref
 // (imageBuildOwnerRef).
 var imageOwnerRefRule = regexp.MustCompile(`^img-([0-9a-f]{16})$`)
 
-// imageRunRef is the command id of ownerRef's own build of mb MB.
-func imageRunRef(ownerRef string, mb int) string {
-	return "imgr-" + strings.TrimPrefix(ownerRef, "img-") + "-" + strconv.Itoa(mb)
+// imageRunRef is the command id of the n-th run of ownerRef's own build of
+// mb MB.
+func imageRunRef(ownerRef string, mb, n int) string {
+	ref := "imgr-" + strings.TrimPrefix(ownerRef, "img-") + "-" + strconv.Itoa(mb)
+	if n > 1 {
+		ref += "-" + strconv.Itoa(n)
+	}
+	return ref
 }
 
 // imageRunOf answers the owner ref and MB of an own build's command id.
@@ -135,7 +148,7 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 	id := l.OwnerRef
 	switch {
 	case imageOwnerRefRule.MatchString(l.OwnerRef):
-		id = imageRunRef(l.OwnerRef, commandMB(l.MemoryMB))
+		id = imageRunRef(l.OwnerRef, commandMB(l.MemoryMB), 1)
 	case !stepOwnerRef.MatchString(l.OwnerRef):
 		return system.StepLease{}, fmt.Errorf("its owner ref %q names no step and no release image", l.OwnerRef)
 	}
@@ -288,6 +301,16 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	if p.noBuilder(ctx, l.WorkKey) {
 		return p.toShared(ctx, e.OwnerRef, l)
 	}
+	if owner, mb, image := imageRunOf(e.OwnerRef); image {
+		ref, shared, err := p.freshRun(ctx, l.WorkKey, owner, mb)
+		if err != nil {
+			return system.Lease{}, err
+		}
+		if shared {
+			return p.toShared(ctx, ref, l)
+		}
+		e.OwnerRef = ref
+	}
 	p.mu.Lock()
 	p.builds[e.OwnerRef] = l
 	p.pending[e.OwnerRef] = e
@@ -295,21 +318,61 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	return p.try(ctx, e)
 }
 
-// noBuilder says whether the request's live container is known to have no
-// image builder of its own.
-func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
+// freshRun answers the command id a release image's own build runs under
+// now: the first of its runs the request's live container has not ended. A
+// run still going is followed, never started twice. shared says the build
+// takes the shared builder: a run found no builder, or every run ended
+// without a result.
+func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) (ref string, shared bool, err error) {
+	cid := p.liveContainer(ctx, workKey)
+	for n := 1; n <= ownRunsMax; n++ {
+		ref = imageRunRef(owner, mb, n)
+		if cid == "" {
+			return ref, false, nil
+		}
+		e, err := p.t.State(ctx, cid, ref)
+		switch {
+		case errors.Is(err, target.ErrNotFound):
+			return ref, false, nil
+		case err != nil:
+			return "", false, err
+		case e.State == target.ExecRunning:
+			return ref, false, nil
+		case e.State == target.ExecExited && e.ExitCode != nil && *e.ExitCode == OwnBuildUnavailable:
+			p.mu.Lock()
+			p.unbuilt[cid] = true
+			p.mu.Unlock()
+			return ref, true, nil
+		}
+	}
+	p.s.log().Info("an image's own build ended without a result too often; it takes the shared builder", "owner", owner)
+	return ref, true, nil
+}
+
+// liveContainer answers the id of the request's live container, or "".
+func (p *pipeline) liveContainer(ctx context.Context, workKey string) string {
 	q := p.s.queries()
 	v, err := q.GetVolumeByWorkKey(ctx, workKey)
 	if err != nil {
-		return false
+		return ""
 	}
 	row, err := q.LiveContainer(ctx, v.RequestID)
 	if err != nil || row.ContainerID == nil {
+		return ""
+	}
+	return *row.ContainerID
+}
+
+// noBuilder says whether the request's live container is known to have no
+// image builder of its own.
+func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
+	cid := p.liveContainer(ctx, workKey)
+	if cid == "" {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.unbuilt[*row.ContainerID]
+	return p.unbuilt[cid]
 }
 
 // toShared starts the shared builder's lease of the own build ref, l. Its
@@ -356,10 +419,18 @@ func (p *pipeline) sharedStep(ctx context.Context, ref, id string) (system.Lease
 // that found no builder goes to the shared builder, a build that pushed
 // answers its digest. Any other command's exit is l as it is.
 func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Lease) (system.Lease, bool, error) {
+	_, _, image := imageRunOf(ref)
+	if image && (l.State == system.Failed || l.State == system.Exited && l.ExitCode == nil) {
+		// A release image's command that ended with no result: its
+		// container went, or it was cancelled. Its build is asked again
+		// (SystemImageBuilds), under a new command id (freshRun).
+		p.s.log().Info("an image's own build ended without a result; it is asked again", "command", ref, "container", cid, "why", l.Detail)
+		p.forget(ref)
+		return system.Lease{}, false, nil
+	}
 	if l.State != system.Exited || l.ExitCode == nil {
 		return l, true, nil
 	}
-	_, _, image := imageRunOf(ref)
 	p.mu.Lock()
 	orig, known := p.builds[ref]
 	p.mu.Unlock()
@@ -392,13 +463,17 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	p.mu.Lock()
 	p.unbuilt[cid] = true
 	p.mu.Unlock()
-	if known {
+	if known && !image {
 		p.s.log().Info("the request's container has no image builder of its own; the build takes the shared builder", "command", ref, "container", cid)
 		got, err := p.toShared(ctx, ref, orig)
 		return got, err == nil, err
 	}
-	// A process that restarted: the shared builder's lease of it, if one
-	// was started; else the release image's build is asked again.
+	// A release image's build, or one of a process that restarted: the
+	// shared builder's lease of it, if one was started; else the build is
+	// asked again (SystemImageBuilds.startLease), which goes to the shared
+	// builder from what it asks, with its fallbacks (a qits-system that
+	// refuses a build from git builds from the worktree).
+	p.forget(ref)
 	got, found, err := p.System.FindStep(ctx, ownOwner(ref))
 	if err != nil {
 		return system.Lease{}, false, err

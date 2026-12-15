@@ -23,7 +23,7 @@ const fakeDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 // (or exits at once with FAKE_NO_BUILDER), and buildctl answers its workers
 // and, for a build, records its arguments, its environment and the docker
 // config it was given in dir, waits until FAKE_WAIT builds started at once
-// when that is set, writes what an export writes and the metadata of a push.
+// when that is set, or while a file hold is in dir, writes what an export writes and the metadata of a push.
 func fakeBuilder(t *testing.T, tgt *targettest.Fake, noBuilder bool, wait int) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -53,6 +53,10 @@ if [ -n "${FAKE_WAIT:-}" ]; then
     sleep 0.1
   done
   [ "$(ls "$FAKE_BUILDS" | grep -c '^started\.')" -ge "$FAKE_WAIT" ] || { echo "fake: the other build never ran beside this one"; exit 3; }
+fi
+if [ -e "$FAKE_BUILDS/hold" ]; then
+  touch "$FAKE_BUILDS/started.$id"
+  while [ -e "$FAKE_BUILDS/hold" ]; do sleep 0.05; done
 fi
 if [ -n "$dest" ]; then mkdir -p "$dest"; echo '{"sbom":true}' > "$dest/sbom.json"; fi
 printf '{"containerimage.digest": "%s"}' "` + fakeDigest + `" > "$meta"

@@ -194,3 +194,60 @@ func TestSoftwareReleaseCarriesTheHold(t *testing.T) {
 		t.Fatalf("%+v", sw)
 	}
 }
+
+// broken is a publish phase that cannot be read.
+type broken struct{}
+
+func (broken) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (requests.PublishOutcome, error) {
+	return requests.PublishOutcome{}, errors.New("qits-system answered 400 when asked to create a lease")
+}
+
+// qits-3959: a publish phase that cannot be read is recorded on its own
+// release, which waits and is asked again; the pass goes on and fails
+// nothing else. Once it reads, the release publishes.
+func TestAPublishThatCannotBeReadIsRecordedOnItsRequestAlone(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	v := toReady(t, s, gh)
+	s.Publish = broken{}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if got.State != requests.Released || got.Release.Stage != requests.StagePublishing ||
+		text(got.Release.PublishState) != requests.PhasePending ||
+		!strings.Contains(text(got.Release.PublishDetail), "answered 400") {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published"}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	if got = get(t, s, v.ID); got.Release.Stage == requests.StagePublishing {
+		t.Fatalf("%+v", got.Release)
+	}
+}
+
+// forgetting is a publish phase whose image builds a rerun drops.
+type forgetting struct {
+	publishing
+	forgot []string
+}
+
+func (p *forgetting) ForgetImageBuilds(_ context.Context, id string) error {
+	p.forgot = append(p.forgot, id)
+	return nil
+}
+
+// qits-3959: a PUBLISH rerun drops the image builds that are not done, also
+// while the phase is still pending on them, so a build whose command was
+// lost is asked again rather than waited for.
+func TestThePublishRerunDropsUnfinishedImageBuilds(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/a }\n")
+	p := &forgetting{publishing: publishing{state: requests.PhasePending, detail: "the image qits/a is building"}}
+	s.Publish = p
+	v := toReady(t, s, gh)
+	got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	if err != nil || len(p.forgot) != 1 || p.forgot[0] != v.ID || text(got.Release.PublishState) != requests.PhasePending {
+		t.Fatalf("%+v %v %v", got.Release, err, p.forgot)
+	}
+}
