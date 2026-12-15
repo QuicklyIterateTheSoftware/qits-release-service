@@ -1,9 +1,8 @@
 // Package systemtarget is target.Target on qits-system's leases API
 // (qits-system-golib leases, qits-3601): the standing release preparer is
 // the RELEASE lease qits-system keeps per target from one spec (PUT
-// /release-preparer), a request's container is a RELEASE lease of the
-// memory of the commands it is made for, resized in place, and a command
-// is an exec in either.
+// /release-preparer), a request's container is a RELEASE lease of 0 MB
+// that is resized in place, and a command is an exec in either.
 //
 // What does not map one to one:
 //   - An exec's id is qits-system's. The caller's id rides as the start's
@@ -292,12 +291,12 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	return containerOf(l, PreparerRoot), nil
 }
 
-// Start asks for a request's lease of s.MemoryMB (qits-system sets its
-// limit to that many MB, or to its checkout limit for 0), or answers the
-// live one of its owner ref.
+// Start asks for a request's lease of 0 MB (qits-system limits it to its
+// checkout limit; Resize grows it for a command), or answers the live one
+// of its owner ref.
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
-	mb := max(s.MemoryMB, 0)
-	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &mb,
+	zero := 0
+	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &zero,
 		ProjectID: s.ProjectID, Repository: system.LeaseRepository(s.ProjectID, s.Repository),
 		Spec: leases.LeaseSpec{Image: s.Image, User: s.User, Env: s.Env}}
 	l, err := t.L.CreateLease(ctx, req)

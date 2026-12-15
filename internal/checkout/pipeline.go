@@ -147,9 +147,16 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	}
 	// The registries' addresses go in the container's spec, where the
 	// runner puts its node's in their place (Platform.Registries).
+	//
+	// A new container asks for no release memory: it starts at the checkout
+	// limit, and each step grows it through the resize below, waiting for
+	// the limit its runner applied. Never ask for the steps waiting behind:
+	// on 2026-12-15 qrels-rr-109's checkout (step 65709, 0 MB) made a
+	// container asking 6g for its worktree's later steps, no target had it,
+	// and the checkout, holding the object-store lock, stalled every
+	// request from 11:16Z (qits-3945).
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
-		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, MemoryMB: p.largestWaiting(l),
-		ProjectID: l.ProjectID, Repository: l.Repository})
+		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository})
 	if err != nil {
 		return target.Container{}, err
 	}
@@ -159,25 +166,6 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		}
 	}
 	return c, nil
-}
-
-// largestWaiting is the release memory a request's container is asked for
-// when it is made: the largest memory of l and of the container steps of
-// its request and image that wait to run in it. Asked for at the start,
-// the container is created with that limit, rather than at the checkout
-// limit and grown under its first command (qits-3945). A re-leased
-// container (-c2 and on) is asked for the same: what it will run, never
-// what its predecessor held.
-func (p *pipeline) largestWaiting(l system.StepLease) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	mb := max(l.MemoryMB, 0)
-	for _, other := range p.pending {
-		if other.Place != PlacePreparer && other.WorkKey == l.WorkKey && other.Image == l.Image {
-			mb = max(mb, other.MemoryMB)
-		}
-	}
-	return mb
 }
 
 // preparerSyncer is implemented by targets that pin and periodically refresh

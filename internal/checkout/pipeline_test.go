@@ -235,13 +235,12 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.until("the new fold is ready", f.all(id, checkout.Ready))
 }
 
-// A request's container holds the memory of its largest step while that
-// step runs: also the container made again for a newer fold (-c2), after
-// the first one already ran steps (qits-3945: rel-qargs-rr-19-c2 ran
-// entity-exposure, 3000 MB, at 0 MB under the checkout's 1 GiB). A
-// container made for a step is asked for that step's memory when it is
-// made.
-func TestARequestContainerHoldsItsLargestStepsMemory(t *testing.T) {
+// A request's container holds a step's memory while that step runs: also
+// the container made again for a newer fold (-c2), after the first one
+// already ran steps (qits-3945: rel-qargs-rr-19-c2 ran entity-exposure,
+// 3000 MB, at 0 MB under the checkout's 1 GiB). The step grows it by a
+// resize.
+func TestARequestContainerHoldsItsStepsMemoryWhileItRuns(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
@@ -277,10 +276,54 @@ func TestARequestContainerHoldsItsLargestStepsMemory(t *testing.T) {
 	f.fold(f.request(r.ID), requests.Folded, nil)
 	f.pass()
 	holds("-c2")
-	for _, s := range tgt.Specs() {
-		if s.MemoryMB != 0 && s.MemoryMB < 3000 {
-			t.Fatalf("%s was made asking for %d MB", s.OwnerRef, s.MemoryMB)
-		}
+}
+
+// A container made for a checkout (0 MB) asks for no memory, even while a
+// 6000 MB step of its worktree waits behind it, and the checkout runs while
+// that step waits for its memory (qits-3945: qrels-rr-109's checkout, step
+// 65709, waited forever on a container made asking 6g, holding the
+// object-store lock).
+func TestACheckoutsContainerAsksForNoMemoryOfTheStepsBehindIt(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	// Its container is gone: the next step makes the request's one again.
+	specs, cs := tgt.Specs(), requestContainers(tgt)
+	spec := specs[len(specs)-1]
+	if len(cs) != 1 {
+		t.Fatalf("%d containers", len(cs))
+	}
+	if err := tgt.End(f.ctx, cs[0].ID, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	lease := func(ref string, mb int) system.StepLease {
+		return system.StepLease{OwnerRef: ref, WorkKey: spec.WorkKey, ProjectID: spec.ProjectID, Image: spec.Image,
+			User: spec.User, Env: map[string]string{"QITS_RELEASE_STEP": "true"}, MemoryMB: mb,
+			Place: checkout.PlaceContainer, TimeoutSeconds: 60}
+	}
+	p := checkout.Pipeline(f.s)
+	// The 6000 MB step is asked for first and waits: its container is not made.
+	big := lease("step-999998-1", 6000)
+	f.broken.breakNext("Start", 1)
+	if _, err := p.StartStep(f.ctx, big); err == nil {
+		t.Fatal("the broken start made a container")
+	}
+	tgt.Capacity = 1000
+	tgt.Hold = true
+	co := lease("step-999999-1", 0)
+	if _, err := p.StartStep(f.ctx, co); err != nil {
+		t.Fatal(err)
+	}
+	cs = requestContainers(tgt)
+	if c := cs[len(cs)-1]; len(cs) != 2 || c.State != target.Starting || c.RequestedMB != 0 {
+		t.Fatalf("the checkout's container was made asking for %d MB: %+v", c.RequestedMB, cs)
+	}
+	tgt.Release()
+	if l, err := p.StartStep(f.ctx, co); err != nil || l.State == system.Queued {
+		t.Fatalf("the checkout waits: %+v %v", l, err)
+	}
+	if l, err := p.StartStep(f.ctx, big); err != nil || l.State != system.Queued ||
+		!strings.Contains(l.Detail, "6000 MB") {
+		t.Fatalf("the 6000 MB step does not wait for its memory: %+v %v", l, err)
 	}
 }
 
