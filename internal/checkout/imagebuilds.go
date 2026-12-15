@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -437,6 +438,14 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		MemoryMB:       mem,
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
+	}
+	if sb.DB != nil {
+		// The request's priority, as on its other leases (qits-3950).
+		sources, err := store.Open(sb.DB).ListSources(ctx, b.RequestID)
+		if err != nil {
+			return ImageState{}, err
+		}
+		lease.Priority = requests.Rank(sources)
 	}
 	got, err := sb.System.StartStep(ctx, lease)
 	if b.fromGit() && system.Permanent(err) {

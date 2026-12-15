@@ -93,8 +93,49 @@ type Fake struct {
 	other, seq, mostTaken int
 	// started and peak are each request's start and the most one of its
 	// containers held (KeepMB).
-	started map[string]int
-	peak    map[string]int
+	started  map[string]int
+	peak     map[string]int
+	priority map[string]int
+	reranks  int
+}
+
+// live says whether a container of workKey's request has not ended.
+func (f *Fake) live(workKey string) bool {
+	for _, o := range f.containers {
+		if !o.preparer && o.workKey == workKey && o.State != target.Ended {
+			return true
+		}
+	}
+	return false
+}
+
+// Rerank moves a live container's request to priority, as qits-system's
+// PUT /leases/{id}/priority; it never makes a container.
+func (f *Fake) Rerank(_ context.Context, containerID string, priority int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reranks++
+	b, ok := f.containers[containerID]
+	if !ok || b.preparer || b.State == target.Ended {
+		return false, nil
+	}
+	f.priority[b.workKey] = priority
+	f.grant()
+	return true, nil
+}
+
+// Reranks counts the re-rank calls.
+func (f *Fake) Reranks() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reranks
+}
+
+// PriorityOf is the priority the request of workKey was last asked at.
+func (f *Fake) PriorityOf(workKey string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.priority[workKey]
 }
 
 type box struct {
@@ -156,8 +197,18 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.init()
+	if f.started == nil {
+		f.started, f.peak, f.priority = map[string]int{}, map[string]int{}, map[string]int{}
+	}
 	if id, ok := f.byRef[s.OwnerRef]; ok && f.containers[id].State != target.Ended {
 		return f.containers[id].Container, nil
+	}
+	// A new container: the request goes at the highest priority of its
+	// live ones, as in qits-system.
+	if f.live(s.WorkKey) {
+		f.priority[s.WorkKey] = max(f.priority[s.WorkKey], s.Priority)
+	} else {
+		f.priority[s.WorkKey] = s.Priority
 	}
 	f.starts++
 	f.images = append(f.images, s.Image)
@@ -170,9 +221,6 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 		state = target.Starting
 	}
 	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
-	if f.started == nil {
-		f.started, f.peak = map[string]int{}, map[string]int{}
-	}
 	if _, ok := f.started[s.WorkKey]; !ok {
 		f.seq++
 		f.started[s.WorkKey] = f.seq
@@ -273,6 +321,9 @@ func (f *Fake) grant() {
 	}
 	sort.Slice(waiting, func(i, j int) bool {
 		if f.KeepMB > 0 {
+			if a, b := f.rankOf(waiting[i]), f.rankOf(waiting[j]); a != b {
+				return a > b
+			}
 			if a, b := f.startOf(waiting[i]), f.startOf(waiting[j]); a != b {
 				return a < b
 			}
@@ -308,8 +359,31 @@ func (f *Fake) startOf(b *box) int {
 	return oldest
 }
 
-// keptFrom is what the requests that started before b's keep (KeepMB).
-// The preparer's asks see no keeps.
+// rankOf is the priority of b's request; the preparer's is the highest.
+func (f *Fake) rankOf(b *box) int {
+	if !b.preparer {
+		return f.priority[b.workKey]
+	}
+	best := 0
+	for _, o := range f.containers {
+		if !o.preparer && o.State != target.Ended {
+			best = max(best, f.priority[o.workKey])
+		}
+	}
+	return best
+}
+
+// before says whether request a goes before request b: higher priority,
+// then started first.
+func (f *Fake) before(a, b string) bool {
+	if f.priority[a] != f.priority[b] {
+		return f.priority[a] > f.priority[b]
+	}
+	return f.started[a] < f.started[b]
+}
+
+// keptFrom is what the requests that go before b's keep (KeepMB): a
+// higher priority, then started first. The preparer's asks see no keeps.
 func (f *Fake) keptFrom(b *box) int {
 	if f.KeepMB == 0 || b.preparer {
 		return 0
@@ -322,7 +396,7 @@ func (f *Fake) keptFrom(b *box) int {
 	}
 	kept := 0
 	for key, h := range held {
-		if key != b.workKey && f.started[key] < f.started[b.workKey] {
+		if key != b.workKey && f.before(key, b.workKey) {
 			kept += max(0, max(f.peak[key], f.KeepMB)-h)
 		}
 	}
