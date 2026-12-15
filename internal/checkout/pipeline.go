@@ -145,6 +145,17 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		}
 		return p.container(ctx, l)
 	}
+	if row.ContainerID == nil {
+		// A new container waits while the preparer of its target waits to
+		// start: the preparer comes first (preparerWaits).
+		waits, err := p.preparerWaits(ctx, l.TargetID)
+		if err != nil {
+			return target.Container{}, err
+		}
+		if waits {
+			return target.Container{}, errWaitPreparer
+		}
+	}
 	// The registries' addresses go in the container's spec, where the
 	// runner puts its node's in their place (Platform.Registries).
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
@@ -209,6 +220,49 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 // errWaitContainer: the request's container runs another image.
 var errWaitContainer = errors.New("the request's container runs another image; this step waits until it ends")
 
+// errWaitPreparer: the preparer of the request's target waits to start.
+var errWaitPreparer = errors.New("the preparer of the target waits to start; the request's container starts after it")
+
+// preparerWaits says whether the preparer of targetID waits for a place
+// on its target (QUEUED; qits-system queues it while the target has no
+// memory for it, also while it is replaced with a newer image).
+//
+// The preparer comes first, and request containers yield to it
+// (qits-3951). Every request's checkout and dependency steps run in that
+// one preparer, so a container whose request waits for the preparer holds
+// memory the preparer needs: on workstation on 2026-12-15 a dependency-bump
+// wave left 22 request containers RUNNING, idle, with 44 GB, the preparer
+// QUEUED for its 6 GB, and every request's next step a checkout waiting
+// for it; nothing moved for hours. So while the preparer waits, no new
+// request container is started (container), and a container that no step
+// of its request holds or waits for is ended at once (barriers); the
+// preparer gets the memory they gave back, and a step that needs a
+// container gets a new one once the preparer runs. Containers in which a
+// step runs or waits keep theirs: those steps end on their own.
+func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, error) {
+	if targetID == "" {
+		return false, nil
+	}
+	c, err := p.t.Preparer(ctx, targetID)
+	if err != nil {
+		return false, err
+	}
+	return c.State == target.Queued, nil
+}
+
+// holdsContainer says whether a live step of the request holds its
+// container or waits for it: one past QUEUED outside the preparation,
+// which runs in the preparer (placeOf). Read from the store, so a step
+// another replica started counts too.
+func holdsContainer(live []store.ReleaseStepRun) bool {
+	for _, st := range live {
+		if st.State != StepQueued && st.Phase != string(dsl.Checkout) && st.Phase != string(dsl.Dependencies) {
+			return true
+		}
+	}
+	return false
+}
+
 // try starts a held command when it can start now, and answers its lease.
 func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	out := system.Lease{ID: l.OwnerRef, OwnerRef: l.OwnerRef, WorkKey: l.WorkKey, SlotType: "RELEASE", State: system.Queued}
@@ -228,7 +282,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	} else {
 		c, err = p.container(ctx, l)
 	}
-	if errors.Is(err, errWaitContainer) {
+	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) {
 		out.Detail = err.Error()
 		return out, nil
 	}
@@ -822,6 +876,20 @@ func (p *pipeline) barriers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Whether each target's preparer waits to start, asked once a pass; a
+	// target that does not answer ends nothing this pass.
+	waiting := map[string]bool{}
+	preparerWaits := func(targetID string) bool {
+		w, ok := waiting[targetID]
+		if !ok {
+			var err error
+			if w, err = p.preparerWaits(ctx, targetID); err != nil {
+				p.s.log().Warn("the preparer of a target could not be read", "target", targetID, "error", err)
+			}
+			waiting[targetID] = w
+		}
+		return w
+	}
 	for _, row := range rows {
 		if row.ContainerID == nil {
 			continue
@@ -864,6 +932,17 @@ func (p *pipeline) barriers(ctx context.Context) error {
 			}
 		}
 		p.mu.Unlock()
+		if inside == 0 && !holdsContainer(live) {
+			// The preparer comes first (preparerWaits).
+			targetID := c.TargetID
+			if targetID == "" {
+				targetID = text(v.TargetID)
+			}
+			if preparerWaits(targetID) {
+				p.end(ctx, c.ID, "the preparer of its target waits to start, and nothing of its request runs in it")
+				continue
+			}
+		}
 		if inside == 0 && c.RequestedMB > 0 {
 			if _, err := p.t.Resize(ctx, c.ID, 0); err != nil {
 				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)

@@ -1247,3 +1247,79 @@ build:
 		t.Fatalf("expected preparer update applied once after drain: synced=%d pending=%v", synced, pending)
 	}
 }
+
+// Request containers never starve the preparer: a container in which
+// nothing runs or waits to run yields its memory while the preparer of its
+// target waits for memory, and no new one starts until the preparer runs
+// (qits-3951: a dependency-bump wave on workstation, 2026-12-15 from
+// 11:06Z, left 22 idle request containers RUNNING with 44 GB, the preparer
+// QUEUED for its 6 GB, and every request's checkout waiting for the
+// preparer, for hours). The wave is made here as it stood when the fix was
+// deployed: every request's container RUNNING, its preparer gone and asked
+// for again on a target with room for the containers and not for it too,
+// every request folded again and its checkout next, and a new process.
+func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
+	const n, preparerMB = 6, 6144
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	// A volume of each request's own, as on a target.
+	volumes := t.TempDir()
+	tgt.Volume = func(key string) string {
+		dir := filepath.Join(volumes, key)
+		_ = os.MkdirAll(dir, 0o700)
+		return dir
+	}
+	c := f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	ids := make([]string, n)
+	for i := range ids {
+		r, _ := f.folded()
+		ids[i] = r.ID
+	}
+	ready := func() bool {
+		for _, id := range ids {
+			if !f.all(id, checkout.Ready)() {
+				return false
+			}
+		}
+		return true
+	}
+	f.until("every request is ready", ready)
+	live := func() int {
+		k := 0
+		for _, ct := range requestContainers(tgt) {
+			if ct.State != target.Ended {
+				k++
+			}
+		}
+		return k
+	}
+	if live() != n {
+		t.Fatalf("%d live request containers, want %d", live(), n)
+	}
+	for _, ran := range tgt.Ran() {
+		if ran.Preparer {
+			tgt.Lose(ran.ContainerID)
+		}
+	}
+	tgt.SetMemory(n*dsl.FixedLimitMB+preparerMB-1, preparerMB)
+	for _, id := range ids {
+		f.fold(f.request(id), requests.Folded, nil)
+	}
+	f.restart()
+	checkedOut := func() bool {
+		for _, id := range ids {
+			if s := f.step(id, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
+				return false
+			}
+		}
+		return true
+	}
+	f.until("every request's checkout ran", checkedOut)
+	// The target holds the preparer and all but one container: the last
+	// build waits until an idle container ends.
+	f.until("every request is ready again", func() bool {
+		c.add(30 * time.Second)
+		return ready()
+	})
+}

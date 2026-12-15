@@ -52,6 +52,13 @@ type Fake struct {
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
+	// memory is the target's memory in MB outside its release memory, as
+	// qits-system places leases on it; 0 bounds nothing. A live preparer
+	// holds preparerMB of it, and every request container that is not
+	// queued its limit (Spec.LimitMB, or its release memory when that is
+	// more). A container, the preparer too, that does not fit is QUEUED
+	// until it does, oldest first (qits-3951). SetMemory sets both.
+	memory, preparerMB int
 
 	mu         sync.Mutex
 	n          int
@@ -76,9 +83,13 @@ type box struct {
 	preparer bool
 	workKey  string
 	ownerRef string
-	execs    map[string]*run
-	tmp      string
-	env      map[string]string
+	// limitMB is what a request container holds of Memory; placing, that
+	// it waits for its share of Memory.
+	limitMB int
+	placing bool
+	execs   map[string]*run
+	tmp     string
+	env     map[string]string
 }
 
 type run struct {
@@ -109,11 +120,14 @@ func (f *Fake) Preparer(_ context.Context, targetID string) (target.Container, e
 	f.init()
 	ref := "preparer-" + targetID
 	if id, ok := f.byRef[ref]; ok && f.containers[id].State != target.Ended {
+		f.grant()
 		return f.containers[id].Container, nil
 	}
-	b := f.newBox(target.Container{TargetID: targetID, State: target.Running, Root: PreparerRoot}, true, "", ref)
+	b := f.newBox(target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot}, true, "", ref)
 	b.env = f.PreparerEnv
+	b.placing = true
 	f.byRef[ref] = b.ID
+	f.grant()
 	return b.Container, nil
 }
 
@@ -138,6 +152,10 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot, RequestedMB: max(s.MemoryMB, 0)},
 		false, s.WorkKey, s.OwnerRef)
 	b.env = s.Env
+	b.limitMB = s.LimitMB
+	if f.memory > 0 && state == target.Running {
+		b.State, b.placing = target.Queued, true
+	}
 	f.byRef[s.OwnerRef] = b.ID
 	f.grant()
 	return b.Container, nil
@@ -175,9 +193,53 @@ func (f *Fake) Get(_ context.Context, id string) (target.Container, error) {
 	return b.Container, nil
 }
 
+// SetMemory bounds the target's memory outside its release memory
+// (Memory): the preparer holds preparerMB of it. 0 bounds nothing.
+func (f *Fake) SetMemory(memoryMB, preparerMB int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	f.memory, f.preparerMB = memoryMB, preparerMB
+	f.grant()
+}
+
+// holds is what b holds of Memory.
+func (f *Fake) holds(b *box) int {
+	switch {
+	case b.State == target.Ended || b.State == target.Queued:
+		return 0
+	case b.preparer:
+		return f.preparerMB
+	}
+	return max(b.limitMB, b.GrantedMB)
+}
+
+// place starts the containers that wait for their share of Memory while
+// it is free, oldest first, as qits-system queues leases on a target.
+func (f *Fake) place() {
+	for i := 1; i <= f.n; i++ {
+		b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]
+		if !ok || !b.placing || b.State != target.Queued {
+			continue
+		}
+		b.State = target.Running
+		used := 0
+		for _, o := range f.containers {
+			used += f.holds(o)
+		}
+		if f.memory > 0 && used > f.memory {
+			b.State = target.Queued
+			b.Detail = fmt.Sprintf("target %s has no memory for this lease", b.TargetID)
+			continue
+		}
+		b.placing, b.Detail = false, ""
+	}
+}
+
 // grant gives waiting containers their memory while it is free, oldest
 // first.
 func (f *Fake) grant() {
+	f.place()
 	for i := 1; i <= f.n; i++ {
 		b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]
 		if !ok || b.preparer || b.State == target.Ended || b.GrantedMB >= b.RequestedMB {
