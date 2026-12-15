@@ -185,8 +185,18 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// maxSummaryBytes bounds the summary line. The service reads it from the
+// step's kept log tail (64 KB): a line of every path of a big run (4601
+// screenshots, 726 KB) fell out of it, and the run's result was lost. The
+// service reads only the commit; the paths are in the commit.
+const maxSummaryBytes = 8 << 10
+
 func printSummary(w io.Writer, bound string, s Summary) {
 	b, _ := json.Marshal(s)
+	if len(b) > maxSummaryBytes {
+		s.Paths = []string{}
+		b, _ = json.Marshal(s)
+	}
 	fmt.Fprintln(w, bound+SummaryPrefix+string(b))
 }
 
