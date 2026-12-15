@@ -39,8 +39,7 @@ import (
 // a stage into the release worktree (OutputDir set, nothing pushed).
 type ImageBuild struct {
 	// RequestID and Version name the release; WorkKey is the request's
-	// volume key, whose memory the build counts against. It is the build's
-	// key here; a lease that builds from git carries no work key (qits-3952).
+	// volume key, whose memory the build counts against.
 	RequestID, WorkKey, Version string
 	// Generation is the release worktree's move generation; a Republish bumps
 	// it so a retried image build gets a fresh lease.
@@ -54,9 +53,8 @@ type ImageBuild struct {
 	// GitURL, when set, is the repository's git address: the build takes
 	// its context from the git host at Sha, not from Worktree, so its
 	// volume does not pin it and it runs on any release target with room
-	// (qits-3952). Such a lease carries no work key, only the repository.
-	// RepoName names the repository in ProjectID. Not part of the build's
-	// key.
+	// (qits-3952). RepoName names the repository in ProjectID. Not part of
+	// the build's key.
 	GitURL, RepoName string
 	// Name is the image (release.yml's docker name, or the step that
 	// builds it); DockerfileDir, Dockerfile, and Target locate the build
@@ -402,15 +400,12 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
 	env := map[string]string{"QITS_IMAGE_BUILD_REGISTRY_AUTH": string(authJSON)}
 	repo := ""
-	workKey := b.WorkKey
 	worktree := b.Worktree
 	if b.fromGit() {
 		// qits-3952: the context is the commit on the git host. The token
 		// reads it there; the runner hands it to git alone.
 		env[GitURLEnv], env[GitShaEnv], env[GitTokenEnv] = b.GitURL, b.Sha, issued.Token
-		// No work key either: qits-system pins any lease that has one to
-		// that volume's target, and would refuse one on a from-git build.
-		repo, worktree, workKey = b.RepoName, "", ""
+		repo, worktree = b.RepoName, ""
 	}
 	ib := &leases.ImageBuild{
 		Worktree:      worktree,
@@ -434,7 +429,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	}
 	lease := system.StepLease{
 		OwnerRef:       ownerRef,
-		WorkKey:        workKey,
+		WorkKey:        b.WorkKey,
 		ProjectID:      b.ProjectID,
 		Repository:     repo,
 		Image:          img,
@@ -462,8 +457,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		delete(env, GitURLEnv)
 		delete(env, GitShaEnv)
 		delete(env, GitTokenEnv)
-		// The worktree is on the request's volume, so the lease needs it.
-		ib.Worktree, lease.Repository, lease.WorkKey = b.Worktree, "", b.WorkKey
+		ib.Worktree, lease.Repository = b.Worktree, ""
 		got, err = sb.System.StartStep(ctx, lease)
 	}
 	if system.Exists(err) {
