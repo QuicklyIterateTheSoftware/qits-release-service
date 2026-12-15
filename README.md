@@ -117,6 +117,15 @@ once on every request change:
    publish step that succeeded at the commit in an earlier move is skipped with that run's record,
    and an image built and pushed in an earlier move is taken as built (an export build, which
    writes onto the volume, builds again).
+   A request that waits on a full node moves to a node with room the same way (qits-3964,
+   `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
+   memory or a builder on its node, while another node can take that step now by qits-system's
+   own count (`GET /targets/capacity`), its volume is held anew on that node
+   (`PUT /work-volumes/{key}?targetId=`). A request moves by itself at most once in five minutes;
+   a burst of waiting requests spreads over the nodes with room. `POST .../{requestId}/relocate`
+   (`qits release-request relocate`, the request page's Move button) moves it on command, to a
+   named node or the one with the most room; it is refused while a step runs, unless `force`, which
+   makes the move once that step ended and starts no other step before.
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its

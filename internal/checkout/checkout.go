@@ -210,6 +210,9 @@ type Service struct {
 	// held anew in this pass, whose steps the pass then leaves alone.
 	checked map[string]time.Time
 	moved   map[string]bool
+	// waiting is when each request was first seen waiting for memory or a
+	// builder on its node, with no step running (qits-3964, moves.go).
+	waiting map[string]time.Time
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -262,7 +265,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		// the standing release preparer's image digest is kept current.
 		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
 	}
-	phases = append(phases, s.steps, s.volumesAnew, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.steps, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
@@ -491,7 +494,15 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
 		return false, err
 	}
-	held, err := s.System.HoldVolume(ctx, v.WorkKey)
+	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo))
+	if v.MoveTo != nil && system.Unavailable(err) {
+		// qits-3964: the node it moves to went away; qits-system places it.
+		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
+		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
+			return false, err
+		}
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now())
+	}
 	if errors.Is(err, system.ErrTargetsBusy) {
 		// Not a failure: the request waits its turn, unprovisioned, and is
 		// asked again on the next pass, oldest first (volumes), so it is
@@ -505,6 +516,11 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
+	if v.MoveTo != nil {
+		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
+			return false, err
+		}
+	}
 	// qits-3962: what a step put on the volume counts from now on, and the
 	// volume is not asked after again before lostCheckEvery.
 	s.checkDue(v.WorkKey)

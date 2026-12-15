@@ -34,6 +34,10 @@ const (
 // fold.
 var queueNow = at.Add(100 * time.Second)
 
+// otherTargetID is a second node, with room: the one a request moves to
+// (qits-3964).
+const otherTargetID = "00000000-0000-4000-8000-000000000099"
+
 // targetName is the recorded target's name at qits-system.
 const targetName = "workstation"
 
@@ -41,7 +45,7 @@ const targetName = "workstation"
 type namedTargets struct{}
 
 func (namedTargets) TargetNames(context.Context) (map[string]string, error) {
-	return map[string]string{targetID: targetName}, nil
+	return map[string]string{targetID: targetName, otherTargetID: "laptop"}, nil
 }
 
 // The containers of stateQueue: csa-rr-2's runs its test; csa-rr-3's

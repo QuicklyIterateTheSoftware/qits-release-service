@@ -225,10 +225,16 @@ type fakeSystem struct {
 	// held, lost and moved are the keys held, lost with their target, and
 	// held anew on target-2 (lose).
 	held, lost, moved map[string]bool
-	started         []system.StepLease
-	leases          map[string]*system.Lease
-	order           []string
-	ended           map[string]string
+	// on is the target each key's volume was last held on by name
+	// (qits-3964); rooms answers Room, nil none.
+	on    map[string]string
+	rooms func(imageBuild bool) []system.Room
+	// named are the targets the holds named, in order ("" for none).
+	named   []string
+	started []system.StepLease
+	leases  map[string]*system.Lease
+	order   []string
+	ended   map[string]string
 	// ends counts the calls that ended each lease.
 	ends          map[string]int
 	logs          map[string]string
@@ -301,9 +307,26 @@ func newSystem(t testing.TB) *fakeSystem {
 	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, ends: map[string]int{}, logs: map[string]string{}}
 }
 
-func (f *fakeSystem) HoldVolume(_ context.Context, key string) (system.Volume, error) {
+func (f *fakeSystem) HoldVolume(ctx context.Context, key string) (system.Volume, error) {
+	return f.HoldVolumeOn(ctx, key, "")
+}
+
+func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string) (system.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if target != "" && !f.held[key] && !f.lost[key] {
+		f.named = append(f.named, target)
+		if target == "gone" {
+			return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeTargetUnavailable)
+		}
+		if f.on == nil {
+			f.on = map[string]string{}
+		}
+		f.on[key] = target
+	}
+	if target == "" && !f.held[key] && !f.lost[key] {
+		delete(f.on, key)
+	}
 	if f.lost[key] {
 		return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeVolumeLost)
 	}
@@ -326,6 +349,9 @@ func (f *fakeSystem) HoldVolume(_ context.Context, key string) (system.Volume, e
 // heldVolume is the volume qits-system holds for key: on target-2 once the
 // key's volume was lost with target-1 (lose).
 func (f *fakeSystem) heldVolume(key string) system.Volume {
+	if t := f.on[key]; t != "" {
+		return system.Volume{WorkKey: key, TargetID: t, VolumeName: "qits-work-" + key + "-" + t}
+	}
 	if f.moved[key] {
 		return system.Volume{WorkKey: key, TargetID: "target-2", VolumeName: "qits-work-" + key + "-2"}
 	}
@@ -353,6 +379,17 @@ func (f *fakeSystem) lose(key string) {
 			}
 		}
 	}
+}
+
+// Room answers rooms, as qits-system's capacity read (qits-3964).
+func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, error) {
+	f.mu.Lock()
+	rooms := f.rooms
+	f.mu.Unlock()
+	if rooms == nil {
+		return nil, nil
+	}
+	return rooms(imageBuild), nil
 }
 
 func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {

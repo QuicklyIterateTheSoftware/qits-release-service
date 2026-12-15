@@ -374,18 +374,21 @@ type ReleaseUpstreamOverride struct {
 }
 
 type ReleaseVolume struct {
-	RequestID  string
-	WorkKey    string
-	State      string
-	TargetID   *string
-	VolumeName *string
-	SyncedSha  *string
-	Attempts   int32
-	Detail     *string
-	DueAt      time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	HeldAt     *time.Time
+	RequestID   string
+	WorkKey     string
+	State       string
+	TargetID    *string
+	VolumeName  *string
+	SyncedSha   *string
+	Attempts    int32
+	Detail      *string
+	DueAt       time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	HeldAt      *time.Time
+	MoveTo      *string
+	MoveAskedAt *time.Time
+	MovedAt     *time.Time
 }
 
 type ReleaseWorktree struct {

@@ -1,0 +1,4 @@
+{
+  "message": "csa-rr-1 does not move: build/npm test runs; ask with force to move it once that step ended.",
+  "code": "STEP_RUNS"
+}
