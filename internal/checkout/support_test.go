@@ -621,6 +621,8 @@ type creds struct {
 	bound map[string]string
 	// oldIdp refuses the repository claim, as an idp older than it does.
 	oldIdp bool
+	// refused counts the bound asks an old idp refused.
+	refused int
 }
 
 func newCreds() *creds {
@@ -646,6 +648,21 @@ func (f *fixture) sibling(id, name string) *gitserver.Repo {
 	return repo
 }
 
+// CommissionBound is Commission with no fallback: an old idp refuses the
+// repository claim and issues nothing (idptokens.Client.CommissionBound).
+func (c *creds) CommissionBound(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return idptokens.Issued{}, c.err
+	}
+	if c.oldIdp && claims["repository"] != "" {
+		c.refused++
+		return idptokens.Issued{}, fmt.Errorf("%w: idptokens: qits-idp answered 400", idptokens.ErrRepositoryRefused)
+	}
+	return c.issue(kind, contextID, claims, gitRefs, expiresIn, true), nil
+}
+
 func (c *creds) Commission(_ context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -663,15 +680,21 @@ func (c *creds) Commission(_ context.Context, kind, contextID string, claims map
 		}
 		claims = without
 	}
+	return c.issue(kind, contextID, claims, gitRefs, expiresIn, false), nil
+}
+
+// issue records an ask and issues its token; bound says it was asked for
+// with CommissionBound. The caller holds c.mu.
+func (c *creds) issue(kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration, bound bool) idptokens.Issued {
 	c.n++
 	id := fmt.Sprintf("tok-%d", c.n)
-	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs, "expiresIn": expiresIn})
+	c.asked = append(c.asked, map[string]any{"kind": kind, "contextId": contextID, "claims": claims, "gitRefs": gitRefs, "expiresIn": expiresIn, "bound": bound})
 	c.live[id] = idptokens.Live{TokenID: id, ContextKind: kind, ContextID: contextID, CreatedAt: time.Now().UTC()}
 	token := gitserver.Token
 	if b, ok := c.bound[claims["repository"]]; ok {
 		token = b
 	}
-	return idptokens.Issued{TokenID: id, Token: token, Subject: "tok-subject"}, nil
+	return idptokens.Issued{TokenID: id, Token: token, Subject: "tok-subject"}
 }
 
 func (c *creds) Delete(_ context.Context, id string) bool {

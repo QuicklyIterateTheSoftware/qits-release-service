@@ -429,12 +429,20 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// Bound to the request's project and repository, and living as
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
-		// A submodule's token is bound to its one repository where the idp
-		// takes the claim; an idp that does not gives the project's token,
-		// as it gives every other step (owner ruling 2026-12-09;
-		// idptokens.Client.Commission).
 		claims := map[string]string{"project": r.ProjectID, "repository": tokenRepository(r, step)}
-		issued, err := s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, claims, gitRefsOf(r, step), life)
+		var issued idptokens.Issued
+		if fetchOnly(step) {
+			// A step that only fetches gets a repo-read token of its one
+			// repository (qits-3509): it can push nothing and read no other
+			// repository. It is asked for bound, never without the
+			// repository claim: an idp that refuses it gives no token, and
+			// the step waits (fail closed).
+			issued, err = s.Credentials.CommissionBound(ctx, ReadCredentialKind, v.WorkKey+"-"+ownerRef, claims, []string{}, life)
+		} else {
+			// An idp that does not take the repository claim gives the
+			// project's token (idptokens.Client.Commission).
+			issued, err = s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, claims, gitRefsOf(r, step), life)
+		}
 		if err != nil {
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
@@ -1250,9 +1258,18 @@ const tokenQueue = 30 * time.Minute
 // tokenLife is how long a step's token lives: the queue allowance, the
 // start limit for every time a lease may be asked for again after one that
 // never started, the step's run limit and its grace; at most the longest
-// qits-idp gives. The token is deleted when the step's lease ends too.
+// qits-idp gives its kind (a repo-read token: ReadCredentialMaxLife). The
+// token is deleted when the step's lease ends too.
 func (s *Service) tokenLife(step dsl.PlanStep) time.Duration {
 	life := tokenQueue + time.Duration(MaxStartRetries+1)*s.startTimeout() +
 		time.Duration(step.TimeoutSeconds)*time.Second + runGrace
-	return min(life, idptokens.MaxExpiresIn)
+	return min(life, maxTokenLife(step))
+}
+
+// maxTokenLife is the longest life qits-idp gives a step's token.
+func maxTokenLife(step dsl.PlanStep) time.Duration {
+	if fetchOnly(step) {
+		return ReadCredentialMaxLife
+	}
+	return idptokens.MaxExpiresIn
 }

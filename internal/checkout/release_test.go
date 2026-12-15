@@ -462,7 +462,6 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 	}{
 		{"java-service", "archetype: java-service\n", "", "qits/x", checkout.NativeImageBuildMB},
 		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
-		{"native platform image", "", "", "qits/qits-system-runner", checkout.NativeImageBuildMB},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -490,14 +489,13 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 // qits-projects-daemon's agent image (qits-3756) is built from
 // docker/Dockerfile.projects with DAEMON_IMAGE the daemon image of the same
 // release, and only once that image is BUILT (pushed), whatever order
-// release.yml declares the two in. Without exactly one daemon image beside
-// it, nothing is built.
+// release.yml declares the two in; its build: map names the daemon image.
 func TestTheProjectAgentImageLayersTheDaemonImageBuiltBeforeIt(t *testing.T) {
 	f := newFixture(t)
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	r := f.open(requests.Pending)
 	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n"+
-		"  - { type: docker, name: qits/project-agent }\n"+
+		"  - { type: docker, name: qits/project-agent, build: { dockerfile: docker/Dockerfile.projects, args: { DAEMON_IMAGE: '${IMAGE:qits/projects-daemon}' } } }\n"+
 		"  - { type: docker, name: qits/projects-daemon }\n")
 	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
 	sha := f.fold(r, requests.Released, map[string]string{"docker/Dockerfile.projects": "FROM scratch\n"})
@@ -528,24 +526,6 @@ func TestTheProjectAgentImageLayersTheDaemonImageBuiltBeforeIt(t *testing.T) {
 	if agent.DockerfileDir != "docker" || agent.Dockerfile != "Dockerfile.projects" || agent.Target != "" ||
 		agent.BuildArgs["DAEMON_IMAGE"] != want || len(agent.BuildArgs) != 1 || agent.Version != relVersion {
 		t.Fatalf("agent build %+v, want docker/Dockerfile.projects with DAEMON_IMAGE=%s", agent, want)
-	}
-}
-
-func TestTheProjectAgentImageWithoutOneDaemonImageFails(t *testing.T) {
-	f := newFixture(t)
-	f.s.Releases = tagReads{gitGithost: f.gh}
-	r := f.open(requests.Pending)
-	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/project-agent }\n")
-	sha := f.fold(r, requests.Released, nil)
-	rel := f.released(r, sha, true)
-	b := &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilt}}
-	f.s.Builds = b
-	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
-	if err != nil || out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "declares 0 other docker artifact(s)") {
-		t.Fatalf("%+v %v", out, err)
-	}
-	if len(b.builds) != 0 {
-		t.Fatalf("an image was built: %+v", b.builds)
 	}
 }
 
@@ -959,8 +939,8 @@ func (f *fixture) bootstrapRelease(t *testing.T) (store.ReleaseRequest, string, 
 	}
 	r := f.open(requests.Pending)
 	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n"+
-		"  - { type: docker, name: qits/build-images/ci-slot }\n"+
-		"  - { type: docker, name: qits/build-images/release-tools }\n")
+		"  - { type: docker, name: qits/build-images/ci-slot, build: { dockerfile: ci-slot/Dockerfile, target: ci-slot, latest: true } }\n"+
+		"  - { type: docker, name: qits/build-images/release-tools, build: { dockerfile: release-tools.Dockerfile, latest: true, args: { CI_SLOT_IMAGE: '${IMAGE:qits/build-images/ci-slot}' } } }\n")
 	f.repo.Commit(r.FoldBranch, "ci-slot/Dockerfile", "FROM debian:12\n")
 	f.repo.Commit(r.FoldBranch, "release-tools.Dockerfile", "ARG CI_SLOT_IMAGE\nFROM alpine:3.20 AS qits-release\nFROM ${CI_SLOT_IMAGE}\n")
 	sha := f.fold(r, requests.Released, nil)

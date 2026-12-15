@@ -668,7 +668,7 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	if err != nil {
 		return nil, err.Error(), nil
 	}
-	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir)
+	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir, false)
 	if why != "" {
 		return nil, why, nil
 	}
@@ -833,12 +833,14 @@ type imagePlan struct {
 
 // imagePlans are the plans of the images names, in the order they are
 // built: an image after each it names in ${IMAGE:…}, otherwise as declared.
-// why says what is wrong when they cannot be ordered.
-func (s *Service) imagePlans(names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string) ([]imagePlan, string) {
+// legacy plans an image without a build: map as legacyImageSpec would, for
+// the SBOM of a version released before build: maps (qits-3883); a build
+// never sets it. why says what is wrong when they cannot be ordered.
+func (s *Service) imagePlans(names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string, legacy bool) ([]imagePlan, string) {
 	byName := make(map[string]imagePlan, len(names))
 	deps := make(map[string][]string, len(names))
 	for _, name := range names {
-		p, why := s.imagePlanOf(name, names, decls, version, dockerfileDir)
+		p, why := s.imagePlanOf(name, names, decls, version, dockerfileDir, legacy)
 		if why != "" {
 			return nil, why
 		}
@@ -856,11 +858,15 @@ func (s *Service) imagePlans(names []string, decls map[string]dsl.ImageDecl, ver
 }
 
 // imagePlanOf is the plan of the image name: from its build: map when
-// release.yml declares one (qits-3883), else imageSpec's.
-func (s *Service) imagePlanOf(name string, names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string) (imagePlan, string) {
+// release.yml declares one (qits-3883), else the plain default of imageSpec,
+// or with legacy the spec legacyImageSpec says it was built with.
+func (s *Service) imagePlanOf(name string, names []string, decls map[string]dsl.ImageDecl, version, dockerfileDir string, legacy bool) (imagePlan, string) {
 	d, ok := decls[name]
 	if !ok || d.Build == nil {
-		return s.imageSpec(name, names, version, dockerfileDir)
+		if legacy {
+			return s.legacyImageSpec(name, names, version, dockerfileDir)
+		}
+		return imageSpec(name, version, dockerfileDir), ""
 	}
 	b := d.Build
 	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", Target: b.Target, TimeoutSeconds: 3600}
@@ -922,69 +928,70 @@ func orderImages(names []string, deps map[string][]string) ([]string, string) {
 	return out, ""
 }
 
-// imageSpec is the fallback plan of an image that declares no build: map:
-// its Dockerfile, target, build args, the lease's size, and whether it is
-// also pushed as latest, by its name.
-//
-// qits-3883: fallback until every repository declares build: in its
-// release.yml (qits-build-images-oci, qits-system-runner-daemon,
-// qits-mirror-node-daemon, qits-platform-access-monorepo, qits-projects-
-// daemon); a later commit removes the cases and keeps only the default.
-func (s *Service) imageSpec(name string, names []string, version, dockerfileDir string) (imagePlan, string) {
-	ib := ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}
-	p := imagePlan{}
+// imageSpec is the plan of an image that declares no build: map, and there
+// is no other: <dockerfileDir>/Dockerfile, no target, no build args, the
+// lease's default size and limit, not also pushed as latest, no checks. What
+// an image needs beyond that, it declares in its build: map.
+func imageSpec(name, version, dockerfileDir string) imagePlan {
+	return imagePlan{ib: ImageBuild{Version: version, Name: name, DockerfileDir: dockerfileDir, Dockerfile: "Dockerfile", TimeoutSeconds: 3600}}
+}
+
+// legacyImageSpec is the spec a repository's image was built with before it
+// declared build: in its release.yml (qits-3883): its Dockerfile, target,
+// build args, the lease's size, its order and whether it was also pushed as
+// latest, by its name. It is read only to make the SBOMs of versions
+// released before that, from the Dockerfile and build args their builds
+// got; it is never used to build. An image it knows no case for is plain.
+func (s *Service) legacyImageSpec(name string, names []string, version, dockerfileDir string) (imagePlan, string) {
+	p := imageSpec(name, version, dockerfileDir)
+	ib := p.ib
+	builder := func() map[string]string {
+		if s.Platform.Domain == "" {
+			return nil
+		}
+		return map[string]string{"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25"}
+	}
 	switch {
 	case name == "qits/qits-platform-access-mcp-service":
 		ib.Target = "service"
 		ib.TimeoutSeconds = 5400
 		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-			}
-		}
+		ib.BuildArgs = builder()
 	case name == "qits/qits-system-runner" || name == "qits/qits-mirror-node":
 		ib.TimeoutSeconds = 5400
 		ib.MemoryMB = max(ib.MemoryMB, NativeImageBuildMB)
-		if s.Platform.Domain != "" {
-			ib.BuildArgs = map[string]string{
-				"BUILDER_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/graalvmce-musl-builder:jdk-25",
-			}
-		}
+		ib.BuildArgs = builder()
 	case name == "qits/build-images/release-tools":
 		p.latest = true
 		ib.DockerfileDir = "."
 		ib.Dockerfile = "release-tools.Dockerfile"
 		if s.Platform.Domain != "" {
 			ib.BuildArgs = map[string]string{
-				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/" + ciSlot + ":" + version,
+				"CI_SLOT_IMAGE": "registry.qits." + s.Platform.Domain + "/qits/build-images/" + legacyCiSlot + ":" + version,
 			}
 		}
-		// It layers the ci-slot this release pushes, so it is built after it.
-		if slices.Contains(names, "qits/build-images/"+ciSlot) {
-			p.deps = []string{"qits/build-images/" + ciSlot}
+		// It layered the ci-slot its release pushed, so it was built after it.
+		if slices.Contains(names, "qits/build-images/"+legacyCiSlot) {
+			p.deps = []string{"qits/build-images/" + legacyCiSlot}
 		}
-	case name == projectAgentImage:
+	case name == legacyProjectAgentImage:
 		// qits-projects-daemon's agent image (qits-3756): workspace-base
-		// with the daemon image this release just pushed layered on. The
-		// base and its pin are the Dockerfile's own (ARG BASE, qualified
-		// with the QITS_DOMAIN every build gets); the daemon is the
-		// repository's one other docker artifact at this version, built and
+		// with the daemon image its release pushed layered on, the
+		// repository's one other docker artifact at that version, built and
 		// pushed before it.
 		var others []string
 		for _, n := range names {
-			if n != projectAgentImage {
+			if n != legacyProjectAgentImage {
 				others = append(others, n)
 			}
 		}
 		if len(others) != 1 {
-			return imagePlan{}, fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", projectAgentImage, len(others))
+			return imagePlan{}, fmt.Sprintf("the image %s layers its repository's daemon image, and release.yml declares %d other docker artifact(s) beside it, not one", legacyProjectAgentImage, len(others))
 		}
 		daemon := others[0]
 		p.deps = []string{daemon}
 		ib.DockerfileDir = "docker"
 		ib.Dockerfile = "Dockerfile.projects"
-		// The ~3.4 GB toolchain base is pulled and a layer pushed on top.
 		ib.TimeoutSeconds = 5400
 		if s.Platform.Domain != "" {
 			ib.BuildArgs = map[string]string{
@@ -996,16 +1003,22 @@ func (s *Service) imageSpec(name string, names []string, version, dockerfileDir 
 		dir := strings.TrimPrefix(name, "qits/build-images/")
 		ib.DockerfileDir = dir
 		ib.Dockerfile = "Dockerfile"
-		if dir == ciSlot {
-			ib.Target = ciSlot
+		if dir == legacyCiSlot {
+			ib.Target = legacyCiSlot
 		}
 	}
 	p.ib = ib
 	return p, ""
 }
 
-// ciSlot is the build image release-tools layers (the fallback's).
-const ciSlot = "ci-slot"
+// legacyCiSlot is the build image release-tools layered (legacyImageSpec's).
+const legacyCiSlot = "ci-slot"
+
+// legacyProjectAgentImage is the second docker artifact of
+// qits-projects-daemon: a project agent container, docker/Dockerfile.projects,
+// which layered the daemon image of the same release onto
+// qits/workspace-base (qits-3756), in legacyImageSpec.
+const legacyProjectAgentImage = "qits/project-agent"
 
 // DefaultImageBuildMB is what a release image build asks of qits-system when
 // nothing larger is declared: the MB qits-system holds it to, against the
@@ -1044,9 +1057,3 @@ func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha
 	}
 	return mb
 }
-
-// projectAgentImage is the second docker artifact of qits-projects-daemon: a
-// project agent container, docker/Dockerfile.projects, which layers the
-// daemon image of the same release onto qits/workspace-base (qits-3756).
-// Without a build: map its fallback plan builds it after that daemon image.
-const projectAgentImage = "qits/project-agent"

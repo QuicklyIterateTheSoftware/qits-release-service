@@ -177,9 +177,21 @@ func New(opts leases.Options) (*Client, error) {
 	return &Client{Leases: c, Logs: logs}, nil
 }
 
+// codeReleaseTargetsBusy is qits-system's 409 when every release target
+// already holds as many requests as it runs at once (qits-3950).
+const codeReleaseTargetsBusy = "RELEASE_TARGETS_BUSY"
+
+// ErrTargetsBusy is HoldVolume's answer when every release target already
+// holds as many requests as it runs at once: the request waits
+// unprovisioned and asks again soon (qits-3950).
+var ErrTargetsBusy = errors.New("every release target holds as many requests as it runs at once")
+
 // HoldVolume holds the work volume (PUT /work-volumes/{workKey}).
 func (c *Client) HoldVolume(ctx context.Context, workKey string) (Volume, error) {
 	v, _, err := c.Leases.HoldWorkVolume(ctx, workKey)
+	if leases.HasCode(err, codeReleaseTargetsBusy) {
+		return Volume{}, ErrTargetsBusy
+	}
 	if err != nil {
 		return Volume{}, err
 	}

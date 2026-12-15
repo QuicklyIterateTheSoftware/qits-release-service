@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,9 +43,14 @@ type Fake struct {
 	Volume func(workKey string) string
 	Env    []string
 	Tmp    string
-	// Capacity is the release memory of the target in MB; a Resize past
-	// what is free is granted later, when it is free.
+	// Capacity is the release memory of the target in MB, the preparer's
+	// and every request container's together (qits-3950); 0 is no limit.
+	// A Resize past what is free is granted later, oldest ask first, as
+	// qits-system grants it; one past Capacity is refused.
 	Capacity int
+	// FixedPreparer is an older qits-system: the preparer's memory is
+	// fixed and a Resize of it is target.ErrFixed.
+	FixedPreparer bool
 	// Hold keeps new request containers STARTING until Release.
 	Hold bool
 	// Queue keeps new request containers QUEUED until Release.
@@ -52,6 +58,13 @@ type Fake struct {
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
+	// memory is the target's memory in MB outside its release memory, as
+	// qits-system places leases on it; 0 bounds nothing. A live preparer
+	// holds preparerMB of it, and every request container that is not
+	// queued its limit (Spec.LimitMB, or its release memory when that is
+	// more). A container, the preparer too, that does not fit is QUEUED
+	// until it does, oldest first (qits-3951). SetMemory sets both.
+	memory, preparerMB int
 
 	mu         sync.Mutex
 	n          int
@@ -69,6 +82,9 @@ type Fake struct {
 	most, running int
 	mostOne       int
 	runningOf     map[string]int
+	// other is memory held for something else (Take); seq orders the asks
+	// that wait; mostTaken is the most ever held.
+	other, seq, mostTaken int
 }
 
 type box struct {
@@ -76,9 +92,14 @@ type box struct {
 	preparer bool
 	workKey  string
 	ownerRef string
-	execs    map[string]*run
-	tmp      string
-	env      map[string]string
+	// limitMB is what a request container holds of Memory; placing, that
+	// it waits for its share of Memory.
+	limitMB int
+	placing bool
+	askedAt int
+	execs   map[string]*run
+	tmp     string
+	env     map[string]string
 }
 
 type run struct {
@@ -109,11 +130,14 @@ func (f *Fake) Preparer(_ context.Context, targetID string) (target.Container, e
 	f.init()
 	ref := "preparer-" + targetID
 	if id, ok := f.byRef[ref]; ok && f.containers[id].State != target.Ended {
+		f.grant()
 		return f.containers[id].Container, nil
 	}
-	b := f.newBox(target.Container{TargetID: targetID, State: target.Running, Root: PreparerRoot}, true, "", ref)
+	b := f.newBox(target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot}, true, "", ref)
 	b.env = f.PreparerEnv
+	b.placing = true
 	f.byRef[ref] = b.ID
+	f.grant()
 	return b.Container, nil
 }
 
@@ -137,6 +161,10 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	}
 	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
 	b.env = s.Env
+	b.limitMB = s.LimitMB
+	if f.memory > 0 && state == target.Running {
+		b.State, b.placing = target.Queued, true
+	}
 	f.byRef[s.OwnerRef] = b.ID
 	return b.Container, nil
 }
@@ -173,18 +201,67 @@ func (f *Fake) Get(_ context.Context, id string) (target.Container, error) {
 	return b.Container, nil
 }
 
-// grant gives waiting containers their memory while it is free, oldest
-// first.
-func (f *Fake) grant() {
+// SetMemory bounds the target's memory outside its release memory
+// (Memory): the preparer holds preparerMB of it. 0 bounds nothing.
+func (f *Fake) SetMemory(memoryMB, preparerMB int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	f.memory, f.preparerMB = memoryMB, preparerMB
+	f.grant()
+}
+
+// holds is what b holds of Memory.
+func (f *Fake) holds(b *box) int {
+	switch {
+	case b.State == target.Ended || b.State == target.Queued:
+		return 0
+	case b.preparer:
+		return f.preparerMB
+	}
+	return max(b.limitMB, b.GrantedMB)
+}
+
+// place starts the containers that wait for their share of Memory while
+// it is free, oldest first, as qits-system queues leases on a target.
+func (f *Fake) place() {
 	for i := 1; i <= f.n; i++ {
 		b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]
-		if !ok || b.preparer || b.State == target.Ended || b.GrantedMB >= b.RequestedMB {
+		if !ok || !b.placing || b.State != target.Queued {
 			continue
 		}
-		if f.Capacity == 0 || f.taken()-b.GrantedMB+b.RequestedMB <= f.Capacity {
-			b.GrantedMB = b.RequestedMB
+		b.State = target.Running
+		used := 0
+		for _, o := range f.containers {
+			used += f.holds(o)
+		}
+		if f.memory > 0 && used > f.memory {
+			b.State = target.Queued
+			b.Detail = fmt.Sprintf("target %s has no memory for this lease", b.TargetID)
+			continue
+		}
+		b.placing, b.Detail = false, ""
+	}
+}
+
+// grant gives waiting containers their memory while it is free, oldest
+// ask first: a younger ask never passes an older one (qits-3950).
+func (f *Fake) grant() {
+	f.place()
+	var waiting []*box
+	for _, b := range f.containers {
+		if b.State != target.Ended && b.RequestedMB > b.GrantedMB {
+			waiting = append(waiting, b)
 		}
 	}
+	sort.Slice(waiting, func(i, j int) bool { return waiting[i].askedAt < waiting[j].askedAt })
+	for _, b := range waiting {
+		if f.Capacity > 0 && f.taken()+f.other-b.GrantedMB+b.RequestedMB > f.Capacity {
+			break
+		}
+		b.GrantedMB, b.askedAt = b.RequestedMB, 0
+	}
+	f.mostTaken = max(f.mostTaken, f.taken())
 }
 
 func (f *Fake) taken() int {
@@ -197,18 +274,31 @@ func (f *Fake) taken() int {
 	return n
 }
 
-// Resize asks for mb; giving memory back is granted at once.
+// Resize asks for mb; giving memory back is granted at once and drops a
+// growth that waits, as qits-system does.
 func (f *Fake) Resize(_ context.Context, id string, mb int) (target.Container, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.init()
 	b, ok := f.containers[id]
-	if !ok || b.preparer {
+	if !ok || b.State == target.Ended {
 		return target.Container{}, target.ErrNotFound
 	}
-	b.RequestedMB = mb
-	if mb < b.GrantedMB {
-		b.GrantedMB = mb
+	if b.preparer && f.FixedPreparer {
+		return target.Container{}, target.ErrFixed
+	}
+	if f.Capacity > 0 && mb > f.Capacity {
+		return target.Container{}, &target.NeverFitsError{Detail: fmt.Sprintf(
+			"target-1 offers %d MB of release memory, less than the %d MB asked: it never runs there", f.Capacity, mb)}
+	}
+	if mb <= b.GrantedMB {
+		b.GrantedMB, b.RequestedMB, b.askedAt = mb, mb, 0
+	} else {
+		if b.askedAt == 0 {
+			f.seq++
+			b.askedAt = f.seq
+		}
+		b.RequestedMB = mb
 	}
 	f.grant()
 	return b.Container, nil
@@ -220,8 +310,29 @@ func (f *Fake) Take(mb int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.init()
-	f.Capacity -= mb
+	f.other += mb
 	f.grant()
+}
+
+// MostTaken is the most release memory the containers ever held at once.
+func (f *Fake) MostTaken() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mostTaken
+}
+
+// Preparers answers the live preparers.
+func (f *Fake) Preparers(_ context.Context) ([]target.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	var out []target.Container
+	for i := 1; i <= f.n; i++ {
+		if b, ok := f.containers[fmt.Sprintf("ctr-%d", i)]; ok && b.preparer && b.State != target.Ended {
+			out = append(out, b.Container)
+		}
+	}
+	return out, nil
 }
 
 // End ends a container and kills what runs in it.
@@ -233,7 +344,7 @@ func (f *Fake) End(_ context.Context, id, _ string) error {
 	if !ok {
 		return nil
 	}
-	b.State, b.GrantedMB, b.RequestedMB = target.Ended, 0, 0
+	b.State, b.GrantedMB, b.RequestedMB, b.askedAt = target.Ended, 0, 0, 0
 	for eid, r := range b.execs {
 		if r.state.State == target.ExecRunning {
 			r.state.State = target.ExecLost

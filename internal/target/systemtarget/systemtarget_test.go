@@ -102,6 +102,9 @@ func (f *fake) EndLease(_ context.Context, id, reason string) (leases.Lease, boo
 func (f *fake) ResizeLeaseMemory(_ context.Context, id string, mb int) (leases.Lease, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.fail("ResizeLeaseMemory"); err != nil {
+		return leases.Lease{}, err
+	}
 	l, ok := f.leases[id]
 	if !ok {
 		return leases.Lease{}, &leases.Refused{Op: "resize", Status: 404}
@@ -614,5 +617,40 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	l.ReleaseMemory = &six
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 {
 		t.Fatalf("a growth its runner has not applied: %+v", got)
+	}
+}
+
+// qits-3950: the preparers are listed with their applied limits and
+// resized like any lease; an older qits-system's refusal to resize a
+// preparer is ErrFixed, and a growth that never fits says why.
+func TestThePreparersAreListedAndResized(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "img"})
+	if _, err := tg.Preparer(ctx, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	six := int64(6000) << 20
+	sixMB := 6000
+	f.preparer.Leases[0].MemoryLimitBytes, f.preparer.Leases[0].ReleaseMemory = &six, &sixMB
+	f.preparer.Leases = append(f.preparer.Leases, leases.Lease{ID: "prep-2", TargetID: "t-2", State: leases.StateEnded})
+	cs, err := tg.Preparers(ctx)
+	if err != nil || len(cs) != 1 || cs[0].ID != "prep-1" || cs[0].Root != PreparerRoot || cs[0].GrantedMB != 6000 {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	prep := f.preparer.Leases[0]
+	f.leases[prep.ID] = &prep
+	if c, err := tg.Resize(ctx, "prep-1", 0); err != nil || c.RequestedMB != 0 || c.Root != PreparerRoot {
+		t.Fatalf("%+v %v", c, err)
+	}
+	f.err["ResizeLeaseMemory"] = &leases.Refused{Op: "resize", Status: 409, Code: "LEASE_IS_PREPARER"}
+	if _, err := tg.Resize(ctx, "prep-1", 1000); !errors.Is(err, target.ErrFixed) {
+		t.Fatal(err)
+	}
+	f.err["ResizeLeaseMemory"] = &leases.Refused{Op: "resize", Status: 409, Code: "RELEASE_MEMORY_NEVER_FITS",
+		Message: "target t-1 offers 13000 MB of release memory, less than the 14000 MB asked"}
+	var never *target.NeverFitsError
+	if _, err := tg.Resize(ctx, "prep-1", 14000); !errors.As(err, &never) || !strings.Contains(never.Detail, "13000 MB") {
+		t.Fatal(err)
 	}
 }

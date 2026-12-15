@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -133,25 +134,53 @@ func TestTooManySubmodules(t *testing.T) {
 	}
 }
 
-// An idp that does not take the repository claim gives the project's
-// token, and the submodule is checked out with it (owner ruling
-// 2026-12-09).
-func TestASubmoduleTokenFallsBackToTheProject(t *testing.T) {
+// A fetch-only step's token is a repo-read token of its one repository
+// (qits-3509), asked for bound: an idp that does not take the repository
+// claim gives no token at all, and the step waits for one. No fetch ever
+// gets the project's token, which reads every repository.
+func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 	f := newFixture(t)
-	f.sys.run = true
 	f.creds.oldIdp = true
 	webui := f.sibling("repo-webui", "webui")
 	f.repo.Commit("main", ".gitmodules", gitmodules("webui", "webui"))
 	f.repo.Gitlink("main", "webui", webui.Head("main"))
 	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "Waiting for the step's token") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
+	}
+	f.creds.mu.Lock()
+	refused, asked := f.creds.refused, len(f.creds.asked)
+	f.creds.mu.Unlock()
+	if refused == 0 || asked != 0 || len(f.sys.leaseList()) != 0 {
+		t.Fatalf("refused %d, issued %d, leases %d", refused, asked, len(f.sys.leaseList()))
+	}
+	// An idp that takes it: the checkout and the submodule each get a
+	// repo-read token of their own repository.
+	f.creds.mu.Lock()
+	f.creds.oldIdp = false
+	f.creds.mu.Unlock()
+	f.sys.run = true
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
 	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State != checkout.StepSucceeded {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
-	for _, asked := range f.creds.asked {
-		if _, bound := asked["claims"].(map[string]string)["repository"]; bound {
-			t.Fatalf("a token with the repository claim from an old idp: %v", asked)
+	repos := map[string]string{}
+	for _, a := range f.creds.asked {
+		claims := a["claims"].(map[string]string)
+		if a["kind"] != checkout.ReadCredentialKind {
+			continue
 		}
+		if a["bound"] != true || len(claims) != 2 || claims["project"] != "project-1" || len(a["gitRefs"].([]string)) != 0 ||
+			a["expiresIn"].(time.Duration) > checkout.ReadCredentialMaxLife {
+			t.Fatalf("a repo-read token asked as %v", a)
+		}
+		repos[claims["repository"]] = a["kind"].(string)
+	}
+	if repos["repo-1"] == "" || repos["repo-webui"] == "" {
+		t.Fatalf("repo-read tokens of %v; asked %v", repos, f.creds.asked)
 	}
 }
 

@@ -45,6 +45,17 @@ var ErrNotFound = errors.New("target: no such container or exec")
 // request already; the command waits and is run again later.
 var ErrBusy = errors.New("target: the container runs as many commands as it may")
 
+// ErrFixed: the container's memory cannot be resized; its commands run
+// under the limit it has. An older qits-system keeps its preparer at a fixed
+// limit (qits-3950).
+var ErrFixed = errors.New("target: the container's memory is fixed")
+
+// NeverFitsError: a size larger than the target's whole release memory. It
+// never runs there; the target's release memory is the setting to raise.
+type NeverFitsError struct{ Detail string }
+
+func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
+
 // ErrNotReady: the target refused to start the command for now (a
 // preparer whose runner has not made the request's directory yet); the
 // command waits and is run again later.
@@ -56,8 +67,8 @@ type Container struct {
 	TargetID string
 	State    string
 	// RequestedMB is the release memory the container asks for now;
-	// GrantedMB what the target gives it. The preparer has neither: its
-	// fixed limit is not release memory.
+	// GrantedMB what the target gives it and its container is limited to.
+	// The preparer has both, like a request's container (qits-3950).
 	RequestedMB int
 	GrantedMB   int
 	// Detail says why a container is queued or ended, as the target says.
@@ -142,10 +153,13 @@ type LogPage struct {
 type Target interface {
 	// Preparer makes the standing preparer of a target live and answers
 	// it. It reaches every request's volume on that target (each exec sees
-	// one, Exec.WorkKey), has a small fixed memory limit outside the
-	// release memory, and is the only container a platform credential
-	// enters.
+	// one, Exec.WorkKey) and is the only container a platform credential
+	// enters. Its memory is resized for its commands like a request
+	// container's (qits-3950).
 	Preparer(ctx context.Context, targetID string) (Container, error)
+	// Preparers answers every live standing preparer, so their memory can
+	// be given back when nothing runs in them.
+	Preparers(ctx context.Context) ([]Container, error)
 	// Start asks for a request's container; asking again with the same
 	// OwnerRef answers it.
 	Start(ctx context.Context, s Spec) (Container, error)
@@ -160,9 +174,11 @@ type Target interface {
 	// Cancel stops an exec (its process group); one already done is no
 	// error.
 	Cancel(ctx context.Context, containerID, execID string) error
-	// Resize asks for mb of release memory for a request's container, in
-	// place: the container keeps running. The answer says what is
-	// granted now; a grant that waits for memory comes later (Get).
+	// Resize asks for mb of release memory for a container, a request's
+	// or a preparer, in place: the container keeps running. The answer
+	// says what is granted now; a grant that waits for memory comes later
+	// (Get). ErrFixed: its memory is not resized (an older qits-system's
+	// preparer). *NeverFitsError: mb is more than the target offers.
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.
 	End(ctx context.Context, containerID, reason string) error

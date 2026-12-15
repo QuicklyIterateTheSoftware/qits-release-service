@@ -117,6 +117,9 @@ type CLIReleases interface {
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
 	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
+	// CommissionBound is Commission that never drops the repository claim:
+	// a fetch-only step's repo-read token is asked for this way.
+	CommissionBound(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
 	Delete(ctx context.Context, tokenID string) bool
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }
@@ -373,7 +376,7 @@ func (s *Service) revoke(ctx context.Context) error {
 		return err
 	}
 	for _, l := range live {
-		if l.ContextKind == CredentialKind && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
+		if (l.ContextKind == CredentialKind || l.ContextKind == ReadCredentialKind) && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
 			l.CreatedAt.Before(s.now().Add(-orphanAge)) {
 			s.Credentials.Delete(ctx, l.TokenID)
 		}
@@ -440,6 +443,13 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
 		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
+	if errors.Is(err, system.ErrTargetsBusy) {
+		// Not a failure: the request waits its turn, unprovisioned, and asks
+		// again soon, without backing off, so it is placed as soon as a
+		// provisioned one ends (qits-3950).
+		detail := "Every release target runs as many requests as it can at once; this one waits for a place."
+		return s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now().Add(retryAfter))
+	}
 	if err != nil {
 		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
