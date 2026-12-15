@@ -463,7 +463,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	}
 	// A volume held before goes first (holdAnew, qits-3956).
 	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
-		return err
+		return false, err
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
 	if errors.Is(err, system.ErrTargetsBusy) {
