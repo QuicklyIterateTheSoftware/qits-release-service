@@ -74,6 +74,45 @@ func (q *Queries) GetImageBuild(ctx context.Context, ownerRef string) (ReleaseIm
 	return i, err
 }
 
+const listBuildingImageBuilds = `-- name: ListBuildingImageBuilds :many
+select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where request_id = $1 and state = 'BUILDING' order by owner_ref
+`
+
+// The BUILDING image builds of a request (qits-3959): the pipeline reads
+// back the memory of those that run in the request's own container.
+func (q *Queries) ListBuildingImageBuilds(ctx context.Context, requestID string) ([]ReleaseImageBuild, error) {
+	rows, err := q.db.Query(ctx, listBuildingImageBuilds, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseImageBuild
+	for rows.Next() {
+		var i ReleaseImageBuild
+		if err := rows.Scan(
+			&i.OwnerRef,
+			&i.RequestID,
+			&i.Version,
+			&i.Generation,
+			&i.Name,
+			&i.LeaseID,
+			&i.CredentialID,
+			&i.State,
+			&i.Detail,
+			&i.Digest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertImageBuildLease = `-- name: UpsertImageBuildLease :exec
 insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, credential_id, state, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, 'BUILDING', clock_timestamp(), clock_timestamp())

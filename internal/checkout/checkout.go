@@ -603,3 +603,12 @@ func (s *Service) UsePipeline(t target.Target, execs int) {
 	s.pipe = newPipeline(s, s.System, t, execs)
 	s.System = s.pipe
 }
+
+// OwnImageBuilds runs each image build in its request's own container
+// (qits-3959, ownbuilds.go); without it every build takes the node's shared
+// builder. Call it after UsePipeline.
+func (s *Service) OwnImageBuilds(on bool) {
+	if s.pipe != nil {
+		s.pipe.own = on
+	}
+}

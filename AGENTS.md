@@ -38,6 +38,12 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   error never reaches a detail, an event or an API answer unredacted.
 - **No token or credential in a build step**: it runs the repository's code. A step that needs one
   is OWED, never given one.
+- **A run builds its own images** (qits-3959, `internal/checkout/ownbuilds.go`). An IMAGE_BUILD
+  lease becomes a command in the request's container, run by rootless BuildKit there, under the
+  command's memory. Its push token (the build's own, as before) reaches it in one secret-named
+  variable and goes to a private DOCKER_CONFIG, never to buildkitd's, buildctl's or a RUN step's
+  environment. The node's shared builder takes a build only when the command exits 75 (the
+  container has no builder of its own) or a value cannot be passed safely; keep it that way.
 - **A gate fails closed.** A verdict is green only from steps that passed at that fold commit;
   never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never

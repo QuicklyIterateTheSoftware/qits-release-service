@@ -1,0 +1,130 @@
+package checkout
+
+import (
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-system-golib/leases"
+)
+
+func ownLease() system.StepLease {
+	return system.StepLease{
+		OwnerRef: "img-0123456789abcdef", WorkKey: "rel-qx-rr-1", MemoryMB: 4000, TimeoutSeconds: 1800,
+		Env: map[string]string{RegistryAuthEnv: `{"auths":{"registry.qits.example.org":{"auth":"dG9rZW46c2VjcmV0"}}}`},
+		ImageBuild: &leases.ImageBuild{Worktree: "fold", Context: ".", DockerfileDir: "docker", Dockerfile: "Dockerfile",
+			Image: "registry.qits.example.org/qits/x:1.2.3", Push: true, Tags: []string{"registry.qits.example.org/qits/x:latest"},
+			CacheFrom: "registry.qits.example.org/qits/x:1.2.2", CacheInline: true,
+			BuildArgs: map[string]string{"QITS_DOMAIN": "example.org", "A": "x y"}},
+	}
+}
+
+// qits-3959: an IMAGE_BUILD lease becomes the same build as a command: its
+// id carries its memory, every value is its own variable, and the token is
+// in the registry auth alone.
+func TestAnImageBuildLeaseBecomesACommandOfTheSameBuild(t *testing.T) {
+	e, err := ownBuildLease(ownLease(), "registry.qits.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.OwnerRef != "imgr-0123456789abcdef-4000" || e.ImageBuild != nil || e.Place != PlaceContainer || e.MemoryMB != 4000 {
+		t.Fatalf("%+v", e)
+	}
+	if owner, mb, ok := imageRunOf(e.OwnerRef); !ok || owner != "img-0123456789abcdef" || mb != 4000 {
+		t.Fatalf("%s %d %v", owner, mb, ok)
+	}
+	want := map[string]string{
+		ownWorktree: "fold", ownDockerDir: "docker", ownDockerfile: "Dockerfile", ownCacheInline: "1",
+		ownNames:     "registry.qits.example.org/qits/x:1.2.3,registry.qits.example.org/qits/x:latest",
+		ownCacheFrom: "registry.qits.example.org/qits/x:1.2.2", ownArgCount: "2",
+		ownArgPrefix + "0": "A=x y", ownArgPrefix + "1": "QITS_DOMAIN=example.org", ownTimeout: "1800",
+		"QITS_RELEASE_STEP": OwnBuildScript,
+	}
+	for k, v := range want {
+		if e.Env[k] != v {
+			t.Fatalf("%s = %q, want %q", k, e.Env[k], v)
+		}
+	}
+	for k, v := range e.Env {
+		if strings.Contains(v, "dG9rZW46c2VjcmV0") && k != RegistryAuthEnv {
+			t.Fatalf("the token is in %s", k)
+		}
+	}
+	if _, ok := e.Env[ownOutputDir]; ok {
+		t.Fatal("a push exports nothing")
+	}
+}
+
+// A step's build carries its step token as the registry auth, never as
+// QITS_TOKEN.
+func TestAStepsBuildReadsTheRegistryWithItsStepToken(t *testing.T) {
+	l := ownLease()
+	l.OwnerRef, l.Env = "step-12-1", map[string]string{"QITS_TOKEN": "step-secret"}
+	l.ImageBuild.Push, l.ImageBuild.OutputDir = false, "out"
+	e, err := ownBuildLease(l, "registry.qits.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.OwnerRef != "step-12-1" || e.Env[ownOutputDir] != "out" || e.Env[ownNames] != "" {
+		t.Fatalf("%+v", e.Env)
+	}
+	if _, ok := e.Env["QITS_TOKEN"]; ok {
+		t.Fatal("QITS_TOKEN reached the build")
+	}
+	if !strings.Contains(e.Env[RegistryAuthEnv], "dG9rZW46c3RlcC1zZWNyZXQ=") {
+		t.Fatalf("%s", e.Env[RegistryAuthEnv])
+	}
+}
+
+// A build from git keeps its address, commit and token, and names no
+// worktree.
+func TestABuildFromGitFetchesItsCommit(t *testing.T) {
+	l := ownLease()
+	l.ImageBuild.Worktree = ""
+	l.Env[GitURLEnv], l.Env[GitShaEnv], l.Env[GitTokenEnv] = "https://githost.example.org/git/qits/x", strings.Repeat("a", 40), "git-secret"
+	e, err := ownBuildLease(l, "registry.qits.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Env[GitURLEnv] == "" || e.Env[GitShaEnv] == "" || e.Env[GitTokenEnv] != "git-secret" || e.Env[ownWorktree] != "" {
+		t.Fatalf("%+v", e.Env)
+	}
+}
+
+// A value a command cannot be given safely sends the build to the shared
+// builder: each refusal names why.
+func TestAnImageBuildTheCommandCannotTakeIsRefused(t *testing.T) {
+	cases := map[string]func(*system.StepLease){
+		"no request":     func(l *system.StepLease) { l.WorkKey = "" },
+		"preparer":       func(l *system.StepLease) { l.Place = PlacePreparer },
+		"owner":          func(l *system.StepLease) { l.OwnerRef = "x-1" },
+		"context":        func(l *system.StepLease) { l.ImageBuild.Context = "sub" },
+		"worktree up":    func(l *system.StepLease) { l.ImageBuild.Worktree = "../other" },
+		"worktree abs":   func(l *system.StepLease) { l.ImageBuild.Worktree = "/etc" },
+		"dockerfile dir": func(l *system.StepLease) { l.ImageBuild.DockerfileDir = "a/../../b" },
+		"dockerfile":     func(l *system.StepLease) { l.ImageBuild.Dockerfile = "x/Dockerfile" },
+		"target":         func(l *system.StepLease) { l.ImageBuild.Target = "a;b" },
+		"image":          func(l *system.StepLease) { l.ImageBuild.Image = "Registry/X:$(id)" },
+		"tag":            func(l *system.StepLease) { l.ImageBuild.Tags = []string{"x y"} },
+		"cache":          func(l *system.StepLease) { l.ImageBuild.CacheFrom = "a,push=true" },
+		"arg":            func(l *system.StepLease) { l.ImageBuild.BuildArgs["A=B"] = "x" },
+		"output":         func(l *system.StepLease) { l.ImageBuild.Push, l.ImageBuild.OutputDir = false, "../out" },
+		"auth":           func(l *system.StepLease) { l.Env[RegistryAuthEnv] = "not json" },
+		"git url": func(l *system.StepLease) {
+			l.Env[GitURLEnv], l.Env[GitShaEnv], l.Env[GitTokenEnv] = "file:///etc", strings.Repeat("a", 40), "t"
+		},
+		"git sha": func(l *system.StepLease) {
+			l.Env[GitURLEnv], l.Env[GitShaEnv], l.Env[GitTokenEnv] = "https://h/git/a/b", "main", "t"
+		},
+	}
+	for name, change := range cases {
+		l := ownLease()
+		ib := *l.ImageBuild
+		ib.BuildArgs = map[string]string{"QITS_DOMAIN": "example.org"}
+		l.ImageBuild = &ib
+		change(&l)
+		if _, err := ownBuildLease(l, "registry.qits.example.org"); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
