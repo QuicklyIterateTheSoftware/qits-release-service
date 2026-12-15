@@ -143,5 +143,5 @@ qits.wohlben.eu/qits-projects-golden-masters v0.20261209.200940 h1:Duofs+Xw1INrR
 qits.wohlben.eu/qits-projects-golden-masters v0.20261209.200940/go.mod h1:wbhHFdes76TFuKxYzjtoPmbOX09x0Y/72qvCK1s8SLs=
 qits.wohlben.eu/qits-system-golden-masters v0.20261211.200951 h1:o4+3LYcZ+LbuwGbepI2MVQXMoABj5hJt7kSJzDHiAa0=
 qits.wohlben.eu/qits-system-golden-masters v0.20261211.200951/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
-qits.wohlben.eu/qits-system-golib v0.20261215.11855 h1:lRNwv2XWA0V6w+hdtIQgJEg1iDxxTKUSYMOo43YL4gA=
-qits.wohlben.eu/qits-system-golib v0.20261215.11855/go.mod h1:769kQHDmGd7rFdLHW8zGxpX1SkhWjLwclqjASanHznE=
+qits.wohlben.eu/qits-system-golib v0.20261215.201424 h1:PVgehnc6PtuPs0HA3k7Q3awulsub75ZyvOtOsooU6mc=
+qits.wohlben.eu/qits-system-golib v0.20261215.201424/go.mod h1:769kQHDmGd7rFdLHW8zGxpX1SkhWjLwclqjASanHznE=
