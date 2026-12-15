@@ -116,7 +116,8 @@ func (v *volume) noToken() {
 
 // The first checkout of a request makes its object store, the only full
 // download; a moved branch fetches only its new objects into that store and
-// moves the worktree, keeping the build output there. git authenticates with
+// moves the worktree (qits-3960: TestAMovedWorktreeKeepsNothingTheOldCommitBuilt
+// says what it keeps). git authenticates with
 // the scoped helper, and the token lands nowhere on the volume and in no
 // output. The release worktree of publish is checked out the same way.
 func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
@@ -148,8 +149,8 @@ func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
 	if got := v.git("/workspace/fold", "rev-parse", "HEAD"); got != sha2 {
 		t.Fatalf("at %s, want %s", got, sha2)
 	}
-	if b, err := os.ReadFile(v.root + "/fold/target/out"); err != nil || string(b) != "built" {
-		t.Fatalf("the build output went: %v", err)
+	if _, err := os.Stat(v.root + "/fold/target/out"); !os.IsNotExist(err) {
+		t.Fatalf("the old commit's build output is still there: %v", err)
 	}
 	// One commit, its tree and its file: nothing else came over the wire.
 	if got := v.looseObjects() - before; got != 3 {
@@ -173,6 +174,77 @@ func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
 		t.Fatalf("release checkout (%d):\n%s", code, out)
 	}
 	v.noToken()
+}
+
+// An automation's worktree moved to the request's next fold (qits-3960):
+// qsyss-rr-48's golden recordings ran a ReleaseIsolationTest compiled at an
+// earlier fold, whose branch had left the request, from the target/ that
+// worktree kept. A move to another commit keeps only the installed packages,
+// which a dependency step skipped for an unchanged lockfile relies on; the
+// old commit's build output, and an untracked file, go. A rerun at the same
+// commit removes nothing. The fold's worktree moves by the same checkout.
+func TestAMovedWorktreeKeepsNothingTheOldCommitBuilt(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	repo.Commit(fold, ".gitignore", "target/\nnode_modules/\nbuild/\n")
+	repo.Commit(fold, "src/main/java/Service.java", "class Service {}\n")
+	first := repo.Commit(fold, "src/test/java/ReleaseIsolationTest.java", "class ReleaseIsolationTest {}\n")
+	v := newVolume(t, srv)
+	wt := "/workspace/auto/golden-recordings-maven-92c795f8"
+	at := func(p string) string { return filepath.Join(v.root, "auto/golden-recordings-maven-92c795f8", p) }
+
+	if out, code := v.checkout(repo.URL, fold, first, wt); code != 0 {
+		t.Fatalf("the first fold (%d):\n%s", code, out)
+	}
+	// What the first fold's run left: compiled classes, a test's class whose
+	// source the next fold lacks, other build output, an untracked file, and
+	// installed packages at the root and further down.
+	built := []string{
+		"target/classes/Service.class",
+		"target/test-classes/ReleaseIsolationTest.class",
+		"build/out.txt",
+		"stray.txt",
+	}
+	installed := []string{"node_modules/x/package.json", "service/webui/node_modules/y/package.json"}
+	for _, p := range append(append([]string{}, built...), installed...) {
+		write(t, at(p), "from the first fold", 0o644)
+	}
+
+	// A rerun at the same commit keeps it all.
+	if out, code := v.checkout(repo.URL, fold, first, wt); code != 0 || strings.Contains(out, "is removed") {
+		t.Fatalf("a rerun at the same commit (%d):\n%s", code, out)
+	}
+	for _, p := range append(append([]string{}, built...), installed...) {
+		if _, err := os.Stat(at(p)); err != nil {
+			t.Fatalf("a rerun at the same commit removed %s: %v", p, err)
+		}
+	}
+
+	// The next fold no longer has the test.
+	second := repo.Remove(fold, "src/test/java/ReleaseIsolationTest.java")
+	out, code := v.checkout(repo.URL, fold, second, wt)
+	if code != 0 || !strings.Contains(out, "what the old commit built is removed") {
+		t.Fatalf("the second fold (%d):\n%s", code, out)
+	}
+	if got := v.git(wt, "rev-parse", "HEAD"); got != second {
+		t.Fatalf("at %s, want %s", got, second)
+	}
+	for _, p := range append(built, "src/test/java/ReleaseIsolationTest.java", "target", "build") {
+		if _, err := os.Stat(at(p)); !os.IsNotExist(err) {
+			t.Errorf("%s of the first fold is still in the worktree: %v", p, err)
+		}
+	}
+	for _, p := range installed {
+		if _, err := os.Stat(at(p)); err != nil {
+			t.Errorf("the installed package %s went: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(at("src/main/java/Service.java")); err != nil {
+		t.Fatal("a file the fold tracks went: ", err)
+	}
+	if status := v.git(wt, "status", "--porcelain", "--ignored"); status != "!! node_modules/\n!! service/" && status != "!! node_modules/\n!! service/webui/node_modules/" {
+		t.Fatalf("the worktree holds more than its commit and its packages:\n%s", status)
+	}
 }
 
 // A branch that moved past the commit asked for still checks out that

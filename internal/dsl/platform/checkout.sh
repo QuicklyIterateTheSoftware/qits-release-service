@@ -1,7 +1,12 @@
 # qits-release: the worktree $QITS_WORKTREE at $QITS_CI_SHA of $QITS_CI_BRANCH (qits-3376).
 # The volume holds one object store, $QITS_RELEASE_ROOT/git. Every worktree shares it, so only the
 # first step of a request downloads the repository; every later one fetches only the objects
-# the store lacks. Nothing is cleaned: build output and installed packages stay.
+# the store lacks. A worktree that moves to another commit keeps its installed packages
+# (node_modules, which a dependency step skipped for an unchanged lockfile relies on) and nothing
+# else it does not track: build output of the old commit (target/, build/, dist/, compiled tests
+# whose sources the new commit no longer has) is removed, so a step runs only what its commit
+# holds (qits-3960). The shared caches live outside the worktree ($QITS_RELEASE_ROOT/cache) and
+# stay. A move to the commit the worktree is at (a rerun) removes nothing.
 #
 # Where the runner mounts the node mirror's objects of this repository read-only at
 # /qits-node-git/<project id>/<name>.git/objects (qits-3545), the store borrows them: that path
@@ -244,7 +249,14 @@ fi
 qits_git -C "$git_dir" update-ref "$ref" "$sha"
 cd "$volume"
 if [ -e "$wt/.git" ]; then
-  qits_git -C "$wt" checkout --quiet --force --detach "$sha" --
+  was=$(qits_git -C "$wt" rev-parse --verify --quiet HEAD 2>/dev/null) || was=
+  qits_git -C "$wt" checkout --quiet --force --detach "$sha" -- || exit 1
+  if [ "$was" != "$sha" ]; then
+    # -x: ignored files too, -ff: repositories of submodules the commit no longer pins. The
+    # submodules it pins are tracked paths here; each submodule step cleans its own.
+    qits_git -C "$wt" clean -ffdxq -e node_modules || exit 1
+    echo "qits-release: $wt moved from ${was:-an unknown commit}; what the old commit built is removed, installed packages stay"
+  fi
 else
   qits_git -C "$git_dir" worktree prune
   if [ -d "$wt" ] && [ -n "$(ls -A -- "$wt")" ]; then

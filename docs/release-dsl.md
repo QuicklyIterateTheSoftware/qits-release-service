@@ -358,7 +358,8 @@ repository in the container's `/tmp`: from the node mirror first (no token), the
 only for what is missing. It reads nothing of the volume. Every object is hashed and checked, and
 the pin must be a commit with all its objects. Then, without the token, the submodule's repository
 at `<worktree>/<path>/.git` is made anew, whatever repository code left there, takes the objects
-and checks the pin out. Files it does not track (installed packages) stay. A link on the way to the
+and checks the pin out. Where it was at another pin, it keeps its installed packages (`node_modules`)
+and nothing else it does not track, as the platform's checkout does (below). A link on the way to the
 path stops the step.
 
 The composer adds these around the declared steps. A **builtin** is a duty qits-release does
@@ -366,7 +367,7 @@ itself, with no container; it names the feature that brings it.
 
 | Phase | Platform step | Kind |
 |---|---|---|
-| checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree | script |
+| checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree; a move to another commit removes everything the worktree does not track but `node_modules` (qits-3960) | script |
 | checkout | `submodule <path>`: one per submodule (see below), right after `checkout` | script with a token, qits-3376 |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
@@ -487,7 +488,9 @@ yet, so a red build reports nothing.
 
 A repository declares nothing here: the automation phase is the platform's (qits-3378). When a kind
 is owed a run, its worktree (`/workspace/auto/<kind>-<hash>`) runs the checkout and dependency
-steps of the fold, then two steps:
+steps of the fold, then two steps. The hash is of the kind's name alone, so the worktree lives through
+every fold of the request; its checkout at a new fold removes what the last fold built, so a run sees
+only its fold's tree and installed packages (qits-3960):
 
 - `run <kind>`: the kind's script (qits-maintenance's, verbatim), in the kind's image, with the
   kind's memory. It is the repository's code: no token, no credential, like a build step.

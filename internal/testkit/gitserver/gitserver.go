@@ -212,6 +212,17 @@ func (r *Repo) CommitMode(branch, path, content string, mode os.FileMode) string
 	return Git(r.t, r.work, "rev-parse", "HEAD")
 }
 
+// Remove deletes path on branch, commits and pushes it, and answers the
+// commit.
+func (r *Repo) Remove(branch, path string) string {
+	r.t.Helper()
+	Git(r.t, r.work, "checkout", "--quiet", branch)
+	Git(r.t, r.work, "rm", "--quiet", "--", path)
+	Git(r.t, r.work, "commit", "--quiet", "-m", "remove "+path)
+	Git(r.t, r.work, "push", "--quiet", "--force", r.bare, "HEAD:refs/heads/"+branch)
+	return Git(r.t, r.work, "rev-parse", "HEAD")
+}
+
 // Gitlink pins path on branch to the commit sha of another repository, as
 // a submodule, commits and pushes it, and answers the commit. The
 // .gitmodules entry is the caller's (Commit).
