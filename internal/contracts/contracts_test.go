@@ -348,6 +348,12 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+		// A request's own container mounts its git store read-only, and a
+		// command with a token takes it as files (qits-3510).
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.CreateLease,
+			Variant: "isolated", Reads: []string{"id", "ownerRef", "state"}},
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.StartLeaseExec,
+			Variant: "isolated", Reads: []string{"id", "state"}},
 		// The project-wide step reads name each step's target (qits-3953).
 		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},

@@ -12,7 +12,9 @@
 #
 # The token reaches git only through the prologue's credential helper, never a command line or
 # a file of the volume. qits-release runs one step that writes a request's store at a time
-# (internal/checkout, writesStore), so no lock is taken on the volume.
+# (internal/checkout, writesStore), so no lock is taken on the volume but the one that makes
+# the store. Only the preparer writes the store: a request's own container mounts it
+# read-only (qits-3510).
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -121,20 +123,38 @@ qits_objects() {
 }
 
 # --- The store. ---
-if [ ! -f "$git_dir/HEAD" ]; then
+# A store is made once it holds a HEAD. Its directory alone says nothing: the runner makes it
+# empty with a request's lease, to mount it read-only there (qits-3510).
+if [ ! -e "$git_dir/HEAD" ]; then
   echo "qits-release: making the request's object store; this is its only full download"
-  # A checkout beside this one may be making it too: the one that makes the directory makes
-  # the store, and the other waits for it.
-  if ! mkdir -- "$git_dir" 2>/dev/null; then
+  # A checkout beside this one may be making it too: the one that makes the lock, under the
+  # request's state/, makes the store, and the other waits for it. A lock a killed checkout
+  # left is waited out once, then the store is made all the same.
+  state=$volume/state
+  [ ! -L "$state" ] || qits_refuse "$state is a link; the store's lock is not taken through it"
+  mkdir -p -- "$state" || exit 1
+  lock=$state/git-store.lock
+  if mkdir -- "$lock" 2> /dev/null; then
+    locked=1
+  else
+    locked=
     n=0
-    while [ ! -f "$git_dir/HEAD" ] && [ "$n" -lt 30 ]; do
+    while [ ! -e "$git_dir/HEAD" ] && [ "$n" -lt 30 ]; do
       sleep 1
       n=$((n + 1))
     done
   fi
-  if [ ! -f "$git_dir/HEAD" ]; then
+  if [ ! -e "$git_dir/HEAD" ]; then
     qits_git init --quiet --bare --template= -- "$git_dir" &&
-      qits_git -C "$git_dir" config gc.auto 0 && qits_git -C "$git_dir" config maintenance.auto false || exit 1
+      qits_git -C "$git_dir" config gc.auto 0 && qits_git -C "$git_dir" config maintenance.auto false || {
+      [ -z "$locked" ] || rmdir -- "$lock"
+      exit 1
+    }
+  fi
+  if [ -n "$locked" ]; then
+    rmdir -- "$lock"
+  elif [ "$n" -ge 30 ] && rmdir -- "$lock" 2> /dev/null; then
+    echo "qits-release: a checkout left the store's lock behind; it is removed"
   fi
 else
   echo "qits-release: fetching only what the object store lacks"

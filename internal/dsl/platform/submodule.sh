@@ -132,7 +132,7 @@ qits_git -c protocol.http.allow=always -c http.followRedirects=false -c http.low
 qits_git -C "$fetch" update-ref refs/qits/pin "$sha"
 qits_git -C "$fetch" fsck --connectivity-only --no-dangling --no-progress refs/qits/pin ||
   qits_refuse "$sha of $repo came without all its objects"
-unset QITS_TOKEN
+qits_drop_token
 
 # --- 2. Without the token: the submodule's repository on the volume, made anew, takes the commit. ---
 stage2=$(declare -f qits_refuse qits_git)'

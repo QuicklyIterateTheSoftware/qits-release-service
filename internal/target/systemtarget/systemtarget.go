@@ -297,11 +297,20 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 // Start asks for a request's lease of 0 MB (qits-system limits it to its
 // checkout limit; Resize grows it for a command), or answers the live one
 // of its owner ref.
+//
+// With Spec.GitReadOnly the lease mounts the request's git store read-only
+// (qits-3510): what runs in a request's container is the repository's code
+// and what it pulls in, and none of it may write the store the checkout and
+// the pushes trust. Only the preparer, which runs the platform's code
+// alone, writes it.
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
 	zero := 0
 	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &zero,
 		ProjectID: s.ProjectID, Repository: system.LeaseRepository(s.ProjectID, s.Repository),
 		Spec: leases.LeaseSpec{Image: s.Image, User: s.User, Env: s.Env}}
+	if s.GitReadOnly {
+		req.Spec.MountPolicy = leases.MountPolicyGitReadOnly
+	}
 	l, err := t.L.CreateLease(ctx, req)
 	if r, ok := leases.AsRefused(err); ok && r.Code == leases.CodeLeaseExists {
 		var found bool
@@ -418,7 +427,9 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if x, found, err := t.find(ctx, containerID, e.ID); err != nil || found {
 		return stateOf(e.ID, x), err
 	}
-	req := leases.StartExec{Script: e.Script, Env: e.Env, Workdir: e.Workdir, Key: execKey(e.ID)}
+	// A command that carries a secret (its token) takes it as a file, never
+	// in its environment or on a command line (qits-3510).
+	req := leases.StartExec{Script: e.Script, Env: e.Env, Workdir: e.Workdir, Key: execKey(e.ID), SecretFiles: e.SecretFiles}
 	if t.isPreparer(containerID) {
 		req.WorkKey = e.WorkKey
 	}
@@ -426,7 +437,10 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if errors.Is(err, leases.ErrExecBusy) || errors.Is(err, leases.ErrExecLimit) {
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrBusy, err)
 	}
-	if leases.HasCode(err, leases.CodeExecRefused) {
+	// A runner that cannot hand secrets as files (no releaseIsolation) is
+	// one the command waits for, as for one that has not made its
+	// directory: never run with the token in its environment.
+	if leases.HasCode(err, leases.CodeExecRefused) || leases.HasCode(err, leases.CodeReleaseIsolationUnsupported) {
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
 	}
 	if err != nil {

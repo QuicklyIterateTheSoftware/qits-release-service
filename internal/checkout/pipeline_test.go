@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -21,7 +22,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-// spyStep is a repository dependency step, run in the preparer, that
+// spyStep is a repository dependency step, run in the request's container, that
 // declares memory and prints the root it was told, and a build step.
 var spyStep = `dependencies:
   - name: fetch
@@ -45,11 +46,12 @@ func logOfRun(t *testing.T, tgt *targettest.Fake, r targettest.Ran) string {
 	return pg.Text
 }
 
-// The pipeline runner checks a request out with no lease per step: all
-// preparation (checkout, the platform's checks, every dependency step)
-// runs in the target's preparer, the rest in one container of the
-// request's own. Each command is told the root of its volume where it
-// runs, and a dependency step's memory caps its command in the preparer.
+// The pipeline runner checks a request out with no lease per step: the
+// platform's preparation (checkout, its checks and fetches) runs in the
+// target's preparer, the repository's dependency steps and the rest in one
+// container of the request's own, which mounts the git store read-only
+// (qits-3510). Each command is told the root of its volume where it runs,
+// and only a command with a token takes it as files.
 func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
@@ -75,9 +77,14 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		if ran.Workdir != root || !strings.HasPrefix(ran.Env["QITS_WORKTREE"], root+"/") {
 			t.Fatalf("%s: root %q, workdir %q, worktree %q", ran.ExecID, root, ran.Workdir, ran.Env["QITS_WORKTREE"])
 		}
+		if ran.SecretFiles != token {
+			t.Fatalf("%s: a token %v, its secrets as files %v", ran.ExecID, token, ran.SecretFiles)
+		}
 		if strings.Contains(ran.Script, "prologue: dependencies/fetch") {
 			fetched++
-			if !ran.Preparer || ran.MemoryMB != 700 || root != targettest.PreparerRoot+"/"+ran.WorkKey {
+			// The repository's own dependency step runs its code: in the
+			// request's container, never in the preparer (qits-3510).
+			if ran.Preparer || token || root != "/work/"+ran.WorkKey {
 				t.Fatalf("the dependency step: %+v", ran)
 			}
 			// The fake shows the volume at a directory of its own.
@@ -92,8 +99,15 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		if token || root != "/work/"+ran.WorkKey {
 			t.Fatalf("a container command: %+v", ran)
 		}
-		if !strings.Contains(ran.Script, "prologue: build/") {
-			t.Fatalf("a preparation step ran in the container:\n%s", ran.Script)
+		if !strings.Contains(ran.Script, "prologue: build/") && !strings.Contains(ran.Script, "prologue: dependencies/fetch") ||
+			strings.Contains(ran.Script, "# --- platform step ---") && strings.Contains(ran.Script, "prologue: dependencies/") {
+			t.Fatalf("a platform preparation step ran in the container:\n%s", ran.Script)
+		}
+	}
+	// Every request container mounts its git store read-only (qits-3510).
+	for _, spec := range tgt.Specs() {
+		if !spec.GitReadOnly {
+			t.Fatalf("a request container's spec: %+v", spec)
 		}
 	}
 	// Only the fold builds; the source branch's worktree is prepared alone.
@@ -122,8 +136,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 				t.Fatalf("job %+v has no step", j)
 			}
 		}
-		if got := strings.Join(places, ","); got != "PREPARER checkout in the preparer" &&
-			got != "PREPARER checkout in the preparer,CONTAINER build in the container" {
+		if got := strings.Join(places, ","); got != "PREPARER checkout in the preparer,CONTAINER dependencies in the container" {
 			t.Fatalf("jobs: %v", places)
 		}
 	}
@@ -869,11 +882,15 @@ func TestTheRegistriesAreTheContainersOwn(t *testing.T) {
 	tgt := f.usePipeline(2)
 	node := map[string]string{"GOPROXY": "http://node.test/go", "QITS_MAVEN_CENTRAL_URL": "http://node.test/central"}
 	tgt.PreparerEnv = node
-	f.repo.Commit("main", ".config/qits/release-steps.yml", `dependencies:
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `checkout:
+  - name: probe
+    script: |
+      echo "goproxy: $GOPROXY central: $QITS_MAVEN_CENTRAL_URL"
+dependencies:
   - name: fetch
     key: [deps.txt]
     script: |
-      echo "goproxy: $GOPROXY central: $QITS_MAVEN_CENTRAL_URL"
+      echo "goproxy: $GOPROXY"
 build:
   - name: build
     memory: 100
@@ -891,12 +908,12 @@ build:
 			}
 		}
 		switch log := logOfRun(t, tgt, ran); {
-		case strings.Contains(ran.Script, "prologue: dependencies/fetch"):
+		case strings.Contains(ran.Script, "prologue: checkout/probe"):
 			fetched++
-			if !strings.Contains(log, "goproxy: http://node.test/go central: http://node.test/central") {
+			if !ran.Preparer || !strings.Contains(log, "goproxy: http://node.test/go central: http://node.test/central") {
 				t.Fatalf("the preparer's command did not read its container's addresses:\n%s", log)
 			}
-		case strings.Contains(ran.Script, "prologue: build/build"):
+		case strings.Contains(ran.Script, "prologue: build/build"), strings.Contains(ran.Script, "prologue: dependencies/fetch"):
 			built++
 			if !strings.Contains(log, "goproxy: "+registries["GOPROXY"]) {
 				t.Fatalf("the container's command did not read its container's addresses:\n%s", log)
@@ -967,7 +984,9 @@ func TestSourceMissingDoesNotSyncOrRunCheckout(t *testing.T) {
 func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
+	// No dependency step: it would run in the request's container
+	// (qits-3510), which this test holds STARTING.
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
 	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
 		img := dsl.DefaultImage
@@ -1249,9 +1268,10 @@ func TestPipelineDrainsPreparerBeforeUpdatingImage(t *testing.T) {
 	f.s.UsePipeline(st, 4)
 
 	gateFile := filepath.Join(t.TempDir(), "release-gate")
-	f.repo.Commit("main", ".config/qits/release-steps.yml", fmt.Sprintf(`dependencies:
+	// A checkout step of the repository's own: it runs in the preparer
+	// (qits-3510 moved its dependency steps into the request's container).
+	f.repo.Commit("main", ".config/qits/release-steps.yml", fmt.Sprintf(`checkout:
   - name: fetch
-    key: [deps.txt]
     script: |
       while [ ! -f %q ]; do sleep 0.05; done
 build:
@@ -1374,4 +1394,49 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 		c.add(30 * time.Second)
 		return ready()
 	})
+}
+
+// qits-3510: an automation's publish step writes the request's git store
+// (the fold fetched into it, its commit built there), so on the pipeline
+// runner it runs in the preparer, with its token as files; the kind's run,
+// the repository's code, runs in the request's container, which mounts the
+// store read-only, with no token.
+func TestAnAutomationPublishesFromThePreparer(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	o := f.automation(r, "entity-exposure", "test -z \"${QITS_TOKEN:-}${QITS_TOKEN_FILE:-}\" || exit 9\nmkdir -p docs\necho '{\"a\":1}' > docs/entities.json\n")
+	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil {
+		t.Fatalf("%+v %+v", o.Failure, o.Summary)
+	}
+	if head := f.repo.Head(requests.AutomationBranch(r, "entity-exposure")); head != *o.Summary.Commit {
+		t.Fatalf("pushed %s, want %s", head, *o.Summary.Commit)
+	}
+	published, ran := false, false
+	for _, c := range tgt.Ran() {
+		switch {
+		case strings.Contains(c.Script, automations.PublishCommand):
+			published = true
+			if !c.Preparer || !c.SecretFiles || c.Env["QITS_TOKEN"] == "" {
+				t.Fatalf("the publish step: preparer %v, secret files %v", c.Preparer, c.SecretFiles)
+			}
+		case strings.Contains(c.Script, "prologue: automation/"+automations.RunStep("entity-exposure")):
+			ran = true
+			if c.Preparer || c.SecretFiles || c.Env["QITS_TOKEN"] != "" {
+				t.Fatalf("the run step: preparer %v, secret files %v", c.Preparer, c.SecretFiles)
+			}
+		}
+	}
+	if !published || !ran {
+		t.Fatalf("published %v, ran %v", published, ran)
+	}
+	for _, spec := range tgt.Specs() {
+		if !spec.GitReadOnly {
+			t.Fatalf("a request container's spec: %+v", spec)
+		}
+	}
+	noToken(t, f.sys.volume)
 }

@@ -30,6 +30,8 @@ type Ran struct {
 	Script      string
 	Workdir     string
 	MemoryMB    int
+	// SecretFiles: the command took its secrets as files (qits-3510).
+	SecretFiles bool
 }
 
 // PreparerRoot is where the fake's preparer shows the volumes: one
@@ -451,7 +453,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 		env[k] = v
 	}
 	f.ran = append(f.ran, Ran{ContainerID: id, Preparer: b.preparer, WorkKey: workKey, ExecID: e.ID, Env: env, Script: e.Script,
-		Workdir: e.Workdir, MemoryMB: e.MemoryMB})
+		Workdir: e.Workdir, MemoryMB: e.MemoryMB, SecretFiles: e.SecretFiles})
 	if f.closed {
 		return r.state, nil
 	}
@@ -475,6 +477,16 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	}
 	for k, v := range e.Env {
 		cmd.Env = append(cmd.Env, k+"="+paths.Replace(v))
+	}
+	if e.SecretFiles {
+		// As the runner does (qits-3510): each secret a 0400 file of the
+		// command's own, named by <KEY>_FILE, and gone from its environment.
+		var err error
+		if cmd.Env, err = secretFiles(cmd.Env, filepath.Join(b.tmp, "shm", "qits-exec."+filepath.Base(e.ID))); err != nil {
+			code := 73
+			r.state.State, r.state.ExitCode = target.ExecExited, &code
+			return r.state, nil
+		}
 	}
 	if e.Workdir != "" {
 		cmd.Dir = paths.Replace(e.Workdir)
@@ -681,3 +693,52 @@ func (f *Fake) Stop() {
 }
 
 var _ target.Target = (*Fake)(nil)
+
+// secretSegments are the key segments the runner reads as a secret
+// (qits-system-runner-daemon's SecretKeys).
+var secretSegments = map[string]bool{"TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true,
+	"CREDENTIAL": true, "CREDENTIALS": true, "APIKEY": true, "AUTHORIZATION": true}
+
+// isSecret says whether the runner hands key's value as a file.
+func isSecret(key string) bool {
+	segs := strings.FieldsFunc(strings.ToUpper(key), func(r rune) bool {
+		return (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	})
+	for i, seg := range segs {
+		if secretSegments[seg] || i > 0 && seg == "KEY" && (segs[i-1] == "API" || segs[i-1] == "PRIVATE") ||
+			seg == "AUTH" && i+1 < len(segs) && segs[i+1] == "HEADER" {
+			return true
+		}
+	}
+	return len(segs) > 0 && segs[len(segs)-1] == "AUTH"
+}
+
+// secretFiles writes env's secrets to files in dir and answers env with
+// each one's <KEY>_FILE in its place; the last value of a key wins.
+func secretFiles(env []string, dir string) ([]string, error) {
+	values := map[string]string{}
+	var out []string
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if isSecret(k) {
+			values[k] = v
+			continue
+		}
+		out = append(out, kv)
+	}
+	if len(values) == 0 {
+		return out, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	for k, v := range values {
+		file := filepath.Join(dir, k)
+		_ = os.Remove(file)
+		if err := os.WriteFile(file, []byte(v), 0o400); err != nil {
+			return nil, err
+		}
+		out = append(out, k+"_FILE="+file)
+	}
+	return out, nil
+}

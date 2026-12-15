@@ -119,3 +119,32 @@ func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// SecretFileSuffix names the variable a runner hands a secret's file by
+// (qits-3510): with secretFiles it writes QITS_TOKEN to a 0400 file on a
+// tmpfs and exports only QITS_TOKEN_FILE, so the value is in no process's
+// environment.
+const SecretFileSuffix = "_FILE"
+
+// maxSecret bounds what a secret's file is read for.
+const maxSecret = 64 << 10
+
+// Secret is the step's secret key: the content of the file <key>_FILE
+// names, else the variable itself (a runner older than qits-3510's). A
+// file that cannot be read is no secret.
+func Secret(getenv func(string) string, key string) string {
+	file := getenv(key + SecretFileSuffix)
+	if file == "" {
+		return getenv(key)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxSecret))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(string(b), "\r\n")
+}

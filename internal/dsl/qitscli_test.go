@@ -21,9 +21,13 @@ func newCliFetch(t *testing.T) *cliFetch {
 	f := &cliFetch{volume: v, bin: t.TempDir(), seen: t.TempDir()}
 	write(t, f.bin+"/curl", `#!/bin/bash
 bearer=none
+case "$*" in *`+gitserver.Token+`*) echo argv >> `+f.seen+`/leaks ;; esac
+[ -z "${QITS_TOKEN:-}" ] || echo env >> `+f.seen+`/leaks
 while [ $# -gt 0 ]; do
   case "$1" in
-    -H) shift; [ "$1" = "Authorization: Bearer $QITS_TOKEN" ] && [ -n "$QITS_TOKEN" ] && bearer=the-steps ;;
+    -H) shift; h=$1
+      case "$h" in @*) h=$(cat -- "${h#@}") ;; esac
+      [ "$h" = "Authorization: Bearer `+gitserver.Token+`" ] && bearer=the-steps ;;
     -o) shift; printf '#!/bin/sh\necho fake qits\n' > "$1" ;;
     https://*) echo "$1" >> `+f.seen+`/urls ;;
   esac
@@ -69,8 +73,8 @@ func TestTheQitsCliIsFetchedWithTheStepsToken(t *testing.T) {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	if f.read("urls") != "https://registry.qits.example.org/artifacts/daemons/qits-platform-access-cli/2026.1208.112442" ||
-		f.read("bearer") != "the-steps" {
-		t.Fatalf("%s %s", f.read("urls"), f.read("bearer"))
+		f.read("bearer") != "the-steps" || strings.Contains(f.read("leaks"), "argv") {
+		t.Fatalf("%s %s %s", f.read("urls"), f.read("bearer"), f.read("leaks"))
 	}
 	info, err := os.Stat(f.cli() + "/qits")
 	if err != nil || info.Mode().Perm() != 0o755 {
@@ -91,6 +95,29 @@ func TestTheQitsCliIsFetchedWithTheStepsToken(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "is on the volume") || strings.Count(f.read("urls"), "\n") != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
+}
+
+// A runner that hands secrets as files (qits-3510): the step reads its
+// token from QITS_TOKEN_FILE, curl gets it from a header file, and neither
+// curl's command line nor its environment holds it; the file is gone once
+// the step no longer needs it.
+func TestTheQitsCliTakesItsTokenFromAFile(t *testing.T) {
+	f := newCliFetch(t)
+	f.secretFiles = true
+	out, code := f.run(nil)
+	if code != 0 || !strings.Contains(out, "fetched qits-platform-access-cli 2026.1208.112442") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if f.read("bearer") != "the-steps" || f.read("leaks") != "" {
+		t.Fatalf("bearer %q, leaks %q", f.read("bearer"), f.read("leaks"))
+	}
+	if left, _ := filepath.Glob(f.tmp + "/*/shm/QITS_TOKEN"); len(left) != 0 {
+		t.Fatalf("the token's file outlived its use: %v", left)
+	}
+	if strings.Contains(out, gitserver.Token) {
+		t.Fatal("the token is in the output")
+	}
+	f.noToken()
 }
 
 func TestTheQitsCliFetchRefusesWhatItCannotUse(t *testing.T) {

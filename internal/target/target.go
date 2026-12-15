@@ -105,6 +105,10 @@ type Spec struct {
 	// nothing is mounted.
 	ProjectID  string
 	Repository string
+	// GitReadOnly mounts the request's git store (<root>/git) read-only in
+	// the container (qits-3510): what runs there is the repository's code,
+	// and only the preparer writes the store.
+	GitReadOnly bool
 }
 
 // Exec runs one command in a running container.
@@ -130,6 +134,10 @@ type Exec struct {
 	// container it is that request's own, or "". Each command in the
 	// preparer also has its own /tmp and HOME.
 	WorkKey string
+	// SecretFiles hands the command its secrets (QITS_TOKEN and
+	// QITS_TOKEN_SUBJECT) as files the runner writes to a tmpfs, each named
+	// by <KEY>_FILE, never as variables of its environment (qits-3510).
+	SecretFiles bool
 }
 
 // ExecState is what a command did.

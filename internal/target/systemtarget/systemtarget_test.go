@@ -654,3 +654,49 @@ func TestThePreparersAreListedAndResized(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// qits-3510: a request's lease asked with GitReadOnly mounts its git store
+// read-only (spec.mountPolicy GIT_READ_ONLY); without it, none. A command
+// that carries a token takes it as files (secretFiles), and only such a
+// command; a runner that cannot leaves it waiting, never run with the
+// token in its environment.
+func TestARequestLeaseIsIsolated(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", GitReadOnly: true})
+	if err != nil || f.created[0].Spec.MountPolicy != leases.MountPolicyGitReadOnly {
+		t.Fatalf("%+v %v", f.created, err)
+	}
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img"}); err != nil || f.created[1].Spec.MountPolicy != "" {
+		t.Fatalf("%+v %v", f.created[1], err)
+	}
+	f.leases[c.ID].State = leases.StateRunning
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-1-1", Script: "x", Env: map[string]string{"QITS_TOKEN": "t"}, SecretFiles: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-2-1", Script: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.started) != 2 || !f.started[0].SecretFiles || f.started[1].SecretFiles {
+		t.Fatalf("started %+v", f.started)
+	}
+	f.err["StartExec"] = &leases.Refused{Op: "start", Status: 409, Code: leases.CodeReleaseIsolationUnsupported,
+		Message: "the lease's runner does not report releaseIsolation"}
+	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-3-1", Script: "x", SecretFiles: true}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatalf("an unsupported runner: %v", err)
+	}
+}
+
+// The preparer's spec never carries a mount policy: it writes the store.
+func TestThePreparerWritesTheStore(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "tools"})
+	if _, err := tg.Preparer(ctx, "target-1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.preparer == nil || f.preparer.Spec == nil || f.preparer.Spec.MountPolicy != "" {
+		t.Fatalf("the preparer's spec: %+v", f.preparer)
+	}
+}

@@ -898,3 +898,28 @@ func TestPomCoordinatesStrict(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// A runner that hands secrets as files (qits-3510): the token is read from
+// the file QITS_TOKEN_FILE names, never the check child.
+func TestPublishReadsTheTokenFromItsFile(t *testing.T) {
+	s, _ := newStore(t)
+	f := newFixture(t)
+	f.stage(t)
+	file := filepath.Join(t.TempDir(), "QITS_TOKEN")
+	if err := os.WriteFile(file, []byte("file-token"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	f.env["QITS_TOKEN"], f.env["QITS_TOKEN_FILE"] = "", file
+	code, _, errs := f.publishNow(t)
+	if code != 0 {
+		t.Fatal(errs)
+	}
+	if len(s.auth) == 0 {
+		t.Fatal("nothing was sent")
+	}
+	for _, a := range s.auth {
+		if a != "Bearer file-token" {
+			t.Fatalf("%q", a)
+		}
+	}
+}

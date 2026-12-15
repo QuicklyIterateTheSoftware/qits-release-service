@@ -452,6 +452,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
+		l.SecretFiles = true
 		run.TokenExpiresAt = ptr(s.now().Add(life))
 	} else {
 		run.TokenExpiresAt = nil

@@ -30,8 +30,13 @@ eval "$FAKE_QITS"
 `
 	write(t, f.bin+"/qits-fake", cli, 0o755)
 	write(t, f.bin+"/curl", `#!/bin/bash
+case "$*" in *`+gitserver.Token+`*) echo argv >> `+f.seen+`/leaks ;; esac
+[ -z "${QITS_TOKEN:-}" ] || echo env >> `+f.seen+`/leaks
 while [ $# -gt 0 ]; do
   case "$1" in
+    -H) shift; h=$1
+      case "$h" in @*) h=$(cat -- "${h#@}") ;; esac
+      [ "$h" = "Authorization: Bearer `+gitserver.Token+`" ] && echo the-steps > `+f.seen+`/bearer ;;
     -o) shift; cp `+f.bin+`/qits-fake "$1" ;;
     https://*) echo "$1" > `+f.seen+`/url ;;
   esac
@@ -92,6 +97,29 @@ func TestDeployedPactsAreFetchedOutsideTheVolume(t *testing.T) {
 	if left, _ := filepath.Glob(f.tmp + "/*/qits-deployed-pacts.*"); len(left) != 0 {
 		t.Fatal(left)
 	}
+}
+
+// A runner that hands secrets as files (qits-3510): curl reads the bearer
+// from a header file, with no token on its command line or in its
+// environment; the qits CLI, which reads QITS_TOKEN alone, is the one
+// process given it; the token's file is gone before the volume is written.
+func TestDeployedPactsTakeTheTokenFromAFile(t *testing.T) {
+	f := newPactsFetch(t)
+	f.secretFiles = true
+	out, code := f.run(twoPacts, nil)
+	if code != 0 || !strings.Contains(out, "2 deployed pact(s)") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	seen, _ := os.ReadFile(f.seen + "/cli")
+	bearer, _ := os.ReadFile(f.seen + "/bearer")
+	leaks, _ := os.ReadFile(f.seen + "/leaks")
+	if !strings.Contains(string(seen), "token="+gitserver.Token) || strings.TrimSpace(string(bearer)) != "the-steps" || len(leaks) != 0 {
+		t.Fatalf("cli %q, bearer %q, leaks %q", seen, bearer, leaks)
+	}
+	if left, _ := filepath.Glob(f.tmp + "/*/shm/QITS_TOKEN"); len(left) != 0 {
+		t.Fatalf("the token's file outlived its use: %v", left)
+	}
+	f.noToken()
 }
 
 // QITS_PACT_PROVIDER overrides QITS_CI_REPO_NAME when a Go replacement service

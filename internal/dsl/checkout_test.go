@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
@@ -25,6 +26,10 @@ type volume struct {
 	mu   sync.Mutex
 	// edits replace text in the rendered step, as a test's shorter waits.
 	edits map[string]string
+	// secretFiles hands the step its token as a runner with secretFiles
+	// does (qits-3510): QITS_TOKEN and QITS_TOKEN_SUBJECT in 0400 files,
+	// only their <KEY>_FILE in the environment.
+	secretFiles bool
 }
 
 func newVolume(t *testing.T, srv *gitserver.Server) *volume {
@@ -57,6 +62,9 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 	for k, val := range env {
 		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(val, "/workspace", v.root))
 	}
+	if v.secretFiles {
+		cmd.Env = asSecretFiles(v.t, cmd.Env, filepath.Join(tmp, "shm"))
+	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -67,6 +75,36 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 		v.t.Fatal(err)
 	}
 	return out.String(), code
+}
+
+// asSecretFiles moves the token's variables of env into 0400 files in dir,
+// as the runner does with secretFiles: the last value of each wins, and
+// an empty one is no file.
+func asSecretFiles(t *testing.T, env []string, dir string) []string {
+	t.Helper()
+	values := map[string]string{}
+	var out []string
+	for _, kv := range env {
+		k, val, _ := strings.Cut(kv, "=")
+		if k == "QITS_TOKEN" || k == "QITS_TOKEN_SUBJECT" {
+			values[k] = val
+			continue
+		}
+		out = append(out, kv)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for k, val := range values {
+		if val == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, k), []byte(val), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, k+"_FILE="+filepath.Join(dir, k))
+	}
+	return out
 }
 
 // checkout runs the platform's checkout step for one worktree.
@@ -370,5 +408,67 @@ func appendTo(t *testing.T, path, content string) {
 	defer f.Close()
 	if _, err := f.WriteString(content); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The runner makes the request's git/ directory, empty, when it makes a
+// lease that mounts it read-only (qits-3510). The checkout, in the
+// preparer, still makes and writes the store there, at once: the empty
+// directory is no store and no lock, and the lock lives under state/. The
+// token comes from its file, as a runner with secretFiles hands it.
+func TestCheckoutMakesTheStoreInAnEmptyGitDirectoryAtOnce(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
+	v := newVolume(t, srv)
+	v.secretFiles = true
+	if err := os.Mkdir(v.root+"/git", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A wait would be a second at least; none is allowed.
+	v.edits = map[string]string{"sleep 1\n": "echo qits-test: waited; sleep 1\n"}
+	start := time.Now()
+	out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", sha, "/workspace/fold")
+	if code != 0 || !strings.Contains(out, "making the request's object store") || strings.Contains(out, "qits-test: waited") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatalf("the checkout took %s", time.Since(start))
+	}
+	if got := v.git("/workspace/fold", "rev-parse", "HEAD"); got != sha {
+		t.Fatalf("at %s, want %s", got, sha)
+	}
+	if _, err := os.Stat(v.root + "/git/HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(v.root + "/state/git-store.lock"); !os.IsNotExist(err) {
+		t.Fatalf("the store's lock is left: %v", err)
+	}
+	if strings.Contains(out, gitserver.Token) {
+		t.Fatal("the token is in the output")
+	}
+	v.noToken()
+}
+
+// A lock a killed checkout left under state/ is waited out once, then the
+// store is made all the same and the lock removed.
+func TestCheckoutOutwaitsAStaleStoreLock(t *testing.T) {
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
+	v := newVolume(t, srv)
+	if err := os.MkdirAll(v.root+"/state/git-store.lock", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v.edits = map[string]string{`"$n" -lt 30`: `"$n" -lt 1`, `"$n" -ge 30`: `"$n" -ge 1`}
+	out, code := v.checkout(repo.URL, "rel/x-rr-1/fold", sha, "/workspace/fold")
+	if code != 0 || !strings.Contains(out, "left the store's lock behind") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if got := v.git("/workspace/fold", "rev-parse", "HEAD"); got != sha {
+		t.Fatalf("at %s, want %s", got, sha)
+	}
+	if _, err := os.Stat(v.root + "/state/git-store.lock"); !os.IsNotExist(err) {
+		t.Fatalf("the store's lock is left: %v", err)
 	}
 }

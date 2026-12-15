@@ -719,3 +719,27 @@ func TestIgnorePatterns(t *testing.T) {
 		t.Fatal("no rules ignore nothing")
 	}
 }
+
+// A runner that hands secrets as files (qits-3510): the push authenticates
+// with the token and subject read from the files QITS_TOKEN_FILE and
+// QITS_TOKEN_SUBJECT_FILE name, and the stage gets neither.
+func TestThePublishReadsTheTokenFromItsFile(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n")
+	f.write(f.wt, "docs/database/a.md", "new\n")
+	dir := t.TempDir()
+	for k, v := range map[string]string{"QITS_TOKEN": gitserver.Token, "QITS_TOKEN_SUBJECT": "ci-run-1"} {
+		if err := os.WriteFile(filepath.Join(dir, k), []byte(v), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		f.env[k], f.env[k+"_FILE"] = "", filepath.Join(dir, k)
+	}
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	f.pushed("entity-diagram", "docs/database/a.md")
+	// A file that cannot be read is no token.
+	f.env["QITS_TOKEN_FILE"] = filepath.Join(dir, "gone")
+	if code := f.publish(); code != 2 || !strings.Contains(f.stderr.String(), "given no token") {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+}

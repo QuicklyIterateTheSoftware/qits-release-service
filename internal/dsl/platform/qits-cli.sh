@@ -5,7 +5,8 @@
 # (qits-3377), as qits-ci's steps fetch the CLI with their run's token. The volume is written by
 # steps that run the repository's own code, so nothing in it is used while the token is in reach:
 # 1. With the token, in this container's /tmp: the CLI is downloaded there. Nothing on the
-#    volume is read but whether the CLI is there already.
+#    volume is read but whether the CLI is there already. curl reads the bearer from a header
+#    file there, never from its command line (qits-3510).
 # 2. Without the token (a new process with a clean environment): the download is copied onto
 #    the volume. A link planted on the way is refused.
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
@@ -27,17 +28,19 @@ esac
 # --- 1. With the token: the CLI is downloaded into this container's /tmp. ---
 work=
 if [ ! -f "$volume/tools/qits/$version/qits" ] || [ ! -x "$volume/tools/qits/$version/qits" ]; then
-  [ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and the registry reads the qits CLI with one"
+  qits_has_token || qits_refuse "this step was given no token, and the registry reads the qits CLI with one"
   work=$(mktemp -d /tmp/qits-cli.XXXXXX)
   url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
+  qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
   if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
-    -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; then
+    -H @"$work/auth" -o "$work/qits" "$url"; then
     rm -rf -- "$work"
     echo "qits-release: could not fetch $package $version" >&2
     exit 1
   fi
+  rm -f -- "$work/auth"
 fi
-unset QITS_TOKEN QITS_TOKEN_SUBJECT
+qits_drop_token
 
 # --- 2. Without the token: the download goes onto the volume. ---
 stage2=$(declare -f qits_refuse)'

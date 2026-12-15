@@ -342,6 +342,7 @@ func Render(s PlanStep) string {
 	}
 	b.WriteString(registryPrologue)
 	b.WriteString(platformScript("retry.sh"))
+	b.WriteString(platformScript("token.sh"))
 	b.WriteString("mkdir -p \"$HOME\"")
 	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", StateDir} {
 		b.WriteString(" \"" + Shell(dir) + "\"")
@@ -367,9 +368,10 @@ func Render(s PlanStep) string {
 	}
 	if s.Buildkit {
 		b.WriteString(": \"${BUILDKIT_HOST:?the platform builder is off or not injected; this step builds only through it}\"\n")
-		b.WriteString("(\n  umask 077\n  if [ -n \"${QITS_TOKEN:-}\" ]; then\n")
-		b.WriteString("    printf '%s' \"${QITS_TOKEN_SUBJECT:-qits-release}\" > /tmp/qits-client-id\n")
-		b.WriteString("    printf '%s' \"$QITS_TOKEN\" > /tmp/qits-client-secret\n")
+		b.WriteString("(\n  umask 077\n  if qits_has_token; then\n")
+		b.WriteString("    qits_client_id=$(qits_token_subject)\n")
+		b.WriteString("    printf '%s' \"${qits_client_id:-qits-release}\" > /tmp/qits-client-id\n")
+		b.WriteString("    qits_token > /tmp/qits-client-secret\n")
 		b.WriteString("  else\n    printf '' > /tmp/qits-client-id\n    printf '' > /tmp/qits-client-secret\n  fi\n)\n")
 	}
 	b.WriteString("# --- " + string(s.Owner) + " step ---\n")
@@ -483,8 +485,12 @@ fi
     'done' \
     '[ "$protocol" = https ] || exit 0' \
     "[ \"\$host\" = '$qits_githost' ] || exit 0" \
-    'echo "username=${QITS_TOKEN_SUBJECT:-qits-release}"' \
-    'echo "password=${QITS_TOKEN:-}"' > "` + GitCredentialHelper + `"
+    '# The token from the file the runner names (qits-3510), else its variable (an older runner).' \
+    'user=${QITS_TOKEN_SUBJECT:-} pass=${QITS_TOKEN:-}' \
+    '[ -z "${QITS_TOKEN_SUBJECT_FILE:-}" ] || user=$(cat -- "$QITS_TOKEN_SUBJECT_FILE" 2>/dev/null) || user=' \
+    '[ -z "${QITS_TOKEN_FILE:-}" ] || pass=$(cat -- "$QITS_TOKEN_FILE" 2>/dev/null) || pass=' \
+    'printf "username=%s\n" "${user:-qits-release}"' \
+    'printf "password=%s\n" "$pass"' > "` + GitCredentialHelper + `"
   chmod 700 "` + GitCredentialHelper + `"
 )
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.https://$qits_githost.helper" GIT_CONFIG_VALUE_0="` + GitCredentialHelper + `"
