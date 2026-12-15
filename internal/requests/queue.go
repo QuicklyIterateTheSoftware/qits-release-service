@@ -48,6 +48,17 @@ func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.
 	return out, nil
 }
 
+// facts are the placement facts of rows' open requests.
+func (s *Service) facts(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest) (map[string]queue.Facts, error) {
+	var ids []string
+	for _, r := range rows {
+		if slices.Contains(ListedOpenStates, r.State) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return s.queueOf().Facts(ctx, q, ids)
+}
+
 // placeOf is a request's place: from its live steps when it has any, else
 // from its state and gates.
 func placeOf(v View, sum queue.Summary, live bool) queue.Place {
@@ -61,7 +72,12 @@ func placeOf(v View, sum queue.Summary, live bool) queue.Place {
 }
 
 // waitReason says what an open request with no live step waits for.
-func waitReason(v View) string {
+func waitReason(v View) string { return waitOf(v).Detail }
+
+// waitOf is what an open request with no live step waits for, and its
+// kind (qits-3961).
+func waitOf(v View) queue.Wait {
+	w := func(kind, detail string) queue.Wait { return queue.Wait{Kind: kind, Detail: detail} }
 	detail := func(prefix, fallback string) string {
 		if v.Detail != nil && *v.Detail != "" {
 			return prefix + *v.Detail
@@ -71,15 +87,15 @@ func waitReason(v View) string {
 	switch v.State {
 	case Queued:
 		if v.QueuedBehindQualifiedID != nil {
-			return "Queued behind " + *v.QueuedBehindQualifiedID + ": it folds when that request ends or takes no more branches."
+			return w(queue.WaitRequest, "Queued behind "+*v.QueuedBehindQualifiedID+": it folds when that request ends or takes no more branches.")
 		}
-		return "Queued behind another request of its repository."
+		return w(queue.WaitRequest, "Queued behind another request of its repository.")
 	case Pending:
-		return "Waits for its fold."
+		return w(queue.WaitFold, "Waits for its fold.")
 	case Conflicted:
-		return detail("Its sources do not fold: ", "a source conflicts.")
+		return w(queue.WaitSources, detail("Its sources do not fold: ", "a source conflicts."))
 	case SourceMissing:
-		return detail("A source is missing: ", "a branch is not in the githost.")
+		return w(queue.WaitSources, detail("A source is missing: ", "a branch is not in the githost."))
 	case Rejected:
 		if b := v.BuildVerdict; b != nil && b.State == VerdictRed {
 			why := "its build failed."
@@ -88,35 +104,53 @@ func waitReason(v View) string {
 			} else if b.Reason != nil {
 				why = "its build failed: " + *b.Reason + "."
 			}
-			return "Rejected: " + why + " A push or a rerun builds it again."
+			return w(queue.WaitPush, "Rejected: "+why+" A push or a rerun builds it again.")
 		}
-		return detail("Rejected: ", "a gate failed.")
+		return w(queue.WaitPush, detail("Rejected: ", "a gate failed."))
 	case Failed:
 		if v.Retryable {
-			return detail("The release failed and is tried again: ", "a later pass tries again.")
+			return w(queue.WaitRetry, detail("The release failed and is tried again: ", "a later pass tries again."))
 		}
-		return detail("The release failed: ", "a new fold tries again.")
+		return w(queue.WaitPush, detail("The release failed: ", "a new fold tries again."))
 	case Ready:
-		return detail("Ready: ", "waits for its release, behind an earlier ready request of its repository if there is one.")
+		return w(queue.WaitRelease, detail("Ready: ", "waits for its release, behind an earlier ready request of its repository if there is one."))
 	case Released:
-		return "Released: waits for its deploy and for main to take its tag."
+		return w(queue.WaitDeploy, "Released: waits for its deploy and for main to take its tag.")
 	}
 	// FOLDED: the first gate that has not passed.
 	if v.ApprovalRequired && (v.ApprovalState == nil || *v.ApprovalState != ApprovalApproved) {
-		return "Waits for approval by a person."
+		return w(queue.WaitApproval, "Waits for approval by a person.")
 	}
 	for _, g := range v.QualityGates {
+		kind := queue.WaitGate
+		switch g.Kind {
+		case KindUpstream:
+			kind = queue.WaitUpstream
+		case KindBuild:
+			kind = queue.WaitBuild
+		case KindApproval:
+			kind = queue.WaitApproval
+		}
 		if g.State == GatePending || g.State == GateUnknown {
 			if g.Detail != nil && *g.Detail != "" {
-				return "Waits for " + g.Label + ": " + *g.Detail
+				return w(kind, "Waits for "+g.Label+": "+*g.Detail)
 			}
-			return "Waits for " + g.Label + "."
+			return w(kind, "Waits for "+g.Label+".")
 		}
 		if g.State == GateFailed {
-			return "Gate " + g.Label + " failed."
+			return w(queue.WaitGate, "Gate "+g.Label+" failed.")
 		}
 	}
-	return detail("", "Waits for its next step.")
+	return w(queue.WaitTurn, detail("", "Waits for its next step."))
+}
+
+// placementOf is where an open request runs and what it does there
+// (qits-3961); all null once it ended.
+func placementOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Placement {
+	if !slices.Contains(ListedOpenStates, v.State) {
+		return queue.Ended()
+	}
+	return queue.PlacementOf(f, sum, live, waitOf(v))
 }
 
 // queueOrder sorts views in execution order.

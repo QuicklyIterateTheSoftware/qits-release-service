@@ -191,6 +191,9 @@ func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageSta
 	row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		if st, ok, err := sb.builtBefore(ctx, b, ownerRef); err != nil || ok {
+			return st, err
+		}
 		return ImageState{}, nil
 	case err != nil:
 		return ImageState{}, err
@@ -198,6 +201,39 @@ func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageSta
 		return ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}, nil
 	}
 	return ImageState{}, nil
+}
+
+// builtBefore answers b BUILT when an earlier move of its release worktree
+// built and pushed it (qits-3962): the request moved to another volume, and
+// the image is in the registry, so it is not pushed twice. An export build
+// writes onto the volume, so it builds again. The answer is recorded under
+// b's own owner ref.
+func (sb *SystemImageBuilds) builtBefore(ctx context.Context, b ImageBuild, ownerRef string) (ImageState, bool, error) {
+	if sb.DB == nil || b.OutputDir != "" {
+		return ImageState{}, false, nil
+	}
+	q := store.Open(sb.DB)
+	for g := b.Generation - 1; g >= 0; g-- {
+		earlier := b
+		earlier.Generation = g
+		row, err := q.GetImageBuild(ctx, imageBuildOwnerRef(earlier))
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return ImageState{}, false, err
+		}
+		if row.State != ImageBuilt {
+			continue
+		}
+		st := ImageState{State: ImageBuilt, Detail: row.Detail, Digest: row.Digest}
+		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
+			return ImageState{}, false, err
+		}
+		sb.recordTerminal(ownerRef, st)
+		return st, true, nil
+	}
+	return ImageState{}, false, nil
 }
 
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
@@ -251,6 +287,9 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 		row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			if st, ok, err := sb.builtBefore(ctx, b, ownerRef); err != nil || ok {
+				return st, err
+			}
 		case err != nil:
 			return ImageState{}, err
 		case row.State == ImageBuilt || row.State == ImageFailed:

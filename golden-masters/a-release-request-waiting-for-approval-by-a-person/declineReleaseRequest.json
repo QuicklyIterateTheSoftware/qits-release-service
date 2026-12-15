@@ -176,6 +176,22 @@
       "reason": "Rejected: Declined by a-person: The migration drops a column still read.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "PUSH",
+      "waitNode": null,
+      "detail": "Rejected: Declined by a-person: The migration drops a column still read."
     }
   }
 }

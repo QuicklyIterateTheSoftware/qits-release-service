@@ -107,6 +107,16 @@ once on every request change:
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps' leases end and the volume is let go; a volume still in use is asked again.
+   A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
+   step's lease or command is lost. A volume lost with its node (qits-system answers
+   `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
+   purged, held again (on an online node), and every worktree that is not done moves again at its
+   commit, so its steps run again from the first in the new volume. The loss counts as no attempt
+   of a step. A step that only fills the volume (a dependency fetch, the qits CLI) is skipped only
+   when it succeeded since the volume was held. What outlives the volume is not done twice: a
+   publish step that succeeded at the commit in an earlier move is skipped with that run's record,
+   and an image built and pushed in an earlier move is taken as built (an export build, which
+   writes onto the volume, builds again).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
@@ -358,12 +368,13 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 `cancel` and `retry`, and the order of every request list.
 
 - **The order is the scheduler's.** A worktree runs one step at a time and asks for the next step's
-  lease when the one before it ends. qits-system grants release leases oldest ask first on each
-  target (this service gives every lease priority 0), and one that does not fit does not hold back
-  the ones behind it. So a step is:
+  lease when the one before it ends. qits-system grants release leases by the request's priority,
+  then by when its run started (qits-3950), then oldest ask first, and one that does not fit does
+  not hold back the ones behind it. So a step is:
   - `RUNNING`: it runs, or its lease was granted (it holds its memory);
-  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1, oldest turn
-    first (the end of the step before it, else when it was planned); `reason` is the lease's wait
+  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1 in that
+    order (the turn is the end of the step before it, else when it was planned); `reason` is the
+    lease's wait
     (`Waiting: target workstation has 4000 of 10000 MB free`);
   - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
     request; `reason` says which;
@@ -395,6 +406,18 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
   automation, a release's step its publish phase (when it failed), a source's step that source's
   pipeline (once it ended). A step of an older move, a queued request and an ended one are 409.
+- **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
+  pact binds each field in every request: the node (the target that holds its work volume, else
+  the one its running step or container runs on, by name), its volume's state, its live container
+  (lease state, the memory it holds and the memory it waits for), the step it runs (`phase`,
+  `step`, `since`, with `wait` null) or what it waits for: `wait` is the kind (`MEMORY` on
+  `waitNode`, `NODE`, `BUILDER`, `PREPARER`, `TURN`, `STEP`, a request it is queued behind
+  `REQUEST`, `GATE`, `UPSTREAM`, `APPROVAL`, `BUILD`, `RELEASE`, `DEPLOY` and the others of
+  `ReleasePlacementDto`) and `detail` says it. The volume and container are this service's rows
+  (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
+  every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
+  answer, the container's state is null and the rest stands. An ended request's fields are all
+  null.
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
   id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
 

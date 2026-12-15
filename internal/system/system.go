@@ -132,6 +132,14 @@ func Exists(err error) bool { return leases.HasCode(err, leases.CodeLeaseExists)
 // InUse says whether err refuses to release a volume a live lease still uses.
 func InUse(err error) bool { return leases.HasCode(err, leases.CodeWorkVolumeInUse) }
 
+// CodeVolumeLost is qits-system's 409 to a hold, or a lease, of a work
+// volume lost with its offline target (qits-3962): the volume is purged and
+// held anew, on an online target.
+const CodeVolumeLost = "WORK_VOLUME_LOST"
+
+// Lost says whether err is qits-system's refusal of a lost work volume.
+func Lost(err error) bool { return leases.HasCode(err, CodeVolumeLost) }
+
 // Permanent says whether asking again will not help: qits-system refused
 // the call as asked (a 4xx other than 409).
 func Permanent(err error) bool {

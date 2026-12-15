@@ -76,6 +76,10 @@ type View struct {
 	// Queue is where the request stands in the order the platform runs
 	// work (qits-3953); the lists answer in that order.
 	Queue queue.Place `json:"queue"`
+	// Placement is where an open request runs and what it does there: its
+	// node, its container and the step it runs now or what it waits for
+	// (qits-3961); every field null once it ended.
+	Placement queue.Placement `json:"placement"`
 
 	// created and updated order the lists.
 	created, updated time.Time
@@ -381,6 +385,10 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	if err != nil {
 		return nil, err
 	}
+	facts, err := s.facts(ctx, q, rows)
+	if err != nil {
+		return nil, err
+	}
 	var reqIDs, repoIDs, behind []string
 	for _, r := range rows {
 		reqIDs = append(reqIDs, r.ID)
@@ -502,6 +510,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		sum, live := places[r.ID]
 		v.Queue, v.created, v.updated = placeOf(v, sum, live), r.CreatedAt, r.UpdatedAt
 		v.rank, v.live = sum.Rank, live && v.Queue.Group != queue.Finished
+		v.Placement = placementOf(v, facts[r.ID], sum, live)
 		out = append(out, v)
 	}
 	return out, nil

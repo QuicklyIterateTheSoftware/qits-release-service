@@ -96,6 +96,18 @@ func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.R
 		return nil
 	}
 	s.log().Warn("the preparer cannot reach a request's volume; it is held anew", "workKey", v.WorkKey, "target", text(v.TargetID))
+	return s.moveAnew(ctx, v, anewNote)
+}
+
+// moveAnew holds v anew, with note as its detail: every worktree of its
+// request that is not done moves again at its commit, so its steps run
+// again in the new volume, and every live step of it ends; the volume is
+// owed again (hold purges the old one first). A worktree that is done keeps
+// what it did: its steps' outputs are its verdict, or outside the volume (a
+// publish, a deployment).
+func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note string) error {
+	q := s.queries()
+	requestID := v.RequestID
 	worktrees, err := q.ListWorktrees(ctx, requestID)
 	if err != nil {
 		return err
@@ -114,7 +126,22 @@ func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.R
 			return err
 		}
 	}
-	return s.setVolume(ctx, v, VolumeCommissioning, ptr(anewNote), 0, s.now())
+	// A done worktree's steps still live (none should) end too: nothing of
+	// the request may run while its volume goes.
+	for _, w := range worktrees {
+		if w.State == Ready || w.State == Failed || w.State == Left || w.WantedSha == nil {
+			if err := s.supersede(ctx, w, true); err != nil {
+				return err
+			}
+		}
+	}
+	s.mu.Lock()
+	if s.moved == nil {
+		s.moved = map[string]bool{}
+	}
+	s.moved[requestID] = true
+	s.mu.Unlock()
+	return s.setVolume(ctx, v, VolumeCommissioning, ptr(clip(note)), 0, s.now())
 }
 
 // purgeOld lets a volume held before go, before it is held anew (holdAnew): a

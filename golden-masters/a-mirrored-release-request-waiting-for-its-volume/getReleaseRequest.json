@@ -77,6 +77,22 @@
       "reason": "Waits for its fold.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": "COMMISSIONING",
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "FOLD",
+      "waitNode": null,
+      "detail": "Waits for its fold."
     }
   },
   "checkout": {

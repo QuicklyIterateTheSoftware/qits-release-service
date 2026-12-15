@@ -180,7 +180,7 @@ components:
               reason:
                 type: [string, "null"]
     ReleaseQueueDto:
-      description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval, a failed step, a conflict), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases oldest ask first on each target: every lease of this service has priority 0), then WAITING, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
+      description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval, a failed step, a conflict), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
       type: object
       required: [group, position, reason, predictedStartAt, predictedFinishAt]
       properties:
@@ -189,6 +189,25 @@ components:
         reason: {type: [string, "null"], description: "Why it is not running: the lease's wait (for example 'target workstation has 4000 of 10000 MB free'), the step it waits for, or the request's gate. Null while it runs and once it ended."}
         predictedStartAt: {type: [string, "null"], format: date-time}
         predictedFinishAt: {type: [string, "null"], format: date-time}
+    ReleasePlacementDto:
+      description: "Where an open release request runs and what it does there (qits-3961). Flat: every field a value or null; every field is null once the request ended. The node is the qits-system target that holds its work volume, else the one its running step or container runs on. While a step runs, wait is null and phase, step and since name it; while the request waits, wait is the kind of what it waits for and detail says it, and phase and step name the step that waits, if one does. wait: MEMORY (release memory on waitNode, or on any node when it is null), NODE (a node to hold its volume or place its container), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried again)."
+      type: object
+      required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb, stepRunId, phase, step, since, wait, waitNode, detail]
+      properties:
+        targetId: {type: [string, "null"]}
+        node: {type: [string, "null"], description: "The target's name at qits-system; null when not placed or not known."}
+        volume: {type: [string, "null"], enum: [COMMISSIONING, HELD, RELEASING, RELEASED, null], description: "Its work volume's state; null while it has none."}
+        containerId: {type: [string, "null"], description: "Its live container's lease at qits-system."}
+        containerState: {type: [string, "null"], description: "That lease's state (QUEUED, GRANTED, RUNNING, ENDING, …); null when it has none or qits-system did not answer."}
+        memoryMb: {type: [integer, "null"], format: int32, description: "The release memory its container holds now."}
+        requestedMb: {type: [integer, "null"], format: int32, description: "What its container waits for: a queued one's whole ask, or a running one's growth; null when none."}
+        stepRunId: {type: [integer, "null"], format: int64}
+        phase: {type: [string, "null"]}
+        step: {type: [string, "null"]}
+        since: {type: [string, "null"], format: date-time, description: "When the running step started."}
+        wait: {type: [string, "null"], enum: [MEMORY, NODE, BUILDER, PREPARER, TURN, STEP, REQUEST, FOLD, SOURCES, BUILD, GATE, UPSTREAM, APPROVAL, RELEASE, DEPLOY, PUSH, RETRY, null]}
+        waitNode: {type: [string, "null"]}
+        detail: {type: [string, "null"]}
     ReleaseProjectStepRunsDto:
       type: object
       required: [steps, counts]
@@ -1106,6 +1125,8 @@ components:
             - type: "null"
         queue:
           $ref: "#/components/schemas/ReleaseQueueDto"
+        placement:
+          $ref: "#/components/schemas/ReleasePlacementDto"
     ReleaseDto:
       description: "The release of the request's current fold (new; Java has no such field): its fold, mode, stage and plan, the tag and the commit it made, and how far publish, deploy and the merge to main got. Null until the current fold has a release: an earlier fold's release is in getReleaseRequestBuilds (qits-3929)."
       type: object

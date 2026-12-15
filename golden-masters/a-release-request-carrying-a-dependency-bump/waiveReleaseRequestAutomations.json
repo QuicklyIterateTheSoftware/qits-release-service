@@ -157,6 +157,22 @@
       "reason": "Waits for Build: Waiting for the build of baf04cab5e to start.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "BUILD",
+      "waitNode": null,
+      "detail": "Waits for Build: Waiting for the build of baf04cab5e to start."
     }
   }
 }

@@ -4,12 +4,12 @@
 //
 // The order is the scheduler's. A worktree runs one step at a time, in its
 // plan's order, and asks for the next step's lease as soon as the one
-// before it ends. qits-system grants release leases oldest ask first on
-// each target (every lease of this service has priority 0), and a lease
-// that does not fit does not hold back the ones behind it. So the steps
-// that wait for a lease are in the order their turn came (TurnAt), and a
-// step that waits for an earlier step of its own pipeline is behind that
-// step.
+// before it ends. qits-system grants release leases by the request's
+// priority, then by when the request's run started (qits-3950), then
+// oldest ask first, and a lease that does not fit does not hold back the
+// ones behind it. So the steps that wait for a lease are in that order
+// (Priority, RunStart, TurnAt), and a step that waits for an earlier step
+// of its own pipeline is behind that step.
 //
 // The predicted times come from the median run time of the last five good
 // runs of the same step of the same repository; nothing is predicted
@@ -76,7 +76,19 @@ type Row struct {
 	WorktreeName string
 	// TurnAt is when the step's turn in its pipeline came (live steps only).
 	TurnAt time.Time
+	// Priority is the request's (requests.Rank), higher first, and
+	// RunStart when its run started (live steps only).
+	Priority int
+	RunStart time.Time
 }
+
+// Priorities are the request priorities, lowest first. requests.Priorities
+// is this list.
+var Priorities = []string{"LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHER", "BLOCKING"}
+
+// DefaultPriority is the index in Priorities of a request whose sources
+// name none (MEDIUM).
+const DefaultPriority = 2
 
 // Key names a step of a repository, for its expected run time.
 type Key struct{ RepoID, Phase, Step string }
@@ -157,9 +169,11 @@ func Compute(rows []Row, d Durations, now time.Time) Plan {
 		slices.SortFunc(frees[t], compareTime)
 	}
 
-	// Next: the scheduler's order, the oldest turn first.
+	// Next: the scheduler's order: the higher priority first, then the
+	// run that started first, then the oldest turn.
 	slices.SortFunc(next, func(a, b Row) int {
-		return cmp.Or(compareTime(a.TurnAt, b.TurnAt), cmp.Compare(a.Step.ID, b.Step.ID))
+		return cmp.Or(cmp.Compare(b.Priority, a.Priority), compareTime(a.RunStart, b.RunStart),
+			compareTime(a.TurnAt, b.TurnAt), cmp.Compare(a.Step.ID, b.Step.ID))
 	})
 	onTarget := map[string]int{}
 	for i, r := range next {
@@ -314,14 +328,15 @@ func Load(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) 
 
 // LiveOfProject reads the live step runs of a project (its id or slug).
 func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row, error) {
-	got, err := q.ListQueueLiveSteps(ctx, project)
+	got, err := q.ListQueueLiveSteps(ctx, store.ListQueueLiveStepsParams{Project: project, Priorities: Priorities, DefaultPriority: DefaultPriority})
 	if err != nil {
 		return nil, err
 	}
 	rows := make([]Row, 0, len(got))
 	for _, g := range got {
 		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
-			RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt})
+			RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt,
+			Priority: int(g.Priority), RunStart: g.AttemptStartedAt})
 	}
 	return rows, nil
 }

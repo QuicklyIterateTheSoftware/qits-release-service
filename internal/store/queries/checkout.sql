@@ -122,11 +122,28 @@ where worktree_id = $1 and generation = $2 and state = 'QUEUED'
 returning *;
 
 -- name: LastGoodStep :one
--- The newest run of a step in a worktree that succeeded, doing what it does now.
+-- The newest run of a step in a worktree that succeeded, doing what it does now,
+-- and, when since is set, finished since then (the volume it filled was held).
 select * from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and digest = $4 and state = 'SUCCEEDED'
+  and (sqlc.narg(since)::timestamptz is null or coalesce(finished_at, updated_at) >= sqlc.narg(since)::timestamptz)
 order by id desc
 limit 1;
+
+-- name: LastGoodStepAtSha :one
+-- The newest run of a step in a worktree that succeeded at this commit, in any
+-- move: a step whose output outlives the volume (a publish) is not run twice.
+select * from release_step_run
+where worktree_id = $1 and phase = $2 and step = $3 and owner = $4 and sha = $5 and state = 'SUCCEEDED'
+order by id desc
+limit 1;
+
+-- name: ListHeldVolumes :many
+-- The volumes qits-system holds now.
+select * from release_volume where state = 'HELD' order by request_id;
+
+-- name: SetVolumeHeldAt :exec
+update release_volume set held_at = $2 where request_id = $1;
 
 -- name: LastGoodStepOfRequestAtSha :one
 -- Any worktree of the request that already succeeded on this exact step, digest and commit.
@@ -140,6 +157,7 @@ limit 1;
 select r.* from release_step_run r
 join release_pipeline p on p.worktree_id = r.worktree_id and p.generation = r.generation
 where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
+  and (sqlc.narg(since)::timestamptz is null or coalesce(r.finished_at, r.updated_at) >= sqlc.narg(since)::timestamptz)
   and p.cli_version is not distinct from (
       select p2.cli_version from release_pipeline p2
       where p2.worktree_id = @worktree_id and p2.generation = @generation

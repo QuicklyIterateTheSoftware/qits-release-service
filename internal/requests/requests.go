@@ -79,7 +79,7 @@ var (
 const RecentFinalizedLimit = 10
 
 // Priorities, lowest first. A source that states none is MEDIUM.
-var Priorities = []string{"LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHER", "BLOCKING"}
+var Priorities = queue.Priorities
 
 // DefaultPriority is the priority of a source that states none.
 const DefaultPriority = "MEDIUM"

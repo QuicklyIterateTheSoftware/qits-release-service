@@ -219,6 +219,12 @@ type fakeSystem struct {
 	shim string
 
 	holds, releases []string
+	// checks are the holds of a key already held: an owner asking whether
+	// qits-system still holds it (qits-3962).
+	checks []string
+	// held, lost and moved are the keys held, lost with their target, and
+	// held anew on target-2 (lose).
+	held, lost, moved map[string]bool
 	started         []system.StepLease
 	leases          map[string]*system.Lease
 	order           []string
@@ -298,17 +304,68 @@ func newSystem(t testing.TB) *fakeSystem {
 func (f *fakeSystem) HoldVolume(_ context.Context, key string) (system.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lost[key] {
+		return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeVolumeLost)
+	}
+	if f.held[key] && f.holdErr == nil {
+		// Asked again whether it is held (qits-3962): no new hold.
+		f.checks = append(f.checks, key)
+		return f.heldVolume(key), nil
+	}
 	f.holds = append(f.holds, key)
 	if f.holdErr != nil {
 		return system.Volume{}, f.holdErr
 	}
-	return system.Volume{WorkKey: key, TargetID: "target-1", VolumeName: "qits-work-" + key}, nil
+	if f.held == nil {
+		f.held = map[string]bool{}
+	}
+	f.held[key] = true
+	return f.heldVolume(key), nil
+}
+
+// heldVolume is the volume qits-system holds for key: on target-2 once the
+// key's volume was lost with target-1 (lose).
+func (f *fakeSystem) heldVolume(key string) system.Volume {
+	if f.moved[key] {
+		return system.Volume{WorkKey: key, TargetID: "target-2", VolumeName: "qits-work-" + key + "-2"}
+	}
+	return system.Volume{WorkKey: key, TargetID: "target-1", VolumeName: "qits-work-" + key}
+}
+
+// lose loses key's volume with its offline target, as qits-system does
+// (qits-3962): every live lease of it ends, a hold is refused
+// WORK_VOLUME_LOST until the owner purges it, and the next hold places it
+// on target-2.
+func (f *fakeSystem) lose(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lost == nil {
+		f.lost, f.moved = map[string]bool{}, map[string]bool{}
+	}
+	f.lost[key] = true
+	delete(f.held, key)
+	for _, id := range f.order {
+		if l := f.leases[id]; l.WorkKey == key && l.State != system.Ended {
+			l.State, l.Detail = system.Ended, "lost: the target went offline"
+			// What ran there is gone with the node.
+			if cmd := f.procs[id]; cmd != nil && cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		}
+	}
 }
 
 func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.releases = append(f.releases, key)
+	if f.releaseErr == nil {
+		delete(f.held, key)
+		if f.lost[key] {
+			delete(f.lost, key)
+			f.moved[key] = true
+		}
+	}
 	return f.releaseErr
 }
 
@@ -490,7 +547,9 @@ func (f *fakeSystem) EndStep(_ context.Context, id, reason string) error {
 	}
 	f.ended[id] = reason
 	f.ends[id]++
-	if l, ok := f.leases[id]; ok && l.State != system.Exited {
+	if l, ok := f.leases[id]; ok && l.State == system.Ended {
+		// Ended already (lost with its target): it stays so.
+	} else if ok && l.State != system.Exited {
 		l.State = system.Ending
 	} else if ok {
 		l.State = system.Ended

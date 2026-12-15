@@ -182,6 +182,22 @@
       "reason": "Ready: waits for its release, behind an earlier ready request of its repository if there is one.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "RELEASE",
+      "waitNode": null,
+      "detail": "Ready: waits for its release, behind an earlier ready request of its repository if there is one."
     }
   }
 }
