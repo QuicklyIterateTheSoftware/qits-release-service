@@ -420,10 +420,24 @@ func (s *Service) volumes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Requests are admitted in the order they opened (qits-3950): the
+	// oldest owed volume is asked for first, and once every release target
+	// is busy no younger one is asked this pass, so a place that frees goes
+	// to the oldest request that waits.
+	slices.SortStableFunc(due, func(a, b store.ReleaseVolume) int {
+		if a.State != b.State {
+			return strings.Compare(a.State, b.State)
+		}
+		return a.CreatedAt.Compare(b.CreatedAt)
+	})
+	busy := false
 	for _, v := range due {
 		switch v.State {
 		case VolumeCommissioning:
-			err = s.hold(ctx, v)
+			if busy {
+				continue
+			}
+			busy, err = s.hold(ctx, v)
 		case VolumeReleasing:
 			err = s.release(ctx, v)
 		}
@@ -436,27 +450,32 @@ func (s *Service) volumes(ctx context.Context) error {
 	return failed.err()
 }
 
+// targetsBusy is the detail of a volume that waits for a place on a
+// release target (qits-3950).
+const targetsBusy = "Every release target runs as many requests as it can at once; this one waits for a place."
+
 // hold asks qits-system for the volume. A failure is stored and tried again.
-func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
+// busy says every release target is full (qits-3950).
+func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, err error) {
 	if !workKeyRule.MatchString(v.WorkKey) {
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
-		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
 	if errors.Is(err, system.ErrTargetsBusy) {
-		// Not a failure: the request waits its turn, unprovisioned, and asks
-		// again soon, without backing off, so it is placed as soon as a
-		// provisioned one ends (qits-3950).
-		detail := "Every release target runs as many requests as it can at once; this one waits for a place."
-		return s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now().Add(retryAfter))
+		// Not a failure: the request waits its turn, unprovisioned, and is
+		// asked again on the next pass, oldest first (volumes), so it is
+		// placed as soon as a provisioned one ends (qits-3950).
+		detail := targetsBusy
+		return true, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now())
 	}
 	if err != nil {
 		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
-		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
-	return s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
+	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
 }
 
 // release ends the request's live steps, then every lease of this service
