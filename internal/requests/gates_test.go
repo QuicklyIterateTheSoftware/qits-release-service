@@ -736,3 +736,72 @@ func TestAttemptTimingLifecycle(t *testing.T) {
 		t.Fatalf("secondStart=%v want > rejectedAt=%v (err=%v)", secondStart, rejectedAt, err)
 	}
 }
+
+// heldByTwo opens a request of repo held by two building upstream
+// requests, lib-rr-1 and then lib2-rr-1, and evaluates it.
+func heldByTwo(t *testing.T) (*requests.Service, requests.View) {
+	t.Helper()
+	env, s, gh, _ := gated(t)
+	for _, r := range []testkit.Repo{
+		{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"},
+		{ID: "r3", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib2", ShortSlug: "lib2"},
+	} {
+		env.Githost.AddRepository(r)
+		gh.Push(r.ID, "ticket/qits-2")
+		up, err := s.Open(ctx, r.ID, "ticket/qits-2", "", system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict(t, s, up.Request, requests.VerdictRunning, "")
+	}
+	s.Downstream = downstream{"r2": {"qits-ci-service"}, "r3": {"qits-ci-service"}, repo: {}}
+	return s, evaluate(t, s, open(t, s, branch(gh, "ticket/qits-1")).Request)
+}
+
+// The upstream gate lists the upstream requests holding it as its checks,
+// by qualified id in the order the detail names them; the other gates list
+// none (qits-3942).
+func TestTheUpstreamGateChecksWhilePending(t *testing.T) {
+	_, v := heldByTwo(t)
+	g := gateOf(v, requests.KindUpstream)
+	if g.State != requests.GatePending || !slices.Equal(g.Checks, []string{"lib-rr-1", "lib2-rr-1"}) ||
+		*g.Detail != "Waiting for upstream releases: lib-rr-1, lib2-rr-1." {
+		t.Fatalf("%+v %q", g, text(g.Detail))
+	}
+	for _, o := range v.QualityGates {
+		if o.Kind != requests.KindUpstream && (o.Checks == nil || len(o.Checks) != 0) {
+			t.Fatalf("%s checks %#v", o.Kind, o.Checks)
+		}
+	}
+}
+
+// A check is what Override takes: overriding one leaves the other holding;
+// once all are overridden the PASSED gate keeps listing them.
+func TestTheUpstreamGateChecksOnceOverridden(t *testing.T) {
+	s, v := heldByTwo(t)
+	v, err := s.Override(ctx, repo, v.ID, gateOf(v, requests.KindUpstream).Checks[0], nil, alice)
+	if g := gateOf(v, requests.KindUpstream); err != nil || g.State != requests.GatePending || !slices.Equal(g.Checks, []string{"lib2-rr-1"}) {
+		t.Fatalf("%v %+v", err, g)
+	}
+	v, err = s.Override(ctx, repo, v.ID, gateOf(v, requests.KindUpstream).Checks[0], nil, desk)
+	g := gateOf(v, requests.KindUpstream)
+	if err != nil || g.State != requests.GatePassed || !slices.Equal(g.Checks, []string{"lib-rr-1", "lib2-rr-1"}) ||
+		*g.Detail != "Overridden: lib-rr-1 (alice), lib2-rr-1 (desk-p1)." {
+		t.Fatalf("%v %+v %q", err, g, text(g.Detail))
+	}
+	// Once its build started the gate no longer applies, and lists none.
+	verdict(t, s, v, requests.VerdictRunning, "")
+	if g := gateOf(evaluate(t, s, v), requests.KindUpstream); g.Checks == nil || len(g.Checks) != 0 {
+		t.Fatalf("%+v", g)
+	}
+}
+
+// With no upstream in flight the gate passes and lists no check.
+func TestTheUpstreamGateChecksWithNoUpstream(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	s.Downstream = downstream{repo: {}}
+	v := evaluate(t, s, open(t, s, branch(gh, "ticket/qits-1")).Request)
+	if g := gateOf(v, requests.KindUpstream); g.State != requests.GatePassed || g.Checks == nil || len(g.Checks) != 0 {
+		t.Fatalf("%+v", g)
+	}
+}

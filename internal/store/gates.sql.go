@@ -11,7 +11,7 @@ import (
 )
 
 const getGate = `-- name: GetGate :one
-select request_id, sha, kind, state, detail, updated_at from release_gate where request_id = $1 and sha = $2 and kind = $3
+select request_id, sha, kind, state, detail, updated_at, checks from release_gate where request_id = $1 and sha = $2 and kind = $3
 `
 
 type GetGateParams struct {
@@ -30,6 +30,7 @@ func (q *Queries) GetGate(ctx context.Context, arg GetGateParams) (ReleaseGate, 
 		&i.State,
 		&i.Detail,
 		&i.UpdatedAt,
+		&i.Checks,
 	)
 	return i, err
 }
@@ -381,7 +382,7 @@ func (q *Queries) ListFoldWorktrees(ctx context.Context) ([]ListFoldWorktreesRow
 }
 
 const listGates = `-- name: ListGates :many
-select request_id, sha, kind, state, detail, updated_at from release_gate where request_id = $1 and sha = $2 order by kind
+select request_id, sha, kind, state, detail, updated_at, checks from release_gate where request_id = $1 and sha = $2 order by kind
 `
 
 type ListGatesParams struct {
@@ -405,6 +406,7 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]Release
 			&i.State,
 			&i.Detail,
 			&i.UpdatedAt,
+			&i.Checks,
 		); err != nil {
 			return nil, err
 		}
@@ -919,10 +921,10 @@ func (q *Queries) SupersedeVerdicts(ctx context.Context, arg SupersedeVerdictsPa
 }
 
 const upsertGate = `-- name: UpsertGate :exec
-insert into release_gate (request_id, sha, kind, state, detail, updated_at)
-values ($1, $2, $3, $4, $5, $6)
+insert into release_gate (request_id, sha, kind, state, detail, updated_at, checks)
+values ($1, $2, $3, $4, $5, $6, coalesce($7::text[], '{}'))
 on conflict (request_id, sha, kind) do update
-set state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at
+set state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at, checks = excluded.checks
 `
 
 type UpsertGateParams struct {
@@ -932,6 +934,7 @@ type UpsertGateParams struct {
 	State     string
 	Detail    *string
 	UpdatedAt time.Time
+	Checks    []string
 }
 
 func (q *Queries) UpsertGate(ctx context.Context, arg UpsertGateParams) error {
@@ -942,6 +945,7 @@ func (q *Queries) UpsertGate(ctx context.Context, arg UpsertGateParams) error {
 		arg.State,
 		arg.Detail,
 		arg.UpdatedAt,
+		arg.Checks,
 	)
 	return err
 }

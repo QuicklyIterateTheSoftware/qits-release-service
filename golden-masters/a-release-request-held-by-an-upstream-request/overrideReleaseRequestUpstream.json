@@ -70,7 +70,9 @@
         "position": "pre-run-qa",
         "state": "PASSED",
         "detail": "Overridden: csl-rr-1 (a-person).",
-        "checks": [],
+        "checks": [
+          "csl-rr-1"
+        ],
         "runId": null,
         "link": null
       },

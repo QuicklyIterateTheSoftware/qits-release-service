@@ -12,10 +12,15 @@ import (
 // (qits-3377) runs with until the feature that owns it plugs in.
 
 // Gate is one gate's state on a fold: PENDING, PASSED, FAILED or UNKNOWN
-// (the Java ReleaseGates states), and a sentence.
+// (the Java ReleaseGates states), and a sentence. Checks are the rows a
+// reader acts on one by one: the upstream-in-flight gate lists the qualified
+// ids of the upstream requests that hold it, or that were overridden once it
+// passed, each the upstreamRequestId its override takes (qits-3942). Every
+// other gate lists none.
 type Gate struct {
-	State  string `json:"state"`
-	Detail string `json:"detail"`
+	State  string   `json:"state"`
+	Detail string   `json:"detail"`
+	Checks []string `json:"checks,omitempty"`
 }
 
 // The gate states.
@@ -42,7 +47,7 @@ type NoAutomations struct{}
 
 // Gate passes: no automation is owed.
 func (NoAutomations) Gate(context.Context, store.ReleaseRequest, string) (Gate, error) {
-	return Gate{GatePassed, "No automation is owed on this fold."}, nil
+	return Gate{State: GatePassed, Detail: "No automation is owed on this fold."}, nil
 }
 
 // Requirements are none.

@@ -38,12 +38,12 @@ type StoredAutomations struct {
 func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha string) (Gate, error) {
 	q := a.Service.queries()
 	if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); err == nil {
-		return Gate{GatePassed, "A person waived the automations for this fold."}, nil
+		return Gate{State: GatePassed, Detail: "A person waived the automations for this fold."}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Gate{}, err
 	}
 	if _, err := q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: r.ID, Sha: sha}); errors.Is(err, pgx.ErrNoRows) {
-		return Gate{GatePending, "The automations of this fold are not decided yet."}, nil
+		return Gate{State: GatePending, Detail: "The automations of this fold are not decided yet."}, nil
 	} else if err != nil {
 		return Gate{}, err
 	}
@@ -69,18 +69,18 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 	}
 	switch {
 	case len(failed) > 0:
-		return Gate{GateFailed, "Failed: " + strings.Join(failed, ", ") + "."}, nil
+		return Gate{State: GateFailed, Detail: "Failed: " + strings.Join(failed, ", ") + "."}, nil
 	case len(waiting) > 0:
-		return Gate{GatePending, "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
+		return Gate{State: GatePending, Detail: "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
 	case len(owed) > 0:
 		// Interim (qits-3750): owed to the platform, not broken code. It stays
 		// pending, fail-closed, until a person waives the fold's automations.
-		return Gate{GatePending, "Owed to the platform: " + strings.Join(owed, ", ") + " (needs a BuildKit builder no " +
+		return Gate{State: GatePending, Detail: "Owed to the platform: " + strings.Join(owed, ", ") + " (needs a BuildKit builder no " +
 			"release step is given, qits-3750); a person waives the automations of this fold."}, nil
 	case len(checked) > 0:
-		return Gate{GatePassed, "QA checks: " + strings.Join(checked, ", ") + "."}, nil
+		return Gate{State: GatePassed, Detail: "QA checks: " + strings.Join(checked, ", ") + "."}, nil
 	}
-	return Gate{GatePassed, "No automation is owed on this fold."}, nil
+	return Gate{State: GatePassed, Detail: "No automation is owed on this fold."}, nil
 }
 
 // owedBuildkit says a FAILED row's run step was owed a BuildKit builder

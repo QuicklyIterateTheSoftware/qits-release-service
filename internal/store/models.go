@@ -137,6 +137,7 @@ type ReleaseGate struct {
 	State     string
 	Detail    *string
 	UpdatedAt time.Time
+	Checks    []string
 }
 
 type ReleaseImageBuild struct {
