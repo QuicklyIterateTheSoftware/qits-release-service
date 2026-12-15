@@ -68,12 +68,15 @@ type pipeline struct {
 	// recovered are the request containers whose running commands' memory
 	// this process read back (recover).
 	recovered map[string]bool
+	// ranks is the priority each request container was last asked at
+	// (qits-3950); the barrier pass asks again when its request's moves.
+	ranks map[string]int
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
 	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
 		started: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
-		recovered: map[string]bool{}}
+		recovered: map[string]bool{}, ranks: map[string]int{}}
 }
 
 // commandMB is the release memory a command holds while it runs: its
@@ -204,10 +207,14 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// and the checkout, holding the object-store lock, stalled every
 	// request from 11:16Z (qits-3945).
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
-		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository})
+		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
+		Priority: l.Priority})
 	if err != nil {
 		return target.Container{}, err
 	}
+	p.mu.Lock()
+	p.ranks[c.ID] = l.Priority
+	p.mu.Unlock()
 	if row.ContainerID == nil || *row.ContainerID != c.ID {
 		if err := q.SetContainerID(ctx, store.SetContainerIDParams{ID: row.ID, ContainerID: &c.ID, UpdatedAt: p.s.now()}); err != nil {
 			return target.Container{}, err
@@ -1016,6 +1023,37 @@ func (p *pipeline) preparers(ctx context.Context) {
 	}
 }
 
+// rerank asks for the request's container again at its request's
+// priority, when that moved since it was last asked (or is not known,
+// after a restart): qits-system answers LEASE_EXISTS and moves every live
+// lease of the request to it, so its queued work and its growths are
+// re-ranked at once (qits-3950).
+func (p *pipeline) rerank(ctx context.Context, row store.ReleaseContainer, c target.Container) {
+	rank, err := p.s.rank(ctx, row.RequestID)
+	if err != nil {
+		p.s.log().Warn("a request's priority could not be read", "request", row.RequestID, "error", err)
+		return
+	}
+	p.mu.Lock()
+	was, known := p.ranks[c.ID]
+	p.mu.Unlock()
+	if known && was == rank {
+		return
+	}
+	v, err := p.s.queries().GetVolume(ctx, row.RequestID)
+	if err != nil {
+		return
+	}
+	if _, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: v.WorkKey, Image: row.Image,
+		User: dsl.DefaultUser, LimitMB: dsl.FixedLimitMB, Priority: rank}); err != nil {
+		p.s.log().Warn("a request's work could not be re-ranked; it is asked again", "request", row.RequestID, "error", err)
+		return
+	}
+	p.mu.Lock()
+	p.ranks[c.ID] = rank
+	p.mu.Unlock()
+}
+
 // barriers ends the containers that met a real barrier: a gate holds
 // everything of their request, or nothing of it can start (gated), for
 // containerIdle. (A newer fold, or a step of another image, ends the
@@ -1062,6 +1100,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		p.rerank(ctx, row, c)
 		// Commands running in it, and those waiting to (for memory, say).
 		v, err := q.GetVolume(ctx, row.RequestID)
 		if err != nil {

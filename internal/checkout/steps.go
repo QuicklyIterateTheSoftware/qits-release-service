@@ -396,6 +396,9 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	if l.Priority, err = s.rank(ctx, r.ID); err != nil {
+		return err
+	}
 	if l.ImageBuild == nil {
 		maps.Copy(l.Env, extra)
 		if cli, err := s.cliOf(ctx, run); err != nil {

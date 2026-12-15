@@ -98,6 +98,10 @@ type Spec struct {
 	// LimitMB is the memory limit the container starts with: no release
 	// memory is asked for (0 MB requested); Resize grows it for a command.
 	LimitMB int
+	// Priority is the request's (requests.Rank), higher first. Asking
+	// again for a live container at another priority moves every live
+	// lease of the request there (qits-3950).
+	Priority int
 	// ProjectID (a UUID) and Repository name the request's repository
 	// (qits-3545). The target mounts that repository's objects from its
 	// node git mirror, read-only, at the path the checkout borrows them

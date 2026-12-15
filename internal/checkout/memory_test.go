@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -232,6 +234,129 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 		// nothing more.
 		c.add(3 * time.Minute)
 	}
+	if most := tgt.MostTaken(); most > 10000 {
+		t.Fatalf("%d MB held of 10000", most)
+	}
+}
+
+// setPriority sets every source of request id to priority.
+func (f *fixture) setPriority(id, priority string) {
+	f.t.Helper()
+	f.sqlExec("update release_request_source set priority = $1 where request_id = $2", priority, id)
+}
+
+// opened is a folded request whose sources ask priority.
+func (f *fixture) opened(priority string) string {
+	f.t.Helper()
+	branch := fmt.Sprintf("feature/%s-%d", strings.ToLower(priority), f.n+1)
+	f.repo.Commit(branch, "feature.txt", branch)
+	r := f.open(requests.Pending, branch)
+	f.setPriority(r.ID, priority)
+	f.fold(r, requests.Folded, nil)
+	return r.ID
+}
+
+// A step's lease carries its request's priority, read from its sources
+// as it is asked (qits-3950): before, every lease went at 0.
+func TestAStepLeaseCarriesItsRequestsPriority(t *testing.T) {
+	f := newFixture(t)
+	id := f.opened("BLOCKING")
+	f.until("a step is asked for", func() bool {
+		f.sys.mu.Lock()
+		defer f.sys.mu.Unlock()
+		return len(f.sys.started) > 0
+	})
+	f.sys.mu.Lock()
+	got := f.sys.started[0]
+	f.sys.mu.Unlock()
+	if got.Priority != 5 {
+		t.Fatalf("the lease of a BLOCKING request went at priority %d, not 5", got.Priority)
+	}
+	if f.view(id).Volume.State != checkout.VolumeHeld {
+		t.Fatal("no volume")
+	}
+}
+
+// While every release target is busy, the request asked for next is the
+// one of the highest priority, then the oldest: a BLOCKING request opened
+// after three LOWEST ones is admitted first, and a priority change
+// re-ranks at once (qits-3950).
+func TestABlockingRequestIsAdmittedFirst(t *testing.T) {
+	f := newFixture(t)
+	f.clock()
+	f.sys.holdErr = system.ErrTargetsBusy
+	var lowest []string
+	for range 3 {
+		lowest = append(lowest, f.opened("LOWEST"))
+	}
+	blocking := f.opened("BLOCKING")
+	f.pass()
+	f.pass()
+	keyOf := func(id string) string { return f.view(id).Volume.WorkKey }
+	if want := []string{keyOf(blocking), keyOf(blocking)}; !slices.Equal(f.sys.holds, want) {
+		t.Fatalf("asked %v, not %v", f.sys.holds, want)
+	}
+	// The second LOWEST one moves to HIGH, the BLOCKING one down to LOW.
+	f.setPriority(lowest[1], "HIGH")
+	f.setPriority(blocking, "LOW")
+	f.pass()
+	if last := f.sys.holds[len(f.sys.holds)-1]; last != keyOf(lowest[1]) {
+		t.Fatalf("asked %s after the change, not %s", last, keyOf(lowest[1]))
+	}
+	f.sys.holdErr = nil
+	f.pass()
+	for _, id := range append(lowest, blocking) {
+		if v := f.view(id).Volume; v.State != checkout.VolumeHeld {
+			t.Fatalf("%+v", v)
+		}
+	}
+}
+
+// Three LOWEST requests on 10000 MB, with 6000 MB steps; the first runs
+// its compile. A BLOCKING one opens: that compile is not stopped, but the
+// LOWEST ones keep nothing back from it, so its steps run before the
+// LOWEST ones' later steps. A priority change re-ranks the work already
+// asked for (qits-3950).
+func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity, tgt.KeepMB = 10000, 4000
+	ownVolumes(t, tgt)
+	c := f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.5'\n"+
+		"  - name: test\n    memory: 6000\n    script: 'sleep 0.3'\n")
+	var lowest []string
+	for range 3 {
+		lowest = append(lowest, f.opened("LOWEST"))
+	}
+	f.until("the first LOWEST one runs a step", f.stepIs(lowest[0], "compile", checkout.StepRunning))
+	blocking := f.opened("BLOCKING")
+	f.until("the BLOCKING one is ready", f.all(blocking, checkout.Ready))
+	// The compile that ran was never stopped.
+	if s := f.step(lowest[0], checkout.KindFold, "compile"); s.Attempt != 1 || s.State != checkout.StepSucceeded {
+		t.Fatalf("the started step was stopped: %+v", s)
+	}
+	// No LOWEST step started after the BLOCKING one's first one.
+	first := f.step(blocking, checkout.KindFold, "compile").StartedAt
+	for _, id := range lowest {
+		for _, name := range []string{"compile", "test"} {
+			s := f.step(id, checkout.KindFold, name)
+			if s.StartedAt != nil && s.StartedAt.After(*first) && !s.StartedAt.After(*f.step(blocking, checkout.KindFold, "test").StartedAt) {
+				t.Fatalf("%s of %s ran between the BLOCKING one's steps: %+v", name, id, s)
+			}
+		}
+	}
+	c.add(3 * time.Minute)
+	// The third LOWEST one moves to HIGHER: it goes before the second.
+	f.setPriority(lowest[2], "HIGHER")
+	key := f.view(lowest[2]).Volume.WorkKey
+	f.until("its container is re-ranked", func() bool { return tgt.PriorityOf(key) == 4 })
+	f.until("the re-ranked one is ready", f.all(lowest[2], checkout.Ready))
+	c.add(3 * time.Minute)
+	f.until("every request is ready", func() bool {
+		return f.all(lowest[0], checkout.Ready)() && f.all(lowest[1], checkout.Ready)()
+	})
 	if most := tgt.MostTaken(); most > 10000 {
 		t.Fatalf("%d MB held of 10000", most)
 	}
