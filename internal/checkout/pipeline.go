@@ -1023,12 +1023,16 @@ func (p *pipeline) preparers(ctx context.Context) {
 	}
 }
 
-// rerank asks for the request's container again at its request's
-// priority, when that moved since it was last asked (or is not known,
-// after a restart): qits-system answers LEASE_EXISTS and moves every live
-// lease of the request to it, so its queued work and its growths are
-// re-ranked at once (qits-3950).
+// rerank moves the request's container, and with it every live lease of
+// the request, to its request's priority, when that moved since it was
+// last set (or is not known, after a restart): its queued work and its
+// growths are re-ranked at once (qits-3950). It never makes a container:
+// one that no longer waits or runs has nothing to re-rank.
 func (p *pipeline) rerank(ctx context.Context, row store.ReleaseContainer, c target.Container) {
+	r, ok := p.t.(target.Ranker)
+	if !ok {
+		return
+	}
 	rank, err := p.s.rank(ctx, row.RequestID)
 	if err != nil {
 		p.s.log().Warn("a request's priority could not be read", "request", row.RequestID, "error", err)
@@ -1040,12 +1044,7 @@ func (p *pipeline) rerank(ctx context.Context, row store.ReleaseContainer, c tar
 	if known && was == rank {
 		return
 	}
-	v, err := p.s.queries().GetVolume(ctx, row.RequestID)
-	if err != nil {
-		return
-	}
-	if _, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: v.WorkKey, Image: row.Image,
-		User: dsl.DefaultUser, LimitMB: dsl.FixedLimitMB, Priority: rank}); err != nil {
+	if _, err := r.Rerank(ctx, c.ID, rank); err != nil && !errors.Is(err, target.ErrFixed) {
 		p.s.log().Warn("a request's work could not be re-ranked; it is asked again", "request", row.RequestID, "error", err)
 		return
 	}

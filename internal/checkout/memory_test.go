@@ -361,3 +361,35 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 		t.Fatalf("%d MB held of 10000", most)
 	}
 }
+
+// A request's priority changes while its container ends (qits-3950): the
+// re-rank finds no live container and makes none. Before, re-ranking
+// asked for the container again, and a lease that was gone came back as a
+// new one without its project, repository or environment.
+func TestReRankingAContainerThatIsGoneMakesNoContainer(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	ownVolumes(t, tgt)
+	f.clock()
+	id := f.opened("LOWEST")
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	key := f.view(id).Volume.WorkKey
+	starts := tgt.Starts()
+	f.broken.mu.Lock()
+	f.broken.beforeRerank = func(containerID string) {
+		if err := tgt.End(f.ctx, containerID, "a race"); err != nil {
+			t.Error(err)
+		}
+	}
+	f.broken.mu.Unlock()
+	f.setPriority(id, "BLOCKING")
+	f.until("the re-rank is asked", func() bool { return tgt.Reranks() > 0 })
+	f.pass()
+	f.pass()
+	if got := tgt.Starts(); got != starts {
+		t.Fatalf("re-ranking made %d containers", got-starts)
+	}
+	if got := tgt.PriorityOf(key); got != 0 {
+		t.Fatalf("an ended container's request moved to %d", got)
+	}
+}

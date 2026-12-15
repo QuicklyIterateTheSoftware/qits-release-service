@@ -299,8 +299,10 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
   - Priority (qits-3950). Every lease of a request goes at its priority, the highest of its
     sources' (LOWEST 0 to BLOCKING 5), and qits-system orders by priority first, then by start.
     A request of a higher priority does not wait for what a lower one keeps; a step that runs is
-    never stopped. When a request's priority changes, the pipeline asks for its container again at
-    the new priority, and qits-system moves every live lease of the request to it.
+    never stopped. When a request's priority changes, the pipeline re-ranks its live container
+    (`PUT /leases/{id}/priority`), and qits-system moves every live lease of the request to it.
+    It never makes a container; one that ended has nothing to re-rank. A qits-system-golib
+    without the call leaves re-ranking off until it is bumped.
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
     with this service's binary), pinned once per request. It starts at 0 MB. A step waits, holding
     nothing, while its memory is not granted. That wait has no limit either.

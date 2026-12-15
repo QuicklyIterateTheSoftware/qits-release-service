@@ -98,9 +98,9 @@ type Spec struct {
 	// LimitMB is the memory limit the container starts with: no release
 	// memory is asked for (0 MB requested); Resize grows it for a command.
 	LimitMB int
-	// Priority is the request's (requests.Rank), higher first. Asking
-	// again for a live container at another priority moves every live
-	// lease of the request there (qits-3950).
+	// Priority is the request's (requests.Rank), higher first
+	// (qits-3950). A live container is re-ranked with Ranker, never by
+	// asking for it again.
 	Priority int
 	// ProjectID (a UUID) and Repository name the request's repository
 	// (qits-3545). The target mounts that repository's objects from its
@@ -154,6 +154,15 @@ type LogPage struct {
 }
 
 // Target is a release target as qits-release drives it.
+// Ranker is a Target that re-ranks a request's work (qits-3950).
+type Ranker interface {
+	// Rerank moves the live container containerID, and every live lease of
+	// its request, to priority. It never makes a container: found is false
+	// when the container no longer waits or runs, and then there is nothing
+	// to re-rank. ErrFixed: this qits-system cannot re-rank.
+	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
+}
+
 type Target interface {
 	// Preparer makes the standing preparer of a target live and answers
 	// it. It reaches every request's volume on that target (each exec sees

@@ -96,6 +96,39 @@ type Fake struct {
 	started  map[string]int
 	peak     map[string]int
 	priority map[string]int
+	reranks  int
+}
+
+// live says whether a container of workKey's request has not ended.
+func (f *Fake) live(workKey string) bool {
+	for _, o := range f.containers {
+		if !o.preparer && o.workKey == workKey && o.State != target.Ended {
+			return true
+		}
+	}
+	return false
+}
+
+// Rerank moves a live container's request to priority, as qits-system's
+// PUT /leases/{id}/priority; it never makes a container.
+func (f *Fake) Rerank(_ context.Context, containerID string, priority int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reranks++
+	b, ok := f.containers[containerID]
+	if !ok || b.preparer || b.State == target.Ended {
+		return false, nil
+	}
+	f.priority[b.workKey] = priority
+	f.grant()
+	return true, nil
+}
+
+// Reranks counts the re-rank calls.
+func (f *Fake) Reranks() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reranks
 }
 
 // PriorityOf is the priority the request of workKey was last asked at.
@@ -167,12 +200,15 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	if f.started == nil {
 		f.started, f.peak, f.priority = map[string]int{}, map[string]int{}, map[string]int{}
 	}
-	// Asked again at another priority, qits-system moves the request's
-	// leases there (qits-3950).
-	f.priority[s.WorkKey] = s.Priority
 	if id, ok := f.byRef[s.OwnerRef]; ok && f.containers[id].State != target.Ended {
-		f.grant()
 		return f.containers[id].Container, nil
+	}
+	// A new container: the request goes at the highest priority of its
+	// live ones, as in qits-system.
+	if f.live(s.WorkKey) {
+		f.priority[s.WorkKey] = max(f.priority[s.WorkKey], s.Priority)
+	} else {
+		f.priority[s.WorkKey] = s.Priority
 	}
 	f.starts++
 	f.images = append(f.images, s.Image)
