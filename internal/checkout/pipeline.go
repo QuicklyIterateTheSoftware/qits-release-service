@@ -424,7 +424,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if errors.Is(err, target.ErrNotReady) {
 		// The runner has not made the request's directory yet: this one
 		// waits, and is not counted as lost.
-		out.Detail = clip("the target cannot start the command yet; it waits: " + err.Error())
+		out.Detail = clip(notReadyWait + err.Error())
 		return out, nil
 	}
 	if err != nil {

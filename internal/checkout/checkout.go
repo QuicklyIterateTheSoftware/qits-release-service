@@ -257,7 +257,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		// the standing release preparer's image digest is kept current.
 		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
 	}
-	phases = append(phases, s.steps, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.steps, s.volumesAnew, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
@@ -441,6 +441,10 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) error {
 	if !workKeyRule.MatchString(v.WorkKey) {
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
 		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
+	}
+	// A volume held before goes first (holdAnew, qits-3956).
+	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
+		return err
 	}
 	held, err := s.System.HoldVolume(ctx, v.WorkKey)
 	if errors.Is(err, system.ErrTargetsBusy) {
