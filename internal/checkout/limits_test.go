@@ -372,11 +372,48 @@ func TestAStepTokenLivesAsLongAsItsStepNeeds(t *testing.T) {
 	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: dsl.MaxTimeoutSeconds}); got != 30*time.Minute+45*time.Minute+2*time.Hour+time.Minute {
 		t.Fatalf("a long step: %s", got)
 	}
+	// The checkout's repo-read token: 5460 s by default, never past the
+	// 2 hours qits-idp gives the kind (qits-3509).
+	fetch := dsl.PlanStep{Owner: dsl.OwnerPlatform, Phase: dsl.Checkout, Name: "checkout", TimeoutSeconds: 900}
+	if got := checkout.TokenLife(s, fetch); got != 5460*time.Second {
+		t.Fatalf("the checkout: %s", got)
+	}
 	s.StartTimeout = 10 * time.Hour
 	if got := checkout.TokenLife(s, dsl.PlanStep{TimeoutSeconds: 600}); got != idptokens.MaxExpiresIn {
 		t.Fatalf("past the idp's longest: %s", got)
 	}
+	if got := checkout.TokenLife(s, fetch); got != checkout.ReadCredentialMaxLife {
+		t.Fatalf("the checkout past repo-read's longest: %s", got)
+	}
 }
+
+// A start limit so long that the step needs more than a repo-read token
+// can ever cover renews the token only once its queue allowance is spent,
+// never on every pass.
+func TestAFetchTokenIsNotRenewedForever(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.s.StartTimeout = 2 * time.Hour
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	s := f.step(r.ID, checkout.KindFold, "checkout")
+	if len(f.creds.asked) != 1 || f.creds.asked[0]["expiresIn"] != checkout.ReadCredentialMaxLife {
+		t.Fatalf("%v", f.creds.asked)
+	}
+	f.pass()
+	if f.sys.endCount(*s.LeaseID) != 0 || len(f.creds.asked) != 1 {
+		t.Fatalf("a fresh token renewed: %v", f.sys.ended)
+	}
+	c.add(tokenQueueForTests + time.Second)
+	f.pass()
+	if f.sys.ended[*s.LeaseID] != checkout.ReasonToken {
+		t.Fatalf("the queued lease was not ended: %v", f.sys.ended)
+	}
+}
+
+// tokenQueueForTests is the queue allowance of a step token (tokenQueue).
+const tokenQueueForTests = 30 * time.Minute
 
 // A lease still queued when its step token has too little life left is
 // ended, and the step is asked for again with a new token; the old one is

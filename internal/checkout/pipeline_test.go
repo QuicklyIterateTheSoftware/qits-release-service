@@ -235,13 +235,12 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.until("the new fold is ready", f.all(id, checkout.Ready))
 }
 
-// A request's container holds the memory of its largest step while that
-// step runs: also the container made again for a newer fold (-c2), after
-// the first one already ran steps (qits-3945: rel-qargs-rr-19-c2 ran
-// entity-exposure, 3000 MB, at 0 MB under the checkout's 1 GiB). A
-// container made for a step is asked for that step's memory when it is
-// made.
-func TestARequestContainerHoldsItsLargestStepsMemory(t *testing.T) {
+// A request's container holds a step's memory while that step runs: also
+// the container made again for a newer fold (-c2), after the first one
+// already ran steps (qits-3945: rel-qargs-rr-19-c2 ran entity-exposure,
+// 3000 MB, at 0 MB under the checkout's 1 GiB). The step grows it by a
+// resize.
+func TestARequestContainerHoldsItsStepsMemoryWhileItRuns(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
@@ -277,10 +276,54 @@ func TestARequestContainerHoldsItsLargestStepsMemory(t *testing.T) {
 	f.fold(f.request(r.ID), requests.Folded, nil)
 	f.pass()
 	holds("-c2")
-	for _, s := range tgt.Specs() {
-		if s.MemoryMB != 0 && s.MemoryMB < 3000 {
-			t.Fatalf("%s was made asking for %d MB", s.OwnerRef, s.MemoryMB)
-		}
+}
+
+// A container made for a checkout (0 MB) asks for no memory, even while a
+// 6000 MB step of its worktree waits behind it, and the checkout runs while
+// that step waits for its memory (qits-3945: qrels-rr-109's checkout, step
+// 65709, waited forever on a container made asking 6g, holding the
+// object-store lock).
+func TestACheckoutsContainerAsksForNoMemoryOfTheStepsBehindIt(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	// Its container is gone: the next step makes the request's one again.
+	specs, cs := tgt.Specs(), requestContainers(tgt)
+	spec := specs[len(specs)-1]
+	if len(cs) != 1 {
+		t.Fatalf("%d containers", len(cs))
+	}
+	if err := tgt.End(f.ctx, cs[0].ID, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	lease := func(ref string, mb int) system.StepLease {
+		return system.StepLease{OwnerRef: ref, WorkKey: spec.WorkKey, ProjectID: spec.ProjectID, Image: spec.Image,
+			User: spec.User, Env: map[string]string{"QITS_RELEASE_STEP": "true"}, MemoryMB: mb,
+			Place: checkout.PlaceContainer, TimeoutSeconds: 60}
+	}
+	p := checkout.Pipeline(f.s)
+	// The 6000 MB step is asked for first and waits: its container is not made.
+	big := lease("step-999998-1", 6000)
+	f.broken.breakNext("Start", 1)
+	if _, err := p.StartStep(f.ctx, big); err == nil {
+		t.Fatal("the broken start made a container")
+	}
+	tgt.Capacity = 1000
+	tgt.Hold = true
+	co := lease("step-999999-1", 0)
+	if _, err := p.StartStep(f.ctx, co); err != nil {
+		t.Fatal(err)
+	}
+	cs = requestContainers(tgt)
+	if c := cs[len(cs)-1]; len(cs) != 2 || c.State != target.Starting || c.RequestedMB != 0 {
+		t.Fatalf("the checkout's container was made asking for %d MB: %+v", c.RequestedMB, cs)
+	}
+	tgt.Release()
+	if l, err := p.StartStep(f.ctx, co); err != nil || l.State == system.Queued {
+		t.Fatalf("the checkout waits: %+v %v", l, err)
+	}
+	if l, err := p.StartStep(f.ctx, big); err != nil || l.State != system.Queued ||
+		!strings.Contains(l.Detail, "6000 MB") {
+		t.Fatalf("the 6000 MB step does not wait for its memory: %+v %v", l, err)
 	}
 }
 
@@ -1246,4 +1289,80 @@ build:
 	if synced != 1 || pending {
 		t.Fatalf("expected preparer update applied once after drain: synced=%d pending=%v", synced, pending)
 	}
+}
+
+// Request containers never starve the preparer: a container in which
+// nothing runs or waits to run yields its memory while the preparer of its
+// target waits for memory, and no new one starts until the preparer runs
+// (qits-3951: a dependency-bump wave on workstation, 2026-12-15 from
+// 11:06Z, left 22 idle request containers RUNNING with 44 GB, the preparer
+// QUEUED for its 6 GB, and every request's checkout waiting for the
+// preparer, for hours). The wave is made here as it stood when the fix was
+// deployed: every request's container RUNNING, its preparer gone and asked
+// for again on a target with room for the containers and not for it too,
+// every request folded again and its checkout next, and a new process.
+func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
+	const n, preparerMB = 6, 6144
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	// A volume of each request's own, as on a target.
+	volumes := t.TempDir()
+	tgt.Volume = func(key string) string {
+		dir := filepath.Join(volumes, key)
+		_ = os.MkdirAll(dir, 0o700)
+		return dir
+	}
+	c := f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	ids := make([]string, n)
+	for i := range ids {
+		r, _ := f.folded()
+		ids[i] = r.ID
+	}
+	ready := func() bool {
+		for _, id := range ids {
+			if !f.all(id, checkout.Ready)() {
+				return false
+			}
+		}
+		return true
+	}
+	f.until("every request is ready", ready)
+	live := func() int {
+		k := 0
+		for _, ct := range requestContainers(tgt) {
+			if ct.State != target.Ended {
+				k++
+			}
+		}
+		return k
+	}
+	if live() != n {
+		t.Fatalf("%d live request containers, want %d", live(), n)
+	}
+	for _, ran := range tgt.Ran() {
+		if ran.Preparer {
+			tgt.Lose(ran.ContainerID)
+		}
+	}
+	tgt.SetMemory(n*dsl.FixedLimitMB+preparerMB-1, preparerMB)
+	for _, id := range ids {
+		f.fold(f.request(id), requests.Folded, nil)
+	}
+	f.restart()
+	checkedOut := func() bool {
+		for _, id := range ids {
+			if s := f.step(id, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
+				return false
+			}
+		}
+		return true
+	}
+	f.until("every request's checkout ran", checkedOut)
+	// The target holds the preparer and all but one container: the last
+	// build waits until an idle container ends.
+	f.until("every request is ready again", func() bool {
+		c.add(30 * time.Second)
+		return ready()
+	})
 }

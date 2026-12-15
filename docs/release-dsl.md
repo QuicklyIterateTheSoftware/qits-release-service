@@ -138,14 +138,24 @@ registry answers a read without a bearer with 401; the CLI is downloaded into th
 `/tmp` and copied onto the volume by a process without the token). A submodule step's token names
 the submodule's repository in its `repository` claim, not the request's, so it reads that one
 repository and no other. Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
-(context kind `ci-run`, the request's project and its githost repository id as claims (`project`, `repository`), no git refs, and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute, at most 24 hours; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure; an idp older than the `repository` claim refuses it, and the token is then asked once more without it, except for a submodule step, which fails instead: its token never reaches the whole project; an idp older than `expiresIn` ignores it) and deletes it when the lease
+(the request's project and its githost repository id as claims (`project`, `repository`), and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
 step, a repository's own checkout steps included, gets no token.
 
-That token can clone and fetch any repository of the githost (the githost checks reads by role
-only), may push nothing, and reaches every other API that admits `qits:ci-run`. A token that reads
-one repository needs qits-idp to grant a repository claim and a read-only role, and the githost to
-check them on reads.
+**Which kind** (qits-3509). `checkout` and each `submodule <path>` step only fetch from the githost,
+so their token is context kind `repo-read`: its one role is `qits:git:read`, it carries exactly the
+two claims and no git refs, the githost lets it run info/refs and upload-pack on its own repository
+alone and answers every push 403, and it lives at most 2 hours (`expiresIn` is capped there; past
+that cap a queued lease is renewed once its 30 minutes of queue are spent, not on every pass). It is
+asked for without the fallback below: an idp that refuses the `repository` claim gives no token, and
+the step waits. A step fetches only within its own lease, so no fetch outlives its token: a later
+fetch is a later step with a token of its own. Every other step with a token (`fetch deployed
+pacts`, `fetch the qits CLI`, the baselines fetch, `publish artifacts`, an automation's publish and
+the release commit) reads or writes the registry or pushes a ref, which `repo-read` cannot, and
+keeps context kind `ci-run` (at most 24 hours; an idp older than the `repository` claim refuses
+it, and the token is then asked once more without it). That token can clone and fetch any
+repository of the githost, pushes only the git refs it is commissioned with, and reaches every
+other API that admits `qits:ci-run`; none of those steps runs the repository's code.
 
 The volume, the store and every step are trusted (owner ruling 2026-12-09): the checkout fetches
 straight into the store and moves the worktree there. Hygiene stays: the token reaches git only

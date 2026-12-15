@@ -567,27 +567,33 @@ func TestPreparerImagePinAndRefresh(t *testing.T) {
 	}
 }
 
-// A request's container asks for the memory of the commands it is made
-// for, and counts as granted only what its runner has limited it to
+// A request's container asks for no memory when it is made, grows by a
+// resize, and counts as granted only what its runner has limited it to
 // (qits-3945: rel-qargs-rr-19-c2 ran entity-exposure, 3000 MB, under the
-// checkout's 1 GiB because the grant counted before docker update).
-func TestARequestLeaseAsksForItsLargestStepAndCountsTheAppliedLimit(t *testing.T) {
+// checkout's 1 GiB because the grant counted before docker update; and
+// qrels-rr-109's checkout waited forever on a container made asking 6g).
+func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
 	tg := New(f, leases.LeaseSpec{})
-	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-qargs-rr-19-c2", WorkKey: "rel-qargs-rr-19", Image: "img", MemoryMB: 3000})
+	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-qargs-rr-19-c2", WorkKey: "rel-qargs-rr-19", Image: "img"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.created[0].ReleaseMemory; got == nil || *got < 3000 {
+	if got := f.created[0].ReleaseMemory; got == nil || *got != 0 {
 		t.Fatalf("the c2 lease asked for %v MB", got)
 	}
-	if c.RequestedMB < 3000 || c.GrantedMB != 0 {
-		t.Fatalf("a queued lease: %+v", c)
+	if c.RequestedMB != 0 || c.GrantedMB != 0 {
+		t.Fatalf("a new lease: %+v", c)
 	}
 	l := f.leases[c.ID]
 	l.State = leases.StateRunning
+	if c, err = tg.Resize(ctx, c.ID, 3000); err != nil || c.RequestedMB != 3000 || c.GrantedMB != 0 {
+		t.Fatalf("a resize asked for: %+v %v", c, err)
+	}
 	// Granted in qits-system's store, still limited to the checkout's 1 GiB.
+	three := 3000
+	l.ReleaseMemory, l.ReleaseMemoryRequested = &three, nil
 	gib := int64(1 << 30)
 	l.MemoryLimitBytes = &gib
 	if got, err := tg.Get(ctx, c.ID); err != nil || got.GrantedMB != 1024 || got.RequestedMB != 3000 {
@@ -608,10 +614,5 @@ func TestARequestLeaseAsksForItsLargestStepAndCountsTheAppliedLimit(t *testing.T
 	l.ReleaseMemory = &six
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 {
 		t.Fatalf("a growth its runner has not applied: %+v", got)
-	}
-	// A lease asked for no memory is no grant to wait for.
-	z, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img"})
-	if err != nil || *f.created[1].ReleaseMemory != 0 || z.GrantedMB != 0 {
-		t.Fatal(z, err)
 	}
 }

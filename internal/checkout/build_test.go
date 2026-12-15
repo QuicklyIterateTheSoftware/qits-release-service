@@ -726,7 +726,8 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	// The source's checkout, let go once the fold's checkout phase ended,
 	// may have asked for its token since; the pacts fetch asked for one.
 	if !slices.ContainsFunc(f.creds.asked, func(a map[string]any) bool {
-		return a["kind"] == checkout.CredentialKind && a["contextId"] == "rel-qx-rr-1-step-"+itoa(s.ID)+"-1"
+		// A registry read: ci-run, not repo-read, whose one role is git read.
+		return a["kind"] == checkout.CredentialKind && a["bound"] == false && a["contextId"] == "rel-qx-rr-1-step-"+itoa(s.ID)+"-1"
 	}) {
 		t.Fatalf("%+v", f.creds.asked)
 	}
