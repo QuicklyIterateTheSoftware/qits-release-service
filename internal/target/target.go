@@ -84,9 +84,14 @@ type Spec struct {
 	// Env is the container's own environment; a command's Env is added on
 	// top of it, and wins.
 	Env map[string]string
-	// LimitMB is the memory limit the container starts with: no release
-	// memory is asked for (0 MB requested).
+	// LimitMB is the memory limit the container starts with when it asks
+	// for no release memory (MemoryMB 0).
 	LimitMB int
+	// MemoryMB is the release memory the container asks for when it is
+	// made: the largest memory of the commands it is made for, so it
+	// starts with that limit (qits-3945). 0 asks for none, and the
+	// container starts under LimitMB; Resize changes it later.
+	MemoryMB int
 	// ProjectID (a UUID) and Repository name the request's repository
 	// (qits-3545). The target mounts that repository's objects from its
 	// node git mirror, read-only, at the path the checkout borrows them
