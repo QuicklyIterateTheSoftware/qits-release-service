@@ -754,24 +754,6 @@ type brokenTarget struct {
 	target.Target
 	mu   sync.Mutex
 	fail map[string]int
-	// beforeRerank, when set, runs before a re-rank reaches the target:
-	// a test ends the container there, as a race would (qits-3950).
-	beforeRerank func(containerID string)
-}
-
-// Rerank passes a re-rank to the target when it is a Ranker.
-func (b *brokenTarget) Rerank(ctx context.Context, containerID string, priority int) (bool, error) {
-	b.mu.Lock()
-	hook := b.beforeRerank
-	b.mu.Unlock()
-	if hook != nil {
-		hook(containerID)
-	}
-	r, ok := b.Target.(target.Ranker)
-	if !ok {
-		return false, target.ErrFixed
-	}
-	return r.Rerank(ctx, containerID, priority)
 }
 
 // breakNext makes the next n calls of method fail.

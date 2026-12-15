@@ -1,11 +1,13 @@
 package checkout_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -375,13 +377,12 @@ func TestReRankingAContainerThatIsGoneMakesNoContainer(t *testing.T) {
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	key := f.view(id).Volume.WorkKey
 	starts := tgt.Starts()
-	f.broken.mu.Lock()
-	f.broken.beforeRerank = func(containerID string) {
+	rerankHooks.Store(f.broken, func(containerID string) {
 		if err := tgt.End(f.ctx, containerID, "a race"); err != nil {
 			t.Error(err)
 		}
-	}
-	f.broken.mu.Unlock()
+	})
+	t.Cleanup(func() { rerankHooks.Delete(f.broken) })
 	f.setPriority(id, "BLOCKING")
 	f.until("the re-rank is asked", func() bool { return tgt.Reranks() > 0 })
 	f.pass()
@@ -392,4 +393,20 @@ func TestReRankingAContainerThatIsGoneMakesNoContainer(t *testing.T) {
 	if got := tgt.PriorityOf(key); got != 0 {
 		t.Fatalf("an ended container's request moved to %d", got)
 	}
+}
+
+// rerankHooks run before a re-rank reaches a test's target: a test ends
+// the container there, as a race would (qits-3950).
+var rerankHooks sync.Map // *brokenTarget -> func(containerID string)
+
+// Rerank passes a re-rank to the target when it is a Ranker.
+func (b *brokenTarget) Rerank(ctx context.Context, containerID string, priority int) (bool, error) {
+	if hook, ok := rerankHooks.Load(b); ok {
+		hook.(func(string))(containerID)
+	}
+	r, ok := b.Target.(target.Ranker)
+	if !ok {
+		return false, target.ErrFixed
+	}
+	return r.Rerank(ctx, containerID, priority)
 }
