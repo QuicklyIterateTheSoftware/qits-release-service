@@ -152,6 +152,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for Build: Waiting for the build of fdc11df77b to start.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   }
 }

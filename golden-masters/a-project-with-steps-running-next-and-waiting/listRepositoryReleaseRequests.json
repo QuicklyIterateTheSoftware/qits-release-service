@@ -1,0 +1,384 @@
+{
+  "requests": [
+    {
+      "id": "00000000-0000-4000-8000-000000000024",
+      "qualifiedId": "csa-rr-2",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-2/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FOLDED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNext": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": null,
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "RUNNING",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000023",
+      "qualifiedId": "csa-rr-3",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-3/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FOLDED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNext": "00000000-0000-4000-8000-000000000025",
+      "queuedNextQualifiedId": "csa-rr-4",
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "NEXT",
+        "position": 1,
+        "reason": "build/npm test: Waiting: target workstation has 4000 of 10000 MB free",
+        "predictedStartAt": "2026-01-01T00:00:00Z",
+        "predictedFinishAt": "2026-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000025",
+      "qualifiedId": "csa-rr-4",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-4/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": null
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": null
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": null,
+      "state": "QUEUED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": "00000000-0000-4000-8000-000000000023",
+      "queuedBehindQualifiedId": "csa-rr-3",
+      "queuedNext": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": null,
+      "queue": {
+        "group": "WAITING",
+        "position": null,
+        "reason": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches.",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000026",
+      "qualifiedId": "csa-rr-1",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-1/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FINALIZED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNext": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "FINISHED",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      }
+    }
+  ]
+}

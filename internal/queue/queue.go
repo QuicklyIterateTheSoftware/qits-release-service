@@ -1,0 +1,377 @@
+// Package queue says where each step run and each release request stands
+// in the order the platform runs them (qits-3953): what runs now, what runs
+// next and in which order, what waits on something and why, and what ended.
+//
+// The order is the scheduler's. A worktree runs one step at a time, in its
+// plan's order, and asks for the next step's lease as soon as the one
+// before it ends. qits-system grants release leases oldest ask first on
+// each target (every lease of this service has priority 0), and a lease
+// that does not fit does not hold back the ones behind it. So the steps
+// that wait for a lease are in the order their turn came (TurnAt), and a
+// step that waits for an earlier step of its own pipeline is behind that
+// step.
+//
+// The predicted times come from the median run time of the last five good
+// runs of the same step of the same repository; nothing is predicted
+// without one.
+package queue
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// The groups, in the order the lists answer them.
+const (
+	Running  = "RUNNING"
+	Next     = "NEXT"
+	Waiting  = "WAITING"
+	Finished = "FINISHED"
+)
+
+// Groups are the groups in answer order.
+var Groups = []string{Running, Next, Waiting, Finished}
+
+// The step states, as internal/checkout names them.
+const (
+	stepQueued   = "QUEUED"
+	stepStarting = "STARTING"
+	stepLeased   = "LEASED"
+	stepRunning  = "RUNNING"
+	stepEnding   = "ENDING"
+)
+
+// LiveStates are the states of a step that has not ended.
+var LiveStates = []string{stepQueued, stepStarting, stepLeased, stepRunning, stepEnding}
+
+// EndedStates are the states of a step that ended.
+var EndedStates = []string{"SUCCEEDED", "FAILED", "SKIPPED", "SUPERSEDED", "OWED"}
+
+// Place is where one step run or request stands.
+type Place struct {
+	Group string `json:"group"`
+	// Position counts from 1 among the NEXT ones of the project; nil else.
+	Position *int `json:"position"`
+	// Reason says why it does not run; nil while it runs and once it ended.
+	Reason            *string    `json:"reason"`
+	PredictedStartAt  *time.Time `json:"predictedStartAt"`
+	PredictedFinishAt *time.Time `json:"predictedFinishAt"`
+}
+
+// Row is one step run with its request and worktree.
+type Row struct {
+	Step         store.ReleaseStepRun
+	QualifiedID  string
+	RequestState string
+	ProjectID    string
+	RepoID       string
+	RepoName     string
+	WorktreeKind string
+	WorktreeName string
+	// TurnAt is when the step's turn in its pipeline came (live steps only).
+	TurnAt time.Time
+}
+
+// Key names a step of a repository, for its expected run time.
+type Key struct{ RepoID, Phase, Step string }
+
+// Durations are the expected run times by step.
+type Durations map[Key]time.Duration
+
+// Expected is the expected run time of r, or 0 when none is known.
+func (d Durations) Expected(r Row) time.Duration {
+	return d[Key{r.RepoID, r.Step.Phase, r.Step.Step}]
+}
+
+// GroupOf is the group of a step run.
+func GroupOf(s store.ReleaseStepRun) string {
+	switch s.State {
+	case stepRunning, stepEnding:
+		return Running
+	case stepStarting, stepLeased:
+		if s.GrantedAt != nil || s.StartedAt != nil {
+			return Running
+		}
+		return Next
+	case stepQueued:
+		return Waiting
+	}
+	return Finished
+}
+
+// Plan is the live steps of one project, in answer order, each with its
+// place.
+type Plan struct {
+	Rows   []Row
+	Places map[int64]Place
+}
+
+// Compute orders the live rows of one project and gives each its place.
+// now is the clock the predictions start from.
+func Compute(rows []Row, d Durations, now time.Time) Plan {
+	places := make(map[int64]Place, len(rows))
+	byWorktree := map[int64][]Row{}
+	var running, next, waiting []Row
+	for _, r := range rows {
+		byWorktree[r.Step.WorktreeID] = append(byWorktree[r.Step.WorktreeID], r)
+		switch GroupOf(r.Step) {
+		case Running:
+			running = append(running, r)
+		case Next:
+			next = append(next, r)
+		case Waiting:
+			waiting = append(waiting, r)
+		}
+	}
+	for _, ws := range byWorktree {
+		slices.SortFunc(ws, func(a, b Row) int {
+			return cmp.Or(cmp.Compare(a.Step.Generation, b.Step.Generation), cmp.Compare(a.Step.Position, b.Step.Position), cmp.Compare(a.Step.ID, b.Step.ID))
+		})
+	}
+
+	// Running: oldest start first. Each finishes at its start and its
+	// expected time.
+	slices.SortFunc(running, func(a, b Row) int {
+		return cmp.Or(compareTime(startOf(a), startOf(b)), cmp.Compare(a.Step.ID, b.Step.ID))
+	})
+	// The predicted ends of what runs on each target, earliest first: a
+	// step that waits for room there starts when one of them ends.
+	frees := map[string][]time.Time{}
+	for _, r := range running {
+		p := Place{Group: Running}
+		if e := d.Expected(r); e > 0 {
+			p.PredictedFinishAt = ptr(maxTime(startOf(r).Add(e), now))
+		}
+		places[r.Step.ID] = p
+		if p.PredictedFinishAt != nil && r.Step.TargetID != nil {
+			frees[*r.Step.TargetID] = append(frees[*r.Step.TargetID], *p.PredictedFinishAt)
+		}
+	}
+	for t := range frees {
+		slices.SortFunc(frees[t], compareTime)
+	}
+
+	// Next: the scheduler's order, the oldest turn first.
+	slices.SortFunc(next, func(a, b Row) int {
+		return cmp.Or(compareTime(a.TurnAt, b.TurnAt), cmp.Compare(a.Step.ID, b.Step.ID))
+	})
+	onTarget := map[string]int{}
+	for i, r := range next {
+		p := Place{Group: Next, Position: ptr(i + 1), Reason: waitOf(r)}
+		if t := r.Step.TargetID; t != nil {
+			if k := onTarget[*t]; k < len(frees[*t]) {
+				p.PredictedStartAt = ptr(frees[*t][k])
+			}
+			onTarget[*t]++
+		}
+		if p.PredictedStartAt != nil {
+			if e := d.Expected(r); e > 0 {
+				p.PredictedFinishAt = ptr(p.PredictedStartAt.Add(e))
+			}
+		}
+		places[r.Step.ID] = p
+	}
+
+	// Waiting: each behind the step before it in its pipeline, which says
+	// when it may start.
+	for _, ws := range byWorktree {
+		var before *Row
+		for i := range ws {
+			r := ws[i]
+			if GroupOf(r.Step) != Waiting {
+				before = &ws[i]
+				continue
+			}
+			p := Place{Group: Waiting, Reason: waitingReason(r, before)}
+			if before != nil {
+				if prev, ok := places[before.Step.ID]; ok && prev.PredictedFinishAt != nil {
+					p.PredictedStartAt = ptr(maxTime(*prev.PredictedFinishAt, now))
+					if e := d.Expected(r); e > 0 {
+						p.PredictedFinishAt = ptr(p.PredictedStartAt.Add(e))
+					}
+				}
+			}
+			places[r.Step.ID] = p
+			before = &ws[i]
+		}
+	}
+	slices.SortFunc(waiting, func(a, b Row) int {
+		return cmp.Or(compareTime(a.TurnAt, b.TurnAt), cmp.Compare(a.Step.WorktreeID, b.Step.WorktreeID),
+			cmp.Compare(a.Step.Position, b.Step.Position), cmp.Compare(a.Step.ID, b.Step.ID))
+	})
+
+	ordered := make([]Row, 0, len(rows))
+	ordered = append(ordered, running...)
+	ordered = append(ordered, next...)
+	ordered = append(ordered, waiting...)
+	return Plan{Rows: ordered, Places: places}
+}
+
+// waitOf is why a step that asked for its lease does not run yet: the
+// lease's own wait, as the step's detail holds it.
+func waitOf(r Row) *string {
+	if r.Step.Detail != nil && *r.Step.Detail != "" {
+		return r.Step.Detail
+	}
+	if r.Step.State == stepStarting {
+		return ptr("Asking for its lease.")
+	}
+	return ptr("Waiting for a target with room for it.")
+}
+
+// waitingReason is why a QUEUED step does not ask for its lease yet.
+func waitingReason(r Row, before *Row) *string {
+	if r.Step.Detail != nil && *r.Step.Detail != "" {
+		return r.Step.Detail
+	}
+	if before != nil {
+		return ptr(fmt.Sprintf("Waits for %s/%s, the step before it.", before.Step.Phase, before.Step.Step))
+	}
+	switch r.RequestState {
+	case "QUEUED":
+		return ptr("Its request is queued behind another request.")
+	}
+	return ptr("Waits for its turn in the pipeline.")
+}
+
+// EndedPlace is the place of an ended step.
+func EndedPlace() Place { return Place{Group: Finished} }
+
+// Summary is the place of a request, from the places of its live steps.
+type Summary struct {
+	Place
+	// Step is the live step that decides the place: the running one, the
+	// first that waits for its lease, or the first that waits; nil when
+	// the request has no live step.
+	Step *Row
+	// Rank is the request's place among the requests with live steps:
+	// the order of its first step in the plan.
+	Rank int
+}
+
+// Requests sums up the places of each request's live steps: RUNNING when
+// one of them runs, NEXT when one waits for its lease, WAITING when its
+// steps wait for each other. The NEXT requests are numbered from 1 in the
+// order of their first waiting lease. A request with no live step has no
+// summary.
+func (p Plan) Requests() map[string]Summary {
+	out := map[string]Summary{}
+	next := 0
+	for i := range p.Rows {
+		r := p.Rows[i]
+		pl := p.Places[r.Step.ID]
+		s, seen := out[r.Step.RequestID]
+		if !seen {
+			s = Summary{Place: Place{Group: pl.Group, Reason: pl.Reason, PredictedStartAt: pl.PredictedStartAt}, Step: &p.Rows[i], Rank: len(out)}
+			if pl.Group == Next {
+				next++
+				s.Position = ptr(next)
+			}
+			if pl.Group != Running {
+				s.Reason = ptr(r.Step.Phase + "/" + r.Step.Step + ": " + text(pl.Reason))
+			}
+		}
+		// The request ends when its last live step is predicted to end;
+		// unknown when any of them is unknown.
+		switch {
+		case !seen:
+			s.PredictedFinishAt = pl.PredictedFinishAt
+		case s.PredictedFinishAt != nil && pl.PredictedFinishAt != nil && pl.PredictedFinishAt.After(*s.PredictedFinishAt):
+			s.PredictedFinishAt = pl.PredictedFinishAt
+		case pl.PredictedFinishAt == nil:
+			s.PredictedFinishAt = nil
+		}
+		out[r.Step.RequestID] = s
+	}
+	return out
+}
+
+// Load reads the expected run times of the steps rows name.
+func Load(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) {
+	d := Durations{}
+	if len(rows) == 0 {
+		return d, nil
+	}
+	repos, steps := map[string]bool{}, map[string]bool{}
+	for _, r := range rows {
+		repos[r.RepoID], steps[r.Step.Step] = true, true
+	}
+	got, err := q.ListStepDurations(ctx, store.ListStepDurationsParams{RepoIds: keys(repos), Steps: keys(steps)})
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range got {
+		d[Key{g.RepoID, g.Phase, g.Step}] = time.Duration(g.Seconds * float64(time.Second)).Round(time.Second)
+	}
+	return d, nil
+}
+
+// LiveOfProject reads the live step runs of a project (its id or slug).
+func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row, error) {
+	got, err := q.ListQueueLiveSteps(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Row, 0, len(got))
+	for _, g := range got {
+		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
+			RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt})
+	}
+	return rows, nil
+}
+
+// OfProject is the plan of a project's live steps.
+func OfProject(ctx context.Context, q *store.Queries, project string, now time.Time) (Plan, Durations, error) {
+	rows, err := LiveOfProject(ctx, q, project)
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	d, err := Load(ctx, q, rows)
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	return Compute(rows, d, now), d, nil
+}
+
+func startOf(r Row) time.Time {
+	switch {
+	case r.Step.StartedAt != nil:
+		return *r.Step.StartedAt
+	case r.Step.GrantedAt != nil:
+		return *r.Step.GrantedAt
+	}
+	return r.TurnAt
+}
+
+func compareTime(a, b time.Time) int { return a.Compare(b) }
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func ptr[T any](v T) *T { return &v }

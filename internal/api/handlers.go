@@ -21,7 +21,7 @@ import (
 // reads of qits-3376, which are new.
 func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[string]http.Handler {
 	h := handlers{s, c, log}
-	return map[string]http.Handler{
+	m := map[string]http.Handler{
 		"POST " + request:                                                           h.serve(h.open),
 		"GET " + request:                                                            h.serve(h.list),
 		"GET " + request + "/{requestId}":                                           h.serve(h.get),
@@ -60,6 +60,8 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 	}
+	h.stepRoutes(m)
+	return m
 }
 
 type handlers struct {

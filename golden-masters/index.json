@@ -154,6 +154,43 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rerunReleaseRequestStep",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun",
+          "status": 200,
+          "file": "a-mirrored-release-request-whose-build-failed/rerunReleaseRequestStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.projectId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt",
+              "$.step.finishedAt",
+              "$.step.queue.predictedStartAt",
+              "$.step.queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "cancelReleaseRequestStep",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel",
+          "status": 409,
+          "file": "a-mirrored-release-request-whose-build-failed/cancelReleaseRequestStep.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -1466,6 +1503,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/1",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getProjectReleaseStep.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -1630,6 +1680,144 @@
             "instants": [
               "$.request.createdAt",
               "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with steps running, next and waiting",
+      "slug": "a-project-with-steps-running-next-and-waiting",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000023",
+        "stepRunId": "322"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listProjectReleaseSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].requestId",
+              "$.steps[*].projectId",
+              "$.steps[*].repoId",
+              "$.steps[*].targetId"
+            ],
+            "instants": [
+              "$.steps[*].queuedAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt",
+              "$.steps[*].queue.predictedStartAt",
+              "$.steps[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/getProjectReleaseStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.projectId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt",
+              "$.step.finishedAt",
+              "$.step.queue.predictedStartAt",
+              "$.step.queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listProjectReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId",
+              "$.requests[*].queuedBehind",
+              "$.requests[*].queuedNext"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].attemptStartedAt",
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId",
+              "$.requests[*].queuedBehind",
+              "$.requests[*].queuedNext"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].attemptStartedAt",
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "cancelReleaseRequestStep",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel",
+          "body": {
+            "reason": "It blocks a hotfix."
+          },
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.projectId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt",
+              "$.step.finishedAt",
+              "$.step.queue.predictedStartAt",
+              "$.step.queue.predictedFinishAt"
             ],
             "strings": [],
             "listFilteredTo": null

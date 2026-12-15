@@ -101,6 +101,13 @@
         }
       ],
       "gates": []
+    },
+    "queue": {
+      "group": "FINISHED",
+      "position": null,
+      "reason": null,
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   }
 }

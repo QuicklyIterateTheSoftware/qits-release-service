@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -106,10 +107,15 @@ type Githost interface {
 
 // Service runs the release requests.
 type Service struct {
-	DB      *db.Pool
-	Githost Githost
-	Events  *events.Publisher
-	Log     *slog.Logger
+	DB *db.Pool
+	// Queue reads where steps and requests stand in the order the platform
+	// runs them (qits-3953); one on DB that names no target when nil.
+	Queue         *queue.Reader
+	queueOnce     sync.Once
+	fallbackQueue *queue.Reader
+	Githost       Githost
+	Events        *events.Publisher
+	Log           *slog.Logger
 	// Domain is QITS_DOMAIN: a bump's Go modules are qits.<Domain>/….
 	Domain string
 	// The seams of the gates (qits-3377); each is a stand-in when nil:

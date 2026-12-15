@@ -157,6 +157,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Rejected: build/npm test failed: The kernel stopped the step: it used more than 2048 MB. A push or a rerun builds it again.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   }
 }

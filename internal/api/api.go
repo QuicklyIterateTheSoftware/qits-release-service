@@ -82,6 +82,7 @@ const (
 	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
 	taskThreads    = "qits-3639" // review threads on a request
 	taskBuilds     = "qits-3929" // a request's history by fold
+	taskQueue      = "qits-3953" // the project's steps in execution order
 )
 
 // Prefix is where the REST API is served.
@@ -135,6 +136,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "GET", Path: request + "/{requestId}/builds", Roles: callers, Task: taskBuilds},
 	// A step run's log, paged (new with qits-3377).
 	{Method: "GET", Path: request + "/{requestId}/steps/{stepRunId}/log", Roles: callers, Task: taskGates},
+	// A step's cancel and rerun (new with qits-3953): the rerun's roles.
+	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/cancel", Roles: callers, Task: taskQueue},
+	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/rerun", Roles: callers, Task: taskQueue},
 	// The bumps a fold carries are the dependency-bump automation's.
 	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},
@@ -165,6 +169,10 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController", []Route{
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests", Roles: callers, Task: taskRequests},
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests/{ref}", Roles: callers, Task: taskRequests},
+	// The project's step runs in execution order, and one of them (new
+	// with qits-3953): the request reads' roles.
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps", Roles: callers, Task: taskQueue},
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps/{stepRunId}", Roles: callers, Task: taskQueue},
 }}
 
 // BranchDeliveriesController: where a branch stands in each repository.

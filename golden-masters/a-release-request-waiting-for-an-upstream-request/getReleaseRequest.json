@@ -152,6 +152,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for Upstream releases: Waiting for upstream releases: csl-rr-1.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {

@@ -217,6 +217,13 @@
           "detail": null
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Released: waits for its deploy and for main to take its tag.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {

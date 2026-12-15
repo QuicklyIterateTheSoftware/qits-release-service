@@ -70,7 +70,14 @@
     "deployHoldAt": null,
     "deployHoldReason": null,
     "release": null,
-    "pipeline": null
+    "pipeline": null,
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for its fold.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    }
   },
   "checkout": {
     "volume": {

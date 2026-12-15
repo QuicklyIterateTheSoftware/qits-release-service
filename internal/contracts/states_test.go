@@ -140,6 +140,9 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.flows() {
 		all[name] = setup
 	}
+	for name, setup := range s.queueStates() {
+		all[name] = setup
+	}
 	return all
 }
 

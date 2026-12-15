@@ -157,6 +157,13 @@
           "detail": "Waits for the gates before it."
         }
       ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Waits for Build: The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
     }
   },
   "checkout": {

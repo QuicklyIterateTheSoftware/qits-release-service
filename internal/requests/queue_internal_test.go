@@ -1,0 +1,90 @@
+package requests
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/queue"
+)
+
+var base = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+func viewIDs(views []View) []string {
+	var out []string
+	for _, v := range views {
+		out = append(out, v.ID)
+	}
+	return out
+}
+
+// The lists answer what builds now, then what runs next in the
+// scheduler's order, then what waits (those with live steps first, then the
+// oldest), then the ended ones, newest first: never by update time alone.
+func TestQueueOrder(t *testing.T) {
+	v := func(id, group string, live bool, rank, created, updated int) View {
+		return View{ID: id, Queue: queue.Place{Group: group}, live: live, rank: rank,
+			created: base.Add(time.Duration(created) * time.Minute), updated: base.Add(time.Duration(updated) * time.Minute)}
+	}
+	views := []View{
+		v("done-old", queue.Finished, false, 0, 0, 10),
+		v("waits-young", queue.Waiting, false, 0, 50, 99),
+		v("next-2", queue.Next, true, 3, 40, 98),
+		v("done-new", queue.Finished, false, 0, 1, 20),
+		v("waits-old", queue.Waiting, false, 0, 5, 97),
+		v("waits-live", queue.Waiting, true, 4, 60, 96),
+		v("running-2", queue.Running, true, 1, 30, 95),
+		v("next-1", queue.Next, true, 2, 45, 94),
+		v("running-1", queue.Running, true, 0, 35, 93),
+	}
+	queueOrder(views)
+	want := []string{"running-1", "running-2", "next-1", "next-2", "waits-live", "waits-old", "waits-young", "done-new", "done-old"}
+	if got := viewIDs(views); !slices.Equal(got, want) {
+		t.Errorf("order %v\nwant  %v", got, want)
+	}
+}
+
+// A request with no live step is placed by its state; an ended one is
+// FINISHED and has no reason.
+func TestPlaceOf(t *testing.T) {
+	sum := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(2), Reason: ptr("build/test: Waiting")}}
+	if p := placeOf(View{State: Folded}, sum, true); p.Group != queue.Next || *p.Position != 2 {
+		t.Errorf("live: %+v", p)
+	}
+	if p := placeOf(View{State: Finalized}, sum, true); p.Group != queue.Finished || p.Reason != nil {
+		t.Errorf("ended: %+v", p)
+	}
+	if p := placeOf(View{State: Released}, queue.Summary{}, false); p.Group != queue.Waiting || *p.Reason == "" {
+		t.Errorf("released: %+v", p)
+	}
+}
+
+func TestWaitReason(t *testing.T) {
+	red := &VerdictView{State: VerdictRed, Reason: ptr("MEMORY")}
+	for _, c := range []struct {
+		name string
+		v    View
+		want string
+	}{
+		{"queued", View{State: Queued, QueuedBehindQualifiedID: ptr("x-rr-2")}, "Queued behind x-rr-2: it folds when that request ends or takes no more branches."},
+		{"queued, unnamed", View{State: Queued}, "Queued behind another request of its repository."},
+		{"pending", View{State: Pending}, "Waits for its fold."},
+		{"conflicted", View{State: Conflicted, Detail: ptr("ticket/a conflicts in a.go.")}, "Its sources do not fold: ticket/a conflicts in a.go."},
+		{"missing", View{State: SourceMissing}, "A source is missing: a branch is not in the githost."},
+		{"red", View{State: Rejected, BuildVerdict: red}, "Rejected: its build failed: MEMORY. A push or a rerun builds it again."},
+		{"declined", View{State: Rejected, Detail: ptr("Declined by ann.")}, "Rejected: Declined by ann."},
+		{"failed, retried", View{State: Failed, Retryable: true}, "The release failed and is tried again: a later pass tries again."},
+		{"failed", View{State: Failed, Detail: ptr("The tag was refused.")}, "The release failed: The tag was refused."},
+		{"ready", View{State: Ready}, "Ready: waits for its release, behind an earlier ready request of its repository if there is one."},
+		{"released", View{State: Released}, "Released: waits for its deploy and for main to take its tag."},
+		{"approval", View{State: Folded, ApprovalRequired: true, ApprovalState: ptr(ApprovalWaiting)}, "Waits for approval by a person."},
+		{"gate", View{State: Folded, QualityGates: []QualityGateView{{Label: "Automations", State: GatePassed},
+			{Label: "Upstream", State: GatePending, Detail: ptr("x-rr-9 of app-b is in flight.")}}}, "Waits for Upstream: x-rr-9 of app-b is in flight."},
+		{"gate failed", View{State: Folded, QualityGates: []QualityGateView{{Label: "Build", State: GateFailed}}}, "Gate Build failed."},
+		{"folded", View{State: Folded}, "Waits for its next step."},
+	} {
+		if got := waitReason(c.v); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
