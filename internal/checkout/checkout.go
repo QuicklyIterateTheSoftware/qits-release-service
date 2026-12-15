@@ -205,6 +205,11 @@ type Service struct {
 	pins map[string]map[string]string
 	kick chan struct{}
 	once sync.Once
+	// checked is when each held volume was last asked whether qits-system
+	// lost it (qits-3962), by work key; moved the requests whose volume was
+	// held anew in this pass, whose steps the pass then leaves alone.
+	checked map[string]time.Time
+	moved   map[string]bool
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -250,7 +255,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	phases := []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan}
+	phases := []func(context.Context) error{s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
 		// store before any step is followed or started (qits-3876), and
@@ -500,6 +505,12 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
+	// qits-3962: what a step put on the volume counts from now on, and the
+	// volume is not asked after again before lostCheckEvery.
+	s.checkDue(v.WorkKey)
+	if err := s.queries().SetVolumeHeldAt(ctx, store.SetVolumeHeldAtParams{RequestID: v.RequestID, HeldAt: ptr(s.now())}); err != nil {
+		return false, err
+	}
 	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
 }
 

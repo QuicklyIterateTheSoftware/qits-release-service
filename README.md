@@ -107,6 +107,16 @@ once on every request change:
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps' leases end and the volume is let go; a volume still in use is asked again.
+   A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
+   step's lease or command is lost. A volume lost with its node (qits-system answers
+   `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
+   purged, held again (on an online node), and every worktree that is not done moves again at its
+   commit, so its steps run again from the first in the new volume. The loss counts as no attempt
+   of a step. A step that only fills the volume (a dependency fetch, the qits CLI) is skipped only
+   when it succeeded since the volume was held. What outlives the volume is not done twice: a
+   publish step that succeeded at the commit in an earlier move is skipped with that run's record,
+   and an image built and pushed in an earlier move is taken as built (an export build, which
+   writes onto the volume, builds again).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its

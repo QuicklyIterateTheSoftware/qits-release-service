@@ -385,6 +385,7 @@ type ReleaseVolume struct {
 	DueAt      time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	HeldAt     *time.Time
 }
 
 type ReleaseWorktree struct {
