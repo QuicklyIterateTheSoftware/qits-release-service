@@ -135,3 +135,22 @@ func TestRunPassesUntilCancelled(t *testing.T) {
 		t.Fatal("never decided")
 	}
 }
+
+// qits-3958: an automation's worktree is kept across a request's folds, so a maven run that
+// compiles starts clean: a class of a branch that left the fold since never runs again.
+func TestMavenAutomationsStartClean(t *testing.T) {
+	for _, kind := range []string{"golden-recordings-maven", "entity-exposure", "entity-diagram"} {
+		text := script(kind)
+		i := strings.Index(text, "./mvnw ")
+		if i < 0 {
+			t.Fatalf("%s runs no maven", kind)
+		}
+		call := text[i:]
+		if end := strings.Index(call, "\n\n"); end >= 0 {
+			call = call[:end]
+		}
+		if !strings.Contains(call, " clean ") {
+			t.Errorf("%s's maven run does not start clean:\n%s", kind, call)
+		}
+	}
+}

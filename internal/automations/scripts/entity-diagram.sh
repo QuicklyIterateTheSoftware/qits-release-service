@@ -41,10 +41,12 @@ fi
 # keeps that phase from compiling or running any tests, so this still runs no tests. And
 # -DincludeScope, not -Dmdep.includeScope: that is dependency:build-classpath's actual user
 # property, so the Dmdep spelling was silently ignored.
+# `clean` first (qits-3958): the worktree is kept across folds, so a class of a branch that left
+# the fold since would still be drawn.
 ./mvnw -B -ntp ${settings} \
   -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
   -Dmaven.test.skip=true -Dquarkus.quinoa=false \
-  test-compile dependency:build-classpath \
+  clean test-compile dependency:build-classpath \
   -Dmdep.outputFile=target/qits-classpath.txt \
   -DincludeScope=runtime
 
