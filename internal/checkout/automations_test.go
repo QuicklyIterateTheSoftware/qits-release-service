@@ -507,3 +507,46 @@ func TestAnAutomationCarriesOnWhenItsRequestMoves(t *testing.T) {
 		t.Fatalf("a run asked since does not end it: %+v", o)
 	}
 }
+
+// qits-4020: a run asked, then its worktree left before its steps were
+// planned (qlana-rr-54), says so rather than wait for steps that never come;
+// asked again, the worktree moves anew and the run ends.
+func TestARunLeftBeforeItsPlanSaysSo(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	k := automations.Kind{Name: "entity-exposure", Script: "mkdir -p docs\necho '{\"a\":1}' > docs/entities.json\n", MemoryMB: 100, TimeoutSeconds: 60}
+	sha := f.mergedSha(r.ID)
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: k.Name + sha[:8], RequestID: r.ID, Sha: sha, Kind: k.Name,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return automations.Steps(k, f.s.ToolsImage), true }
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, k.Name, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.worktree(r.ID, checkout.KindAutomation)
+	if err := f.q.SetWorktreeState(f.ctx, store.SetWorktreeStateParams{ID: w.ID, State: checkout.Left, Detail: new("Left: the request ended."), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	if o, err := f.s.Outcome(f.ctx, r.ID, k.Name, gen); err != nil || !o.Done || !o.Left || o.Failure != nil {
+		t.Fatalf("%+v %v\n%s", o, err, f.describe())
+	}
+	gen, err = f.s.RunAutomation(f.ctx, r.ID, k.Name, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o automations.Outcome
+	f.until("the automation ended", func() bool {
+		o, err = f.s.Outcome(f.ctx, r.ID, k.Name, gen)
+		return err == nil && o.Done
+	})
+	if o.Left || o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil {
+		t.Fatalf("%+v %+v\n%s", o.Failure, o.Summary, f.describe())
+	}
+}

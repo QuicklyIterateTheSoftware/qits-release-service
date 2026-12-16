@@ -96,6 +96,11 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 		}
 	}
 	if w.Planned < generation {
+		// A left worktree is never planned: the run would wait for ever
+		// (qits-4020, qlana-rr-54). Asked again, it moves anew.
+		if w.State == Left {
+			return automations.Outcome{Done: true, Left: true}, nil
+		}
 		return automations.Outcome{}, nil
 	}
 	runs, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: generation})

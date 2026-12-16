@@ -81,6 +81,9 @@ type Outcome struct {
 	Failure *Failure
 	// Summary is the publish step's; nil when it did not run.
 	Summary *Summary
+	// Left: the kind's worktree was left before the run's steps were
+	// planned (qits-4020), so they never run. The run is owed again.
+	Left bool
 }
 
 // Failure is a failed step, as Java's failure answers it.
