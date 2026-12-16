@@ -255,6 +255,35 @@ func planStep(t *testing.T, plan dsl.Plan, phase dsl.Phase, name string) (dsl.Pl
 	return dsl.PlanStep{}, -1
 }
 
+// Every native-image build asks the DSL's native build memory (qits-4024):
+// at 6000 MB buildkitd, Maven and native-image in one container were
+// OOM-killed.
+func TestNativeBuildsAskTheNativeImageBuildMemory(t *testing.T) {
+	for _, c := range []struct {
+		archetype, release string
+		phase              dsl.Phase
+		step               string
+	}{
+		{"java-service", "", dsl.Build, "build image"},
+		{"java-service", "", dsl.Publish, "publish image"},
+		{"daemon", "", dsl.Build, "build daemon"},
+		{"daemon", "", dsl.Publish, "publish daemon"},
+		{"daemon", "artifacts:\n  - { type: daemon, name: qits-x-daemon, sbom: out/sbom.json }\n", dsl.Publish, dsl.ExportDaemonStep},
+		{"daemon", "artifacts:\n  - { type: daemon, name: qits-x-daemon, sbom: out/sbom.json }\n", dsl.Publish, dsl.ExportDaemonSbomStep},
+	} {
+		t.Run(c.archetype+"/"+c.step, func(t *testing.T) {
+			plan, err := Plan([]byte("archetype: "+c.archetype+"\n"+c.release), nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, _ := planStep(t, plan, c.phase, c.step)
+			if s.MemoryMB != dsl.NativeImageBuildMB || !s.Buildkit {
+				t.Errorf("%s/%s asks %d MB (buildkit %v), want %d", c.phase, c.step, s.MemoryMB, s.Buildkit, dsl.NativeImageBuildMB)
+			}
+		})
+	}
+}
+
 // A daemon release runs the Maven suite before the native compile, with
 // the dependencies fetched first (qits-3756).
 func TestDaemonRunsTheMavenSuiteBeforeTheNativeBuild(t *testing.T) {

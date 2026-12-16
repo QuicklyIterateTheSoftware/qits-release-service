@@ -139,6 +139,19 @@ var toolCommands = map[string]string{
 	BuiltinCheckOutputs:     "check-outputs",
 }
 
+// NativeImageBuildMB is the memory of a GraalVM native-image build
+// (qits-4024): a java-service's "build image", a daemon's "build daemon",
+// "export daemon" and "export daemon sbom", and a java-service's release
+// image (imageMemoryMB). Since qits-3959 the build runs in the request's own
+// container, so buildkitd, Maven and native-image all count against it.
+// Measured 2026-12-16, native-image's own peak RSS: 5.64 GB at -Xmx4g
+// (qits-system-service), 6.27 GB at -Xmx5g (qits-deployments-service), 7.52
+// GB at -Xmx6g (qits-projects-service, Maven already ended); Maven's JVM
+// holds about 1.4 GB beside it. The worst is about 8 GB; 10000 adds 2 GB.
+// 6000 was OOM-killed (qcons-rr-32, qsyss-rr-60). It still fits the
+// smallest release target (qits-laptop, 13000 MB) once at a time.
+const NativeImageBuildMB = 10000
+
 // The publish phase's platform steps.
 const (
 	ExportSourcemapsStep = "export sourcemaps"
@@ -278,14 +291,14 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if in.HasDaemon {
 			s := platformStep(Publish, ExportDaemonStep, "", 5400)
 			s.Buildkit = true
-			s.MemoryMB, s.LimitMB = 4000, 4000
+			s.MemoryMB, s.LimitMB = NativeImageBuildMB, NativeImageBuildMB
 			out = append(out, s)
 		}
 		if in.HasDaemonSbom {
 			s := platformStep(Publish, ExportDaemonSbomStep, "", 5400)
 			s.Buildkit = true
 			s.OutputDir = in.DaemonSbomDir
-			s.MemoryMB, s.LimitMB = 4000, 4000
+			s.MemoryMB, s.LimitMB = NativeImageBuildMB, NativeImageBuildMB
 			out = append(out, s)
 		}
 		if in.RoutesFrom != "" {

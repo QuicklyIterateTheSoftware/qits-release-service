@@ -69,11 +69,10 @@ build:
       ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
         -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
 
-  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
-  # memory and the target's shared buildkitd (qits-3886): a GraalVM native-image build, like a
-  # java-service's image.
+  # 10000 MB: a GraalVM native-image build, like a java-service's image (dsl.NativeImageBuildMB,
+  # qits-4024): buildkitd, Maven and native-image all run in the request's own container (qits-3959).
   - name: build daemon
-    memory: 6000
+    memory: 10000
     timeout: 3600
     buildkit: true
     script: |
@@ -128,9 +127,10 @@ build:
       echo "built $binary: $(sha256sum "$binary" | cut -d' ' -f1)"
 
 publish:
-  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  # 10000 MB: as the build daemon step. The build runs in the request's own container (qits-4015),
+  # so its limit is what the step asks; from the build daemon step's cache it learns to ask little.
   - name: publish daemon
-    memory: 1000
+    memory: 10000
     timeout: 3600
     buildkit: true
     qits-cli: true

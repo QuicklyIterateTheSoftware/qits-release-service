@@ -103,11 +103,14 @@ build:
         (cd "$dir" && npm run build)
       done
 
-  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
-  # memory and the target's shared buildkitd (qits-3886). The Dockerfile's native-image runs with
-  # -Xmx4g beside maven, so 4000 let two native builds into an 8 GiB builder and the kernel killed one.
+  # 10000 MB: a GraalVM native-image build (dsl.NativeImageBuildMB, qits-4024). It runs in the
+  # request's own container (qits-3959, qits-4015), so its limit is what the step asks, and buildkitd,
+  # Maven (about 1.4 GB) and native-image all count. native-image's peak RSS was 5.49-5.64 GB at
+  # -Xmx4g (qits-containers-service used 6769 MB in all), 6.27 GB at -Xmx5g and 7.52 GB at -Xmx6g
+  # (2026-12-16); 6000 was OOM-killed (qcons-rr-32, qsyss-rr-60). The release image asks the same
+  # (imageMemoryMB). A run asks what it learned, so a build from the cache asks less.
   - name: build image
-    memory: 6000
+    memory: 10000
     timeout: 3600
     buildkit: true
     script: |
@@ -299,9 +302,10 @@ publish:
         (cd "$dir" && npm run build)
       done
 
-  # 2500 MB: as the QA image build.
+  # 10000 MB: as the build image step. From that step's cache it uses little and learns to ask
+  # little; without that cache (the request moved) it is the whole native build again.
   - name: publish image
-    memory: 2500
+    memory: 10000
     timeout: 3600
     buildkit: true
     script: |
