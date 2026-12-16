@@ -2,9 +2,11 @@ package deployments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +93,71 @@ func TestForReleaseFailsClosedOnErrors(t *testing.T) {
 	var nilClient *Client
 	if _, err := nilClient.ForRelease(context.Background(), "repo-1", "2026.101.120000"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable on nil client, got %v", err)
+	}
+}
+
+func TestCheckHostClaimsSendsTheFileAndReadsTheProblems(t *testing.T) {
+	var gotMethod, gotPath, gotType string
+	var got map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotType = r.Method, r.URL.Path, r.Header.Get("Content-Type")
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"application":"qits-projects","problems":["the dev host ` + "`projects`" + ` is claimed by both qits-projects and qits-projects-goservice"]}`))
+	}))
+	defer srv.Close()
+
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	problems, err := c.CheckHostClaims(context.Background(), "qits-projects-service", "host: projects\n")
+	if err != nil {
+		t.Fatalf("CheckHostClaims: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/deployments/api/host-claims/check" || gotType != "application/json" {
+		t.Fatalf("unexpected request: %s %s (%s)", gotMethod, gotPath, gotType)
+	}
+	if got["repository"] != "qits-projects-service" || got["declaration"] != "host: projects\n" {
+		t.Fatalf("unexpected body: %+v", got)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "claimed by both qits-projects and qits-projects-goservice") {
+		t.Fatalf("unexpected problems: %+v", problems)
+	}
+}
+
+func TestCheckHostClaimsNoProblemsIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"application":"qits-x","problems":[]}`))
+	}))
+	defer srv.Close()
+
+	problems, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "")
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("want no problems, got %+v, %v", problems, err)
+	}
+}
+
+func TestCheckHostClaimsFailsClosed(t *testing.T) {
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"unreadable runtime": {http.StatusServiceUnavailable, `{"error":"nothing was checked"}`},
+		"not yet deployed":   {http.StatusNotFound, ``},
+		"no problems array":  {http.StatusOK, `{"application":"qits-x"}`},
+		"not json":           {http.StatusOK, `<html>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(answer.status)
+				_, _ = w.Write([]byte(answer.body))
+			}))
+			defer srv.Close()
+			_, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "host: x\n")
+			if !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("want ErrUnavailable, got %v", err)
+			}
+		})
+	}
+	if _, err := (*Client)(nil).CheckHostClaims(context.Background(), "qits-x", ""); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a nil client: want ErrUnavailable, got %v", err)
 	}
 }

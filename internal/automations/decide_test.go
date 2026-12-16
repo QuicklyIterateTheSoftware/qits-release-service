@@ -32,10 +32,14 @@ type fakeGithost struct {
 	err     error
 	tagErr  error
 	// heads are the branches the publish steps pushed; truncated cuts the
-	// listing of a commit's changes.
+	// listing of a commit's changes, as a githost that cannot page does
+	// (its ChangesFrom answers the first page again). page, when set, is
+	// the githost's page size: Changes and ChangesFrom answer that many
+	// files at a time (qits-4002).
 	heads     map[string]githost.Branch
 	headErr   error
 	truncated bool
+	page      int
 }
 
 func (g *fakeGithost) Branch(_ context.Context, _, name string) (githost.Branch, error) {
@@ -88,7 +92,27 @@ func (g *fakeGithost) Changes(_ context.Context, _, commit, base string) (githos
 		c.Files = append(c.Files, githost.FileChange{Path: p})
 	}
 	c.Truncated = g.truncated
+	c.Total = len(c.Files)
+	if g.page > 0 && len(c.Files) > g.page {
+		c.Files, c.Truncated = c.Files[:g.page], true
+	}
 	return c, nil
+}
+
+func (g *fakeGithost) ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error) {
+	if g.truncated || g.page == 0 {
+		return g.Changes(ctx, repoID, commit, base)
+	}
+	page, size := g.page, g.page
+	g.page = 0
+	all, err := g.Changes(ctx, repoID, commit, base)
+	g.page = page
+	if err != nil {
+		return all, err
+	}
+	end := min(offset+size, len(all.Files))
+	all.Files, all.Truncated = all.Files[min(offset, end):end], end < len(all.Files)
+	return all, nil
 }
 
 func (g *fakeGithost) Log(context.Context, string, string, string) (githost.Log, error) {
@@ -536,6 +560,27 @@ func TestAnOlderFoldsRowWaitsForItsSupersession(t *testing.T) {
 	}
 }
 
+// qits-4002: a commit's changes past the githost's page are read page by
+// page; a githost that ignores the offset leaves the list truncated.
+func TestAllChangesReadsEveryPage(t *testing.T) {
+	ctx := context.Background()
+	paths := []string{"a", "b", "c", "d", "e"}
+	gh := &fakeGithost{changes: map[string][]string{"tip": paths}, page: 2}
+	got, err := allChanges(ctx, gh, "r", "tip", "fold")
+	if err != nil || got.Truncated || len(got.Files) != len(paths) {
+		t.Fatalf("paged: %v truncated %v files %d", err, got.Truncated, len(got.Files))
+	}
+	for i, f := range got.Files {
+		if f.Path != paths[i] {
+			t.Fatalf("file %d is %s", i, f.Path)
+		}
+	}
+	gh.truncated = true
+	if got, err := allChanges(ctx, gh, "r", "tip", "fold"); err != nil || !got.Truncated || len(got.Files) != 2 {
+		t.Fatalf("offset ignored: %v truncated %v files %d", err, got.Truncated, len(got.Files))
+	}
+}
+
 // A publish step's printed commit is not proof: the service reads the
 // kind's branch and the commit's changes from the githost, and refuses a
 // commit the step did not push, one not on the fold, or one that changes
@@ -563,6 +608,12 @@ func TestTheCommitIsProvenFromTheGithost(t *testing.T) {
 			w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json")
 			w.gh.truncated = true
 		}, Failed, "changes more paths than the githost lists"},
+		// qits-4002: a commit past the githost's page is read page by page,
+		// and every page's paths are checked.
+		{"outside the allowlist on a later page", func(w *world) {
+			w.pushed("entity-exposure", commit, sha1Fold, "docs/entities.json", "pom.xml")
+			w.gh.page = 1
+		}, Failed, "changes pom.xml, which is outside"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)

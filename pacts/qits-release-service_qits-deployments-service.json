@@ -1,0 +1,247 @@
+{
+  "consumer": {
+    "name": "qits-release-service"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-service",
+            "operationId": "checkHostClaims"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: checkHostClaims passed",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a host no application claims",
+          "params": {
+            "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+            "repository": "contract-claimant"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+            "repository": "contract-claimant"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.declaration": {
+              "expression": "${declaration}",
+              "type": "ProviderState"
+            },
+            "$.repository": {
+              "expression": "${repository}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.declaration": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repository": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/deployments/api/host-claims/check"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "problems": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-service",
+            "operationId": "checkHostClaims"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: checkHostClaims refused",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a host another application claims",
+          "params": {
+            "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+            "repository": "contract-claimant"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+            "repository": "contract-claimant"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.declaration": {
+              "expression": "${declaration}",
+              "type": "ProviderState"
+            },
+            "$.repository": {
+              "expression": "${repository}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.declaration": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repository": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/deployments/api/host-claims/check"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "problems": [
+              "the contract-00000001 host `claimed-00000001` is claimed by both contract-claimant and contract-holder"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.problems": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.problems[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-deployments-service"
+  }
+}
