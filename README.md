@@ -136,7 +136,10 @@ once on every request change:
 4. **Steps.** Each checkout and dependency step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
-   its last good run is skipped. A lease that ends without a verdict runs again, three times at most.
+   its last good run is skipped. The archetype's and the repository's dependency steps run again
+   while they fail for a cause that may pass — a 401, 408, 429 or 5xx, a cut or refused connection,
+   a name that did not resolve (`dsl.TransientCause`) — waiting 5 s, doubling to 60 s, for 300 s in
+   all, and then fail with a last line naming the cause (qits-3987). A lease that ends without a verdict runs again, three times at most.
    Every lease is ended as soon as its result is read; a lease the pass could not end, or one
    left by a crash, is ended by a sweep (at most 20 a pass) that ends only leases of this service
    whose owner ref names a step run of its database on that run's volume. Two limits hold, from
