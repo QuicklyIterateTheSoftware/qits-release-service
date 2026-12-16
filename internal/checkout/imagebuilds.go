@@ -1123,9 +1123,10 @@ const DefaultImageBuildMB = 4000
 const NativeImageBuildMB = dsl.NativeImageBuildMB
 
 // imageMemoryMB is what the release's image builds ask (qits-3886): the
-// largest memory the plan's build phase declares for a buildkit step (the
-// archetype's "build image" or "build daemon" verifies the same Dockerfile,
-// and a repository's release.yml memory: overrides it), never below
+// largest memory the plan's build or publish phase declares for a buildkit
+// step (the archetype's "build image" or "build daemon" verifies the same
+// Dockerfile, as an app's "export sourcemaps" builds its stage, qits-4025;
+// a repository's release.yml memory: overrides them), never below
 // DefaultImageBuildMB. A plan that cannot be read asks the default.
 func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha string) int {
 	mb := DefaultImageBuildMB
@@ -1137,7 +1138,7 @@ func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha
 		return mb
 	}
 	for _, ph := range plan.Phases {
-		if ph.Phase != dsl.Build {
+		if ph.Phase != dsl.Build && ph.Phase != dsl.Publish {
 			continue
 		}
 		for _, st := range ph.Steps {
