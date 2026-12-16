@@ -201,10 +201,17 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 }
 
 // The core rule (qits-3601, qits-3950): a request that started first runs
-// from its checkout to its end before any request that started after it
-// takes the memory its steps need. Three requests on 10000 MB, each with
-// two 6000 MB steps: only one such step fits at once, and the gaps between
-// a request's steps are its own (qits-system's run keeps, KeepMB).
+// to its end before any request that started after it takes the memory its
+// steps need. Three requests on 10000 MB, each with two 6000 MB steps: only
+// one such step fits at once, and the gaps between a request's steps are
+// its own (qits-system's run keeps, KeepMB).
+//
+// A run keeps max(its peak, KeepMB): until a request first asked for its
+// 6000 MB it keeps 4000, and a later request's 6000 fits beside that. So
+// each request starts (its container) before the next, and the first asks
+// for its compile before the others fold. Folded at once, the second's
+// checkout could end first and take the memory (qits-3976: 3 runs in 30
+// with -cpu=1).
 func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(4)
@@ -215,9 +222,15 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.2'\n"+
 		"  - name: test\n    memory: 6000\n    script: 'sleep 0.2'\n")
 	var ids []string
-	for range 3 {
+	for i := range 3 {
 		r, _ := f.folded()
 		ids = append(ids, r.ID)
+		f.until("request "+r.ID+" starts", func() bool { return tgt.Starts() == i+1 })
+		if i == 0 {
+			f.until("the first request asks for its compile", func() bool {
+				return f.step(r.ID, checkout.KindFold, "compile").StartedAt != nil
+			})
+		}
 	}
 	untouched := func(id string) {
 		t.Helper()

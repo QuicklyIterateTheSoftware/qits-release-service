@@ -53,11 +53,14 @@ type Idp struct {
 	// Grants and Introspections count the calls to those two APIs; Grants
 	// leaves out the service's own client.
 	Grants, Introspections atomic.Int32
-	srv                    *httptest.Server
+	away                   atomic.Bool
 }
 
-// Close stops the fake idp before the test ends: idp out of reach.
-func (i *Idp) Close() { i.srv.Close() }
+// Close puts the fake idp out of reach before the test ends: every
+// connection is dropped unanswered. It keeps its port: a port it gave back
+// could be taken by any other test's server, whose answer (a 401) would
+// read as idp's (qits-3976).
+func (i *Idp) Close() { i.away.Store(true) }
 
 // The credentials the fake idp knows for the gate.
 const (
@@ -86,9 +89,16 @@ func NewIdp(t testing.TB) *Idp {
 	}
 	idp := &Idp{key: key}
 	mux := http.NewServeMux()
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if idp.away.Load() {
+			if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = c.Close()
+			}
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
-	idp.srv = srv
 	idp.URL = srv.URL + "/idp"
 	mux.HandleFunc("GET /idp/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": idp.URL, "jwks_uri": idp.URL + "/jwks"})

@@ -500,6 +500,13 @@ func TestARestartKeepsTheMemoryOfARunningContainerStepFromTheBarrierPass(t *test
 func TestALostContainerRunsItsStepAgain(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "if [ ! -f /workspace/lost-once ]; then touch /workspace/lost-once; sleep 600; fi")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	// RUNNING is the command started, not its script past its first line:
+	// lost before it made the mark, the second attempt made it and slept
+	// out the test (qits-3976).
+	f.until("the fetch made its mark", func() bool {
+		_, err := os.Stat(filepath.Join(f.sys.volume, "lost-once"))
+		return err == nil
+	})
 	for _, ct := range requestContainers(tgt) {
 		tgt.Lose(ct.ID)
 	}
