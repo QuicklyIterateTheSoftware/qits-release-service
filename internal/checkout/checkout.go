@@ -181,6 +181,10 @@ type Service struct {
 	// no version (QITS_ARTIFACTS_CLI_VERSION): a fold's plan reads it once
 	// and records it with its pipeline (clireleases). Nil: only the pin.
 	CLIReleases CLIReleases
+	// HostClaims asks qits-deployments whether the fold's deployments.yml
+	// would be refused at deploy for its host (qits-4001); the build's
+	// `check application consistency` fails on a refusal. Nil: not asked.
+	HostClaims HostClaims
 	// Poms reads released Maven poms: the BOMs a Maven module of a release
 	// imports, so its published pom names every dependency's version
 	// (qits-3888). Nil: a module whose dependency needs one is refused.

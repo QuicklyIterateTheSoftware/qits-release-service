@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
@@ -362,6 +363,13 @@ func (s *Service) wait(ctx context.Context, run store.ReleaseStepRun, why string
 // whose answer was lost is found, not made twice.
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
 	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) error {
+	if refusal, err := s.hostRefusal(ctx, r, run, step); errors.Is(err, errUnreachable) {
+		return s.wait(ctx, run, clip("Waiting for the host check of "+consistency.DeploymentsPath+": "+err.Error()))
+	} else if err != nil {
+		return err
+	} else if refusal != "" {
+		return s.fail(ctx, w, run, FailStep, clip(refusal))
+	}
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){

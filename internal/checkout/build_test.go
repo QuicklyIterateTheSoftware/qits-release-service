@@ -761,3 +761,69 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// hostClaims is a HostClaims that answers problems, or fails with err; it
+// records what it was asked.
+type hostClaims struct {
+	problems []string
+	err      error
+	asked    []string
+}
+
+func (h *hostClaims) CheckHostClaims(_ context.Context, repository, declaration string) ([]string, error) {
+	h.asked = append(h.asked, repository+"\n"+declaration)
+	return h.problems, h.err
+}
+
+// The consistency check of a fold whose deployments.yml claims a host
+// another application holds fails before the build, in the deploy's words
+// (qits-4001); one whose host is free starts as before. A fold with no
+// deployments.yml is not asked about, and qits-deployments not answering
+// keeps the step waiting rather than passing it.
+func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
+	const declaration = "host: x\n"
+	refusal := "the dev host `x` is claimed by both qits-x and qits-x-goservice"
+
+	f := newFixture(t)
+	hc := &hostClaims{}
+	f.s.HostClaims = hc
+	r, _ := f.prepared()
+	f.started(r.ID, buildChecks[0])
+	if len(hc.asked) != 0 {
+		t.Fatalf("a fold with no deployments.yml was checked: %q", hc.asked)
+	}
+
+	f = newFixture(t)
+	hc = &hostClaims{problems: []string{refusal}}
+	f.s.HostClaims = hc
+	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
+	r, sha := f.prepared()
+	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
+	if s.State != checkout.StepFailed || s.LeaseID != nil ||
+		!strings.Contains(detail(s.Detail), ".config/qits/deployments.yml would be refused at deploy: "+refusal) {
+		t.Fatalf("%+v", s)
+	}
+	if len(hc.asked) == 0 || hc.asked[0] != "qits-x\n"+declaration {
+		t.Fatalf("asked %q", hc.asked)
+	}
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || b.LeaseID != nil {
+		t.Fatalf("%+v", b)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
+		t.Fatalf("%+v", v)
+	}
+
+	f = newFixture(t)
+	hc = &hostClaims{err: errors.New("deployments answered 503")}
+	f.s.HostClaims = hc
+	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
+	r, _ = f.prepared()
+	s = f.step(r.ID, checkout.KindFold, buildChecks[0])
+	if s.State == checkout.StepFailed || s.State == checkout.StepSucceeded || s.LeaseID != nil ||
+		!strings.Contains(detail(s.Detail), "Waiting for the host check") {
+		t.Fatalf("%+v", s)
+	}
+	hc.err = nil
+	f.pass()
+	f.started(r.ID, buildChecks[0])
+}

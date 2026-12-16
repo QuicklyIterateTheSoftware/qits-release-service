@@ -18,6 +18,11 @@
 // deploys nothing and passes; a deployments.yml that is not a readable
 // mapping is qits-deployments' refusal to make, not this check's.
 //
+// Before the step runs, the service asks qits-deployments whether the
+// fold's deployments.yml would be refused at deploy for its host
+// (qits-4001, internal/checkout hostRefusal), and fails the step on a
+// refusal; this package does not see that check.
+//
 // It runs as the build phase's first platform step, `check application
 // consistency`: this service's binary (`qits-release-service
 // check-application-consistency`) in a 0-MB step with no token. It reads

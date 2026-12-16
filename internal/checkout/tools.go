@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
@@ -59,6 +60,39 @@ func (s *Service) toolEnv(ctx context.Context, r store.ReleaseRequest, run store
 		return nil, err
 	}
 	return map[string]string{parity.EnvCounterpart: encoded}, nil
+}
+
+// HostClaims is qits-deployments' host check of a deployments.yml
+// (POST /deployments/api/host-claims/check, qits-4001).
+type HostClaims interface {
+	// CheckHostClaims answers why a deployment of declaration, the
+	// deployments.yml of repository, would be refused, in the deploy's
+	// words; none when it would deploy. An error: it was not checked.
+	CheckHostClaims(ctx context.Context, repository, declaration string) ([]string, error)
+}
+
+// hostRefusal is why the fold's deployments.yml would be refused at deploy
+// for its host or its grammar (qits-4001), or "" when it would deploy or
+// the fold carries none. The consistency check fails on it before any
+// build, so a host another application holds stops the release request in
+// QA, not its deploy after the release. qits-deployments not answering is
+// errUnreachable: the step waits, it never passes unchecked.
+func (s *Service) hostRefusal(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (string, error) {
+	if s.HostClaims == nil || step.Owner != dsl.OwnerPlatform || step.Builtin != dsl.BuiltinConsistency {
+		return "", nil
+	}
+	declaration, err := s.file(ctx, r.RepoID, run.Sha, consistency.DeploymentsPath)
+	if err != nil || declaration == nil {
+		return "", err
+	}
+	problems, err := s.HostClaims.CheckHostClaims(ctx, text(r.RepoName), string(declaration))
+	if err != nil {
+		return "", fmt.Errorf("%w: qits-deployments' host check: %v", errUnreachable, err)
+	}
+	if len(problems) == 0 {
+		return "", nil
+	}
+	return consistency.DeploymentsPath + " would be refused at deploy: " + strings.Join(problems, "; "), nil
 }
 
 // paritySource reads the counterpart through the githost, and its open

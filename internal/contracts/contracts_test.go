@@ -25,6 +25,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -35,6 +36,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -172,7 +174,44 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		systemPact(t),
 		projectsPact(t),
 		artifactsBaselinesPact(t),
+		deploymentsHostCheckPact(t),
 	}
+}
+
+// deploymentsHostCheckPact is the consistency step's host check of a fold's
+// deployments.yml at qits-deployments (qits-4001), refused and passed. The
+// body is the one this service sends: the repository and the file's text,
+// both the provider state's.
+func deploymentsHostCheckPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	const client = "internal/deployments.Client.post"
+	trigger := contracts.OnSchedule("checkout.Service.Pass")
+	row := func(state, variant string, want int) contracts.GoldenRow {
+		op, err := gm.Operation(state, "checkHostClaims")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(map[string]any{
+			"repository":  matchers.FromProviderState(op.Expression("{repository}"), op.Params["repository"]),
+			"declaration": matchers.FromProviderState(op.Expression("{declaration}"), op.Params["declaration"]),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "checkHostClaims", Variant: variant, Client: client,
+			Consumes: []string{"problems"}, Body: body, BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				problems, err := (&deployments.Client{BaseURL: base, HTTP: http.DefaultClient}).
+					CheckHostClaims(ctx, op.Params["repository"], op.Params["declaration"])
+				if err == nil && len(problems) != want {
+					err = fmt.Errorf("want %d problems, got %q", want, problems)
+				}
+				return err
+			}}
+	}
+	return gm.Pact(t, "qits-release-service", nil,
+		row("a host another application claims", "refused", 1),
+		row("a host no application claims", "passed", 0))
 }
 
 // artifactsBaselinesPact is the automation publish step's calls to

@@ -182,6 +182,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// Live deployment requests on single-request reads (Java DeploymentRequests).
 	if cfg.DeploymentsURL != "" {
 		rr.Deployments = deployments.New(cfg.DeploymentsURL, tokens)
+		// The host check of each fold's deployments.yml (qits-4001).
+		co.HostClaims = deployments.New(cfg.DeploymentsURL, tokens)
 	}
 	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
 	bus, err := eventstream.New(eventstream.Options{

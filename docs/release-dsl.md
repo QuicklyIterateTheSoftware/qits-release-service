@@ -448,6 +448,15 @@ It runs like the lockfile check: `qits-release-service check-application-consist
 `QITS_RELEASE_TOOLS_IMAGE`, a 0-MB platform step with no token, reading `QITS_WORKTREE` and
 `QITS_CI_REPO_NAME`. The worktree is opened through an `os.Root`, so a link out of it is refused.
 
+Before that step asks for its lease, this service sends the fold's `deployments.yml` to
+qits-deployments' host check (`POST /deployments/api/host-claims/check`, qits-4001). It answers
+what the deploy itself would refuse: a host another application holds in the entry tier, an
+environment name or another application's platform name, or a file that does not parse. Any
+problem fails the step before it runs, with `.config/qits/deployments.yml would be refused at
+deploy: <problems joined by "; ">`. So a host collision stops the release request in QA, not its
+deploy after the release. When qits-deployments does not answer, the step waits; it never passes
+unchecked. A fold with no `deployments.yml` is not asked about.
+
 ### The pact parity check
 
 `check pact parity` (qits-2465, `internal/parity`) is qits-ci's `CiPactParity` and
