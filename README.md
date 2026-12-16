@@ -442,8 +442,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or
   when the attempt ended. Step work and provisioning count (volume, checkout, preparer, container
   start, memory growth, image builds, gates). Two waits are left out: the approval wait, and the
-  time a step's lease waits in the queue for its turn, a target or room while no other step of the
-  request holds a lease. The step pass stores each such wait (`release_queue_wait`).
+  time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
+  asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
   id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
 

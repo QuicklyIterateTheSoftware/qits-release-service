@@ -17,7 +17,8 @@ import (
 // for its turn, a target or room. qits-system's queued lease with no detail
 // waits for its turn. A wait for the request's own work is provisioning,
 // and counts: its other preparer command, its volume, its container's start
-// and its memory growth (owner rule 2026-12-16).
+// and its memory growth (owner rule 2026-12-16). A growth that waits for
+// room, behind what was asked before, waits in the queue.
 func inQueue(detail string) bool {
 	d := strings.ToLower(detail)
 	switch {
@@ -25,11 +26,9 @@ func inQueue(detail string) bool {
 		return true
 	case strings.Contains(d, "of this request"):
 		return false
-	case strings.Contains(d, "its container waits for ") && strings.Contains(d, "mb of release memory"):
-		return false
 	}
-	for _, w := range []string{"for its turn", "no target", "with room", "for room", "mb free", "waits for a target",
-		"not signed in", "not connected", "quarantined", "release targets"} {
+	for _, w := range []string{"for its turn", "no target", "with room", "for room", "mb free", "memory free",
+		"go first", "waits for a target", "not signed in", "not connected", "quarantined", "release targets"} {
 		if strings.Contains(d, w) {
 			return true
 		}

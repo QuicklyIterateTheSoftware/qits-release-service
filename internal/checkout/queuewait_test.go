@@ -64,10 +64,11 @@ func TestWhatWaitsInTheQueue(t *testing.T) {
 		"the target runs as many commands as it may; this one waits for its turn":        true,
 		"target workstation is not connected":                                            true,
 		"the preparer runs another command of this request; this one waits for its turn": false,
-		"its container waits for 3000 MB of release memory":                              false,
-		"the preparer is updating to a newer image; this step waits":                     false,
-		"the request's container runs another image; this step waits until it ends":      false,
-		"the target cannot start the command yet; it waits: no directory":                false,
+		"its container waits for 320 MB of release memory: waits to grow to 320 MB of release memory: target ws-proof has 11040 of 20000 MB of release memory free, but 17656 MB of it go first to what was asked before; this waits for 192": true,
+		"its container waits for 3000 MB of release memory":                         false,
+		"the preparer is updating to a newer image; this step waits":                false,
+		"the request's container runs another image; this step waits until it ends": false,
+		"the target cannot start the command yet; it waits: no directory":           false,
 	} {
 		if got := checkout.InQueue(detail); got != want {
 			t.Errorf("%q: %v, want %v", detail, got, want)
