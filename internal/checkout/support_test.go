@@ -243,7 +243,16 @@ type fakeSystem struct {
 	on    map[string]string
 	rooms func(imageBuild bool) []system.Room
 	// named are the targets the holds named, in order ("" for none).
-	named   []string
+	named []string
+	// places is how many requests each node takes (qits-4022), as
+	// qits-system's requestsAtOnce bounds it: a hold that names a node at
+	// its bound is refused unless forced, one that names none goes to the
+	// first node with a free place, and with none answers ErrTargetsBusy.
+	// A node missing from it, or a nil map, is not bounded. forced are the
+	// keys held by force; mostOn is the most requests each node held at once.
+	places  map[string]int
+	forced  []string
+	mostOn  map[string]int
 	started []system.StepLease
 	leases  map[string]*system.Lease
 	order   []string
@@ -321,16 +330,69 @@ func newSystem(t testing.TB) *fakeSystem {
 }
 
 func (f *fakeSystem) HoldVolume(ctx context.Context, key string) (system.Volume, error) {
-	return f.HoldVolumeOn(ctx, key, "")
+	return f.HoldVolumeOn(ctx, key, "", false)
 }
 
-func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string) (system.Volume, error) {
+// unbounded is the requests a node not in places takes.
+const unbounded = 1000
+
+// placesLeft is how many more requests target takes (places less the keys
+// held there). Locked by the caller.
+func (f *fakeSystem) placesLeft(target string) int {
+	limit, ok := f.places[target]
+	if !ok {
+		return unbounded
+	}
+	for key := range f.held {
+		if f.heldVolume(key).TargetID == target {
+			limit--
+		}
+	}
+	return limit
+}
+
+// occupy holds n requests of others on target: they take its places.
+func (f *fakeSystem) occupy(target string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held == nil {
+		f.held = map[string]bool{}
+	}
+	if f.on == nil {
+		f.on = map[string]string{}
+	}
+	for i := range n {
+		key := fmt.Sprintf("rel-other-%s-%d", target, i)
+		f.held[key], f.on[key] = true, target
+	}
+}
+
+// free lets one request of others on target go.
+func (f *fakeSystem) free(target string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key := range f.held {
+		if strings.HasPrefix(key, "rel-other-"+target+"-") {
+			delete(f.held, key)
+			return
+		}
+	}
+}
+
+func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force bool) (system.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if target != "" && !f.held[key] && !f.lost[key] {
 		f.named = append(f.named, target)
 		if target == "gone" {
 			return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeTargetUnavailable)
+		}
+		if f.places != nil && !force && f.placesLeft(target) <= 0 {
+			// qits-4022: a named hold is bounded like a new request.
+			return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeTargetUnavailable)
+		}
+		if force {
+			f.forced = append(f.forced, key)
 		}
 		if f.on == nil {
 			f.on = map[string]string{}
@@ -339,6 +401,22 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string) (system
 	}
 	if target == "" && !f.held[key] && !f.lost[key] {
 		delete(f.on, key)
+		if f.places != nil {
+			placed := ""
+			for _, n := range []string{"target-1", "target-2", "target-3"} {
+				if f.placesLeft(n) > 0 {
+					placed = n
+					break
+				}
+			}
+			if placed == "" {
+				return system.Volume{}, system.ErrTargetsBusy
+			}
+			if f.on == nil {
+				f.on = map[string]string{}
+			}
+			f.on[key] = placed
+		}
 	}
 	if f.lost[key] {
 		return system.Volume{}, system.Refusal("holdWorkVolume", 409, system.CodeVolumeLost)
@@ -356,6 +434,15 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string) (system
 		f.held = map[string]bool{}
 	}
 	f.held[key] = true
+	if f.places != nil {
+		if f.mostOn == nil {
+			f.mostOn = map[string]int{}
+		}
+		on := f.heldVolume(key).TargetID
+		if held := f.places[on] - f.placesLeft(on); held > f.mostOn[on] {
+			f.mostOn[on] = held
+		}
+	}
 	return f.heldVolume(key), nil
 }
 
@@ -394,15 +481,27 @@ func (f *fakeSystem) lose(key string) {
 	}
 }
 
-// Room answers rooms, as qits-system's capacity read (qits-3964).
+// Room answers rooms, as qits-system's capacity read (qits-3964), with
+// the requests each node takes by places (qits-4022). Without rooms every
+// node has no MB free.
 func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, error) {
 	f.mu.Lock()
 	rooms := f.rooms
 	f.mu.Unlock()
+	var out []system.Room
 	if rooms == nil {
-		return nil, nil
+		for _, n := range []string{"target-1", "target-2", "target-3"} {
+			out = append(out, system.Room{TargetID: n, Name: n})
+		}
+	} else {
+		out = rooms(imageBuild)
 	}
-	return rooms(imageBuild), nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range out {
+		out[i].RequestsFree = max(0, f.placesLeft(out[i].TargetID))
+	}
+	return out, nil
 }
 
 func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {

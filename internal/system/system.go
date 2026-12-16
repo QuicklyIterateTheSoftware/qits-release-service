@@ -106,11 +106,14 @@ type System interface {
 	HoldVolume(ctx context.Context, workKey string) (Volume, error)
 	// HoldVolumeOn holds it on targetID when it is held anew (qits-3964): a
 	// request moves to a node with room. "" is HoldVolume. A volume held
-	// already is answered where it is.
-	HoldVolumeOn(ctx context.Context, workKey, targetID string) (Volume, error)
+	// already is answered where it is. The target takes it only while it
+	// takes one more request (qits-4022); with force (a person's move by
+	// name) whatever its load.
+	HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool) (Volume, error)
 	// Room is the release memory each target would grant now, once its
 	// queue is placed (qits-3964): qits-system's placement answer, for a
-	// command (imageBuild false) or an image build on its builder.
+	// command (imageBuild false) or an image build on its builder; and how
+	// many more requests it takes (qits-4022).
 	Room(ctx context.Context, imageBuild bool) ([]Room, error)
 	// ReleaseVolume lets the volume go; a volume not held is no error.
 	ReleaseVolume(ctx context.Context, workKey string) error
@@ -175,11 +178,15 @@ func Unreachable(op string) error {
 
 // Room is what one target would grant now (qits-3964): FreeMB of release
 // memory, 0 with Detail saying why (not connected, quarantined, full).
+// RequestsFree is how many more release requests qits-system places on it
+// now (its releaseMemory.requestsFree, qits-4019): a request moves only to
+// a target with one free (qits-4022).
 type Room struct {
-	TargetID string
-	Name     string
-	FreeMB   int
-	Detail   string
+	TargetID     string
+	Name         string
+	FreeMB       int
+	Detail       string
+	RequestsFree int
 }
 
 // CodeTargetUnavailable is qits-system's 409 to a hold that names a target
@@ -232,13 +239,18 @@ var ErrTargetsBusy = errors.New("every release target holds as many requests as 
 
 // HoldVolume holds the work volume (PUT /work-volumes/{workKey}).
 func (c *Client) HoldVolume(ctx context.Context, workKey string) (Volume, error) {
-	return c.HoldVolumeOn(ctx, workKey, "")
+	return c.HoldVolumeOn(ctx, workKey, "", false)
 }
 
 // HoldVolumeOn holds the work volume on targetID (PUT
-// /work-volumes/{workKey}?targetId=); "" lets qits-system place it.
-func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string) (Volume, error) {
-	v, _, err := c.Leases.HoldWorkVolumeOn(ctx, workKey, targetID)
+// /work-volumes/{workKey}?targetId=, &force=true with force); "" lets
+// qits-system place it.
+func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool) (Volume, error) {
+	hold := c.Leases.HoldWorkVolumeOn
+	if force && targetID != "" {
+		hold = c.Leases.ForceWorkVolumeOn
+	}
+	v, _, err := hold(ctx, workKey, targetID)
 	if leases.HasCode(err, codeReleaseTargetsBusy) {
 		return Volume{}, ErrTargetsBusy
 	}
@@ -250,7 +262,8 @@ func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string) (Vo
 
 // Room reads what each target would grant now (GET
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
-// is placed, as qits-system's allocator counts it.
+// is placed, as qits-system's allocator counts it; and how many more
+// requests each takes (GET /targets, releaseMemory.requestsFree).
 func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	slot := leases.SlotRelease
 	if imageBuild {
@@ -260,9 +273,19 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	if err != nil {
 		return nil, err
 	}
+	targets, err := c.Leases.ListTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	places := make(map[string]int, len(targets))
+	for _, t := range targets {
+		if t.ReleaseMemory != nil {
+			places[t.ID] = t.ReleaseMemory.RequestsFree
+		}
+	}
 	out := make([]Room, 0, len(got.Targets))
 	for _, t := range got.Targets {
-		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail})
+		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail, RequestsFree: places[t.ID]})
 	}
 	return out, nil
 }

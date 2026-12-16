@@ -38,8 +38,19 @@ import (
 //   - the node has room, by qits-system's own count (GET /targets/capacity,
 //     which counts keeps and waiting growths since qits-3977), for the
 //     waiting step and for the largest command the move runs again first;
+//   - the node takes one more request (qits-4022): qits-system's
+//     requestsFree, the check a new request is placed by, less the moves on
+//     their way there. A node gets no more requests than it builds at once,
+//     however much memory it has free;
 //   - it moved no sooner than MoveEvery before, so it never goes back and
 //     forth.
+//
+// Every move goes only to a node with a free place, a move on command too.
+// qits-system holds to that bound as well: a hold that names a node at its
+// bound is refused, and the request is held without a node, so it waits
+// unprovisioned in the one queue at its place (priority, then when it
+// opened) and the next free place anywhere takes it. Only a person's move
+// by name with force goes past the bound.
 
 // MoveWait is how long a request's step waits for memory or a builder on
 // its node, with no step running, before the request moves by itself; the
@@ -59,7 +70,10 @@ var (
 	// ErrStepRuns: a step of the request runs; force waits for it.
 	ErrStepRuns = errors.New("a step of the request runs")
 	// ErrNoRoom: no other node can take the request now.
-	ErrNoRoom = errors.New("no other node has room for the request")
+	ErrNoRoom = errors.New("no other node has room or a free place for the request")
+	// ErrTargetFull: the node named holds as many requests as it builds at
+	// once (qits-4022); force moves the request there anyway.
+	ErrTargetFull = errors.New("the node holds as many requests as it builds at once")
 	// ErrNoTarget: no node of that name.
 	ErrNoTarget = errors.New("no such node")
 )
@@ -79,9 +93,11 @@ type Targets interface {
 }
 
 // Relocate moves request requestID to node target (a name or an id; ""
-// is the node with the most room) on command. A step that runs refuses
-// it (ErrStepRuns) unless force, which makes the move once the step ended.
-// The move itself is made by the next pass (volumesMove).
+// is the node with the most room and a free place) on command. A step that
+// runs refuses it (ErrStepRuns) unless force, which makes the move once the
+// step ended. A node named that takes no more requests refuses it
+// (ErrTargetFull, qits-4022) unless force, which moves the request there
+// past that bound. The move itself is made by the next pass (volumesMove).
 func (s *Service) Relocate(ctx context.Context, requestID, target string, force bool, names Targets) (Relocation, error) {
 	q := s.queries()
 	v, err := q.GetVolume(ctx, requestID)
@@ -114,15 +130,24 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if to == *v.TargetID {
 			return Relocation{}, fmt.Errorf("%w: it is on %s already", ErrNotMovable, nameOf(byID, to))
 		}
+		if !force && s.System != nil {
+			_, free, err := s.roomsAndPlaces(ctx, requestID)
+			if err != nil {
+				return Relocation{}, err
+			}
+			if free[to] <= 0 {
+				return Relocation{}, fmt.Errorf("%w: %s", ErrTargetFull, nameOf(byID, to))
+			}
+		}
 	} else {
 		if s.System == nil {
 			return Relocation{}, ErrNoRoom
 		}
-		rooms, err := s.System.Room(ctx, false)
+		rooms, free, err := s.roomsAndPlaces(ctx, requestID)
 		if err != nil {
 			return Relocation{}, err
 		}
-		best, ok := mostRoom(rooms, *v.TargetID, 1)
+		best, ok := mostRoomFor(rooms, *v.TargetID, 1, func(id string) bool { return free[id] > 0 })
 		if !ok {
 			return Relocation{}, ErrNoRoom
 		}
@@ -139,10 +164,12 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		}
 		out.Waits = true
 	}
-	if err := q.AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: requestID, MoveAskedAt: ptr(s.now()), MoveTo: &to}); err != nil {
+	// qits-4022: a node named with force takes it past its bound.
+	forced := force && target != ""
+	if err := q.AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: requestID, MoveAskedAt: ptr(s.now()), MoveTo: &to, MoveForce: forced}); err != nil {
 		return Relocation{}, err
 	}
-	s.log().Info("a request is moved on command", "request", requestID, "from", out.From, "to", out.To, "waits", out.Waits)
+	s.log().Info("a request is moved on command", "request", requestID, "from", out.From, "to", out.To, "waits", out.Waits, "force", forced)
 	s.Kick()
 	return out, nil
 }
@@ -204,13 +231,41 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 	return roomWait{}, false
 }
 
-// mostRoom is the target other than from with the most room, at least
-// needMB; false when none has that much.
-func mostRoom(rooms []system.Room, from string, needMB int) (system.Room, bool) {
-	return mostRoomFor(rooms, from, needMB, func(string) bool { return true })
+// roomsAndPlaces reads each node's room for a command, and how many more
+// requests it takes now (placesFree). except is a request whose own move
+// on its way is not counted.
+func (s *Service) roomsAndPlaces(ctx context.Context, except string) ([]system.Room, map[string]int, error) {
+	rooms, err := s.System.Room(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	free, err := s.placesFree(ctx, rooms, except)
+	return rooms, free, err
 }
 
-// mostRoomFor is mostRoom over the targets fits takes.
+// placesFree is how many more requests each node takes now (qits-4022):
+// qits-system's count (Room.RequestsFree, the check a new request is placed
+// by) less the moves on their way to it, which qits-system counts only once
+// they are held there. except is a request whose own move is not counted.
+func (s *Service) placesFree(ctx context.Context, rooms []system.Room, except string) (map[string]int, error) {
+	free := make(map[string]int, len(rooms))
+	for _, r := range rooms {
+		free[r.TargetID] = r.RequestsFree
+	}
+	moving, err := s.queries().ListMovingVolumes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range moving {
+		if v.MoveTo != nil && v.RequestID != except {
+			free[*v.MoveTo]--
+		}
+	}
+	return free, nil
+}
+
+// mostRoomFor is the target other than from with the most room, at least
+// needMB, among the targets fits takes; false when none has that much.
 func mostRoomFor(rooms []system.Room, from string, needMB int, fits func(targetID string) bool) (system.Room, bool) {
 	var best system.Room
 	found := false
@@ -334,6 +389,9 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		rooms[imageBuild] = r
 		return r, nil
 	}
+	// free is how many more requests each node takes, read with the first
+	// room read and counted off as requests move there in this pass.
+	var free map[string]int
 	seen := map[string]bool{}
 	var failed items
 	for _, v := range held {
@@ -347,7 +405,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				// Asked with force: it moves once its step ended.
 				continue
 			}
-			if err := s.moveTo(ctx, v, text(v.MoveTo), "moved on command"); err != nil {
+			if err := s.moveTo(ctx, v, text(v.MoveTo), v.MoveForce, "moved on command"); err != nil {
 				if err := failed.add(ctx, "the move of request "+v.RequestID, err); err != nil {
 					return err
 				}
@@ -404,20 +462,27 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				break
 			}
 		}
+		if free == nil {
+			// qits-4022: the places each node has for one more request.
+			if free, err = s.placesFree(ctx, r, ""); err != nil {
+				return err
+			}
+		}
 		best, ok := mostRoomFor(r, *v.TargetID, need, func(id string) bool {
-			return !wait.imageBuild || roomOf(checkout, id) >= cost.needMB
+			return free[id] > 0 && (!wait.imageBuild || roomOf(checkout, id) >= cost.needMB)
 		})
 		if !ok {
 			continue
 		}
-		why := fmt.Sprintf("%s/%s waited %s for %d MB on its node; %s has %d MB free, and no step of the repository's had passed",
-			wait.run.Phase, wait.run.Step, waited.Round(time.Second), wait.needMB, cmpName(best), best.FreeMB)
-		if err := s.moveTo(ctx, v, best.TargetID, why); err != nil {
+		why := fmt.Sprintf("%s/%s waited %s for %d MB on its node; %s has %d MB free and takes %d more requests, and no step of the repository's had passed",
+			wait.run.Phase, wait.run.Step, waited.Round(time.Second), wait.needMB, cmpName(best), best.FreeMB, free[best.TargetID])
+		if err := s.moveTo(ctx, v, best.TargetID, false, why); err != nil {
 			if err := failed.add(ctx, "the move of request "+v.RequestID, err); err != nil {
 				return err
 			}
 			continue
 		}
+		free[best.TargetID]--
 		takeRoom(r, best.TargetID, need)
 		if wait.imageBuild {
 			takeRoom(checkout, best.TargetID, cost.needMB)
@@ -485,16 +550,18 @@ func (s *Service) keeps(requestID string) bool {
 }
 
 // moveTo moves v's request to target ("" lets qits-system place it): its
-// next hold names the target, and the volume is held anew (moveAnew).
-func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target, why string) error {
+// next hold names the target, by force when force (qits-4022), and the
+// volume is held anew (moveAnew).
+func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target string, force bool, why string) error {
 	var to *string
 	if target != "" {
 		to = &target
 	}
-	if err := s.queries().SetVolumeMoved(ctx, store.SetVolumeMovedParams{RequestID: v.RequestID, MovedAt: ptr(s.now()), MoveTo: to}); err != nil {
+	force = force && to != nil
+	if err := s.queries().SetVolumeMoved(ctx, store.SetVolumeMovedParams{RequestID: v.RequestID, MovedAt: ptr(s.now()), MoveTo: to, MoveForce: force}); err != nil {
 		return err
 	}
-	v.MoveTo = to
+	v.MoveTo, v.MoveForce = to, force
 	s.waited(v.RequestID, 0)
 	s.log().Info("a request moves to a node with room", "workKey", v.WorkKey, "from", text(v.TargetID), "to", target, "why", why)
 	return s.moveAnew(ctx, v, moveNote+why)

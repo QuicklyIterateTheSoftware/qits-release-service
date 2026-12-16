@@ -19,7 +19,9 @@ func (h handlers) moveRoutes(m map[string]http.Handler) {
 type relocateBody struct {
 	// Target is the node's name or id; "" is the node with the most room.
 	Target string `json:"target"`
-	// Force waits for a step that runs to end, instead of refusing.
+	// Force waits for a step that runs to end, instead of refusing; with
+	// Target, it also moves the request there when that node holds as many
+	// requests as it builds at once (qits-4022), which only a person may.
 	Force bool `json:"force"`
 }
 
@@ -48,6 +50,11 @@ func (h handlers) relocate(r *http.Request) (int, any, error) {
 	refused := func(code, why string) error {
 		return &requests.Problem{Status: http.StatusConflict, Code: code, Message: v.QualifiedID + " does not move: " + why + "."}
 	}
+	if b.Force && b.Target != "" && !requests.CallerFrom(r.Context()).Person() {
+		// qits-4022: only a person moves a request past a node's bound.
+		return 0, nil, &requests.Problem{Status: http.StatusForbidden, Message: v.QualifiedID +
+			" does not move: force with a node named moves it past what that node builds at once, which only a person's own sign-in may ask; ask without force, or without a node."}
+	}
 	if !slices.Contains(requests.ListedOpenStates, v.State) {
 		return 0, nil, refused("REQUEST_NOT_MOVABLE", "it ended ("+v.State+")")
 	}
@@ -60,7 +67,9 @@ func (h handlers) relocate(r *http.Request) (int, any, error) {
 	case errors.Is(err, checkout.ErrNotMovable):
 		return 0, nil, refused("REQUEST_NOT_MOVABLE", why(err, checkout.ErrNotMovable))
 	case errors.Is(err, checkout.ErrNoRoom):
-		return 0, nil, refused("NO_ROOM", "no other node has room for it now")
+		return 0, nil, refused("NO_ROOM", "no other node has room or a free place for it now")
+	case errors.Is(err, checkout.ErrTargetFull):
+		return 0, nil, refused("NO_ROOM", why(err, checkout.ErrTargetFull)+" holds as many requests as it builds at once; ask with force to move it there anyway")
 	case err != nil:
 		return 0, nil, err
 	}

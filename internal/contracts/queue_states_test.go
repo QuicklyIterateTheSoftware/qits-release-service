@@ -68,6 +68,15 @@ func (namedTargets) Uses(context.Context) ([]system.Use, error) {
 // EndStep ends nothing: a cancelled step's lease is already gone.
 func (endedLeases) EndStep(context.Context, string, string) error { return nil }
 
+// Room: the recorded node is full, and the other one has room and a free
+// place for a request (qits-4022), where a request moves.
+func (endedLeases) Room(context.Context, bool) ([]system.Room, error) {
+	return []system.Room{
+		{TargetID: targetID, Name: targetName, Detail: "full"},
+		{TargetID: otherTargetID, Name: "laptop", FreeMB: 4000, RequestsFree: 1},
+	}, nil
+}
+
 // useQueueClock makes the places and predictions of every read fixed.
 func (s *states) useQueueClock() {
 	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Leases: namedTargets{}, Now: func() time.Time { return queueNow }}

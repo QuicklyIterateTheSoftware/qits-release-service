@@ -451,3 +451,207 @@ func TestABriefWaitDoesNotMove(t *testing.T) {
 		t.Fatalf("moved: %+v", v)
 	}
 }
+
+// bound sets how many requests each node takes (qits-4022).
+func (f *fakeSystem) bound(places map[string]int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.places = places
+}
+
+// mostHeldOn is the most requests target held at once.
+func (f *fakeSystem) mostHeldOn(target string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mostOn[target]
+}
+
+// The ws-proof replay (qits-4022): on 2026-12-16 about 20:20 UTC ws-proof,
+// which builds three requests at once, held nine, as the requests waiting
+// on a full workstation moved there by themselves whatever it held. Nine
+// requests wait on the workstation; the laptop has memory but no free
+// place, ws-proof three. Three move to ws-proof and the six others stay
+// where they are; ws-proof never holds more than three. Once the
+// workstation frees up, the six finish there.
+func TestNineRequestsWaitingMoveOnlyIntoTheThreePlacesANodeHas(t *testing.T) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 4)
+	c := f.clock()
+	f.sys.bound(map[string]int{"target-1": 9, "target-2": 0, "target-3": 3})
+	tgt.Take(3900)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 1000\n    script: 'true'\n")
+	var ids []string
+	for range 9 {
+		r, _ := f.folded()
+		ids = append(ids, r.ID)
+	}
+	onWsProof := func() (on, ready int) {
+		for _, id := range ids {
+			if v := f.view(id).Volume; v != nil && v.TargetID != nil && *v.TargetID == "target-3" {
+				on++
+				if f.all(id, checkout.Ready)() {
+					ready++
+				}
+			}
+		}
+		return on, ready
+	}
+	f.untilMoving(c, "three requests finish on ws-proof", func() bool {
+		_, ready := onWsProof()
+		return ready == 3
+	})
+	for range 20 {
+		c.add(20 * time.Second)
+		f.pass()
+	}
+	if on, _ := onWsProof(); on != 3 {
+		t.Fatalf("%d requests moved to ws-proof, which builds three at once\n%s", on, f.describe())
+	}
+	tgt.Take(-3900)
+	f.untilMoving(c, "every request is ready", func() bool {
+		for _, id := range ids {
+			if !f.all(id, checkout.Ready)() {
+				return false
+			}
+		}
+		return true
+	})
+	on := map[string]int{}
+	for _, id := range ids {
+		on[*f.view(id).Volume.TargetID]++
+	}
+	if on["target-1"] != 6 || on["target-3"] != 3 || on["target-2"] != 0 {
+		t.Fatalf("the requests ended on %v", on)
+	}
+	if most := f.sys.mostHeldOn("target-3"); most > 3 {
+		t.Fatalf("ws-proof held %d requests at once", most)
+	}
+	// Only the three moved: none was sent to ws-proof to be refused there.
+	f.sys.mu.Lock()
+	named := strings.Join(f.sys.named, ",")
+	f.sys.mu.Unlock()
+	if named != "target-3,target-3,target-3" {
+		t.Fatalf("the holds named %q", named)
+	}
+	noExecTwice(t, tgt)
+}
+
+// A move whose node filled up before its hold (qits-4022): qits-system
+// refuses the hold by name, and the request is held without a node. While
+// every node is full it waits unprovisioned, holding no volume, and it
+// takes the first place that frees; then it finishes.
+func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
+	f := newFixture(t)
+	onNodes(t, f, 2)
+	f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	id := r.ID
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	f.sys.bound(map[string]int{"target-1": 1, "target-2": 0, "target-3": 1})
+	f.sys.occupy("target-3", 1)
+	if _, err := f.s.Relocate(f.ctx, id, "", false, names{}); !errors.Is(err, checkout.ErrNoRoom) {
+		t.Fatalf("a move with no free place anywhere: %v", err)
+	}
+	f.sys.free("target-3")
+	got, err := f.s.Relocate(f.ctx, id, "", false, names{})
+	if err != nil || got.To != "ws-proof" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	// Before the hold, others take ws-proof's place and the workstation's.
+	f.sys.occupy("target-3", 1)
+	f.sys.occupy("target-1", 1)
+	f.until("it waits for a place", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
+	})
+	for range 5 {
+		f.pass()
+	}
+	if v := f.view(id).Volume; v.State != checkout.VolumeCommissioning || v.TargetID != nil {
+		t.Fatalf("held while every node is full: %+v", v)
+	}
+	f.sys.free("target-3")
+	f.until("held on ws-proof", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeHeld && *v.TargetID == "target-3"
+	})
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	f.sys.mu.Lock()
+	defer f.sys.mu.Unlock()
+	if len(f.sys.forced) != 0 || strings.Join(f.sys.named, ",") != "target-3" {
+		t.Fatalf("named %v, forced %v", f.sys.named, f.sys.forced)
+	}
+}
+
+// A request lost with its node while every other node holds as many
+// requests as it builds at once (qits-4022): it is not pushed onto one. It
+// waits unprovisioned until a place frees, then runs there and finishes.
+func TestALostRequestWaitsUnprovisionedWhileEveryOtherNodeIsFull(t *testing.T) {
+	f, _, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	// The workstation goes offline (no place for anyone), the laptop is
+	// full, and ws-proof takes no request.
+	f.sys.bound(map[string]int{"target-1": 1, "target-2": 1, "target-3": 0})
+	f.sys.occupy("target-1", 1)
+	f.sys.occupy("target-2", 1)
+	f.loseNode(id)
+	f.until("it waits for a place", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
+	})
+	for range 5 {
+		f.pass()
+	}
+	if v := f.view(id).Volume; v.TargetID != nil {
+		t.Fatalf("held while every node is full: %+v", v)
+	}
+	f.sys.free("target-2")
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if v := f.view(id).Volume; *v.TargetID != "target-2" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A person's move by name (qits-4022): to a node that holds as many
+// requests as it builds at once it is refused with the reason, and with
+// force it goes there anyway, past the bound.
+func TestAMoveByNameToAFullNodeNeedsForce(t *testing.T) {
+	f := newFixture(t)
+	onNodes(t, f, 2)
+	f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	id := r.ID
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	f.sys.bound(map[string]int{"target-3": 1})
+	f.sys.occupy("target-3", 1)
+	_, err := f.s.Relocate(f.ctx, id, "ws-proof", false, names{})
+	if !errors.Is(err, checkout.ErrTargetFull) || !strings.Contains(err.Error(), "ws-proof") {
+		t.Fatalf("a move by name to a full node: %v", err)
+	}
+	got, err := f.s.Relocate(f.ctx, id, "ws-proof", true, names{})
+	if err != nil || got.To != "ws-proof" || got.Waits {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	f.until("held on ws-proof", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeHeld && *v.TargetID == "target-3"
+	})
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if most := f.sys.mostHeldOn("target-3"); most != 2 {
+		t.Fatalf("ws-proof held %d at most, not the 2 the force put there", most)
+	}
+	f.sys.mu.Lock()
+	forced := strings.Join(f.sys.forced, ",")
+	f.sys.mu.Unlock()
+	if forced != f.view(id).Volume.WorkKey {
+		t.Fatalf("forced holds: %q", forced)
+	}
+	// The force went with that move: the next one is bounded again.
+	var force bool
+	if err := f.s.DB.QueryRow(f.ctx, "select move_force from release_volume where request_id = $1", id).Scan(&force); err != nil || force {
+		t.Fatalf("move_force = %v, %v", force, err)
+	}
+}

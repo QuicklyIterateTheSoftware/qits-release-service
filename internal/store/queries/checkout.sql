@@ -41,7 +41,7 @@ limit 100;
 -- it has work again: it is held anew, as a new volume.
 update release_volume v
 set state = 'COMMISSIONING', target_id = null, volume_name = null, synced_sha = null, held_at = null,
-    move_to = null, move_asked_at = null, attempts = 0, detail = null,
+    move_to = null, move_asked_at = null, move_force = false, attempts = 0, detail = null,
     due_at = clock_timestamp(), updated_at = clock_timestamp()
 from release_request r
 where r.id = v.request_id and v.state = 'RELEASED' and r.state = any(@states::text[])
@@ -318,12 +318,20 @@ update release_container set state = 'ENDED', detail = $2, updated_at = $3 where
 select * from release_job where id = $1;
 
 -- name: AskVolumeMove :exec
--- A move asked on command (qits-3964): to move_to, or where qits-system has room.
-update release_volume set move_asked_at = $2, move_to = $3 where request_id = $1;
+-- A move asked on command (qits-3964): to move_to, or where qits-system has room;
+-- move_force takes move_to past its bound (qits-4022).
+update release_volume set move_asked_at = $2, move_to = $3, move_force = $4 where request_id = $1;
 
 -- name: SetVolumeMoved :exec
--- The request moves now (qits-3964): its next hold names move_to.
-update release_volume set moved_at = $2, move_to = $3, move_asked_at = null where request_id = $1;
+-- The request moves now (qits-3964): its next hold names move_to, by force
+-- when move_force (qits-4022).
+update release_volume set moved_at = $2, move_to = $3, move_force = $4, move_asked_at = null where request_id = $1;
 
 -- name: ClearVolumeMoveTo :exec
-update release_volume set move_to = null where request_id = $1;
+update release_volume set move_to = null, move_force = false where request_id = $1;
+
+-- name: ListMovingVolumes :many
+-- The volumes on their way to a node they name (qits-4022): asked to move
+-- on command, or moved and not held there yet. Each takes a place there
+-- before qits-system counts it.
+select * from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id;

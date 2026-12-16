@@ -412,6 +412,7 @@ type ReleaseVolume struct {
 	MoveTo      *string
 	MoveAskedAt *time.Time
 	MovedAt     *time.Time
+	MoveForce   bool
 }
 
 type ReleaseWorktree struct {

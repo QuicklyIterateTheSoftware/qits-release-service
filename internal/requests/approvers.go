@@ -77,6 +77,10 @@ func (c Caller) person() bool {
 	return ok && slices.Contains(a.roles, rolePerson)
 }
 
+// Person says whether the caller proves a person's sign-in, as an approval
+// by a person does: a move past a node's bound is a person's (qits-4022).
+func (c Caller) Person() bool { return c.person() }
+
 // deskOf answers the project of a delivery desk's token, or "".
 func (c Caller) deskOf() string {
 	a, ok := c.approverOf()

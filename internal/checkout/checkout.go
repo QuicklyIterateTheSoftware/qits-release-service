@@ -509,9 +509,12 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
 		return false, err
 	}
-	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo))
+	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo), v.MoveForce)
 	if v.MoveTo != nil && system.Unavailable(err) {
-		// qits-3964: the node it moves to went away; qits-system places it.
+		// qits-3964: the node it moves to went away, or (qits-4022) holds
+		// as many requests as it builds at once: qits-system places it,
+		// and it waits in the queue at its place there while every node is
+		// full.
 		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err

@@ -137,10 +137,19 @@ once on every request change:
    and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
    move's cost: the step must have waited a minute plus what they took, and the node must have
    room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
-   a burst of waiting requests spreads over the nodes with room. `POST .../{requestId}/relocate`
-   (`qits release-request relocate`, the request page's Move button) moves it on command, to a
-   named node or the one with the most room; it is refused while a step runs, unless `force`, which
-   makes the move once that step ended and starts no other step before.
+   a burst of waiting requests spreads over the nodes with room. A move goes only to a node that
+   takes one more request (qits-4022): qits-system's `releaseMemory.requestsFree` (`GET /targets`),
+   the check a new request is placed by, less the moves on their way there; a node gets no more
+   requests than it builds at once, however much memory it has free. qits-system holds to that
+   bound too: a hold that names a full node is refused, and the request is held without a node, so
+   it waits unprovisioned in the one queue at its place (priority, then when it opened) and the
+   next free place anywhere takes it. A request lost with its node is placed the same way.
+   `POST .../{requestId}/relocate` (`qits release-request relocate`, the request page's Move
+   button) moves it on command, to a named node or the one with the most room and a free place; it
+   is refused while a step runs, unless `force`, which makes the move once that step ended and
+   starts no other step before. A named node that takes no more requests refuses it too (409
+   `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
+   with a node named is a person's own sign-in's alone (403 for an agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its

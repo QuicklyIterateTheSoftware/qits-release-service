@@ -47,3 +47,41 @@ func TestRelocateAPI(t *testing.T) {
 		t.Fatalf("another project's agent: %d %v", code, body)
 	}
 }
+
+// A move past a node's bound (qits-4022): force with a node named is a
+// person's alone. An agent and the delivery desk of the request's project
+// are refused it with the reason; without force they ask as before, and a
+// person's own sign-in is let through with force.
+func TestOnlyAPersonForcesAMoveToANodeByName(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:system")}
+	code, body := sys.do("POST", base, `{"branch":"refs/heads/ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	id := field(body, "request", "id").(string)
+	if _, err := env.Deps.DB.Exec(context.Background(), `insert into release_volume (request_id, work_key, state, target_id, volume_name, due_at, created_at, updated_at)
+		values ($1, 'rel-ci-rr-1', 'HELD', 't-1', 'v', $2, $2, $2)
+		on conflict (request_id) do update set state = 'HELD', target_id = 't-1', volume_name = 'v'`, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	path := base + "/ci-rr-1/relocate"
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "tok-workspace-agent-1", "project": "p1", "context_kind": "workspace"}, "qits:agent")}
+	desk := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "desk-p1", "project": "p1", "context_kind": "desk-delivery"}, "qits:agent", "qits:desk")}
+	person := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
+	for name, c := range map[string]client{"an agent": agent, "the desk": desk, "a service": sys} {
+		code, body := c.do("POST", path, `{"target":"laptop","force":true}`)
+		if msg, _ := body["message"].(string); code != http.StatusForbidden || !strings.Contains(msg, "only a person's own sign-in may ask") {
+			t.Fatalf("%s forces a move by name: %d %v", name, code, body)
+		}
+		// Without force it is asked as before: here no node has that name.
+		if code, body = c.do("POST", path, `{"target":"laptop"}`); code != http.StatusBadRequest || body["code"] != "NO_SUCH_NODE" {
+			t.Fatalf("%s moves by name without force: %d %v", name, code, body)
+		}
+	}
+	if code, body = person.do("POST", path, `{"target":"laptop","force":true}`); code != http.StatusBadRequest || body["code"] != "NO_SUCH_NODE" {
+		t.Fatalf("a person forces a move by name: %d %v", code, body)
+	}
+}
