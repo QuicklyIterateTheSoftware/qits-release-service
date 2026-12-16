@@ -289,6 +289,9 @@ var systemCalls = []leasepact.Call{
 	leasepact.LeaseExecLogPage, leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
 	// The targets' names of the project-wide step reads (qits-3953).
 	leasepact.ListTargets,
+	// The room of each node, which a request waiting on a full node moves
+	// by (qits-3964).
+	leasepact.TargetCapacity,
 }
 
 // systemPact is this service's calls to qits-system (internal/system), one
@@ -351,6 +354,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// The project-wide step reads name each step's target (qits-3953).
 		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},
+		// A request waiting on a full node moves to one with room (qits-3964).
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.TargetCapacity,
+			Reads: []string{"targets[].id", "targets[].name", "targets[].grantable", "targets[].detail"}},
 		// The request reads say where each request runs (qits-3961): its
 		// node by name, and its container's lease, state and memory, from
 		// one list of this service's leases.

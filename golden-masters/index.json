@@ -285,6 +285,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "relocateReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/relocate",
+          "body": {
+            "target": "laptop"
+          },
+          "status": 409,
+          "file": "a-mirrored-release-request-building-on-release-memory/relocateReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -323,6 +339,24 @@
               "$.checkout.steps[*].startedAt",
               "$.checkout.steps[*].finishedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "relocateReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/relocate",
+          "body": {
+            "target": "laptop"
+          },
+          "status": 202,
+          "file": "a-mirrored-release-request-waiting-for-release-memory/relocateReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.requestId"
+            ],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }

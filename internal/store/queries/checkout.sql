@@ -285,3 +285,14 @@ update release_container set state = 'ENDED', detail = $2, updated_at = $3 where
 
 -- name: GetJob :one
 select * from release_job where id = $1;
+
+-- name: AskVolumeMove :exec
+-- A move asked on command (qits-3964): to move_to, or where qits-system has room.
+update release_volume set move_asked_at = $2, move_to = $3 where request_id = $1;
+
+-- name: SetVolumeMoved :exec
+-- The request moves now (qits-3964): its next hold names move_to.
+update release_volume set moved_at = $2, move_to = $3, move_asked_at = null where request_id = $1;
+
+-- name: ClearVolumeMoveTo :exec
+update release_volume set move_to = null where request_id = $1;

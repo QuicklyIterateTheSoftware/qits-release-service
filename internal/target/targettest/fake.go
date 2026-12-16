@@ -61,6 +61,12 @@ type Fake struct {
 	Hold bool
 	// Queue keeps new request containers QUEUED until Release.
 	Queue bool
+	// Where names the target a request container goes on: the one that
+	// holds its work key's volume (qits-3964). Nil, or "", is target-1.
+	Where func(workKey string) string
+	// PerTarget makes Capacity each target's own (qits-3964), and asks wait
+	// in order on their own target only; Take holds on target-1.
+	PerTarget bool
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
@@ -220,7 +226,13 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	case f.Hold:
 		state = target.Starting
 	}
-	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
+	on := "target-1"
+	if f.Where != nil {
+		if t := f.Where(s.WorkKey); t != "" {
+			on = t
+		}
+	}
+	b := f.newBox(target.Container{TargetID: on, State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
 	if _, ok := f.started[s.WorkKey]; !ok {
 		f.seq++
 		f.started[s.WorkKey] = f.seq
@@ -330,9 +342,22 @@ func (f *Fake) grant() {
 		}
 		return waiting[i].askedAt < waiting[j].askedAt
 	})
+	blocked := map[string]bool{}
 	for _, b := range waiting {
-		if f.Capacity > 0 && f.taken()+f.other+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
-			break
+		used, on := f.taken()+f.other, ""
+		if f.PerTarget {
+			used, on = f.takenOn(b.TargetID), b.TargetID
+			if on == "target-1" {
+				used += f.other
+			}
+		}
+		if blocked[on] {
+			continue
+		}
+		if f.Capacity > 0 && used+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
+			// A younger ask never passes an older one on the same target.
+			blocked[on] = true
+			continue
 		}
 		b.GrantedMB, b.askedAt = b.RequestedMB, 0
 		if !b.preparer && f.peak != nil {
@@ -401,6 +426,29 @@ func (f *Fake) keptFrom(b *box) int {
 		}
 	}
 	return kept
+}
+
+// Free is the release memory target has free now (PerTarget): what
+// qits-system's capacity read answers for it.
+func (f *Fake) Free(targetID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	used := f.takenOn(targetID)
+	if targetID == "target-1" {
+		used += f.other
+	}
+	return max(0, f.Capacity-used)
+}
+
+// takenOn is what the containers on target hold (PerTarget).
+func (f *Fake) takenOn(targetID string) int {
+	n := 0
+	for _, b := range f.containers {
+		if b.State != target.Ended && b.TargetID == targetID {
+			n += b.GrantedMB
+		}
+	}
+	return n
 }
 
 func (f *Fake) taken() int {
