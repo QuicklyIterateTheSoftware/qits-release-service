@@ -148,6 +148,25 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	if mb, ok := checkout.PeakOf(string(out)); !ok || mb != 600 {
 		t.Fatalf("peak %d %v: %s", mb, ok, out)
 	}
+	// qits-4007: an OOM kill the cgroup counted while it ran is told on
+	// the line before the peak, which is still the last.
+	if err := os.WriteFile(filepath.Join(cg, "memory.events"), []byte("oom 0\noom_kill 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("bash", "-c", checkout.Measured("echo 'oom 1\noom_kill 3' > \"$QITS_MEMORY_CGROUP/memory.events\"; echo 'signal: killed'; exit 1"))
+	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	out, _ = cmd.CombinedOutput()
+	if !checkout.OutOfMemory(string(out)) || !strings.Contains(string(out), checkout.OOMKillMarker+" (1 OOM kills)") {
+		t.Fatalf("no OOM kill told: %s", out)
+	}
+	if _, ok := checkout.PeakOf(string(out)); !ok {
+		t.Fatalf("the peak is no longer the last line: %s", out)
+	}
+	cmd = exec.Command("bash", "-c", checkout.Measured("exit 1"))
+	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	if out, _ = cmd.CombinedOutput(); checkout.OutOfMemory(string(out)) {
+		t.Fatalf("no new OOM kill, yet one is told: %s", out)
+	}
 	// Without a cgroup v2 memory file, no peak and the same exit code.
 	cmd = exec.Command("bash", "-c", checkout.Measured("echo ran"))
 	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+t.TempDir())
@@ -201,6 +220,7 @@ func TestAMeasuredCommandBesideAnotherLearnsItsShareOfTheContainer(t *testing.T)
 const learnedHeapSteps = "build:\n  - name: test\n    memory: 6000\n    script: |\n" +
 	"      if [ -f \"$QITS_MEMORY_CGROUP/heap-once\" ]; then rm \"$QITS_MEMORY_CGROUP/heap-once\"; echo 'java.lang.OutOfMemoryError: Java heap space'; exit 1; fi\n" +
 	"      if [ -f \"$QITS_MEMORY_CGROUP/fail-once\" ]; then rm \"$QITS_MEMORY_CGROUP/fail-once\"; echo 'Tests run: 3, Failures: 1'; exit 1; fi\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/child-once\" ]; then rm \"$QITS_MEMORY_CGROUP/child-once\"; echo 'oom_kill 1' > \"$QITS_MEMORY_CGROUP/memory.events\"; echo 'signal: killed'; exit 1; fi\n" +
 	"      echo 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\n"
 
 func TestAMemoryErrorIsToldFromAnyFailure(t *testing.T) {
@@ -244,6 +264,17 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 	raised := f.testStep(f.readyRequest())
 	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 {
 		t.Fatalf("running out of heap raised what it learned above 896 MB: %v", raised.MemoryMB)
+	}
+
+	// qits-4007: the kernel killed a child of the command (go test's
+	// binary, "signal: killed") and the command exited 1: memory.events
+	// counted it, so it runs again at its declared figure too.
+	if err := os.WriteFile(filepath.Join(cg, "child-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	child := f.testStep(f.readyRequest())
+	if child.State != checkout.StepSucceeded || child.Attempt != 2 || child.MemoryMB == nil || *child.MemoryMB != 6000 {
+		t.Fatalf("the step whose child was killed runs once more at 6000 MB: %+v", child)
 	}
 
 	// A failed test is no memory error: it fails, under its learned figure.

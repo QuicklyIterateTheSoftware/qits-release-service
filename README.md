@@ -37,7 +37,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares. Its
   container's limit is that figure. A step the kernel kills under it, or one that fails with a
   memory error in its log (a JVM sizes its heap from the limit: `java.lang.OutOfMemoryError`, exit
-  1; qits-3985), runs once more at its declared figure, charged to no attempt; the kill raises the
+  1; qits-3985; or a child the kernel killed, which the container's memory.events counts), runs
+  once more at its declared figure, charged to no attempt; the kill raises the
   figure (as a peak of its limit plus 25%) for the step's next 5 runs. Only a run that exited 0 at
   its learned figure, or ran out of memory, teaches.
 - **The fold is made in the githost**, through its merge API.

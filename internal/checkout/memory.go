@@ -140,10 +140,17 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 // outOfMemory matches what a process prints when it runs out of memory
 // inside its limit, or when the kernel kills a child of the step's command
 // for it (qits-3985): the JVM, Go, node, libc, and surefire's fork lost
-// under it.
+// under it; and Measured's own line when the kernel killed any process of
+// the container for its memory while the command ran (qits-4007: qrels-rr-136's
+// go test binary was killed under its learned 1536 MB, "signal: killed",
+// and the step failed instead of running again at its declared figure).
 var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: runtime: out of memory|` +
 	`JavaScript heap out of memory|Cannot allocate memory|std::bad_alloc|` +
-	`The forked VM terminated without properly saying goodbye`)
+	`The forked VM terminated without properly saying goodbye|` + regexp.QuoteMeta(OOMKillMarker))
+
+// OOMKillMarker starts the line Measured prints when the container's
+// memory.events counted an OOM kill while the command ran.
+const OOMKillMarker = "qits-release: the kernel killed a process of the container for its memory"
 
 // OutOfMemory says whether a step's log shows it ran out of memory.
 func OutOfMemory(log string) bool { return outOfMemory.MatchString(log) }
@@ -180,7 +187,9 @@ const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
 // memory.current less the active and inactive file cache, which the kernel
 // reclaims before it kills. When the script ends, its exit code is kept and
 // the peak is the log's last line. A container without a cgroup v2 memory
-// file prints no peak.
+// file prints no peak. Where the cgroup's memory.events counted an OOM kill
+// while the script ran (a child of the command, which leaves its exit code
+// to its parent), the line before says so (OOMKillMarker).
 //
 // Commands that run at once in one container share its cgroup (qits-4007:
 // before, each learned the sum of them all, and their holds counted it
@@ -239,6 +248,15 @@ qits_peak() {
   [ "$qits_n" -gt "${qits_p:-0}" ] && echo "$qits_n" > "$qits_m/peak"
   return 0
 }
+qits_kills() {
+  qits_k=0
+  [ -r "$qits_cg/memory.events" ] || { echo 0; return 0; }
+  while read -r qits_e qits_v; do
+    [ "$qits_e" = oom_kill ] && qits_k=$qits_v
+  done < "$qits_cg/memory.events"
+  echo "$qits_k"
+}
+qits_k0=$(qits_kills)
 qits_self=$$
 ( while kill -0 "$qits_self" 2>/dev/null; do qits_peak; sleep 1; done ) </dev/null >/dev/null 2>&1 &
 qits_s=$!
@@ -247,6 +265,8 @@ qits_rc=$?
 kill "$qits_s" 2>/dev/null
 wait "$qits_s" 2>/dev/null
 qits_peak
+qits_k1=$(qits_kills)
+[ "$qits_k1" -gt "$qits_k0" ] 2>/dev/null && echo "` + OOMKillMarker + ` ($((qits_k1 - qits_k0)) OOM kills)" >&2
 if [ -f "$qits_m/peak" ]; then
   read -r qits_p < "$qits_m/peak"
   echo "` + PeakMarker + `$(( (qits_p + 1048575) / 1048576 )) MB" >&2
