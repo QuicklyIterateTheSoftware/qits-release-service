@@ -146,6 +146,11 @@ once on every request change:
    QUEUED lease (waiting for a target or its memory) has no limit, but a step token lives only as
    long as its step may need it (30 minutes of queue, the start limits, the timeout and a minute): a
    lease queued past that is asked for again with a new token, which counts as no failure.
+   Every step reads its dependencies through its node's mirror (qits-3986): the runner puts the
+   node's addresses in each command and holds a command back while the node's mirror is on but not
+   routed yet, and such a wait never holds the volume anew. The qits CLI, the deployed pacts' CLI
+   and the baselines are fetched through the mirror first (`qits_node_registry`), the platform
+   with the step's bearer only when the node has none or it cannot answer.
 5. **Tokens.** Only the platform's checkout step, its `fetch deployed pacts` step (pact
    providers) and its `fetch the qits CLI` step get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.

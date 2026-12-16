@@ -32,7 +32,13 @@ if [ ! -f "$volume/tools/qits/$version/qits" ] || [ ! -x "$volume/tools/qits/$ve
   work=$(mktemp -d /tmp/qits-cli.XXXXXX)
   url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
   qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
-  if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+  # The node mirror first (qits-3986), with no bearer: it adds the node's. The platform only when
+  # the node has no mirror or it cannot answer.
+  node=$(qits_node_registry)
+  if [ -n "$node" ] && qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+    -o "$work/qits" "$node/artifacts/daemons/$package/$version"; then
+    :
+  elif ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
     -H @"$work/auth" -o "$work/qits" "$url"; then
     rm -rf -- "$work"
     echo "qits-release: could not fetch $package $version" >&2

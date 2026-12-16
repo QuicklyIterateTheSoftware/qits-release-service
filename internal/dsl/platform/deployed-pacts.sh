@@ -44,7 +44,12 @@ cd "$work"
 url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
 # curl reads the bearer from a header file, never from its command line (qits-3510).
 qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
-if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+# The node mirror first (qits-3986), with no bearer: it adds the node's.
+node=$(qits_node_registry)
+if [ -n "$node" ] && qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
+  -o "$work/qits" "$node/artifacts/daemons/$package/$version"; then
+  :
+elif ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
   -H @"$work/auth" -o "$work/qits" "$url"; then
   echo "qits-release: could not fetch $package $version" >&2
   exit 1

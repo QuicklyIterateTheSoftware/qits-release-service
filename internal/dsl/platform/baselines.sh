@@ -56,11 +56,18 @@ cat > "$work/fetch.sh" <<'FETCH_EOF'
 #!/bin/sh
 set -eu
 hex="$1"
-url="https://registry.qits.$QITS_DOMAIN/artifacts/api/repositories/ci-baselines/blobs/$hex"
+path="/artifacts/api/repositories/ci-baselines/blobs/$hex"
+url="https://registry.qits.$QITS_DOMAIN$path"
 dst="$WORK_DIR/blobs/$hex"
 ok=0
 for wait in 0 1 2 4 8 15; do
   [ "$wait" -eq 0 ] || sleep "$wait"
+  # The node mirror first (qits-3986), with no bearer: it adds the node's.
+  if [ -n "$NODE_REGISTRY" ] && curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+    -o "$dst" "$NODE_REGISTRY$path"; then
+    ok=1
+    break
+  fi
   if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
     -H @"$WORK_DIR/auth" -o "$dst" "$url"; then
     ok=1
@@ -78,7 +85,8 @@ if [ "$got" != "$hex" ]; then
 fi
 FETCH_EOF
 chmod +x "$work/fetch.sh"
-WORK_DIR="$work" cut -f1 "$manifest" | LC_ALL=C sort -u | WORK_DIR="$work" xargs -r -n 1 -P 16 "$work/fetch.sh"
+WORK_DIR="$work" cut -f1 "$manifest" | LC_ALL=C sort -u |
+  WORK_DIR="$work" NODE_REGISTRY="$(qits_node_registry)" xargs -r -n 1 -P 16 "$work/fetch.sh"
 rm -f -- "$work/auth"
 qits_drop_token
 

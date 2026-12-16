@@ -22,3 +22,13 @@ qits_retry() {
     sleep "$_qits_wait"
   done
 }
+# qits_node_registry prints the node mirror's address of registry.qits.<domain>, with no slash at
+# the end, when the runner routes this step's artifacts through it (qits-3986): the runner's
+# QITS_MAVEN_REPOSITORY_URL is then http://<gateway>:47380/artifacts/registry/artifacts/maven/maven,
+# and the mirror adds the node's own bearer to every read. It prints nothing when the step reads
+# from the platform.
+qits_node_registry() {
+  case "${QITS_MAVEN_REPOSITORY_URL:-}" in
+    http://*/artifacts/registry/artifacts/maven/maven) printf '%s\n' "${QITS_MAVEN_REPOSITORY_URL%/artifacts/maven/maven}" ;;
+  esac
+}
