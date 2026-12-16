@@ -738,12 +738,28 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			}
 		}
 	}
+	// Every step keeps its log (qits-4008). A step that needs none for its
+	// verdict reads it once, here, and a read that fails keeps what it read
+	// and holds nothing: the verdict never waits for it.
+	whole := read.Whole
+	var extra stepLog
+	var extraErr error
+	if !needsLog(run, *l.ExitCode) {
+		extra, extraErr = s.readLog(ctx, l.ID)
+		if extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) {
+			s.log().Warn("a step's log could not be read whole before its lease ends", "step run", run.ID, "error", extraErr)
+		}
+		whole = extra.Whole
+	}
 	log := read.Tail
 	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
 		// qits-3958: what the command used, for what the step asks next.
 		peakLog := log
 		if !needsLog(run, *l.ExitCode) {
-			peakLog = s.lastPage(ctx, l.ID)
+			peakLog = extra.Tail
+			if extraErr != nil {
+				peakLog = s.lastPage(ctx, l.ID)
+			}
 		}
 		// Killed by the kernel, or out of memory inside its limit: a JVM
 		// sizes its heap from the limit it starts under, so a learned
@@ -776,6 +792,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		run.StartedAt = ptr(s.now())
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
+	if whole != "" {
+		if err := s.queries().SetStepLog(ctx, store.SetStepLogParams{StepRunID: run.ID, Text: whole, Cut: logCut(whole), StoredAt: s.now()}); err != nil {
+			return false, err
+		}
+	}
 	if logErr != nil && read.Kept == "" {
 		// A log that cannot be read is stored as a step log that says
 		// which command and what the answer was, never as none (qits-3969).
@@ -1303,14 +1324,15 @@ func int32Of(v *int) *int32 {
 // The bounds of a step's log as this service reads it.
 const (
 	// maxLogPages is the most pages one read follows from the start
-	// (256 KiB each). A longer log's end, where the failure is, is read
-	// by seeking to it (logEnd), never page by page (qits-3984).
-	maxLogPages = 16
+	// (256 KiB each): maxWholeLog, what every step keeps whole
+	// (qits-4008). A longer log's end, where the failure is, is read by
+	// seeking to it (logEnd), never page by page (qits-3984).
+	maxLogPages = maxWholeLog / logPageBytes
 	// logPageBytes is the most a page of a command's log holds.
 	logPageBytes = 256 << 10
-	// maxEndPages is the most pages read from failedLogTail before the end
-	// found: two at 256 KiB, more on a runner with smaller pages.
-	maxEndPages = 16
+	// maxEndPages is the most pages read from wholeLogTail before the end
+	// found: eight at 256 KiB, more on a runner with smaller pages.
+	maxEndPages = 64
 	// maxSeeks bounds the reads that look for a log's end: each reads at
 	// most one page, and their offsets double, then halve.
 	maxSeeks = 64
@@ -1332,15 +1354,16 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 	defer cancel()
 	var b strings.Builder
 	var k logKeeper
+	whole := logKeeper{bounds: wholeBounds}
 	cut := false
 	done := func(err error) (stepLog, error) {
 		// A read that failed past its first page leaves the rest unread;
 		// one that read nothing keeps nothing.
 		if err != nil && b.Len() > 0 {
-			k.unread = true
+			k.unread, whole.unread = true, true
 		}
 		raw := b.String()
-		return stepLog{Tail: logTail(raw), Cut: cut || len(raw) > maxLogTail, Kept: k.text()}, err
+		return stepLog{Tail: logTail(raw), Cut: cut || len(raw) > maxLogTail, Kept: k.text(), Whole: whole.text()}, err
 	}
 	after := ""
 	for range maxLogPages {
@@ -1350,6 +1373,7 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		b.WriteString(p.Text)
 		k.write(p.Text)
+		whole.write(p.Text)
 		if b.Len() > 2*maxLogTail {
 			kept := rawTail(b.String(), maxLogTail)
 			b.Reset()
@@ -1366,19 +1390,22 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 	// (qits-3984).
 	from, ok := byteCursor(after)
 	if !ok || !s.seekable(leaseID) {
-		k.unread, cut = true, true
+		k.unread, whole.unread, cut = true, true, true
 		return done(nil)
 	}
 	start, err := s.logEnd(ctx, leaseID, from)
 	if err != nil {
-		k.unread, cut = true, true
+		k.unread, whole.unread, cut = true, true, true
 		return done(nil)
 	}
-	start = max(from, start-failedLogTail)
+	// The end is read from wholeLogTail before it: what every step keeps
+	// of it, and more than a failed step keeps (failedLogTail).
+	start = max(from, start-wholeLogTail)
 	cut = true
 	b.Reset()
 	if start > from {
 		k.gap(cutLine("the middle of the log, unread,"))
+		whole.gap(cutLine("the middle of the log, unread,"))
 	}
 	after = strconv.FormatInt(start, 10)
 	for i := range maxEndPages {
@@ -1397,12 +1424,18 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		b.WriteString(text)
 		k.write(text)
+		whole.write(text)
+		if b.Len() > 2*maxLogTail {
+			kept := rawTail(b.String(), maxLogTail)
+			b.Reset()
+			b.WriteString(kept)
+		}
 		if !p.Truncated || p.Next == "" || p.Next == after {
 			return done(nil)
 		}
 		after = p.Next
 	}
-	k.unread = true
+	k.unread, whole.unread = true, true
 	return done(nil)
 }
 

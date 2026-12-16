@@ -289,6 +289,13 @@ type ReleaseRerun struct {
 	At        time.Time
 }
 
+type ReleaseStepLog struct {
+	StepRunID int64
+	Text      string
+	Cut       bool
+	StoredAt  time.Time
+}
+
 type ReleaseStepMemory struct {
 	ID         int64
 	RepoID     string

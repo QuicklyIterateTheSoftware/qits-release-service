@@ -376,7 +376,23 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 	if after != "" && !logCursor(after) {
 		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	}
+	wait, ok := logWait(r.URL.Query().Get("wait"))
+	if !ok {
+		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badWait}
+	}
+	// With wait, an empty page of a live step is held until it writes
+	// lines, its container goes or the wait ends (qits-4008): a reader
+	// follows the log by asking again with each next.
+	until := time.Now().Add(wait)
 	p, err := h.c.StepLog(r.Context(), v.ID, id, after)
+	for emptyLive(p, err) && time.Now().Before(until) {
+		select {
+		case <-r.Context().Done():
+			return 0, nil, r.Context().Err()
+		case <-time.After(min(logWaitPoll, time.Until(until))):
+		}
+		p, err = h.c.StepLog(r.Context(), v.ID, id, after)
+	}
 	switch {
 	case errors.Is(err, checkout.ErrBadCursor):
 		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
@@ -393,11 +409,44 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 }
 
 // badCursor refuses an after that is no cursor of the step's log.
-const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own."
+const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own, stored:<offset> for the log kept when it ended."
+
+// badWait refuses a wait out of its range.
+const badWait = "wait is seconds, 1 to 20."
+
+// maxLogWait is the longest a log read is held (qits-4008).
+const maxLogWait = 20 * time.Second
+
+// logWaitPoll is how often a held log read asks again.
+var logWaitPoll = time.Second
+
+// logWait reads the wait of a log read: none when absent.
+func logWait(v string) (time.Duration, bool) {
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || time.Duration(n)*time.Second > maxLogWait {
+		return 0, false
+	}
+	return time.Duration(n) * time.Second, true
+}
+
+// emptyLive says a log read answered nothing new of a step that still
+// waits for its container or runs in it: what a wait holds.
+func emptyLive(p checkout.LogPage, err error) bool {
+	if errors.Is(err, checkout.ErrNoLogYet) {
+		return true
+	}
+	return err == nil && p.Source == "LEASE" && p.Text == "" && !p.Truncated
+}
 
 // logCursor says whether after has the form of a step log's cursor: a
-// non-negative byte offset or an RFC 3339 instant.
+// non-negative byte offset, an RFC 3339 instant or a stored log's.
 func logCursor(after string) bool {
+	if _, ok := checkout.StoredCursor(after); ok {
+		return true
+	}
 	if n, err := strconv.ParseInt(after, 10, 64); err == nil {
 		return n >= 0
 	}

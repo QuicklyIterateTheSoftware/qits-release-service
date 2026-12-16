@@ -302,7 +302,7 @@ components:
         logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
     ReleaseStepLogPageDto:
       type: object
-      required: [stepRunId, text, truncated, next, source]
+      required: [stepRunId, text, truncated, next, source, cut]
       properties:
         stepRunId:
           type: integer
@@ -312,13 +312,17 @@ components:
           description: "Whole lines, bearers redacted. A lease's own log (an image build) leads each with docker's RFC 3339 timestamp; a command's log carries none."
         truncated:
           type: boolean
+          description: More of the log follows this page now; next names it.
         next:
           type: string
-          description: The after of the next page, opaque (a byte offset or an RFC 3339 instant); empty when there is none.
+          description: The after of the next page, opaque (a byte offset, an RFC 3339 instant or stored:<offset>); empty when there is none.
         source:
           type: string
           enum: [LEASE, STORED]
-          description: "LEASE: read from the step's container now, the page after the cursor asked. STORED: the end of the log kept when the step failed, one page whatever the cursor asked, never a continuation of LEASE pages (qits-4003)."
+          description: "LEASE: read from the step's container now, the page after the cursor asked. STORED: the log kept when the step ended, paged by stored:<offset>; its first page for any other cursor, never a continuation of LEASE pages (qits-4003)."
+        cut:
+          type: boolean
+          description: "A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its own; false for a LEASE page."
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -363,10 +367,13 @@ components:
     ReleaseCheckoutPipelineDto:
       description: "One move of a worktree (its generation): its jobs in order."
       type: object
-      required: [id, worktreeId, generation, sha, createdAt, jobs]
+      required: [id, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, createdAt, jobs]
       properties:
         id: {type: integer, format: int64}
         worktreeId: {type: integer, format: int64}
+        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The kind of the worktree this move is of (qits-4009)."}
+        worktreeName: {type: string, description: "The worktree's name: the fold's branch, a source's branch, an automation's kind (cli-tapes), a release's version (qits-4009)."}
+        worktreeLabel: {type: string, description: "What a person calls the worktree: an automation's label (CLI tapes), else its name (qits-4009)."}
         generation: {type: integer, format: int64}
         sha: {type: string}
         createdAt: {type: string, format: date-time}
@@ -2452,7 +2459,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log:
     get:
       summary: One page of a step run's log
-      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page until a page answers none, and truncated says more is there now. The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. Once the container is gone, a failed step answers the tail kept when it failed (source STORED, at most 64 KiB, no next), whatever after was asked: a reader that paged the lease asks again with its last next and is answered the stored end of the log, not a continuation of its pages, so the stored tail may repeat lines it already read (qits-4003). Any other step answers an empty page. 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log, 503 when qits-system cannot be read. New with qits-3377."
+      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page until a page answers none, and truncated says more is there now. The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. With wait (seconds, 1 to 20) an empty page of a step still waiting or running is held until the step writes lines, its container goes or the wait ends, so a reader follows the log by asking again with each next (qits-4008). Once the container is gone the page is the log kept when the step ended (source STORED): a step that ended with an exit code keeps its whole log up to 8 MiB, past that its head, its error lines and its end (cut says lines were left out, each place marked by a line); a step from before qits-4008 keeps only the tail of a failure (at most 512 KiB), and any other step none. The stored log pages like a lease's: next is stored:<offset> while truncated. Its first page is answered for any after that is no stored cursor: a reader that paged the lease asks again with its last next and is answered the stored log from its start, which repeats lines it already read (qits-4003). 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log or a wait out of range, 503 when qits-system cannot be read. New with qits-3377."
       operationId: getReleaseRequestStepLog
       parameters:
         - name: repoId
@@ -2476,6 +2483,14 @@ paths:
           description: The next of the page before, as it answered it; absent from the start.
           schema:
             type: string
+        - name: wait
+          in: query
+          description: "Seconds, 1 to 20, to hold an empty page of a live step until it writes lines (qits-4008); absent answers at once."
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 20
       responses:
         "200":
           description: OK

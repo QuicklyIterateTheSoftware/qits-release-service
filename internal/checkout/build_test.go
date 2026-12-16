@@ -540,9 +540,10 @@ func TestAStepsLog(t *testing.T) {
 }
 
 // A long log of a failed step keeps its head and its newest whole lines,
-// at most 512 KiB, with a line where the rest was left out, and reads as
-// truncated (qits-3944). A log whose cursor is no byte offset (a lease's)
-// is read for 16 pages at most; a command's is read at its end
+// at most 512 KiB, with a line where the rest was left out (qits-3944);
+// its whole log is kept besides, up to 8 MiB, and reads as cut
+// (qits-4008). A log whose cursor is no byte offset (a lease's) is read
+// for 32 pages at most; a command's is read at its end
 // (TestTheEndOfAHugeLogIsReadBySeeking).
 func TestALongLogKeepsItsTail(t *testing.T) {
 	f := newFixture(t)
@@ -560,20 +561,61 @@ func TestALongLogKeepsItsTail(t *testing.T) {
 		!strings.Contains(tail, " lines cut here] …\n") || !strings.HasSuffix(tail, "the rest of the log, unread, cut here] …\n") {
 		t.Fatalf("%d bytes", len(tail))
 	}
-	// 16 pages at most are read.
+	// 32 pages at most are read.
 	n := 0
 	for _, read := range f.sys.logReads {
 		if strings.HasPrefix(read, *s.LeaseID+"@") {
 			n++
 		}
 	}
-	if n != 16 {
+	if n != 32 {
 		t.Fatalf("%d pages read", n)
 	}
-	// What was left out shows: the stored log reads as truncated.
+	// The stored log is every page read, whole, then the line that says
+	// the rest was not read; it reads as cut and pages by stored:<n>.
 	f.sys.logErr = system.ErrNoLog
-	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || !p.Truncated {
-		t.Fatalf("%+v %v", p.Truncated, err)
+	var all strings.Builder
+	after := ""
+	for range 10 {
+		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, after)
+		if err != nil || p.Source != "STORED" || !p.Cut {
+			t.Fatalf("%+v %v", p.Cut, err)
+		}
+		all.WriteString(p.Text)
+		if !p.Truncated {
+			break
+		}
+		after = p.Next
+	}
+	got := all.String()
+	if want := strings.Repeat(line, 32*1000); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "the rest of the log, unread, cut here] …\n") || len(got) > len(want)+100 {
+		t.Fatalf("%d bytes", len(got))
+	}
+}
+
+// Every step that ends with an exit code keeps its log whole (qits-4008):
+// one that passed too, read once before its lease ends, its bearers
+// redacted.
+func TestAPassedStepKeepsItsWholeLog(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
+		{Text: "one Bearer qits_tok_abc\n", Truncated: true, Next: "t1"},
+		{Text: "\x1b[32mtwo\x1b[0m\n", Next: "t2"},
+	}}
+	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
+	}
+	f.sys.logErr = system.ErrNoLog
+	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+	if err != nil || p.Source != "STORED" || p.Cut || p.Truncated || p.Next != "" ||
+		p.Text != "one Bearer <redacted>\n\x1b[32mtwo\x1b[0m\n" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if f.sys.endCount(*s.LeaseID) != 1 {
+		t.Fatalf("%v", f.sys.ended)
 	}
 }
 

@@ -127,7 +127,14 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	if len(p) != 2 {
 		t.Fatalf("pipelines: %+v", p)
 	}
+	kinds := []string{}
 	for _, pl := range p {
+		// Each names its worktree (qits-4009): a source's or the fold's,
+		// called by its name.
+		if pl.WorktreeName == "" || pl.WorktreeLabel != pl.WorktreeName {
+			t.Fatalf("the worktree of %+v", pl)
+		}
+		kinds = append(kinds, pl.WorktreeKind)
 		places := []string{}
 		for i, j := range pl.Jobs {
 			if i > 0 && pl.Jobs[i-1].Place == j.Place {
@@ -141,6 +148,9 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		if got := strings.Join(places, ","); got != "PREPARER checkout in the preparer,CONTAINER dependencies in the container" {
 			t.Fatalf("jobs: %v", places)
 		}
+	}
+	if slices.Sort(kinds); strings.Join(kinds, ",") != checkout.KindFold+","+checkout.KindSource {
+		t.Fatalf("worktree kinds: %v", kinds)
 	}
 }
 
