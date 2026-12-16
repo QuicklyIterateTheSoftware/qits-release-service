@@ -709,7 +709,9 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 		return target.LogPage{}, nil
 	}
 	if f.PageBytes > 0 {
-		return f.page(r.log.String(), after)
+		// The page alone is copied: a huge log read page by page would
+		// otherwise be copied whole for every page.
+		return f.page(r.log.Bytes(), after)
 	}
 	if after != "" {
 		return target.LogPage{}, nil
@@ -720,7 +722,7 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 // page is one page of log from the byte offset after, as qits-system's
 // runner reads a command's log: at most PageBytes, whole lines while more
 // follows, nothing past the end. Every read is counted (LogReads).
-func (f *Fake) page(log, after string) (target.LogPage, error) {
+func (f *Fake) page(log []byte, after string) (target.LogPage, error) {
 	f.logReads++
 	off := 0
 	if after != "" {
@@ -736,12 +738,12 @@ func (f *Fake) page(log, after string) (target.LogPage, error) {
 	end := min(len(log), off+f.PageBytes)
 	text := log[off:end]
 	if end < len(log) {
-		if nl := strings.LastIndexByte(text, '\n'); nl >= 0 {
+		if nl := bytes.LastIndexByte(text, '\n'); nl >= 0 {
 			text = text[:nl+1]
 		}
-		return target.LogPage{Text: text, Next: strconv.Itoa(off + len(text))}, nil
+		return target.LogPage{Text: string(text), Next: strconv.Itoa(off + len(text))}, nil
 	}
-	return target.LogPage{Text: text}, nil
+	return target.LogPage{Text: string(text)}, nil
 }
 
 // LogReads is how many pages were read while PageBytes was set.
