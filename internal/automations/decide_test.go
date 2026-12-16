@@ -566,7 +566,7 @@ func TestAllChangesReadsEveryPage(t *testing.T) {
 	ctx := context.Background()
 	paths := []string{"a", "b", "c", "d", "e"}
 	gh := &fakeGithost{changes: map[string][]string{"tip": paths}, page: 2}
-	got, err := allChanges(ctx, gh, "r", "tip", "fold")
+	got, err := githost.AllChanges(ctx, gh, "r", "tip", "fold")
 	if err != nil || got.Truncated || len(got.Files) != len(paths) {
 		t.Fatalf("paged: %v truncated %v files %d", err, got.Truncated, len(got.Files))
 	}
@@ -576,7 +576,7 @@ func TestAllChangesReadsEveryPage(t *testing.T) {
 		}
 	}
 	gh.truncated = true
-	if got, err := allChanges(ctx, gh, "r", "tip", "fold"); err != nil || !got.Truncated || len(got.Files) != 2 {
+	if got, err := githost.AllChanges(ctx, gh, "r", "tip", "fold"); err != nil || !got.Truncated || len(got.Files) != 2 {
 		t.Fatalf("offset ignored: %v truncated %v files %d", err, got.Truncated, len(got.Files))
 	}
 }

@@ -614,6 +614,71 @@ func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]Relea
 	return items, nil
 }
 
+const listProjectLastReleases = `-- name: ListProjectLastReleases :many
+select distinct on (repo_id) id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
+where (project_id = $1::text or project_slug = $1::text)
+  and (state = any($2::text[]) or (state = any($3::text[]) and version is not null))
+order by repo_id, state = any($2::text[]) desc, created_at desc, id desc
+`
+
+type ListProjectLastReleasesParams struct {
+	Project  string
+	Open     []string
+	Released []string
+}
+
+// Each repository's last release request (qits-4011): its newest request in
+// an open state, else its newest released one that carries a version.
+func (q *Queries) ListProjectLastReleases(ctx context.Context, arg ListProjectLastReleasesParams) ([]ReleaseRequest, error) {
+	rows, err := q.db.Query(ctx, listProjectLastReleases, arg.Project, arg.Open, arg.Released)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseRequest
+	for rows.Next() {
+		var i ReleaseRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.RepoName,
+			&i.ShortSlug,
+			&i.Number,
+			&i.QualifiedID,
+			&i.FoldBranch,
+			&i.MainBranch,
+			&i.State,
+			&i.QueuedBehind,
+			&i.MergedSha,
+			&i.Detail,
+			&i.Conflict,
+			&i.FoldOwedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RefsDeletedAt,
+			&i.RefsAttempts,
+			&i.RefsDueAt,
+			&i.Version,
+			&i.Retryable,
+			&i.DeployHold,
+			&i.DeployHoldBy,
+			&i.DeployHoldAt,
+			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectRequests = `-- name: ListProjectRequests :many
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at from release_request
 where project_id = $1::text or project_slug = $1::text

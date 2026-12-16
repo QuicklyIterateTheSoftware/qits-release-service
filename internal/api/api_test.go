@@ -20,7 +20,7 @@ import (
 // table fails here first.
 var wantCounts = map[string]int{
 	"ReleaseRequestController":         37, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads), 1 of qits-3929 (builds), 2 of qits-3953 (a step's cancel and rerun), 1 of qits-3964 (relocate)
-	"ProjectReleaseRequestsController": 4,  // 2 of Java, 2 of qits-3953 (the project's steps)
+	"ProjectReleaseRequestsController": 5,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases)
 	"BranchDeliveriesController":       1,
 }
 
@@ -45,8 +45,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 42 {
-		t.Errorf("%d tables and %d routes, want %d and 42", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 43 {
+		t.Errorf("%d tables and %d routes, want %d and 43", len(api.Tables), total, len(wantCounts))
 	}
 }
 

@@ -648,6 +648,7 @@ feature that implements it.
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
+| `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
@@ -824,7 +825,7 @@ from `internal/contracts`:
   (qits-3669).
   - `internal/contracts/states_test.go`: the states qits-landing-app and the qits CLI name, for the
     reads they make (`getReleaseRequest`, `getReleaseRequestStepLog`, `listShadowPairs`,
-    `getShadowSummary`, `listProjectReleaseRequests`), written straight into the tables at fixed
+    `getShadowSummary`, `listProjectReleaseRequests`, `listProjectLastReleases`), written straight into the tables at fixed
     ids and instants (the Java request, its repository and project and the target at the ids the
     consumers' stand-ins used). Each state's own repository reads `listShadowPairs?repoId=`; the
     whole run's read, with no `repoId`, has states of its own ("a shadow run with …"), since a

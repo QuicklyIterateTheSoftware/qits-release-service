@@ -1601,6 +1601,37 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/projects/{projectId}/last-releases:
+    get:
+      summary: "Each repository's last release request"
+      description: "One request per repository of the project (qits-4011): its newest open request, else its newest released one (RELEASED or FINALIZED, with a version). A repository with neither is left out. It answers what a repository's card shows without reading the project's whole history; each request is the same as in the project's list, its release time included (releaseSeconds, qits-3996)."
+      operationId: listProjectLastReleases
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response12"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/release-requests/{ref}:
     get:
       summary: "One of the project's release requests, by its id or qualified id"
