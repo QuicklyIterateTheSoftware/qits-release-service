@@ -264,7 +264,7 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath]
+      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath]
       properties:
         id: {type: integer, format: int64}
         requestId: {type: string}
@@ -294,6 +294,11 @@ components:
         oomKilled: {type: [boolean, "null"]}
         failure: {type: [string, "null"], description: "Why it failed: MEMORY, STEP_FAILED, LEASE_REFUSED, LEASE_LOST, PLAN, BUILDKIT, LEASE_NOT_STARTED, TIMEOUT or CANCELLED."}
         detail: {type: [string, "null"]}
+        failures:
+          description: "FAILED: what failed, read from its log (qits-4026); empty otherwise, and when the log names no failure."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepFailureDto"
         queuedAt: {type: string, format: date-time}
         startedAt: {type: [string, "null"], format: date-time}
         finishedAt: {type: [string, "null"], format: date-time}
@@ -353,6 +358,11 @@ components:
         exitCode: {type: [integer, "null"], format: int32}
         oomKilled: {type: [boolean, "null"]}
         detail: {type: [string, "null"]}
+        failures:
+          description: "FAILED: what failed, read from its log (qits-4026); empty otherwise, and when the log names no failure."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepFailureDto"
         createdAt: {type: string, format: date-time}
         startedAt: {type: [string, "null"], format: date-time}
         finishedAt: {type: [string, "null"], format: date-time}
@@ -942,6 +952,28 @@ components:
           type: [string, "null"]
         link:
           type: [string, "null"]
+        failures:
+          description: "What failed in the step that turned the build gate (ci) red, read from its log: the failing tests with their first error lines, or the compiler errors (qits-4026). Empty for every other gate, and when the log names no failure (its detail then ends with the log's last lines)."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepFailureDto"
+    ReleaseStepFailureDto:
+      description: "One failing test or compiler error of a failed step, read from its log (qits-4026). The log is read for gotestsum and go test, go compiler and vet errors, Maven surefire and failsafe, javac, vitest, jest, playwright and tsc."
+      type: object
+      required: [kind, name, lines]
+      properties:
+        kind:
+          type: string
+          enum: [TEST, COMPILE, ERROR]
+          description: "TEST: a failing test. COMPILE: a compiler or vet error. ERROR: a tool's own error line (go: ...)."
+        name:
+          type: string
+          description: "The test, with its package or file where the runner prints it; or the file, line and column of a compiler error."
+        lines:
+          type: array
+          description: "Its first error lines (at most 3): an assertion, an exception, a compiler message, bearers redacted."
+          items:
+            type: string
     ReleaseRequestApprovalDto:
       type: object
       properties:
@@ -1198,6 +1230,11 @@ components:
           format: int64
         detail:
           type: [string, "null"]
+        failures:
+          description: "RED: what failed in the step stepRunId names (qits-4026); empty otherwise."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepFailureDto"
         updatedAt:
           $ref: "#/components/schemas/Instant"
     ReleaseRequestItemDto:

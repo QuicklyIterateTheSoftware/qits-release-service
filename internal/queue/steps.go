@@ -13,45 +13,49 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // StepView is one step run as the project-wide reads answer it.
 type StepView struct {
-	ID                 int64      `json:"id"`
-	RequestID          string     `json:"requestId"`
-	RequestQualifiedID string     `json:"requestQualifiedId"`
-	RequestState       string     `json:"requestState"`
-	ProjectID          string     `json:"projectId"`
-	RepoID             string     `json:"repoId"`
-	Repository         string     `json:"repository"`
-	WorktreeID         int64      `json:"worktreeId"`
-	WorktreeKind       string     `json:"worktreeKind"`
-	Worktree           string     `json:"worktree"`
-	Generation         int64      `json:"generation"`
-	Position           int32      `json:"position"`
-	Phase              string     `json:"phase"`
-	Step               string     `json:"step"`
-	Owner              string     `json:"owner"`
-	Sha                string     `json:"sha"`
-	State              string     `json:"state"`
-	Attempt            int32      `json:"attempt"`
-	Queue              Place      `json:"queue"`
-	TargetID           *string    `json:"targetId"`
-	TargetName         *string    `json:"targetName"`
-	MemoryMB           *int32     `json:"memoryMb"`
-	MemoryHeldMB       int32      `json:"memoryHeldMb"`
-	ExitCode           *int32     `json:"exitCode"`
-	OOMKilled          *bool      `json:"oomKilled"`
-	Failure            *string    `json:"failure"`
-	Detail             *string    `json:"detail"`
-	QueuedAt           time.Time  `json:"queuedAt"`
-	StartedAt          *time.Time `json:"startedAt"`
-	FinishedAt         *time.Time `json:"finishedAt"`
-	DurationSeconds    *int64     `json:"durationSeconds"`
-	ExpectedSeconds    *int64     `json:"expectedSeconds"`
-	LogPath            string     `json:"logPath"`
+	ID                 int64   `json:"id"`
+	RequestID          string  `json:"requestId"`
+	RequestQualifiedID string  `json:"requestQualifiedId"`
+	RequestState       string  `json:"requestState"`
+	ProjectID          string  `json:"projectId"`
+	RepoID             string  `json:"repoId"`
+	Repository         string  `json:"repository"`
+	WorktreeID         int64   `json:"worktreeId"`
+	WorktreeKind       string  `json:"worktreeKind"`
+	Worktree           string  `json:"worktree"`
+	Generation         int64   `json:"generation"`
+	Position           int32   `json:"position"`
+	Phase              string  `json:"phase"`
+	Step               string  `json:"step"`
+	Owner              string  `json:"owner"`
+	Sha                string  `json:"sha"`
+	State              string  `json:"state"`
+	Attempt            int32   `json:"attempt"`
+	Queue              Place   `json:"queue"`
+	TargetID           *string `json:"targetId"`
+	TargetName         *string `json:"targetName"`
+	MemoryMB           *int32  `json:"memoryMb"`
+	MemoryHeldMB       int32   `json:"memoryHeldMb"`
+	ExitCode           *int32  `json:"exitCode"`
+	OOMKilled          *bool   `json:"oomKilled"`
+	Failure            *string `json:"failure"`
+	Detail             *string `json:"detail"`
+	// Failures are what failed in a FAILED step, read from its log
+	// (qits-4026); empty otherwise.
+	Failures        failures.List `json:"failures"`
+	QueuedAt        time.Time          `json:"queuedAt"`
+	StartedAt       *time.Time         `json:"startedAt"`
+	FinishedAt      *time.Time         `json:"finishedAt"`
+	DurationSeconds *int64             `json:"durationSeconds"`
+	ExpectedSeconds *int64             `json:"expectedSeconds"`
+	LogPath         string             `json:"logPath"`
 }
 
 // Counts are how many steps of each group an answer holds.
@@ -308,7 +312,7 @@ func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time)
 		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: r.WorktreeKind, Worktree: r.WorktreeName,
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: s.State,
 		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMB: s.MemoryMb, ExitCode: s.ExitCode, OOMKilled: s.OomKilled,
-		Failure: s.Failure, Detail: s.Detail, QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
+		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
 		LogPath: fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID)}
 	if s.TargetID != nil {
 		if n, ok := names[*s.TargetID]; ok && n != "" {

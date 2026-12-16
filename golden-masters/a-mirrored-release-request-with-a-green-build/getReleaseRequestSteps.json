@@ -18,6 +18,7 @@
       "exitCode": 0,
       "oomKilled": false,
       "detail": null,
+      "failures": [],
       "createdAt": "2026-01-01T00:00:00Z",
       "startedAt": "2026-01-01T00:00:00Z",
       "finishedAt": "2026-01-01T00:00:00Z"
@@ -40,6 +41,7 @@
       "exitCode": 0,
       "oomKilled": false,
       "detail": null,
+      "failures": [],
       "createdAt": "2026-01-01T00:00:00Z",
       "startedAt": "2026-01-01T00:00:00Z",
       "finishedAt": "2026-01-01T00:00:00Z"
@@ -62,6 +64,7 @@
       "exitCode": 0,
       "oomKilled": false,
       "detail": null,
+      "failures": [],
       "createdAt": "2026-01-01T00:00:00Z",
       "startedAt": "2026-01-01T00:00:00Z",
       "finishedAt": "2026-01-01T00:00:00Z"
@@ -84,6 +87,7 @@
       "exitCode": 0,
       "oomKilled": false,
       "detail": null,
+      "failures": [],
       "createdAt": "2026-01-01T00:00:00Z",
       "startedAt": "2026-01-01T00:00:00Z",
       "finishedAt": "2026-01-01T00:00:00Z"
@@ -106,6 +110,7 @@
       "exitCode": 0,
       "oomKilled": false,
       "detail": null,
+      "failures": [],
       "createdAt": "2026-01-01T00:00:00Z",
       "startedAt": "2026-01-01T00:00:00Z",
       "finishedAt": "2026-01-01T00:00:00Z"

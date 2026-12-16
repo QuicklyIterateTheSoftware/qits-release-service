@@ -347,6 +347,7 @@ type ReleaseStepRun struct {
 	JobID            *int64
 	MemoryDeclaredMb *int32
 	MemoryRetries    int32
+	Failures         []byte
 }
 
 type ReleaseThread struct {

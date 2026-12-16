@@ -33,6 +33,7 @@
     "oomKilled": true,
     "failure": "MEMORY",
     "detail": "The kernel stopped the step: it used more than 2048 MB.",
+    "failures": [],
     "queuedAt": "2026-01-01T00:00:00Z",
     "startedAt": "2026-01-01T00:00:00Z",
     "finishedAt": "2026-01-01T00:00:00Z",

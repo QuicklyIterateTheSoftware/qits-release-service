@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -180,6 +181,10 @@ type QualityGateView struct {
 	Checks   []string `json:"checks"`
 	RunID    *string  `json:"runId"`
 	Link     *string  `json:"link"`
+	// Failures are what failed in the step that turned a BUILD gate red,
+	// read from its log: the failing tests or the compiler errors
+	// (qits-4026). Empty for every other gate, and when the log names none.
+	Failures failures.List `json:"failures"`
 }
 
 // VerdictView is the build verdict of the fold (new; Java reads qits-ci's).
@@ -189,7 +194,10 @@ type VerdictView struct {
 	Reason    *string `json:"reason"`
 	StepRunID *int64  `json:"stepRunId"`
 	Detail    *string `json:"detail"`
-	UpdatedAt string  `json:"updatedAt"`
+	// Failures are what failed in the step StepRunID names, when the
+	// verdict is RED (qits-4026).
+	Failures  failures.List `json:"failures"`
+	UpdatedAt string        `json:"updatedAt"`
 }
 
 // RequirementView is one approval requirement of the fold (Java

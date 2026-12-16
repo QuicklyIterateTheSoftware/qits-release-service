@@ -161,7 +161,8 @@
           "detail": "No automation is owed on this fold.",
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         },
         {
           "kind": "upstream-in-flight",
@@ -171,7 +172,8 @@
           "detail": "No upstream release is in flight.",
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         },
         {
           "kind": "ci",
@@ -181,7 +183,8 @@
           "detail": "The build of a1b2c3d4e5 passed.",
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         },
         {
           "kind": "approval",
@@ -191,7 +194,8 @@
           "detail": "Approved by a-person.",
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         },
         {
           "kind": "publish",
@@ -201,7 +205,8 @@
           "detail": null,
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         },
         {
           "kind": "deployment",
@@ -211,7 +216,8 @@
           "detail": null,
           "checks": [],
           "runId": null,
-          "link": null
+          "link": null,
+          "failures": []
         }
       ],
       "buildVerdict": {
@@ -220,6 +226,7 @@
         "reason": null,
         "stepRunId": null,
         "detail": null,
+        "failures": [],
         "updatedAt": "2026-01-01T00:00:00Z"
       },
       "approvalRequired": true,
