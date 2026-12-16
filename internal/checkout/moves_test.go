@@ -291,3 +291,163 @@ func TestAMoveDoesNotPublishAgain(t *testing.T) {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }
+
+// ranScripts counts the commands whose script holds marker.
+func ranScripts(tgt *targettest.Fake, marker string) int {
+	n := 0
+	for _, r := range tgt.Ran() {
+		if strings.Contains(r.Script, marker) {
+			n++
+		}
+	}
+	return n
+}
+
+// onRooms makes qits-system's capacity read answer free MB on each other
+// node, and the workstation's own free memory.
+func onRooms(f *fixture, tgt *targettest.Fake, free int) {
+	f.sys.mu.Lock()
+	defer f.sys.mu.Unlock()
+	f.sys.rooms = func(bool) []system.Room {
+		return []system.Room{
+			{TargetID: "target-1", Name: "workstation", FreeMB: tgt.Free("target-1")},
+			{TargetID: "target-2", Name: "laptop", FreeMB: free},
+			{TargetID: "target-3", Name: "ws-proof", FreeMB: free},
+		}
+	}
+}
+
+// The qingl-rr-17 replay (qits-3997): its build and tests passed on the
+// workstation, and only its small report step was left, waiting for
+// memory there while ws-proof had room. It is not moved: a move would
+// throw the passed work away and run it again. It finishes on its node
+// once the memory is free, and no step runs twice.
+func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 2)
+	c := f.clock()
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 1500\n    script: 'echo compile-ran; while [ ! -f "+gate+" ]; do sleep 0.05; done'\n"+
+		"  - name: unit tests\n    memory: 100\n    script: 'echo tests-ran'\n"+
+		"  - name: reports\n    memory: 320\n    script: 'echo reports-ran'\n")
+	r, _ := f.folded()
+	id := r.ID
+	f.until("compile runs", f.stepIs(id, "compile", checkout.StepRunning))
+	// The workstation fills up behind it; the other nodes are empty.
+	tgt.Take(3900)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the report step waits for memory", func() bool {
+		s := f.step(id, checkout.KindFold, "reports")
+		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+	})
+	compile := f.step(id, checkout.KindFold, "compile")
+	if compile.State != checkout.StepSucceeded || f.step(id, checkout.KindFold, "unit tests").State != checkout.StepSucceeded {
+		t.Fatalf("the build did not pass before the report step: %s", f.describe())
+	}
+	for range 30 {
+		c.add(20 * time.Second)
+		f.pass()
+	}
+	if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetID != "target-1" {
+		t.Fatalf("a request whose build passed moved for its last step: %+v\n%s", v, f.describe())
+	}
+	tgt.Take(-3900)
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if v := f.view(id).Volume; *v.TargetID != "target-1" {
+		t.Fatalf("moved: %+v", v)
+	}
+	for _, s := range f.steps(id) {
+		if s.State == checkout.StepSuperseded || s.Attempt > 1 {
+			t.Fatalf("a step was thrown away or run again: %+v\n%s", s, f.describe())
+		}
+	}
+	if got := f.step(id, checkout.KindFold, "compile"); got.ID != compile.ID {
+		t.Fatalf("compile was planned again: %+v", got)
+	}
+	for _, m := range []string{"compile-ran", "tests-ran", "reports-ran"} {
+		if n := ranScripts(tgt, m); n != 1 {
+			t.Fatalf("%s: %d runs", m, n)
+		}
+	}
+	noExecTwice(t, tgt)
+}
+
+// compileWaits is a condition: the fold's compile step waits for memory.
+func (f *fixture) compileWaits(id string) func() bool {
+	return func() bool {
+		for _, w := range f.view(id).Worktrees {
+			if w.Kind == checkout.KindFold {
+				s := f.step(id, checkout.KindFold, "compile")
+				return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+			}
+		}
+		return false
+	}
+}
+
+// A request whose checkout and platform checks passed, and whose own
+// compile waits on a full node, is not moved while no other node has room
+// for that step by qits-system's count (qits-3997). Once one has, it
+// moves there and finishes there.
+func TestARequestMovesOnlyToANodeWithRoomForItsNextStep(t *testing.T) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 2)
+	c := f.clock()
+	// 1000 MB free: the checkout and the platform's checks run; compile
+	// does not.
+	tgt.Take(3000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 1500\n    script: 'echo compile-ran'\n")
+	r, _ := f.folded()
+	id := r.ID
+	f.until("compile waits for memory", f.compileWaits(id))
+	onRooms(f, tgt, 1200)
+	for range 30 {
+		c.add(20 * time.Second)
+		f.pass()
+	}
+	if v := f.view(id).Volume; *v.TargetID != "target-1" {
+		t.Fatalf("moved to a node with no room for its step: %+v\n%s", v, f.describe())
+	}
+	// Room now: it moves, as one that waited long already.
+	onRooms(f, tgt, 4000)
+	f.until("held on another node", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID != "target-1"
+	})
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if n := ranScripts(tgt, "compile-ran"); n != 1 {
+		t.Fatalf("compile ran %d times", n)
+	}
+	noExecTwice(t, tgt)
+}
+
+// A request whose step just began to wait is not moved, however much room
+// the others have: it moves only once that step waited MoveWait
+// (qits-3997). Its node frees up within the minute, and it finishes there.
+func TestABriefWaitDoesNotMove(t *testing.T) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 2)
+	c := f.clock()
+	tgt.Take(3000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 1500\n    script: 'true'\n")
+	r, _ := f.folded()
+	id := r.ID
+	f.until("compile waits for memory", f.compileWaits(id))
+	for range 5 {
+		c.add(10 * time.Second)
+		f.pass()
+	}
+	if v := f.view(id).Volume; *v.TargetID != "target-1" {
+		t.Fatalf("moved after a brief wait: %+v", v)
+	}
+	tgt.Take(-3000)
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if v := f.view(id).Volume; *v.TargetID != "target-1" {
+		t.Fatalf("moved: %+v", v)
+	}
+}

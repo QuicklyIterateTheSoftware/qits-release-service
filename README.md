@@ -123,7 +123,11 @@ once on every request change:
    `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
    memory or a builder on its node, while another node can take that step now by qits-system's
    own count (`GET /targets/capacity`), its volume is held anew on that node
-   (`PUT /work-volumes/{key}?targetId=`). A request moves by itself at most once in five minutes;
+   (`PUT /work-volumes/{key}?targetId=`). A move by itself throws no work away (qits-3997): a
+   request with a step of the repository's that passed at its commit (its build, its tests) stays
+   and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
+   move's cost: the step must have waited a minute plus what they took, and the node must have
+   room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
    a burst of waiting requests spreads over the nodes with room. `POST .../{requestId}/relocate`
    (`qits release-request relocate`, the request page's Move button) moves it on command, to a
    named node or the one with the most room; it is refused while a step runs, unless `force`, which

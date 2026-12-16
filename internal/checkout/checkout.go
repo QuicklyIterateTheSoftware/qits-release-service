@@ -210,9 +210,10 @@ type Service struct {
 	// held anew in this pass, whose steps the pass then leaves alone.
 	checked map[string]time.Time
 	moved   map[string]bool
-	// waiting is when each request was first seen waiting for memory or a
-	// builder on its node, with no step running (qits-3964, moves.go).
-	waiting map[string]time.Time
+	// waiting is the step each request was seen waiting with for memory or
+	// a builder on its node, with no step running, and since when
+	// (qits-3964, qits-3997, moves.go).
+	waiting map[string]roomWaitSince
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
