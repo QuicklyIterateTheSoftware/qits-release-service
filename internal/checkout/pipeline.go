@@ -85,11 +85,10 @@ type pipeline struct {
 	// when their container has no builder; shared the shared builder's
 	// lease each own build went to; unbuilt the containers found to have
 	// no builder of their own.
-	own      bool
-	ownRepos map[string]bool
-	builds   map[string]system.StepLease
-	shared   map[string]string
-	unbuilt  map[string]bool
+	own     bool
+	builds  map[string]system.StepLease
+	shared  map[string]string
+	unbuilt map[string]bool
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
@@ -236,7 +235,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// (qits-3959): it runs as that user by number, which the runner needs
 	// before it lets the container make user namespaces.
 	env, user := p.s.Platform.Registries(), l.User
-	if p.ownFor(l.Repository) && (user == "" || user == dsl.DefaultUser || user == BuilderUID) {
+	if p.own && (user == "" || user == dsl.DefaultUser || user == BuilderUID) {
 		env[ImageBuilderEnv], user = ImageBuilderRootless, BuilderUID
 	}
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,

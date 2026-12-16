@@ -386,7 +386,7 @@ func (b *BaselineStore) Has(ctx context.Context, sha256Hex string) (bool, error)
 func (b *BaselineStore) Upload(ctx context.Context, item StagedBaseline) error {
 	var lastErr error
 	headers := map[string]string{
-		"Content-Type":                         item.MediaType,
+		"Content-Type":                        item.MediaType,
 		"X-Artifacts-Meta-git.repository.name": b.repoName,
 		"X-Artifacts-Meta-qits.path":           item.Path,
 	}

@@ -233,7 +233,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	preparerTarget.Logger = log
 	co.UsePipeline(preparerTarget, cfg.PreparerExecs)
-	co.OwnImageBuilds(cfg.OwnImageBuilds, cfg.OwnImageBuildRepositories)
+	co.OwnImageBuilds(cfg.OwnImageBuilds)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co
