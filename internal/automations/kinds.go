@@ -243,7 +243,7 @@ func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 	}
 	steps = append(steps, dsl.PlanStep{
 		Phase: dsl.Automation, Name: PublishStep(k.Name), Owner: dsl.OwnerPlatform, Image: toolsImage, User: dsl.DefaultUser,
-		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: "exec qits-release-service " + PublishCommand + "\n",
+		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: dsl.ToolExec + PublishCommand + "\n",
 	})
 	return steps
 }
@@ -258,6 +258,6 @@ const ReleaseCommitStepName = "release commit"
 func ReleaseCommitStep(toolsImage string) dsl.PlanStep {
 	return dsl.PlanStep{
 		Phase: dsl.Checkout, Name: ReleaseCommitStepName, Owner: dsl.OwnerPlatform, Image: toolsImage, User: dsl.DefaultUser,
-		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: "exec qits-release-service " + ReleaseCommitCommand + "\n",
+		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: dsl.ToolExec + ReleaseCommitCommand + "\n",
 	}
 }

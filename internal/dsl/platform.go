@@ -160,6 +160,17 @@ func ToolCommand(builtin string) (command string, ok bool) {
 	return command, ok
 }
 
+// ToolExec starts the script of a step that runs this service's binary in
+// the tools image (ToolStep, an automation's publish, the release commit).
+const ToolExec = "exec qits-release-service "
+
+// RunsTool says whether s runs this service's binary from the tools image.
+// That binary is the one the tools image carries, not this process: it
+// lags this service by the bump train (QITS_RELEASE_TOOLS_IMAGE pins the
+// image, the image pins a released qits-release), so what such a step is
+// handed must be what an older binary still reads.
+func RunsTool(s PlanStep) bool { return strings.HasPrefix(s.Script, ToolExec) }
+
 // ToolStep is a builtin as the step a container runs: this service's
 // binary in image, a 0-MB platform step with the fixed limit. It keeps the
 // builtin's phase, name and Always. A builtin no command runs is answered
@@ -169,7 +180,7 @@ func ToolStep(builtin PlanStep, image string) PlanStep {
 	if !ok {
 		return builtin
 	}
-	s := platformStep(builtin.Phase, builtin.Name, "exec qits-release-service "+command+"\n", checkTimeout)
+	s := platformStep(builtin.Phase, builtin.Name, ToolExec+command+"\n", checkTimeout)
 	s.Image, s.Always = image, builtin.Always
 	return s
 }

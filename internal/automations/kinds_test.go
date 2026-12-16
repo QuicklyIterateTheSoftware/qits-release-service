@@ -154,3 +154,30 @@ func TestMavenAutomationsStartClean(t *testing.T) {
 		}
 	}
 }
+
+// The steps that run the tools image's binary say so (dsl.RunsTool): the
+// service hands them their token in their environment, which a binary older
+// than tool.Secret still reads (qits-3510). A kind's run is no such step.
+func TestPublishAndReleaseCommitRunTheTool(t *testing.T) {
+	for _, s := range Steps(mustKind(t, "entity-diagram"), "qits/build-images/release-tools:x") {
+		if _, publish := KindOfStep(s.Name); dsl.RunsTool(s) != publish {
+			t.Fatalf("%s: runs the tool %v", s.Name, dsl.RunsTool(s))
+		}
+	}
+	if !dsl.RunsTool(ReleaseCommitStep("qits/build-images/release-tools:x")) {
+		t.Fatal("the release commit step")
+	}
+	pub, ok := dsl.ToolCommand(dsl.BuiltinPublishArtifacts)
+	if !ok || !dsl.RunsTool(dsl.ToolStep(dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Builtin: dsl.BuiltinPublishArtifacts}, "x")) || pub == "" {
+		t.Fatal("the publish artifacts step")
+	}
+}
+
+func mustKind(t *testing.T, name string) Kind {
+	t.Helper()
+	k, ok := KindOf(name)
+	if !ok {
+		t.Fatal(name)
+	}
+	return k
+}

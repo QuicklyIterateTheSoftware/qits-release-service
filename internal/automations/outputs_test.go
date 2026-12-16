@@ -268,3 +268,62 @@ func TestPactsGoRefusals(t *testing.T) {
 		})
 	}
 }
+
+// readOnlyWorktree moves the fixture's worktree onto a linked worktree of
+// the request's object store and makes the store read-only, as the
+// request's container mounts it (qits-3510, GIT_READ_ONLY): the worktree's
+// index then lives in a directory git cannot write.
+func (f *fixture) readOnlyWorktree() {
+	f.t.Helper()
+	store := filepath.Join(f.volume, "git")
+	f.wt = filepath.Join(f.volume, "auto", "ro-"+filepath.Base(f.wt))
+	gitserver.Git(f.t, store, "worktree", "add", "--quiet", "--detach", f.wt, f.base)
+	if err := exec.Command("chmod", "-R", "a-w", store).Run(); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = exec.Command("chmod", "-R", "u+w", store).Run() })
+	if probe, err := os.Create(filepath.Join(store, "probe")); err == nil {
+		probe.Close()
+		f.t.Skip("the store stays writable here (root?): a read-only mount cannot be shown")
+	}
+}
+
+// The run steps that restore what a test rewrote outside pacts/*.json run
+// in the request's container, whose git store is read-only (qits-3510).
+// `git checkout -- <paths>` takes the worktree's index.lock in the store
+// and failed there with "Read-only file system" (qrels-rr-122, step 73312,
+// exit 128): the restore goes through a private copy of the index.
+func TestPactRestoreWorksOnAReadOnlyStore(t *testing.T) {
+	test := "package contracts\n\nfunc TestOwnPacts(t *testing.T) {}\n"
+	for name, c := range map[string]struct {
+		files []string
+		tools map[string]string
+	}{
+		"pacts-go": {
+			files: []string{"go.mod", "module x\n", "internal/contracts/pacts_test.go", test,
+				"pacts/a_b.json", "{\"v\":1}\n", "docs/openapi.yml", "old\n"},
+			tools: map[string]string{"go": "echo '{\"v\":2}' > ../../pacts/a_b.json; echo new > ../../docs/openapi.yml\n"},
+		},
+		"golden-recordings-maven": {
+			files: []string{"pom.xml", "<project/>\n", "pacts/a_b.json", "{\"v\":1}\n", "docs/openapi.yml", "old\n",
+				"+x mvnw", "#!/bin/bash\necho '{\"v\":2}' > pacts/a_b.json\necho new > docs/openapi.yml\n"},
+		},
+		"golden-recordings-npm": {
+			files: []string{"package.json", "{\"scripts\":{\"test\":\"vitest\"}}\n", "package-lock.json", "{}\n",
+				"pacts/a_b.json", "{\"v\":1}\n", "docs/openapi.yml", "old\n"},
+			tools: map[string]string{"npm": "[ \"$1\" = run ] || exit 0\necho '{\"v\":2}' > pacts/a_b.json\necho new > docs/openapi.yml\n"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, name, nil, c.files...)
+			f.readOnlyWorktree()
+			f.runKind(name, c.tools)
+			if b, _ := os.ReadFile(filepath.Join(f.wt, "docs/openapi.yml")); string(b) != "old\n" {
+				t.Fatalf("docs/openapi.yml was not restored: %q", b)
+			}
+			if b, _ := os.ReadFile(filepath.Join(f.wt, "pacts/a_b.json")); string(b) != "{\"v\":2}\n" {
+				t.Fatalf("the recording was not kept: %q", b)
+			}
+		})
+	}
+}

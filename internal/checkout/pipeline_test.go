@@ -78,7 +78,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		if ran.Workdir != root || !strings.HasPrefix(ran.Env["QITS_WORKTREE"], root+"/") {
 			t.Fatalf("%s: root %q, workdir %q, worktree %q", ran.ExecID, root, ran.Workdir, ran.Env["QITS_WORKTREE"])
 		}
-		if ran.SecretFiles != token {
+		if ran.SecretFiles != (token && !strings.Contains(ran.Script, dsl.ToolExec)) {
 			t.Fatalf("%s: a token %v, its secrets as files %v", ran.ExecID, token, ran.SecretFiles)
 		}
 		if strings.Contains(ran.Script, "prologue: dependencies/fetch") {
@@ -1399,11 +1399,22 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 
 // qits-3510: an automation's publish step writes the request's git store
 // (the fold fetched into it, its commit built there), so on the pipeline
-// runner it runs in the preparer, with its token as files; the kind's run,
+// runner it runs in the preparer, with its token; the kind's run,
 // the repository's code, runs in the request's container, which mounts the
 // store read-only, with no token.
+//
+// The publish step runs the tools image's binary, which lags this service
+// (2026-12-16: release-tools carried qits-release 2026.1215.205510, which
+// reads QITS_TOKEN alone): it takes its token in its environment, never as
+// files, so a binary older than tool.Secret still has it. The shim here is
+// such a binary: it drops the files' names before the real one runs.
 func TestAnAutomationPublishesFromThePreparer(t *testing.T) {
 	f := newFixture(t)
+	f.sys.shim = t.TempDir()
+	older := "#!/bin/sh\nunset QITS_TOKEN_FILE QITS_TOKEN_SUBJECT_FILE\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(older), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	tgt := f.usePipeline(2)
 	f.s.Automations = rules{}
 	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
@@ -1421,7 +1432,7 @@ func TestAnAutomationPublishesFromThePreparer(t *testing.T) {
 		switch {
 		case strings.Contains(c.Script, automations.PublishCommand):
 			published = true
-			if !c.Preparer || !c.SecretFiles || c.Env["QITS_TOKEN"] == "" {
+			if !c.Preparer || c.SecretFiles || c.Env["QITS_TOKEN"] == "" {
 				t.Fatalf("the publish step: preparer %v, secret files %v", c.Preparer, c.SecretFiles)
 			}
 		case strings.Contains(c.Script, "prologue: automation/"+automations.RunStep("entity-exposure")):

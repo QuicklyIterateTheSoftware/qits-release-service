@@ -118,6 +118,13 @@ QITS_GOLDEN_UPDATE=true ./mvnw -B -ntp ${settings} clean test \
 # OpenApiSchemaExportTest rewriting docs/openapi.yml, EntityExposureTest rewriting
 # docs/entities.json). Restore tracked files outside pacts/*.json so publish's strict
 # allowlist check sees only the pact recordings, matching qits-maintenance's path-scoped add.
+# The worktree's index lives in the request's git store, which the request's container
+# mounts read-only (qits-3510): restore through a private copy of the index, so git
+# never takes the store's index.lock; -p keeps its time, which git reads to tell a file
+# changed in the second the index was written.
 if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -c safe.directory='*' checkout -- ':!pacts/*.json'
+  qits_index=$(mktemp)
+  cp -p -- "$(git -c safe.directory='*' rev-parse --git-path index)" "$qits_index"
+  GIT_INDEX_FILE=$qits_index git -c safe.directory='*' checkout -- ':!pacts/*.json'
+  rm -f -- "$qits_index" "$qits_index.lock"
 fi
