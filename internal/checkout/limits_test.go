@@ -547,8 +547,9 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 }
 
 // A step that succeeds and prints nothing the platform reads ends its
-// lease without reading its log.
-func TestASucceededStepReadsNoLog(t *testing.T) {
+// lease even when its log cannot be read: it reads it once to keep it
+// (qits-4008), and that read holds nothing.
+func TestASucceededStepsUnreadLogHoldsNothing(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.folded()
 	f.pass()

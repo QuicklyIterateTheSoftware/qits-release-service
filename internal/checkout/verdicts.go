@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -269,16 +272,57 @@ func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live 
 type LogPage struct {
 	StepRunID int64  `json:"stepRunId"`
 	Text      string `json:"text"`
+	// Truncated says more of the log follows this page now; Next names it.
 	Truncated bool   `json:"truncated"`
 	Next      string `json:"next"`
 	// Source is LEASE (read from qits-system now) or STORED (what was kept
-	// when the step ended, after its container went). A STORED page is
-	// truncated when lines were left out of it, each place marked by a
-	// line of its own (qits-3944); there is no later page to ask for. It is
-	// the stored end of the log whatever after was asked, never the
+	// when the step ended, after its container went). A STORED log pages
+	// by storedCursor; its first page answers any other cursor, never the
 	// continuation of a LEASE page: a reader that paged the lease reads it
-	// as the end, which may repeat lines it already has (qits-4003).
+	// from its start, which may repeat lines it already has (qits-4003).
 	Source string `json:"source"`
+	// Cut says a STORED log had lines left out, each place marked by a
+	// line of its own (qits-3944, qits-4008).
+	Cut bool `json:"cut"`
+}
+
+// storedPageBytes is the most a page of a stored log holds.
+const storedPageBytes = 1 << 20
+
+// storedCursor is the form of a stored log's cursor: stored:<byte offset>.
+const storedCursor = "stored:"
+
+// StoredCursor reads after as a stored log's cursor: its byte offset.
+func StoredCursor(after string) (int, bool) {
+	rest, ok := strings.CutPrefix(after, storedCursor)
+	if !ok || rest == "" || len(rest) > 10 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	return n, err == nil && n >= 0 && strconv.Itoa(n) == rest
+}
+
+// storedPage is the page of the stored log text from the byte offset
+// from: at most storedPageBytes, ending at a line's end where one is in
+// it, else at a rune's start.
+func storedPage(id int64, text string, cut bool, from int) LogPage {
+	from = min(from, len(text))
+	end := len(text)
+	if end-from > storedPageBytes {
+		end = from + storedPageBytes
+		if nl := strings.LastIndexByte(text[from:end], '\n'); nl >= 0 {
+			end = from + nl + 1
+		} else {
+			for end > from && !utf8.RuneStart(text[end]) {
+				end--
+			}
+		}
+	}
+	p := LogPage{StepRunID: id, Text: text[from:end], Source: "STORED", Cut: cut}
+	if end < len(text) {
+		p.Truncated, p.Next = true, storedCursor+strconv.Itoa(end)
+	}
+	return p
 }
 
 // ErrNoStep is a step run the request does not have.
@@ -294,10 +338,12 @@ var ErrBadCursor = errors.New("after is not a cursor of the step's log")
 
 // StepLog reads one page of a step run's log after the cursor after, the
 // Next of the page before ("" from the start): from qits-system while its
-// lease has a container, else the tail stored when it failed, whole,
-// whatever after is: a lease's cursor is no position in the stored tail,
-// and a reader that paged the lease until it ended must still be answered
-// how it ended (qits-4003). Every page is redacted here as well.
+// lease has a container, else the log stored when it ended (qits-4008; a
+// step from before keeps only a failure's tail), paged by storedCursor and
+// read from its start for any other cursor: a lease's cursor is no
+// position in the stored log, and a reader that paged the lease until it
+// ended must still be answered how it ended (qits-4003). Every page is
+// redacted here as well.
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -307,10 +353,22 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return LogPage{}, err
 	}
 	stored := func() (LogPage, error) {
-		if run.LogTail == nil {
+		from, _ := StoredCursor(after)
+		whole, err := s.queries().GetStepLog(ctx, run.ID)
+		switch {
+		case err == nil:
+			return storedPage(run.ID, whole.Text, whole.Cut, from), nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return LogPage{}, err
+		case run.LogTail == nil:
 			return LogPage{StepRunID: run.ID, Source: "STORED"}, nil
 		}
-		return LogPage{StepRunID: run.ID, Text: *run.LogTail, Truncated: logCut(*run.LogTail), Source: "STORED"}, nil
+		// A step that ended before qits-4008: the tail kept when it failed.
+		return storedPage(run.ID, *run.LogTail, logCut(*run.LogTail), from), nil
+	}
+	if _, ok := StoredCursor(after); ok {
+		// A reader paging the stored log: the container is gone.
+		return stored()
 	}
 	if run.LeaseID == nil {
 		if run.State == StepQueued || run.State == StepStarting {

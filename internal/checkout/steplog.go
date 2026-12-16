@@ -23,6 +23,32 @@ const (
 	failedLogMarks = 128 << 10
 )
 
+// What every step that ended with an exit code keeps of its log
+// (qits-4008), whatever its verdict: whole up to maxWholeLog; past that its
+// first wholeLogHead bytes, its error lines and its last wholeLogTail bytes,
+// as a failed step's is kept. The service reads at most maxLogPages pages
+// from the start, so a longer log's middle is never read: its end is read
+// by seeking to it (wholeLogTail of it).
+const (
+	maxWholeLog   = 8 << 20
+	wholeLogTail  = 2 << 20
+	wholeLogHead  = maxWholeLog - wholeLogTail
+	wholeLogMarks = 512 << 10
+)
+
+// keepBounds are what a logKeeper keeps: the head's, the tail's and the
+// error lines' bytes. The zero value is a failed step's (failedLog*).
+type keepBounds struct{ head, tail, marks int }
+
+var wholeBounds = keepBounds{head: wholeLogHead, tail: wholeLogTail, marks: wholeLogMarks}
+
+func (b keepBounds) or() keepBounds {
+	if b == (keepBounds{}) {
+		return keepBounds{head: failedLogHead, tail: failedLogTail, marks: failedLogMarks}
+	}
+	return b
+}
+
 // errorMarks are the lines of a failed log kept wherever they sit: Maven's
 // errors and its surefire summary, go test's failures and a panic.
 var errorMarks = regexp.MustCompile(`\[ERROR\]|Tests run:.*Failures|BUILD FAILURE|--- FAIL|FAIL\t|panic:`)
@@ -47,6 +73,8 @@ func linesCut(n int) string {
 // logKeeper takes a log as it is read, page by page, and keeps what a
 // failed step stores of it; it holds no more than that at any time.
 type logKeeper struct {
+	// bounds are what it keeps; zero: a failed step's.
+	bounds    keepBounds
 	partial   string
 	head      []string
 	headBytes int
@@ -77,16 +105,16 @@ func (k *logKeeper) write(text string) {
 	}
 	// A line longer than the tail is kept in pieces, so nothing held grows
 	// past its bound.
-	for len(text) > failedLogTail {
-		k.add(text[:failedLogTail])
-		text = text[failedLogTail:]
+	for tail := k.bounds.or().tail; len(text) > tail; {
+		k.add(text[:tail])
+		text = text[tail:]
 	}
 	k.partial = text
 }
 
 func (k *logKeeper) add(line string) {
 	if !k.headFull {
-		if k.headBytes+len(line)+1 <= failedLogHead {
+		if k.headBytes+len(line)+1 <= k.bounds.or().head {
 			k.head = append(k.head, line)
 			k.headBytes += len(line) + 1
 			return
@@ -95,7 +123,7 @@ func (k *logKeeper) add(line string) {
 	}
 	k.tail = append(k.tail, line)
 	k.tailBytes += len(line) + 1
-	for k.tailBytes > failedLogTail && len(k.tail)-k.tailStart > 1 {
+	for k.tailBytes > k.bounds.or().tail && len(k.tail)-k.tailStart > 1 {
 		old := k.tail[k.tailStart]
 		k.tail[k.tailStart] = ""
 		k.tailStart++
@@ -110,7 +138,7 @@ func (k *logKeeper) add(line string) {
 
 // drop takes a line that falls out between the head and the tail.
 func (k *logKeeper) drop(line string) {
-	if errorMarks.MatchString(line) && k.marksBytes+len(line)+1 <= failedLogMarks {
+	if errorMarks.MatchString(line) && k.marksBytes+len(line)+1 <= k.bounds.or().marks {
 		k.flushCut()
 		k.middle = append(k.middle, line)
 		k.marksBytes += len(line) + 1
@@ -170,4 +198,7 @@ type stepLog struct {
 	Cut bool
 	// Kept is what a failed step stores of the log (logKeeper).
 	Kept string
+	// Whole is what every step that ended stores of it (qits-4008): whole
+	// up to maxWholeLog (logKeeper with wholeBounds).
+	Whole string
 }

@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // View is a request's standing checkout: its volume and its worktrees.
@@ -133,14 +136,19 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 }
 
 // PipelineView is one pipeline of a request: one move of a worktree, its
-// jobs in order, each with its steps in order (qits-3601).
+// jobs in order, each with its steps in order (qits-3601). It names its
+// worktree (qits-4009): its kind, its name, and its label, an automation's
+// label (CLI tapes) or else the name.
 type PipelineView struct {
-	ID         int64     `json:"id"`
-	WorktreeID int64     `json:"worktreeId"`
-	Generation int64     `json:"generation"`
-	Sha        string    `json:"sha"`
-	CreatedAt  time.Time `json:"createdAt"`
-	Jobs       []JobView `json:"jobs"`
+	ID            int64     `json:"id"`
+	WorktreeID    int64     `json:"worktreeId"`
+	WorktreeKind  string    `json:"worktreeKind"`
+	WorktreeName  string    `json:"worktreeName"`
+	WorktreeLabel string    `json:"worktreeLabel"`
+	Generation    int64     `json:"generation"`
+	Sha           string    `json:"sha"`
+	CreatedAt     time.Time `json:"createdAt"`
+	Jobs          []JobView `json:"jobs"`
 }
 
 // JobView is a run of consecutive steps in one place: PREPARER, the
@@ -168,6 +176,14 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 	if err != nil {
 		return nil, err
 	}
+	worktrees, err := q.ListWorktrees(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	byWorktree := make(map[int64]store.ReleaseWorktree, len(worktrees))
+	for _, w := range worktrees {
+		byWorktree[w.ID] = w
+	}
 	byJob := map[int64][]StepView{}
 	for i := len(steps) - 1; i >= 0; i-- {
 		if j := steps[i].JobID; j != nil {
@@ -188,7 +204,20 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 		if js == nil {
 			js = []JobView{}
 		}
-		out = append(out, PipelineView{ID: p.ID, WorktreeID: p.WorktreeID, Generation: p.Generation, Sha: p.Sha, CreatedAt: p.CreatedAt, Jobs: js})
+		w := byWorktree[p.WorktreeID]
+		out = append(out, PipelineView{ID: p.ID, WorktreeID: p.WorktreeID, WorktreeKind: w.Kind, WorktreeName: w.Name,
+			WorktreeLabel: worktreeLabel(w), Generation: p.Generation, Sha: p.Sha, CreatedAt: p.CreatedAt, Jobs: js})
 	}
 	return out, nil
+}
+
+// worktreeLabel is what a person calls a worktree: an automation's label,
+// else its name.
+func worktreeLabel(w store.ReleaseWorktree) string {
+	if w.Kind == KindAutomation {
+		if k, ok := automations.KindOf(w.Name); ok && k.Label != "" {
+			return k.Label
+		}
+	}
+	return w.Name
 }

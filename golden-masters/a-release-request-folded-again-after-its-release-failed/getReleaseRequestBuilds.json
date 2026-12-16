@@ -36,6 +36,9 @@
         {
           "id": 1,
           "worktreeId": 11,
+          "worktreeKind": "FOLD",
+          "worktreeName": "rel/csa-rr-1/fold",
+          "worktreeLabel": "rel/csa-rr-1/fold",
           "generation": 2,
           "sha": "0000000000000000000000000000000000000001",
           "createdAt": "2026-01-01T00:00:00Z",
@@ -203,6 +206,9 @@
         {
           "id": 2,
           "worktreeId": 11,
+          "worktreeKind": "FOLD",
+          "worktreeName": "rel/csa-rr-1/fold",
+          "worktreeLabel": "rel/csa-rr-1/fold",
           "generation": 1,
           "sha": "0000000000000000000000000000000000000002",
           "createdAt": "2026-01-01T00:00:00Z",

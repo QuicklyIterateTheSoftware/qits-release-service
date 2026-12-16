@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // mavenLog is a failed Maven build: info lines, then the surefire summary
@@ -107,5 +109,20 @@ func TestAFailedLogSaysWhatWasNotRead(t *testing.T) {
 	// Output that merely mentions the words is no cut line.
 	if logCut("echo '… [qits-release: 3 lines cut here] …'\n") {
 		t.Fatal("a quoted cut line reads as a cut")
+	}
+}
+
+// A worktree is called by an automation's label, else by its name
+// (qits-4009).
+func TestAWorktreesLabel(t *testing.T) {
+	for _, c := range []struct{ kind, name, want string }{
+		{KindAutomation, "cli-tapes", "CLI tapes"},
+		{KindAutomation, "no-such-kind", "no-such-kind"},
+		{KindFold, "rel/ci-rr-1/fold", "rel/ci-rr-1/fold"},
+		{KindRelease, "2026.1216.1", "2026.1216.1"},
+	} {
+		if got := worktreeLabel(store.ReleaseWorktree{Kind: c.kind, Name: c.name}); got != c.want {
+			t.Errorf("%s %s: %q", c.kind, c.name, got)
+		}
 	}
 }

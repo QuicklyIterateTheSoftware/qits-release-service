@@ -3,5 +3,6 @@
   "text": "2026-01-01T00:00:00Z > npm test\n2026-01-01T00:00:00Z Killed\n",
   "truncated": false,
   "next": "",
-  "source": "STORED"
+  "source": "STORED",
+  "cut": false
 }

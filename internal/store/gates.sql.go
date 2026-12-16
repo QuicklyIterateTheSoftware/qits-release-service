@@ -35,6 +35,22 @@ func (q *Queries) GetGate(ctx context.Context, arg GetGateParams) (ReleaseGate, 
 	return i, err
 }
 
+const getStepLog = `-- name: GetStepLog :one
+select text, cut from release_step_log where step_run_id = $1
+`
+
+type GetStepLogRow struct {
+	Text string
+	Cut  bool
+}
+
+func (q *Queries) GetStepLog(ctx context.Context, stepRunID int64) (GetStepLogRow, error) {
+	row := q.db.QueryRow(ctx, getStepLog, stepRunID)
+	var i GetStepLogRow
+	err := row.Scan(&i.Text, &i.Cut)
+	return i, err
+}
+
 const getVerdict = `-- name: GetVerdict :one
 select request_id, sha, state, reason, step_run_id, detail, created_at, updated_at from release_build_verdict where request_id = $1 and sha = $2
 `
@@ -846,6 +862,28 @@ type SetStepFailureParams struct {
 
 func (q *Queries) SetStepFailure(ctx context.Context, arg SetStepFailureParams) error {
 	_, err := q.db.Exec(ctx, setStepFailure, arg.ID, arg.Failure)
+	return err
+}
+
+const setStepLog = `-- name: SetStepLog :exec
+insert into release_step_log (step_run_id, text, cut, stored_at) values ($1, $2, $3, $4)
+on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at
+`
+
+type SetStepLogParams struct {
+	StepRunID int64
+	Text      string
+	Cut       bool
+	StoredAt  time.Time
+}
+
+func (q *Queries) SetStepLog(ctx context.Context, arg SetStepLogParams) error {
+	_, err := q.db.Exec(ctx, setStepLog,
+		arg.StepRunID,
+		arg.Text,
+		arg.Cut,
+		arg.StoredAt,
+	)
 	return err
 }
 

@@ -130,3 +130,10 @@ select * from release_step_run
 where worktree_id = @worktree_id and phase = @phase and step = @step and owner = @owner and id <> @id
 order by id
 limit 200;
+
+-- name: SetStepLog :exec
+insert into release_step_log (step_run_id, text, cut, stored_at) values ($1, $2, $3, $4)
+on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at;
+
+-- name: GetStepLog :one
+select text, cut from release_step_log where step_run_id = $1;
