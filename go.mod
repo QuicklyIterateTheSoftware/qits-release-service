@@ -11,13 +11,13 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261213.221827
 	qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021
-	qits.wohlben.eu/qits-eventstream-golib v0.20261209.153558
+	qits.wohlben.eu/qits-eventstream-golib v0.20261216.123852
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261215.14125
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261215.110042
-	qits.wohlben.eu/qits-integrations-golib v0.20261215.10913
+	qits.wohlben.eu/qits-integrations-golib v0.20261216.125257
 	qits.wohlben.eu/qits-projects-golden-masters v0.20261209.200940
 	qits.wohlben.eu/qits-system-golden-masters v0.20261216.100435
-	qits.wohlben.eu/qits-system-golib v0.20261215.230816
+	qits.wohlben.eu/qits-system-golib v0.20261216.120043
 )
 
 require (
