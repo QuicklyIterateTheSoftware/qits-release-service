@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -246,6 +248,29 @@ func TestIdp(t *testing.T) {
 	}
 	if code := call(other.Mint(t, "qits:agent")); code != http.StatusUnauthorized {
 		t.Errorf("another idp's bearer: %d", code)
+	}
+}
+
+// A closed idp keeps its port and answers no call: a port it gave back
+// could be bound by another test's server, whose 401 would read as idp's
+// (qits-3976, TestDirectIngressAnswers503WhileIdpIsAway).
+func TestAClosedIdpKeepsItsPortAndAnswersNothing(t *testing.T) {
+	idp := NewIdp(t)
+	u, err := url.Parse(idp.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp.Close()
+	if l, err := net.Listen("tcp", u.Host); err == nil {
+		l.Close()
+		t.Fatalf("the closed idp gave its port %s back", u.Host)
+	}
+	for _, path := range []string{"/.well-known/openid-configuration", "/token", "/api/tokens/introspect"} {
+		res, err := http.Post(idp.URL+path, "application/x-www-form-urlencoded", strings.NewReader("grant_type=client_credentials"))
+		if err == nil {
+			res.Body.Close()
+			t.Fatalf("%s: the closed idp answered %d", path, res.StatusCode)
+		}
 	}
 }
 
