@@ -726,7 +726,7 @@ func (f *Fake) page(log, after string) (target.LogPage, error) {
 	if after != "" {
 		n, err := strconv.Atoi(after)
 		if err != nil || n < 0 {
-			return target.LogPage{}, fmt.Errorf("%q is no log cursor", after)
+			return target.LogPage{}, fmt.Errorf("%w: %q is no byte offset", target.ErrBadCursor, after)
 		}
 		off = n
 	}

@@ -567,7 +567,7 @@ func (t *Target) Log(ctx context.Context, containerID, id, after string) (target
 	if after != "" {
 		n, err := strconv.ParseInt(after, 10, 64)
 		if err != nil || n < 0 {
-			return target.LogPage{}, fmt.Errorf("%q is no log cursor", after)
+			return target.LogPage{}, fmt.Errorf("%w: %q is no byte offset", target.ErrBadCursor, after)
 		}
 		cursor = n
 	}

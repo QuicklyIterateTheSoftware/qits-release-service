@@ -369,14 +369,17 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
 	}
+	// after is the next of the page before, as that page answered it: a
+	// byte offset for a command's log, an RFC 3339 instant for a lease's
+	// own (qits-3990).
 	after := r.URL.Query().Get("after")
-	if after != "" {
-		if _, err := time.Parse(time.RFC3339Nano, after); err != nil {
-			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: "after is an RFC 3339 instant, the next of the page before."}
-		}
+	if after != "" && !logCursor(after) {
+		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	}
 	p, err := h.c.StepLog(r.Context(), v.ID, id, after)
 	switch {
+	case errors.Is(err, checkout.ErrBadCursor):
+		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	case errors.Is(err, checkout.ErrNoStep):
 		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
 	case errors.Is(err, checkout.ErrNoLogYet):
@@ -387,6 +390,19 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: "The step's log cannot be read from qits-system now; ask again shortly."}
 	}
 	return http.StatusOK, p, nil
+}
+
+// badCursor refuses an after that is no cursor of the step's log.
+const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own."
+
+// logCursor says whether after has the form of a step log's cursor: a
+// non-negative byte offset or an RFC 3339 instant.
+func logCursor(after string) bool {
+	if n, err := strconv.ParseInt(after, 10, 64); err == nil {
+		return n >= 0
+	}
+	_, err := time.Parse(time.RFC3339Nano, after)
+	return err == nil
 }
 
 func text(p *string) string {

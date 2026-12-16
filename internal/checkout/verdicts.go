@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 // verdicts stores the build verdict of every fold commit from the steps of
@@ -283,9 +284,15 @@ var ErrNoStep = errors.New("the request has no such step run")
 // ErrNoLogYet says the step has no log to read yet: it waits for its lease.
 var ErrNoLogYet = errors.New("the step has no log yet")
 
-// StepLog reads one page of a step run's log after the instant after: from
-// qits-system while its lease has a container, else the tail stored when
-// it failed. Every page is redacted here as well.
+// ErrBadCursor says after is not a cursor of the step's log: a command's
+// log pages by byte offset, a lease's own (an image build) by RFC 3339
+// instant. Each page's Next is its source's own cursor (qits-3990).
+var ErrBadCursor = errors.New("after is not a cursor of the step's log")
+
+// StepLog reads one page of a step run's log after the cursor after, the
+// Next of the page before ("" from the start): from qits-system while its
+// lease has a container, else the tail stored when it failed. Every page
+// is redacted here as well.
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -313,6 +320,8 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return LogPage{}, ErrNoLogYet
 	case errors.Is(err, system.ErrNoLog):
 		return stored()
+	case errors.Is(err, target.ErrBadCursor) || errors.Is(err, system.ErrBadCursor):
+		return LogPage{}, fmt.Errorf("%w: %v", ErrBadCursor, err)
 	case err != nil:
 		return LogPage{}, err
 	}

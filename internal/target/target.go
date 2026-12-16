@@ -41,6 +41,10 @@ const (
 // ErrNotFound: no such container or exec of this service.
 var ErrNotFound = errors.New("target: no such container or exec")
 
+// ErrBadCursor: a log page asked after a cursor that is not this log's kind
+// (a command's log pages by byte offset, qits-3990).
+var ErrBadCursor = errors.New("target: no cursor of this log")
+
 // ErrBusy: the container runs as many commands as it may, or one for that
 // request already; the command waits and is run again later.
 var ErrBusy = errors.New("target: the container runs as many commands as it may")

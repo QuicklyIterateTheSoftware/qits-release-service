@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -134,6 +135,24 @@ func TestTheGateAPIs(t *testing.T) {
 	if code, body = sys.do("GET", path+"?after=yesterday", ""); code != http.StatusBadRequest {
 		t.Fatalf("%d %v", code, body)
 	}
+	if code, body = sys.do("GET", path+"?after=-1", ""); code != http.StatusBadRequest {
+		t.Fatalf("%d %v", code, body)
+	}
+	// qits-3990: a command's log pages by byte offset; its next is the
+	// after of the next page, to the last, as a lease's instant is.
+	l.page = system.LogPage{Text: "two\n", Next: ""}
+	for _, after := range []string{"262078", "2026-12-08T10:00:00.5Z"} {
+		if code, body = sys.do("GET", path+"?after="+after, ""); code != http.StatusOK || body["text"] != "two\n" || body["next"] != "" {
+			t.Fatalf("after %s: %d %v", after, code, body)
+		}
+	}
+	// A cursor of the other kind is the caller's 400, not a log that
+	// cannot be read.
+	l.err = fmt.Errorf("%w: 400", system.ErrBadCursor)
+	if code, body = sys.do("GET", path+"?after=2026-12-08T10:00:00Z", ""); code != http.StatusBadRequest {
+		t.Fatalf("%d %v", code, body)
+	}
+	l.err = nil
 	if code, body = sys.do("GET", base+"/ci-rr-1/steps/x/log", ""); code != http.StatusNotFound {
 		t.Fatalf("%d %v", code, body)
 	}

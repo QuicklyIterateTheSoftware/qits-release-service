@@ -137,6 +137,10 @@ type System interface {
 // them apart by the lease's state (ticket qits-3497).
 var ErrNoLog = errors.New("system: qits-system has no step log for the lease")
 
+// ErrBadCursor is qits-system's 400 to a log page: its after is not an
+// RFC 3339 instant, the cursor a lease's own log pages by (qits-3990).
+var ErrBadCursor = errors.New("system: qits-system reads no such log cursor")
+
 // Exists says whether err is qits-system's refusal of a second live lease
 // for one owner ref.
 func Exists(err error) bool { return leases.HasCode(err, leases.CodeLeaseExists) }
@@ -348,6 +352,9 @@ func (c *Client) LogPage(ctx context.Context, id, after string) (LogPage, error)
 	p, err := logs.LeaseLogPage(ctx, id, after)
 	if errors.Is(err, leases.ErrNoStepLog) {
 		return LogPage{}, fmt.Errorf("%w: %v", ErrNoLog, err)
+	}
+	if r, ok := leases.AsRefused(err); ok && r.Status == http.StatusBadRequest {
+		return LogPage{}, fmt.Errorf("%w: %v", ErrBadCursor, err)
 	}
 	if err != nil {
 		return LogPage{}, err
