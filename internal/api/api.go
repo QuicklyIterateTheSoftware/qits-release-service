@@ -173,6 +173,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController", []Route{
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests", Roles: callers, Task: taskRequests},
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests/{ref}", Roles: callers, Task: taskRequests},
+	// Each repository's last release request (new with qits-4011): what a
+	// repository's card shows, without the project's whole history.
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/last-releases", Roles: callers, Task: taskRequests},
 	// The project's step runs in execution order, and one of them (new
 	// with qits-3953): the request reads' roles.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps", Roles: callers, Task: taskQueue},

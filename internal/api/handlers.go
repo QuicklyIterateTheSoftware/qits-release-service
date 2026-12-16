@@ -58,6 +58,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"PUT " + request + "/{requestId}/threads/{threadId}/resolved":               h.serve(h.resolved),
 		"GET " + Prefix + "/projects/{projectId}/release-requests":                  h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
+		"GET " + Prefix + "/projects/{projectId}/last-releases":                     h.serve(h.projectLastReleases),
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 	}
 	h.stepRoutes(m)
@@ -422,6 +423,11 @@ type stepsBody struct {
 
 func (h handlers) projectList(r *http.Request) (int, any, error) {
 	v, err := h.s.ListProject(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("state"))
+	return http.StatusOK, many{v}, err
+}
+
+func (h handlers) projectLastReleases(r *http.Request) (int, any, error) {
+	v, err := h.s.LastReleases(r.Context(), r.PathValue("projectId"))
 	return http.StatusOK, many{v}, err
 }
 

@@ -41,6 +41,14 @@ select * from release_request
 where project_id = @project::text or project_slug = @project::text
 order by updated_at desc, id;
 
+-- name: ListProjectLastReleases :many
+-- Each repository's last release request (qits-4011): its newest request in
+-- an open state, else its newest released one that carries a version.
+select distinct on (repo_id) * from release_request
+where (project_id = @project::text or project_slug = @project::text)
+  and (state = any(@open::text[]) or (state = any(@released::text[]) and version is not null))
+order by repo_id, state = any(@open::text[]) desc, created_at desc, id desc;
+
 -- name: ListRequestsInStates :many
 -- A repository's requests in the given states, oldest first.
 select * from release_request

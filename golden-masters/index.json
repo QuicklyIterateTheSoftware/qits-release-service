@@ -446,6 +446,34 @@
           }
         },
         {
+          "operationId": "listProjectLastReleases",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/last-releases",
+          "status": 200,
+          "file": "a-project-with-a-finalized-release-request/listProjectLastReleases.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].projectId",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].approvedAt",
+              "$.requests[*].approvalRequirements[*].satisfiedBy.at",
+              "$.requests[*].mergedToMainAt",
+              "$.requests[*].release.taggedAt",
+              "$.requests[*].release.mergedAt",
+              "$.requests[*].release.createdAt",
+              "$.requests[*].release.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listRepositoryReleaseRequests",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests",

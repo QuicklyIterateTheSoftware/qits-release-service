@@ -318,6 +318,20 @@ func (s *Service) ListProject(ctx context.Context, project, state string) ([]Vie
 	return views, err
 }
 
+// LastReleases reads each repository's last release request in a project
+// (its id or slug; qits-4011): its newest open request, else its newest
+// RELEASED or FINALIZED one with a version. A repository with neither is
+// not listed. It is what a repository's card shows, without reading the
+// project's whole history.
+func (s *Service) LastReleases(ctx context.Context, project string) ([]View, error) {
+	rows, err := s.queries().ListProjectLastReleases(ctx, store.ListProjectLastReleasesParams{
+		Project: project, Open: OpenStates, Released: []string{Released, Finalized}})
+	if err != nil {
+		return nil, err
+	}
+	return s.render(ctx, s.queries(), rows, false)
+}
+
 func stateFilter(state string) (states []string, recentFinalized bool, err error) {
 	switch w := strings.ToUpper(strings.TrimSpace(state)); {
 	case w == "":
