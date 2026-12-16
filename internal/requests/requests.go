@@ -103,6 +103,8 @@ type Githost interface {
 	Merge(ctx context.Context, repoID string, m githost.Merge) (githost.MergeResult, error)
 	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+	// ChangesFrom is Changes from its offset-th file on (qits-4002).
+	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error)
 	Diff(ctx context.Context, repoID, commit, base, path string) (githost.FileDiff, error)
 	// DiffFrom is Diff of a file that was oldPath in base (qits-3639).
 	DiffFrom(ctx context.Context, repoID, commit, base, path, oldPath string) (githost.FileDiff, error)

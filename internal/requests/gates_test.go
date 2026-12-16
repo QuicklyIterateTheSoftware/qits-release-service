@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -365,6 +366,55 @@ func TestRequirementsOfTheChanges(t *testing.T) {
 	if v, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, tester); err != nil || v.State != requests.Ready {
 		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
 	}
+}
+
+// A fold past the githost's page is judged by every path (qits-4002,
+// qlana-rr-52): no .config/qits/ or golden-masters/ path, no requirement
+// for either, and the automations read every changed path. A githost that
+// cannot page still fails closed.
+func TestRequirementsOfAFoldPastOnePage(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	seen := &changedPaths{}
+	s.Automations = seen
+	gh.ChangesPage(2)
+	files := []string{"a.png", "b.png", "c.png", "d.png", "e.png"}
+	gh.PushFiles(repo, "ticket/qits-1", files...)
+	v := open(t, s, "ticket/qits-1").Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if len(v.ApprovalRequirements) != 0 {
+		t.Fatalf("%+v", v.ApprovalRequirements)
+	}
+	if !slices.Equal(seen.paths, files) {
+		t.Fatalf("the automations read %v", seen.paths)
+	}
+
+	// A githost older than qits-4002 answers the first page again.
+	gh.ChangesPage(0)
+	gh.Answer(testkit.ReadChanges, http.StatusOK, map[string]any{
+		"files": []githost.FileChange{{Path: "a.png", ChangeType: "ADDED"}}, "truncated": true, "total": 5,
+	})
+	gh.SetFile(repo, "x", "")
+	w := refold(t, s, gh, v, "ticket/qits-1")
+	verdict(t, s, w, requests.VerdictGreen, "")
+	w = evaluate(t, s, w)
+	if len(w.ApprovalRequirements) != 2 || w.ApprovalRequirements[0].ID != "config-directory" ||
+		!slices.Equal(w.ApprovalRequirements[0].Detail, []string{"(the list of changes is cut off)"}) ||
+		w.ApprovalRequirements[1].ID != "contract:qits-ci-service" {
+		t.Fatalf("%+v", w.ApprovalRequirements)
+	}
+}
+
+// changedPaths records the paths the automations are asked about.
+type changedPaths struct{ paths []string }
+
+func (c *changedPaths) Gate(context.Context, store.ReleaseRequest, string) (requests.Gate, error) {
+	return requests.Gate{State: requests.GatePassed}, nil
+}
+
+func (c *changedPaths) Requirements(_ context.Context, _ store.ReleaseRequest, _ string, changed []string) ([]requests.Requirement, error) {
+	c.paths = slices.Clone(changed)
+	return nil, nil
 }
 
 // ExcludesAuthors stops an agent from approving its own branch while

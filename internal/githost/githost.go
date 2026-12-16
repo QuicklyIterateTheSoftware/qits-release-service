@@ -600,6 +600,53 @@ func (c *Client) ChangesFrom(ctx context.Context, repoID, commit, base string, o
 	return out, c.read(ctx, c.commitPath(repoID, commit, "/changes", q), &out)
 }
 
+// ChangesReader reads a commit's changes page by page. *Client is one.
+type ChangesReader interface {
+	Changes(ctx context.Context, repoID, commit, base string) (Changes, error)
+	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (Changes, error)
+}
+
+// maxChangePages bounds AllChanges: 100 pages of the githost's 2000 files.
+const maxChangePages = 100
+
+// AllChanges reads every page of commit's changes against base
+// (qits-4002): the githost answers at most 2000 files a page, and a
+// screenshot-baselines commit of the landing app changes more than 7000.
+// The answer stays Truncated when a page brings a path already read (a
+// githost older than qits-4002 ignores the offset and answers the first
+// page again) or the pages run out.
+func AllChanges(ctx context.Context, gh ChangesReader, repoID, commit, base string) (Changes, error) {
+	all, err := gh.Changes(ctx, repoID, commit, base)
+	if err != nil {
+		return all, err
+	}
+	seen := make(map[string]bool, len(all.Files))
+	for _, f := range all.Files {
+		seen[f.Path] = true
+	}
+	for range maxChangePages {
+		if !all.Truncated {
+			return all, nil
+		}
+		page, err := gh.ChangesFrom(ctx, repoID, commit, base, len(all.Files))
+		if err != nil {
+			return all, err
+		}
+		if len(page.Files) == 0 {
+			return all, nil
+		}
+		for _, f := range page.Files {
+			if seen[f.Path] {
+				return all, nil
+			}
+			seen[f.Path] = true
+		}
+		all.Files = append(all.Files, page.Files...)
+		all.Truncated = page.Truncated
+	}
+	return all, nil
+}
+
 // Diff reads the patch of path in commit against base.
 func (c *Client) Diff(ctx context.Context, repoID, commit, base, path string) (FileDiff, error) {
 	return c.DiffFrom(ctx, repoID, commit, base, path, "")

@@ -124,7 +124,10 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 	if err != nil {
 		return nil, fmt.Errorf("%w: the base of %s: %v", ErrGithost, short(sha), err)
 	}
-	changes, err := s.Githost.Changes(ctx, r.RepoID, sha, base.SHA)
+	// Every page (qits-4002): a fold past the githost's 2000 files is
+	// judged by all of its paths, not by the first page with the rest
+	// read as "cut off".
+	changes, err := githost.AllChanges(ctx, s.Githost, r.RepoID, sha, base.SHA)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the changes of %s: %v", ErrGithost, short(sha), err)
 	}

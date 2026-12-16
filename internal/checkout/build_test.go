@@ -242,6 +242,9 @@ func (reqGithost) Merge(context.Context, string, githost.Merge) (githost.MergeRe
 func (reqGithost) Log(context.Context, string, string, string) (githost.Log, error) {
 	return githost.Log{}, errNotHere
 }
+func (reqGithost) ChangesFrom(context.Context, string, string, string, int) (githost.Changes, error) {
+	return githost.Changes{}, errNotHere
+}
 func (reqGithost) Diff(context.Context, string, string, string, string) (githost.FileDiff, error) {
 	return githost.FileDiff{}, errNotHere
 }

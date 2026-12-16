@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,7 @@ type Githost struct {
 	deleted   []string                     // the branches deleted, repo/branch
 	tags      map[string]map[string]string // repo → tag → commit
 	committed map[string]map[string]string // commit → the files a commit API call wrote
+	page      int                          // files a changes read answers; 0: every file
 }
 
 // commit is one commit of the fake's graph.
@@ -244,6 +246,14 @@ func (g *Githost) Answer(read string, status int, body any) {
 		return
 	}
 	g.overrides[read] = override{status, body}
+}
+
+// ChangesPage caps a changes read at n files a page, as the githost caps
+// it at 2000; offset skips files, as qits-4002 does. 0 lifts the cap.
+func (g *Githost) ChangesPage(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.page = n
 }
 
 // Merges are the merges asked so far.
@@ -546,8 +556,14 @@ func (g *Githost) changes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(files, func(a, b githost.FileChange) int { return strings.Compare(a.Path, b.Path) })
+	total, truncated := len(files), false
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	files = files[min(offset, len(files)):]
+	if g.page > 0 && len(files) > g.page {
+		files, truncated = files[:g.page], true
+	}
 	answer(w, http.StatusOK, map[string]any{"commit": r.PathValue("sha"), "parent": r.URL.Query().Get("parent"),
-		"files": files, "truncated": false, "total": len(files)})
+		"files": files, "truncated": truncated, "total": total})
 }
 
 func (g *Githost) diff(w http.ResponseWriter, r *http.Request) {
