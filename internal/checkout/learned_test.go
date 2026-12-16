@@ -30,12 +30,14 @@ func TestLearnedIsThePeakPlusAMarginCappedByTheDeclaredFigure(t *testing.T) {
 		want     int
 	}{
 		{"no history asks what it declares", 6000, nil, 6000},
-		{"two runs are not enough", 6000, rows(532, 600), 6000},
+		{"one run is enough (qits-4007)", 6000, rows(532), 832},
 		{"the most of three, at least 256 MB more, by 64 MB", 6000, rows(532, 600, 500), 896},
 		{"a quarter more of a big peak", 6000, rows(1900, 1945, 1800), 2432},
 		{"never more than declared", 6000, rows(5500, 5000, 5200), 6000},
 		{"only the newest ten count", 6000,
 			append(rows(500, 500, 500, 500, 500, 500, 500, 500, 500, 500), rows(5000)...), 768},
+		{"a full window leaves out its one highest peak", 6000,
+			rows(500, 500, 500, 5000, 500, 500, 500, 500, 500, 500), 768},
 		{"a declared 0 stays 0", 0, rows(500, 500, 500), 0},
 	}
 	for _, c := range cases {
@@ -47,6 +49,65 @@ func TestLearnedIsThePeakPlusAMarginCappedByTheDeclaredFigure(t *testing.T) {
 	killed[0] = store.ListStepMemoryRow{PeakMb: 700, LimitMb: 896, OomKilled: true}
 	if got := checkout.Learned(6000, killed); got <= 896 || got > 6000 {
 		t.Errorf("a kill at 896 MB raises the figure above it: %d", got)
+	}
+}
+
+// killedAt is a command that ran out of memory under limit MB.
+func killedAt(limit int32) store.ListStepMemoryRow {
+	return store.ListStepMemoryRow{PeakMb: limit, LimitMb: limit, OomKilled: true}
+}
+
+// qits-4007, from the live peaks of 2026-12-16: golden-recordings-maven of
+// qits-toggles-service and qits-platform-access-monorepo peaked at 2038 and
+// 2353 MB, and held 3328 and 3200 MB. One kill raises the figure for the
+// next few runs only; the run again at the declared figure teaches nothing
+// (verdict), as the JVM fills what it is given there (5440 MB of 6000 for
+// qits-deployments-service).
+func TestOneKillRaisesTheFigureForAFewRunsOnly(t *testing.T) {
+	clean := rows(2038, 2353, 2100, 1980, 2290, 2210, 2050, 2353, 2120)
+	before := checkout.Learned(6000, clean)
+	if before != 2944 {
+		t.Fatalf("the clean peaks ask %d MB, not 2353 MB and a quarter more", before)
+	}
+	history := append([]store.ListStepMemoryRow{killedAt(2944)}, clean...)
+	raised := checkout.Learned(6000, history)
+	if raised != 4608 {
+		t.Fatalf("one kill at 2944 MB raises the figure to 4608 MB, a quarter more twice: %d", raised)
+	}
+	for n := 1; n <= 8; n++ {
+		history = append(rows(2300), history...)
+		got := checkout.Learned(6000, history)
+		switch {
+		case n < checkout.LearnRaiseRuns && got != raised:
+			t.Fatalf("after %d clean runs the kill still raises the figure: %d, want %d", n, got, raised)
+		case n >= checkout.LearnRaiseRuns && got > before:
+			t.Fatalf("after %d clean runs the figure is back at the clean peaks' %d MB or less: %d", n, before, got)
+		}
+	}
+}
+
+// A kill at the declared figure (or an out-of-memory line the retry at it
+// printed too) asks the declared figure for the next few runs, then the
+// clean peaks again: before qits-4007 it held the step at its declared
+// figure for ten runs.
+func TestAKillAtTheDeclaredFigureDoesNotPinIt(t *testing.T) {
+	history := append([]store.ListStepMemoryRow{killedAt(6000)}, rows(2038, 2353, 2100)...)
+	if got := checkout.Learned(6000, history); got != 6000 {
+		t.Fatalf("right after a kill at 6000 MB it asks 6000 MB: %d", got)
+	}
+	for range checkout.LearnRaiseRuns - 1 {
+		history = append(rows(2300), history...)
+	}
+	if got := checkout.Learned(6000, history); got != 6000 {
+		t.Fatalf("the kill is still among the newest %d runs: %d", checkout.LearnRaiseRuns, got)
+	}
+	history = append(rows(2300), history...)
+	if got := checkout.Learned(6000, history); got != 2944 {
+		t.Fatalf("%d clean runs later it asks the clean peaks' 2944 MB: %d", checkout.LearnRaiseRuns, got)
+	}
+	// A step that only ever ran out of memory knows no peak: it asks what it declares.
+	if got := checkout.Learned(6000, []store.ListStepMemoryRow{killedAt(2944)}); got != 6000 {
+		t.Fatalf("%d", got)
 	}
 }
 
@@ -79,7 +140,7 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	cg := fakeCgroup(t)
 	script := "set -eu\ncat <<'EOF'\nhere ) ( doc\nEOF\necho 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\nexit 3\n"
 	cmd := exec.Command("bash", "-c", checkout.Measured(script))
-	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg)
+	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(err.Error(), "exit status 3") || !strings.Contains(string(out), "here ) ( doc") {
 		t.Fatalf("%v: %s", err, out)
@@ -92,6 +153,45 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "ran" {
 		t.Fatalf("%v: %q", err, out)
+	}
+}
+
+// fakeProc writes a /proc entry for pid: its environment and its resident
+// pages.
+const fakeProc = `p() { mkdir -p "$QITS_MEMORY_PROC/$1"; printf 'HOME=/x\0%s\0' "$2" > "$QITS_MEMORY_PROC/$1/environ"; echo "9 $3 0" > "$QITS_MEMORY_PROC/$1/statm"; }
+`
+
+// qits-4007: two commands at once in one container each learned the whole
+// container's memory. Beside another measured command, a command's peak is
+// its share, by its processes' resident memory; alone, or with only
+// processes that carry no command's tag, it is the whole container.
+func TestAMeasuredCommandBesideAnotherLearnsItsShareOfTheContainer(t *testing.T) {
+	run := func(script string) int {
+		t.Helper()
+		cg := fakeCgroup(t)
+		cmd := exec.Command("bash", "-c", checkout.Measured(fakeProc+script))
+		cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		mb, ok := checkout.PeakOf(string(out))
+		if !ok {
+			t.Fatalf("no peak: %s", out)
+		}
+		return mb
+	}
+	// The container holds 2600 MiB less 100 MiB of cache; this command's
+	// processes hold 300 resident pages, the other command's 900.
+	const grow = "echo 2726297600 > \"$QITS_MEMORY_CGROUP/memory.current\"\n"
+	mine := "p 10 \"" + checkout.MemoryTagEnv + "=$" + checkout.MemoryTagEnv + "\" 200\n" +
+		"p 11 \"" + checkout.MemoryTagEnv + "=$" + checkout.MemoryTagEnv + "\" 100\n"
+	other := "p 20 " + checkout.MemoryTagEnv + "=0123456789ABCDEF 900\n"
+	if got := run(mine + other + grow); got != 625 {
+		t.Fatalf("a quarter of the container's 2500 MiB is 625, not %d", got)
+	}
+	if got := run(mine + "p 1 PATH=/bin 5000\n" + grow); got != 2500 {
+		t.Fatalf("alone it learns the whole container's 2500 MiB: %d", got)
 	}
 }
 
@@ -129,7 +229,7 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 	tgt.Capacity = 20000
 	ownVolumes(t, tgt)
 	cg := fakeCgroup(t)
-	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", learnedHeapSteps)
 	for range checkout.LearnMinRuns {
 		f.readyRequest()
@@ -200,7 +300,7 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 	tgt.Capacity = 20000
 	ownVolumes(t, tgt)
 	cg := fakeCgroup(t)
-	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", learnedSteps)
 
 	for i := range checkout.LearnMinRuns {
@@ -224,5 +324,75 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 	raised := f.testStep(f.readyRequest())
 	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 || *raised.MemoryMB >= 6000 {
 		t.Fatalf("the kill raised what it learned above 896 MB: %v", raised.MemoryMB)
+	}
+}
+
+// stepMemoryRows counts the measured commands of the step named step.
+func (f *fixture) stepMemoryRows(step string) int {
+	f.t.Helper()
+	var n int
+	if err := f.s.DB.QueryRow(f.ctx, "select count(*) from release_step_memory where step = $1", step).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+// qits-4007: a command that failed for another reason than its memory
+// (a failed test; superseded, or broken, before it built) used less than
+// the step needs: it teaches nothing.
+func TestARunThatFailedTeachesNothing(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity = 20000
+	ownVolumes(t, tgt)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release-steps.yml", learnedHeapSteps)
+	f.readyRequest()
+	if n := f.stepMemoryRows("test"); n != 1 {
+		t.Fatalf("a run that succeeded teaches once: %d", n)
+	}
+	if err := os.WriteFile(filepath.Join(cg, "fail-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := f.folded()
+	f.untilLong("the step failed", func() bool {
+		for _, s := range f.steps(r.ID) {
+			if s.Step == "test" && s.State == checkout.StepFailed {
+				return true
+			}
+		}
+		return false
+	})
+	if n := f.stepMemoryRows("test"); n != 1 {
+		t.Fatalf("the failed run taught: %d rows", n)
+	}
+}
+
+// qits-4007: a build image step that runs in its request's container is
+// measured there like any other command, and asks for what it learned: it
+// held its declared 4000 MB on every run before.
+func TestAnOwnImageBuildAsksWhatItLearned(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	fakeBuilder(t, tgt, false, 0)
+	cg := fakeCgroup(t)
+	// 700 MiB, 600 MiB less the cache.
+	if err := os.WriteFile(filepath.Join(cg, "memory.current"), []byte("734003200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
+	first := f.step(f.readyRequest(), checkout.KindFold, "build image")
+	if first.MemoryMB == nil || *first.MemoryMB != 4000 {
+		t.Fatalf("its first build asks its declared 4000 MB: %v", first.MemoryMB)
+	}
+	second := f.step(f.readyRequest(), checkout.KindFold, "build image")
+	if second.MemoryMB == nil || *second.MemoryMB != 896 {
+		t.Fatalf("after a 600 MB build it asks 896 MB: %v", second.MemoryMB)
+	}
+	if n := len(f.imageLeases()); n != 0 {
+		t.Fatalf("%d IMAGE_BUILD leases on the shared builder, want none", n)
 	}
 }

@@ -27,15 +27,19 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   request, with one worktree per source branch and one per automation.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
   memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
-- **Learned memory** (qits-3958). A step asks for what it really needs, not the worst case it
-  declares. Each command reports the most memory its container used while it ran (memory.current
-  less file cache, sampled each second; the log's last line, `qits-release: memory peak <n> MB`),
-  kept per repository and step in `release_step_memory`. After 3 measured runs a step asks for the
-  most of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares.
-  Its container's limit is that figure. A step the kernel kills under it, or one that fails with a
+- **Learned memory** (qits-3958, qits-4007). A step asks for what it really needs, not the worst
+  case it declares. Each command reports the most memory its container used while it ran
+  (memory.current less file cache, sampled each second; the log's last line, `qits-release: memory
+  peak <n> MB`), kept per repository and step in `release_step_memory`. Beside other measured
+  commands in one container, a command reports its share of it, by the resident memory of the
+  processes that carry its `QITS_RELEASE_MEMORY_TAG`. An image build in the request's container is
+  measured and sized like any other step. After 1 measured run a step asks for the 90th percentile
+  of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares. Its
+  container's limit is that figure. A step the kernel kills under it, or one that fails with a
   memory error in its log (a JVM sizes its heap from the limit: `java.lang.OutOfMemoryError`, exit
-  1; qits-3985), runs once more at its declared figure, charged to no attempt, and that raises what
-  it learns.
+  1; qits-3985), runs once more at its declared figure, charged to no attempt; the kill raises the
+  figure (as a peak of its limit plus 25%) for the step's next 5 runs. Only a run that exited 0 at
+  its learned figure, or ran out of memory, teaches.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
