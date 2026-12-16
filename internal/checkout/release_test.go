@@ -451,9 +451,9 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 	}
 }
 
-// qits-3886: a release image asks the memory its plan's build phase declares
-// for its buildkit build (a java-service's native "build image":
-// NativeImageBuildMB, or what release-steps.yml's memory: says).
+// qits-3886: a release image asks the memory its plan declares for its
+// buildkit builds (a java-service's native "build image": NativeImageBuildMB,
+// what release-steps.yml's memory: says, or an app's "export sourcemaps").
 func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 	for _, c := range []struct {
 		name, yml, steps, image string
@@ -461,12 +461,18 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 	}{
 		{"java-service", "archetype: java-service\n", "", "qits/x", checkout.NativeImageBuildMB},
 		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
+		// qits-4025: an app's source-map export builds the same Dockerfile.
+		{"app", "archetype: app\n", "", "qits/x", dsl.SourcemapsMB},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.s.Releases = tagReads{gitGithost: f.gh}
 			r := f.open(requests.Pending)
-			f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", c.yml+"artifacts:\n  - { type: docker, name: "+c.image+" }\n")
+			yml := c.yml + "artifacts:\n  - { type: docker, name: " + c.image + " }\n"
+			if c.name == "app" {
+				yml += "  - { type: docs, name: \"@sourcemaps/x\" }\n"
+			}
+			f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", yml)
 			if c.steps != "" {
 				f.repo.Commit(r.FoldBranch, ".config/qits/release-steps.yml", c.steps)
 			}
