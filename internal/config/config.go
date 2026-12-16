@@ -80,8 +80,10 @@ type Config struct {
 	PreparerExecs int
 	// OwnImageBuilds runs each image build in its request's own container
 	// with rootless BuildKit (qits-3959), and on the node's shared builder
-	// only where the container has none (QITS_RELEASE_OWN_IMAGE_BUILDS,
-	// default true). false sends every build to the shared builder.
+	// only where the container has none (QITS_RELEASE_OWN_IMAGE_BUILDS).
+	// Default false, every build on the shared builder, until the runner
+	// hands an own builder the node's registry mirrors and an own build is
+	// proven live (qits-3959); then the default turns true in code.
 	OwnImageBuilds bool
 }
 
@@ -148,7 +150,7 @@ func Load() (Config, error) {
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
 		return Config{}, err
 	}
-	if c.OwnImageBuilds, err = boolean("QITS_RELEASE_OWN_IMAGE_BUILDS", true); err != nil {
+	if c.OwnImageBuilds, err = boolean("QITS_RELEASE_OWN_IMAGE_BUILDS", false); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")
