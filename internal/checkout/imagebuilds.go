@@ -1117,11 +1117,10 @@ const legacyProjectAgentImage = "qits/project-agent"
 // target's release memory and its shared buildkitd (qits-3886).
 const DefaultImageBuildMB = 4000
 
-// NativeImageBuildMB is what a GraalVM native-image build asks (qits-3886):
-// native-image runs with -Xmx4g beside maven, all in the shared buildkitd,
-// so 4000 let two of them into an 8 GiB builder, which the kernel then
-// killed. 6000 keeps them one at a time there, and fits a 6000 MB pool.
-const NativeImageBuildMB = 6000
+// NativeImageBuildMB is what a GraalVM native-image build asks: the DSL's
+// figure (dsl.NativeImageBuildMB, qits-4024), which the archetypes' native
+// build steps declare.
+const NativeImageBuildMB = dsl.NativeImageBuildMB
 
 // imageMemoryMB is what the release's image builds ask (qits-3886): the
 // largest memory the plan's build phase declares for a buildkit step (the
