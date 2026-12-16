@@ -203,8 +203,8 @@ func (s *states) insertRequest(r request) {
 	s.exec(`insert into repository_counter (repo_id, last_number) values ($1, $2)
 		on conflict (repo_id) do update set last_number = greatest(repository_counter.last_number, excluded.last_number)`, repoID, r.number)
 	s.exec(`insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id,
-		fold_branch, main_branch, state, merged_sha, detail, version, created_at, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'main', $10, $11, $12, $13, $14, $15)`,
+		fold_branch, main_branch, state, merged_sha, detail, version, created_at, updated_at, attempt_started_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'main', $10, $11, $12, $13, $14, $15, $14)`,
 		r.id, repoID, projectID, projectSlug, repoName, shortSlug, r.number, r.qualifiedID,
 		"rel/"+r.qualifiedID+"/fold", r.state, r.mergedSHA, r.detail, r.version, r.created, r.updated)
 	var mainHead, sourceHead *string

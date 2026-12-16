@@ -55,3 +55,11 @@ func SetLockWait(d time.Duration) time.Duration {
 	lockWait = d
 	return old
 }
+
+// NoEmptyFoldGrace lets a test find a fresh request's fold empty
+// (qits-3995); the answer restores the grace.
+func NoEmptyFoldGrace() func() {
+	was := emptyFoldGrace
+	emptyFoldGrace = 0
+	return func() { emptyFoldGrace = was }
+}

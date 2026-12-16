@@ -106,12 +106,16 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 			return nil
 		}
 		detail := "Waits again for the deployment of " + *rel.Application + " " + rel.Tag + "."
-		n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, DeployDetail: &detail, UpdatedAt: now()})
+		at := now()
+		n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, DeployDetail: &detail, UpdatedAt: at})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			return errMoved
+		}
+		if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "DEPLOY", At: at}); err != nil {
+			return err
 		}
 		return s.setRequestRelease(ctx, q, r, r.Version, false)
 	})
@@ -176,7 +180,11 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 				return err
 			}
 		}
-		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr("Runs again."), nil, ptr(now())
+		at := now()
+		if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "PUBLISH", At: at}); err != nil {
+			return err
+		}
+		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr("Runs again."), nil, ptr(at)
 		return s.saveRelease(ctx, q, rel.Stage, rel)
 	})
 	if errors.Is(err, errMoved) {
@@ -229,6 +237,9 @@ func (s *Service) retryRelease(ctx context.Context, q *store.Queries, r store.Re
 		return err
 	}
 	if err := s.setRequestRelease(ctx, q, r, r.Version, false); err != nil {
+		return err
+	}
+	if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "RELEASE", At: now()}); err != nil {
 		return err
 	}
 	after := r

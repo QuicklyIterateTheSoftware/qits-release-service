@@ -1092,6 +1092,14 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Instant"
             - type: "null"
+        releaseSeconds:
+          type: [integer, "null"]
+          format: int64
+          description: >-
+            The release time of the latest attempt in seconds (qits-3996): from its latest
+            trigger (a fold that landed, a rerun, a retry) until main took the release, or until
+            the attempt ended. Time in the queue for a turn or for room, and time waiting for a
+            person's approval, are left out. Null while the attempt runs.
         pipeline:
           oneOf:
             - $ref: "#/components/schemas/ReleasePipelineDto"
@@ -2396,7 +2404,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/relocate:
     post:
       summary: "Move a request to another node"
-      description: "Moves the request to another node (qits-3964): its work volume is purged and held anew on target (a node's name or id), else on the node with the most room, its worktrees that are not done check out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image pushed are not done again. A step that runs is never stopped: the move is refused while one runs (409 STEP_RUNS), and with force it is made once that step ended, no other step starting before. 409 REQUEST_NOT_MOVABLE for a request that ended, holds no volume on a node or is on target already; NO_ROOM when no other node has room; 400 NO_SUCH_NODE for a node qits-system does not know. A request also moves by itself when it waited a minute for memory or a builder on its node while another node has room for its next step."
+      description: "Moves the request to another node (qits-3964): its work volume is purged and held anew on target (a node's name or id), else on the node with the most room, its worktrees that are not done check out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image pushed are not done again. A step that runs is never stopped: the move is refused while one runs (409 STEP_RUNS), and with force it is made once that step ended, no other step starting before. 409 REQUEST_NOT_MOVABLE for a request that ended, holds no volume on a node or is on target already; NO_ROOM when no other node has room; 400 NO_SUCH_NODE for a node qits-system does not know. A request also moves by itself when its step waited a minute for memory or a builder on its node while another node has room for its next step, and no step of the repository's passed at its commit: a move by itself never throws passed work away (qits-3997)."
       operationId: relocateReleaseRequest
       parameters:
         - name: repoId

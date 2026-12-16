@@ -461,6 +461,30 @@ func TestTheAutomationsGate(t *testing.T) {
 	}
 }
 
+// A fold whose plan does not compose runs no automation, so its
+// automations never decide: the plan's failure rejects it rather than
+// leaving it folded (qits-3994, qqitq-rr-33). Any other red build waits
+// for the automations, whose output may fix it.
+func TestAPlanFailureRejectsBeforeTheAutomationsDecide(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	s.Automations = automations{gate: requests.Gate{State: requests.GatePending, Detail: "The automations of this fold are not decided yet."}}
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	verdict(t, s, v, requests.VerdictRed, requests.VerdictPlan)
+	if v = evaluate(t, s, v); v.State != requests.Rejected || !strings.Contains(text(v.Detail), "failed (PLAN)") {
+		t.Fatalf("%s %s", v.State, text(v.Detail))
+	}
+	if g := gateOf(v, requests.KindBuild); g.State != requests.GateFailed {
+		t.Fatalf("%+v", g)
+	}
+
+	gh.SetFile(repo, "x", "")
+	w := refold(t, s, gh, v, "ticket/qits-1")
+	verdict(t, s, w, requests.VerdictRed, "STEP_FAILED")
+	if w = evaluate(t, s, w); w.State != requests.Folded || !strings.Contains(text(w.Detail), "not decided yet") {
+		t.Fatalf("%s %s", w.State, text(w.Detail))
+	}
+}
+
 // A githost that cannot say what changed leaves the fold waiting; the list
 // pass goes on.
 func TestRequirementsWhileTheGithostIsDown(t *testing.T) {

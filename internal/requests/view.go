@@ -42,6 +42,12 @@ type View struct {
 	UpdatedAt               string        `json:"updatedAt"`
 	AttemptStartedAt        string        `json:"attemptStartedAt"`
 	AttemptFinishedAt       *string       `json:"attemptFinishedAt"`
+	// ReleaseSeconds is the release time of the latest attempt in seconds
+	// (qits-3996, releaseTiming): from its latest trigger (a fold that
+	// landed, a rerun, a retry) until main took the release, or until the
+	// attempt ended; queue waits and approval waits left out. Null while the
+	// attempt runs.
+	ReleaseSeconds *int64 `json:"releaseSeconds"`
 
 	// The fold's gates and approval (qits-3377), the Java DTO's names.
 	QualityGates         []QualityGateView `json:"qualityGates"`
@@ -443,6 +449,10 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	for _, n := range next {
 		nextOf[*n.QueuedBehind] = n
 	}
+	timing, err := readTimingFacts(ctx, q, reqIDs, now())
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		v := View{
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName,
@@ -507,6 +517,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if err := s.pipelineView(ctx, q, r, rel, &v, askDeploy); err != nil {
 			return nil, err
 		}
+		v.ReleaseSeconds = releaseSeconds(v, timing)
 		sum, live := places[r.ID]
 		v.Queue, v.created, v.updated = placeOf(v, sum, live), r.CreatedAt, r.UpdatedAt
 		v.rank, v.live = sum.Rank, live && v.Queue.Group != queue.Finished
