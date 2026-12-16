@@ -142,6 +142,11 @@ func (h handlers) rerunStep(r *http.Request) (int, any, error) {
 		}
 	case checkout.KindRelease, checkout.KindReleaseCommit:
 		scope, detail = scopePublish, "The release's publish phase runs again if it failed; one that runs or passed is left as it is."
+		if v.State == requests.Failed && v.Version == nil {
+			// The release failed before its tag (qits-3966): the release
+			// commit and the tag are tried again.
+			detail = "The release is tried again: the request is READY again, and its release commit and tag run anew."
+		}
 		if _, err := h.s.RerunPublish(r.Context(), r.PathValue("repoId"), v.ID, c); err != nil {
 			return 0, nil, err
 		}

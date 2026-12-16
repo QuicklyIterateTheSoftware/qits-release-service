@@ -120,7 +120,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 	for _, run := range runs {
 		// A request asked to move starts no step until it moved (qits-3964):
 		// the move waits only for the step that ran when it was asked.
-		if busy || v.State != VolumeHeld || v.MoveAskedAt != nil || w.State == Left || !worktreeRunnable(w.Kind, r.State) {
+		if busy || v.State != VolumeHeld || v.MoveAskedAt != nil || w.State == Left || !worktreeRunnable(w.Kind, r) {
 			break
 		}
 		if run.State != StepQueued {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -128,6 +129,10 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 // is moved again, so every step of it runs anew, and the release waits in
 // PUBLISHING. A phase that is still running or blocked is left as it is,
 // but for its image builds that are not done: those are asked again.
+//
+// A FAILED request whose release did not tag is tried again instead
+// (retryRelease, qits-3966): the publish phase begins with the release
+// commit and the tag, so that is where it runs again.
 func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller) (View, error) {
 	r, err := resolve(ctx, s.queries(), repoID, ref)
 	if err != nil {
@@ -141,7 +146,13 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 		return View{}, err
 	}
 	defer unlock()
+	var box outbox
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		if cur, err := q.GetRequest(ctx, r.ID); err != nil {
+			return err
+		} else if cur.State == Failed && cur.Version == nil {
+			return s.retryRelease(ctx, q, cur, c, &box)
+		}
 		r, rel, err := rerunTarget(ctx, q, r.ID, "PUBLISH")
 		if err != nil {
 			return err
@@ -174,8 +185,55 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	if err != nil {
 		return View{}, err
 	}
+	box.send(ctx)
 	s.Kick()
 	return s.view(ctx, r.ID)
+}
+
+// retryRelease tries the release of a FAILED request again at once, at the
+// same fold, when it failed before its tag (qits-3966: a release commit
+// step a platform fault killed left no door but a new request). The
+// request goes back to READY, where it stood before the release commit,
+// and its release row is driven again: a FAILED row goes back to PLANNED.
+// The gates are not decided again here; the release checks every one of
+// them again under the lock before it tags, as the first attempt did.
+//
+// No version is minted twice: the row keeps the commit it was about to tag
+// (tagging_sha), and a tag of its name that is out on exactly that commit
+// is adopted at its version; else the next stamp is a version later than
+// the one that failed, whose tag is not out.
+func (s *Service) retryRelease(ctx context.Context, q *store.Queries, r store.ReleaseRequest, c Caller, box *outbox) error {
+	refuse := func(why string) error {
+		return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s has not released, so there is no version to publish, and its release cannot be tried again: %s.", r.QualifiedID, why)}
+	}
+	if r.MergedSha == nil {
+		return refuse("nothing is folded")
+	}
+	rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: r.ID, FoldSha: *r.MergedSha})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refuse("its fold " + short(*r.MergedSha) + " has no release; it failed before its release was planned, so its fold or its gates are what to look at")
+	}
+	if err != nil {
+		return err
+	}
+	if rel.ReleaseSha != nil || rel.TaggedAt != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed}, rel.Stage) {
+		return refuse("its release is " + rel.Stage)
+	}
+	from := rel.Stage
+	if rel.Stage == StageFailed {
+		rel.Stage = StagePlanned
+	}
+	rel.Failure, rel.DueAt = nil, nil
+	rel.Detail = ptr(clip("Tried again, as " + c.Principal + " asked, after: " + text(rel.Detail)))
+	if err := s.saveRelease(ctx, q, from, rel); err != nil {
+		return err
+	}
+	if err := s.setRequestRelease(ctx, q, r, r.Version, false); err != nil {
+		return err
+	}
+	after := r
+	after.State, after.Detail, after.Retryable = Ready, nil, false
+	return s.moveState(ctx, q, r, after, box)
 }
 
 // holdable says whether a request in state may change its deploy hold

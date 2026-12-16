@@ -325,18 +325,20 @@ func githostOr(why string, again bool) *halt {
 // one transaction with the checks, the tag is cut at exactly that SHA and
 // the request is RELEASED.
 //
-// Adoption: a driver that finds a CUTTING row with a stored SHA, and a tag
-// of the row's name on exactly that SHA, takes the tag as its own (the
-// tag call left the service and its answer was lost). Nothing else is
-// adopted: a FAILED row, a tag on any other commit, or a tag whose content
-// only looks like the release's. A tag of the name on another commit is
-// never moved; a new version is stamped instead.
+// Adoption: a driver that finds a row with a stored SHA (CUTTING, or
+// FAILED or PLANNED again after a failure, qits-3966), and a tag of the
+// row's name on exactly that SHA, takes the tag as its own (the tag call
+// left the service and its answer was lost): the request is RELEASED at
+// that version, and no second version is stamped. Nothing else is adopted:
+// a tag on any other commit, or a tag whose content only looks like the
+// release's. A tag of the name on another commit is never moved; a new
+// version is stamped instead.
 func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.Stage == StageFailed && r.State != Failed {
 		return nil
 	}
 	restamp := false
-	if rel.Stage == StageCutting {
+	if rel.Stage == StageCutting || rel.TaggingSha != nil {
 		held, sha, err := s.ownTag(ctx, r, rel)
 		switch {
 		case err != nil:
@@ -645,8 +647,8 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 
 // ownTag says what the githost holds under rel's tag name: nothing, this
 // release's own tag, or another. Its own tag is one on exactly the commit
-// the row stored before the tag call left (tagging_sha), while the row is
-// CUTTING; content alone never makes a tag ours.
+// the row stored before the tag call left (tagging_sha), which a failure
+// keeps (qits-3966); content alone never makes a tag ours.
 func (s *Service) ownTag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (int, string, error) {
 	tags, err := s.Releases.TagList(ctx, r.RepoID)
 	if err != nil {
@@ -656,7 +658,7 @@ func (s *Service) ownTag(ctx context.Context, r store.ReleaseRequest, rel store.
 	switch {
 	case i < 0:
 		return tagAbsent, "", nil
-	case rel.Stage == StageCutting && rel.TaggingSha != nil && tags[i].CommitSha == *rel.TaggingSha:
+	case rel.TaggingSha != nil && tags[i].CommitSha == *rel.TaggingSha:
 		return tagOurs, tags[i].CommitSha, nil
 	}
 	return tagForeign, "", nil
@@ -915,7 +917,7 @@ func (s *Service) committed(ctx context.Context, r store.ReleaseRequest, rel sto
 	case out.State == PhasePending:
 		return "", "", false, out.Detail
 	case out.State != PhasePassed:
-		return "", "the release commit step failed: " + out.Detail, true, ""
+		return "", "the release commit step failed (" + retryHint(r) + "): " + out.Detail, true, ""
 	}
 	head, err := s.Githost.Branch(ctx, r.RepoID, r.FoldBranch)
 	if err != nil {
@@ -929,6 +931,20 @@ func (s *Service) committed(ctx context.Context, r store.ReleaseRequest, rel sto
 		return "", "the release commit step passed, and the fold branch stands at " + short(head.SHA) + ", not at this release's commit on the fold", true, ""
 	}
 	return head.SHA, "", false, ""
+}
+
+// retryHint says, for a release that failed before its tag, that nothing
+// is out and how it is tried again (qits-3966): by itself on a later pass,
+// or at once by the PUBLISH rerun (or a rerun of the release commit step).
+func retryHint(r store.ReleaseRequest) string {
+	cmd := "qits release-request"
+	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
+		cmd += " --project " + *r.ProjectSlug
+	}
+	if r.RepoName != nil && *r.RepoName != "" {
+		cmd += " --repository " + *r.RepoName
+	}
+	return "no version is out; the release is tried again by itself, or at once with: " + cmd + " rerun --request " + r.QualifiedID + " --phase PUBLISH"
 }
 
 // ownCommit says whether head is an earlier release commit of this fold:
@@ -1249,7 +1265,10 @@ func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, sto
 			return err
 		}
 		from := rel.Stage
-		rel.Stage, rel.Detail, rel.Failure, rel.TaggingSha = StageFailed, ptr(clip(why)), &stop.kind, nil
+		// tagging_sha is kept: a tag of the name that is out on exactly it
+		// is this release's, and a retry adopts it rather than stamping a
+		// second version (qits-3966). A new stamp clears it.
+		rel.Stage, rel.Detail, rel.Failure = StageFailed, ptr(clip(why)), &stop.kind
 		rel.DueAt = nil
 		if retryable {
 			rel.DueAt = ptr(now().Add(releaseRetry))

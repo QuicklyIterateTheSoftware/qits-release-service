@@ -417,7 +417,7 @@ func TestAFailedReleaseCommitStep(t *testing.T) {
 		committer *committer
 		says      string
 	}{
-		"failed":        {&committer{state: requests.PhaseFailed, says: "checkout/release commit failed: refused"}, "the release commit step failed: checkout/release commit failed"},
+		"failed":        {&committer{state: requests.PhaseFailed, says: "checkout/release commit failed: refused"}, "--phase PUBLISH): checkout/release commit failed"},
 		"did not push":  {&committer{state: requests.PhasePassed}, "not at this release's commit"},
 		"not asked for": {&committer{err: context.DeadlineExceeded}, "could not be asked for"},
 	} {

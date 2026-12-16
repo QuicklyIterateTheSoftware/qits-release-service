@@ -1051,7 +1051,7 @@ func (p *pipeline) stuck(ctx context.Context, requestID string, v store.ReleaseV
 	return func(st store.ReleaseStepRun) bool {
 		w, ok := byID[st.WorktreeID]
 		return v.State != VolumeHeld || !ok || w.State == Left || st.Generation < w.Generation ||
-			!worktreeRunnable(w.Kind, r.State)
+			!worktreeRunnable(w.Kind, r)
 	}, nil
 }
 

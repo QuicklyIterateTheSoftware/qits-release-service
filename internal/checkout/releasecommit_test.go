@@ -144,3 +144,41 @@ func TestAReleaseCommitStepThatFails(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+// A FAILED request whose release is tried again runs its release commit
+// step (qits-3966: qlana-rr-49's retry stamped a new version while the
+// request stayed FAILED, and its worktree was never planned, so the
+// release waited on "The release commit step is planned." for hours). A
+// FAILED request that is not retryable plans nothing.
+func TestAFailedRetryableRequestRunsItsReleaseCommit(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+
+	stuck := f.open(requests.Pending)
+	stuckSha := f.fold(stuck, requests.Failed, map[string]string{"package.json": packageJSON})
+	stuckRel := f.cutting(stuck, stuckSha, nil)
+	for range 20 {
+		if out, err := f.s.CommitRelease(f.ctx, stuck, stuckRel); err != nil || out.State != requests.PhasePending {
+			t.Fatalf("%+v %v", out, err)
+		}
+		f.pass()
+	}
+	if steps, _ := f.s.Steps(f.ctx, stuck.ID); len(steps) != 0 {
+		t.Fatalf("a FAILED request that is not retryable planned %d steps\n%s", len(steps), f.describe())
+	}
+
+	r := f.open(requests.Pending)
+	sha := f.fold(r, requests.Failed, map[string]string{"package.json": packageJSON})
+	if _, err := f.s.DB.Exec(f.ctx, "update release_request set retryable = true where id = $1", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	r = f.request(r.ID)
+	rel := f.cutting(r, sha, nil)
+	if out := f.commitUntil(r, rel); out.State != requests.PhasePassed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	if head := f.repo.Head(r.FoldBranch); gitserver.Git(t, f.repo.Bare(), "rev-parse", head+"^") != sha {
+		t.Fatalf("the fold branch stands at %s", head)
+	}
+}

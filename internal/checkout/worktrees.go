@@ -201,16 +201,22 @@ func (s *Service) plan(ctx context.Context) error {
 }
 
 // worktreeRunnable says whether a worktree of kind may plan or start new
-// steps while its request is in state. Fold, source and automation worktrees
-// run only while the request holds a landed fold (GateStates), never while
-// SOURCE_MISSING or CONFLICTED (whose merged_sha, if any, is stale and whose
-// branch may be gone).
-func worktreeRunnable(kind, state string) bool {
+// steps while its request r is in its state. Fold, source and automation
+// worktrees run only while the request holds a landed fold (GateStates),
+// never while SOURCE_MISSING or CONFLICTED (whose merged_sha, if any, is
+// stale and whose branch may be gone). A release commit also runs while
+// the request is FAILED and retryable: a later pass stamps the release
+// again and asks the step anew while the request stays FAILED (qits-3966:
+// qlana-rr-49 waited on "The release commit step is planned." for hours,
+// its retry's worktree never planned).
+func worktreeRunnable(kind string, r store.ReleaseRequest) bool {
 	switch kind {
-	case KindRelease, KindReleaseCommit:
-		return state == requests.Released || state == requests.Ready
+	case KindRelease:
+		return r.State == requests.Released || r.State == requests.Ready
+	case KindReleaseCommit:
+		return r.State == requests.Released || r.State == requests.Ready || r.State == requests.Failed && r.Retryable
 	default:
-		return slices.Contains(requests.GateStates, state)
+		return slices.Contains(requests.GateStates, r.State)
 	}
 }
 
@@ -221,7 +227,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	if err != nil {
 		return err
 	}
-	if !worktreeRunnable(w.Kind, r.State) {
+	if !worktreeRunnable(w.Kind, r) {
 		return nil
 	}
 	var steps []dsl.PlanStep

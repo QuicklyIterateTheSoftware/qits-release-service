@@ -3,6 +3,7 @@ package requests_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
 var sysCaller = requests.Caller{Principal: "t", Roles: []string{"qits:system"}}
@@ -250,4 +252,127 @@ func TestThePublishRerunDropsUnfinishedImageBuilds(t *testing.T) {
 	if err != nil || len(p.forgot) != 1 || p.forgot[0] != v.ID || text(got.Release.PublishState) != requests.PhasePending {
 		t.Fatalf("%+v %v %v", got.Release, err, p.forgot)
 	}
+}
+
+// tags are the repository's tags at the githost, by name.
+func tags(t *testing.T, s *requests.Service) map[string]string {
+	t.Helper()
+	list, err := s.Releases.TagList(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, tg := range list {
+		out[tg.Name] = tg.CommitSha
+	}
+	return out
+}
+
+// A release commit step that failed before the tag (qits-3966:
+// qlana-rr-49, killed while it fetched the fold) is tried again by the
+// PUBLISH rerun, without a new request: the request is READY again, its
+// release PLANNED, and the step runs anew; the release then tags once, at
+// a version after the one that failed, whose tag never went out. The
+// failure says how to retry.
+func TestAFailedReleaseCommitIsTriedAgainByThePublishRerun(t *testing.T) {
+	_, s, gh := releasing(t)
+	c := &committer{s: s, state: requests.PhaseFailed, says: "checkout/release commit failed: qits-release: the fold branch could not be fetched from the githost: git fetch: signal: killed: fatal: early EOF"}
+	s.Committer = c
+	v := toReady(t, s, gh)
+	failed := get(t, s, v.ID)
+	if failed.State != requests.Failed || failed.Version != nil || !strings.Contains(text(failed.Detail), "rerun --request ci-rr-1 --phase PUBLISH") ||
+		!strings.Contains(text(failed.Detail), "no version is out") || !strings.Contains(text(failed.Detail), "early EOF") {
+		t.Fatalf("%s %s", failed.State, text(failed.Detail))
+	}
+	asked := c.asked
+	got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	if err != nil || got.State != requests.Ready || got.Retryable || got.Detail != nil || got.Release.Stage != requests.StagePlanned ||
+		!strings.Contains(text(got.Release.Detail), "Tried again, as t asked") {
+		t.Fatalf("%+v %v", got, err)
+	}
+	c.state, c.write = requests.PhasePassed, true
+	pass(t, s)
+	got = get(t, s, v.ID)
+	if got.State != requests.Finalized || c.asked == asked || text(got.Version) == failed.Release.Version {
+		t.Fatalf("%s %s %+v", got.State, text(got.Detail), got.Release)
+	}
+	if all := tags(t, s); len(all) != 1 || all[*got.Version] != *got.ReleasedSha {
+		t.Fatalf("tags %v", all)
+	}
+	// Past its tag, the rerun is the publish rerun again.
+	_, err = s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "is FINALIZED")
+}
+
+// The automatic retry needs no door: a later pass stamps the release
+// again while the request stays FAILED, and the step runs anew.
+func TestAFailedReleaseCommitIsTriedAgainByItself(t *testing.T) {
+	_, s, gh := releasing(t)
+	c := &committer{s: s, state: requests.PhaseFailed, says: "checkout/release commit failed: killed"}
+	s.Committer = c
+	v := toReady(t, s, gh)
+	if got := get(t, s, v.ID); got.State != requests.Failed || !got.Retryable {
+		t.Fatalf("%s %s", got.State, text(got.Detail))
+	}
+	c.state, c.write = requests.PhasePassed, true
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	if got := get(t, s, v.ID); got.State != requests.Finalized || len(tags(t, s)) != 1 {
+		t.Fatalf("%s %s %v", got.State, text(got.Detail), tags(t, s))
+	}
+}
+
+// A release that failed after its tag went out (the tag call's answer was
+// lost, then a gate refused) is never stamped again: the retry finds the
+// tag of its name on exactly the commit it stored, adopts it, and the
+// request is RELEASED at that version, with one tag.
+func TestARetryAfterTheTagWentOutAdoptsIt(t *testing.T) {
+	_, s, gh := releasing(t)
+	s.Committer = &committer{s: s, state: requests.PhasePassed, write: true}
+	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
+	v := toReady(t, s, gh)
+	cutting := get(t, s, v.ID)
+	if cutting.State != requests.Ready || cutting.Release.Stage != requests.StageCutting || !strings.Contains(text(cutting.Release.Detail), "did not answer the tag") {
+		t.Fatalf("%s %+v", cutting.State, cutting.Release)
+	}
+	commit := gh.Head(repo, "rel/ci-rr-1/fold")
+	// A gate refuses before the next tag call: the attempt FAILS.
+	if _, err := s.DB.Exec(ctx, `update release_gate set state = 'PENDING' where request_id = $1 and kind = 'approval'`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	gh.Answer(testkit.WriteTag, 0, nil)
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	failed := get(t, s, v.ID)
+	if failed.State != requests.Failed || failed.Release.Stage != requests.StageFailed || len(tags(t, s)) != 0 {
+		t.Fatalf("%s %s %+v", failed.State, text(failed.Detail), failed.Release)
+	}
+	// The lost tag call landed after all.
+	gh.MoveTag(repo, cutting.Release.Version, commit)
+	if _, err := s.DB.Exec(ctx, `update release_gate set state = 'PASSED' where request_id = $1 and kind = 'approval'`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RerunPublish(ctx, repo, v.ID, sysCaller); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if got.State != requests.Finalized || text(got.Version) != cutting.Release.Version || text(got.ReleasedSha) != commit {
+		t.Fatalf("%s %s %s %s %s %s", got.State, text(got.Detail), text(got.Version), cutting.Release.Version, text(got.ReleasedSha), commit)
+	}
+	if all := tags(t, s); len(all) != 1 || all[cutting.Release.Version] != commit {
+		t.Fatalf("tags %v", all)
+	}
+}
+
+// The retry refuses a FAILED request with no release of its fold.
+func TestARetryNeedsARelease(t *testing.T) {
+	_, s, gh := releasing(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	if _, err := s.DB.Exec(ctx, `update release_request set state = 'FAILED' where id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "has no release")
 }
