@@ -83,6 +83,20 @@ func (f *fixture) leaseOf(s checkout.StepView) string {
 	return *s.LeaseID
 }
 
+// kept is what the lease of step s was told of its key (dsl.DepsKeptEnv):
+// "1" when its key did not change since it last succeeded (qits-3976).
+func (f *fixture) kept(s checkout.StepView) string {
+	f.t.Helper()
+	ref := fmt.Sprintf("step-%d-%d", s.ID, s.Attempt)
+	for _, l := range f.sys.leaseList() {
+		if l.OwnerRef == ref {
+			return l.Env[dsl.DepsKeptEnv]
+		}
+	}
+	f.t.Fatalf("%s asked for no lease", s.Step)
+	return ""
+}
+
 // exit lets a step's lease exit with code.
 func (f *fixture) exit(id, kind, name string, c int, oom bool) {
 	f.t.Helper()
@@ -706,15 +720,17 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
-	// The same commit again (a re-fold to the same tip) skips the fetch.
+	// No key file changed: the fetch is told so, and checks the worktree
+	// itself (qits-3976).
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"c.txt": "c"})
 	f.pass()
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepSkipped || !strings.Contains(detail(s.Detail), "no file of its key") {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "1" {
 		t.Fatalf("%+v", s)
 	}
+	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 	f.through(r.ID, buildChecks...)
 	f.built(r.ID)
 	// Now the githost cannot say what changed: the fetch runs.
@@ -725,7 +741,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	}
 	f.gh.setDown(true)
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "" {
 		t.Fatalf("%+v", s)
 	}
 	f.gh.setDown(false)
@@ -739,7 +755,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "" {
 		t.Fatalf("%+v", s)
 	}
 }

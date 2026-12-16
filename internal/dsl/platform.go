@@ -385,13 +385,60 @@ func Render(s PlanStep) string {
 		b.WriteString("    qits_token > /tmp/qits-client-secret\n")
 		b.WriteString("  else\n    printf '' > /tmp/qits-client-id\n    printf '' > /tmp/qits-client-secret\n  fi\n)\n")
 	}
+	kept := s.Phase == Dependencies && len(s.Key) > 0
+	if kept {
+		b.WriteString(depsKeptPrologue(StepDigest(s)))
+	}
 	b.WriteString("# --- " + string(s.Owner) + " step ---\n")
+	if kept {
+		b.WriteString("(\n")
+	}
 	b.WriteString(s.Script)
 	if !strings.HasSuffix(s.Script, "\n") {
 		b.WriteString("\n")
 	}
+	if kept {
+		b.WriteString(")\n" + depsKeptEpilogue)
+	}
 	return b.String()
 }
+
+// DepsKeptEnv names the variable that tells a dependency step with a key
+// that its key did not change since a run of it succeeded in its worktree
+// (qits-3976). The step then fetches nothing only when what that run left in
+// the worktree is all still there: the service's record of the run cannot see
+// the volume. On 2026-12-15 qlana-rr-49's fold skipped "npm packages" for an
+// unchanged lockfile while its node_modules had lost .bin, and the build
+// failed "prettier: not found".
+const DepsKeptEnv = "QITS_DEPS_KEPT"
+
+// depsKeptPrologue checks a keyed dependency step's mark: what the last run
+// of it (its digest) in this worktree left there, the paths under every
+// node_modules (all the checkout keeps of a worktree it moves). With
+// DepsKeptEnv set and every path still there, the step ends at once. Else
+// the mark goes before the step runs, so a run that does not end well
+// leaves none.
+func depsKeptPrologue(digest string) string {
+	return "qits_deps_mark=\"$" + RootEnv + "/state/deps/${QITS_WORKTREE#\"$" + RootEnv + "\"/}/" + digest + "\"\n" +
+		"qits_deps_paths() {\n" +
+		"  find . -name .git -prune -o -type d -name node_modules -prune -print 2>/dev/null |\n" +
+		"    while IFS= read -r qits_dir; do find \"$qits_dir\" -print 2>/dev/null; done | LC_ALL=C sort\n" +
+		"}\n" +
+		"if [ \"${" + DepsKeptEnv + ":-}\" = 1 ] && [ -f \"$qits_deps_mark\" ]; then\n" +
+		"  qits_deps_gone=$(qits_deps_paths | LC_ALL=C comm -23 \"$qits_deps_mark\" - | head -n 3)\n" +
+		"  if [ -z \"$qits_deps_gone\" ]; then\n" +
+		"    echo \"qits-release: its key did not change and what it fetched is all in the worktree; nothing is fetched\"\n" +
+		"    exit 0\n" +
+		"  fi\n" +
+		"  echo \"qits-release: its key did not change, but what it fetched is not all in the worktree (gone: $(echo $qits_deps_gone)); it fetches again\"\n" +
+		"fi\n" +
+		"rm -f -- \"$qits_deps_mark\"\n"
+}
+
+// depsKeptEpilogue writes the mark once the step's script ended well.
+const depsKeptEpilogue = "mkdir -p -- \"${qits_deps_mark%/*}\"\n" +
+	"qits_deps_paths > \"$qits_deps_mark.part\"\n" +
+	"mv -f -- \"$qits_deps_mark.part\" \"$qits_deps_mark\"\n"
 
 // StepTmpEnv names the step's own temporary directory. The preparer runs
 // several commands at once in one container, so they share /tmp: a fixed

@@ -178,7 +178,8 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 
 // Acceptance: a verdict is per fold commit. A new fold ends the running
 // build of the old one, its open verdict is superseded, and the new fold
-// starts over from the dependency key check: nothing is fetched again.
+// starts over from the dependency key check: the fetch is told its key did
+// not change.
 func TestAVerdictIsPerFold(t *testing.T) {
 	f := newFixture(t)
 	r, old := f.building()
@@ -204,12 +205,14 @@ func TestAVerdictIsPerFold(t *testing.T) {
 	}
 	before := len(f.sys.leaseList())
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
-		t.Fatalf("the install ran again: %+v", s)
+	// The install is told its key did not change (qits-3976).
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepLeased || f.kept(s) != "1" {
+		t.Fatalf("the install was not told its key is unchanged: %+v", s)
 	}
 	if n := len(f.sys.leaseList()) - before; n != 4 {
-		t.Fatalf("%d leases for the new fold, want its 4 checks and no fetch", n)
+		t.Fatalf("%d leases for the new fold, want its 3 origin checks and the fetch", n)
 	}
+	f.through(r.ID, "fetch")
 	f.through(r.ID, buildChecks...)
 	f.built(r.ID)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -459,9 +462,10 @@ func TestRerunTheBuild(t *testing.T) {
 			t.Fatalf("%s: %+v", name, s)
 		}
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepSkipped {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepLeased || f.kept(s) != "1" {
 		t.Fatalf("%+v", s)
 	}
+	f.through(r.ID, "fetch")
 	f.through(r.ID, buildChecks...)
 	f.built(r.ID)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {

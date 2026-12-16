@@ -363,7 +363,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -1070,9 +1070,10 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 //     of this request at the exact same commit (never skipped on a release
 //     worktree, where migration-versions also compares against main);
 //   - the volume-shared qits CLI fetch when another worktree of this request
-//     already fetched the same CLI version onto the volume;
-//   - a dependency step that succeeded in this worktree doing what it does now
-//     with no key file changed since that commit.
+//     already fetched the same CLI version onto the volume.
+//
+// A dependency step with a key is never skipped here: keyUnchanged tells it
+// so through its environment, and it checks the worktree itself (qits-3976).
 func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, string, error) {
 	if isOriginCheck(run.Phase, run.Step) && w.Kind != KindRelease {
 		_, err := s.queries().LastGoodStepOfRequestAtSha(ctx, store.LastGoodStepOfRequestAtShaParams{
@@ -1103,22 +1104,61 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 			return false, "", err
 		}
 	}
-	if step.Phase != dsl.Dependencies || len(step.Key) == 0 {
-		return false, "", nil
+	return false, "", nil
+}
+
+// keyed says whether step is a dependency step with a key: one that may
+// fetch nothing when its key did not change (dsl.DepsKeptEnv).
+func keyed(step dsl.PlanStep) bool {
+	return step.Phase == dsl.Dependencies && len(step.Key) > 0
+}
+
+// depsEnv tells a keyed dependency step that its key did not change since
+// it last succeeded in its worktree (keyUnchanged). The step then checks
+// that what that run left is all still in the worktree before it fetches
+// nothing: the store's record cannot see the volume (qits-3976). Anything
+// that cannot be read leaves the step to fetch.
+func (s *Service) depsEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	if !keyed(step) {
+		return nil, nil
+	}
+	w, err := s.queries().GetWorktree(ctx, run.WorktreeID)
+	if err != nil {
+		s.log().Warn("a dependency step's worktree could not be read; it fetches", "step", run.ID, "error", err)
+		return nil, nil
+	}
+	same, err := s.keyUnchanged(ctx, r, w, run, step)
+	if err != nil {
+		s.log().Warn("whether a dependency step's key changed could not be read; it fetches", "step", run.ID, "error", err)
+		return nil, nil
+	}
+	if !same {
+		return nil, nil
+	}
+	return map[string]string{dsl.DepsKeptEnv: "1"}, nil
+}
+
+// keyUnchanged says whether a keyed dependency step succeeded in this
+// worktree doing what it does now, since the volume was held, with no key
+// file changed since that commit.
+func (s *Service) keyUnchanged(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, error) {
+	since, err := s.heldSince(ctx, run.RequestID)
+	if err != nil {
+		return false, err
 	}
 	last, err := s.queries().LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Since: since})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", nil
+		return false, nil
 	}
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if last.Sha == run.Sha {
-		return true, "Skipped: it already fetched for this commit.", nil
+		return true, nil
 	}
 	changes, err := s.Githost.Changes(ctx, r.RepoID, run.Sha, last.Sha)
 	if err != nil || changes.Truncated {
-		return false, "", nil
+		return false, nil
 	}
 	paths := make([]string, 0, len(changes.Files))
 	for _, f := range changes.Files {
@@ -1127,10 +1167,7 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 			paths = append(paths, *f.OldPath)
 		}
 	}
-	if dsl.KeyTouched(step.Key, paths) {
-		return false, "", nil
-	}
-	return true, fmt.Sprintf("Skipped: no file of its key (%s) changed since %s, where it last fetched.", strings.Join(step.Key, ", "), short(last.Sha)), nil
+	return !dsl.KeyTouched(step.Key, paths), nil
 }
 
 // stepOf finds a run's step in the plan of its commit. A step that is no

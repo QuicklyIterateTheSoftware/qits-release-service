@@ -306,7 +306,9 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		if err := q.SetStepJob(ctx, store.SetStepJobParams{ID: run.ID, JobID: &jobs[i]}); err != nil {
 			return err
 		}
-		if !replan {
+		if !replan || keyed(step) {
+			// A keyed dependency step checks the worktree itself
+			// (depsEnv, qits-3976): it is never kept unseen.
 			continue
 		}
 		since, err := s.heldSince(ctx, w.RequestID)

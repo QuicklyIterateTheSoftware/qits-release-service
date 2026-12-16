@@ -92,8 +92,11 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 		if strings.Contains(log, "making the request's object store") || !strings.Contains(log, "fetching only what the object store lacks") {
 			t.Fatalf("the second %s checkout:\n%s", kind, log)
 		}
-		if got := f.stateOf(r.ID, kind, "fetch"); got != checkout.StepSkipped {
-			t.Fatalf("the %s fetch with no dependency changed is %s", kind, got)
+		// Told its key did not change, it finds what it fetched in the
+		// worktree and fetches nothing (qits-3976).
+		if got, log := f.stateOf(r.ID, kind, "fetch"), f.logOf(r.ID, kind, "fetch"); got != checkout.StepSucceeded ||
+			!strings.Contains(log, "nothing is fetched") || strings.Contains(log, "downloading") {
+			t.Fatalf("the %s fetch with no dependency changed is %s:\n%s", kind, got, log)
 		}
 	}
 	if w := f.worktree(r.ID, checkout.KindFold); w.Sha == nil || *w.Sha != sha2 {
@@ -212,6 +215,59 @@ func noToken(t *testing.T, root string) {
 		return nil
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// qlana-rr-49 on 2026-12-15 (qits-3976): the fold's node_modules lost .bin
+// after its install succeeded, the next move skipped the install for an
+// unchanged lockfile, and the build failed "prettier: not found". Now the
+// install, told its key did not change, finds .bin gone and runs again.
+// Every step runs for real.
+func TestAnInstallWhoseOutputIsGoneRunsAgain(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: |
+      echo installing
+      mkdir -p node_modules/.bin
+      printf '#!/bin/sh\necho tool ran\n' > node_modules/.bin/tool
+      chmod +x node_modules/.bin/tool
+build:
+  - name: build
+    memory: 100
+    script: 'true'
+`)
+	r, _ := f.folded()
+	f.until("the first checkout is ready", f.all(r.ID, checkout.Ready))
+	if log := f.logOf(r.ID, checkout.KindFold, "fetch"); !strings.Contains(log, "installing") {
+		t.Fatalf("the first install:\n%s", log)
+	}
+
+	// No key file changes, and everything is still there: nothing is installed.
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"a.txt": "a"})
+	f.until("the second checkout is ready", func() bool {
+		return f.worktree(r.ID, checkout.KindFold).Generation == 2 && f.all(r.ID, checkout.Ready)()
+	})
+	if log := f.logOf(r.ID, checkout.KindFold, "fetch"); strings.Contains(log, "installing") || !strings.Contains(log, "nothing is fetched") {
+		t.Fatalf("the second install:\n%s", log)
+	}
+
+	// .bin goes; the key does not change.
+	if err := os.RemoveAll(filepath.Join(f.sys.volume, "fold", "node_modules", ".bin")); err != nil {
+		t.Fatal(err)
+	}
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"b.txt": "b"})
+	f.until("the third checkout is ready", func() bool {
+		return f.worktree(r.ID, checkout.KindFold).Generation == 3 && f.all(r.ID, checkout.Ready)()
+	})
+	log := f.logOf(r.ID, checkout.KindFold, "fetch")
+	if !strings.Contains(log, "installing") || !strings.Contains(log, "./node_modules/.bin") {
+		t.Fatalf("the third install:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(f.sys.volume, "fold", "node_modules", ".bin", "tool")); err != nil {
 		t.Fatal(err)
 	}
 }

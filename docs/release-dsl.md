@@ -69,12 +69,19 @@ A dependency step runs again only when what it fetches may have changed. qits-re
 worktree and step, the commit of the step's last good run and the step's digest (the SHA-256 of
 its image, user and script, `dsl.StepDigest`). When the worktree moves, the step runs again when:
 
-- it never succeeded in that worktree, or its digest changed, or
+- it never succeeded in that worktree since the volume was held, or its digest changed, or
 - the githost says a file changed between that commit and the new one whose path matches a glob
   of its `key:` (`dsl.KeyTouched`), or
 - the githost cannot answer, or its list of changes is cut off.
 
-Otherwise the step is SKIPPED and says so. A glob is a path in the worktree: `*`, `?` and `[…]`
+Otherwise the step still starts, with `QITS_DEPS_KEPT=1` (qits-3976). The record of a good run
+cannot see the volume: on 2026-12-15 qlana-rr-49 skipped `npm packages` for an unchanged lockfile
+while its `node_modules` had lost `.bin`, and the build failed `prettier: not found`. So a run that
+ends well writes a mark, `/workspace/state/deps/<worktree>/<digest>`: every path under the
+worktree's `node_modules` directories (all the checkout keeps when it moves a worktree). A run
+removes the mark before its script starts, so a run that does not end well leaves none. With
+`QITS_DEPS_KEPT=1`, a mark and every path in it still there, the step ends at once and fetches
+nothing; else it runs its script. A glob is a path in the worktree: `*`, `?` and `[…]`
 match within a segment, `**` matches any number of segments. Paths under `.git`, `node_modules`
 and `target` never count. A step whose globs match nothing runs only when its digest changes.
 
@@ -98,7 +105,7 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
 | `/workspace/tools/qits/<version>` | the pinned qits CLI |
-| `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database |
+| `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
 | `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
 Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
