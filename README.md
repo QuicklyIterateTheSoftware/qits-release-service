@@ -108,7 +108,11 @@ once on every request change:
 
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
-   steps' leases end and the volume is let go; a volume still in use is asked again.
+   steps end, then every lease of this service on the work key, whatever its owner ref and state
+   (the request container's too, EXITED and FAILED ones too, qits-3998), and the volume is let go;
+   a volume still in use is asked again. A `REJECTED` request with no live step and every
+   worktree done lets its volume go the same way, its worktrees keeping their verdicts; a push, a
+   rerun or an approval owes it a new volume.
    A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
    step's lease or command is lost. A volume lost with its node (qits-system answers
    `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
@@ -238,7 +242,8 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   gates on it, not states), `FINALIZED` (main holds the tag), `FAILED` (the release did not
   happen; `retryable` says a later pass tries again at the same fold, and a new fold re-arms it, as
   for `REJECTED`) and `OBSOLETE` (kept for a red release a later one supersedes; nothing sets it
-  yet). A request keeps its volume while it is open or `RELEASED`. `FINALIZED`, `OBSOLETE` and
+  yet). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
+  nothing to run (qits-3998). `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
 - **The release row** (`release_release`, one per request and fold): mode (`SHADOW` or `REAL`),
   stage (`PLANNED`, `CUTTING`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,

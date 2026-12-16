@@ -19,12 +19,38 @@ order by due_at
 limit 100;
 
 -- name: ListVolumesOfEndedRequests :many
--- The volumes still owed or held for a request that is no longer open.
+-- The volumes still owed or held for a request that is no longer open, or
+-- that is REJECTED with nothing of it to run (qits-3998): no live step, and
+-- every worktree done. A push, a rerun or an approval owes it a volume
+-- again (ReviveVolumes).
 select v.* from release_volume v
 join release_request r on r.id = v.request_id
-where v.state in ('COMMISSIONING', 'HELD') and not (r.state = any(@open_states::text[]))
+where v.state in ('COMMISSIONING', 'HELD')
+  and (not (r.state = any(@open_states::text[]))
+    or (r.state = 'REJECTED'
+       and not exists (select 1 from release_step_run s
+                       where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+       and not exists (select 1 from release_worktree w
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT'))))
 order by v.request_id
 limit 100;
+
+-- name: ReviveVolumes :many
+-- Owes a volume again to a request in one of the given states whose volume
+-- was let go while it was REJECTED with nothing to run (qits-3998), once
+-- it has work again: it is held anew, as a new volume.
+update release_volume v
+set state = 'COMMISSIONING', target_id = null, volume_name = null, synced_sha = null, held_at = null,
+    move_to = null, move_asked_at = null, attempts = 0, detail = null,
+    due_at = clock_timestamp(), updated_at = clock_timestamp()
+from release_request r
+where r.id = v.request_id and v.state = 'RELEASED' and r.state = any(@states::text[])
+  and not (r.state = 'REJECTED'
+       and not exists (select 1 from release_step_run s
+                       where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+       and not exists (select 1 from release_worktree w
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT')))
+returning v.*;
 
 -- name: UpdateVolume :exec
 update release_volume

@@ -215,6 +215,9 @@ type fakeSystem struct {
 	// refuseGit refuses an image build that names a repository, as a
 	// qits-system from before qits-3952 does.
 	refuseGit bool
+	// inUse refuses to purge a volume a lease on its key still uses (not
+	// ENDING or ENDED), as qits-system does (qits-3998).
+	inUse bool
 	// shim is a directory put first on a step's PATH.
 	shim string
 
@@ -396,6 +399,13 @@ func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.releases = append(f.releases, key)
+	if f.inUse {
+		for _, l := range f.leases {
+			if l.WorkKey == key && l.State != system.Ending && l.State != system.Ended {
+				return system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
+			}
+		}
+	}
 	if f.releaseErr == nil {
 		delete(f.held, key)
 		if f.lost[key] {
