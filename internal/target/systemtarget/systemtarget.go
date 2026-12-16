@@ -388,11 +388,31 @@ func containerOf(l leases.Lease, root string) target.Container {
 		c.GrantedMB = 0
 	}
 	if l.State == leases.StateRunning && c.GrantedMB > 0 {
-		c.GrantedMB = min(c.GrantedMB, appliedMB(l))
+		applied := appliedMB(l)
+		if applied > c.GrantedMB {
+			// A limit larger than the grant is one the runner has not
+			// brought down to it yet: a shrink, and maybe a growth after
+			// it, still to come. A command started now could start under
+			// the shrink (qits-3983).
+			applied = 0
+		}
+		c.GrantedMB = min(c.GrantedMB, applied)
 	}
 	return c
 }
 
+// A limit the runner reports above the grant counts as none (qits-3983).
+// When a command ends, its memory is given back at once: the container
+// goes to what still runs, the 128m idle limit when nothing does. A command
+// of the same container that waited is granted its memory again at once,
+// while the runner still reports the old, larger limit; it then applies
+// the idle limit and only after that the new one. Counted as applied, the
+// command started under the idle limit: qcons-rr-30's
+// golden-recordings-maven (step 75002, 6000 MB) on workstation at
+// 2026-12-16 09:41Z started one second after entity-exposure ended, and its
+// JVM, which sizes its heap from the limit it starts under, ran out of
+// heap in javac.
+//
 // appliedMB is the release memory a running request lease's container is
 // limited to now: the limit its runner last applied and reported, in MB as
 // qits-system writes it (<MB>m, MiB). 0 until the runner reported one.

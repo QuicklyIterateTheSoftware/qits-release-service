@@ -628,6 +628,25 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 {
 		t.Fatalf("a growth its runner has not applied: %+v", got)
 	}
+	// qits-3983: given back to 0 (the idle limit) and granted 2000 again at
+	// once, while the runner still reports the 3000 before both. It may
+	// apply the idle limit first: nothing is granted until it reports the
+	// 2000.
+	two := 2000
+	l.ReleaseMemory = &two
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 0 || got.RequestedMB != 2000 {
+		t.Fatalf("a shrink its runner has not applied counts: %+v", got)
+	}
+	idle := int64(128) << 20
+	l.MemoryLimitBytes = &idle
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 128 {
+		t.Fatalf("the idle limit on the way: %+v", got)
+	}
+	exact := int64(2000) << 20
+	l.MemoryLimitBytes = &exact
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 2000 {
+		t.Fatalf("the grant applied: %+v", got)
+	}
 }
 
 // qits-3950: the preparers are listed with their applied limits and
