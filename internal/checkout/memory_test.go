@@ -211,7 +211,9 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 // each request starts (its container) before the next, and the first asks
 // for its compile before the others fold. Folded at once, the second's
 // checkout could end first and take the memory (qits-3976: 3 runs in 30
-// with -cpu=1).
+// with -cpu=1). The same holds when a request ends: the next one must have
+// asked for its compile by then, or the one after it, asking already,
+// takes the memory beside the next one's 4000 (1 run in 200 with -cpu=1).
 func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(4)
@@ -240,10 +242,21 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 			}
 		}
 	}
+	// asks says whether the container of the n-th request (its order of
+	// start) waits at the target for a step's 6000 MB.
+	asks := func(n int) func() bool {
+		return func() bool {
+			cs := tgt.Requests()
+			return len(cs) > n && cs[n].RequestedMB >= 6000 && cs[n].GrantedMB < cs[n].RequestedMB
+		}
+	}
 	for i, id := range ids {
 		f.until("request "+id+" is ready", f.all(id, checkout.Ready))
 		for _, later := range ids[i+1:] {
 			untouched(later)
+		}
+		if i+1 < len(ids) {
+			f.until("request "+ids[i+1]+" asks for its compile", asks(i+1))
 		}
 		// Its container ends once it idles at the gate: its run keeps
 		// nothing more.
