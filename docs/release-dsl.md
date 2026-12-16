@@ -866,6 +866,12 @@ It runs like the checkout:
    1000 at most; anything else refuses all of it. `state`, `state/deployed-pacts` and the volume may
    not be links. The files are copied to `/workspace/state/deployed-pacts/<sha>`, which is made anew.
 
+The names fetched are `contracts.provider` and every name in `contracts.former-providers`. A Go
+service that replaced a Java one lists the Java repository there while consumers still publish pacts
+for it, so those pacts stay verified until every consumer has moved. Each name is fetched on its own,
+each file is checked against the name it was fetched for, and all land in the same directory; the
+provider's own test verifies each name (qits-3398).
+
 The build step copies them from there and points `QITS_DEPLOYED_PACTS_DIR` at the copy, keeping
 only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are data from other
 repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.

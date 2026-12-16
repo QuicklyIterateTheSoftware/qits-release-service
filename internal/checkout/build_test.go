@@ -717,7 +717,8 @@ func TestUnsentReports(t *testing.T) {
 // The build steps after it get none.
 func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n")
+	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n"+
+		"contracts:\n  provider: qits-x-goservice\n  former-providers: [qits-x-service, qits-y-service]\n")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: { build/build and test: 6000 }\n")
 	f.repo.Commit("feature/a", "a.txt", "a\n")
 	r := f.open(requests.Pending, "feature/a")
@@ -729,6 +730,10 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	l := f.started(r.ID, dsl.DeployedPactsStep)
 	if l.Env["QITS_TOKEN"] != gitserver.Token || l.MemoryMB != 0 || !strings.Contains(l.Env["QITS_RELEASE_STEP"], "deployed consumers' pacts") {
 		t.Fatalf("%+v", l)
+	}
+	// contracts.provider and contracts.former-providers name the pacts it fetches.
+	if l.Env["QITS_PACT_PROVIDER"] != "qits-x-goservice" || l.Env["QITS_PACT_FORMER_PROVIDERS"] != "qits-x-service qits-y-service" {
+		t.Fatalf("provider %q, former %q", l.Env["QITS_PACT_PROVIDER"], l.Env["QITS_PACT_FORMER_PROVIDERS"])
 	}
 	// The source's checkout, let go once the fold's checkout phase ended,
 	// may have asked for its token since; the pacts fetch asked for one.

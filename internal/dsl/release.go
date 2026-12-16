@@ -25,8 +25,12 @@ var refusedSlots = []string{"release-request", "release", "build"}
 // slots (release-request:, release:, build:) are refused by ReadRelease,
 // because nothing runs them; Slots lists the ones found, in document order.
 type ReleaseFacts struct {
-	Archetype         string
-	Provider          string
+	Archetype string
+	Provider  string
+	// FormerProviders are contracts.former-providers: names the consumers'
+	// pacts may still give this provider (a Go service that replaced a Java
+	// one). The fold fetches and verifies their deployed pacts too.
+	FormerProviders   []string
 	GoldenMasters     bool
 	GoldenMastersFrom string
 	RoutesFrom        string
@@ -54,8 +58,9 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 			Sbom string `yaml:"sbom"`
 		} `yaml:"artifacts"`
 		Contracts struct {
-			Provider      string `yaml:"provider"`
-			GoldenMasters *struct {
+			Provider        string   `yaml:"provider"`
+			FormerProviders []string `yaml:"former-providers"`
+			GoldenMasters   *struct {
 				From string `yaml:"from"`
 			} `yaml:"golden-masters"`
 			Routes *struct {
@@ -93,7 +98,13 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	if _, err := ReadImages(content); err != nil {
 		return ReleaseFacts{}, err
 	}
-	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider}
+	for _, name := range doc.Contracts.FormerProviders {
+		if !providerName.MatchString(name) || name == doc.Contracts.Provider {
+			return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf(
+				"contracts.former-providers names %q, which is no repository name other than contracts.provider", name)}
+		}
+	}
+	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
 	}
@@ -133,6 +144,9 @@ const DaemonSbomFile = "sbom.json"
 
 // sbomDirRule is the system runner's rule for an IMAGE_BUILD output
 // directory (qits-system-runner-daemon ImageBuild.normalizePath).
+// providerName is a repository name, as a pact names its provider.
+var providerName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
 var sbomDirRule = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
 
 // DaemonSbomDir is the directory the "export daemon sbom" step exports
