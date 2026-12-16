@@ -452,7 +452,7 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 }
 
 // qits-3886: a release image asks the memory its plan's build phase declares
-// for its buildkit build (a java-service's native "build image": 6000 MB, or
+// for its buildkit build (a java-service's native "build image": 9000 MB, or
 // what release-steps.yml's memory: says), so qits-system holds it to the shared
 // builder; a GraalVM-built platform image never asks below 6000.
 func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
@@ -460,7 +460,7 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 		name, yml, steps, image string
 		want                    int
 	}{
-		{"java-service", "archetype: java-service\n", "", "qits/x", checkout.NativeImageBuildMB},
+		{"java-service", "archetype: java-service\n", "", "qits/x", 9000},
 		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
 	} {
 		t.Run(c.name, func(t *testing.T) {

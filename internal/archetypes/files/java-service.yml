@@ -103,11 +103,12 @@ build:
         (cd "$dir" && npm run build)
       done
 
-  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
-  # memory and the target's shared buildkitd (qits-3886). The Dockerfile's native-image runs with
-  # -Xmx4g beside maven, so 4000 let two native builds into an 8 GiB builder and the kernel killed one.
+  # 9000 MB: the build runs in the request's own container with rootless BuildKit (qits-3959), so the
+  # limit holds buildkitd, maven and native-image's -Xmx4g together. At 6000 qits-system-service's build
+  # was OOM-killed (qsyss-rr-60, 2026-12-16). Learned sizing (qits-3958) brings the ask back down to what
+  # builds really use.
   - name: build image
-    memory: 6000
+    memory: 9000
     timeout: 3600
     buildkit: true
     script: |
