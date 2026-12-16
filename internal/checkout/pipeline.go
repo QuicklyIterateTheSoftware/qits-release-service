@@ -79,13 +79,12 @@ type pipeline struct {
 	// (qits-3950); the barrier pass asks again when its request's moves.
 	ranks map[string]int
 
-	// own runs image builds in the request's container (qits-3959,
+	// Image builds run in the request's container (qits-3959, qits-4015,
 	// ownbuilds.go). builds are the IMAGE_BUILD leases of the own builds
 	// this process started, by command id, for the shared builder to take
 	// when their container has no builder; shared the shared builder's
 	// lease each own build went to; unbuilt the containers found to have
 	// no builder of their own.
-	own     bool
 	builds  map[string]system.StepLease
 	shared  map[string]string
 	unbuilt map[string]bool
@@ -235,7 +234,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// (qits-3959): it runs as that user by number, which the runner needs
 	// before it lets the container make user namespaces.
 	env, user := p.s.Platform.Registries(), l.User
-	if p.own && (user == "" || user == dsl.DefaultUser || user == BuilderUID) {
+	if user == "" || user == dsl.DefaultUser || user == BuilderUID {
 		env[ImageBuilderEnv], user = ImageBuilderRootless, BuilderUID
 	}
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,

@@ -189,21 +189,3 @@ func TestTheIngressSettings(t *testing.T) {
 		t.Setenv(k, "")
 	}
 }
-
-// qits-3959: own image builds are off unless the setting turns them on,
-// until an own build is proven live.
-func TestOwnImageBuildsAreOffByDefault(t *testing.T) {
-	set(t)
-	t.Setenv("QITS_RELEASE_OWN_IMAGE_BUILDS", "")
-	c, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.OwnImageBuilds {
-		t.Fatal("own image builds are on by default")
-	}
-	t.Setenv("QITS_RELEASE_OWN_IMAGE_BUILDS", "true")
-	if c, err = Load(); err != nil || !c.OwnImageBuilds {
-		t.Fatalf("QITS_RELEASE_OWN_IMAGE_BUILDS=true did not turn them on: %v", err)
-	}
-}

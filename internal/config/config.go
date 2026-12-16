@@ -78,13 +78,6 @@ type Config struct {
 	// PreparerExecs bounds the commands one preparer runs at a time
 	// (QITS_RELEASE_PREPARER_EXECS, default 4).
 	PreparerExecs int
-	// OwnImageBuilds runs each image build in its request's own container
-	// with rootless BuildKit (qits-3959), and on the node's shared builder
-	// only where the container has none (QITS_RELEASE_OWN_IMAGE_BUILDS).
-	// Default false, every build on the shared builder, until the runner
-	// hands an own builder the node's registry mirrors and an own build is
-	// proven live (qits-3959); then the default turns true in code.
-	OwnImageBuilds bool
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -148,9 +141,6 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
-		return Config{}, err
-	}
-	if c.OwnImageBuilds, err = boolean("QITS_RELEASE_OWN_IMAGE_BUILDS", false); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")
