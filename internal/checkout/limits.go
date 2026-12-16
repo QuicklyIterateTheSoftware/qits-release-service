@@ -216,20 +216,31 @@ const slotRelease = "RELEASE"
 
 // endVolumeLeases ends every lease of this service on the work key that is
 // not ENDED or ENDING, before the volume goes: none of the request's steps
-// is live any more. ok is false when qits-system could not be asked or did
-// not end one; the volume waits for the next try.
+// is live any more. Every one, whatever its owner ref and state
+// (qits-3998): a step's, the request container's (<work key>-c<n>), an
+// image build's, an EXITED or FAILED one too. qits-system refuses to purge
+// a volume any lease still uses, and a request withdrawn with its
+// container's lease EXITED kept its volume, and its node's place, for good
+// (qlana-rr-50). With the pipeline they are read and ended at qits-system
+// itself, not through the pipeline, which lists only the image builds and
+// ends only its commands. ok is false when qits-system could not be asked
+// or did not end one; the volume waits for the next try.
 func (s *Service) endVolumeLeases(ctx context.Context, workKey string) (ok bool) {
-	list, err := s.System.OwnLeases(ctx)
+	sys := s.System
+	if s.pipe != nil {
+		sys = s.pipe.System
+	}
+	list, err := sys.OwnLeases(ctx)
 	if err != nil {
 		s.log().Warn("the leases of a volume could not be listed", "workKey", workKey, "error", err)
 		return false
 	}
 	ok = true
 	for _, l := range list {
-		if l.WorkKey != workKey || l.State == system.Ending || l.State == system.Ended || !stepOwnerRef.MatchString(l.OwnerRef) {
+		if workKey == "" || l.WorkKey != workKey || l.State == system.Ending || l.State == system.Ended {
 			continue
 		}
-		if err := s.System.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
+		if err := sys.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
 			s.log().Warn("a lease of a volume that goes could not be ended", "lease", l.ID, "error", err)
 			ok = false
 		}

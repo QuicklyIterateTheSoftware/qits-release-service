@@ -190,6 +190,10 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if err != nil {
 		return err
 	}
+	// The rerun starts the release time again (qits-3996).
+	if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "QA", At: at}); err != nil {
+		return err
+	}
 	s.worktreeChanged(ctx, moved)
 	s.Kick()
 	return nil

@@ -108,7 +108,11 @@ once on every request change:
 
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
-   steps' leases end and the volume is let go; a volume still in use is asked again.
+   steps end, then every lease of this service on the work key, whatever its owner ref and state
+   (the request container's too, EXITED and FAILED ones too, qits-3998), and the volume is let go;
+   a volume still in use is asked again. A `REJECTED` request with no live step and every
+   worktree done lets its volume go the same way, its worktrees keeping their verdicts; a push, a
+   rerun or an approval owes it a new volume.
    A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
    step's lease or command is lost. A volume lost with its node (qits-system answers
    `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
@@ -123,7 +127,11 @@ once on every request change:
    `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
    memory or a builder on its node, while another node can take that step now by qits-system's
    own count (`GET /targets/capacity`), its volume is held anew on that node
-   (`PUT /work-volumes/{key}?targetId=`). A request moves by itself at most once in five minutes;
+   (`PUT /work-volumes/{key}?targetId=`). A move by itself throws no work away (qits-3997): a
+   request with a step of the repository's that passed at its commit (its build, its tests) stays
+   and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
+   move's cost: the step must have waited a minute plus what they took, and the node must have
+   room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
    a burst of waiting requests spreads over the nodes with room. `POST .../{requestId}/relocate`
    (`qits release-request relocate`, the request page's Move button) moves it on command, to a
    named node or the one with the most room; it is refused while a step runs, unless `force`, which
@@ -234,7 +242,8 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   gates on it, not states), `FINALIZED` (main holds the tag), `FAILED` (the release did not
   happen; `retryable` says a later pass tries again at the same fold, and a new fold re-arms it, as
   for `REJECTED`) and `OBSOLETE` (kept for a red release a later one supersedes; nothing sets it
-  yet). A request keeps its volume while it is open or `RELEASED`. `FINALIZED`, `OBSOLETE` and
+  yet). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
+  nothing to run (qits-3998). `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
 - **The release row** (`release_release`, one per request and fold): mode (`SHADOW` or `REAL`),
   stage (`PLANNED`, `CUTTING`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,
@@ -437,6 +446,13 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
   answer, the container's state is null and the rest stands. An ended request's fields are all
   null.
+- **Release time (qits-3996).** Every request answer carries `releaseSeconds`: how long its latest
+  attempt took, null while it runs. Each trigger starts it again: a fold that landed a commit, a
+  QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or
+  when the attempt ended. Step work and provisioning count (volume, checkout, preparer, container
+  start, memory growth, image builds, gates). Two waits are left out: the approval wait, and the
+  time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
+  asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
   id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
 
@@ -457,6 +473,12 @@ as steps of the request.
   fresh or committed there and the fold changed none of its inputs, or only automation output), or
   owed a run. The derived kinds wait for the source kinds. Three automation-only folds in a row fail
   the kinds that keep changing (Java's breaker).
+- **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
+  fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
+  still adds nothing, the gates withdraw the request with that reason, before any build and
+  without a person's approval. A request younger than 30 seconds is not judged: qits-maintenance's
+  ask opens it first and stores the bump a moment later. A first ask that lands after the fold
+  was decided owes that fold's bump a run.
 - **A run** moves the kind's worktree to the fold and runs, after the checkout and dependency steps,
   `run <kind>` (the Java kind's script, the repository's code, the kind's memory, no token), then
   `publish <kind>` (this service's binary in the tools image, 0 MB). The publish step fetches the

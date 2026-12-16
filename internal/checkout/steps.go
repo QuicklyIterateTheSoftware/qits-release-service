@@ -511,7 +511,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
-		return s.saveStep(ctx, run)
+		if err := s.saveStep(ctx, run); err != nil {
+			return err
+		}
+		if got.State == system.Queued {
+			return s.queueWait(ctx, run, inQueue(got.Detail))
+		}
+		return nil
 	case system.Lost(err):
 		// qits-3962: its volume was lost with its node; the request moves.
 		run.Detail = ptr(clip("Its volume was lost with its node; the request moves to another: " + err.Error()))
@@ -610,6 +616,9 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) {
 			run.State, run.GrantedAt, run.Detail = StepLeased, nil, waits
+			if err := s.queueWait(ctx, run, inQueue(l.Detail)); err != nil {
+				return true, err
+			}
 			return true, s.saveStep(ctx, run)
 		}
 		return true, nil
@@ -1035,6 +1044,12 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 // saveStep stores a step run and announces it.
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
+	if !waitsForLease(run) {
+		// No longer in the queue (qits-3996).
+		if err := s.queueWait(ctx, run, false); err != nil {
+			return err
+		}
+	}
 	if err := s.queries().UpdateStepRun(ctx, store.UpdateStepRunParams{
 		ID: run.ID, State: run.State, OwnerRef: run.OwnerRef, LeaseID: run.LeaseID, Attempt: run.Attempt,
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,

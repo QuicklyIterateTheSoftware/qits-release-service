@@ -210,9 +210,10 @@ type Service struct {
 	// held anew in this pass, whose steps the pass then leaves alone.
 	checked map[string]time.Time
 	moved   map[string]bool
-	// waiting is when each request was first seen waiting for memory or a
-	// builder on its node, with no step running (qits-3964, moves.go).
-	waiting map[string]time.Time
+	// waiting is the step each request was seen waiting with for memory or
+	// a builder on its node, with no step running, and since when
+	// (qits-3964, qits-3997, moves.go).
+	waiting map[string]roomWaitSince
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -402,7 +403,9 @@ func backoff(attempts int32) time.Duration {
 }
 
 // volumes owes every open request a volume, holds the owed ones, and lets
-// the volumes of ended requests go.
+// the volumes of ended requests go, and of REJECTED ones with nothing to
+// run (qits-3998): those hold their node's place for nothing until a push,
+// a rerun or an approval, which owes them a volume again.
 func (s *Service) volumes(ctx context.Context) error {
 	q := s.queries()
 	made, err := q.EnsureVolumes(ctx, requests.VolumeStates)
@@ -410,6 +413,14 @@ func (s *Service) volumes(ctx context.Context) error {
 		return err
 	}
 	for _, v := range made {
+		s.volumeChanged(ctx, v)
+	}
+	revived, err := q.ReviveVolumes(ctx, requests.VolumeStates)
+	if err != nil {
+		return err
+	}
+	for _, v := range revived {
+		s.log().Info("a request that was rejected has work again; its volume is held anew", "workKey", v.WorkKey)
 		s.volumeChanged(ctx, v)
 	}
 	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.VolumeStates)
@@ -533,15 +544,23 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 // release ends the request's live steps, then every lease of this service
 // left on the volume, and then lets the volume go. A step still ending, a
 // lease not ended, a volume still in use or a failed call is tried again.
+// A REJECTED request's worktrees keep their verdicts (qits-3998): it may
+// be run again, and then holds a new volume.
 func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	q := s.queries()
-	worktrees, err := q.ListWorktrees(ctx, v.RequestID)
+	r, err := q.GetRequest(ctx, v.RequestID)
 	if err != nil {
 		return err
 	}
-	for _, w := range worktrees {
-		if err := s.leave(ctx, w, "the request ended"); err != nil {
+	if r.State != requests.Rejected {
+		worktrees, err := q.ListWorktrees(ctx, v.RequestID)
+		if err != nil {
 			return err
+		}
+		for _, w := range worktrees {
+			if err := s.leave(ctx, w, "the request ended"); err != nil {
+				return err
+			}
 		}
 	}
 	live, err := q.ListLiveStepsOfRequest(ctx, v.RequestID)

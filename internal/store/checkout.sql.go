@@ -1585,12 +1585,21 @@ func (q *Queries) ListUnplannedWorktrees(ctx context.Context) ([]ReleaseWorktree
 const listVolumesOfEndedRequests = `-- name: ListVolumesOfEndedRequests :many
 select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at from release_volume v
 join release_request r on r.id = v.request_id
-where v.state in ('COMMISSIONING', 'HELD') and not (r.state = any($1::text[]))
+where v.state in ('COMMISSIONING', 'HELD')
+  and (not (r.state = any($1::text[]))
+    or (r.state = 'REJECTED'
+       and not exists (select 1 from release_step_run s
+                       where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+       and not exists (select 1 from release_worktree w
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT'))))
 order by v.request_id
 limit 100
 `
 
-// The volumes still owed or held for a request that is no longer open.
+// The volumes still owed or held for a request that is no longer open, or
+// that is REJECTED with nothing of it to run (qits-3998): no live step, and
+// every worktree done. A push, a rerun or an approval owes it a volume
+// again (ReviveVolumes).
 func (q *Queries) ListVolumesOfEndedRequests(ctx context.Context, openStates []string) ([]ReleaseVolume, error) {
 	rows, err := q.db.Query(ctx, listVolumesOfEndedRequests, openStates)
 	if err != nil {
@@ -1807,6 +1816,60 @@ func (q *Queries) MoveWorktree(ctx context.Context, arg MoveWorktreeParams) (Rel
 		&i.AskedGeneration,
 	)
 	return i, err
+}
+
+const reviveVolumes = `-- name: ReviveVolumes :many
+update release_volume v
+set state = 'COMMISSIONING', target_id = null, volume_name = null, synced_sha = null, held_at = null,
+    move_to = null, move_asked_at = null, attempts = 0, detail = null,
+    due_at = clock_timestamp(), updated_at = clock_timestamp()
+from release_request r
+where r.id = v.request_id and v.state = 'RELEASED' and r.state = any($1::text[])
+  and not (r.state = 'REJECTED'
+       and not exists (select 1 from release_step_run s
+                       where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+       and not exists (select 1 from release_worktree w
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT')))
+returning v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at
+`
+
+// Owes a volume again to a request in one of the given states whose volume
+// was let go while it was REJECTED with nothing to run (qits-3998), once
+// it has work again: it is held anew, as a new volume.
+func (q *Queries) ReviveVolumes(ctx context.Context, states []string) ([]ReleaseVolume, error) {
+	rows, err := q.db.Query(ctx, reviveVolumes, states)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseVolume
+	for rows.Next() {
+		var i ReleaseVolume
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.WorkKey,
+			&i.State,
+			&i.TargetID,
+			&i.VolumeName,
+			&i.SyncedSha,
+			&i.Attempts,
+			&i.Detail,
+			&i.DueAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.HeldAt,
+			&i.MoveTo,
+			&i.MoveAskedAt,
+			&i.MovedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setContainerID = `-- name: SetContainerID :exec

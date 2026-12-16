@@ -180,6 +180,10 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 			return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
+	if !s.endVolumeLeases(ctx, v.WorkKey) {
+		detail := "Waiting to end the request's leases before its volume is held anew; they are ended again."
+		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
 		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
 		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))

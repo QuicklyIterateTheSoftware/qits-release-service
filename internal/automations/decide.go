@@ -263,7 +263,10 @@ func (s *Service) kicks() chan struct{} {
 	return s.kick
 }
 
-var errGithost = errors.New("the githost could not be read")
+// ErrGithost wraps a githost read that failed.
+var ErrGithost = errors.New("the githost could not be read")
+
+var errGithost = ErrGithost
 
 func githostErr(what string, err error) error { return fmt.Errorf("%w: %s: %v", errGithost, what, err) }
 
@@ -351,6 +354,13 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 			streak++
 		}
 	}
+	// A fold that adds nothing to main runs no derived kind until a source
+	// kind changes that (qits-3995): its request is withdrawn once they
+	// settle, and a 6 GB recording of main is no release.
+	empty, err := AddsNothing(ctx, q, s.Githost, r, sha)
+	if err != nil {
+		return err
+	}
 	at := s.now()
 	sourcesOwed := false
 	for _, k := range Kinds {
@@ -367,6 +377,8 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 			state, detail = Failed, fmt.Sprintf("not converging after %d commits: the automations' own output keeps changing at every fold", breaker)
 		case kind.Stage == StageDerived && sourcesOwed:
 			state, detail = Waiting, "waits until the source automations are fresh"
+		case kind.Stage == StageDerived && empty:
+			state, detail = Waiting, EmptyFoldDetail
 		}
 		if kind.Stage == StageSource && (state == Requested) {
 			sourcesOwed = true

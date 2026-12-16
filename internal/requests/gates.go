@@ -3,11 +3,13 @@ package requests
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -110,6 +112,9 @@ type facts struct {
 	automation Gate
 	upstream   Gate
 	verdict    *store.ReleaseBuildVerdict
+	// empty: the source automations settled and the fold adds nothing to
+	// main (qits-3995). Such a request is withdrawn, never built.
+	empty bool
 }
 
 // Evaluate reads the gates of the request's newest fold and moves the
@@ -133,6 +138,7 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 	}
 	var box outbox
 	var ready *View
+	var activated []string
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, id)
 		if err != nil {
@@ -140,6 +146,13 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 		}
 		if !slices.Contains(GateStates, cur.State) || cur.MergedSha == nil || *cur.MergedSha != sha {
 			return nil
+		}
+		// PUBLISH ONLY IF CHANGED (qits-3995): a fold that adds nothing to
+		// main once its source automations ran has nothing to release. It is
+		// withdrawn here, before any build, rather than left for a person.
+		if f.empty && cur.FoldOwedAt == nil {
+			activated, err = s.end(ctx, q, cur, EmptyFoldReason, &box)
+			return err
 		}
 		// The verdict is read again under the lock: only a verdict of this
 		// very fold, as it stands now, lets the request go READY.
@@ -162,6 +175,9 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 		return err
 	}
 	box.send(ctx)
+	for _, a := range activated {
+		s.foldUntilSettled(ctx, a)
+	}
 	if ready != nil {
 		v, err := s.view(ctx, id)
 		if err != nil {
@@ -184,6 +200,11 @@ func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 		g = Gate{State: GatePending, Detail: "The automations cannot be read now: " + clip(err.Error())}
 	}
 	f.automation = g
+	if g.State != GateFailed && r.FoldOwedAt == nil {
+		if f.empty, err = s.foldAddsNothing(ctx, r, sha); err != nil {
+			return f, err
+		}
+	}
 	if f.verdict, err = verdictAt(ctx, s.queries(), r.ID, sha); err != nil {
 		return f, err
 	}
@@ -569,4 +590,39 @@ func text(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// EmptyFoldReason is why a request whose fold adds nothing is withdrawn
+// (qits-3995).
+const EmptyFoldReason = "Withdrawn: " + automations.EmptyFoldDetail + " (publish only if changed)"
+
+// emptyFoldGrace is how old a request is before its fold may be found
+// empty: qits-maintenance's ask opens the request first and stores the
+// bump's changes a moment later (AskBump), and in between the fold reads
+// as settled with no bump owed.
+var emptyFoldGrace = 30 * time.Second
+
+// foldAddsNothing says whether r's fold at sha is settled and empty: every
+// source automation ended fresh or not applicable, and the fold adds
+// nothing to main. A githost that cannot be read is ErrGithost.
+func (s *Service) foldAddsNothing(ctx context.Context, r store.ReleaseRequest, sha string) (bool, error) {
+	if now().Sub(r.CreatedAt) < emptyFoldGrace {
+		return false, nil
+	}
+	q := s.queries()
+	rows, err := q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: r.ID, Sha: sha})
+	if err != nil {
+		return false, err
+	}
+	if !automations.SourcesSettled(rows) {
+		return false, nil
+	}
+	empty, err := automations.AddsNothing(ctx, q, s.Githost, r, sha)
+	if err != nil {
+		if errors.Is(err, automations.ErrGithost) {
+			return false, fmt.Errorf("%w: %v", ErrGithost, err)
+		}
+		return false, err
+	}
+	return empty, nil
 }

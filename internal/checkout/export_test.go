@@ -74,3 +74,6 @@ func MoveAnew(s *Service, ctx context.Context, id string) error {
 	}
 	return s.moveAnew(ctx, v, "moved by the test")
 }
+
+// InQueue is inQueue, for the tests.
+var InQueue = inQueue

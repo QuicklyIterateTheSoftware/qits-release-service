@@ -173,6 +173,14 @@ type ReleasePipeline struct {
 	CliVersion *string
 }
 
+type ReleaseQueueWait struct {
+	ID        int64
+	RequestID string
+	StepRunID int64
+	StartedAt time.Time
+	EndedAt   *time.Time
+}
+
 type ReleaseRelease struct {
 	ID            int64
 	RequestID     string
@@ -272,6 +280,13 @@ type ReleaseRequestSourceMove struct {
 	MovedBy     *string
 	Reason      string
 	MovedAt     time.Time
+}
+
+type ReleaseRerun struct {
+	ID        int64
+	RequestID string
+	Phase     string
+	At        time.Time
 }
 
 type ReleaseStepMemory struct {

@@ -35,10 +35,20 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 		if err != nil {
 			return err
 		}
-		for _, o := range rows {
-			if k, ok := KindOf(o.Kind); ok && k.Stage == StageSource && o.State != Fresh && o.State != NotApplicable {
+		if !SourcesSettled(rows) {
+			return nil
+		}
+		// The sources settled and the fold still adds nothing to main: its
+		// request is withdrawn, never regenerated (qits-3995).
+		empty, err := AddsNothing(ctx, s.q(), s.Githost, r, a.Sha)
+		if err != nil {
+			return err
+		}
+		if empty {
+			if text(a.Detail) == EmptyFoldDetail {
 				return nil
 			}
+			return s.update(ctx, a, Waiting, EmptyFoldDetail, nil, nil, nil)
 		}
 		return s.update(ctx, a, Requested, "the source automations are fresh; owed a run at this fold", nil, nil, nil)
 	case Requested:
