@@ -527,6 +527,20 @@ func notFound(err error) error {
 	return err
 }
 
+// CodeExecLogGone is qits-system's 409 to the log read of a command it
+// knows ran whose runner holds no log for it (qits-3969): its container
+// was recreated, or the runner does not hold the lease now.
+const CodeExecLogGone = "EXEC_LOG_GONE"
+
+// logGone maps a log read's refusal that says the log is not there, a 404
+// or EXEC_LOG_GONE, onto target.ErrNotFound with qits-system's answer.
+func logGone(err error) error {
+	if r, ok := leases.AsRefused(err); ok && r.Status == 404 || leases.HasCode(err, CodeExecLogGone) {
+		return fmt.Errorf("%w: %v", target.ErrNotFound, err)
+	}
+	return err
+}
+
 // Log reads one page of a command's log; after is a byte offset.
 func (t *Target) Log(ctx context.Context, containerID, id, after string) (target.LogPage, error) {
 	var cursor int64
@@ -539,14 +553,14 @@ func (t *Target) Log(ctx context.Context, containerID, id, after string) (target
 	}
 	x, found, err := t.find(ctx, containerID, id)
 	if err != nil {
-		return target.LogPage{}, notFound(err)
+		return target.LogPage{}, logGone(err)
 	}
 	if !found {
-		return target.LogPage{}, target.ErrNotFound
+		return target.LogPage{}, fmt.Errorf("%w: qits-system lists no command %s in lease %s", target.ErrNotFound, id, containerID)
 	}
 	p, err := t.L.ExecLogPage(ctx, containerID, x.ID, cursor)
 	if err != nil {
-		return target.LogPage{}, notFound(err)
+		return target.LogPage{}, logGone(err)
 	}
 	out := target.LogPage{Text: p.Text}
 	if p.Truncated {

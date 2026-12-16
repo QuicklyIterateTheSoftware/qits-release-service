@@ -52,6 +52,13 @@ type pipeline struct {
 	// container each started command runs in.
 	pending map[string]system.StepLease
 	started map[string]string
+	// exited is the container each command that ended ran in, until its
+	// step ends it (qits-3969): its verdict reads its log there after the
+	// command left started. Found through the store instead, a preparer
+	// command's container was asked of the preparer's current answer,
+	// which can name no lease while the one the command ran in still
+	// runs, and its log read as gone.
+	exited map[string]string
 	// need is the memory each command running in a request's container
 	// declared.
 	need map[string]map[string]int
@@ -86,7 +93,7 @@ type pipeline struct {
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
 	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
-		started: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
+		started: map[string]string{}, exited: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
 		recovered: map[string]bool{}, ranks: map[string]int{},
 		builds: map[string]system.StepLease{}, shared: map[string]string{}, unbuilt: map[string]bool{}}
 }
@@ -694,6 +701,11 @@ func (p *pipeline) prune(ctx context.Context) error {
 			delete(p.builds, ref)
 		}
 	}
+	for ref := range p.exited {
+		if !held[ref] {
+			delete(p.exited, ref)
+		}
+	}
 	for ref, container := range p.started {
 		forget(container, ref)
 	}
@@ -709,6 +721,7 @@ func (p *pipeline) prune(ctx context.Context) error {
 	for _, c := range gone {
 		p.s.log().Info("a command this process held is no longer its step's; its turn and memory are given back", "command", c.ref)
 		p.done(ctx, c.container, c.ref)
+		p.forgetExited(c.ref)
 	}
 	return nil
 }
@@ -733,6 +746,9 @@ func leaseOf(ref, targetID string, e target.ExecState) system.Lease {
 // memory it declared, which is given back at once.
 func (p *pipeline) done(ctx context.Context, containerID, ref string) {
 	p.mu.Lock()
+	if cid, ok := p.started[ref]; ok {
+		p.exited[ref] = cid
+	}
 	delete(p.started, ref)
 	for key, r := range p.prepping {
 		if r == ref {
@@ -761,6 +777,9 @@ func (p *pipeline) done(ctx context.Context, containerID, ref string) {
 func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	p.mu.Lock()
 	cid, ok := p.started[ref]
+	if !ok {
+		cid, ok = p.exited[ref]
+	}
 	p.mu.Unlock()
 	if ok {
 		return cid, nil
@@ -924,17 +943,21 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 		}
 	}
 	err = p.t.Cancel(ctx, cid, ref)
-	if errors.Is(err, target.ErrNotFound) {
-		p.done(ctx, cid, ref)
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, target.ErrNotFound) {
 		// Its memory stays asked for while the command may still run: the
 		// end is asked again (ending), and a cancel that lands gives it back.
 		return err
 	}
 	p.done(ctx, cid, ref)
+	p.forgetExited(ref)
 	return nil
+}
+
+// forgetExited forgets where an ended command ran: its step ended it.
+func (p *pipeline) forgetExited(ref string) {
+	p.mu.Lock()
+	delete(p.exited, ref)
+	p.mu.Unlock()
 }
 
 // LogPage reads a command's log, or an IMAGE_BUILD lease's log page.
@@ -950,11 +973,13 @@ func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPa
 		return system.LogPage{}, err
 	}
 	if cid == "" {
-		return system.LogPage{}, system.ErrNoLog
+		return system.LogPage{}, fmt.Errorf("%w: command %s runs in no container this service knows", system.ErrNoLog, ref)
 	}
 	pg, err := p.t.Log(ctx, cid, ref, after)
 	if errors.Is(err, target.ErrNotFound) {
-		return system.LogPage{}, system.ErrNoLog
+		// Which command, where, and the answer (qits-3969): a step whose
+		// log is gone says so, never only that there is none.
+		return system.LogPage{}, fmt.Errorf("%w: command %s in lease %s: %v", system.ErrNoLog, ref, cid, err)
 	}
 	if err != nil {
 		return system.LogPage{}, err

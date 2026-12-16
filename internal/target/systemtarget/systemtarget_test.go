@@ -386,6 +386,16 @@ func TestRefusals(t *testing.T) {
 	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) {
 		t.Fatal(err)
 	}
+	// qits-3969: a command whose runner holds no log for it is gone, with
+	// qits-system's answer; a runner that cannot answer now is not.
+	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: CodeExecLogGone, Message: "no exec e"}
+	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) || !strings.Contains(err.Error(), "no exec e") {
+		t.Fatal(err)
+	}
+	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: leases.CodeTargetUnavailable}
+	if _, err := tg.Log(ctx, c.ID, "e", ""); err == nil || errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
 	f.err["CancelExec"] = errors.New("down")
 	if err := tg.Cancel(ctx, c.ID, "e"); err == nil {
 		t.Fatal("cancel")

@@ -1519,3 +1519,57 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 }
+
+// A command that ran two seconds and exited answers its log after its exit
+// code was read, in the preparer and in a request's container alike, until
+// its step ends it (qits-3969: three automation publish commands on
+// ws-proof's preparer exited 2 within 2 s and their logs read as none).
+func TestAnEndedCommandAnswersItsLogUntilItsStepEndsIt(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "sleep 600")
+	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	specs := tgt.Specs()
+	checkoutRun := f.step(id, checkout.KindFold, "checkout")
+	if checkoutRun.TargetID == nil {
+		t.Fatalf("%+v", checkoutRun)
+	}
+	p := checkout.Pipeline(f.s)
+	ctx := t.Context()
+	script := "sleep 2; echo two seconds in; echo why it failed >&2; exit 2"
+	for _, place := range []string{checkout.PlacePreparer, checkout.PlaceContainer} {
+		ref := "step-99999" + map[string]string{checkout.PlacePreparer: "1", checkout.PlaceContainer: "2"}[place] + "-1"
+		l := system.StepLease{OwnerRef: ref, WorkKey: "rel-qx-rr-1", Place: place, TargetID: *checkoutRun.TargetID,
+			Env: map[string]string{"QITS_RELEASE_STEP": script}, MemoryMB: 1}
+		if place == checkout.PlaceContainer {
+			// The request's container, beside its fetch.
+			l.Image = specs[len(specs)-1].Image
+		}
+		if _, err := p.StartStep(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+		// Read as the step pass reads it, without a pass: a pass forgets
+		// every command the store holds no step of.
+		var exited system.Lease
+		for deadline := time.Now().Add(20 * time.Second); exited.State != system.Exited; time.Sleep(50 * time.Millisecond) {
+			got, found, err := p.Step(ctx, ref)
+			if err != nil || !found || time.Now().After(deadline) {
+				t.Fatalf("%s: %+v %v %v", place, got, found, err)
+			}
+			exited = got
+		}
+		if exited.ExitCode == nil || *exited.ExitCode != 2 {
+			t.Fatalf("%s: %+v", place, exited)
+		}
+		// Its exit code was read: the store knows no step of the ref, so
+		// only what this process kept of where it ran finds its log.
+		pg, err := p.LogPage(ctx, ref, "")
+		if err != nil || !strings.Contains(pg.Text, "two seconds in\nwhy it failed\n") {
+			t.Fatalf("%s: %q %v", place, pg.Text, err)
+		}
+		if err := p.EndStep(ctx, ref, checkout.ReasonExited); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.LogPage(ctx, ref, ""); !errors.Is(err, system.ErrNoLog) || !strings.Contains(err.Error(), ref) {
+			t.Fatalf("%s: after its step ended it: %v", place, err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -209,5 +210,27 @@ func TestAnExitedReportStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
+	}
+}
+
+// A failed step whose log is gone stores a step log that says which
+// command and what the read answered, never an empty one (qits-3969: three
+// automation publish steps on ws-proof stored none, and why they failed was
+// learned only from the binary).
+func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
+	f := newFixture(t)
+	r, _ := f.building()
+	s := f.step(r.ID, checkout.KindFold, "build")
+	f.sys.logErr = fmt.Errorf("%w: command %s in lease c1: EXEC_LOG_GONE", system.ErrNoLog, *s.LeaseID)
+	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	run := f.run(s)
+	tail := text(run.LogTail)
+	if run.State != checkout.StepFailed || !strings.HasPrefix(tail, checkout.UnreadLogPrefix) ||
+		!strings.Contains(tail, *s.LeaseID) || !strings.Contains(tail, "EXEC_LOG_GONE") {
+		t.Fatalf("%+v %q", run, tail)
+	}
+	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+	if err != nil || p.Source != "STORED" || p.Text != tail {
+		t.Fatalf("%+v %v", p, err)
 	}
 }

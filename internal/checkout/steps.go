@@ -748,6 +748,13 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		run.StartedAt = ptr(s.now())
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
+	if logErr != nil && read.Kept == "" {
+		// A log that cannot be read is stored as a step log that says
+		// which command and what the answer was, never as none (qits-3969).
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(unreadLogTail(l.ID, logErr))}); err != nil {
+			return false, err
+		}
+	}
 	if *l.ExitCode == 0 {
 		// A step that exited 0 succeeded: a log that could not be read
 		// loses what it printed, never its verdict (qits-3937). The note
@@ -862,6 +869,16 @@ const exitedLogPatience = 10 * time.Minute
 // could not be read: it succeeded on its exit code, and what it printed
 // is lost.
 const LogUnreadNote = "It exited 0; its log could not be read, so it succeeded on its exit code and what it printed is unknown: "
+
+// UnreadLogPrefix starts the step log stored for a step whose log could
+// not be read (qits-3969).
+const UnreadLogPrefix = "qits-release: the log of this step could not be read before its lease ended"
+
+// unreadLogTail is the step log of a step whose command ref's log could
+// not be read: which command, and the answer the read got.
+func unreadLogTail(ref string, err error) string {
+	return logTail(fmt.Sprintf("%s.\nqits-release: command %s; the read answered: %v\n", UnreadLogPrefix, ref, err))
+}
 
 // unreadLog is the note on a step that exited 0 with its log unread.
 func unreadLog(err error) string { return LogUnreadNote + err.Error() }
