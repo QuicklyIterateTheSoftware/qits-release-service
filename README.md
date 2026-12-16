@@ -27,6 +27,13 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   request, with one worktree per source branch and one per automation.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
   memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
+- **Learned memory** (qits-3958). A step asks for what it really needs, not the worst case it
+  declares. Each command reports the most memory its container used while it ran (memory.current
+  less file cache, sampled each second; the log's last line, `qits-release: memory peak <n> MB`),
+  kept per repository and step in `release_step_memory`. After 3 measured runs a step asks for the
+  most of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares.
+  Its container's limit is that figure. A step the kernel kills under it runs once more at its
+  declared figure, charged to no attempt, and the kill raises what it learns.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -100,6 +107,25 @@ once on every request change:
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps' leases end and the volume is let go; a volume still in use is asked again.
+   A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
+   step's lease or command is lost. A volume lost with its node (qits-system answers
+   `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
+   purged, held again (on an online node), and every worktree that is not done moves again at its
+   commit, so its steps run again from the first in the new volume. The loss counts as no attempt
+   of a step. A step that only fills the volume (a dependency fetch, the qits CLI) is skipped only
+   when it succeeded since the volume was held. What outlives the volume is not done twice: a
+   publish step that succeeded at the commit in an earlier move is skipped with that run's record,
+   and an image built and pushed in an earlier move is taken as built (an export build, which
+   writes onto the volume, builds again).
+   A request that waits on a full node moves to a node with room the same way (qits-3964,
+   `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
+   memory or a builder on its node, while another node can take that step now by qits-system's
+   own count (`GET /targets/capacity`), its volume is held anew on that node
+   (`PUT /work-volumes/{key}?targetId=`). A request moves by itself at most once in five minutes;
+   a burst of waiting requests spreads over the nodes with room. `POST .../{requestId}/relocate`
+   (`qits release-request relocate`, the request page's Move button) moves it on command, to a
+   named node or the one with the most room; it is refused while a step runs, unless `force`, which
+   makes the move once that step ended and starts no other step before.
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
@@ -351,12 +377,13 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 `cancel` and `retry`, and the order of every request list.
 
 - **The order is the scheduler's.** A worktree runs one step at a time and asks for the next step's
-  lease when the one before it ends. qits-system grants release leases oldest ask first on each
-  target (this service gives every lease priority 0), and one that does not fit does not hold back
-  the ones behind it. So a step is:
+  lease when the one before it ends. qits-system grants release leases by the request's priority,
+  then by when its run started (qits-3950), then oldest ask first, and one that does not fit does
+  not hold back the ones behind it. So a step is:
   - `RUNNING`: it runs, or its lease was granted (it holds its memory);
-  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1, oldest turn
-    first (the end of the step before it, else when it was planned); `reason` is the lease's wait
+  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1 in that
+    order (the turn is the end of the step before it, else when it was planned); `reason` is the
+    lease's wait
     (`Waiting: target workstation has 4000 of 10000 MB free`);
   - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
     request; `reason` says which;
@@ -388,6 +415,18 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
   automation, a release's step its publish phase (when it failed), a source's step that source's
   pipeline (once it ended). A step of an older move, a queued request and an ended one are 409.
+- **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
+  pact binds each field in every request: the node (the target that holds its work volume, else
+  the one its running step or container runs on, by name), its volume's state, its live container
+  (lease state, the memory it holds and the memory it waits for), the step it runs (`phase`,
+  `step`, `since`, with `wait` null) or what it waits for: `wait` is the kind (`MEMORY` on
+  `waitNode`, `NODE`, `BUILDER`, `PREPARER`, `TURN`, `STEP`, a request it is queued behind
+  `REQUEST`, `GATE`, `UPSTREAM`, `APPROVAL`, `BUILD`, `RELEASE`, `DEPLOY` and the others of
+  `ReleasePlacementDto`) and `detail` says it. The volume and container are this service's rows
+  (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
+  every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
+  answer, the container's state is null and the rest stands. An ended request's fields are all
+  null.
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
   id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
 
@@ -666,6 +705,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
 | `QITS_RELEASE_RUNNER` | How a fold's steps run: `leases` (default) asks qits-system for a lease per step; `pipeline` runs them as commands in the target's standing preparer and in one container per request (qits-3601, see `docs/release-dsl.md`, "Pipelines, jobs and steps"). Any other value stops the start. |
 | `QITS_RELEASE_PREPARER_EXECS` | With `pipeline`: the most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
+| `QITS_RELEASE_OWN_IMAGE_BUILDS` | With `pipeline`: each image build runs in its request's own container with rootless BuildKit, charged to the request's memory (qits-3959); the node's shared builder takes a build only where the container has no builder of its own (an AppArmor host, an older runner). Default `true`; `false` sends every build to the shared builder. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. With a package and no version, each fold's plan reads the newest release from the registry and keeps it for that plan (`docs/release-dsl.md`, "The qits CLI version"). |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |

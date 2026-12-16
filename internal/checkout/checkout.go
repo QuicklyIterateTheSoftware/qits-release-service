@@ -205,6 +205,14 @@ type Service struct {
 	pins map[string]map[string]string
 	kick chan struct{}
 	once sync.Once
+	// checked is when each held volume was last asked whether qits-system
+	// lost it (qits-3962), by work key; moved the requests whose volume was
+	// held anew in this pass, whose steps the pass then leaves alone.
+	checked map[string]time.Time
+	moved   map[string]bool
+	// waiting is when each request was first seen waiting for memory or a
+	// builder on its node, with no step running (qits-3964, moves.go).
+	waiting map[string]time.Time
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -250,14 +258,14 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	phases := []func(context.Context) error{s.volumes, s.sync, s.replanStale, s.plan}
+	phases := []func(context.Context) error{s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
 		// store before any step is followed or started (qits-3876), and
 		// the standing release preparer's image digest is kept current.
 		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
 	}
-	phases = append(phases, s.steps, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.steps, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
@@ -420,13 +428,24 @@ func (s *Service) volumes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Requests are admitted in the order they opened (qits-3950): the
-	// oldest owed volume is asked for first, and once every release target
-	// is busy no younger one is asked this pass, so a place that frees goes
-	// to the oldest request that waits.
+	// Requests are admitted by priority, then in the order they opened
+	// (qits-3950): the first owed volume is asked for first, and once every
+	// release target is busy no later one is asked this pass, so a place
+	// that frees goes to the highest-priority, oldest request that waits.
+	ranks := map[string]int{}
+	for _, v := range due {
+		if v.State == VolumeCommissioning {
+			if ranks[v.RequestID], err = s.rank(ctx, v.RequestID); err != nil {
+				return err
+			}
+		}
+	}
 	slices.SortStableFunc(due, func(a, b store.ReleaseVolume) int {
 		if a.State != b.State {
 			return strings.Compare(a.State, b.State)
+		}
+		if ranks[a.RequestID] != ranks[b.RequestID] {
+			return ranks[b.RequestID] - ranks[a.RequestID]
 		}
 		return a.CreatedAt.Compare(b.CreatedAt)
 	})
@@ -450,6 +469,16 @@ func (s *Service) volumes(ctx context.Context) error {
 	return failed.err()
 }
 
+// rank is the request's priority, higher first (requests.Rank), read
+// from its sources now: a change re-ranks its work at once (qits-3950).
+func (s *Service) rank(ctx context.Context, requestID string) (int, error) {
+	sources, err := s.queries().ListSources(ctx, requestID)
+	if err != nil {
+		return 0, err
+	}
+	return requests.Rank(sources), nil
+}
+
 // targetsBusy is the detail of a volume that waits for a place on a
 // release target (qits-3950).
 const targetsBusy = "Every release target runs as many requests as it can at once; this one waits for a place."
@@ -461,7 +490,19 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
-	held, err := s.System.HoldVolume(ctx, v.WorkKey)
+	// A volume held before goes first (holdAnew, qits-3956).
+	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
+		return false, err
+	}
+	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo))
+	if v.MoveTo != nil && system.Unavailable(err) {
+		// qits-3964: the node it moves to went away; qits-system places it.
+		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
+		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
+			return false, err
+		}
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now())
+	}
 	if errors.Is(err, system.ErrTargetsBusy) {
 		// Not a failure: the request waits its turn, unprovisioned, and is
 		// asked again on the next pass, oldest first (volumes), so it is
@@ -475,6 +516,17 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
+	if v.MoveTo != nil {
+		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
+			return false, err
+		}
+	}
+	// qits-3962: what a step put on the volume counts from now on, and the
+	// volume is not asked after again before lostCheckEvery.
+	s.checkDue(v.WorkKey)
+	if err := s.queries().SetVolumeHeldAt(ctx, store.SetVolumeHeldAtParams{RequestID: v.RequestID, HeldAt: ptr(s.now())}); err != nil {
+		return false, err
+	}
 	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
 }
 
@@ -577,4 +629,13 @@ func clip(s string) string {
 func (s *Service) UsePipeline(t target.Target, execs int) {
 	s.pipe = newPipeline(s, s.System, t, execs)
 	s.System = s.pipe
+}
+
+// OwnImageBuilds runs each image build in its request's own container
+// (qits-3959, ownbuilds.go); without it every build takes the node's shared
+// builder. Call it after UsePipeline.
+func (s *Service) OwnImageBuilds(on bool) {
+	if s.pipe != nil {
+		s.pipe.own = on
+	}
 }

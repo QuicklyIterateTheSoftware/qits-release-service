@@ -1,0 +1,180 @@
+package checkout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+)
+
+// notReadyWait starts the detail of a command the target refuses for now
+// (target.ErrNotReady: the runner has not made the request's directory in
+// the preparer). follow stores it after "Waiting: ".
+const notReadyWait = "the target cannot start the command yet; it waits: "
+
+// volumePatience is how long a preparer command may be refused for its
+// request's directory before the request's volume is held anew (holdAnew).
+// The runner makes the directory within seconds of the hold; a refusal that
+// lasts is one that never ends by waiting.
+const volumePatience = 5 * time.Minute
+
+// anewNote is the volume's detail while it is held anew.
+const anewNote = "The preparer could not reach the request's volume; the old volume is purged and a new one is held."
+
+// volumesAnew holds anew the volume of every request whose preparer commands
+// the target refused for volumePatience (qits-3956).
+//
+// A preparer command runs in the request's directory, which qits-system's
+// runner binds into the preparer's work volume when it makes the request's
+// volume, but only while a preparer runs on its target. A volume made while
+// none ran (the preparer replaced with a newer image, as when this service
+// was deployed) stays plain, and the runner refuses every preparer command
+// of that request for good (EXEC_REFUSED: "the work volume of <key> is not
+// held on this target"). The step waited for ever, its worktree in CHECKOUT:
+// qsyss-rr-47, qaged-rr-24 and qword-rr-18 on 2026-12-15 from 18:53Z, after
+// qits-release 2026.1215.180054 replaced the preparers. Waiting never ends
+// that; a new volume, made while the preparer runs, does.
+//
+// It is read from the store alone (the step's state, detail and the time it
+// was stored), so any replica, and a process that just started, finds it.
+func (s *Service) volumesAnew(ctx context.Context) error {
+	if s.pipe == nil {
+		return nil
+	}
+	live, err := s.queries().ListLiveSteps(ctx)
+	if err != nil {
+		return err
+	}
+	byRequest := map[string][]store.ReleaseStepRun{}
+	var refused []string
+	for _, run := range live {
+		byRequest[run.RequestID] = append(byRequest[run.RequestID], run)
+		if s.refusedLong(run) && !slices.Contains(refused, run.RequestID) {
+			refused = append(refused, run.RequestID)
+		}
+	}
+	var failed items
+	for _, id := range refused {
+		if err := s.holdAnew(ctx, id, byRequest[id]); err != nil {
+			if err := failed.add(ctx, "the volume of request "+id, err); err != nil {
+				return err
+			}
+		}
+	}
+	return failed.err()
+}
+
+// refusedLong says whether run is a preparer command the target has
+// refused for its directory for volumePatience. follow stores the detail
+// once, when it changes, so the time the step was stored is when the
+// refusal began.
+func (s *Service) refusedLong(run store.ReleaseStepRun) bool {
+	return run.State == StepLeased && run.StartedAt == nil && placeOfRun(run) == PlacePreparer &&
+		run.Detail != nil && strings.HasPrefix(*run.Detail, "Waiting: "+notReadyWait) &&
+		s.now().Sub(run.UpdatedAt) >= volumePatience
+}
+
+// holdAnew starts holding the request's volume anew: every worktree that is not
+// done moves again at its commit, so its steps run again in the new volume,
+// and the volume is owed again (hold purges the old one first). A request
+// with a step that holds its container keeps its volume: that step uses it.
+func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.ReleaseStepRun) error {
+	q := s.queries()
+	v, err := q.GetVolume(ctx, requestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if v.State != VolumeHeld || holdsContainer(live) {
+		return nil
+	}
+	s.log().Warn("the preparer cannot reach a request's volume; it is held anew", "workKey", v.WorkKey, "target", text(v.TargetID))
+	return s.moveAnew(ctx, v, anewNote)
+}
+
+// moveAnew holds v anew, with note as its detail: every worktree of its
+// request that is not done moves again at its commit, so its steps run
+// again in the new volume, and every live step of it ends; the volume is
+// owed again (hold purges the old one first). A worktree that is done keeps
+// what it did: its steps' outputs are its verdict, or outside the volume (a
+// publish, a deployment).
+func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note string) error {
+	q := s.queries()
+	requestID := v.RequestID
+	worktrees, err := q.ListWorktrees(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	for _, w := range worktrees {
+		if w.State == Left || w.State == Ready || w.State == Failed || w.WantedSha == nil {
+			continue
+		}
+		moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
+		if err != nil {
+			return err
+		}
+		s.worktreeChanged(ctx, moved)
+		// Its checkout steps too: they never ran, and never will in this volume.
+		if err := s.supersede(ctx, moved, true); err != nil {
+			return err
+		}
+	}
+	// A done worktree's steps still live (none should) end too: nothing of
+	// the request may run while its volume goes.
+	for _, w := range worktrees {
+		if w.State == Ready || w.State == Failed || w.State == Left || w.WantedSha == nil {
+			if err := s.supersede(ctx, w, true); err != nil {
+				return err
+			}
+		}
+	}
+	s.mu.Lock()
+	if s.moved == nil {
+		s.moved = map[string]bool{}
+	}
+	s.moved[requestID] = true
+	s.mu.Unlock()
+	return s.setVolume(ctx, v, VolumeCommissioning, ptr(clip(note)), 0, s.now())
+}
+
+// purgeOld lets a volume held before go, before it is held anew (holdAnew): a
+// COMMISSIONING volume that names one. Its steps end first, and the
+// request's container. done says the old volume is gone and the new one
+// may be asked for.
+func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bool, err error) {
+	if v.VolumeName == nil {
+		return true, nil
+	}
+	live, err := s.queries().ListLiveStepsOfRequest(ctx, v.RequestID)
+	if err != nil {
+		return false, err
+	}
+	for _, run := range live {
+		// Superseded steps end first (holdAnew): nothing of the request may
+		// run while its volume goes. They end within a pass or two: asked
+		// again on the next pass.
+		if run.State != StepQueued {
+			detail := "Waiting for the request's steps to end before its volume is held anew."
+			return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts, s.now())
+		}
+	}
+	if s.pipe != nil {
+		if err := s.pipe.endRequest(ctx, v.RequestID); err != nil {
+			detail := clip("The request's container could not be ended before its volume is held anew; it is ended again: " + err.Error())
+			return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		}
+	}
+	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
+		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
+		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
+	v.TargetID, v.VolumeName = nil, nil
+	return true, s.setVolume(ctx, *v, VolumeCommissioning, ptr(anewNote), 0, s.now())
+}

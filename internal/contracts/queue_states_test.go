@@ -9,6 +9,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // The provider state of the project-wide step reads and the request
@@ -33,6 +34,10 @@ const (
 // fold.
 var queueNow = at.Add(100 * time.Second)
 
+// otherTargetID is a second node, with room: the one a request moves to
+// (qits-3964).
+const otherTargetID = "00000000-0000-4000-8000-000000000099"
+
 // targetName is the recorded target's name at qits-system.
 const targetName = "workstation"
 
@@ -40,7 +45,24 @@ const targetName = "workstation"
 type namedTargets struct{}
 
 func (namedTargets) TargetNames(context.Context) (map[string]string, error) {
-	return map[string]string{targetID: targetName}, nil
+	return map[string]string{targetID: targetName, otherTargetID: "laptop"}, nil
+}
+
+// The containers of stateQueue: csa-rr-2's runs its test; csa-rr-3's
+// holds 1000 MB and waits for 6000 (qits-3961). Their lease ids are no
+// UUIDs, so the golden masters' ids of the requests stay as they were.
+const (
+	runningContainer = "lease-csa-rr-2"
+	nextContainer    = "lease-csa-rr-3"
+)
+
+// Uses are the containers' leases at qits-system.
+func (namedTargets) Uses(context.Context) ([]system.Use, error) {
+	return []system.Use{
+		{ID: runningContainer, WorkKey: "rel-" + shortSlug + "-rr-2", SlotType: "RELEASE", TargetID: targetID, State: system.Running, MemoryMB: 6000},
+		{ID: nextContainer, WorkKey: "rel-" + shortSlug + "-rr-3", SlotType: "RELEASE", TargetID: targetID, State: system.Running, MemoryMB: 1000,
+			RequestedMB: 6000, Detail: "waits for 6000 MB: target " + targetName + " has 4000 of 10000 MB free"},
+	}, nil
 }
 
 // EndStep ends nothing: a cancelled step's lease is already gone.
@@ -48,7 +70,7 @@ func (endedLeases) EndStep(context.Context, string, string) error { return nil }
 
 // useQueueClock makes the places and predictions of every read fixed.
 func (s *states) useQueueClock() {
-	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Now: func() time.Time { return queueNow }}
+	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Leases: namedTargets{}, Now: func() time.Time { return queueNow }}
 }
 
 func (s *states) queueStates() map[string]func() params {
@@ -84,6 +106,15 @@ func (s *states) queue() {
 	fold(queueDone, 31, 1, requests.Finalized, 2, checkout.Ready)
 	fold(queueRunning, 32, 2, requests.Folded, 1, checkout.InBuild)
 	fold(queueNext, 33, 3, requests.Folded, 1, checkout.InBuild)
+	// Where csa-rr-2 and csa-rr-3 run (qits-3961): their volumes on the
+	// target, and a container each.
+	for i, c := range []struct{ request, number, container string }{{queueRunning, "2", runningContainer}, {queueNext, "3", nextContainer}} {
+		key := "rel-" + shortSlug + "-rr-" + c.number
+		s.exec(`insert into release_volume (request_id, work_key, state, target_id, volume_name, attempts, due_at, created_at, updated_at)
+			values ($1, $2, 'HELD', $3, $2, 0, $4, $4, $4)`, c.request, key, targetID, at)
+		s.exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
+			values ($1, $2, $3, $4, 1, 'LIVE', $5, $5)`, c.request, fmt.Sprintf("%s-c%d", key, i+1), c.container, "registry.example/qits/ci-slot@sha256:"+digest, at)
+	}
 	s.insertRequest(request{id: queueQueued, qualifiedID: shortSlug + "-rr-4", number: 4, state: requests.Queued,
 		created: instant(-60), updated: instant(-60)})
 	s.exec(`update release_request set queued_behind = $1 where id = $2`, queueNext, queueQueued)

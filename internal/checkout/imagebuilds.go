@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -190,6 +191,9 @@ func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageSta
 	row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		if st, ok, err := sb.builtBefore(ctx, b, ownerRef); err != nil || ok {
+			return st, err
+		}
 		return ImageState{}, nil
 	case err != nil:
 		return ImageState{}, err
@@ -197,6 +201,39 @@ func (sb *SystemImageBuilds) Stored(ctx context.Context, b ImageBuild) (ImageSta
 		return ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}, nil
 	}
 	return ImageState{}, nil
+}
+
+// builtBefore answers b BUILT when an earlier move of its release worktree
+// built and pushed it (qits-3962): the request moved to another volume, and
+// the image is in the registry, so it is not pushed twice. An export build
+// writes onto the volume, so it builds again. The answer is recorded under
+// b's own owner ref.
+func (sb *SystemImageBuilds) builtBefore(ctx context.Context, b ImageBuild, ownerRef string) (ImageState, bool, error) {
+	if sb.DB == nil || b.OutputDir != "" {
+		return ImageState{}, false, nil
+	}
+	q := store.Open(sb.DB)
+	for g := b.Generation - 1; g >= 0; g-- {
+		earlier := b
+		earlier.Generation = g
+		row, err := q.GetImageBuild(ctx, imageBuildOwnerRef(earlier))
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return ImageState{}, false, err
+		}
+		if row.State != ImageBuilt {
+			continue
+		}
+		st := ImageState{State: ImageBuilt, Detail: row.Detail, Digest: row.Digest}
+		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
+			return ImageState{}, false, err
+		}
+		sb.recordTerminal(ownerRef, st)
+		return st, true, nil
+	}
+	return ImageState{}, false, nil
 }
 
 // imageBuildOwnerRef is a deterministic, qits-system-safe owner ref for one
@@ -250,6 +287,9 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 		row, err := store.Open(sb.DB).GetImageBuild(ctx, ownerRef)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			if st, ok, err := sb.builtBefore(ctx, b, ownerRef); err != nil || ok {
+				return st, err
+			}
 		case err != nil:
 			return ImageState{}, err
 		case row.State == ImageBuilt || row.State == ImageFailed:
@@ -438,6 +478,14 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
 	}
+	if sb.DB != nil {
+		// The request's priority, as on its other leases (qits-3950).
+		sources, err := store.Open(sb.DB).ListSources(ctx, b.RequestID)
+		if err != nil {
+			return ImageState{}, err
+		}
+		lease.Priority = requests.Rank(sources)
+	}
 	got, err := sb.System.StartStep(ctx, lease)
 	if b.fromGit() && system.Permanent(err) {
 		// A qits-system from before qits-3952 refuses a repository on an
@@ -539,6 +587,50 @@ func (sb *SystemImageBuilds) finish(ctx context.Context, b ImageBuild, ownerRef,
 		p.LeaseID = &leaseID
 	}
 	return store.Open(sb.DB).FinishImageBuild(ctx, p)
+}
+
+// ReasonRebuild ends the lease or command of an image build a rerun of the
+// publish phase dropped.
+const ReasonRebuild = "the release's publish phase runs again; its image builds are asked again"
+
+// Forget drops the BUILDING image builds of a request (qits-3959): their
+// lease or command is ended, their push token deleted, and their record
+// removed, so the next pass asks each of them again from the start. A
+// rerun of the publish phase calls it: a build whose command was lost is
+// never waited for again. BUILT and FAILED builds stay.
+func (sb *SystemImageBuilds) Forget(ctx context.Context, requestID string) error {
+	if sb.DB == nil {
+		return nil
+	}
+	rows, err := store.Open(sb.DB).DeleteBuildingImageBuilds(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		sb.mu.Lock()
+		delete(sb.runs, row.OwnerRef)
+		sb.mu.Unlock()
+		if row.LeaseID != nil && sb.System != nil {
+			if err := sb.System.EndStep(ctx, *row.LeaseID, ReasonRebuild); err != nil && sb.Log != nil {
+				sb.Log.Warn("a dropped image build's lease could not be ended", "lease", *row.LeaseID, "error", err)
+			}
+		}
+		if row.CredentialID != nil && sb.Credentials != nil {
+			sb.Credentials.Delete(ctx, *row.CredentialID)
+		}
+	}
+	return nil
+}
+
+// ForgetImageBuilds drops the request's BUILDING image builds, where its
+// builder keeps them (SystemImageBuilds.Forget; requests.ImageForgetter).
+func (s *Service) ForgetImageBuilds(ctx context.Context, requestID string) error {
+	if f, ok := s.Builds.(interface {
+		Forget(context.Context, string) error
+	}); ok {
+		return f.Forget(ctx, requestID)
+	}
+	return nil
 }
 
 func (sb *SystemImageBuilds) recordTerminal(ownerRef string, st ImageState) {

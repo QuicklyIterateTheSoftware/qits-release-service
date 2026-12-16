@@ -81,6 +81,44 @@ func TestSubmoduleStepChecksOutThePin(t *testing.T) {
 	}
 }
 
+// A submodule moved to another pin keeps its installed packages and nothing
+// else it does not track, as the platform's checkout does (qits-3960). The
+// superproject's move does not reach into a submodule it still pins, and a
+// rerun at the same pin keeps its build output.
+func TestASubmoduleMovedToAnotherPinKeepsNothingTheOldPinBuilt(t *testing.T) {
+	p := newProject(t)
+	step := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
+	if out, code := p.sub(step, nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	at := func(rel string) string { return filepath.Join(p.v.root, "fold/service/webui", rel) }
+	write(t, at("dist/main.js"), "built", 0o644)
+	write(t, at("node_modules/x/package.json"), "installed", 0o644)
+
+	// The superproject moves; its submodule keeps the pin.
+	next := p.super.Commit(fold, "f", "2\n")
+	if out, code := p.v.checkout(p.super.URL, fold, next, "/workspace/fold"); code != 0 || !strings.Contains(out, "is removed") {
+		t.Fatalf("the superproject's move (%d):\n%s", code, out)
+	}
+	if out, code := p.sub(step, nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(at("dist/main.js")); err != nil {
+		t.Fatal("the build output of a submodule still at its pin went: ", err)
+	}
+
+	moved := p.webui.Commit("main", "src.ts", "1\n")
+	if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", moved), nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(at("dist")); !os.IsNotExist(err) {
+		t.Fatalf("the old pin's build output is still there: %v", err)
+	}
+	if _, err := os.Stat(at("node_modules/x/package.json")); err != nil {
+		t.Fatal("an installed package went: ", err)
+	}
+}
+
 // The token is bound to the submodule's repository: the same step for a
 // repository it does not name reaches nothing. And the step was not told a
 // token at all: the githost refuses it.

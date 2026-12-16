@@ -73,6 +73,12 @@ func (s *Service) steps(ctx context.Context) error {
 	for i, run := range live {
 		batch = append(batch, run)
 		if i == len(live)-1 || live[i+1].WorktreeID != run.WorktreeID {
+			if s.wasMoved(run.RequestID) {
+				// Its volume is held anew in this pass (qits-3962): what
+				// was read of its steps is stale; the next pass follows them.
+				batch = nil
+				continue
+			}
 			if err := s.advance(ctx, batch); err != nil {
 				if err := failed.add(ctx, fmt.Sprintf("the steps of worktree %d", run.WorktreeID), err); err != nil {
 					return err
@@ -112,7 +118,9 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 		busy = busy || active
 	}
 	for _, run := range runs {
-		if busy || v.State != VolumeHeld || w.State == Left || !worktreeRunnable(w.Kind, r.State) {
+		// A request asked to move starts no step until it moved (qits-3964):
+		// the move waits only for the step that ran when it was asked.
+		if busy || v.State != VolumeHeld || v.MoveAskedAt != nil || w.State == Left || !worktreeRunnable(w.Kind, r.State) {
 			break
 		}
 		if run.State != StepQueued {
@@ -265,6 +273,9 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		}
 		return true, s.wait(ctx, run, why)
 	}
+	if done, err := s.published(ctx, *w, run); err != nil || done {
+		return false, err
+	}
 	if skip, why, err := s.unchanged(ctx, r, *w, run, step); err != nil || skip {
 		if err != nil {
 			return false, err
@@ -396,6 +407,9 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
+	if l.Priority, err = s.rank(ctx, r.ID); err != nil {
+		return err
+	}
 	if l.ImageBuild == nil {
 		maps.Copy(l.Env, extra)
 		if cli, err := s.cliOf(ctx, run); err != nil {
@@ -416,6 +430,18 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			}
 		}
 		l.Env[tool.EnvNonce] = *run.Nonce
+	}
+	if s.pipe != nil && l.ImageBuild == nil {
+		// qits-3958: the step asks for what it learned it needs, never more
+		// than it declares.
+		declared := commandMB(l.MemoryMB)
+		mb, err := s.sized(ctx, r, &run, declared)
+		if err != nil {
+			return err
+		}
+		if mb < declared {
+			l.MemoryMB = mb
+		}
 	}
 	if err := s.asks(ctx, &run, l.MemoryMB); err != nil {
 		return err
@@ -476,6 +502,14 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		}
 		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
 		return s.saveStep(ctx, run)
+	case system.Lost(err):
+		// qits-3962: its volume was lost with its node; the request moves.
+		run.Detail = ptr(clip("Its volume was lost with its node; the request moves to another: " + err.Error()))
+		if err := s.saveStep(ctx, run); err != nil {
+			return err
+		}
+		_, err := s.lostRequest(ctx, run.RequestID)
+		return err
 	case system.Permanent(err):
 		return s.fail(ctx, w, run, FailLeaseRefused, "qits-system refused the step's lease: "+err.Error())
 	default:
@@ -596,7 +630,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		return true, nil
 	case system.Exited:
 		if l.ExitCode != nil {
-			return s.verdict(ctx, w, run, l)
+			return s.verdict(ctx, r, w, run, l)
 		}
 	}
 	why := "its lease is " + l.State + " without a verdict"
@@ -651,7 +685,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 // verdict stores the exit of a step and ends its lease. A failed step of
 // the worktree's newest move fails the worktree and skips the rest.
 // requeued says the step runs again.
-func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
+func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
 	// The log is read before the lease ends: ending it removes the
 	// container, and the log with it. A read that fails for a while (a
 	// slow runner, a 5xx, a runner that dropped and answers 409
@@ -678,6 +712,29 @@ func (s *Service) verdict(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 	}
 	log := read.Tail
+	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
+		// qits-3958: what the command used, for what the step asks next.
+		peakLog := log
+		if !needsLog(run, *l.ExitCode) {
+			peakLog = s.lastPage(ctx, l.ID)
+		}
+		if err := s.learn(ctx, r, run, peakLog, l.OOMKilled); err != nil {
+			s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
+		}
+		if l.OOMKilled && underLearned(run) {
+			// Killed under its learned figure: it runs once more at its
+			// declared one, charged to no attempt (lost).
+			if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
+				ID: run.ID, MemoryDeclaredMb: run.MemoryDeclaredMb, MemoryRetries: run.MemoryRetries + 1}); err != nil {
+				return false, err
+			}
+			s.end(ctx, l.ID, ReasonExited)
+			run.MemoryRetries++
+			run.Detail = ptr(fmt.Sprintf("Attempt %d was killed for its memory under the %d MB it learned; it runs again at the %d MB it declares.",
+				run.Attempt, *run.MemoryMb, *run.MemoryDeclaredMb))
+			return true, s.again(ctx, run)
+		}
+	}
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
 	if run.StartedAt == nil {
 		run.StartedAt = ptr(s.now())
@@ -820,9 +877,17 @@ func needsLog(run store.ReleaseStepRun, exit int) bool {
 // says it runs again: its worktree starts nothing else before it, so the
 // steps keep their order.
 func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, why string) (requeued bool, err error) {
+	// qits-3962: a lease lost with its node is no attempt of the step. The
+	// request moves to another node, and this run is superseded with it.
+	if s.wasMoved(run.RequestID) {
+		return true, nil
+	}
+	if moved, err := s.lostRequest(ctx, run.RequestID); err != nil || moved {
+		return true, err
+	}
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
@@ -995,10 +1060,16 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 			return false, "", err
 		}
 	}
+	// qits-3962: what fills the volume counts only since it was held: a
+	// volume held anew starts empty.
+	since, err := s.heldSince(ctx, run.RequestID)
+	if err != nil {
+		return false, "", err
+	}
 	if step.Phase == dsl.Dependencies && run.Step == dsl.CliStepName {
 		_, err := s.queries().LastGoodCliStepOfRequest(ctx, store.LastGoodCliStepOfRequestParams{
 			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest,
-			WorktreeID: w.ID, Generation: w.Generation,
+			WorktreeID: w.ID, Generation: w.Generation, Since: since,
 		})
 		if err == nil {
 			return true, "Skipped: the qits CLI is already fetched on this request's volume.", nil
@@ -1010,7 +1081,7 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 	if step.Phase != dsl.Dependencies || len(step.Key) == 0 {
 		return false, "", nil
 	}
-	last, err := s.queries().LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest})
+	last, err := s.queries().LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Since: since})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, "", nil
 	}

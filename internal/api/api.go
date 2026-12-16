@@ -83,6 +83,7 @@ const (
 	taskThreads    = "qits-3639" // review threads on a request
 	taskBuilds     = "qits-3929" // a request's history by fold
 	taskQueue      = "qits-3953" // the project's steps in execution order
+	taskMoves      = "qits-3964" // a request moves to a node with room
 )
 
 // Prefix is where the REST API is served.
@@ -139,6 +140,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	// A step's cancel and rerun (new with qits-3953): the rerun's roles.
 	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/cancel", Roles: callers, Task: taskQueue},
 	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/rerun", Roles: callers, Task: taskQueue},
+	// A request's move to another node on command (new with qits-3964): the
+	// rerun's roles.
+	{Method: "POST", Path: request + "/{requestId}/relocate", Roles: callers, Task: taskMoves},
 	// The bumps a fold carries are the dependency-bump automation's.
 	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
 	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},

@@ -61,6 +61,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 	}
 	h.stepRoutes(m)
+	h.moveRoutes(m)
 	return m
 }
 

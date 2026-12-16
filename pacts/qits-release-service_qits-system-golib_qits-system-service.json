@@ -18,7 +18,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -144,7 +144,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -289,7 +289,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -433,7 +433,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -563,7 +563,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -693,7 +693,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -855,7 +855,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -997,7 +997,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1141,7 +1141,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1267,7 +1267,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1401,6 +1401,148 @@
         "references": {
           "qits-call": {
             "app": "qits-system-service",
+            "operationId": "getTargetCapacity"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261215.230816"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: getTargetCapacity",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/system/api/targets/capacity",
+        "query": {
+          "slotType": [
+            "RELEASE"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "targets": [
+              {
+                "detail": null,
+                "grantable": 4000,
+                "id": "00000000-0000-4000-8000-000000000001",
+                "name": "lab"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.targets": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.targets[*].grantable": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.targets[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.targets[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-service",
             "operationId": "holdWorkVolume"
           },
           "qits-trigger": {
@@ -1411,7 +1553,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1543,7 +1685,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1675,7 +1817,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1824,7 +1966,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -1968,7 +2110,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2130,7 +2272,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2281,7 +2423,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2359,7 +2501,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2519,7 +2661,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2664,7 +2806,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2804,7 +2946,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -2943,7 +3085,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },
@@ -3077,6 +3219,264 @@
         "references": {
           "qits-call": {
             "app": "qits-system-service",
+            "operationId": "listLeases"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "operation",
+            "operationId": "listProjectReleaseRequests"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261215.230816"
+          }
+        }
+      },
+      "description": "listProjectReleaseRequests: listLeases",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/system/api/leases"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "releaseMemory": 4000,
+              "slotType": "RELEASE",
+              "state": "RUNNING",
+              "targetId": "00000000-0000-4000-8000-000000000001",
+              "workKey": "rel-rr-1"
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].releaseMemory": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].slotType": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].targetId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].workKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-service",
+            "operationId": "listTargets"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "operation",
+            "operationId": "listProjectReleaseRequests"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261215.230816"
+          }
+        }
+      },
+      "description": "listProjectReleaseRequests: listTargets placement",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a declared target",
+          "params": {
+            "targetId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/system/api/targets"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "lab"
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-service",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -3087,7 +3487,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261215.194902"
+            "version": "v0.20261215.230816"
           }
         }
       },

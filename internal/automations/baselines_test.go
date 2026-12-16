@@ -278,6 +278,52 @@ esac
 	}
 }
 
+// An Angular route folder is named [slug], [repo]: its shots and their refs
+// are baselines like any other (qits-3953: every landing baselines run was
+// refused on them).
+func TestScreenshotBaselinesInRouteFolders(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	keptPng := []byte("\x89PNG\r\n\x1a\nkept")
+	keptRef := formatBaselineRef(shaHex(keptPng), int64(len(keptPng)))
+	prunedRef := formatBaselineRef(shaHex([]byte("gone")), 4)
+
+	f := newFixture(t, "screenshot-baselines", nil,
+		".gitignore", "/src/**/__screenshots__/\n/src/testing/browser/freezes/\n",
+		".baselines/README.md", "# baselines\n",
+		".baselines/src/app/routes/[slug]/__screenshots__/kept.png.ref", keptRef,
+		".baselines/src/app/routes/[slug]/__screenshots__/pruned.png.ref", prunedRef,
+		"package.json", `{"scripts":{"test:browser":"vitest","screenshots:prune":"prune"}}`+"\n",
+		"src/testing/browser/renderer.txt", "chromium 1\n",
+	)
+	f.env["QITS_CI_REPO_NAME"] = "qits-landing-app"
+
+	f.runKind("screenshot-baselines", map[string]string{
+		"npm": `case "$1 ${2:-}" in
+  "ci --ignore-scripts") mkdir -p node_modules ;;
+  "run test:browser")
+    mkdir -p "src/app/routes/[slug]/__screenshots__" src/testing/browser/freezes
+    printf '\x89PNG\r\n\x1a\nchanged' > "src/app/routes/[slug]/__screenshots__/new.png"
+    printf '<html>ok</html>' > src/testing/browser/freezes/page.html
+    echo '["/"]' > src/testing/browser/routes.json ;;
+  "run --if-present")
+    rm -f ".baselines/src/app/routes/[slug]/__screenshots__/pruned.png.ref" ;;
+esac
+`})
+
+	commit := f.javaCommit("screenshot-baselines",
+		".baselines/src/app/routes/[slug]/__screenshots__/new.png.ref",
+		".baselines/src/app/routes/[slug]/__screenshots__/pruned.png.ref",
+		".baselines/src/testing/browser/freezes/page.html.ref",
+		"src/testing/browser/routes.json",
+	)
+	if fb.uploads != 2 {
+		t.Fatalf("uploads=%d, want 2", fb.uploads)
+	}
+	if got := f.server("show", commit+":.baselines/src/app/routes/[slug]/__screenshots__/kept.png.ref") + "\n"; got != keptRef {
+		t.Fatalf("skipped baseline ref was altered: %q", got)
+	}
+}
+
 func TestCliTapesCheckOutputsIncludesBaselineRefs(t *testing.T) {
 	k, _ := KindOf("cli-tapes")
 	all := githost.Changes{Files: []githost.FileChange{

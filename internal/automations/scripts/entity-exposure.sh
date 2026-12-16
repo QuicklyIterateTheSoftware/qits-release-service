@@ -34,6 +34,8 @@ if [ -f .qits-maven-settings.xml ]; then
   settings="-s .qits-maven-settings.xml"
 fi
 
+# `clean` first (qits-3958): the worktree is kept across folds, and a class of a branch that
+# left the fold since would still be analysed.
 # The one test, in update mode. `test`, not `verify`: no IT runs and nothing is packaged.
 # Quinoa off as in java-service's QA step: the clone does not recurse, so a webui submodule is
 # an empty directory, the one state Quinoa calls a misconfiguration.
@@ -42,4 +44,4 @@ QITS_GOLDEN_UPDATE=true ./mvnw -B -ntp ${settings} \
   -Dquarkus.quinoa=false \
   -Dgolden.update=true \
   -Dtest=EntityExposureTest -Dsurefire.failIfNoSpecifiedTests=false \
-  test
+  clean test

@@ -106,7 +106,10 @@ fi
 # No test-port override: the suite runs exactly as the repository's own QA runs it (qits-1516
 # measured a test-port override of 0 breaking qits-platform-access-cli's McpServiceTest, whose
 # test reads the port back and dialled localhost:0).
-QITS_GOLDEN_UPDATE=true ./mvnw -B -ntp ${settings} test \
+# `clean` first (qits-3958): the automation's worktree is kept across a request's folds, so a
+# test class compiled for a branch that has left the fold since would still run, against
+# classes it no longer matches (qsyss-rr-48: ReleaseIsolationTest of ticket/qits-3510).
+QITS_GOLDEN_UPDATE=true ./mvnw -B -ntp ${settings} clean test \
   ${maven_repository_property:+"$maven_repository_property"} \
   ${quinoa_property:+"$quinoa_property"} \
   -Dgolden.update=true

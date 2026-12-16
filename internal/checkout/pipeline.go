@@ -68,12 +68,27 @@ type pipeline struct {
 	// recovered are the request containers whose running commands' memory
 	// this process read back (recover).
 	recovered map[string]bool
+	// ranks is the priority each request container was last asked at
+	// (qits-3950); the barrier pass asks again when its request's moves.
+	ranks map[string]int
+
+	// own runs image builds in the request's container (qits-3959,
+	// ownbuilds.go). builds are the IMAGE_BUILD leases of the own builds
+	// this process started, by command id, for the shared builder to take
+	// when their container has no builder; shared the shared builder's
+	// lease each own build went to; unbuilt the containers found to have
+	// no builder of their own.
+	own     bool
+	builds  map[string]system.StepLease
+	shared  map[string]string
+	unbuilt map[string]bool
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
 	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
 		started: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
-		recovered: map[string]bool{}}
+		recovered: map[string]bool{}, ranks: map[string]int{},
+		builds: map[string]system.StepLease{}, shared: map[string]string{}, unbuilt: map[string]bool{}}
 }
 
 // commandMB is the release memory a command holds while it runs: its
@@ -107,11 +122,12 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) {
 }
 
 // StartStep starts a step's command, or holds it until it can start.
-// An IMAGE_BUILD lease runs as a platform-owned lease directly on qits-system,
-// never as an exec inside the request's container (qits-3379).
+// An IMAGE_BUILD lease runs in the request's container with BuildKit of its
+// own (qits-3959), and on the node's shared builder, a platform-owned lease
+// on qits-system (qits-3379), only where the container has none.
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	if l.ImageBuild != nil {
-		return p.System.StartStep(ctx, l)
+		return p.startOwn(ctx, l)
 	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
@@ -207,12 +223,23 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// Its git store is read-only (qits-3510): every step in it is the
 	// repository's code or reads the store only; the steps that write it
 	// run in the preparer (placeOf).
-	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: l.User,
-		Env: p.s.Platform.Registries(), LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
-		GitReadOnly: true})
+	//
+	// A container of the build user asks for an image builder of its own
+	// (qits-3959): it runs as that user by number, which the runner needs
+	// before it lets the container make user namespaces.
+	env, user := p.s.Platform.Registries(), l.User
+	if p.own && (user == "" || user == dsl.DefaultUser || user == BuilderUID) {
+		env[ImageBuilderEnv], user = ImageBuilderRootless, BuilderUID
+	}
+	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,
+		Env: env, LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
+		Priority: l.Priority, GitReadOnly: true})
 	if err != nil {
 		return target.Container{}, err
 	}
+	p.mu.Lock()
+	p.ranks[c.ID] = l.Priority
+	p.mu.Unlock()
 	if row.ContainerID == nil || *row.ContainerID != c.ID {
 		if err := q.SetContainerID(ctx, store.SetContainerIDParams{ID: row.ID, ContainerID: &c.ID, UpdatedAt: p.s.now()}); err != nil {
 			return target.Container{}, err
@@ -415,10 +442,15 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if wt, ok := env["QITS_WORKTREE"]; ok {
 		env["QITS_WORKTREE"] = dsl.AtRoot(root, wt)
 	}
+	script := l.Env["QITS_RELEASE_STEP"]
+	if script != "" {
+		// qits-3958: the command reports the most memory it used.
+		script = Measured(script)
+	}
 	// A command with a token takes it as a file the runner writes, which
 	// every platform script reads ($QITS_TOKEN_FILE): never in a process's
 	// environment (qits-3510).
-	e := target.Exec{ID: l.OwnerRef, Script: l.Env["QITS_RELEASE_STEP"], Env: env,
+	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
 		Workdir: root, User: l.User, WorkKey: l.WorkKey, SecretFiles: l.SecretFiles}
 	if l.Place == PlacePreparer {
 		e.MemoryMB = l.MemoryMB
@@ -432,7 +464,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if errors.Is(err, target.ErrNotReady) {
 		// The runner has not made the request's directory yet: this one
 		// waits, and is not counted as lost.
-		out.Detail = clip("the target cannot start the command yet; it waits: " + err.Error())
+		out.Detail = clip(notReadyWait + err.Error())
 		return out, nil
 	}
 	if err != nil {
@@ -507,6 +539,10 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string, for
 		if e.State == target.ExecRunning {
 			found[ref] = commandMB(int(*run.MemoryMb))
 		}
+	}
+	// And the release images' own builds (qits-3959).
+	if err := p.ownRunning(ctx, containerID, v.RequestID, found); err != nil {
+		return err
 	}
 	p.remember(containerID, found)
 	return nil
@@ -626,16 +662,36 @@ func (p *pipeline) prune(ctx context.Context) error {
 	type command struct{ container, ref string }
 	var gone []command
 	seen := map[string]bool{}
+	// A release image's own build is held while its build is (ownHeld).
+	p.mu.Lock()
+	var images []string
+	for ref := range p.pending {
+		if imageRunRefRule.MatchString(ref) {
+			images = append(images, ref)
+		}
+	}
+	for ref := range p.started {
+		if imageRunRefRule.MatchString(ref) {
+			images = append(images, ref)
+		}
+	}
+	p.mu.Unlock()
+	for _, ref := range images {
+		if p.ownHeld(ctx, ref) {
+			held[ref] = true
+		}
+	}
 	forget := func(container, ref string) {
-		if !held[ref] && !seen[ref] && stepOwnerRef.MatchString(ref) {
+		if !held[ref] && !seen[ref] && execRef(ref) {
 			seen[ref] = true
 			gone = append(gone, command{container, ref})
 		}
 	}
 	p.mu.Lock()
 	for ref := range p.pending {
-		if !held[ref] && stepOwnerRef.MatchString(ref) {
+		if !held[ref] && execRef(ref) {
 			delete(p.pending, ref)
+			delete(p.builds, ref)
 		}
 	}
 	for ref, container := range p.started {
@@ -709,6 +765,9 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	if ok {
 		return cid, nil
 	}
+	if imageRunRefRule.MatchString(ref) {
+		return p.ownWhere(ctx, ref)
+	}
 	m := stepOwnerRef.FindStringSubmatch(ref)
 	if m == nil {
 		return "", nil
@@ -773,8 +832,11 @@ func (p *pipeline) OwnLeases(ctx context.Context) ([]system.Lease, error) {
 // Step reads a step's command, starting a held one that can start now.
 // Real qits-system lease IDs (IMAGE_BUILD) delegate to the underlying System.
 func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, error) {
-	if !stepOwnerRef.MatchString(ref) {
+	if !execRef(ref) {
 		return p.System.Step(ctx, ref)
+	}
+	if id, ok := p.sharedOf(ref); ok {
+		return p.sharedStep(ctx, ref, id)
 	}
 	p.mu.Lock()
 	l, held := p.pending[ref]
@@ -822,17 +884,27 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	if e.State != target.ExecRunning {
 		p.done(ctx, cid, ref)
 	}
-	return leaseOf(ref, c.TargetID, e), true, nil
+	return p.ownExited(ctx, cid, ref, leaseOf(ref, c.TargetID, e))
 }
 
 // EndStep stops a step's command, or ends an IMAGE_BUILD lease.
 func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
-	if !stepOwnerRef.MatchString(ref) {
+	if !execRef(ref) {
 		return p.System.EndStep(ctx, ref, reason)
+	}
+	if id, ok := p.sharedOf(ref); ok {
+		if err := p.System.EndStep(ctx, id, reason); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		delete(p.shared, ref)
+		p.mu.Unlock()
+		return nil
 	}
 	p.mu.Lock()
 	l, held := p.pending[ref]
 	delete(p.pending, ref)
+	delete(p.builds, ref)
 	p.mu.Unlock()
 	if held {
 		if l.Place != PlacePreparer && strings.HasPrefix(reason, "its lease was granted and never started") {
@@ -867,8 +939,11 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 
 // LogPage reads a command's log, or an IMAGE_BUILD lease's log page.
 func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPage, error) {
-	if !stepOwnerRef.MatchString(ref) {
+	if !execRef(ref) {
 		return p.System.LogPage(ctx, ref, after)
+	}
+	if id, ok := p.sharedOf(ref); ok {
+		return p.System.LogPage(ctx, id, after)
 	}
 	cid, err := p.where(ctx, ref)
 	if err != nil {
@@ -1024,6 +1099,36 @@ func (p *pipeline) preparers(ctx context.Context) {
 	}
 }
 
+// rerank moves the request's container, and with it every live lease of
+// the request, to its request's priority, when that moved since it was
+// last set (or is not known, after a restart): its queued work and its
+// growths are re-ranked at once (qits-3950). It never makes a container:
+// one that no longer waits or runs has nothing to re-rank.
+func (p *pipeline) rerank(ctx context.Context, row store.ReleaseContainer, c target.Container) {
+	r, ok := p.t.(target.Ranker)
+	if !ok {
+		return
+	}
+	rank, err := p.s.rank(ctx, row.RequestID)
+	if err != nil {
+		p.s.log().Warn("a request's priority could not be read", "request", row.RequestID, "error", err)
+		return
+	}
+	p.mu.Lock()
+	was, known := p.ranks[c.ID]
+	p.mu.Unlock()
+	if known && was == rank {
+		return
+	}
+	if _, err := r.Rerank(ctx, c.ID, rank); err != nil && !errors.Is(err, target.ErrFixed) {
+		p.s.log().Warn("a request's work could not be re-ranked; it is asked again", "request", row.RequestID, "error", err)
+		return
+	}
+	p.mu.Lock()
+	p.ranks[c.ID] = rank
+	p.mu.Unlock()
+}
+
 // barriers ends the containers that met a real barrier: a gate holds
 // everything of their request, or nothing of it can start (gated), for
 // containerIdle. (A newer fold, or a step of another image, ends the
@@ -1070,6 +1175,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		p.rerank(ctx, row, c)
 		// Commands running in it, and those waiting to (for memory, say).
 		v, err := q.GetVolume(ctx, row.RequestID)
 		if err != nil {
@@ -1117,7 +1223,9 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !gated(live, stuck) {
+		// A command running in it (a release image's own build, which is no
+		// step) keeps it, as a step does (qits-3959).
+		if runs > 0 || !gated(live, stuck) {
 			if row.IdleSince != nil {
 				if err := q.SetContainerIdle(ctx, store.SetContainerIdleParams{ID: row.ID, UpdatedAt: p.s.now()}); err != nil {
 					return err

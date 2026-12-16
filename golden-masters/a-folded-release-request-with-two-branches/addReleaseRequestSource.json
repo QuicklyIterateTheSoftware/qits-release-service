@@ -119,6 +119,22 @@
       "reason": "Waits for its next step.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "TURN",
+      "waitNode": null,
+      "detail": "Waits for its next step."
     }
   },
   "placement": {

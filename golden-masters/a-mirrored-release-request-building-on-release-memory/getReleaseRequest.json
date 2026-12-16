@@ -164,6 +164,22 @@
       "reason": null,
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": "00000000-0000-4000-8000-000000000001",
+      "node": "workstation",
+      "volume": "HELD",
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": 104,
+      "phase": "build",
+      "step": "npm test",
+      "since": "2026-01-01T00:00:00Z",
+      "wait": null,
+      "waitNode": null,
+      "detail": null
     }
   },
   "checkout": {

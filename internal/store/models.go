@@ -274,42 +274,57 @@ type ReleaseRequestSourceMove struct {
 	MovedAt     time.Time
 }
 
+type ReleaseStepMemory struct {
+	ID         int64
+	RepoID     string
+	Phase      string
+	Step       string
+	Owner      string
+	PeakMb     int32
+	LimitMb    int32
+	OomKilled  bool
+	StepRunID  *int64
+	RecordedAt time.Time
+}
+
 type ReleaseStepRun struct {
-	ID             int64
-	RequestID      string
-	WorktreeID     int64
-	Generation     int64
-	Position       int32
-	Phase          string
-	Step           string
-	Owner          string
-	Sha            string
-	Digest         string
-	State          string
-	OwnerRef       *string
-	LeaseID        *string
-	Attempt        int32
-	ExitCode       *int32
-	OomKilled      *bool
-	Detail         *string
-	CreatedAt      time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	UpdatedAt      time.Time
-	CredentialID   *string
-	Failure        *string
-	LogTail        *string
-	MemoryMb       *int32
-	TargetID       *string
-	Nonce          *string
-	GrantedAt      *time.Time
-	StartTimeouts  int32
-	TimeoutSeconds *int32
-	TokenExpiresAt *time.Time
-	TokenRenewals  int32
-	ExitedAt       *time.Time
-	SourceDigest   *string
-	JobID          *int64
+	ID               int64
+	RequestID        string
+	WorktreeID       int64
+	Generation       int64
+	Position         int32
+	Phase            string
+	Step             string
+	Owner            string
+	Sha              string
+	Digest           string
+	State            string
+	OwnerRef         *string
+	LeaseID          *string
+	Attempt          int32
+	ExitCode         *int32
+	OomKilled        *bool
+	Detail           *string
+	CreatedAt        time.Time
+	StartedAt        *time.Time
+	FinishedAt       *time.Time
+	UpdatedAt        time.Time
+	CredentialID     *string
+	Failure          *string
+	LogTail          *string
+	MemoryMb         *int32
+	TargetID         *string
+	Nonce            *string
+	GrantedAt        *time.Time
+	StartTimeouts    int32
+	TimeoutSeconds   *int32
+	TokenExpiresAt   *time.Time
+	TokenRenewals    int32
+	ExitedAt         *time.Time
+	SourceDigest     *string
+	JobID            *int64
+	MemoryDeclaredMb *int32
+	MemoryRetries    int32
 }
 
 type ReleaseThread struct {
@@ -359,17 +374,21 @@ type ReleaseUpstreamOverride struct {
 }
 
 type ReleaseVolume struct {
-	RequestID  string
-	WorkKey    string
-	State      string
-	TargetID   *string
-	VolumeName *string
-	SyncedSha  *string
-	Attempts   int32
-	Detail     *string
-	DueAt      time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	RequestID   string
+	WorkKey     string
+	State       string
+	TargetID    *string
+	VolumeName  *string
+	SyncedSha   *string
+	Attempts    int32
+	Detail      *string
+	DueAt       time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	HeldAt      *time.Time
+	MoveTo      *string
+	MoveAskedAt *time.Time
+	MovedAt     *time.Time
 }
 
 type ReleaseWorktree struct {

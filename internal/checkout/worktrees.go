@@ -303,7 +303,11 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		if !replan {
 			continue
 		}
-		last, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest})
+		since, err := s.heldSince(ctx, w.RequestID)
+		if err != nil {
+			return err
+		}
+		last, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Since: since})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && last.Sha != run.Sha {
 			continue
 		}

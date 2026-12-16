@@ -64,6 +64,10 @@ type StepLease struct {
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned
 	// IMAGE_BUILD lease instead of a RELEASE lease (qits-3379).
 	ImageBuild *leases.ImageBuild
+	// Priority is the request's (requests.Rank), higher first: qits-system
+	// grants a request's work by it, then by when the request started
+	// (qits-3950).
+	Priority int
 }
 
 // Lease is a step's lease as this service reads it.
@@ -100,6 +104,14 @@ type LogPage struct {
 type System interface {
 	// HoldVolume holds the request's work volume; holding it again is no error.
 	HoldVolume(ctx context.Context, workKey string) (Volume, error)
+	// HoldVolumeOn holds it on targetID when it is held anew (qits-3964): a
+	// request moves to a node with room. "" is HoldVolume. A volume held
+	// already is answered where it is.
+	HoldVolumeOn(ctx context.Context, workKey, targetID string) (Volume, error)
+	// Room is the release memory each target would grant now, once its
+	// queue is placed (qits-3964): qits-system's placement answer, for a
+	// command (imageBuild false) or an image build on its builder.
+	Room(ctx context.Context, imageBuild bool) ([]Room, error)
 	// ReleaseVolume lets the volume go; a volume not held is no error.
 	ReleaseVolume(ctx context.Context, workKey string) error
 	// StartStep asks for a step's lease.
@@ -132,6 +144,14 @@ func Exists(err error) bool { return leases.HasCode(err, leases.CodeLeaseExists)
 // InUse says whether err refuses to release a volume a live lease still uses.
 func InUse(err error) bool { return leases.HasCode(err, leases.CodeWorkVolumeInUse) }
 
+// CodeVolumeLost is qits-system's 409 to a hold, or a lease, of a work
+// volume lost with its offline target (qits-3962): the volume is purged and
+// held anew, on an online target.
+const CodeVolumeLost = "WORK_VOLUME_LOST"
+
+// Lost says whether err is qits-system's refusal of a lost work volume.
+func Lost(err error) bool { return leases.HasCode(err, CodeVolumeLost) }
+
 // Permanent says whether asking again will not help: qits-system refused
 // the call as asked (a 4xx other than 409).
 func Permanent(err error) bool {
@@ -148,6 +168,22 @@ func Refusal(op string, status int, code string) error {
 func Unreachable(op string) error {
 	return &leases.Refused{Op: op, Err: errors.New("connection refused")}
 }
+
+// Room is what one target would grant now (qits-3964): FreeMB of release
+// memory, 0 with Detail saying why (not connected, quarantined, full).
+type Room struct {
+	TargetID string
+	Name     string
+	FreeMB   int
+	Detail   string
+}
+
+// CodeTargetUnavailable is qits-system's 409 to a hold that names a target
+// that is unknown, not available or offers no release memory (qits-3964).
+const CodeTargetUnavailable = leases.CodeReleaseTargetUnavailable
+
+// Unavailable says whether err refuses the target a hold named.
+func Unavailable(err error) bool { return leases.HasCode(err, CodeTargetUnavailable) }
 
 // Client is System on qits-system-golib's leases client.
 type Client struct {
@@ -192,7 +228,13 @@ var ErrTargetsBusy = errors.New("every release target holds as many requests as 
 
 // HoldVolume holds the work volume (PUT /work-volumes/{workKey}).
 func (c *Client) HoldVolume(ctx context.Context, workKey string) (Volume, error) {
-	v, _, err := c.Leases.HoldWorkVolume(ctx, workKey)
+	return c.HoldVolumeOn(ctx, workKey, "")
+}
+
+// HoldVolumeOn holds the work volume on targetID (PUT
+// /work-volumes/{workKey}?targetId=); "" lets qits-system place it.
+func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string) (Volume, error) {
+	v, _, err := c.Leases.HoldWorkVolumeOn(ctx, workKey, targetID)
 	if leases.HasCode(err, codeReleaseTargetsBusy) {
 		return Volume{}, ErrTargetsBusy
 	}
@@ -200,6 +242,25 @@ func (c *Client) HoldVolume(ctx context.Context, workKey string) (Volume, error)
 		return Volume{}, err
 	}
 	return Volume{WorkKey: v.WorkKey, TargetID: v.TargetID, VolumeName: v.VolumeName}, nil
+}
+
+// Room reads what each target would grant now (GET
+// /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
+// is placed, as qits-system's allocator counts it.
+func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
+	slot := leases.SlotRelease
+	if imageBuild {
+		slot = leases.SlotImageBuild
+	}
+	got, err := c.Leases.TargetCapacity(ctx, slot)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Room, 0, len(got.Targets))
+	for _, t := range got.Targets {
+		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail})
+	}
+	return out, nil
 }
 
 // ReleaseVolume marks the work volume for removal (DELETE /work-volumes/{workKey}).
@@ -223,6 +284,7 @@ func (c *Client) StartStep(ctx context.Context, l StepLease) (Lease, error) {
 	got, err := c.Leases.CreateLease(ctx, leases.CreateLease{
 		SlotType: slotType, OwnerRef: l.OwnerRef, ProjectID: l.ProjectID, WorkKey: l.WorkKey,
 		Spec:          leases.LeaseSpec{Image: l.Image, Env: l.Env, User: l.User},
+		Priority:      l.Priority,
 		ReleaseMemory: leases.ReleaseMB(l.MemoryMB),
 		Repository:    repo,
 		ImageBuild:    l.ImageBuild,

@@ -224,6 +224,22 @@
       "reason": "Released: waits for its deploy and for main to take its tag.",
       "predictedStartAt": null,
       "predictedFinishAt": null
+    },
+    "placement": {
+      "targetId": null,
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "wait": "DEPLOY",
+      "waitNode": null,
+      "detail": "Released: waits for its deploy and for main to take its tag."
     }
   },
   "checkout": {

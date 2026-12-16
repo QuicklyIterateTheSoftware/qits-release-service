@@ -64,10 +64,12 @@ func ParseSummary(log string) (Summary, bool) {
 
 // The values the steps read, each checked before git sees it.
 var (
-	shaRule      = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	kindRule     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
-	globRule     = regexp.MustCompile(`^[0-9A-Za-z._/*?\[\]-]{1,200}$`)
-	pathRule     = regexp.MustCompile(`^[0-9A-Za-z._/@+-]{1,400}$`)
+	shaRule  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	kindRule = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	globRule = regexp.MustCompile(`^[0-9A-Za-z._/*?\[\]-]{1,200}$`)
+	// pathRule takes "[" and "]": an Angular route folder is named [slug].
+	// No path reaches git as a pathspec, where they would match as a glob.
+	pathRule     = regexp.MustCompile(`^[0-9A-Za-z._/@+\[\]-]{1,400}$`)
 	refRule      = regexp.MustCompile(`^refs/heads/rel/[a-z0-9][a-z0-9-]{0,78}/auto/[a-z][a-z0-9-]{0,39}$`)
 	foldRule     = regexp.MustCompile(`^rel/[a-z0-9][a-z0-9-]{0,78}/fold$`)
 	itemRule     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_/.-]*\(([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})(, *[A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})*\)!?: .*`)

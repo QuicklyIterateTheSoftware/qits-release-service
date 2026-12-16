@@ -25,3 +25,14 @@ set lease_id = coalesce(excluded.lease_id, release_image_build.lease_id),
     digest = excluded.digest,
     updated_at = excluded.updated_at
 where release_image_build.state not in ('BUILT', 'FAILED');
+
+-- name: ListBuildingImageBuilds :many
+-- The BUILDING image builds of a request (qits-3959): the pipeline reads
+-- back the memory of those that run in the request's own container.
+select * from release_image_build where request_id = $1 and state = 'BUILDING' order by owner_ref;
+
+-- name: DeleteBuildingImageBuilds :many
+-- Drops the BUILDING image builds of a request (qits-3959): a rerun of its
+-- publish phase asks each of them again from the start. BUILT and FAILED
+-- rows stay.
+delete from release_image_build where request_id = $1 and state = 'BUILDING' returning *;

@@ -149,9 +149,16 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// One request's failure never stops the pass for the others: it is
+	// logged with the request, and the next pass tries it again.
+	var errs []error
 	for _, r := range ready {
 		if err := s.planRelease(ctx, r); err != nil && !errors.Is(err, errMoved) {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			s.log().Error("a release could not be planned; the next pass tries again", "request", r.QualifiedID, "error", err)
+			errs = append(errs, err)
 		}
 	}
 	live, err := q.ListLiveReleases(ctx, now())
@@ -164,10 +171,14 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 	}
 	for _, rel := range append(live, retry...) {
 		if err := s.drive(ctx, rel.RequestID, rel.FoldSha); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			s.log().Error("a release could not be driven; the next pass tries again", "request", rel.RequestID, "error", err)
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // drive moves the release of a request's fold on, stage after stage, until
@@ -391,13 +402,17 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		if rel.Stage == StageSuperseded {
 			return nil
 		}
-		if wait, err := s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
-			if wait != "" {
-				from := rel.Stage
-				rel.Detail, rel.DueAt = ptr(wait), ptr(now().Add(releaseRetry))
-				return s.saveRelease(ctx, q, from, *rel)
-			}
+		holder, err := s.heldBy(ctx, q, cur)
+		if err != nil {
 			return err
+		}
+		if err := s.noteHold(ctx, q, cur, holder); err != nil {
+			return err
+		}
+		if holder != nil {
+			from := rel.Stage
+			rel.Detail, rel.DueAt = ptr(inFlight(*holder)), ptr(now().Add(releaseRetry))
+			return s.saveRelease(ctx, q, from, *rel)
 		}
 		in := release.Input{RepoID: cur.RepoID, RepoName: repoName(cur), QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: now()}
 		if rel.Attempts > 0 || rel.Stage == StageFailed {
@@ -733,11 +748,90 @@ func (s *Service) bound(ctx context.Context, q *store.Queries, r store.ReleaseRe
 // repository that is cutting its tag or not finalized (Java
 // inFlightReleasesOf). "" when none.
 func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (string, error) {
-	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: r.RepoID, ID: r.ID})
-	if err != nil || len(others) == 0 {
+	holder, err := s.heldBy(ctx, q, r)
+	if err != nil || holder == nil {
 		return "", err
 	}
-	return fmt.Sprintf("Waiting for %s (%s) to finalize", others[0].QualifiedID, text(others[0].Version)), nil
+	return inFlight(*holder), nil
+}
+
+// heldBy is the other request of r's repository whose release r waits
+// for (releaseInFlight); nil when none.
+func (s *Service) heldBy(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (*store.ReleaseRequest, error) {
+	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: r.RepoID, ID: r.ID})
+	if err != nil || len(others) == 0 {
+		return nil, err
+	}
+	return &others[0], nil
+}
+
+// inFlight is the release row's wait on holder.
+func inFlight(holder store.ReleaseRequest) string {
+	return fmt.Sprintf("Waiting for %s (%s) to finalize", holder.QualifiedID, text(holder.Version))
+}
+
+// holdSuffix is in every request detail noteHold writes: a READY
+// request's detail that holds it is the hold's, and is cleared once nothing holds it.
+const holdSuffix = "before this request can release."
+
+// noteHold keeps a READY request's detail on what holds its release
+// (qits-3954): the earlier request of its repository it waits for, with
+// that release's stage, and how a person lets it go when its publish
+// failed. With no holder a hold's detail is cleared. The detail is written
+// only when it reads differently, and the state does not move, so a pass
+// that changes nothing neither touches updatedAt nor announces anything.
+// A FAILED request keeps its failure as its detail.
+func (s *Service) noteHold(ctx context.Context, q *store.Queries, r store.ReleaseRequest, holder *store.ReleaseRequest) error {
+	if r.State != Ready {
+		return nil
+	}
+	after := r
+	switch {
+	case holder != nil:
+		detail, err := s.holdDetail(ctx, q, *holder)
+		if err != nil {
+			return err
+		}
+		after.Detail = ptr(clip(detail))
+	case strings.Contains(text(r.Detail), holdSuffix):
+		after.Detail = nil
+	default:
+		return nil
+	}
+	var box outbox
+	return s.moveState(ctx, q, r, after, &box)
+}
+
+// holdDetail says what holder, the request a READY one waits for, is
+// doing, and how a person lets it go when its publish failed.
+func (s *Service) holdDetail(ctx context.Context, q *store.Queries, holder store.ReleaseRequest) (string, error) {
+	if holder.State != Released {
+		return fmt.Sprintf("Waiting for %s (%s, cutting its tag) to release %s", holder.QualifiedID, holder.State, holdSuffix), nil
+	}
+	var rel *store.ReleaseRelease
+	if holder.MergedSha != nil {
+		got, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: holder.ID, FoldSha: *holder.MergedSha})
+		switch {
+		case err == nil:
+			rel = &got
+		case !errors.Is(err, pgx.ErrNoRows):
+			return "", err
+		}
+	}
+	finish := "finish publishing"
+	if rel != nil {
+		switch rel.Stage {
+		case StageDeploying:
+			finish = "finish deploying"
+		case StageMerging:
+			finish = "be finalized"
+		}
+	}
+	detail := fmt.Sprintf("Waiting for %s (RELEASED %s) to %s %s", holder.QualifiedID, text(holder.Version), finish, holdSuffix)
+	if rel != nil && text(rel.PublishState) == PhaseFailed {
+		detail += fmt.Sprintf(" Its publish failed; a person can withdraw it (qits release-request withdraw --request %s) to let this request release.", holder.QualifiedID)
+	}
+	return detail, nil
 }
 
 // commit writes the release commit: the plan's edits onto the fold, as one
@@ -920,7 +1014,16 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	if len(p.Artifacts) > 0 {
 		var err error
 		if out, err = s.publishPhase().Publish(ctx, r, rel, p); err != nil {
-			return err
+			if errors.Is(err, errMoved) || ctx.Err() != nil {
+				return err
+			}
+			// Recorded on this release, which waits and is asked again;
+			// the pass goes on with the others.
+			s.log().Warn("a release's publish phase could not be read; it is asked again", "request", r.QualifiedID, "error", err)
+			rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
+			rel.PublishState = ptr(PhasePending)
+			rel.PublishDetail = ptr(clip("The publish phase could not be read; it is asked again: " + err.Error()))
+			return s.saveRelease(ctx, s.queries(), from, rel)
 		}
 	}
 	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))

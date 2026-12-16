@@ -296,14 +296,21 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
   - Requests ahead (qits-3950). A request's container is made with its first preparer command, so
     it starts while the checkout runs. A target holds only as many requests as it runs at once;
     when every target is full, qits-system answers the volume hold with `RELEASE_TARGETS_BUSY` and
-    the request waits, unprovisioned, asked again on every pass, the oldest request first; no younger
-    one is asked while every target is busy.
+    the request waits, unprovisioned, asked again on every pass, the highest-priority request
+    first, then the oldest; no later one is asked while every target is busy.
   - Run order (qits-3950). A request that started first runs to its end first. qits-system orders
     every ask of a request (container growths, image builds) by the request's start, when its
     volume was held, whenever it is asked; and while the request runs it keeps what its next step
     may need, so no request that started later takes that in the gap between two of its steps. A
     request stops keeping it when its container ends: at a real barrier (an approval not given,
     after the 2-minute idle), a new fold, a failure or its end.
+  - Priority (qits-3950). Every lease of a request goes at its priority, the highest of its
+    sources' (LOWEST 0 to BLOCKING 5), and qits-system orders by priority first, then by start.
+    A request of a higher priority does not wait for what a lower one keeps; a step that runs is
+    never stopped. When a request's priority changes, the pipeline re-ranks its live container
+    (`PUT /leases/{id}/priority`), and qits-system moves every live lease of the request to it.
+    It never makes a container; one that ended has nothing to re-rank. A qits-system-golib
+    without the call leaves re-ranking off until it is bumped.
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
     with this service's binary), pinned once per request. It starts at 0 MB. A step waits, holding
     nothing, while its memory is not granted. That wait has no limit either.
@@ -359,7 +366,8 @@ repository in the container's `/tmp`: from the node mirror first (no token), the
 only for what is missing. It reads nothing of the volume. Every object is hashed and checked, and
 the pin must be a commit with all its objects. Then, without the token, the submodule's repository
 at `<worktree>/<path>/.git` is made anew, whatever repository code left there, takes the objects
-and checks the pin out. Files it does not track (installed packages) stay. A link on the way to the
+and checks the pin out. Where it was at another pin, it keeps its installed packages (`node_modules`)
+and nothing else it does not track, as the platform's checkout does (below). A link on the way to the
 path stops the step.
 
 The composer adds these around the declared steps. A **builtin** is a duty qits-release does
@@ -367,7 +375,7 @@ itself, with no container; it names the feature that brings it.
 
 | Phase | Platform step | Kind |
 |---|---|---|
-| checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree | script |
+| checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree; a move to another commit removes everything the worktree does not track but `node_modules` (qits-3960) | script |
 | checkout | `submodule <path>`: one per submodule (see below), right after `checkout` | script with a token, qits-3376 |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
@@ -488,7 +496,9 @@ yet, so a red build reports nothing.
 
 A repository declares nothing here: the automation phase is the platform's (qits-3378). When a kind
 is owed a run, its worktree (`/workspace/auto/<kind>-<hash>`) runs the checkout and dependency
-steps of the fold, then two steps:
+steps of the fold, then two steps. The hash is of the kind's name alone, so the worktree lives through
+every fold of the request; its checkout at a new fold removes what the last fold built, so a run sees
+only its fold's tree and installed packages (qits-3960):
 
 - `run <kind>`: the kind's script (qits-maintenance's, verbatim), in the kind's image, with the
   kind's memory. It is the repository's code: no token, no credential, like a build step.

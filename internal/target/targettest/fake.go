@@ -63,6 +63,12 @@ type Fake struct {
 	Hold bool
 	// Queue keeps new request containers QUEUED until Release.
 	Queue bool
+	// Where names the target a request container goes on: the one that
+	// holds its work key's volume (qits-3964). Nil, or "", is target-1.
+	Where func(workKey string) string
+	// PerTarget makes Capacity each target's own (qits-3964), and asks wait
+	// in order on their own target only; Take holds on target-1.
+	PerTarget bool
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
@@ -95,8 +101,49 @@ type Fake struct {
 	other, seq, mostTaken int
 	// started and peak are each request's start and the most one of its
 	// containers held (KeepMB).
-	started map[string]int
-	peak    map[string]int
+	started  map[string]int
+	peak     map[string]int
+	priority map[string]int
+	reranks  int
+}
+
+// live says whether a container of workKey's request has not ended.
+func (f *Fake) live(workKey string) bool {
+	for _, o := range f.containers {
+		if !o.preparer && o.workKey == workKey && o.State != target.Ended {
+			return true
+		}
+	}
+	return false
+}
+
+// Rerank moves a live container's request to priority, as qits-system's
+// PUT /leases/{id}/priority; it never makes a container.
+func (f *Fake) Rerank(_ context.Context, containerID string, priority int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reranks++
+	b, ok := f.containers[containerID]
+	if !ok || b.preparer || b.State == target.Ended {
+		return false, nil
+	}
+	f.priority[b.workKey] = priority
+	f.grant()
+	return true, nil
+}
+
+// Reranks counts the re-rank calls.
+func (f *Fake) Reranks() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reranks
+}
+
+// PriorityOf is the priority the request of workKey was last asked at.
+func (f *Fake) PriorityOf(workKey string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.priority[workKey]
 }
 
 type box struct {
@@ -158,8 +205,18 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.init()
+	if f.started == nil {
+		f.started, f.peak, f.priority = map[string]int{}, map[string]int{}, map[string]int{}
+	}
 	if id, ok := f.byRef[s.OwnerRef]; ok && f.containers[id].State != target.Ended {
 		return f.containers[id].Container, nil
+	}
+	// A new container: the request goes at the highest priority of its
+	// live ones, as in qits-system.
+	if f.live(s.WorkKey) {
+		f.priority[s.WorkKey] = max(f.priority[s.WorkKey], s.Priority)
+	} else {
+		f.priority[s.WorkKey] = s.Priority
 	}
 	f.starts++
 	f.images = append(f.images, s.Image)
@@ -171,10 +228,13 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	case f.Hold:
 		state = target.Starting
 	}
-	b := f.newBox(target.Container{TargetID: "target-1", State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
-	if f.started == nil {
-		f.started, f.peak = map[string]int{}, map[string]int{}
+	on := "target-1"
+	if f.Where != nil {
+		if t := f.Where(s.WorkKey); t != "" {
+			on = t
+		}
 	}
+	b := f.newBox(target.Container{TargetID: on, State: state, Root: PreparerRoot}, false, s.WorkKey, s.OwnerRef)
 	if _, ok := f.started[s.WorkKey]; !ok {
 		f.seq++
 		f.started[s.WorkKey] = f.seq
@@ -275,15 +335,31 @@ func (f *Fake) grant() {
 	}
 	sort.Slice(waiting, func(i, j int) bool {
 		if f.KeepMB > 0 {
+			if a, b := f.rankOf(waiting[i]), f.rankOf(waiting[j]); a != b {
+				return a > b
+			}
 			if a, b := f.startOf(waiting[i]), f.startOf(waiting[j]); a != b {
 				return a < b
 			}
 		}
 		return waiting[i].askedAt < waiting[j].askedAt
 	})
+	blocked := map[string]bool{}
 	for _, b := range waiting {
-		if f.Capacity > 0 && f.taken()+f.other+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
-			break
+		used, on := f.taken()+f.other, ""
+		if f.PerTarget {
+			used, on = f.takenOn(b.TargetID), b.TargetID
+			if on == "target-1" {
+				used += f.other
+			}
+		}
+		if blocked[on] {
+			continue
+		}
+		if f.Capacity > 0 && used+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
+			// A younger ask never passes an older one on the same target.
+			blocked[on] = true
+			continue
 		}
 		b.GrantedMB, b.askedAt = b.RequestedMB, 0
 		if !b.preparer && f.peak != nil {
@@ -310,8 +386,31 @@ func (f *Fake) startOf(b *box) int {
 	return oldest
 }
 
-// keptFrom is what the requests that started before b's keep (KeepMB).
-// The preparer's asks see no keeps.
+// rankOf is the priority of b's request; the preparer's is the highest.
+func (f *Fake) rankOf(b *box) int {
+	if !b.preparer {
+		return f.priority[b.workKey]
+	}
+	best := 0
+	for _, o := range f.containers {
+		if !o.preparer && o.State != target.Ended {
+			best = max(best, f.priority[o.workKey])
+		}
+	}
+	return best
+}
+
+// before says whether request a goes before request b: higher priority,
+// then started first.
+func (f *Fake) before(a, b string) bool {
+	if f.priority[a] != f.priority[b] {
+		return f.priority[a] > f.priority[b]
+	}
+	return f.started[a] < f.started[b]
+}
+
+// keptFrom is what the requests that go before b's keep (KeepMB): a
+// higher priority, then started first. The preparer's asks see no keeps.
 func (f *Fake) keptFrom(b *box) int {
 	if f.KeepMB == 0 || b.preparer {
 		return 0
@@ -324,11 +423,34 @@ func (f *Fake) keptFrom(b *box) int {
 	}
 	kept := 0
 	for key, h := range held {
-		if key != b.workKey && f.started[key] < f.started[b.workKey] {
+		if key != b.workKey && f.before(key, b.workKey) {
 			kept += max(0, max(f.peak[key], f.KeepMB)-h)
 		}
 	}
 	return kept
+}
+
+// Free is the release memory target has free now (PerTarget): what
+// qits-system's capacity read answers for it.
+func (f *Fake) Free(targetID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	used := f.takenOn(targetID)
+	if targetID == "target-1" {
+		used += f.other
+	}
+	return max(0, f.Capacity-used)
+}
+
+// takenOn is what the containers on target hold (PerTarget).
+func (f *Fake) takenOn(targetID string) int {
+	n := 0
+	for _, b := range f.containers {
+		if b.State != target.Ended && b.TargetID == targetID {
+			n += b.GrantedMB
+		}
+	}
+	return n
 }
 
 func (f *Fake) taken() int {
@@ -600,6 +722,22 @@ func (f *Fake) Cancel(_ context.Context, id, execID string) error {
 		}
 	}
 	return nil
+}
+
+// Forget makes the runner forget a command, as one that restarted and lost
+// it: its process is killed, and the command is unknown from then on.
+func (f *Fake) Forget(id, execID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return
+	}
+	if cmd := f.procs[id+"/"+execID]; cmd != nil && cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	delete(b.execs, execID)
 }
 
 // Ran answers every command given so far.

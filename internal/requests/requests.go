@@ -79,10 +79,17 @@ var (
 const RecentFinalizedLimit = 10
 
 // Priorities, lowest first. A source that states none is MEDIUM.
-var Priorities = []string{"LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHER", "BLOCKING"}
+var Priorities = queue.Priorities
 
 // DefaultPriority is the priority of a source that states none.
 const DefaultPriority = "MEDIUM"
+
+// Rank is the request's priority as qits-system's lease priority, higher
+// first (qits-3950): the index in Priorities of the highest priority of
+// its sources, LOWEST 0 to BLOCKING 5.
+func Rank(sources []store.ReleaseRequestSource) int {
+	return slices.Index(Priorities, priorityOfSources(sources))
+}
 
 // The fold's commit author.
 var foldAuthor = githost.Author{Name: "qits-release", Email: "qits-release@qits.internal"}

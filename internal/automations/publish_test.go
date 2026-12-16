@@ -3,6 +3,7 @@ package automations
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -198,6 +199,27 @@ func TestThePublishCommitsWithJavasIdentityAndSubject(t *testing.T) {
 	// Again: the same commit content, pushed again.
 	if code := f.publish(); code != 0 {
 		t.Fatal(f.stderr.String())
+	}
+}
+
+// A run of thousands of paths keeps its summary line short: the service
+// reads it from the step's kept log tail, 64 KB.
+func TestABigRunsSummaryFitsTheLogTail(t *testing.T) {
+	f := newFixture(t, "cli-tapes", []string{"tapes/golden/**"}, "tapes/golden/a.txt", "old\n")
+	for i := range 3000 {
+		f.write(f.wt, fmt.Sprintf("tapes/golden/route-[slug]/shot-%04d.txt", i), "new\n")
+	}
+	if code := f.publish(); code != 0 {
+		t.Fatal(f.stderr.String())
+	}
+	out := f.stdout.String()
+	tail := out[max(0, len(out)-64<<10):]
+	s, ok := ParseSummary(tail)
+	if !ok || s.Commit == nil || len(s.Paths) != 0 {
+		t.Fatalf("summary in the tail: %v %+v", ok, s)
+	}
+	if !strings.Contains(out, "3000 path(s)") {
+		t.Fatalf("the count of paths: %q", out[max(0, len(out)-500):])
 	}
 }
 

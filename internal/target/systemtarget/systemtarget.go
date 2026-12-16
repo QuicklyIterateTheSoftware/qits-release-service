@@ -306,6 +306,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
 	zero := 0
 	req := leases.CreateLease{SlotType: leases.SlotRelease, OwnerRef: s.OwnerRef, WorkKey: s.WorkKey, ReleaseMemory: &zero,
+		Priority:  s.Priority,
 		ProjectID: s.ProjectID, Repository: system.LeaseRepository(s.ProjectID, s.Repository),
 		Spec: leases.LeaseSpec{Image: s.Image, User: s.User, Env: s.Env}}
 	if s.GitReadOnly {
@@ -575,6 +576,27 @@ const (
 	// codeNeverFits: more than the target's whole release memory.
 	codeNeverFits = "RELEASE_MEMORY_NEVER_FITS"
 )
+
+// prioritizer is a lease client that re-ranks a lease; qits-system-golib
+// has it from qits-3950 on.
+type prioritizer interface {
+	SetLeasePriority(ctx context.Context, leaseID string, priority int) (leases.Lease, bool, error)
+}
+
+// Rerank moves the container's lease, and every live lease of its request,
+// to priority (PUT /leases/{id}/priority). It never makes a lease: a lease
+// that no longer waits or runs answers found=false. A lease client without
+// the call answers target.ErrFixed.
+func (t *Target) Rerank(ctx context.Context, containerID string, priority int) (bool, error) {
+	p, ok := t.L.(prioritizer)
+	if !ok {
+		return false, target.ErrFixed
+	}
+	// A qits-system without the API answers 404 for its path: found=false,
+	// and nothing is made either way.
+	_, found, err := p.SetLeasePriority(ctx, containerID, priority)
+	return found, err
+}
 
 // Resize asks for mb of release memory in place, for a request's container
 // or a preparer.

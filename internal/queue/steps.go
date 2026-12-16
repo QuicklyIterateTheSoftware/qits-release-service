@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // StepView is one step run as the project-wide reads answer it.
@@ -81,9 +82,16 @@ type Reader struct {
 	Now func() time.Time
 	Log *slog.Logger
 
+	// Leases lists this service's live leases (qits-3961); nil reads none.
+	Leases Uses
+
 	mu      sync.Mutex
 	names   map[string]string
 	namedAt time.Time
+
+	usesMu   sync.Mutex
+	usesRead []system.Use
+	usesAt   time.Time
 }
 
 // namesFor is how long the target names are kept: targets are seldom renamed.

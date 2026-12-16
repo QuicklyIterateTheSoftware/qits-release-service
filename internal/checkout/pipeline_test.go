@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1439,4 +1440,71 @@ func TestAnAutomationPublishesFromThePreparer(t *testing.T) {
 		}
 	}
 	noToken(t, f.sys.volume)
+}
+
+// A volume the preparer cannot reach is held anew (qits-3956): the runner
+// made it while no preparer ran, so it stays plain and every preparer
+// command of the request is refused for good. A restart in the middle of
+// that checkout changes nothing; past VolumePatience the old volume is
+// purged, a new one held, every worktree checked out again in it, and the
+// request goes on. Nothing runs twice under one exec id.
+func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	c := f.clock()
+	purged := func(key string) bool {
+		f.sys.mu.Lock()
+		defer f.sys.mu.Unlock()
+		return slices.Contains(f.sys.releases, key)
+	}
+	f.broken.mu.Lock()
+	f.broken.unheld = func(key string) bool { return !purged(key) }
+	f.broken.mu.Unlock()
+	r, _ := f.folded()
+	id := r.ID
+	refused := func() bool {
+		s := f.step(id, checkout.KindFold, "checkout")
+		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "is not held on this target")
+	}
+	f.until("the fold's checkout is refused", func() bool {
+		for _, w := range f.view(id).Worktrees {
+			if w.Kind == checkout.KindFold {
+				return refused()
+			}
+		}
+		return false
+	})
+	// A restart mid-checkout: the command is asked again, still refused.
+	f.restart()
+	for range 3 {
+		f.pass()
+	}
+	if !refused() {
+		t.Fatalf("the checkout is not refused after the restart:%s", f.describe())
+	}
+	if purged("rel-qx-rr-1") || f.worktree(id, checkout.KindFold).State != checkout.InCheckout {
+		t.Fatalf("held anew before its patience: %v", f.sys.releases)
+	}
+	c.add(checkout.VolumePatience + time.Second)
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	f.sys.mu.Lock()
+	releases, holds := slices.Clone(f.sys.releases), slices.Clone(f.sys.holds)
+	f.sys.mu.Unlock()
+	if len(releases) != 1 || len(holds) != 2 {
+		t.Fatalf("purges %v, holds %v", releases, holds)
+	}
+	if v := f.view(id).Volume; v == nil || v.State != checkout.VolumeHeld {
+		t.Fatalf("%+v", v)
+	}
+	seen := map[string]bool{}
+	for _, ran := range tgt.Ran() {
+		if seen[ran.ContainerID+"/"+ran.ExecID] {
+			t.Fatalf("exec %s ran twice", ran.ExecID)
+		}
+		seen[ran.ContainerID+"/"+ran.ExecID] = true
+	}
+	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", b)
+	}
 }
