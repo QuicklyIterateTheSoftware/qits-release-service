@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -588,6 +589,15 @@ func (c *Client) Log(ctx context.Context, repoID, tip, base string) (Log, error)
 func (c *Client) Changes(ctx context.Context, repoID, commit, base string) (Changes, error) {
 	var out Changes
 	return out, c.read(ctx, c.commitPath(repoID, commit, "/changes", url.Values{"parent": {base}}), &out)
+}
+
+// ChangesFrom reads the same list from its offset-th file on, one page of
+// at most the githost's cap (qits-4002). A githost older than qits-4002
+// ignores offset and answers the first page again.
+func (c *Client) ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (Changes, error) {
+	var out Changes
+	q := url.Values{"parent": {base}, "offset": {strconv.Itoa(offset)}}
+	return out, c.read(ctx, c.commitPath(repoID, commit, "/changes", q), &out)
 }
 
 // Diff reads the patch of path in commit against base.
