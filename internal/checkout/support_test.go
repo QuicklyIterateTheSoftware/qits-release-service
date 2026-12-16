@@ -858,6 +858,9 @@ type brokenTarget struct {
 	// names, as a runner refuses one whose volume it made plain
 	// (qits-3956).
 	unheld func(workKey string) bool
+	// mirrorWaits, when set and true, refuses every command as a runner
+	// does while its node mirror is on but not routed (qits-3986).
+	mirrorWaits func() bool
 }
 
 // breakNext makes the next n calls of method fail.
@@ -909,8 +912,11 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
 	}
 	b.mu.Lock()
-	unheld := b.unheld
+	unheld, mirrorWaits := b.unheld, b.mirrorWaits
 	b.mu.Unlock()
+	if mirrorWaits != nil && mirrorWaits() {
+		return target.ExecState{}, fmt.Errorf("%w: the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits", target.ErrNotReady)
+	}
 	if unheld != nil && e.WorkKey != "" && unheld(e.WorkKey) {
 		cs, _ := b.Target.Preparers(ctx)
 		for _, c := range cs {

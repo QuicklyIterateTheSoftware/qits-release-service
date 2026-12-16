@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,8 +75,9 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: "+rules.Kind+" is refused: "+err.Error())
 		return 1
 	}
-	b, _ := json.Marshal(summary)
-	fmt.Fprintln(stdout, SummaryPrefix+string(b))
+	// The publish step reads only the commit and keeps 1 MiB of this output:
+	// a screenshot run of 7579 changed paths (1.2 MB) lost its line.
+	printSummary(stdout, "", summary)
 	return 0
 }
 

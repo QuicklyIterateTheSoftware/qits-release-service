@@ -223,6 +223,22 @@ func TestABigRunsSummaryFitsTheLogTail(t *testing.T) {
 	}
 }
 
+// A run whose paths fill more than the 1 MiB the publish step keeps of
+// the stage's output still publishes: the stage's own line is short too.
+func TestARunOfMoreThanAMebibyteOfPathsPublishes(t *testing.T) {
+	f := newFixture(t, "cli-tapes", []string{"tapes/golden/**"}, "tapes/golden/a.txt", "old\n")
+	dir := "tapes/golden/" + strings.Repeat("d", 150) + "/" + strings.Repeat("e", 150)
+	for i := range 3500 {
+		f.write(f.wt, fmt.Sprintf("%s/shot-%04d.txt", dir, i), "new\n")
+	}
+	if code := f.publish(); code != 0 {
+		t.Fatal(f.stderr.String())
+	}
+	if !strings.Contains(f.stdout.String(), "3500 path(s)") {
+		t.Fatal(f.stdout.String()[max(0, f.stdout.Len()-500):])
+	}
+}
+
 // A run that changed nothing under the commit paths commits nothing, in
 // Java's words, and pushes nothing.
 func TestNothingChangedPushesNothing(t *testing.T) {

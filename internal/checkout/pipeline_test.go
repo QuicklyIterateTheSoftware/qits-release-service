@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1525,6 +1526,47 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
 		t.Fatalf("%+v", b)
 	}
+}
+
+// A command the runner holds back while its node mirror is not routed
+// (qits-3986) waits for the mirror, however long: the volume is never held
+// anew for it, and the request goes on once the mirror serves.
+func TestACommandWaitingForTheNodeMirrorNeverHoldsTheVolumeAnew(t *testing.T) {
+	f := newFixture(t)
+	f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	c := f.clock()
+	var waits atomic.Bool
+	waits.Store(true)
+	f.broken.mu.Lock()
+	f.broken.mirrorWaits = waits.Load
+	f.broken.mu.Unlock()
+	r, _ := f.folded()
+	id := r.ID
+	waiting := func() bool {
+		s := f.step(id, checkout.KindFold, "checkout")
+		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "node mirror")
+	}
+	f.until("the fold's checkout waits for the node mirror", func() bool {
+		for _, w := range f.view(id).Worktrees {
+			if w.Kind == checkout.KindFold {
+				return waiting()
+			}
+		}
+		return false
+	})
+	c.add(2*checkout.VolumePatience + time.Second)
+	for range 3 {
+		f.pass()
+	}
+	f.sys.mu.Lock()
+	releases := slices.Clone(f.sys.releases)
+	f.sys.mu.Unlock()
+	if len(releases) != 0 || !waiting() {
+		t.Fatalf("held anew while waiting for the node mirror: %v%s", releases, f.describe())
+	}
+	waits.Store(false)
+	f.until("the request is ready", f.all(id, checkout.Ready))
 }
 
 // A command that ran two seconds and exited answers its log after its exit

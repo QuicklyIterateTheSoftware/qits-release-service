@@ -72,12 +72,21 @@ func (s *Service) volumesAnew(ctx context.Context) error {
 // refusedLong says whether run is a preparer command the target has
 // refused for its directory for volumePatience. follow stores the detail
 // once, when it changes, so the time the step was stored is when the
-// refusal began.
+// refusal began. A command the runner holds back while its node mirror is
+// not routed (nodeMirrorWait) waits for the mirror, which a new volume
+// does not bring sooner.
 func (s *Service) refusedLong(run store.ReleaseStepRun) bool {
 	return run.State == StepLeased && run.StartedAt == nil && placeOfRun(run) == PlacePreparer &&
 		run.Detail != nil && strings.HasPrefix(*run.Detail, "Waiting: "+notReadyWait) &&
+		!strings.Contains(*run.Detail, nodeMirrorWait) &&
 		s.now().Sub(run.UpdatedAt) >= volumePatience
 }
+
+// nodeMirrorWait is in the refusal of a command qits-system's runner holds
+// back while its node mirror is on but not routed yet (qits-3986,
+// NodeMirrorPlane.releaseWaits): it never starts a release command with
+// the platform's addresses then. The wait ends when the mirror serves.
+const nodeMirrorWait = "the node mirror"
 
 // holdAnew starts holding the request's volume anew: every worktree that is not
 // done moves again at its commit, so its steps run again in the new volume,

@@ -386,22 +386,99 @@ func Render(s PlanStep) string {
 		b.WriteString("  else\n    printf '' > /tmp/qits-client-id\n    printf '' > /tmp/qits-client-secret\n  fi\n)\n")
 	}
 	kept := s.Phase == Dependencies && len(s.Key) > 0
+	retried := DependencyRetried(s)
 	if kept {
 		b.WriteString(depsKeptPrologue(StepDigest(s)))
 	}
 	b.WriteString("# --- " + string(s.Owner) + " step ---\n")
-	if kept {
+	switch {
+	case retried:
+		b.WriteString(depsRetryOpen)
+	case kept:
 		b.WriteString("(\n")
 	}
 	b.WriteString(s.Script)
 	if !strings.HasSuffix(s.Script, "\n") {
 		b.WriteString("\n")
 	}
+	switch {
+	case retried:
+		b.WriteString(depsRetryClose)
+	case kept:
+		b.WriteString(")\n")
+	}
 	if kept {
-		b.WriteString(")\n" + depsKeptEpilogue)
+		b.WriteString(depsKeptEpilogue)
 	}
 	return b.String()
 }
+
+// DependencyRetried says whether a step runs again after a failure that
+// may pass (qits-3987): the dependency steps of the archetype and of the
+// repository, which only download. The platform's own dependency steps
+// retry their fetches themselves (qits_retry) and hold a token that is
+// dropped on the way, so they run once.
+func DependencyRetried(s PlanStep) bool {
+	return s.Phase == Dependencies && s.Owner != OwnerPlatform && s.Builtin == ""
+}
+
+// DepsRetrySecondsEnv bounds how long a dependency step keeps running
+// again (qits-3987); DepsRetryFirstEnv is its first wait. Both are read
+// from the environment only for the tests: no lease sets them.
+const (
+	DepsRetrySecondsEnv = "QITS_DEPS_RETRY_SECONDS"
+	DepsRetryFirstEnv   = "QITS_DEPS_RETRY_FIRST"
+)
+
+// TransientCause matches a log line that names a failure that may pass: an
+// HTTP 401, 408, 429 or 5xx as Maven, Go, npm and curl print them, a cut,
+// refused or timed-out connection, a name that did not resolve. A 401 is
+// in it because the platform answered every bearer 401 for minutes while
+// qits-system redeployed (2026-12-16 12:13-12:20 CET), and that rejected
+// several requests; a 401 that stays fails the step once the time is up.
+const TransientCause = `(status( code)?:? |HTTP/[0-9.]+ |returned error: |code E|error E)(401|408|429|5[0-9][0-9])([^0-9]|$)` +
+	`|[^0-9](401|408|429|5[0-9][0-9]) (Unauthorized|Request Timeout|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)` +
+	`|connection (reset|refused|timed out|closed)|connect timed out|read timed out|i/o timeout|tls handshake timeout|unexpected eof` +
+	`|could not resolve host|temporary failure in name resolution|no such host|eai_again|econnreset|econnrefused|etimedout|socket hang up`
+
+// depsRetryOpen and depsRetryClose run a dependency step again while it
+// fails for a cause that may pass (qits-3987). A dependency step only
+// downloads, so a 401, a 5xx or a cut connection of the platform or the
+// node mirror is waited out: 5 s, doubling up to 60 s, for at most 300 s
+// in all. Each try's output still reaches the log as it is written (tee
+// from a fifo, as sh has no pipefail); its status is the subshell's, whose
+// own set -e holds. A failure naming no such cause fails at once; one that
+// lasts fails with a last line naming the cause.
+var depsRetryOpen = "qits_deps_try=1\n" +
+	"qits_deps_wait=${" + DepsRetryFirstEnv + ":-5}\n" +
+	"qits_deps_start=$(date +%s)\n" +
+	"while :; do\n" +
+	"  rm -f -- \"$" + StepTmpEnv + "/deps.fifo\"\n" +
+	"  mkfifo \"$" + StepTmpEnv + "/deps.fifo\"\n" +
+	"  tee \"$" + StepTmpEnv + "/deps.log\" < \"$" + StepTmpEnv + "/deps.fifo\" &\n" +
+	"  qits_deps_tee=$!\n" +
+	"  set +e\n" +
+	"  (\n" +
+	"    set -e\n"
+
+var depsRetryClose = "  ) > \"$" + StepTmpEnv + "/deps.fifo\" 2>&1\n" +
+	"  qits_deps_status=$?\n" +
+	"  set -e\n" +
+	"  wait \"$qits_deps_tee\" || :\n" +
+	"  [ \"$qits_deps_status\" -ne 0 ] || break\n" +
+	"  qits_deps_cause=$(grep -Ei -e '" + TransientCause + "' \"$" + StepTmpEnv + "/deps.log\" | tail -n 1 | cut -c1-300) || qits_deps_cause=\n" +
+	"  [ -n \"$qits_deps_cause\" ] || exit \"$qits_deps_status\"\n" +
+	"  qits_deps_spent=$(($(date +%s) - qits_deps_start))\n" +
+	"  if [ $((qits_deps_spent + qits_deps_wait)) -gt \"${" + DepsRetrySecondsEnv + ":-300}\" ]; then\n" +
+	"    echo \"qits-release: it failed $qits_deps_try times in ${qits_deps_spent}s, the last time for a cause that may pass, which lasted: $qits_deps_cause\" >&2\n" +
+	"    exit \"$qits_deps_status\"\n" +
+	"  fi\n" +
+	"  echo \"qits-release: try $qits_deps_try failed for a cause that may pass ($qits_deps_cause); it runs again in ${qits_deps_wait}s\" >&2\n" +
+	"  sleep \"$qits_deps_wait\"\n" +
+	"  qits_deps_try=$((qits_deps_try + 1))\n" +
+	"  qits_deps_wait=$((qits_deps_wait * 2))\n" +
+	"  [ \"$qits_deps_wait\" -le 60 ] || qits_deps_wait=60\n" +
+	"done\n"
 
 // DepsKeptEnv names the variable that tells a dependency step with a key
 // that its key did not change since a run of it succeeded in its worktree

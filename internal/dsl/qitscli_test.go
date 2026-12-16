@@ -30,10 +30,15 @@ while [ $# -gt 0 ]; do
       [ "$h" = "Authorization: Bearer `+gitserver.Token+`" ] && bearer=the-steps ;;
     -o) shift; printf '#!/bin/sh\necho fake qits\n' > "$1" ;;
     https://*) echo "$1" >> `+f.seen+`/urls ;;
+    http://*) echo "$1" >> `+f.seen+`/urls; node=1 ;;
   esac
   shift
 done
 echo "$bearer" >> `+f.seen+`/bearer
+if [ -n "${node:-}" ] && [ -n "${FAKE_NODE_FAILS:-}" ]; then
+  echo "curl: (22) The requested URL returned error: 403" >&2
+  exit 22
+fi
 echo x >> `+f.seen+`/tries
 if [ "$(wc -l < `+f.seen+`/tries)" -le "${FAKE_CURL_503:-0}" ]; then
   echo "curl: (22) The requested URL returned error: 503" >&2
@@ -61,6 +66,39 @@ func (f *cliFetch) cli() string { return f.root + "/tools/qits/2026.1208.112442"
 func (f *cliFetch) read(name string) string {
 	b, _ := os.ReadFile(f.seen + "/" + name)
 	return strings.TrimSpace(string(b))
+}
+
+// With the node mirror routed (qits-3986) the CLI comes through it, with
+// no bearer, as the mirror adds the node's; the platform only when the node
+// cannot answer, with the step's bearer.
+func TestTheQitsCliComesThroughTheNodeMirrorFirst(t *testing.T) {
+	node := map[string]string{"QITS_MAVEN_REPOSITORY_URL": "http://172.21.0.1:47380/artifacts/registry/artifacts/maven/maven"}
+	f := newCliFetch(t)
+	if out, code := f.run(node); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if f.read("urls") != "http://172.21.0.1:47380/artifacts/registry/artifacts/daemons/qits-platform-access-cli/2026.1208.112442" ||
+		f.read("bearer") != "none" {
+		t.Fatalf("%s %s", f.read("urls"), f.read("bearer"))
+	}
+
+	f = newCliFetch(t)
+	node["FAKE_NODE_FAILS"] = "1"
+	if out, code := f.run(node); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if f.read("urls") != "http://172.21.0.1:47380/artifacts/registry/artifacts/daemons/qits-platform-access-cli/2026.1208.112442\n"+
+		"https://registry.qits.example.org/artifacts/daemons/qits-platform-access-cli/2026.1208.112442" ||
+		f.read("bearer") != "none\nthe-steps" {
+		t.Fatalf("%s %s", f.read("urls"), f.read("bearer"))
+	}
+
+	// A platform URL in the variable is no node mirror.
+	f = newCliFetch(t)
+	if out, code := f.run(map[string]string{"QITS_MAVEN_REPOSITORY_URL": "https://registry.qits.example.org/artifacts/maven/maven"}); code != 0 ||
+		f.read("urls") != "https://registry.qits.example.org/artifacts/daemons/qits-platform-access-cli/2026.1208.112442" {
+		t.Fatalf("(%d) %s:\n%s", code, f.read("urls"), out)
+	}
 }
 
 // The step fetches the CLI with its own bearer into its /tmp, and puts it
