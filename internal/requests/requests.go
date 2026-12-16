@@ -139,6 +139,10 @@ type Service struct {
 	// (qits-3639); nil files none.
 	Work Work
 
+	// opened, when set, runs once Open committed and folded the request it
+	// placed the branch on: a test's automations pass in between.
+	opened func(ctx context.Context, requestID string)
+
 	// The release (qits-3379). Releases is the githost's release writes;
 	// nil plans no release. Publish runs a tagged release's publish phase;
 	// PublishOwed when nil.

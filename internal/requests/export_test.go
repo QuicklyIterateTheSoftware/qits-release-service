@@ -63,3 +63,8 @@ func NoEmptyFoldGrace() func() {
 	emptyFoldGrace = 0
 	return func() { emptyFoldGrace = was }
 }
+
+// AfterOpen runs f once Open committed and folded the request it placed the
+// branch on, before it answers: where an automations pass can read a request
+// an ask opened (qits-3995).
+func (s *Service) AfterOpen(f func(ctx context.Context, requestID string)) { s.opened = f }

@@ -486,9 +486,12 @@ as steps of the request.
 - **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
   fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
   still adds nothing, the gates withdraw the request with that reason, before any build and
-  without a person's approval. A request younger than 30 seconds is not judged: qits-maintenance's
-  ask opens it first and stores the bump a moment later. A first ask that lands after the fold
-  was decided owes that fold's bump a run.
+  without a person's approval. A request younger than 30 seconds is not judged. A request
+  qits-maintenance's ask opens is created with the ask stored in the same transaction, so no
+  decision sees it without its bump. A decision reads the ask under the repository's lock, the one
+  an ask stores itself under: an ask that joins a request whose fold is being decided is either in
+  that decision or finds its row, and a first ask that lands after the fold was decided owes that
+  fold's bump a run.
 - **A run** moves the kind's worktree to the fold and runs, after the checkout and dependency steps,
   `run <kind>` (the Java kind's script, the repository's code, the kind's memory, no token), then
   `publish <kind>` (this service's binary in the tools image, 0 MB). The publish step fetches the

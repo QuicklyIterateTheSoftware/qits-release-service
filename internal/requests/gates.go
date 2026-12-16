@@ -597,9 +597,9 @@ func text(p *string) string {
 const EmptyFoldReason = "Withdrawn: " + automations.EmptyFoldDetail + " (publish only if changed)"
 
 // emptyFoldGrace is how old a request is before its fold may be found
-// empty: qits-maintenance's ask opens the request first and stores the
-// bump's changes a moment later (AskBump), and in between the fold reads
-// as settled with no bump owed.
+// empty. A request an ask opens carries its bump from the start (AskBump
+// stores it in the transaction that creates the request); the grace stays
+// as a margin for an ask that joins a request just opened.
 var emptyFoldGrace = 30 * time.Second
 
 // foldAddsNothing says whether r's fold at sha is settled and empty: every
