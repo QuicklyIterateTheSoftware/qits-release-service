@@ -20,7 +20,8 @@ const fakeDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 
 // fakeBuilder puts a fake rootless BuildKit first on the target's PATH
 // (qits-3959): rootlesskit runs its command, buildkitd waits to be killed
-// (or exits at once with FAKE_NO_BUILDER), and buildctl answers its workers
+// (or exits at once with FAKE_NO_BUILDER) after it recorded its arguments
+// and the config it was given in dir, and buildctl answers its workers
 // and, for a build, records its arguments, its environment and the docker
 // config it was given in dir, waits until FAKE_WAIT builds started at once
 // when that is set, or while a file hold is in dir, writes what an export writes and the metadata of a push.
@@ -29,9 +30,13 @@ func fakeBuilder(t *testing.T, tgt *targettest.Fake, noBuilder bool, wait int) s
 	bin, dir := t.TempDir(), t.TempDir()
 	tools := map[string]string{
 		"rootlesskit": `while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"`,
-		"buildkitd":   `[ -n "${FAKE_NO_BUILDER:-}" ] && { echo "fake: no user namespaces" >&2; exit 1; }; touch "$XDG_RUNTIME_DIR/fake-up"; exec sleep 300`,
-		"newuidmap":   `exit 0`,
-		"newgidmap":   `exit 0`,
+		"buildkitd": `[ -n "${FAKE_NO_BUILDER:-}" ] && { echo "fake: no user namespaces" >&2; exit 1; }
+id=$$-$RANDOM
+printf '%s\n' "$@" > "$FAKE_BUILDS/buildkitd-args.$id"
+if [ "$1" = --config ]; then cp "$2" "$FAKE_BUILDS/buildkitd-config.$id"; fi
+touch "$XDG_RUNTIME_DIR/fake-up"; exec sleep 300`,
+		"newuidmap": `exit 0`,
+		"newgidmap": `exit 0`,
 		"buildctl": `if [ "$3" = debug ]; then [ -e "$XDG_RUNTIME_DIR/fake-up" ]; exit; fi
 shift 2
 id=$$-$RANDOM
@@ -380,5 +385,76 @@ func TestAnOwnBuildFindsItsDockerfileInDockerAsTheSharedBuilderDoes(t *testing.T
 		if !strings.Contains(a, "dockerfile=docker\n") || !strings.Contains(a, "filename=Dockerfile") {
 			t.Fatalf("buildctl was not pointed at docker/Dockerfile:\n%s", a)
 		}
+	}
+}
+
+// qits-3959: the request's own buildkitd pulls as the shared builder does.
+// The runner gives the container the node's registry tables (base64); the
+// script writes them to buildkitd.toml in the run's temp dir and starts
+// buildkitd with it. A container without them (an older runner) starts
+// buildkitd without a config, as before.
+func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *testing.T) {
+	registries := "[registry.\"mirror.qits.example.eu\"]\n  mirrors = [\"172.31.0.1:47381/m\"]\n" +
+		"[registry.\"172.31.0.1:47381\"]\n  http = true\n"
+	for _, given := range []bool{true, false} {
+		t.Run(strconv.FormatBool(given), func(t *testing.T) {
+			f := newFixture(t)
+			tgt := ownPipeline(t, f)
+			dir := fakeBuilder(t, tgt, false, 0)
+			if given {
+				tgt.Env = append(tgt.Env, checkout.RegistryConfigEnv+"="+b64(registries))
+			}
+			f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+			f.repo.Commit("main", "docker/Dockerfile", "FROM scratch\n")
+			r, _ := f.folded()
+			f.until("the request is ready", f.all(r.ID, checkout.Ready))
+			if len(builds(t, dir, "args")) == 0 {
+				t.Fatal("no build ran")
+			}
+			started := builds(t, dir, "buildkitd-args")
+			if len(started) == 0 {
+				t.Fatal("no buildkitd started")
+			}
+			configs := builds(t, dir, "buildkitd-config")
+			for _, a := range started {
+				if strings.Contains(a, "--config\n") != given {
+					t.Fatalf("buildkitd --config is %v, want %v:\n%s", !given, given, a)
+				}
+				if given && !strings.Contains(a, "/buildkitd.toml\n") {
+					t.Fatalf("buildkitd's config is not the run's buildkitd.toml:\n%s", a)
+				}
+			}
+			if !given {
+				if len(configs) != 0 {
+					t.Fatalf("buildkitd got a config without one from the runner: %v", configs)
+				}
+				return
+			}
+			if len(configs) != len(started) {
+				t.Fatalf("%d configs for %d buildkitd starts", len(configs), len(started))
+			}
+			for _, c := range configs {
+				if c != registries {
+					t.Fatalf("buildkitd's config is\n%s\nwant the runner's\n%s", c, registries)
+				}
+			}
+			logged := 0
+			for _, x := range tgt.Ran() {
+				if !strings.Contains(x.Script, checkout.OwnBuildScript) {
+					continue
+				}
+				page, err := tgt.Log(f.ctx, x.ContainerID, x.ExecID, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(page.Text, "47381") || strings.Contains(page.Text, b64(registries)) {
+					t.Fatalf("the own build logged the registry config:\n%s", page.Text)
+				}
+				logged++
+			}
+			if logged == 0 {
+				t.Fatal("no own build ran")
+			}
+		})
 	}
 }

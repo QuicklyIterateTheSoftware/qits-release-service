@@ -47,6 +47,12 @@ const (
 	ImageBuilderRootless = "rootless-buildkit"
 )
 
+// RegistryConfigEnv is what the runner gives a container with its own
+// image builder (SystemRunnerProtocol.RELEASE_BUILDKIT_REGISTRY_CONFIG):
+// base64 of the [registry."<host>"] tables of the node's shared buildkitd,
+// its image cache first, and nothing else.
+const RegistryConfigEnv = "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"
+
 // BuilderUID is the build user of the release images (ci-slot,
 // release-tools) by number: a container that may make user namespaces runs
 // as a numeric uid, as a name could be root in its image.
@@ -239,12 +245,12 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 		if !json.Valid([]byte(auth)) {
 			return system.StepLease{}, errors.New("its registry auth is no JSON")
 		}
-		env[RegistryAuthEnv] = auth
+		env[RegistryAuthEnv] = withMirrorAuth(auth, registry)
 	case l.Env["QITS_TOKEN"] != "":
 		// A step's build: its step token reads the platform's images.
 		b, _ := json.Marshal(map[string]any{"auths": map[string]any{registry: map[string]string{
 			"auth": base64.StdEncoding.EncodeToString([]byte("token:" + l.Env["QITS_TOKEN"]))}}})
-		env[RegistryAuthEnv] = string(b)
+		env[RegistryAuthEnv] = withMirrorAuth(string(b), registry)
 	}
 	timeout := l.TimeoutSeconds
 	if timeout <= 0 {
@@ -255,6 +261,39 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 	out := l
 	out.OwnerRef, out.Env, out.ImageBuild, out.Place = id, env, nil, PlaceContainer
 	return out, nil
+}
+
+// withMirrorAuth is the docker config auth with the registry's credential
+// also for the platform's image mirror, mirror.qits.<d> beside
+// registry.qits.<d> (qits-3959): a FROM mirror.qits.<d>/… that the node's
+// image cache does not serve reaches the mirror, whose edge answers 401
+// without a credential and takes the docker login token:qits_tok_… at its
+// /token realm (qits-mirror-service, "Direct ingress"). An entry of the
+// mirror's own is kept; auth that names no registry entry is as it was.
+func withMirrorAuth(auth, registry string) string {
+	domain, ok := strings.CutPrefix(registry, "registry.")
+	if !ok || domain == "" {
+		return auth
+	}
+	var cfg map[string]any
+	if json.Unmarshal([]byte(auth), &cfg) != nil {
+		return auth
+	}
+	auths, ok := cfg["auths"].(map[string]any)
+	if !ok {
+		return auth
+	}
+	entry, ok := auths[registry]
+	mirror := "mirror." + domain
+	if _, has := auths[mirror]; !ok || has {
+		return auth
+	}
+	auths[mirror] = entry
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return auth
+	}
+	return string(b)
 }
 
 // ownOwner is the owner ref the shared builder's lease of an own build
@@ -621,6 +660,12 @@ func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
 // made, and the layer cache of the release before (QITS_IMAGE_BUILD_CACHE_FROM)
 // comes in from the registry as on the shared builder. One build of the
 // request at a time holds that state (flock); a second waits for it.
+//
+// buildkitd pulls as the shared builder does: the runner gives a container
+// with its own builder the node's buildkitd registry tables
+// (RegistryConfigEnv), which the script writes to buildkitd.toml in the
+// run's temp dir and starts buildkitd with. Without them it starts without
+// a config.
 const OwnBuildScript = `set -euo pipefail
 exec 2>&1
 unavailable() { echo "qits-release: $1; this image builds on the node's shared builder"; exit 75; }
@@ -667,8 +712,17 @@ else
 fi
 gittoken=''
 export XDG_RUNTIME_DIR="$run"
+bkconfig=()
+if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
+  # The node's registry tables, as the shared builder pulls with them
+  # (qits-3959): its image cache first, then the mirrors. An older runner
+  # gives none, and buildkitd starts without a config, as before.
+  printf '%s' "$QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG" | base64 -d > "$run/buildkitd.toml" 2>/dev/null ||
+    unavailable "the node's registry configuration does not decode"
+  bkconfig=(--config "$run/buildkitd.toml")
+fi
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
-  buildkitd --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
+  buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
 bk=$!
 addr="unix://$run/buildkitd.sock"
 up=''
