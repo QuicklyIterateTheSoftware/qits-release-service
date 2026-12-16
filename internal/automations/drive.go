@@ -124,6 +124,8 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 		return err
 	}
 	switch {
+	case o.Left:
+		return s.update(ctx, a, Requested, "its worktree was left before its steps ran; owed a run at this fold", nil, nil, nil)
 	case o.Failure != nil:
 		failure, _ := json.Marshal(o.Failure)
 		why := o.Failure.Step + " failed"

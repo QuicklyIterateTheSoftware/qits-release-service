@@ -780,3 +780,26 @@ func TestAClosedRequestsAutomationIsSuperseded(t *testing.T) {
 		t.Fatalf("%+v %v", a, w.run.runs)
 	}
 }
+
+// qits-4020: a run whose worktree was left before its steps were planned
+// never ends; the kind is owed a run again at the same fold, and the next
+// pass asks for it.
+func TestALeftRunIsAskedAgain(t *testing.T) {
+	w := newWorld(t)
+	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	w.pass()
+	if got := w.states(sha1Fold)["cli-tapes"]; got != Running || w.run.runs["cli-tapes"] != 1 {
+		t.Fatalf("%s, %d runs", got, w.run.runs["cli-tapes"])
+	}
+	w.run.outcomes["cli-tapes"] = Outcome{Done: true, Left: true}
+	w.pass()
+	row := w.row(sha1Fold, "cli-tapes")
+	if row.State != Requested || row.Generation != nil || !strings.Contains(*row.Detail, "left before its steps ran") {
+		t.Fatalf("%+v", row)
+	}
+	w.run.outcomes["cli-tapes"] = Outcome{}
+	w.pass()
+	if got := w.states(sha1Fold)["cli-tapes"]; got != Running || w.run.runs["cli-tapes"] != 2 {
+		t.Fatalf("%s, %d runs", got, w.run.runs["cli-tapes"])
+	}
+}
