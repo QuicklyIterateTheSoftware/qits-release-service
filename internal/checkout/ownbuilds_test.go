@@ -110,7 +110,6 @@ func builds(t *testing.T, dir, kind string) []string {
 // container, with a volume of each request's own, as on a target.
 func ownPipeline(t *testing.T, f *fixture) *targettest.Fake {
 	tgt := f.usePipeline(2)
-	f.s.OwnImageBuilds(true)
 	volumes := t.TempDir()
 	tgt.Volume = func(key string) string {
 		dir := filepath.Join(volumes, key)

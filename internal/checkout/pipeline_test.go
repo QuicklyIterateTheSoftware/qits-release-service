@@ -937,7 +937,9 @@ build:
 			if !strings.Contains(log, "goproxy: "+registries["GOPROXY"]) {
 				t.Fatalf("the container's command did not read its container's addresses:\n%s", log)
 			}
-			if got := tgt.EnvOf(ran.ContainerID); len(got) != len(registries) || got["GOPROXY"] != registries["GOPROXY"] {
+			// the registries, and the ask for its own image builder (qits-4015)
+			got := tgt.EnvOf(ran.ContainerID)
+			if len(got) != len(registries)+1 || got["GOPROXY"] != registries["GOPROXY"] || got[checkout.ImageBuilderEnv] != checkout.ImageBuilderRootless {
 				t.Fatalf("the request container's spec: %v", got)
 			}
 		}
@@ -1057,12 +1059,14 @@ func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	}
 }
 
-// A buildkit "build image" step runs as a platform-owned IMAGE_BUILD lease
-// directly on qits-system, never as an exec inside the request's container,
-// and carries no QITS_RELEASE_STEP script (qits-3379).
-func TestImageBuildRunsAsPlatformLeaseOutsideRequestContainer(t *testing.T) {
+// A buildkit "build image" step runs as a command in the request's own
+// container, with BuildKit of its own, never as an IMAGE_BUILD lease on the
+// node's shared builder (qits-4015; qits-3379 ran it there). It carries the
+// build args the shared builder had.
+func TestImageBuildRunsInTheRequestContainerNotOnTheSharedBuilder(t *testing.T) {
 	f := newFixture(t)
-	tgt := f.usePipeline(2)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
   - name: compile
     memory: 100
@@ -1072,30 +1076,28 @@ func TestImageBuildRunsAsPlatformLeaseOutsideRequestContainer(t *testing.T) {
     buildkit: true
     script: 'echo unused'
 `)
+	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
 	r, sha := f.folded()
-	f.until("build image asks for a platform IMAGE_BUILD lease", f.stepIs(r.ID, "build image", checkout.StepLeased))
-	leases := f.sys.leaseList()
-	if len(leases) != 1 {
-		t.Fatalf("expected 1 platform lease (IMAGE_BUILD), got %d: %+v", len(leases), leases)
+	f.until("the fold completes", f.all(r.ID, checkout.Ready))
+	if n := len(f.imageLeases()); n != 0 {
+		t.Fatalf("%d IMAGE_BUILD leases on the shared builder, want none", n)
 	}
-	l := leases[0]
-	if l.ImageBuild == nil || l.ImageBuild.Worktree != "fold" || l.MemoryMB != 4000 {
-		t.Fatalf("unexpected IMAGE_BUILD lease: %+v %+v", l, l.ImageBuild)
-	}
-	if _, hasScript := l.Env["QITS_RELEASE_STEP"]; hasScript {
-		t.Fatalf("IMAGE_BUILD lease must not carry QITS_RELEASE_STEP: %+v", l.Env)
-	}
-	if l.ImageBuild.BuildArgs["QITS_DOMAIN"] != f.s.Platform.Domain {
-		t.Fatalf("missing QITS_DOMAIN build-arg: %+v", l.ImageBuild.BuildArgs)
-	}
+	own := 0
 	for _, ran := range tgt.Ran() {
-		if strings.Contains(ran.Script, "build image") {
-			t.Fatalf("build image ran in the request container instead of an IMAGE_BUILD lease: %+v", ran)
+		if strings.Contains(ran.Script, checkout.OwnBuildScript) {
+			own++
+			if ran.Preparer {
+				t.Fatalf("the image build ran in the preparer: %+v", ran)
+			}
 		}
 	}
-	s := f.step(r.ID, checkout.KindFold, "build image")
-	f.sys.set(*s.LeaseID, system.Exited, code(0), false)
-	f.until("the fold completes with green verdict", f.all(r.ID, checkout.Ready))
+	if own != 1 {
+		t.Fatalf("%d image builds ran in the request's container, want 1", own)
+	}
+	args := builds(t, dir, "args")
+	if len(args) != 1 || !strings.Contains(args[0], "build-arg:QITS_DOMAIN="+f.s.Platform.Domain) {
+		t.Fatalf("the build was not given QITS_DOMAIN: %v", args)
+	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("expected GREEN verdict, got %+v", v)
 	}

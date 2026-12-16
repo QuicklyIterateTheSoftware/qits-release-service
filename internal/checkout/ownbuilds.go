@@ -362,9 +362,6 @@ func (p *pipeline) warnUnavailable(ctx context.Context, cid, ref string) {
 // startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
 // on the shared builder where it cannot run there.
 func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	if !p.own {
-		return p.System.StartStep(ctx, l)
-	}
 	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)
 	if err != nil {
 		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)

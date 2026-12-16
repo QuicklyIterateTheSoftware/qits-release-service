@@ -76,7 +76,6 @@ func builtBy(t *testing.T, f *fixture, sb *checkout.SystemImageBuilds, b checkou
 func TestARestartWithTheOwnBuildLostRunsItAgain(t *testing.T) {
 	f, tgt, _, b, first, release := recoverFixture(t)
 	f.restart()
-	f.s.OwnImageBuilds(true)
 	tgt.Forget(first.ContainerID, first.ExecID)
 	release()
 	builtBy(t, f, ownBuilds(f), b)
@@ -94,7 +93,6 @@ func TestARestartWithTheOwnBuildLostRunsItAgain(t *testing.T) {
 func TestARestartFollowsTheOwnBuildStillRunning(t *testing.T) {
 	f, tgt, _, b, _, release := recoverFixture(t)
 	f.restart()
-	f.s.OwnImageBuilds(true)
 	sb := ownBuilds(f)
 	for range 5 {
 		if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
@@ -134,7 +132,6 @@ func TestAnOwnBuildThatEndedWithoutAResultRunsAgainUnderANewID(t *testing.T) {
 	}
 	release()
 	f.restart()
-	f.s.OwnImageBuilds(true)
 	builtBy(t, f, ownBuilds(f), b)
 	runs := ownRuns(tgt)
 	if len(runs) != 2 || runs[1].ExecID == first.ExecID || runs[1].ExecID != first.ExecID+"-2" {
@@ -204,7 +201,6 @@ func TestAnOwnBuildWithoutABuilderFromGitFallsBackToTheWorktreeOnTheSharedBuilde
 	}
 	// A restart while the shared builder builds follows its lease.
 	f.restart()
-	f.s.OwnImageBuilds(true)
 	sb = ownBuilds(f)
 	if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
 		t.Fatalf("%+v %v", st, err)
