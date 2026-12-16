@@ -55,6 +55,10 @@ type StepLease struct {
 	// qits-system's lease API reads neither.
 	Place    string
 	TargetID string
+	// SecretFiles: Env holds the step's token (getsToken), and the
+	// pipeline runner's command takes it as a file, never in its
+	// environment (qits-3510).
+	SecretFiles bool
 	// TimeoutSeconds is the step's run limit.
 	TimeoutSeconds int
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned

@@ -122,20 +122,24 @@ func TestPinsAreKeptPerRequestAndForgotten(t *testing.T) {
 	}
 }
 
-// Where each kind of step runs: the platform's in the preparer, but an
-// automation's run step; an archetype's dependency step there only when
-// it says it runs no repository code; everything else in the container.
+// Where each kind of step runs (qits-3510): checkout steps, the platform's
+// dependency steps and an automation's publish (which writes the git
+// store) in the preparer; the archetype's and the repository's dependency
+// steps, which run repository code, and everything else in the container.
 func TestPlaceOf(t *testing.T) {
 	for _, c := range []struct {
 		step dsl.PlanStep
 		want string
 	}{
 		{dsl.PlanStep{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerRepository}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.CliStepName, Owner: dsl.OwnerPlatform}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.DeployedPactsStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Automation, Name: "run openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Checkout, Name: "c", Owner: dsl.OwnerRepository}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Build, Name: "b", Owner: dsl.OwnerArchetype}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Publish, Name: "p", Owner: dsl.OwnerRepository}, PlaceContainer},
@@ -144,6 +148,11 @@ func TestPlaceOf(t *testing.T) {
 	} {
 		if got := placeOf(c.step); got != c.want {
 			t.Errorf("%s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
+		}
+		// The same answer for a step the store keeps.
+		run := store.ReleaseStepRun{Phase: string(c.step.Phase), Step: c.step.Name, Owner: string(c.step.Owner), JobID: ptr(int64(1))}
+		if got := placeOfRun(run); got != c.want {
+			t.Errorf("stored %s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
 		}
 	}
 }

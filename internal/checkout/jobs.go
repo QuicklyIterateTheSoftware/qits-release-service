@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -14,23 +15,49 @@ import (
 const (
 	// PlacePreparer is the target's standing preparer: the preparation of
 	// every request on the target. Checkout, submodules, the platform's
-	// checks and fetches, and every dependency step run there, so a
-	// request's container starts with its code and dependencies on the
-	// volume.
+	// checks, fetches and dependency steps, and each automation's publish
+	// run there: every step that writes the request's git store, and only
+	// platform code (qits-3510).
 	PlacePreparer = "PREPARER"
-	// PlaceContainer is the request's own container: every step after the
-	// preparation (build, test, the reports, publish, automations).
+	// PlaceContainer is the request's own container: the repository's
+	// dependency steps and every step after the preparation (build, test,
+	// the reports, publish, automations). It mounts the git store
+	// read-only.
 	PlaceContainer = "CONTAINER"
 )
 
 // placeOf says where a step runs (owner ruling 2026-12-09: preparation
-// belongs to the preparer, all of it; repository code is trusted). A
-// checkout or dependency step runs in the preparer, whoever owns it; every
-// other step in the request's container, so a fold is two jobs: its
-// preparation, then the rest.
+// belongs to the preparer; qits-3510: the preparer runs platform code
+// alone, and the request's container never writes the git store).
 func placeOf(step dsl.PlanStep) string {
-	if step.Phase == dsl.Checkout || step.Phase == dsl.Dependencies {
+	return placeOfStep(string(step.Phase), step.Name, string(step.Owner))
+}
+
+// placeOfStep is placeOf of a step by its phase, name and owner, as the
+// store keeps them:
+//   - a checkout step runs in the preparer, whoever owns it: it writes the
+//     store;
+//   - a dependency step runs in the preparer when it is the platform's
+//     (the deployed pacts, the qits CLI), and in the request's container
+//     when it is the repository's own (pnpm install, go mod download):
+//     repository code never runs in the preparer;
+//   - an automation's publish step runs in the preparer: it fetches the
+//     fold into the store, builds its commit there and keeps the ref it
+//     pushed, so it is the one step after the preparation that writes the
+//     store;
+//   - every other step runs in the request's container.
+func placeOfStep(phase, name, owner string) string {
+	switch phase {
+	case string(dsl.Checkout):
 		return PlacePreparer
+	case string(dsl.Dependencies):
+		if owner == string(dsl.OwnerPlatform) {
+			return PlacePreparer
+		}
+	case string(dsl.Automation):
+		if _, publish := automations.KindOfStep(name); publish && owner == string(dsl.OwnerPlatform) {
+			return PlacePreparer
+		}
 	}
 	return PlaceContainer
 }

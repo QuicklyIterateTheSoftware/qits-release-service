@@ -2,10 +2,10 @@
 # from ci-baselines before stage artifacts packs @routes/<app>.
 #
 # Security boundary:
-# 1. With QITS_TOKEN: read only .baselines/<prefix>/**/*.ref as data, extract
+# 1. With the step's token: read only .baselines/<prefix>/**/*.ref as data, extract
 #    64-hex sha256 digests, download each unique blob into /tmp, and verify its
 #    sha256sum.
-# 2. Drop QITS_TOKEN, then copy the verified blobs into $QITS_WORKTREE/<path>
+# 2. Drop the token, then copy the verified blobs into $QITS_WORKTREE/<path>
 #    (refusing symlinks on the target path).
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -15,7 +15,7 @@ prefix=${QITS_BASELINES_PREFIX:-}
 case "$prefix" in
   '' | /* | */ | *..* | *[!A-Za-z0-9._/-]*) qits_refuse "QITS_BASELINES_PREFIX is not a safe relative path" ;;
 esac
-[ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and baselines are read with one"
+qits_has_token || qits_refuse "this step was given no token, and baselines are read with one"
 
 if [ ! -d "$QITS_WORKTREE/.baselines/$prefix" ]; then
   echo "qits-release: no .baselines/$prefix directory; nothing to pull"
@@ -48,7 +48,10 @@ manifest="$work/manifest.tsv"
   printf '%s\t%s\n' "$hex" "$target_rel" >> "$manifest"
 done
 
-# 1. With the token: download each unique blob into /tmp in parallel and verify sha256.
+# 1. With the token: download each unique blob into /tmp in parallel and verify sha256. curl
+# reads the bearer from a header file in /tmp, never from its command line or its environment
+# (qits-3510).
+qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
 cat > "$work/fetch.sh" <<'FETCH_EOF'
 #!/bin/sh
 set -eu
@@ -58,9 +61,8 @@ dst="$WORK_DIR/blobs/$hex"
 ok=0
 for wait in 0 1 2 4 8 15; do
   [ "$wait" -eq 0 ] || sleep "$wait"
-  if printf 'Authorization: Bearer %s\n' "$QITS_TOKEN" |
-    curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
-      -H @- -o "$dst" "$url"; then
+  if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+    -H @"$WORK_DIR/auth" -o "$dst" "$url"; then
     ok=1
     break
   fi
@@ -77,7 +79,8 @@ fi
 FETCH_EOF
 chmod +x "$work/fetch.sh"
 WORK_DIR="$work" cut -f1 "$manifest" | LC_ALL=C sort -u | WORK_DIR="$work" xargs -r -n 1 -P 16 "$work/fetch.sh"
-unset QITS_TOKEN QITS_TOKEN_SUBJECT
+rm -f -- "$work/auth"
+qits_drop_token
 
 # 2. Without the token: materialize verified blobs into the worktree.
 while IFS='	' read -r hex target_rel; do

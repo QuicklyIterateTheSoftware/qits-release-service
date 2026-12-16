@@ -160,6 +160,17 @@ func ToolCommand(builtin string) (command string, ok bool) {
 	return command, ok
 }
 
+// ToolExec starts the script of a step that runs this service's binary in
+// the tools image (ToolStep, an automation's publish, the release commit).
+const ToolExec = "exec qits-release-service "
+
+// RunsTool says whether s runs this service's binary from the tools image.
+// That binary is the one the tools image carries, not this process: it
+// lags this service by the bump train (QITS_RELEASE_TOOLS_IMAGE pins the
+// image, the image pins a released qits-release), so what such a step is
+// handed must be what an older binary still reads.
+func RunsTool(s PlanStep) bool { return strings.HasPrefix(s.Script, ToolExec) }
+
 // ToolStep is a builtin as the step a container runs: this service's
 // binary in image, a 0-MB platform step with the fixed limit. It keeps the
 // builtin's phase, name and Always. A builtin no command runs is answered
@@ -169,7 +180,7 @@ func ToolStep(builtin PlanStep, image string) PlanStep {
 	if !ok {
 		return builtin
 	}
-	s := platformStep(builtin.Phase, builtin.Name, "exec qits-release-service "+command+"\n", checkTimeout)
+	s := platformStep(builtin.Phase, builtin.Name, ToolExec+command+"\n", checkTimeout)
 	s.Image, s.Always = image, builtin.Always
 	return s
 }
@@ -342,6 +353,7 @@ func Render(s PlanStep) string {
 	}
 	b.WriteString(registryPrologue)
 	b.WriteString(platformScript("retry.sh"))
+	b.WriteString(platformScript("token.sh"))
 	b.WriteString("mkdir -p \"$HOME\"")
 	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", StateDir} {
 		b.WriteString(" \"" + Shell(dir) + "\"")
@@ -367,9 +379,10 @@ func Render(s PlanStep) string {
 	}
 	if s.Buildkit {
 		b.WriteString(": \"${BUILDKIT_HOST:?the platform builder is off or not injected; this step builds only through it}\"\n")
-		b.WriteString("(\n  umask 077\n  if [ -n \"${QITS_TOKEN:-}\" ]; then\n")
-		b.WriteString("    printf '%s' \"${QITS_TOKEN_SUBJECT:-qits-release}\" > /tmp/qits-client-id\n")
-		b.WriteString("    printf '%s' \"$QITS_TOKEN\" > /tmp/qits-client-secret\n")
+		b.WriteString("(\n  umask 077\n  if qits_has_token; then\n")
+		b.WriteString("    qits_client_id=$(qits_token_subject)\n")
+		b.WriteString("    printf '%s' \"${qits_client_id:-qits-release}\" > /tmp/qits-client-id\n")
+		b.WriteString("    qits_token > /tmp/qits-client-secret\n")
 		b.WriteString("  else\n    printf '' > /tmp/qits-client-id\n    printf '' > /tmp/qits-client-secret\n  fi\n)\n")
 	}
 	b.WriteString("# --- " + string(s.Owner) + " step ---\n")
@@ -483,8 +496,12 @@ fi
     'done' \
     '[ "$protocol" = https ] || exit 0' \
     "[ \"\$host\" = '$qits_githost' ] || exit 0" \
-    'echo "username=${QITS_TOKEN_SUBJECT:-qits-release}"' \
-    'echo "password=${QITS_TOKEN:-}"' > "` + GitCredentialHelper + `"
+    '# The token from the file the runner names (qits-3510), else its variable (an older runner).' \
+    'user=${QITS_TOKEN_SUBJECT:-} pass=${QITS_TOKEN:-}' \
+    '[ -z "${QITS_TOKEN_SUBJECT_FILE:-}" ] || user=$(cat -- "$QITS_TOKEN_SUBJECT_FILE" 2>/dev/null) || user=' \
+    '[ -z "${QITS_TOKEN_FILE:-}" ] || pass=$(cat -- "$QITS_TOKEN_FILE" 2>/dev/null) || pass=' \
+    'printf "username=%s\n" "${user:-qits-release}"' \
+    'printf "password=%s\n" "$pass"' > "` + GitCredentialHelper + `"
   chmod 700 "` + GitCredentialHelper + `"
 )
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.https://$qits_githost.helper" GIT_CONFIG_VALUE_0="` + GitCredentialHelper + `"

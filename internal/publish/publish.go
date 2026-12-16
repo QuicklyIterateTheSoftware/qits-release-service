@@ -187,7 +187,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release:", err)
 		return 2
 	}
-	domain, token := getenv("QITS_DOMAIN"), getenv("QITS_TOKEN")
+	domain, token := getenv("QITS_DOMAIN"), tool.Secret(getenv, "QITS_TOKEN")
 	volume, ok := volumeOf(getenv, m)
 	if !domainRule.MatchString(domain) || token == "" || !ok {
 		fmt.Fprintln(stderr, "qits-release: this step was told no domain, no token or not this release's worktree")

@@ -478,6 +478,15 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
+		// The token as files (qits-3510) only for a script this service
+		// renders: the tools image's binary may predate tool.Secret and read
+		// QITS_TOKEN alone, which the runner unsets with secret files. It
+		// did on 2026-12-16: release-tools carried qits-release
+		// 2026.1215.205510, and every automation publish exited 2 ("this
+		// step was given no token") from 2026.1216.30636 on (qplam-rr-37,
+		// qsysd-rr-46). The publish artifacts and release commit steps run
+		// that binary too.
+		l.SecretFiles = !dsl.RunsTool(step)
 		run.TokenExpiresAt = ptr(s.now().Add(life))
 	} else {
 		run.TokenExpiresAt = nil

@@ -36,30 +36,35 @@ esac
 case "$version" in
   '' | .* | *[!A-Za-z0-9._-]*) qits_refuse "no qits CLI version is pinned, and the deployed pacts are fetched with it" ;;
 esac
-[ -n "${QITS_TOKEN:-}" ] || qits_refuse "this step was given no token, and the deployed pacts are read with one"
+qits_has_token || qits_refuse "this step was given no token, and the deployed pacts are read with one"
 
 # --- 1. With the token: the CLI and its output stay in this container's /tmp. ---
 work=$(mktemp -d /tmp/qits-deployed-pacts.XXXXXX)
 cd "$work"
 url="https://registry.qits.$QITS_DOMAIN/artifacts/daemons/$package/$version"
+# curl reads the bearer from a header file, never from its command line (qits-3510).
+qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
 if ! qits_retry curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 30 \
-  -H "Authorization: Bearer $QITS_TOKEN" -o "$work/qits" "$url"; then
+  -H @"$work/auth" -o "$work/qits" "$url"; then
   echo "qits-release: could not fetch $package $version" >&2
   exit 1
 fi
+rm -f -- "$work/auth"
 chmod 755 "$work/qits"
 mkdir "$work/home"
-# Each try starts from an empty output, so no half fetch is kept.
+# Each try starts from an empty output, so no half fetch is kept. The qits CLI reads its bearer
+# from QITS_TOKEN alone, so that one process, the platform's CLI just fetched, is given it in
+# its environment; this shell exports it to nothing else.
 fetch_pacts() {
   rm -rf -- "$work/out" && mkdir "$work/out" &&
-    HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$provider" --out "$work/out"
+    QITS_TOKEN="$(qits_token)" HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$provider" --out "$work/out"
 }
 qits_retry fetch_pacts || {
   echo "qits-release: could not fetch the deployed consumers' pacts for $provider, so its build cannot verify them" >&2
   exit 1
 }
 rm -rf -- "$work/qits" "$work/home"
-unset QITS_TOKEN QITS_TOKEN_SUBJECT
+qits_drop_token
 
 # --- 2. Without the token: check what the CLI wrote, then copy it to the volume. ---
 stage2=$(declare -f qits_refuse)'

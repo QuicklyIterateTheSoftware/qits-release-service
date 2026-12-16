@@ -238,16 +238,30 @@ answer 401 to a step with no token.
 ## Pipelines, jobs and steps
 
 qits-3601. A fold's move has one **pipeline**. A pipeline has **jobs**. A job has **steps**. A
-job is a run of consecutive steps in one place. Repository code is trusted (owner ruling
-2026-12-09), so the place follows the work, not the owner:
+job is a run of consecutive steps in one place. The request's git store (`git/` on its volume) is
+written only by the platform's code, so the place follows who writes it (qits-3510):
 
-- **PREPARER**: the target's standing preparer. All preparation runs here: checkout, submodules,
-  the platform checks, the CLI and deployed-pacts fetch, and every dependency step (the
-  archetype's and the repository's: go modules, Maven, pnpm or npm install).
-- **CONTAINER**: the request's own container, for everything after: build, test, the reports,
-  publish and automations. It starts with the code and the dependencies on the volume.
+- **PREPARER**: the target's standing preparer, which runs the platform's code alone and mounts
+  the store read-write: checkout, submodules, the platform checks, the CLI and deployed-pacts
+  fetch, and each automation's publish step (it fetches the fold into the store, commits there and
+  pushes).
+- **CONTAINER**: the request's own container, which mounts the store read-only
+  (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
+  or npm install), then build, test, the reports, publish and the automations' runs. A step there
+  that writes git in its worktree (`git commit`, a hook installed into the store's config) fails,
+and so does one that writes the worktree's index, which lives in the store: the automations'
+scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
 
-So a fold is two jobs, its preparation and then the rest. `GET …/release-requests/{id}/pipelines`
+So a fold is two jobs, the platform's preparation and then the rest; an automation's worktree
+ends with a third, its publish, in the preparer. A command
+given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
+and exports only `QITS_TOKEN_FILE`, so the token is in no process's environment; the platform's
+scripts read it from there (or from `QITS_TOKEN` on an older runner) and send it to curl as a
+header file, never on a command line. A step that runs this service's binary from the tools
+image (`exec qits-release-service …`: an automation's publish, publish artifacts, the release
+commit) takes its token in its environment instead: that binary is the one
+`QITS_RELEASE_TOOLS_IMAGE` carries, which lags this service, and one older than qits-3510 reads
+`QITS_TOKEN` alone. `GET …/release-requests/{id}/pipelines`
 shows the pipelines, newest first, with their jobs and steps. `GET …/steps` is unchanged; each step
 now also names its `jobId`.
 

@@ -220,6 +220,10 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	// and the checkout, holding the object-store lock, stalled every
 	// request from 11:16Z (qits-3945).
 	//
+	// Its git store is read-only (qits-3510): every step in it is the
+	// repository's code or reads the store only; the steps that write it
+	// run in the preparer (placeOf).
+	//
 	// A container of the build user asks for an image builder of its own
 	// (qits-3959): it runs as that user by number, which the runner needs
 	// before it lets the container make user namespaces.
@@ -229,7 +233,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	}
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,
 		Env: env, LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
-		Priority: l.Priority})
+		Priority: l.Priority, GitReadOnly: true})
 	if err != nil {
 		return target.Container{}, err
 	}
@@ -304,12 +308,12 @@ func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, er
 }
 
 // holdsContainer says whether a live step of the request holds its
-// container or waits for it: one past QUEUED outside the preparation,
-// which runs in the preparer (placeOf). Read from the store, so a step
-// another replica started counts too.
+// container or waits for it: one past QUEUED that runs in the container,
+// not the preparer (placeOf). Read from the store, so a step another
+// replica started counts too.
 func holdsContainer(live []store.ReleaseStepRun) bool {
 	for _, st := range live {
-		if st.State != StepQueued && st.Phase != string(dsl.Checkout) && st.Phase != string(dsl.Dependencies) {
+		if st.State != StepQueued && placeOfStep(st.Phase, st.Step, st.Owner) == PlaceContainer {
 			return true
 		}
 	}
@@ -443,8 +447,11 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// qits-3958: the command reports the most memory it used.
 		script = Measured(script)
 	}
+	// A command with a token takes it as a file the runner writes, which
+	// every platform script reads ($QITS_TOKEN_FILE): never in a process's
+	// environment (qits-3510).
 	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
-		Workdir: root, User: l.User, WorkKey: l.WorkKey}
+		Workdir: root, User: l.User, WorkKey: l.WorkKey, SecretFiles: l.SecretFiles}
 	if l.Place == PlacePreparer {
 		e.MemoryMB = l.MemoryMB
 	}
@@ -558,11 +565,11 @@ func (p *pipeline) remember(containerID string, found map[string]int) {
 	p.recovered[containerID] = true
 }
 
-// placeOfRun is where a stored step's command runs: a step of no pipeline
-// job runs in the request's container (where).
+// placeOfRun is where a stored step's command runs (placeOf): a step of
+// no pipeline job runs in the request's container (where).
 func placeOfRun(run store.ReleaseStepRun) string {
-	if run.JobID != nil && (run.Phase == string(dsl.Checkout) || run.Phase == string(dsl.Dependencies)) {
-		return PlacePreparer
+	if run.JobID != nil {
+		return placeOfStep(run.Phase, run.Step, run.Owner)
 	}
 	return PlaceContainer
 }

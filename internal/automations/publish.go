@@ -157,7 +157,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	if len(stagedBaselines) > 0 {
 		if ucode, uerr := uploadBaselines(context.Background(), getenv("QITS_DOMAIN"), getenv("QITS_CI_REPO_NAME"),
-			getenv("QITS_TOKEN"), baselineDir, stagedBaselines, stdout, stderr); uerr != nil {
+			tool.Secret(getenv, "QITS_TOKEN"), baselineDir, stagedBaselines, stdout, stderr); uerr != nil {
 			fmt.Fprintln(stderr, "qits-release: "+redact(uerr.Error()))
 			return ucode
 		}
@@ -269,7 +269,7 @@ func remoteOf(getenv func(string) string) (remote, header string, err error) {
 		strings.ContainsAny(remote, " \t\r\n\"'\\") {
 		return "", "", fmt.Errorf("QITS_CI_REPOSITORY_URL is no https address of the githost")
 	}
-	token, subject := getenv("QITS_TOKEN"), getenv("QITS_TOKEN_SUBJECT")
+	token, subject := tool.Secret(getenv, "QITS_TOKEN"), tool.Secret(getenv, "QITS_TOKEN_SUBJECT")
 	if token == "" {
 		return "", "", fmt.Errorf("this step was given no token, and the push needs one")
 	}

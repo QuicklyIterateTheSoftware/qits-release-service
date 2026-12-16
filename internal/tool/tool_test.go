@@ -63,3 +63,26 @@ func TestWorktreeAndReadFile(t *testing.T) {
 		t.Fatal("a link out of the worktree was read")
 	}
 }
+
+// Secret reads a secret from the file <key>_FILE names (qits-3510), else
+// from the variable; an unreadable file is no secret.
+func TestSecret(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "QITS_TOKEN")
+	if err := os.WriteFile(file, []byte("from-file\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"QITS_TOKEN": "from-env", "QITS_TOKEN_FILE": file}
+	getenv := func(k string) string { return env[k] }
+	if got := Secret(getenv, "QITS_TOKEN"); got != "from-file" {
+		t.Fatalf("%q", got)
+	}
+	env["QITS_TOKEN_FILE"] = ""
+	if got := Secret(getenv, "QITS_TOKEN"); got != "from-env" {
+		t.Fatalf("%q", got)
+	}
+	env["QITS_TOKEN_FILE"] = filepath.Join(dir, "gone")
+	if got := Secret(getenv, "QITS_TOKEN"); got != "" {
+		t.Fatalf("%q", got)
+	}
+}

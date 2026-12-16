@@ -232,3 +232,44 @@ done`
 		}
 	}
 }
+
+// A runner that hands secrets as files (qits-3510): the git credential
+// helper and the BuildKit prologue read the token and its subject from the
+// files QITS_TOKEN_FILE and QITS_TOKEN_SUBJECT_FILE name, before any
+// QITS_TOKEN of an older runner, and the prologue exports neither.
+func TestTheTokenIsReadFromItsFile(t *testing.T) {
+	tmp := t.TempDir()
+	write(t, tmp+"/token", "tok-from-file", 0o400)
+	write(t, tmp+"/subject", "sub-from-file", 0o400)
+	run := func(s PlanStep, extra ...string) string {
+		t.Helper()
+		text := strings.ReplaceAll(Render(s), "/workspace", tmp+"/volume")
+		text = strings.ReplaceAll(text, "/tmp/qits-client-", tmp+"/qits-client-")
+		text = strings.ReplaceAll(text, "mkdir -p \"$HOME\"", "mkdir -p \"$HOME\" 2>/dev/null || true; :")
+		cmd := exec.Command("bash", "-c", text)
+		cmd.Env = append([]string{"QITS_DOMAIN=example.org", RootEnv + "=" + tmp + "/volume", "QITS_WORKTREE=" + tmp + "/volume/fold",
+			"QITS_TOKEN=stale", "QITS_TOKEN_FILE=" + tmp + "/token", "QITS_TOKEN_SUBJECT_FILE=" + tmp + "/subject", "PATH=/usr/bin:/bin",
+			"QITS_CI_REPOSITORY_URL=https://githost.example.org/git/p/r.git"}, extra...)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=githost.example.org\n\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return string(out)
+	}
+	out := run(PlanStep{Phase: Checkout, Name: "t", Owner: OwnerPlatform, Script: GitCredentialHelper + " get\n"})
+	if !strings.Contains(out, "username=sub-from-file\npassword=tok-from-file\n") {
+		t.Fatalf("the helper did not answer from the files:\n%s", out)
+	}
+	out = run(PlanStep{Phase: Build, Name: "t", Owner: OwnerPlatform, Buildkit: true,
+		Script: "cat " + tmp + "/qits-client-id; echo; cat " + tmp + "/qits-client-secret; echo; env | grep -c '^QITS_TOKEN=' || true\n"},
+		"BUILDKIT_HOST=tcp://buildkit:1234")
+	if !strings.HasPrefix(out, "sub-from-file\ntok-from-file\n") {
+		t.Fatalf("the BuildKit prologue did not read the files:\n%s", out)
+	}
+	// Without a file, the variable of an older runner.
+	out = run(PlanStep{Phase: Checkout, Name: "t", Owner: OwnerPlatform, Script: "qits_token; echo; QITS_TOKEN_FILE= qits_token; echo\n"})
+	if !strings.Contains(out, "tok-from-file\nstale\n") {
+		t.Fatalf("qits_token:\n%s", out)
+	}
+}
