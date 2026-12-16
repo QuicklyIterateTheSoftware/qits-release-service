@@ -460,7 +460,7 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 		name, yml, steps, image string
 		want                    int
 	}{
-		{"java-service", "archetype: java-service\n", "", "qits/x", 9000},
+		{"java-service", "archetype: java-service\n", "", "qits/x", checkout.NativeImageBuildMB},
 		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
 	} {
 		t.Run(c.name, func(t *testing.T) {

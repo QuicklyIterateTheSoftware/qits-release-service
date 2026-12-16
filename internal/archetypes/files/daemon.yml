@@ -69,12 +69,11 @@ build:
       ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
         -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
 
-  # 9000 MB: a GraalVM native-image build, like a java-service's image. It runs in the request's own
-  # container with rootless BuildKit (qits-3959), so the limit holds buildkitd, maven and native-image's
-  # -Xmx4g together; at 6000 a java-service's build was OOM-killed (qsyss-rr-60, 2026-12-16). Learned
-  # sizing (qits-3958) brings the ask back down to what builds really use.
+  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
+  # memory and the target's shared buildkitd (qits-3886): a GraalVM native-image build, like a
+  # java-service's image.
   - name: build daemon
-    memory: 9000
+    memory: 6000
     timeout: 3600
     buildkit: true
     script: |
