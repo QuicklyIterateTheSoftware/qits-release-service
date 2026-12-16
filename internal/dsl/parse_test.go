@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -221,6 +222,16 @@ func TestReadRelease(t *testing.T) {
 	}
 	if _, err := ReadRelease([]byte("archetype: [")); err == nil {
 		t.Error("a broken release.yml was read")
+	}
+	former := "archetype: go-service\ncontracts:\n  provider: qits-x-goservice\n  former-providers: [%s]\n"
+	if f, err := ReadRelease([]byte(fmt.Sprintf(former, "qits-x-service"))); err != nil ||
+		!reflect.DeepEqual(f.FormerProviders, []string{"qits-x-service"}) {
+		t.Errorf("former providers = %v, %v", f.FormerProviders, err)
+	}
+	for _, bad := range []string{"../x", "qits-x-goservice", "'qits x'"} {
+		if _, err := ReadRelease([]byte(fmt.Sprintf(former, bad))); err == nil || !strings.Contains(err.Error(), "former-providers") {
+			t.Errorf("former provider %s: %v", bad, err)
+		}
 	}
 }
 

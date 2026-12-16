@@ -263,3 +263,44 @@ func TestDeployedPactsRunNothingPlantedOnTheVolume(t *testing.T) {
 		})
 	}
 }
+
+// contracts.former-providers (QITS_PACT_FORMER_PROVIDERS): the pacts the
+// consumers still publish for a former name are fetched too, into the same
+// directory, each checked against the name it was fetched for. One consumer
+// version may hold pacts for both names.
+func TestDeployedPactsOfFormerProvidersAreFetchedToo(t *testing.T) {
+	f := newPactsFetch(t)
+	out, code := f.run(`mkdir -p "$out/qits-landing-app/1.2.3" && echo "$5" >> `+f.seen+`/providers
+printf '{}' > "$out/qits-landing-app/1.2.3/qits-landing-app_$5.json"`,
+		map[string]string{"QITS_PACT_PROVIDER": "qits-x-goservice", "QITS_PACT_FORMER_PROVIDERS": "qits-x-service qits-x-goservice"})
+	if code != 0 || !strings.Contains(out, "2 deployed pact(s) of qits-x-goservice, qits-x-service's consumers are in") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	providers, _ := os.ReadFile(f.seen + "/providers")
+	if string(providers) != "qits-x-goservice\nqits-x-service\n" {
+		t.Fatalf("fetched for %q", providers)
+	}
+	for _, name := range []string{"qits-landing-app_qits-x-goservice.json", "qits-landing-app_qits-x-service.json"} {
+		if _, err := os.Stat(f.dest() + "/qits-landing-app/1.2.3/" + name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.noToken()
+
+	// A pact fetched for one name that names the other is refused, and nothing lands.
+	f = newPactsFetch(t)
+	out, code = f.run(`mkdir -p "$out/c/1" && printf '{}' > "$out/c/1/c_qits-x-goservice.json"`,
+		map[string]string{"QITS_PACT_PROVIDER": "qits-x-goservice", "QITS_PACT_FORMER_PROVIDERS": "qits-x-service"})
+	if code == 0 || !strings.Contains(out, "no pact with qits-x-service") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(f.dest()); err == nil {
+		t.Fatal("something landed on the volume")
+	}
+
+	f = newPactsFetch(t)
+	if out, code := f.run(twoPacts, map[string]string{"QITS_PACT_FORMER_PROVIDERS": "../x"}); code == 0 ||
+		!strings.Contains(out, "QITS_PACT_FORMER_PROVIDERS holds ../x") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}

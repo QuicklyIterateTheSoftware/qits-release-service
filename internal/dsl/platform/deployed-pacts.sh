@@ -10,6 +10,10 @@
 #    checked (names, kinds, sizes) and copied to $QITS_RELEASE_ROOT/state/deployed-pacts/<sha>, which
 #    the build reads through QITS_DEPLOYED_PACTS_DIR. A link planted on the way is refused.
 # The pacts are data from other repositories: nothing here reads or runs what they hold.
+#
+# QITS_PACT_FORMER_PROVIDERS (contracts.former-providers) are other names the consumers' pacts may
+# still give this provider, such as the Java service a Go service replaced. Their pacts are fetched
+# too, into the same directory: each file's name says which provider it is for.
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -17,6 +21,7 @@ qits_refuse() {
 }
 repo=${QITS_CI_REPO_NAME:-}
 provider=${QITS_PACT_PROVIDER:-$repo}
+former=${QITS_PACT_FORMER_PROVIDERS:-}
 sha=${QITS_CI_SHA:-}
 package=${QITS_ARTIFACTS_CLI_PACKAGE:-}
 version=${QITS_ARTIFACTS_CLI_VERSION:-}
@@ -26,6 +31,16 @@ esac
 case "$provider" in
   '' | [!a-z0-9]* | *[!a-z0-9._-]*) qits_refuse "QITS_PACT_PROVIDER is not a repository name" ;;
 esac
+providers=$provider
+for name in $former; do
+  case "$name" in
+    [!a-z0-9]* | *[!a-z0-9._-]*) qits_refuse "QITS_PACT_FORMER_PROVIDERS holds $name, which is not a repository name" ;;
+  esac
+  case " $providers " in
+    *" $name "*) ;;
+    *) providers="$providers $name" ;;
+  esac
+done
 case "$sha" in
   *[!0-9a-f]*) qits_refuse "QITS_CI_SHA is not a commit id" ;;
 esac
@@ -60,14 +75,18 @@ mkdir "$work/home"
 # Each try starts from an empty output, so no half fetch is kept. The qits CLI reads its bearer
 # from QITS_TOKEN alone, so that one process, the platform's CLI just fetched, is given it in
 # its environment; this shell exports it to nothing else.
+# Each provider name gets its own output, $work/out/<name>.
+mkdir "$work/out"
 fetch_pacts() {
-  rm -rf -- "$work/out" && mkdir "$work/out" &&
-    QITS_TOKEN="$(qits_token)" HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$provider" --out "$work/out"
+  rm -rf -- "$work/out/$1" && mkdir "$work/out/$1" &&
+    QITS_TOKEN="$(qits_token)" HOME="$work/home" "$work/qits" artifacts fetch deployed-pacts --provider "$1" --out "$work/out/$1"
 }
-qits_retry fetch_pacts || {
-  echo "qits-release: could not fetch the deployed consumers' pacts for $provider, so its build cannot verify them" >&2
-  exit 1
-}
+for name in $providers; do
+  qits_retry fetch_pacts "$name" || {
+    echo "qits-release: could not fetch the deployed consumers' pacts for $name, so its build cannot verify them" >&2
+    exit 1
+  }
+done
 rm -rf -- "$work/qits" "$work/home"
 qits_drop_token
 
@@ -75,8 +94,9 @@ qits_drop_token
 stage2=$(declare -f qits_refuse)'
 max_files=1000
 max_bytes=33554432
-out=$work/out
 files=0
+for repo in $providers; do
+out=$work/out/$repo
 entries=$(cd "$out" && find . -mindepth 1) || qits_refuse "the fetched pacts cannot be listed"
 while IFS= read -r entry; do
   [ -n "$entry" ] || continue
@@ -112,6 +132,7 @@ while IFS= read -r entry; do
 done <<EOF
 $entries
 EOF
+done
 for d in "$volume" "$volume/state" "$volume/state/deployed-pacts"; do
   [ -L "$d" ] && qits_refuse "$d is a link; a step that ran the repository'"'"'s code may have planted it"
 done
@@ -119,18 +140,26 @@ mkdir -p -- "$volume/state/deployed-pacts"
 dest=$volume/state/deployed-pacts/$sha
 rm -rf -- "$dest"
 mkdir -- "$dest" || qits_refuse "$dest cannot be made anew"
+# A consumer version may hold pacts for two of the names: its directory is made once.
+for repo in $providers; do
+out=$work/out/$repo
+entries=$(cd "$out" && find . -mindepth 1) || qits_refuse "the fetched pacts cannot be listed"
 while IFS= read -r entry; do
   [ -n "$entry" ] || continue
   p=${entry#./}
   if [ -d "$out/$p" ]; then
-    mkdir -- "$dest/$p" || qits_refuse "$dest/$p cannot be made"
+    if [ ! -d "$dest/$p" ] || [ -L "$dest/$p" ]; then
+      mkdir -- "$dest/$p" || qits_refuse "$dest/$p cannot be made"
+    fi
   else
     cp -- "$out/$p" "$dest/$p" || qits_refuse "$p cannot be copied to the volume"
   fi
 done <<EOF
 $entries
 EOF
+done
 rm -rf -- "$work"
-echo "qits-release: $files deployed pact(s) of $repo'"'"'s consumers are in $dest"
+names=$(printf "%s" "$providers" | sed "s/ /, /g")
+echo "qits-release: $files deployed pact(s) of $names'"'"'s consumers are in $dest"
 '
-exec env -i PATH="$PATH" LANG=C.UTF-8 volume="$volume" work="$work" repo="$provider" sha="$sha" bash -c "$stage2"
+exec env -i PATH="$PATH" LANG=C.UTF-8 volume="$volume" work="$work" providers="$providers" sha="$sha" bash -c "$stage2"

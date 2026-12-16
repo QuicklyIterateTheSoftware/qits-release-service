@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -27,7 +28,12 @@ func (s *Service) toolEnv(ctx context.Context, r store.ReleaseRequest, run store
 		if err != nil || facts.Provider == "" {
 			return nil, nil
 		}
-		return map[string]string{"QITS_PACT_PROVIDER": facts.Provider}, nil
+		env := map[string]string{"QITS_PACT_PROVIDER": facts.Provider}
+		if len(facts.FormerProviders) > 0 {
+			// The script checks each name against its pattern.
+			env["QITS_PACT_FORMER_PROVIDERS"] = strings.Join(facts.FormerProviders, " ")
+		}
+		return env, nil
 	}
 	if step.Builtin != dsl.BuiltinPactParity {
 		return nil, nil
