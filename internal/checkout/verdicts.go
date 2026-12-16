@@ -388,5 +388,15 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	case err != nil:
 		return LogPage{}, err
 	}
+	if !p.Truncated && p.Next == "" && s.seekable(*run.LeaseID) {
+		// The end of a command's log so far: its runner names no next
+		// page, but a reader that follows the log asks from here
+		// (qits-4008). The offset counts the bytes the runner wrote,
+		// before redaction.
+		from, ok := byteCursor(after)
+		if after == "" || ok {
+			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
+		}
+	}
 	return LogPage{StepRunID: run.ID, Text: redact(p.Text), Truncated: p.Truncated, Next: p.Next, Source: "LEASE"}, nil
 }

@@ -45,16 +45,22 @@ func TestACommandsLogIsPagedToItsLastLine(t *testing.T) {
 			t.Fatalf("page %d after %q: %+v %v", pages, after, p, err)
 		}
 		got.WriteString(p.Text)
-		if p.Next == "" {
-			if p.Truncated {
-				t.Fatalf("page %d: truncated with no next", pages)
-			}
-			break
-		}
-		if !p.Truncated || p.Next == after {
+		if p.Next == "" || p.Next == after && p.Text != "" {
 			t.Fatalf("page %d: next %q after %q, truncated %v", pages, p.Next, after, p.Truncated)
 		}
 		after = p.Next
+		if !p.Truncated {
+			break
+		}
+	}
+	// The last page names where the log ends now (qits-4008): asked from
+	// there, the page is empty and names the same place, so a reader that
+	// follows the log reads only what comes after.
+	if after != fmt.Sprint(got.Len()) {
+		t.Fatalf("the end is %q, the log %d bytes", after, got.Len())
+	}
+	if p, err := f.s.StepLog(f.ctx, id, s.ID, after); err != nil || p.Text != "" || p.Truncated || p.Next != after {
+		t.Fatalf("at the end: %+v %v", p, err)
 	}
 	// Every line once, in order, to the last (the step's own wrapper adds
 	// its lines after the script's).
