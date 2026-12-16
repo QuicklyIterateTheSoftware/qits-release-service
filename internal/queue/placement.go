@@ -294,7 +294,9 @@ func kindOf(detail string) string {
 	case strings.Contains(d, "memory"), strings.Contains(d, "mb free"), strings.Contains(d, "with room"):
 		return WaitMemory
 	case strings.Contains(d, "waits for a target"), strings.Contains(d, "not signed in"), strings.Contains(d, "not connected"),
-		strings.Contains(d, "quarantined"), strings.Contains(d, "release targets"):
+		strings.Contains(d, "quarantined"), strings.Contains(d, "release targets"),
+		// qits-system's EXEC_REFUSED: no node holds its work volume yet.
+		strings.Contains(d, "work volume"):
 		return WaitNode
 	case strings.Contains(d, "the step before it"):
 		return WaitStep

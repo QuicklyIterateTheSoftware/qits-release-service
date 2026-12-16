@@ -97,6 +97,9 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 		{name: "its step's lease waits for memory", rows: []queue.Row{next}, kind: queue.WaitMemory, node: true},
 		{name: "its step waits for the preparer", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the preparer runs 2 commands; this one waits for its turn")}, kind: queue.WaitPreparer, node: true},
+		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"the target cannot start the command yet; it waits: target: the command cannot start yet: "+
+				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: queue.WaitNode},
 		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: queue.WaitTurn},
 		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: queue.WaitStep},
 	}
