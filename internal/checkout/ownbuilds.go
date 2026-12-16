@@ -25,9 +25,10 @@ import (
 //
 // The request's container asks for the builder in its spec
 // (ImageBuilderEnv, and a numeric uid). The runner gives it leave to make
-// user namespaces only where it can (qits-system-runner-daemon,
-// SlotPolicy.imageBuilder): not on a host with AppArmor, nor on an older
-// runner. Where it cannot, the command exits OwnBuildUnavailable before it
+// user namespaces (qits-system-runner-daemon, SlotPolicy.imageBuilder; on an
+// AppArmor host the builder container runs apparmor=unconfined). The builder
+// is missing only on an older runner, or in an image without the tools.
+// Where it is, the command exits OwnBuildUnavailable before it
 // builds anything, and the build goes to the shared builder as an
 // IMAGE_BUILD lease, as before. That is the one fallback; the container is
 // then known to have no builder, and its later builds go there at once.
@@ -287,6 +288,37 @@ func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) string {
 	return digest
 }
 
+// unavailableWhy reads why an own build found no builder from its log: the
+// line `qits-release: <why>; this image builds on the node's shared builder`
+// the script prints. "" when there is none.
+func (p *pipeline) unavailableWhy(ctx context.Context, cid, ref string) string {
+	after, why := "", ""
+	for range 256 {
+		page, err := p.t.Log(ctx, cid, ref, after)
+		if err != nil {
+			return why
+		}
+		for _, line := range strings.Split(page.Text, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "qits-release: ") && strings.Contains(line, "this image builds on the node's shared builder") {
+				why = line
+			}
+		}
+		if page.Next == "" || page.Next == after {
+			break
+		}
+		after = page.Next
+	}
+	return why
+}
+
+// warnUnavailable logs an own build's exit OwnBuildUnavailable, with the
+// reason its script printed.
+func (p *pipeline) warnUnavailable(ctx context.Context, cid, ref string) {
+	p.s.log().Warn("the request's container has no image builder of its own; the build takes the shared builder",
+		"command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
+}
+
 // startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
 // on the shared builder where it cannot run there.
 func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
@@ -295,10 +327,11 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	}
 	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)
 	if err != nil {
-		p.s.log().Info("an image build takes the shared builder", "owner", l.OwnerRef, "why", err)
+		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
 		return p.System.StartStep(ctx, l)
 	}
 	if p.noBuilder(ctx, l.WorkKey) {
+		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
 		return p.toShared(ctx, e.OwnerRef, l)
 	}
 	if owner, mb, image := imageRunOf(e.OwnerRef); image {
@@ -342,10 +375,12 @@ func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) 
 			p.mu.Lock()
 			p.unbuilt[cid] = true
 			p.mu.Unlock()
+			p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own",
+				"request", workKey, "owner", owner, "command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
 			return ref, true, nil
 		}
 	}
-	p.s.log().Info("an image's own build ended without a result too often; it takes the shared builder", "owner", owner)
+	p.s.log().Warn("an image's own build ended without a result too often; it takes the shared builder", "request", workKey, "owner", owner)
 	return ref, true, nil
 }
 
@@ -443,6 +478,7 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 				p.shared[ref] = got.ID
 				p.unbuilt[cid] = true
 				p.mu.Unlock()
+				p.warnUnavailable(ctx, cid, ref)
 				got.ID = ref
 				return got, true, nil
 			}
@@ -463,8 +499,8 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	p.mu.Lock()
 	p.unbuilt[cid] = true
 	p.mu.Unlock()
+	p.warnUnavailable(ctx, cid, ref)
 	if known && !image {
-		p.s.log().Info("the request's container has no image builder of its own; the build takes the shared builder", "command", ref, "container", cid)
 		got, err := p.toShared(ctx, ref, orig)
 		return got, err == nil, err
 	}

@@ -1,10 +1,12 @@
 package checkout
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
@@ -126,5 +128,31 @@ func TestAnImageBuildTheCommandCannotTakeIsRefused(t *testing.T) {
 		if _, err := ownBuildLease(l, "registry.qits.example.org"); err == nil {
 			t.Errorf("%s: taken", name)
 		}
+	}
+}
+
+// logTarget answers the pages of a command's log, by the cursor asked for.
+type logTarget struct {
+	target.Target
+	pages map[string]target.LogPage
+}
+
+func (l logTarget) Log(_ context.Context, _, _, after string) (target.LogPage, error) {
+	return l.pages[after], nil
+}
+
+// An own build's reason is the script's line, wherever in the log it is.
+func TestUnavailableWhyReadsTheScriptsLine(t *testing.T) {
+	const why = "qits-release: no user namespaces; this image builds on the node's shared builder"
+	p := &pipeline{t: logTarget{pages: map[string]target.LogPage{
+		"":   {Text: "starting\nqits-release: looking for buildkit\n", Next: "p2"},
+		"p2": {Text: "noise\n  " + why + "  \n"},
+	}}}
+	if got := p.unavailableWhy(context.Background(), "c", "r"); got != why {
+		t.Fatalf("why = %q, want %q", got, why)
+	}
+	p = &pipeline{t: logTarget{pages: map[string]target.LogPage{"": {Text: "starting\nqits-release: looking for buildkit\n"}}}}
+	if got := p.unavailableWhy(context.Background(), "c", "r"); got != "" {
+		t.Fatalf("why = %q, want none", got)
 	}
 }
