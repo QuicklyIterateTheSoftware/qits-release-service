@@ -175,14 +175,15 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 		}
 		env[ownWorktree] = wt
 	}
-	dir := ib.DockerfileDir
-	if dir == "" {
-		dir = "."
+	// A build that names no Dockerfile directory finds it as the shared
+	// builder does (SlotPolicy): the worktree's own when it has one, else
+	// docker/. The script decides, as only the worktree knows.
+	if dir := ib.DockerfileDir; dir != "" {
+		if err := ownPath("Dockerfile directory", dir); err != nil {
+			return system.StepLease{}, err
+		}
+		env[ownDockerDir] = dir
 	}
-	if err := ownPath("Dockerfile directory", dir); err != nil {
-		return system.StepLease{}, err
-	}
-	env[ownDockerDir] = dir
 	dockerfile := ib.Dockerfile
 	if dockerfile == "" {
 		dockerfile = "Dockerfile"
@@ -681,7 +682,12 @@ if [ -z "$up" ]; then
   unavailable "rootless BuildKit does not start in this container"
 fi
 cd "$ctx"
-args=(build --progress plain --frontend dockerfile.v0 --local "context=." --local "dockerfile=$QITS_IMAGE_BUILD_DOCKERFILE_DIR" --opt "filename=$QITS_IMAGE_BUILD_DOCKERFILE")
+dfdir=${QITS_IMAGE_BUILD_DOCKERFILE_DIR:-}
+if [ -z "$dfdir" ]; then
+  # As the shared builder: the worktree's own Dockerfile, else docker/'s.
+  if [ -f "$QITS_IMAGE_BUILD_DOCKERFILE" ]; then dfdir=.; else dfdir=docker; fi
+fi
+args=(build --progress plain --frontend dockerfile.v0 --local "context=." --local "dockerfile=$dfdir" --opt "filename=$QITS_IMAGE_BUILD_DOCKERFILE")
 if [ -n "${QITS_IMAGE_BUILD_TARGET:-}" ]; then args+=(--opt "target=$QITS_IMAGE_BUILD_TARGET"); fi
 declare -A explicit=()
 for ((i = 0; i < ${QITS_IMAGE_BUILD_ARGS:-0}; i++)); do

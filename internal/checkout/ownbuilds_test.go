@@ -131,6 +131,7 @@ func TestTwoRequestsBuildTheirImagesAtOnceEachInItsOwnContainer(t *testing.T) {
 	tgt := ownPipeline(t, f)
 	dir := fakeBuilder(t, tgt, false, 2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
 	r1, _ := f.folded()
 	r2, _ := f.folded()
 	f.until("both requests are ready", func() bool { return f.all(r1.ID, checkout.Ready)() && f.all(r2.ID, checkout.Ready)() })
@@ -356,4 +357,28 @@ func ownerRefOf(t *testing.T, f *fixture) string {
 		t.Fatal(err)
 	}
 	return ref
+}
+
+// qits-3959: a build that names no Dockerfile directory finds its
+// Dockerfile as the shared builder does: in docker/ when the worktree has
+// none of its own. On 2026-12-16 every own build of a repository with
+// docker/Dockerfile handed BuildKit "." and failed: open Dockerfile: no
+// such file or directory.
+func TestAnOwnBuildFindsItsDockerfileInDockerAsTheSharedBuilderDoes(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+	f.repo.Commit("main", "docker/Dockerfile", "FROM scratch\n")
+	r, _ := f.folded()
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	args := builds(t, dir, "args")
+	if len(args) == 0 {
+		t.Fatal("no build ran")
+	}
+	for _, a := range args {
+		if !strings.Contains(a, "dockerfile=docker\n") || !strings.Contains(a, "filename=Dockerfile") {
+			t.Fatalf("buildctl was not pointed at docker/Dockerfile:\n%s", a)
+		}
+	}
 }
