@@ -265,7 +265,9 @@ func TestNativeBuildsAskTheNativeImageBuildMemory(t *testing.T) {
 		step               string
 	}{
 		{"java-service", "", dsl.Build, "build image"},
+		{"java-service", "", dsl.Publish, "publish image"},
 		{"daemon", "", dsl.Build, "build daemon"},
+		{"daemon", "", dsl.Publish, "publish daemon"},
 		{"daemon", "artifacts:\n  - { type: daemon, name: qits-x-daemon, sbom: out/sbom.json }\n", dsl.Publish, dsl.ExportDaemonStep},
 		{"daemon", "artifacts:\n  - { type: daemon, name: qits-x-daemon, sbom: out/sbom.json }\n", dsl.Publish, dsl.ExportDaemonSbomStep},
 	} {

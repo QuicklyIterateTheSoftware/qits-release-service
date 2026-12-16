@@ -98,9 +98,10 @@ build:
         --local context=. --local dockerfile="$dockerfile_dir"
 
 publish:
-  # 1000 MB: the step runs only the buildctl client; the build itself runs in BuildKit, outside the lease.
+  # 2000 MB: as the build image step. The build runs in the request's own container (qits-4015),
+  # so its limit is what the step asks; from the build image step's cache it learns to ask little.
   - name: publish image
-    memory: 1000
+    memory: 2000
     timeout: 3600
     buildkit: true
     qits-cli: true
