@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -29,22 +30,38 @@ func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v 
 	if err != nil {
 		return err
 	}
+	verdict, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
+	found := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// What failed in the step that turned the verdict red (qits-4026).
+	failed := failures.List{}
+	if found && verdict.State == VerdictRed && verdict.StepRunID != nil {
+		run, err := q.GetStepRun(ctx, *verdict.StepRunID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			failed = failures.Of(run.State == "FAILED", run.Failures)
+		}
+	}
 	for _, g := range gateOrder {
 		for _, row := range gates {
 			if row.Kind == g.kind {
-				v.QualityGates = append(v.QualityGates, QualityGateView{Kind: g.kind, Label: g.label, Position: g.position,
-					State: row.State, Detail: row.Detail, Checks: checksOf(row)})
+				gate := QualityGateView{Kind: g.kind, Label: g.label, Position: g.position,
+					State: row.State, Detail: row.Detail, Checks: checksOf(row)}
+				if g.kind == KindBuild && row.State == GateFailed {
+					gate.Failures = failed
+				}
+				v.QualityGates = append(v.QualityGates, gate)
 			}
 		}
 	}
-	verdict, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return err
-	default:
+	if found {
 		v.BuildVerdict = &VerdictView{Sha: sha, State: verdict.State, Reason: verdict.Reason, StepRunID: verdict.StepRunID,
-			Detail: verdict.Detail, UpdatedAt: events.Instant(verdict.UpdatedAt)}
+			Detail: verdict.Detail, Failures: failed, UpdatedAt: events.Instant(verdict.UpdatedAt)}
 	}
 	read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: r.ID, Sha: sha})
 	if err != nil || !read {

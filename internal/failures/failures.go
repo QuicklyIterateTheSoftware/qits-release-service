@@ -1,0 +1,755 @@
+// Package failures reads what failed out of a failed step's log: the
+// failing tests with their first error lines, and the compiler errors. A
+// request's build gate and the failed step show these, not the log's last
+// lines (qits-4026).
+//
+// It knows the test runners and compilers the platform's archetypes run:
+//
+//   - gotestsum (=== FAIL: <package> <test>) and go test (--- FAIL: <test>);
+//   - go compiler and vet errors (<file>.go:<line>:<col>: ...) and go: errors;
+//   - Maven surefire and failsafe (the [ERROR] Failures: and Errors: lists,
+//     and <<< FAILURE! or <<< ERROR! blocks) and javac ([ERROR] <file>.java:[l,c]);
+//   - vitest (FAIL <file> > <test>, and × in the tree), jest (● <test>) and
+//     playwright (1) [project] › <file> › <test>);
+//   - tsc (error TS<n>).
+//
+// A log in which none of them matches has no failures: the caller keeps the
+// log's last lines.
+package failures
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// The kinds of a failure.
+const (
+	// KindTest is a failing test.
+	KindTest = "TEST"
+	// KindCompile is a compiler or vet error.
+	KindCompile = "COMPILE"
+	// KindError is a tool's own error line (go: ...).
+	KindError = "ERROR"
+)
+
+// Bounds: a summary is read on a request's page, not scrolled.
+const (
+	// MaxFailures is the most failures a summary keeps; Summary.More counts the rest.
+	MaxFailures = 10
+	// MaxLines is the most error lines a failure keeps.
+	MaxLines = 3
+	// MaxLineLength is the longest line kept, in runes; a longer one is cut with "…".
+	MaxLineLength = 300
+)
+
+// Bounds on the work: the reader runs in the shared pass that ends a step,
+// so a huge log must not stall it (as long log reads did, qits-3984). Each
+// reader is linear in the lines it reads.
+const (
+	// MaxRead is the most of a log that is read: its first ReadHead bytes and
+	// its last MaxRead-ReadHead bytes, where the runners print their summaries.
+	MaxRead = 1 << 20
+	// ReadHead is the part of MaxRead read from the log's start.
+	ReadHead = 256 << 10
+	// MaxSeen is the most distinct failures counted: past it the reading
+	// stops, and Summary.More is a lower bound (Summary.Cut).
+	MaxSeen = 10 * MaxFailures
+	// MaxLookAhead is the most lines read below a heading for its error lines.
+	MaxLookAhead = 50
+)
+
+// Failure is one failing test or one compiler error.
+type Failure struct {
+	Kind string `json:"kind"`
+	// Name is the test (with its package or file where the runner prints
+	// it), or the file and line of a compiler error.
+	Name string `json:"name"`
+	// Lines are its first error lines: an assertion, an exception, a
+	// compiler message. Never null.
+	Lines []string `json:"lines"`
+}
+
+// Summary is what failed in one log.
+type Summary struct {
+	Failures []Failure `json:"failures"`
+	// More counts the failures past MaxFailures.
+	More int `json:"more"`
+	// Cut: the reading stopped at MaxSeen failures, so More is a lower bound.
+	Cut bool `json:"cut,omitempty"`
+}
+
+// Empty reports whether nothing in the log was recognised.
+func (s Summary) Empty() bool { return len(s.Failures) == 0 }
+
+// Text is the summary as a step's detail shows it: a heading, then one
+// line per failure and its error lines indented below it. width cuts each
+// line (0: MaxLineLength).
+func (s Summary) Text(width int) string {
+	if s.Empty() {
+		return ""
+	}
+	if width <= 0 {
+		width = MaxLineLength
+	}
+	var b strings.Builder
+	b.WriteString(heading(s))
+	for _, f := range s.Failures {
+		b.WriteString("\n- " + cut(f.Name, width))
+		for _, l := range f.Lines {
+			b.WriteString("\n    " + cut(l, width))
+		}
+	}
+	if s.More > 0 && s.Cut {
+		b.WriteString("\n- and at least " + itoa(s.More) + " more")
+	} else if s.More > 0 {
+		b.WriteString("\n- and " + itoa(s.More) + " more")
+	}
+	return b.String()
+}
+
+// heading counts the failures by kind: "2 tests failed", "1 compiler error".
+func heading(s Summary) string {
+	count := map[string]int{}
+	for _, f := range s.Failures {
+		count[f.Kind]++
+	}
+	var parts []string
+	if n := count[KindTest]; n > 0 {
+		parts = append(parts, plural(n, "test failed", "tests failed"))
+	}
+	if n := count[KindCompile]; n > 0 {
+		parts = append(parts, plural(n, "compiler error", "compiler errors"))
+	}
+	if n := count[KindError]; n > 0 {
+		parts = append(parts, plural(n, "error", "errors"))
+	}
+	h := strings.Join(parts, ", ")
+	if s.More > 0 {
+		h += " (the first " + itoa(len(s.Failures)) + " shown)"
+	}
+	return h + ":"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return itoa(n) + " " + many
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var d []byte
+	for ; n > 0; n /= 10 {
+		d = append([]byte{byte('0' + n%10)}, d...)
+	}
+	return string(d)
+}
+
+// stamp is docker's RFC 3339 timestamp before a line of a lease's log.
+var stamp = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) `)
+
+// ansi matches the colour and cursor escapes test runners print.
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+
+// Summarize reads the failures out of a step's log: at most MaxRead bytes
+// of it (bounded).
+func Summarize(log string) Summary {
+	log = bounded(log)
+	lines := strings.Split(strings.ReplaceAll(ansi.ReplaceAllString(log, ""), "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		// A carriage return redraws the line: what is left after the last one shows.
+		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
+			l = l[j+1:]
+		}
+		// A lease's own log leads each line with docker's timestamp.
+		lines[i] = stamp.ReplaceAllString(l, "")
+	}
+	var c collector
+	// gotestsum's summary repeats what go test printed: one of the two.
+	if !gotestsum(lines, &c) {
+		goTest(lines, &c)
+	}
+	for _, read := range []func([]string, *collector){maven, vitest, jest, playwright} {
+		read(lines, &c)
+	}
+	// Compiler errors count only when no test failed: a test run that
+	// failed does not compile what it did not reach, and a test log can
+	// quote a file and line in an assertion.
+	if !c.has(KindTest) {
+		compilers(lines, &c)
+	}
+	return c.summary()
+}
+
+// bounded is the part of log that is read: all of it up to MaxRead bytes,
+// else its first ReadHead bytes and its last bytes, each cut at a line end.
+func bounded(log string) string {
+	if len(log) <= MaxRead {
+		return log
+	}
+	head := log[:ReadHead]
+	if i := strings.LastIndexByte(head, '\n'); i >= 0 {
+		head = head[:i]
+	}
+	tail := log[len(log)-(MaxRead-ReadHead):]
+	if i := strings.IndexByte(tail, '\n'); i >= 0 {
+		tail = tail[i+1:]
+	}
+	return head + "\n" + tail
+}
+
+// collector keeps the failures in the order they were found, one per name:
+// at most MaxFailures of them, and counts the rest up to MaxSeen.
+type collector struct {
+	failures []Failure
+	byName   map[string]int
+	// seen counts the distinct failures found, kept or not.
+	seen int
+	// tests: a failing test was found, kept or not.
+	tests bool
+}
+
+// full reports that MaxSeen failures were found: the readers stop.
+func (c *collector) full() bool { return c.seen >= MaxSeen }
+
+func (c *collector) add(kind, name string, lines []string) {
+	name = strings.TrimSpace(name)
+	if name == "" || c.full() {
+		return
+	}
+	if c.byName == nil {
+		c.byName = map[string]int{}
+	}
+	kept := []string{}
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		kept = append(kept, cut(l, MaxLineLength))
+		if len(kept) == MaxLines {
+			break
+		}
+	}
+	if i, ok := c.byName[name]; ok {
+		// A second report of the same failure (a runner's list after its
+		// blocks): it replaces the lines only where it has more.
+		if i >= 0 && len(kept) > len(c.failures[i].Lines) {
+			c.failures[i].Lines = kept
+		}
+		return
+	}
+	c.seen++
+	c.tests = c.tests || kind == KindTest
+	if len(c.failures) == MaxFailures {
+		// Counted, not kept (-1).
+		c.byName[name] = -1
+		return
+	}
+	c.byName[name] = len(c.failures)
+	c.failures = append(c.failures, Failure{Kind: kind, Name: cut(name, MaxLineLength), Lines: kept})
+}
+
+func (c *collector) has(kind string) bool {
+	if kind == KindTest && c.tests {
+		return true
+	}
+	for _, f := range c.failures {
+		if f.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *collector) summary() Summary {
+	s := Summary{Failures: c.failures, More: c.seen - len(c.failures), Cut: c.full()}
+	if s.Failures == nil {
+		s.Failures = []Failure{}
+	}
+	return s
+}
+
+// cut shortens s to n runes, marking the cut with "…".
+func cut(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "…"
+}
+
+// --- go ---
+
+var (
+	// "=== FAIL: <package> <test> (0.06s)"; no test: the package failed.
+	gotestsumFail = regexp.MustCompile(`^=== FAIL: (\S+) (\S*)\s*(?:\([^)]*\))?\s*$`)
+	gotestsumHead = regexp.MustCompile(`^=== [A-Z]`)
+	goTestFail    = regexp.MustCompile(`^(\s*)--- FAIL: (\S+) \(\S+\)\s*$`)
+	goTestOther   = regexp.MustCompile(`^\s*(?:--- (?:PASS|SKIP|FAIL)|=== (?:RUN|PAUSE|CONT|NAME))|^(?:PASS|FAIL|ok)(?:\s|$)`)
+	// A test's own message: file_test.go:12: message.
+	goTestMessage = regexp.MustCompile(`^\s*\S+\.go:\d+: `)
+)
+
+// gotestsum reads gotestsum's "=== Failed" section: one block per failing
+// test, the test's output below it. A test whose subtest failed is left
+// out: the subtest is what failed. A package that did not build is left to
+// the compiler errors. It reports whether the log has the section.
+func gotestsum(lines []string, c *collector) bool {
+	type block struct {
+		pkg, name string
+		body      []string
+	}
+	var blocks []block
+	// The tests with a failing subtest, by package and name.
+	parents := map[string]bool{}
+	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
+		m := gotestsumFail.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		b := block{pkg: m[1], name: m[2]}
+		for i+1 < len(lines) && !gotestsumHead.MatchString(lines[i+1]) && lines[i+1] != "DONE" && !strings.HasPrefix(lines[i+1], "DONE ") {
+			i++
+			if len(b.body) < MaxLookAhead {
+				b.body = append(b.body, lines[i])
+			}
+		}
+		blocks = append(blocks, b)
+		markParents(parents, b.pkg+" ", b.name)
+	}
+	for _, b := range blocks {
+		if b.name == "" {
+			// The package failed outside a test: it did not build (the
+			// compiler errors say why), or its TestMain or init failed.
+			if !strings.Contains(strings.Join(b.body, "\n"), "[build failed]") {
+				c.add(KindTest, b.pkg, b.body)
+			}
+			continue
+		}
+		if !parents[b.pkg+" "+b.name] {
+			c.add(KindTest, b.pkg+" "+b.name, goMessages(b.body))
+		}
+	}
+	return len(blocks) > 0
+}
+
+// goTest reads plain go test output: --- FAIL: blocks, nested by indent.
+func goTest(lines []string, c *collector) {
+	type block struct {
+		name string
+		body []string
+	}
+	var blocks []block
+	parents := map[string]bool{}
+	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
+		m := goTestFail.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		b := block{name: m[2]}
+		for i+1 < len(lines) && !goTestOther.MatchString(lines[i+1]) {
+			i++
+			if len(b.body) < MaxLookAhead {
+				b.body = append(b.body, lines[i])
+			}
+		}
+		blocks = append(blocks, b)
+		markParents(parents, "", b.name)
+	}
+	for _, b := range blocks {
+		if !parents[b.name] {
+			c.add(KindTest, b.name, goMessages(b.body))
+		}
+	}
+}
+
+// markParents marks every test above name (a/b/c: a and a/b) as a parent,
+// keyed by prefix and name.
+func markParents(parents map[string]bool, prefix, name string) {
+	for i := strings.LastIndexByte(name, '/'); i > 0; i = strings.LastIndexByte(name[:i], '/') {
+		key := prefix + name[:i]
+		if parents[key] {
+			return
+		}
+		parents[key] = true
+	}
+}
+
+// goMessages are a go test's message lines (file_test.go:12: ...), else
+// its first lines.
+func goMessages(body []string) []string {
+	var msgs []string
+	for _, l := range body {
+		if goTestMessage.MatchString(l) {
+			msgs = append(msgs, l)
+		}
+	}
+	if len(msgs) > 0 {
+		return msgs
+	}
+	return body
+}
+
+var (
+	goCompile = regexp.MustCompile(`^(?:vet: )?(\S+\.go:\d+(?::\d+)?): (.+)$`)
+	goTool    = regexp.MustCompile(`^go: (.+)$`)
+	// go: lines that report progress, not an error.
+	goToolNote = regexp.MustCompile(`^go: (?:downloading|finding|extracting|added|upgraded|removed|found|creating|to add|warning:)`)
+	// tsc: file.ts(12,5): error TS2322: ... or file.ts:12:5 - error TS2322: ...
+	tscError = regexp.MustCompile(`^\s*(\S+\.(?:ts|tsx|mts|cts|js|vue))(?:\((\d+,\d+)\)|:(\d+:\d+))\s*[:-]\s*error (TS\d+): (.+)$`)
+	// javac through Maven: [ERROR] /path/File.java:[12,5] message, and
+	// below it [ERROR]   symbol: ... and [ERROR]   location: ...
+	javacError  = regexp.MustCompile(`^\[ERROR\] (?:\S*/)?([^/\s]+\.java):\[(\d+),(\d+)\] (.+)$`)
+	javacDetail = regexp.MustCompile(`^\[ERROR\]\s+((?:symbol|location|required|found|reason):.*)$`)
+	// Angular's build (esbuild): "✘ [ERROR] TS2322: message [plugin angular-compiler]",
+	// the file below it: "    src/app/a.ts:2:8:".
+	esbuildError = regexp.MustCompile(`^✘ \[ERROR\] (.+?)(?: \[plugin [^\]]+\])?\s*$`)
+	esbuildFile  = regexp.MustCompile(`^\s+(\S+:\d+:\d+):\s*$`)
+)
+
+// compilers reads compiler and vet errors and go's own errors.
+func compilers(lines []string, c *collector) {
+	for i, l := range lines {
+		if c.full() {
+			return
+		}
+		switch {
+		case tscError.MatchString(l):
+			m := tscError.FindStringSubmatch(l)
+			c.add(KindCompile, m[1]+":"+strings.Replace(m[2], ",", ":", 1)+m[3], []string{m[4] + ": " + m[5]})
+		case esbuildError.MatchString(l):
+			m := esbuildError.FindStringSubmatch(l)
+			name := "build"
+			for j := i + 1; j < len(lines) && j <= i+3; j++ {
+				if f := esbuildFile.FindStringSubmatch(lines[j]); f != nil {
+					name = f[1]
+					break
+				}
+			}
+			c.add(KindCompile, name, []string{m[1]})
+		case javacError.MatchString(l):
+			m := javacError.FindStringSubmatch(l)
+			msg := []string{m[4]}
+			for j := i + 1; j < len(lines) && j <= i+MaxLookAhead && javacDetail.MatchString(lines[j]); j++ {
+				msg = append(msg, javacDetail.FindStringSubmatch(lines[j])[1])
+			}
+			c.add(KindCompile, m[1]+":"+m[2]+":"+m[3], msg)
+		case goCompile.MatchString(l) && !strings.HasPrefix(l, " ") && !strings.HasPrefix(l, "\t"):
+			m := goCompile.FindStringSubmatch(l)
+			c.add(KindCompile, m[1], []string{m[2]})
+		case goTool.MatchString(l) && !goToolNote.MatchString(l):
+			c.add(KindError, "go", []string{goTool.FindStringSubmatch(l)[1]})
+		}
+	}
+}
+
+// --- Maven ---
+
+var (
+	// The list surefire prints at the end: [ERROR] Failures: then
+	// [ERROR]   Class.method:127 message
+	mavenListHead = regexp.MustCompile(`^\[ERROR\] (Failures|Errors):\s*$`)
+	mavenListItem = regexp.MustCompile(`^\[ERROR\]   (\S+?)(?::(\d+))?(?: (.*))?$`)
+	// A test's block: [ERROR] pkg.Class.method -- Time elapsed: 0.005 s <<< FAILURE!
+	// (or the older [ERROR] method(pkg.Class)  Time elapsed: ...).
+	mavenBlock    = regexp.MustCompile(`^\[ERROR\] (\S+?)(?:\(([\w.$]+)\))?\s+(?:--\s+)?Time elapsed: .*<<< (?:FAILURE|ERROR)!\s*$`)
+	mavenClass    = regexp.MustCompile(`^\[ERROR\] Tests run: .*<<< (?:FAILURE|ERROR)!\s*(?:-- in|-\s+in) (\S+)\s*$`)
+	mavenTagged   = regexp.MustCompile(`^\[(?:INFO|WARNING|ERROR|DEBUG)\]`)
+	mavenStack    = regexp.MustCompile(`^\s+at |^\s*\.\.\. \d+ more`)
+	mavenListNote = regexp.MustCompile(`^\[ERROR\]   (?:Run \d+:|\s)`)
+)
+
+// maven reads surefire and failsafe: the list at the end when there is one
+// (it has the line and the message), the blocks for their exception lines,
+// and a class with no failing method of its own (its set-up failed).
+func maven(lines []string, c *collector) {
+	listed := map[string]bool{}
+	for i := 0; i < len(lines) && !c.full(); i++ {
+		if !mavenListHead.MatchString(lines[i]) {
+			continue
+		}
+		for i+1 < len(lines) && strings.HasPrefix(lines[i+1], "[ERROR]   ") {
+			i++
+			if mavenListNote.MatchString(lines[i]) {
+				continue
+			}
+			m := mavenListItem.FindStringSubmatch(lines[i])
+			if m == nil {
+				continue
+			}
+			name := m[1]
+			var msg []string
+			if strings.TrimSpace(m[3]) != "" {
+				msg = append(msg, strings.TrimSpace(m[3]))
+			}
+			// The message may go on below, untagged.
+			for i+1 < len(lines) && !mavenTagged.MatchString(lines[i+1]) && strings.TrimSpace(lines[i+1]) != "" {
+				i++
+				if len(msg) < MaxLines {
+					msg = append(msg, lines[i])
+				}
+			}
+			if m[2] != "" && len(msg) > 0 {
+				msg[0] = "line " + m[2] + ": " + msg[0]
+			} else if m[2] != "" {
+				msg = []string{"line " + m[2]}
+			}
+			listed[name] = true
+			c.add(KindTest, name, msg)
+		}
+	}
+	failedClasses := map[string]bool{}
+	for i := 0; i < len(lines) && !c.full(); i++ {
+		if m := mavenClass.FindStringSubmatch(lines[i]); m != nil {
+			failedClasses[m[1]] = true
+			continue
+		}
+		m := mavenBlock.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		name := shortTest(m[1], m[2])
+		var body []string
+		for i+1 < len(lines) && !mavenTagged.MatchString(lines[i+1]) {
+			i++
+			if len(body) == MaxLines || strings.TrimSpace(lines[i]) == "" || mavenStack.MatchString(lines[i]) {
+				continue
+			}
+			body = append(body, lines[i])
+		}
+		c.add(KindTest, name, body)
+		delete(failedClasses, classOf(m[1], m[2]))
+	}
+	// The classes the list names a test of: Class of Class.method.
+	listedClasses := map[string]bool{}
+	for name := range listed {
+		listedClasses[name] = true
+		if i := strings.IndexByte(name, '.'); i > 0 {
+			listedClasses[name[:i]] = true
+		}
+	}
+	for class := range failedClasses {
+		simple := class[strings.LastIndexByte(class, '.')+1:]
+		if !listedClasses[simple] && !c.hasPrefix(simple+".") {
+			c.add(KindTest, simple, []string{"the class failed before its tests ran"})
+		}
+	}
+}
+
+// shortTest is Class.method from the block's pkg.Class.method, or from the
+// older method(pkg.Class).
+func shortTest(first, class string) string {
+	if class != "" {
+		return class[strings.LastIndexByte(class, '.')+1:] + "." + first
+	}
+	parts := strings.Split(first, ".")
+	if len(parts) >= 2 {
+		return parts[len(parts)-2] + "." + parts[len(parts)-1]
+	}
+	return first
+}
+
+func classOf(first, class string) string {
+	if class != "" {
+		return class
+	}
+	if i := strings.LastIndexByte(first, '.'); i > 0 {
+		return first[:i]
+	}
+	return first
+}
+
+func (c *collector) hasPrefix(prefix string) bool {
+	for _, f := range c.failures {
+		if strings.HasPrefix(f.Name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- vitest, jest, playwright ---
+
+var (
+	// vitest: " FAIL   project  src/a.spec.ts > Suite > test" (project optional).
+	vitestFail = regexp.MustCompile(`^\s*FAIL\s+(.+?)\s*$`)
+	// vitest's tree: "    × test name 3719ms" (or ✗ / ✕).
+	vitestCross = regexp.MustCompile(`^\s*[×✗✕] (.+?)(?: \d+(?:\.\d+)?m?s)?\s*$`)
+	// An error line: AssertionError: ..., Error: ..., TypeError: ...
+	jsError = regexp.MustCompile(`^\s*(?:[A-Z]\w*)?(?:Error|Exception)(?: \[\w+\])?: `)
+	// Frames and the vitest separators.
+	jsNoise = regexp.MustCompile(`^\s*(?:❯|at |⎯|─|\d*\|)|^\s*$`)
+	// jest: "  ● Suite › test"
+	jestHead = regexp.MustCompile(`^\s*● (.+?)\s*$`)
+	// playwright: "  1) [chromium] › a.spec.ts:12:5 › suite › test ─────"
+	gap            = regexp.MustCompile(`\s{2,}`)
+	jsFile         = regexp.MustCompile(`\.(?:[cm]?[jt]sx?|vue)$`)
+	playwrightHead = regexp.MustCompile(`^\s*\d+\) (?:\[[^\]]+\] › )?(.+?)\s*─*\s*$`)
+)
+
+// vitest reads the FAIL blocks of vitest's failure section; when there are
+// none (the run was cut off), the × lines of its tree.
+func vitest(lines []string, c *collector) {
+	found := false
+	for i := 0; i < len(lines) && !c.full(); i++ {
+		m := vitestFail.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		name := vitestName(m[1])
+		if name == "" {
+			continue
+		}
+		msg := jsErrorLines(lines[i+1:])
+		if !strings.Contains(name, " > ") && len(msg) == 0 {
+			// A file without an error of its own: jest's heading of the
+			// file whose tests follow (● ...).
+			continue
+		}
+		found = true
+		c.add(KindTest, name, msg)
+	}
+	if found {
+		return
+	}
+	for _, l := range lines {
+		if c.full() {
+			return
+		}
+		if m := vitestCross.FindStringSubmatch(l); m != nil {
+			c.add(KindTest, m[1], nil)
+		}
+	}
+}
+
+// vitestName is the file and test of a FAIL line: the project label before
+// the file is left out. A FAIL that names no file (go's FAIL <package>)
+// is no vitest line.
+func vitestName(s string) string {
+	parts := gap.Split(strings.TrimSpace(s), -1)
+	name := parts[len(parts)-1]
+	file := name
+	if i := strings.Index(name, " > "); i >= 0 {
+		file = name[:i]
+	}
+	file = strings.TrimSpace(strings.SplitN(file, " [", 2)[0])
+	if !jsFile.MatchString(file) {
+		return ""
+	}
+	// A file that failed to load: "a.spec.ts [ a.spec.ts ]".
+	if i := strings.Index(name, " [ "); i >= 0 && !strings.Contains(name, " > ") {
+		name = name[:i]
+	}
+	return name
+}
+
+// jsErrorLines are the error lines that follow a failing test's heading,
+// up to the next heading and at most MaxLookAhead lines below it: the first
+// Error line and what follows it, frames and separators left out.
+func jsErrorLines(rest []string) []string {
+	if len(rest) > MaxLookAhead {
+		rest = rest[:MaxLookAhead]
+	}
+	var out []string
+	started := false
+	for _, l := range rest {
+		if vitestFail.MatchString(l) && vitestName(vitestFail.FindStringSubmatch(l)[1]) != "" || jestHead.MatchString(l) {
+			break
+		}
+		if !started {
+			if jsError.MatchString(l) {
+				started = true
+			} else {
+				continue
+			}
+		}
+		if jsNoise.MatchString(l) {
+			if len(out) > 0 && strings.TrimSpace(l) == "" {
+				break
+			}
+			continue
+		}
+		out = append(out, l)
+		if len(out) == MaxLines {
+			break
+		}
+	}
+	return out
+}
+
+// jest reads jest's "● Suite › test" blocks.
+func jest(lines []string, c *collector) {
+	for i := 0; i < len(lines) && !c.full(); i++ {
+		m := jestHead.FindStringSubmatch(lines[i])
+		if m == nil || strings.HasPrefix(m[1], "Console") {
+			continue
+		}
+		var body []string
+		for j := i + 1; j < len(lines) && j <= i+MaxLookAhead && !jestHead.MatchString(lines[j]); j++ {
+			l := strings.TrimSpace(lines[j])
+			if l == "" || jsNoise.MatchString(lines[j]) || strings.HasPrefix(l, ">") {
+				continue
+			}
+			body = append(body, l)
+			if len(body) == MaxLines {
+				break
+			}
+		}
+		c.add(KindTest, m[1], body)
+	}
+}
+
+// playwright reads playwright's numbered failures.
+func playwright(lines []string, c *collector) {
+	for i := 0; i < len(lines) && !c.full(); i++ {
+		m := playwrightHead.FindStringSubmatch(lines[i])
+		if m == nil || !strings.Contains(m[1], " › ") {
+			continue
+		}
+		c.add(KindTest, m[1], jsErrorLines(lines[i+1:]))
+	}
+}
+
+// Read is a stored summary (Summary as JSON); a missing or unreadable one
+// is empty.
+func Read(raw []byte) Summary {
+	var s Summary
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &s)
+	}
+	if s.Failures == nil {
+		s.Failures = []Failure{}
+	}
+	for i := range s.Failures {
+		if s.Failures[i].Lines == nil {
+			s.Failures[i].Lines = []string{}
+		}
+	}
+	return s
+}
+
+// List is failures as a view carries them: never null on the wire.
+type List []Failure
+
+// MarshalJSON writes an empty list as [], not null.
+func (l List) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]Failure(l))
+}
+
+// Of is what failed in a step run, for its views: the stored summary's
+// failures when the run failed, else none.
+func Of(failed bool, raw []byte) List {
+	if !failed {
+		return List{}
+	}
+	return List(Read(raw).Failures)
+}

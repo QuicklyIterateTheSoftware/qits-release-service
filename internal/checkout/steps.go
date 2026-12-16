@@ -902,8 +902,18 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	// The log was read above, before the lease ends and its container goes.
 	if logErr != nil {
 		why += "; its log cannot be read here (" + logErr.Error() + "); its lease was ended all the same"
-	} else if tail := lastLines(log, 20); tail != "" {
-		why += "; its log ends:\n" + tail
+	} else {
+		// What failed, from the whole log where it was read: a runner's
+		// summary may sit above a report that fills the log's last lines.
+		read := log
+		if whole != "" {
+			read = whole
+		}
+		note, sum := failureNote(read)
+		why += note
+		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
+			return false, err
+		}
 	}
 	// A failed step keeps its log whole up to a bound, and past it its
 	// head, its tail and every error line between them (qits-3944).

@@ -33,6 +33,7 @@
     "oomKilled": null,
     "failure": "CANCELLED",
     "detail": "Cancelled by a-person: It blocks a hotfix.",
+    "failures": [],
     "queuedAt": "2026-01-01T00:00:00Z",
     "startedAt": null,
     "finishedAt": "2026-01-01T00:00:00Z",

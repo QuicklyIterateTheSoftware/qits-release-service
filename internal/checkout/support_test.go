@@ -32,7 +32,15 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+// TestMain removes the service binary binDir built: it is 37 MB, and
+// every run left one in the temp directory.
+func TestMain(m *testing.M) {
+	testkit.Main(m, func() {
+		if bin != "" {
+			_ = os.RemoveAll(bin)
+		}
+	})
+}
 
 // gitGithost answers the checkout's githost reads from a real repository
 // of the git server: files at a commit, a branch's head, and the files two

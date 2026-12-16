@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -63,14 +64,18 @@ type StepView struct {
 	// MemoryMB is the release memory the lease asks for (0: a checkout or
 	// dependency step); TargetID the target qits-system placed it on. Both
 	// are null until the step asks for its lease, or is placed.
-	MemoryMB   *int32     `json:"memoryMb"`
-	TargetID   *string    `json:"targetId"`
-	ExitCode   *int32     `json:"exitCode"`
-	OOMKilled  *bool      `json:"oomKilled"`
-	Detail     *string    `json:"detail"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	StartedAt  *time.Time `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
+	MemoryMB  *int32  `json:"memoryMb"`
+	TargetID  *string `json:"targetId"`
+	ExitCode  *int32  `json:"exitCode"`
+	OOMKilled *bool   `json:"oomKilled"`
+	Detail    *string `json:"detail"`
+	// Failures are what failed in a FAILED step, read from its log: the
+	// failing tests or the compiler errors (qits-4026). Empty otherwise,
+	// and where the log names none: the detail then ends with its last lines.
+	Failures   failures.List `json:"failures"`
+	CreatedAt  time.Time          `json:"createdAt"`
+	StartedAt  *time.Time         `json:"startedAt"`
+	FinishedAt *time.Time         `json:"finishedAt"`
 }
 
 // Read answers the standing checkout of a request.
@@ -107,7 +112,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMB: r.MemoryMb, TargetID: r.TargetID, ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMB: r.MemoryMb, TargetID: r.TargetID, ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil

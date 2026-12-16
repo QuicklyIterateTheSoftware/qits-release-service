@@ -63,7 +63,8 @@
         "detail": "No automation is owed on this fold.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "upstream-in-flight",
@@ -73,7 +74,8 @@
         "detail": "The build started; upstream releases no longer hold it.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "ci",
@@ -83,7 +85,8 @@
         "detail": "The build of fdc11df77b passed.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "approval",
@@ -93,7 +96,8 @@
         "detail": "Declined by a-person: The migration drops a column still read.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       }
     ],
     "buildVerdict": {
@@ -102,6 +106,7 @@
       "reason": null,
       "stepRunId": null,
       "detail": null,
+      "failures": [],
       "updatedAt": "2026-01-01T00:00:00Z"
     },
     "approvalRequired": true,

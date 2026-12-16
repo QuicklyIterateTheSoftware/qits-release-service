@@ -39,6 +39,9 @@ update release_step_run set failure = $2 where id = $1;
 -- name: SetStepNonce :exec
 update release_step_run set nonce = $2 where id = $1;
 
+-- name: SetStepFailures :exec
+update release_step_run set failures = $2 where id = $1;
+
 -- name: SetStepLogTail :exec
 update release_step_run set log_tail = $2 where id = $1;
 

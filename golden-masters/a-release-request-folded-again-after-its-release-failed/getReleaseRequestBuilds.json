@@ -11,6 +11,7 @@
         "reason": null,
         "stepRunId": null,
         "detail": null,
+        "failures": [],
         "updatedAt": "2026-01-01T00:00:00Z"
       },
       "release": null,
@@ -67,6 +68,7 @@
                   "exitCode": 0,
                   "oomKilled": false,
                   "detail": null,
+                  "failures": [],
                   "createdAt": "2026-01-01T00:00:00Z",
                   "startedAt": "2026-01-01T00:00:00Z",
                   "finishedAt": "2026-01-01T00:00:00Z"
@@ -89,6 +91,7 @@
                   "exitCode": 0,
                   "oomKilled": false,
                   "detail": null,
+                  "failures": [],
                   "createdAt": "2026-01-01T00:00:00Z",
                   "startedAt": "2026-01-01T00:00:00Z",
                   "finishedAt": "2026-01-01T00:00:00Z"
@@ -119,6 +122,7 @@
                   "exitCode": 0,
                   "oomKilled": false,
                   "detail": null,
+                  "failures": [],
                   "createdAt": "2026-01-01T00:00:00Z",
                   "startedAt": "2026-01-01T00:00:00Z",
                   "finishedAt": "2026-01-01T00:00:00Z"
@@ -141,6 +145,7 @@
                   "exitCode": 0,
                   "oomKilled": false,
                   "detail": null,
+                  "failures": [],
                   "createdAt": "2026-01-01T00:00:00Z",
                   "startedAt": "2026-01-01T00:00:00Z",
                   "finishedAt": "2026-01-01T00:00:00Z"
@@ -161,6 +166,7 @@
         "reason": null,
         "stepRunId": null,
         "detail": null,
+        "failures": [],
         "updatedAt": "2026-01-01T00:00:00Z"
       },
       "release": {

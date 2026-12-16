@@ -110,8 +110,14 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(read.Kept)}); err != nil {
 			return err
 		}
-		if t := lastLines(read.Tail, 20); t != "" {
-			tail = "; its log ends:\n" + t
+		log := read.Tail
+		if read.Whole != "" {
+			log = read.Whole
+		}
+		note, sum := failureNote(log)
+		tail = note
+		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
+			return err
 		}
 	}
 	s.end(ctx, l.ID, why)

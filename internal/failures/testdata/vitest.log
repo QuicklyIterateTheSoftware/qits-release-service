@@ -1,0 +1,1282 @@
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+added 758 packages in 9s
+npm warn Unknown env config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> qits-landing-app@2026.1216.34818 test:browser
+> node scripts/check-renderer.mjs && node scripts/pull-baselines.mjs && ng run qits-landing-app:test-browser && qits-angular screenshots --check --enforce-outcomes --refs .baselines
+
+Using Vitest configuration file: /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4/vitest-browser.config.ts
+❯ Building...
+✔ Building...
+Application bundle generation complete. [25.019 seconds] - 2026-12-16T13:53:44.396Z
+
+▲ [WARNING] NG8011: Node matches the "[slot=actions], [uiPageActions]" slot of the "PageLayoutComponent" component, but will not be projected into the specific slot because the surrounding @if has more than one node at its root. To project the node in the right slot, you can:
+
+1. Wrap the content of the @if block in an <ng-container/> that matches the "[slot=actions], [uiPageActions]" selector.
+2. Split the content of the @if block across multiple @if blocks such that each one only has a single projectable node at its root.
+3. Remove all content from the @if block, except for the node being projected.
+
+This check can be disabled using the `extendedDiagnostics.checks.controlFlowPreventingContentProjection = "suppress" compiler option.`. Find more at https://next.angular.dev/errors/NG8011 [plugin angular-compiler]
+
+    /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4/src/app/patterns/release-requests/release-request-view/release-request-view.ts:219:10:
+      219 │           <app-release-relocate uiPageActions [request]="request" />
+          ╵           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+▲ [WARNING] NG8011: Node matches the "[slot=actions], [uiPageActions]" slot of the "PageLayoutComponent" component, but will not be projected into the specific slot because the surrounding @if has more than one node at its root. To project the node in the right slot, you can:
+
+1. Wrap the content of the @if block in an <ng-container/> that matches the "[slot=actions], [uiPageActions]" selector.
+2. Split the content of the @if block across multiple @if blocks such that each one only has a single projectable node at its root.
+3. Remove all content from the @if block, except for the node being projected.
+
+This check can be disabled using the `extendedDiagnostics.checks.controlFlowPreventingContentProjection = "suppress" compiler option.`. Find more at https://next.angular.dev/errors/NG8011 [plugin angular-compiler]
+
+    /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4/src/app/patterns/release-requests/release-request-view/release-request-view.ts:220:10:
+      220 │           <app-release-withdraw uiPageActions [request]="request" />
+          ╵           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest-browser.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (src/testing/golden-masters.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.0.3 /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4
+
+ ✓  qits-landing-app (chromium)  src/app/layout/shell/shell.layout.browser.spec.ts (149 tests) 42059ms
+   ✓ ShellLayout (screenshots) (149)
+     ✓ shows the sidebar beside the page on a wide screen 828ms
+     ✓ hides the sidebar behind the burger on a narrow screen 610ms
+     ✓ opens the sidebar from the burger on a narrow screen 1339ms
+     ✓ lists the open project’s sections and marks the current one 1100ms
+     ✓ lists the work section’s pages below Work and marks the current one 604ms
+     ✓ shows the newest release request below Releases, with its pages below it 796ms
+     ✓ shows a work item’s trail on a wide screen: the brand and the project, its layer 790ms
+     ✓ collapses the UI builder’s breadcrumbs to the …, the parent and the last crumb on a phone 798ms
+     ✓ opens the whole path from the … on a phone, and closes it 887ms
+     ✓ opens the sidebar over the page’s pinned content on a phone 866ms
+     ✓ open-component-search opened: typing part of a name lists the matching repositories, Enter opens the highlighted one 844ms
+     ✓ shows a page’s own navigation in the repository sidebar’s place, below “← <repo>” (qits-2493) 729ms
+     ✓ shows the open project’s open issues as a red badge on the desk icon (qits-2976) 930ms
+     ✓ raises the badge when an issue is created and lowers it when one is resolved, without a reload (qits-2976) 3457ms
+     ✓ lists the global sections, then Network access and Agent configuration, with no project open 976ms
+     ✓ lists the IdP admin section’s pages below IdP admin while it is open (qits-2481) 1222ms
+     ✓ marks Releases › Agents current on a slot’s page, the trail naming the project only 692ms
+     ✓ keeps Releases › Requests current on a release request’s page, the trail naming the project only 910ms
+     ✓ opens the path menu as a sheet under the top bar on a phone 884ms
+     ✓ opens the nodes menu as a sheet under the top bar on a phone 720ms
+     ✓ opens the bumps menu as a sheet under the top bar on a phone 822ms
+     ✓ opens the notifications menu as a sheet under the top bar on a phone 990ms
+     ✓ opens the release menu as a sheet under the top bar on a phone 1189ms
+     ✓ opens the agents menu as a sheet under the top bar on a phone 817ms
+     ✓ hangs the nodes menu from its button’s right edge on a wide screen 964ms
+     ✓ hangs the bumps menu from its button’s right edge on a wide screen 1225ms
+     ✓ hangs the notifications menu from its button’s right edge on a wide screen 1131ms
+     ✓ hangs the release menu from its button’s right edge on a wide screen 842ms
+     ✓ hangs the agents menu from its row’s left edge, over the page, on a wide screen 981ms
+     ✓ closes the burger’s navigation on a choice in the agents menu, as a sidebar link does (qits-2792) 370ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/detail/[id]/work-item.page.browser.spec.ts (31 tests) 146001ms
+   ✓ WorkItemPage (screenshots) (31)
+     ✓ each archetype, from its own detail state (8)
+       ✓ an epic: description, features, dossier with its figure, comments 6457ms
+       ✓ an epic off the board: its features as rows, as before 3191ms
+       ✓ a feature: description, tasks, comments 3619ms
+       ✓ a task: repository, progress, description, comments 4136ms
+       ✓ a bug ticket: its facts, description, dossier, comments 5406ms
+       ✓ a improvement ticket: its facts, description, dossier, comments 4457ms
+       ✓ a maintenance ticket: its facts, description, dossier, comments 3616ms
+     ✓ a verified ticket riding a pending wrapper request 3289ms
+     ✓ a ticket that needs another: its badge and its Needs panel 6002ms
+     ✓ a ticket made from an error issue (2)
+       ✓ says which error issue it was made from, linked 3610ms
+     ✓ open-refinement-room room: Refinement room opens the item’s room page 306ms
+     ✓ workspaces (3)
+       ✓ open-workspace-agent open: a workspace leads to the item’s agent 467ms
+       ✓ a ticket’s workspaces in every state, newest first 4483ms
+       ✓ an item with no workspaces 4052ms
+     ✓ actions, as the registry serves them (9)
+       ✓ a reported ticket: every group 4767ms
+       ✓ a verified ticket: its moves only, with no Mark done 4125ms
+       ✓ a scheduled feature: its own moves, nothing to dispatch 3660ms
+       ✓ an implemented ticket: the verify phase, its flow, and the move to VERIFYING 8533ms
+       ✓ an implementing epic: Dispatch lists the flow it runs 5905ms
+       ✓ a refined epic offers Dispatch (qits-1075) 5974ms
+       ✓ a ready for dev epic: the implement phase, and the move to IMPLEMENTING 12306ms
+       ✓ a dropped ticket: Reopen, back to REPORTED 11000ms
+     ✓ the item’s own changes (5)
+       ✓ block-work-item: Block asks what is in the way 7066ms
+       ✓ edit-work-item: Edit sends only what changed 7742ms
+       ✓ reshape-work-item: Check says what the reshape loses 7262ms
+       ✓ delete-work-item: Delete asks twice 6223ms
+       ✓ edit-dossier-page: a ticket’s dossier can be edited 7390ms
+     ✓ keeps a long inline-code path, and a workspace row’s dates, on screen at 390px (qits-1913) 301ms
+ ❯  qits-landing-app (chromium)  src/app/routes/system/targets/system-targets.page.browser.spec.ts (49 tests | 2 failed) 199929ms
+   ❯ SystemTargetsPage (screenshots) (49)
+     ✓ lists the targets, each with its connection, slots, sign-ins and health 3677ms
+     ✓ says no targets are declared yet, and keeps the form 2988ms
+     ✓ marks the page as loading, then says the targets cannot be read, with Retry 6484ms
+     ✓ names the read roles on a 403 120ms
+     ✓ declare-target sent: a declared target shows its one-time install line once 3477ms
+     ✓ declare-target sent: a taken name stays on the form, in the page’s words 170ms
+     ✓ ask-delete-target asked, kept: the first press asks, Keep it takes it back 3510ms
+     ✓ delete-target refused: a busy target says so and opens its leases 3679ms
+     ✓ delete-target deleted: the second press deletes, and the list is read again 3680ms
+     ✓ edit-target sent: Save sends only what changed, and the list is read again 7379ms
+     ✓ edit-target sent: slots the memory can never hold are refused beside the field 3969ms
+     ✓ edit-target sent: a node memory reserve is set on a target on the global default 6949ms
+     ✓ edit-target sent: Use global default clears a target’s own reserve 584ms
+     ✓ a node memory reserve that is no docker size is said under it, and Save sends nothing 4490ms
+     ✓ release memory that is no whole number of MB is said under it, and Save sends nothing 4043ms
+     ✓ edit-target sent: release memory above the node’s memory is refused under it 4461ms
+     ✓ edit-target sent: release memory set without the write role is refused on the card 275ms
+     ✓ edit-target sent: a reserve the service cannot read is refused under it 5587ms
+     ✓ a slots ceiling that is no whole number from 0 to 1024 is said under it, and Save sends nothing 4652ms
+     ✓ edit-target sent: a ceiling below the reservations is refused under it 3921ms
+     ✓ edit-target sent: a slots ceiling is set, and the list is read again 3705ms
+     ✓ edit-target sent: the git mirror is switched on, and the list is read again 4243ms
+     ✓ ask-reset-target-mirror asked, kept: the first press asks, Keep cache takes it back 3825ms
+     ✓ reset-target-mirror sent: the second press resets the cache, and the list is read again 3645ms
+     ✓ reset-target-mirror sent: a refusal stays on the card 4105ms
+     ✓ says whether the node mirror caches artifacts, as the recorded list says (qits-3004) 167ms
+     ✓ edit-target sent: the artifacts mirror is switched on, and the list is read again 5318ms
+     ✓ ask-reset-target-artifacts asked, kept: the first press asks, Keep artifacts cache takes it back 4762ms
+     ✓ reset-target-artifacts sent: the second press resets the artifacts cache, and the list is read again 261ms
+     ✓ reset-target-artifacts sent: a refusal stays on the card 370ms
+     ✓ says whether the node mirror caches container images, as the recorded list says (qits-3005) 92ms
+     ✓ edit-target sent: the image mirror is switched on, and the list is read again 3944ms
+     ✓ ask-reset-target-images asked, kept: the first press asks, Keep image cache takes it back 4469ms
+     ✓ reset-target-images sent: the second press resets the image cache, and the list is read again 339ms
+     ✓ reset-target-images sent: a refusal stays on the card 312ms
+     ✓ recalculate-target-slots sent: a refusal stays on the card 4339ms
+     ✓ recalculate-target-slots sent: the answered total shows by memory, in place 5444ms
+     ✓ rotate-target-token sent: a rotation shows the new one-time install line 12765ms
+     ✓ request-target-health-check sent: a refusal stays on the card 6095ms
+     ✓ request-target-health-check sent: a connected target takes it 229ms
+     ✓ request-target-login-check sent: a refusal stays on the card 5428ms
+     ✓ greenlight-target sent: Greenlight lifts a quarantine 12110ms
+     ✓ shows the last settled health check, each check with its verdict 6991ms
+     ✓ lists a target’s leases, and reads them again after a lease of it changed 8177ms
+     ✓ reads the install script on opening, and says so when it cannot 6486ms
+     × start-, submit-, cancel-target-sign-in sent: a sign-in is followed until it is cancelled 15071ms
+     ✓ follows the running sign-in a SIGN_IN_RUNNING refusal names 349ms
+     × reads the targets again on Refresh, and after a runner connected 18ms
+     ✓ reads the queued release count again after a RELEASE lease changed, and only then 2750ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/ui-builder/ui-builder.page.browser.spec.ts (19 tests) 85008ms
+   ✓ UiBuilderPage (screenshots) (19)
+     ✓ shows the route tree with the first route with states selected 9781ms
+     ✓ lists the domain entities the route touches, with their verbs 5126ms
+     ✓ opens a call’s popover whole, out of the Calls panel that scrolls (qits-2081) 5054ms
+     ✓ marks each state with its kind, data first, and shows the viewport switch 4642ms
+     ✓ lists the calls of the state picked, not the route’s (qits-2080) 8786ms
+     ✓ draws the state at the viewport picked 6330ms
+     ✓ marks the entities no route shows, and lists a picked entity’s routes 7750ms
+     ✓ open-builder-entity routeEntity: an entity the route touches opens its page 992ms
+     ✓ open-builder-entity listedEntity: an entity’s ↗ in the Entities tab opens its page 1327ms
+     ✓ open-builder-entity pickedEntity: the picked entity’s name opens its page 982ms
+     ✓ leave-sidebar-ui-builder overview: “← <repo>” goes back to the repository’s page (qits-2493) 849ms
+     ✓ open-userflow-traces traces: the header opens the repository’s userflow traces (qits-3318) 650ms
+     ✓ selects the route a link in the frozen page leads to 623ms
+     ✓ scrolls each of the two panels on its own, and never the window 652ms
+     ✓ opens the ui-builder agent’s dialog from the Agent action (qits-2157) 7087ms
+     ✓ says on the Pitched tab that no pitch mocks the screenshot yet (qits-2158) 6782ms
+     ✓ says a route without states has nothing frozen 7300ms
+     ✓ says so when no frozen routes are published for the repository 5998ms
+     ✓ marks the page as failed when the docs store cannot be read 4285ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/requests/[requestId]/release-request.page.browser.spec.ts (38 tests) 113812ms
+   ✓ ReleaseRequestPage (screenshots) (38)
+     ✓ shows an obsolete request: its work item and the request that superseded it 7171ms
+     ✓ open-release-request-work item: the head’s work item opens its page 389ms
+     ✓ leave-release-request list: “← Release requests” opens the list 372ms
+     ✓ open-request-builds request: “Builds page” opens the project’s builds of this request 476ms
+     ✓ open-related-release-request supersededBy: opens the request that took it over 532ms
+     ✓ links the bug ticket a rejected request’s build filed 6060ms
+     ✓ open-release-request-work gateTicket: the filed bug ticket opens the project’s work 714ms
+     ✓ links the request queued behind a frozen one 6192ms
+     ✓ open-related-release-request queuedNext: “next:” opens the request queued behind 475ms
+     ✓ links the request a queued one waits behind 5661ms
+     ✓ open-related-release-request queuedBehind: “queued behind” opens the request ahead 389ms
+     ✓ lists a moved source with the request it left and the one it joined 5395ms
+     ✓ open-related-release-request movedFrom: a move’s first request opens 964ms
+     ✓ open-related-release-request movedTo: a move’s second request opens 770ms
+     ✓ marks the request as loading, then says it could not be read, with Retry 6928ms
+     ✓ reads the request again on Retry 603ms
+     ✓ says so when the project has no such request 4160ms
+     ✓ draws a refolded request’s fold as a branch graph under its sources 6884ms
+     ✓ shows a pending request: head, facts and its lifecycle 7299ms
+     ✓ offers Approve and Decline while a person must approve 368ms
+     ✓ set-release-deploy-hold: holds a pending request’s deploy, saying why 7106ms
+     ✓ set-release-deploy-hold: shows who held a deploy and why, and lets it go 7132ms
+     ✓ counts the commits its fold brought in on the Commits tab 470ms
+     ✓ shows a released request with its version and what it published 7756ms
+     ✓ shows a released request whose release published an image, each artifact a link 7464ms
+     ✓ open-release-artifact image: a published docker artifact opens its page below the repository 684ms
+     ✓ open-release-artifact maven: a published maven artifact opens its page below the repository 751ms
+     ✓ open-release-artifact npm: a published npm artifact opens its page below the repository 594ms
+     ✓ open-release-deployment-request request: “the deployment” opens its deployment request 677ms
+     ✓ open-release-deployment-requests byRelease: “The deployment of this release” opens its deployment requests 572ms
+     ✓ open-release-adoption release: “Adoption of this release” opens its adoption page 920ms
+     ✓ open-release-code tag: “View the tag in Code” opens the Code page at the tag 837ms
+     ✓ open-release-code commit: “The released commit” opens the commit’s page 567ms
+     ✓ shows the paths a conflicted request could not fold 6083ms
+     ✓ shows the dependencies a bump moved in a manifest, with their releases and tickets 4841ms
+     ✓ shows an external dependency a bump moved with its two versions 4666ms
+     ✓ open-dependency-release-request request: an upstream release opens its request 551ms
+     ✓ open-dependency-ticket ticket: a ticket an upstream release names opens its page 325ms
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-phone-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-phone-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-tablet-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-tablet-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-desktop-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-desktop-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-menu-agents-desktop-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/userflows-menu-agents-desktop-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-phone-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-phone-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-tablet-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-tablet-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-desktop-light.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+screenshot freezes: /artifacts/docs/docs/%40userflows%2Fcontract-userflows/-/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/alpha%2Ffirst-story%2Fscreenshot.png (in src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts/category-desktop-dark.html) is not a file under /work/rel-qlana-rr-52/auto/screenshot-baselines-910ff7f4; the freeze keeps its URL
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/docs/[site]/docs-reader.page.browser.spec.ts (16 tests) 46348ms
+   ✓ DocsReaderPage (screenshots) (15)
+     ✓ reads a userflows site’s newest of main in place: every story, the legend and a diagram 5588ms
+     ✓ keeps one category’s stories at ?category= 5349ms
+     ✓ pick-docs-version version: a Branch pick reads that branch’s newest, keeping the category 301ms
+     ✓ reads a changelog’s one page, with no chips and no legend 3193ms
+     ✓ draws an apidocs site’s OpenAPI document with swagger-ui, without Try it out 3834ms
+     ✓ hands a contracts site to its repository’s Contracts page 2921ms
+     ✓ open-docs-handoff contracts: the hand-off opens the repository’s Contracts page 324ms
+     ✓ hands a routes site to its repository’s UI builder 3507ms
+     ✓ open-docs-handoff builder: the hand-off opens the repository’s UI builder 499ms
+     ✓ says there is no such site, with a link back to Docs 4056ms
+     ✓ leave-docs-site docs: “← Docs” goes back to the repository’s Docs page 411ms
+     ✓ says the site has no such version, linking its newest (leave-docs-site newest) 5806ms
+     ✓ marks the page as loading, then says it failed, with Retry 6926ms
+   ✓ DocsReaderPage, a Storybook site (screenshots) (1)
+     ✓ frames a Storybook site’s index.html from the docs service, with its versions 3383ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/board/board.browser.spec.ts (13 tests) 5746ms
+   ✓ Board (screenshots) (13)
+     ✓ pins the headings below the bar and the actions while the board is in view 340ms
+     ✓ draws an epic lane with feature rows, tags and cards 417ms
+     ✓ draws a collapsed and an expanded lane 416ms
+     ✓ draws a corner bubble beside the finish button, never under it 333ms
+     ✓ draws the drag handle on a lane and on cards, the corner bubble beside it 384ms
+     ✓ draws the finish button on verified items, idle, running and failed 333ms
+     ✓ draws a feature row, verified, its long id whole 417ms
+     ✓ draws a feature row, mixed, its long id whole 367ms
+     ✓ draws a feature row, empty, its long id whole 417ms
+     ✓ draws a collapsed lane with its long id whole 450ms
+     ✓ breaks a word too long for its card, lane or feature title instead of overflowing 501ms
+     ✓ shadows a standalone ticket card 317ms
+     ✓ shadows only the innermost hovered item 1051ms
+ ✓  qits-landing-app (chromium)  src/app/routes/orchestrator/processes/[kind]/orchestrator-process.page.browser.spec.ts (20 tests) 73717ms
+   ✓ OrchestratorProcessPage (screenshots) (20)
+     ✓ shows a finished dry run: the runs, the run’s facts and its steps by dependency depth 6136ms
+     ✓ open-orchestrator-step opened, closed: a card opens its call, a second press closes it 10525ms
+     ✓ open-orchestrator-run opened: a run’s Started shows it, the URL replaced 4170ms
+     ✓ shows a running run, reads it again only on Refresh, and keeps it through a failed read 5267ms
+     ✓ says a process that never ran has no runs 3821ms
+     ✓ marks the page as loading, then says the runs cannot be read, with Retry 5986ms
+     ✓ start-orchestrator-dry-run started: Dry run starts one at once and shows it 4266ms
+     ✓ start-orchestrator-dry-run refused: a run already active is said in the service’s words 4300ms
+     ✓ ask-orchestrator-run asked, withdrawn: Run now asks first, Not now takes it back 9065ms
+     ✓ start-orchestrator-run started: the confirmed Run now starts a real run and shows it 4069ms
+     ✓ start-orchestrator-run refused: Run now while a run is active is refused, and said 3784ms
+     ✓ shows Manifest scan: its own name and lede, its run, no Dry run 2810ms
+     ✓ open-orchestrator-step opened: a Manifest scan step’s call 3136ms
+     ✓ shows SBOM check: its own name and lede, its run, no Dry run 2277ms
+     ✓ open-orchestrator-step opened: a SBOM check step’s call 3147ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/reorder/reorder.browser.spec.ts (18 tests) 11735ms
+   ✓ Reorder (browser) (18)
+     ✓ drags row 2 between rows 6 and 7, and reports the move 738ms
+     ✓ cancels a drag taken out and back to where it started 509ms
+     ✓ dims the clone outside the list, and cancels a release there 582ms
+     ✓ cancels with Escape mid-drag 334ms
+     ✓ starts no drag from a press on the row outside its handle 317ms
+     ✓ picks up, moves and drops from the keyboard 504ms
+     ✓ scrolls the document while the pointer is held near the bottom edge 467ms
+     ✓ scrolls the list’s own pane, not the document, near the pane’s bottom edge 659ms
+     ✓ scrolls the list’s own pane under a finger, and a cancel puts the pane back 455ms
+     ✓ scrolls the page under a fixed clone as a finger drags, and drops where the clone is 431ms
+     ✓ arms the cancel when a finger drags left, and a release then puts the page back 846ms
+     ✓ cancels and puts the page back when the browser abandons the touch 304ms
+     ✓ draws the marker in the gap under the clone, and hides it over the own slot 908ms
+     ✓ shifts the rows down at the top of the page, so the first slot is reached 1225ms
+     ✓ keeps scrolling while a finger is held near the bottom edge, then shifts to the last slot 2469ms
+     ✓ reads the slot of a row taller than the viewport at the middle of its visible part (touch) 365ms
+     ✓ reads the slot of a row taller than the viewport at the middle of its visible part (mouse) 352ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/[store]/packages/[package]/artifacts-npm-package.page.browser.spec.ts (13 tests) 26649ms
+   ✓ ArtifactsNpmPackagePage (screenshots) (13)
+     ✓ shows a scoped package’s versions newest first, an SBOM on one, and saves it 3061ms
+     ✓ says on its row that a version’s SBOM could not be downloaded 2112ms
+     ✓ shows an unscoped package’s version without an SBOM as “—” (a 404) 1982ms
+     ✓ says there is no such package when the repository holds no version of it 2185ms
+     ✓ says so when the store holds no repository of that name 2199ms
+     ✓ says a repository of another type is not an npm repository, linking its page 2354ms
+     ✓ keeps the versions when only the SBOM list fails, its column unknown, with Retry 2440ms
+     ✓ marks the page as loading, then says it failed, with Retry 5723ms
+     ✓ keeps the versions when maintenance’s statuses fail, with their own Retry 3418ms
+     ✓ leave-npm-package back: the back link opens the repository’s page 302ms
+     ✓ leave-npm-package repository: a non-npm repository’s note opens its page 402ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/[store]/maven-packages/[coordinate]/artifacts-maven-package.page.browser.spec.ts (13 tests) 31070ms
+   ✓ ArtifactsMavenPackagePage (screenshots) (13)
+     ✓ shows a coordinate’s versions newest first, an SBOM on one, and saves it 3396ms
+     ✓ says on its row that a version’s SBOM could not be downloaded 2501ms
+     ✓ shows a version without an SBOM as “—” when the coordinate has none (a 404) 2530ms
+     ✓ says there is no such coordinate when the repository holds no version of it 2349ms
+     ✓ says so when the store holds no repository of that name 2550ms
+     ✓ says a repository of another type is not a Maven repository, linking its page 3250ms
+     ✓ keeps the versions when only the SBOM list fails, its column unknown, with Retry 3646ms
+     ✓ marks the page as loading, then says it failed, with Retry 6471ms
+     ✓ keeps the versions when maintenance’s statuses fail, with their own Retry 3564ms
+     ✓ leave-maven-package repository: a non-maven repository’s note opens its page 315ms
+ ✓  qits-landing-app (chromium)  src/app/routes/mirror/repositories/[repository]/mirror-repository.page.browser.spec.ts (14 tests) 28624ms
+   ✓ MirrorRepositoryPage (screenshots) (14)
+     ✓ shows an OCI root’s images, their digests shortened and tags as chips, and the pin rule 3397ms
+     ✓ select-mirror-package selected: a maven root’s coordinate shows its versions with their files 3313ms
+     ✓ shows an npm root’s packages with their dist-tags 3406ms
+     ✓ shows which of our releases embed an npm package, per version, and who pins it 3173ms
+     ✓ lists an embedding artifact of each kind, each name a link to its page 3012ms
+     ✓ open-mirror-package-release mavenPackage: an embedding artifact opens its page 311ms
+     ✓ open-mirror-package-release daemon: an embedding artifact opens its page 423ms
+     ✓ says nothing is cached in a root nobody has pulled through 2742ms
+     ✓ says the mirror has no cache root of an unknown name, with no Retry 2395ms
+     ✓ marks the page as loading, then says the contents cannot be read, with Retry 5609ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/agents/agents-menu/agents-menu.browser.spec.ts (12 tests) 3330ms
+   ✓ AgentsMenu (screenshots) (12)
+     ✓ is a closed button badged with the agents needing a person 376ms
+     ✓ lists each agent with what it waits on and what needs a person 800ms
+     ✓ shows an agent overdue on a release request, with the request as its action 466ms
+     ✓ while the agents start up (1)
+       ✓ shows where each agent’s start stands, and for how long 431ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/[id]/containers/swarm-node-containers.page.browser.spec.ts (12 tests) 28647ms
+   ✓ SwarmNodeContainersPage (screenshots) (12)
+     ✓ lists the running containers by default, the tab current 3709ms
+     ✓ shows the stopped containers, and all of them, without reading again 6114ms
+     ✓ says the node runs no containers 2964ms
+     ✓ says only the node qits-system runs on can be read on a 409 NODE_REMOTE 3045ms
+     ✓ marks the tab as loading, then says the containers cannot be read, with Retry 5505ms
+     ✓ shows a container’s last 200 lines, and closes them on a second press 3062ms
+     ✓ open-system-terminal opened: sh opens a terminal and goes to it, the node kept 340ms
+     ✓ open-system-terminal refused: a 409 says the container is not running 2969ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/epic-board/epic-board.browser.spec.ts (15 tests) 8816ms
+   ✓ EpicBoard (screenshots) (15)
+     ✓ ready-for-dev-no-features: the bar, the five columns, "No features" 377ms
+     ✓ implementing-no-features: the bar, the five columns, "No features" 333ms
+     ✓ implemented-no-features: the bar, the five columns, "No features" 333ms
+     ✓ verifying-no-features: the bar, the five columns, "No features" 300ms
+     ✓ an epic with tasks in every status: each in its column, VERIFIED and DONE in Verified 300ms
+     ✓ a scheduled epic with two features in a mixed state 350ms
+     ✓ an implementing epic with a started feature and task 350ms
+     ✓ a feature whose tasks are all verified: its cards in Verified 1536ms
+     ✓ a verified feature whose tasks are all verified: its cards in Verified 1298ms
+     ✓ features in mixed statuses: each task in its own column, whatever its feature’s 1833ms
+     ✓ with workspaces: a tag in the bar, at a feature’s title, a bubble on a task 1450ms
+ ✓  qits-landing-app (chromium)  src/testing/browser/contrast.browser.spec.ts (7 tests) 5020ms
+   ✓ Colour contrast, light and dark (axe color-contrast) (7)
+     ✓ finds no contrast failure on a work board (In Progress, epic boards) 1061ms
+     ✓ finds no contrast failure on a work board (In Progress, inline) 538ms
+     ✓ finds no contrast failure on a release request awaiting approval 909ms
+     ✓ finds no contrast failure on a refolded release request’s commit graph 703ms
+     ✓ finds no contrast failure on the UI builder 545ms
+     ✓ finds no contrast failure on an agent’s conversation, the agents menu open 789ms
+     ✓ finds no contrast failure on a project’s setup, its theme radios 464ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/terminals/[id]/system-terminal.page.browser.spec.ts (11 tests) 29799ms
+   ✓ SystemTerminalPage (screenshots) (11)
+     ✓ shows the terminal, attached, with its output, and sends what is typed 3683ms
+     ✓ says a terminal that has ended is no longer running, with no socket 3254ms
+     ✓ marks the page as loading, then says the terminal cannot be read, with Retry 7080ms
+     ✓ shows a socket that cannot attach as closed, and attaches again on the button 4949ms
+     ✓ terminate-system-terminal containers: Terminate ends it and goes back to the containers 515ms
+     ✓ terminate-system-terminal nodes: without ?node= Terminate goes to the nodes 366ms
+     ✓ terminate-system-terminal refused: a failed Terminate says so and stays 6065ms
+     ✓ leave-system-terminal nodes: without ?node= the back link opens the nodes 3216ms
+ ✓  qits-landing-app (chromium)  src/app/routes/toggles/[slug]/toggle.page.browser.spec.ts (10 tests) 44217ms
+   ✓ TogglePage (screenshots) (10)
+     ✓ shows the ordered rules, the default last, and edits them in a draft 10902ms
+     ✓ edit-toggle-rules moved, removed: Down moves a rule, Remove drops it, in the draft 4332ms
+     ✓ back-to-toggles list: the back link opens the toggles 391ms
+     ✓ shows the last use by a deployed pact and links the open removal ticket 4799ms
+     ✓ says someone else changed the rules (409) and reloads them 5297ms
+     ✓ says changing rules needs qits:admin or the delivery desk (403) 2924ms
+     ✓ shows a 400 beside the rule it names 3778ms
+     ✓ says an undeclared slug is declared nowhere (404) 4363ms
+     ✓ adds a person picked by username, and names the subjects it knows (qits-2725) 4484ms
+     ✓ offers typing alone when the people cannot be listed (403) 2938ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/[store]/images/[image]/artifacts-image.page.browser.spec.ts (13 tests) 38491ms
+   ✓ ArtifactsImagePage (screenshots) (13)
+     ✓ shows an image’s counts and size, its tags and its manifests 4521ms
+     ✓ says a manifest no tag names is untagged, and counts them 4027ms
+     ✓ toggle-image-digests toggled: shows the digests whole, and shortened again 5439ms
+     ✓ says there is no such image when the repository holds none of it 4239ms
+     ✓ says so when the store holds no repository of that name 2863ms
+     ✓ says a repository of another type is not an image repository, linking its page 3893ms
+     ✓ marks the page as loading, then says it failed, with Retry 11164ms
+     ✓ keeps the page up when only the image row fails, saying the size is unknown 306ms
+     ✓ reads all three again on Refresh 547ms
+     ✓ leave-artifact-image back: the back link opens the repository’s page 707ms
+     ✓ leave-artifact-image repository: a non-image repository’s note opens its page 454ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/events/[id]/project-event.page.browser.spec.ts (9 tests) 35268ms
+   ✓ ProjectEventPage (screenshots) (9)
+     ✓ shows the event, its facts, its payload and its whole chain 5680ms
+     ✓ shows the chain from its start, with the release request it names 5994ms
+     ✓ says there is no such event in the project 5038ms
+     ✓ marks the page as loading, then says it failed, with Retry 9972ms
+     ✓ keeps the event on screen when its chain cannot be walked, with Retry 6003ms
+     ✓ leave-project-event back: "← Events" leads back to the Events page 716ms
+     ✓ open-related-project-event cause: the cause opens its page 644ms
+     ✓ open-related-project-event chain: an effect in the chain opens its page 661ms
+     ✓ open-project-event-subject releaseRequest: a request the event names opens its page 550ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/repository.page.browser.spec.ts (13 tests) 33495ms
+   ✓ RepositoryPage (screenshots) (13)
+     ✓ shows a service: its pages, its image and package, its docs site 7461ms
+     ✓ says a repository that released nothing has no artifact yet 6361ms
+     ✓ says reading artifacts needs a staff role, and keeps the rest 4991ms
+     ✓ says the project has no repository of an unknown name 5615ms
+     ✓ marks the page as loading 5268ms
+     ✓ open-repository-artifact image: an image opens its page below the repository 639ms
+     ✓ open-repository-artifact docsSite: a docs site opens its page below the repository 615ms
+     ✓ open-repository-pages contracts: Contracts opens the repository’s contracts 599ms
+     ✓ open-repository-artifact: contract-service’s eu.wohlben.qits:contract-service-client opens its page below the repository (maven) 388ms
+     ✓ contract-service: “Entities →” opens the repository’s page (open-repository-pages:entities) 505ms
+     ✓ open-repository-docs repository: “Docs →” opens the repository’s Docs page 327ms
+     ✓ open-repository-docs-category section: a docs category opens the Docs page at that section 379ms
+     ✓ leave-repository repositories: “← Components” goes back to the list 335ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/epic-card/epic-card.browser.spec.ts (15 tests) 9069ms
+   ✓ EpicCard (screenshots) (15)
+     ✓ ready-for-dev 510ms
+     ✓ implementing 626ms
+     ✓ implemented 623ms
+     ✓ verifying 602ms
+     ✓ a started feature and task: both in Implementing 619ms
+     ✓ several features with their tasks, in a mixed state: expanded, then collapsed 1473ms
+     ✓ collapsed with one started task: a single tile, in Implementing 933ms
+     ✓ collapsed without tasks: "No tasks", no tiles 706ms
+     ✓ a feature with tasks past the board: a tile at the bottom of its row’s gutter, on the title bar’s line 744ms
+     ✓ a feature whose tasks are all verified: no cards, its tile and its whole id 835ms
+     ✓ with workspaces: a tag in the lane, at a feature’s title, a bubble on a task 646ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/logs/observability-logs.page.browser.spec.ts (12 tests) 33670ms
+   ✓ ObservabilityLogsPage (screenshots) (12)
+     ✓ shows every service’s log lines merged, newest first, each naming its service 7542ms
+     ✓ narrows the stream to one service, in the URL, when a service is chosen 385ms
+     ✓ reads the logs again from WARN up when the level is WARN 364ms
+     ✓ reads the last hour’s logs when the time range is the last hour 413ms
+     ✓ reads one trace’s lines at ?traceId=, and Clear drops it (qits-2535) 5749ms
+     ✓ reads one error issue’s lines at ?fingerprint=, each linking its issue (qits-2538) 3655ms
+     ✓ open-log-error-issue issue: a line’s issue link opens its error issue’s page 353ms
+     ✓ open-telemetry-trace trace: a line’s trace id opens the trace at its own source 546ms
+     ✓ says no line matches when the buffer is empty 4444ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 9774ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/work.layout.browser.spec.ts (11 tests) 22565ms
+   ✓ WorkLayout (screenshots) (11)
+     ✓ shows the tabs in workflow order, each with its count, no Campaigns or Milestones, and marks the current one 7597ms
+     ✓ underlines the active tab’s li, including the gear, and not an inactive one 422ms
+     ✓ hides the counts while the work is loading 5147ms
+     ✓ keeps the tabs at the top while the page scrolls, and pins the page’s headings below them 2278ms
+     ✓ shows the tabs on a phone as a burger and the open page’s name with its count 1902ms
+     ✓ opens the list of the tabs from the burger on a phone, and closes it as one opens 3095ms
+     ✓ switch-work-tab schedule: the Schedule tab opens its page 373ms
+     ✓ switch-work-tab inProgress: the In Progress tab opens its page 525ms
+     ✓ switch-work-tab acceptance: the Acceptance tab opens its page 531ms
+     ✓ switch-work-tab archive: the Archive tab opens its page 406ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/errors/[fingerprint]/observability-error.page.browser.spec.ts (11 tests) 49984ms
+   ✓ ObservabilityErrorPage (screenshots) (11)
+     ✓ shows the issue: where, when, how often by the hour, and its sample 9399ms
+     ✓ dismiss-error-issue: Dismiss, confirmed, shows the issue DISMISSED 6826ms
+     ✓ says a refused dismissal needs qits:admin, beside the button 5677ms
+     ✓ open-error-issue-logs logs: Show log lines opens the Logs page at the fingerprint 664ms
+     ✓ open-error-issue-trace trace: Open trace opens the sample trace 633ms
+     ✓ says no ticket has been made from the issue yet 5593ms
+     ✓ open-error-issue-ticket open: a ticket opens its page 391ms
+     ✓ make-ticket-from-error-issue ticket: Make ticket opens the work form filled from the issue 439ms
+     ✓ reads the issue and its tickets again on Refresh 503ms
+     ✓ says no issue has the fingerprint on a 404 5894ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 13950ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/in-progress/work-in-progress.page.browser.spec.ts (10 tests) 50838ms
+   ✓ WorkInProgressPage (screenshots) (10)
+     ✓ draws each epic on the board with its own epic board, then one board for the tickets 13198ms
+     ✓ shows a verified feature in its epic board’s Verified column 6518ms
+     ✓ shows the work being worked on inline, and nothing before or after it 6882ms
+     ✓ nests an epic’s features and tasks in its lane inline, its verified feature off the board 4329ms
+     ✓ opens the view settings from the gear on the In Progress tab 3946ms
+     ✓ says that nothing is in progress 3773ms
+     ✓ says that the work could not be read 5745ms
+     ✓ stacks the board’s work inline within a phone’s width, every handle on screen 542ms
+     ✓ stacks the epic boards’ epics first on a phone, then the rest 437ms
+     ✓ shows that the work is loading 5454ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/builds/[stepRunId]/build-step.page.browser.spec.ts (10 tests) 35452ms
+   ✓ BuildStepPage (screenshots) (10)
+     ✓ shows a step next to run, why it waits, and Cancel 6430ms
+     ✓ shows a failed step, how it ended, the tail of its log, and Rerun 4033ms
+     ✓ cancel-release-step cancelled: Cancel, a reason, Confirm: the step ends cancelled 3208ms
+     ✓ cancel-release-step refused: the service’s 409 is shown 3560ms
+     ✓ rerun-release-step started: Rerun runs the pipeline again and says so 427ms
+     ✓ rerun-release-step refused: a 409 is said in words 4959ms
+     ✓ leave-release-step back: “← Builds” opens the Builds page 569ms
+     ✓ open-build-step-request request: the request’s id opens the request 556ms
+     ✓ says so when the project has no such step 3945ms
+     ✓ marks the page as loading, then says it failed, with Retry 7743ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/commit-graph/commit-graph.browser.spec.ts (6 tests) 4582ms
+   ✓ CommitGraphView (screenshots) (2)
+     ✓ draws one lane per line of history, merged at the fold 531ms
+     ✓ opens a row with the lanes running on beside it, and says which was pressed 729ms
+   ✓ CommitGraphView with lane headers (screenshots) (1)
+     ✓ heads each lane, cut to the column, with an empty lane for a branch without commits 920ms
+   ✓ CommitGraphView on a chain of folds (screenshots) (1)
+     ✓ pulls every source lane into the newest fold, earlier folds counted 696ms
+   ✓ CommitGraphView with work references (browser) (2)
+     ✓ opens the brief on hover: the id, its status, when it changed, its title 905ms
+     ✓ on a finger, a tap opens the brief without following the row or the link around it 785ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/docs/repository-docs.page.browser.spec.ts (11 tests) 34700ms
+   ✓ RepositoryDocsPage (screenshots) (11)
+     ✓ lists the sites the repository published, by section, whatever their names 6857ms
+     ✓ keeps one section alone at ?section= 4562ms
+     ✓ says a repository that published no site has none yet 3324ms
+     ✓ says the project has no repository of an unknown name, and shows no site 4193ms
+     ✓ marks the page as loading, then says it failed, with Retry 8619ms
+     ✓ open-docs-site open: a row opens the site’s reader in this app (qits-2337) 529ms
+     ✓ open-userflow-traces traces: the Userflows section opens the userflow traces (qits-3318) 4915ms
+     ✓ leave-repository-docs repository: “← <repo>” opens the repository’s page 639ms
+     ✓ leave-repository-docs repositories: an unknown name links the Repositories 605ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/[store]/docs/[site]/artifacts-docs-site.page.browser.spec.ts (11 tests) 37383ms
+   ✓ ArtifactsDocsSitePage (screenshots) (11)
+     ✓ shows a docs site’s version, with its files, size and where it came from 6920ms
+     ✓ shows two releases newest first, each published from its own commit 5149ms
+     ✓ says there is no such site when the read lists no versions 3628ms
+     ✓ says so when the store holds no repository of that name 4678ms
+     ✓ says a repository of another type is not a docs repository, linking its page 4417ms
+     ✓ marks the page as loading, then says it failed, with Retry 10772ms
+     ✓ read-artifact-docs-version read: a version opens in this app’s docs reader 428ms
+     ✓ leave-artifact-docs-site back: the back link opens the repository’s page 512ms
+     ✓ leave-artifact-docs-site repository: a non-docs repository’s note opens its page 439ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/work-list/work-list.browser.spec.ts (8 tests) 4890ms
+   ✓ WorkList (screenshots) (8)
+     ✓ the Backlog 476ms
+     ✓ Acceptance: verified work, the epic with its finish button, the ticket with its hint 500ms
+     ✓ the Archive: Done and Dropped mixed 667ms
+     ✓ an empty list says so 431ms
+     ✓ finishing a verified epic: the bubble, the Undo toast, the move to DONE 1592ms
+     ✓ Undo brings the epic back and sends nothing 857ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/metrics/observability-metrics.page.browser.spec.ts (8 tests) 34865ms
+   ✓ ObservabilityMetricsPage (screenshots) (8)
+     ✓ shows a source’s metrics, one card per name, each single series a figure 8284ms
+     ✓ reads no metrics before a source is chosen, then the chosen one’s 640ms
+     ✓ narrows the cards by name in the browser, without reading again 381ms
+     ✓ reads the sources and the metrics again on Refresh 488ms
+     ✓ offers Retry when the metrics could not be read 511ms
+     ✓ says nothing is buffered when the buffer is empty 5220ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 11215ms
+     ✓ graphs a metric’s history, each series by its type 8107ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/ui-builder/call-details/call-details.browser.spec.ts (7 tests) 4487ms
+   ✓ CallDetails (screenshots) (7)
+     ✓ open 935ms
+     ✓ column: the popover sticks out of the scrolling column whole, below the call 618ms
+     ✓ column: with the call at the column’s bottom, the popover opens above it, whole 382ms
+     ✓ closes on Escape, its call focused again, and on a click outside 887ms
+     ✓ open-call-contract state: the state’s name opens its page 481ms
+     ✓ open-call-contract entity: an entity’s ↗ opens its page 911ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/setup/project-setup.page.browser.spec.ts (11 tests) 49535ms
+   ✓ ProjectSetupPage (screenshots) (11)
+     ✓ names the project 6909ms
+     ✓ chooses the theme under Appearance, the only theme control with a project open 717ms
+     ✓ shows that the project is loading 6884ms
+     ✓ marks the page as failed to load when the projects could not be loaded 5749ms
+     ✓ marks the page as failed to load when no project has the slug 5818ms
+     ✓ open-orphaned-repositories orphans: Orphaned repositories opens its page 708ms
+     ✓ open-repository-create create: New repository opens the new repository form 372ms
+     ✓ reconcile-repositories reported: Reconcile from the wrapper reports each entry 7245ms
+     ✓ reconcile-repositories refused: a failed reconcile says so 7765ms
+     ✓ sync-backups: Sync backups says how many backups it scheduled 7152ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/deployments/requests/by-release/[repoId]/[version]/deployment-requests-by-release.page.browser.spec.ts (8 tests) 26717ms
+   ✓ DeploymentRequestsByReleasePage (screenshots) (8)
+     ✓ lists the main application’s request and its variant’s, each with its gate and deployment 9022ms
+     ✓ reads the requests again on Refresh 450ms
+     ✓ says why a release has none, and offers to look again 5395ms
+     ✓ follow-release-deployment-request request: one request opens its page in this one’s place 524ms
+     ✓ marks the page as loading, then says who may read deployment requests 9825ms
+     ✓ offers Retry when the read fails, and reads again 467ms
+     ✓ open-release-deployment-requests-row request: a row’s Open opens the request’s page 428ms
+     ✓ leave-release-deployment-requests list: “← Deployment requests” goes back to the list 571ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/create/work-create.page.browser.spec.ts (10 tests) 31290ms
+   ✓ WorkCreatePage (screenshots) (10)
+     ✓ is filled from an idea as a new EPIC 8268ms
+     ✓ is filled from an idea as a new TICKET 7574ms
+     ✓ create-work-item created: goes to the new ticket’s page 614ms
+     ✓ create-work-item refused: stays, with the service’s words 5422ms
+     ✓ cancel-work-create toIdea: goes back to the idea it was opened from 493ms
+     ✓ cancel-work-create toWork: goes to the project’s work 716ms
+     ✓ open-inspiring-idea open: the “Inspired by” link opens the idea 564ms
+     ✓ is filled from an error issue as a new bug ticket naming it 6975ms
+     ✓ create-work-item created: a ticket made from an error issue sends its errorIssue 381ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/release-requests/[requestId]/repository-release-request.page.browser.spec.ts (8 tests) 25343ms
+   ✓ RepositoryReleaseRequestPage (screenshots) (8)
+     ✓ keeps the repository’s sidebar and trail around the request 10346ms
+     ✓ leave-repository-release-request list: “← Release requests” opens the repository’s list 667ms
+     ✓ open-related-repository-release-request supersededBy: stays under the repository 425ms
+     ✓ open-related-repository-release-request queuedNext: “next:” stays under the repository 4191ms
+     ✓ open-related-repository-release-request queuedBehind: stays under the repository 4786ms
+     ✓ open-related-repository-release-request movedFrom: stays under the repository 4092ms
+     ✓ open-related-repository-release-request movedTo: stays under the repository 547ms
+ ✓  qits-landing-app (chromium)  src/app/layout/page-layout/page-layout.browser.spec.ts (10 tests) 2273ms
+   ✓ PageLayoutComponent (screenshots) (10)
+     ✓ draws a title, a single action and a group on one row 315ms
+     ✓ pins the actions below the top bar, and tells their height to the content 417ms
+     ✓ wraps a long title beside the actions before it moves 302ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/events/project-events.page.browser.spec.ts (8 tests) 22765ms
+   ✓ ProjectEventsPage (screenshots) (8)
+     ✓ lists the project’s events, newest first, with what each concerns 4891ms
+     ✓ narrows the list to a chosen type, and opens a row to the whole event 7700ms
+     ✓ says so when no event of the project matches 2387ms
+     ✓ marks the page as loading, then says it failed, with Retry 6280ms
+     ✓ open-project-event event: a row’s Open link opens the event’s page 412ms
+     ✓ open-project-event-subject releaseRequest: a request a row names opens its page 394ms
+     ✓ open-project-event-subject workItem: a work item a row names opens its page 448ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/[agentId]/agent.layout.browser.spec.ts (8 tests) 10419ms
+   ✓ AgentLayout (screenshots) (8)
+     ✓ shows the agent, its item, its workspace and its slot coming up 3326ms
+     ✓ open-agent-item open: the agent’s item opens the item’s page 510ms
+     ✓ open-agent-workspace open: the agent’s workspace opens the slot’s page 481ms
+     ✓ switch-agent-tab chat: the Chat tab opens 347ms
+     ✓ switch-agent-tab files: the Files tab opens 427ms
+     ✓ shows a refused discard in the service’s words, and offers force 2900ms
+     ✓ marks the agent as failed to load 2149ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/release-requests/release-menu/release-menu.browser.spec.ts (6 tests) 3898ms
+   ✓ ReleaseMenu (screenshots) (6)
+     ✓ is a closed lightning button with the pending count 408ms
+     ✓ lists the pending release requests with their lifecycle in a line 786ms
+     ✓ says so when nothing is pending 720ms
+     ✓ shows the spinner while the requests load 901ms
+     ✓ shows the error icon when the requests fail 850ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/traces/[traceId]/observability-trace.page.browser.spec.ts (9 tests) 14811ms
+   ✓ ObservabilityTracePage (screenshots) (9)
+     ✓ shows the recorded trace: the waterfall, the root’s detail and the logs 4144ms
+     ✓ shows an empty trace from its recording, after reading the store, without eviction 2347ms
+     ✓ reads nothing without a source, and says where to choose one 2384ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 4937ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/[store]/daemons/[daemon]/artifacts-daemon.page.browser.spec.ts (9 tests) 20027ms
+   ✓ ArtifactsDaemonPage (screenshots) (9)
+     ✓ shows a daemon’s versions, newest first, each with its size and digest 4115ms
+     ✓ says a daemon with no versions has none here, as an unknown one would 2528ms
+     ✓ says so when the store holds no repository of that name 2420ms
+     ✓ says a repository of another type is not a daemon repository, linking its page 2202ms
+     ✓ marks the page as loading, then says it failed, with Retry 5359ms
+     ✓ download-artifact-daemon started: a version fetches its bytes on the daemon wire 2670ms
+     ✓ leave-artifact-daemon repository: a non-daemon repository’s note opens its page 303ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/[id]/volumes/swarm-node-volumes.page.browser.spec.ts (8 tests) 16819ms
+   ✓ SwarmNodeVolumesPage (screenshots) (8)
+     ✓ lists the node’s volumes, the anonymous one hidden, the unused one marked 2741ms
+     ✓ toggle-anonymous-volumes toggled: shows the anonymous volume, kept in the address 2727ms
+     ✓ says a node holding no volumes holds none 2454ms
+     ✓ says only the node qits-system runs on can be read on a 409 NODE_REMOTE 2577ms
+     ✓ marks the tab as loading, then says the volumes cannot be read, with Retry 5756ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/release-requests/repository-release-requests.page.browser.spec.ts (17 tests) 15989ms
+   ✓ RepositoryReleaseRequestsPage (screenshots) (17)
+     ✓ lists every request by default, newest first, past released ones included 3628ms
+     ✓ asks for the open ones at ?state=open 2523ms
+     ✓ keeps the order work runs in, and shows each request’s place in the queue 2119ms
+     ✓ offers Withdraw on each open request, asking twice 2717ms
+     ✓ says when nothing matches the filter 2502ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/userflows/traces/userflow-traces.page.browser.spec.ts (8 tests) 9374ms
+   ✓ UserflowTracesPage (screenshots) (8)
+     ✓ lists the interactions and opens one’s trace: calls, events, reactions and their marks 3745ms
+     ✓ says a component with no UI interaction in a deployed pact has nothing to trace 2121ms
+     ✓ offers Retry when the traces could not be read 2590ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/[id]/swarm-node.layout.browser.spec.ts (11 tests) 16232ms
+   ✓ SwarmNodeLayout (screenshots) (11)
+     ✓ shows a node: its status, facts, labels and tasks, marked as this node 2460ms
+     ✓ says swarm runs no task on a node 2483ms
+     ✓ says there is no such node, and shows no tasks 2554ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5217ms
+     ✓ says reading the swarm needs an admin role on a 403 2325ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/requests/release-requests.page.browser.spec.ts (11 tests) 22022ms
+   ✓ ReleaseRequestsPage (screenshots) (11)
+     ✓ lists every request with its state, gates and facts 5202ms
+     ✓ links the request a queued one waits behind 2694ms
+     ✓ rings a request that needs a person, with a link to that check 2895ms
+     ✓ links the work item a request’s item names 2629ms
+     ✓ says so when the project has none 2505ms
+     ✓ marks the page as loading, then says it failed, with Retry 5148ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/markdown/markdown.browser.spec.ts (6 tests) 2215ms
+   ✓ Markdown (screenshots) (2)
+     ✓ draws every part 339ms
+     ✓ keeps every part inside a narrow column 366ms
+   ✓ Markdown with work references (browser) (4)
+     ✓ opens a description's brief on hover: the id, its status, when it changed, its title 485ms
+     ✓ on a finger, a tap opens a comment's brief without following anything 666ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/bumps/[bumpId]/repository-bump.page.browser.spec.ts (9 tests) 16431ms
+   ✓ RepositoryBumpPage (screenshots) (9)
+     ✓ shows a bump that sent a change and was released 3283ms
+     ✓ shows a bump that changed nothing: its sentence plain, no changes, its run 2530ms
+     ✓ shows a failed bump: its message as an alert, its failure and both runs 2752ms
+     ✓ says there is no such bump 2265ms
+     ✓ marks the page as loading, then says a refusal needs a staff role 4900ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/adoption/[version]/repository-adoption.page.browser.spec.ts (8 tests) 16884ms
+   ✓ RepositoryAdoptionPage (screenshots) (8)
+     ✓ shows a release both its downstream repositories are still waiting for 3536ms
+     ✓ shows a release some consumers adopted, one repository reached from two 2630ms
+     ✓ says a release nobody consumes reached no repository 2551ms
+     ✓ marks the page as loading, then says a refusal needs a staff role 5198ms
+     ✓ says a failed read could not be read, and Retry reads it again 2601ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/traces/observability-traces.page.browser.spec.ts (7 tests) 12031ms
+   ✓ ObservabilityTracesPage (screenshots) (7)
+     ✓ shows a source’s traces newest first, grouped by path 3798ms
+     ✓ open-telemetry-trace trace: a trace’s id opens the trace at the same source 328ms
+     ✓ says nothing is buffered when the buffer is empty 2329ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 5033ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/acceptance/work-acceptance.page.browser.spec.ts (8 tests) 17843ms
+   ✓ WorkAcceptancePage (screenshots) (8)
+     ✓ shows the verified work, the epic with its finish button, the ticket with its hint 3405ms
+     ✓ says how each verified ticket’s wrapper closing stands 2649ms
+     ✓ says so when nothing waits to be accepted 2225ms
+     ✓ leaves out the verified feature of an epic still on its board, with epic boards 2139ms
+     ✓ lists the verified feature under its epic, inline 2261ms
+     ✓ says that the work could not be read 2233ms
+     ✓ shows that the work is loading 2786ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/[agentId]/terminal/agent-terminal.page.browser.spec.ts (4 tests) 11844ms
+   ✓ AgentTerminalPage (screenshots) (4)
+     ✓ shows the agent’s terminal, attached, with its output 4094ms
+     ✓ shows a socket that cannot attach as closed, with a way to try again 2979ms
+     ✓ shows the link to the workspace’s page below the screen 4172ms
+     ✓ open-terminal-workspace workspace: the link opens the workspace’s page 588ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/depends-on/repository-depends-on.page.browser.spec.ts (8 tests) 16938ms
+   ✓ RepositoryDependsOnPage (screenshots) (8)
+     ✓ shows a repository’s pins and recent bumps 4096ms
+     ✓ says pins and bumps are empty for a repository with nothing pinned 2460ms
+     ✓ says there is no such repository, and nothing else 2538ms
+     ✓ marks the page as loading, then says a refusal needs a staff role 6944ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/deployments/requests/[requestId]/deployment-request.page.browser.spec.ts (7 tests) 13178ms
+   ✓ DeploymentRequestPage (screenshots) (7)
+     ✓ shows a deployed version running in its tier, its gate and its deployment 4200ms
+     ✓ offers Approve and Decline on a held request, which queued no deployment 3444ms
+     ✓ marks the page as loading, then says who may read deployment requests 4812ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/project-agents.page.browser.spec.ts (4 tests) 10175ms
+   ✓ ProjectAgentsPage (screenshots) (4)
+     ✓ lists the project’s agents, with what each waits on and needs a person, and its slots 5276ms
+     ✓ marks the page as loading, then as failed to load 4394ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/agents/agent-dialog/agent-dialog.browser.spec.ts (4 tests) 2024ms
+   ✓ AgentDialog (screenshots) (4)
+     ✓ shows the agent idle, its terminal attached with its output 422ms
+     ✓ disables Insert page context while the page’s own context is still loading (qits-2545) 400ms
+     ✓ shows the agent starting, without a terminal, as its state event says 699ms
+     ✓ shows the desk’s dialog, its terminal attached, with no page context to insert 501ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/popover/popover.browser.spec.ts (9 tests) 2882ms
+   ✓ Popover (screenshots) (3)
+     ✓ draws closed 305ms
+     ✓ opens on hover, at either edge 733ms
+     ✓ opens on keyboard focus, and Escape closes it 352ms
+   ✓ Popover with tapToOpen (browser) (3)
+     ✓ opens on a tap without following the link, closes on a second tap or a tap outside 565ms
+     ✓ follows the link inside the panel 343ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/agents/agent-status/agent-status.browser.spec.ts (8 tests) 1627ms
+   ✓ AgentStatus (screenshots) (8)
+     ✓ needing-attention 676ms
+     ✓ overdue-on-a-request 350ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/epic-list-item/epic-list-item.browser.spec.ts (13 tests) 3528ms
+   ✓ EpicListItem (screenshots) (13)
+     ✓ reported 335ms
+     ✓ verified 333ms
+     ✓ done 317ms
+     ✓ dropped 316ms
+     ✓ draws the drag handle on a REPORTED task in the Backlog, not on its context 368ms
+     ✓ a VERIFIED epic whose tasks are still on the board: expanded, then collapsed 783ms
+     ✓ every task implemented (DONE): collapsed, then expanded 700ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/entities/[entity]/entity.page.browser.spec.ts (9 tests) 12915ms
+   ✓ EntityPage (screenshots) (9)
+     ✓ shows a domain entity’s DTOs and operations 2934ms
+     ✓ shows why a technical entity is one 1965ms
+     ✓ says so for a class the map does not list 2133ms
+     ✓ links the entity a projection projects 2183ms
+     ✓ open-entity-relation projectionOf: a projection opens the entity it projects 375ms
+     ✓ links the states recording an operation that hands the entity out 2357ms
+     ✓ open-entity-relation recordedIn: a recording state opens its page 377ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/code/repository-code.page.browser.spec.ts (8 tests) 15249ms
+   ✓ RepositoryCodePage (screenshots) (8)
+     ✓ shows the tree at the default branch, with the branches and tags to pick 3400ms
+     ✓ shows a file with its marked lines, its directory open 2475ms
+     ✓ says a rev that does not exist, with a way to the default branch 2649ms
+     ✓ says the project has no repository of an unknown name 2405ms
+     ✓ marks the page as loading 3211ms
+     ✓ pick-code-rev rev: the Rev select shows the tree at another branch 304ms
+     ✓ open-code-file file: a file in the tree opens it at the same rev 458ms
+     ✓ open-repository-commits commits: Commits opens the branch’s commits 343ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/[id]/images/swarm-node-images.page.browser.spec.ts (6 tests) 14359ms
+   ✓ SwarmNodeImagesPage (screenshots) (6)
+     ✓ lists the node’s images, each with its short id, date, size and use 2380ms
+     ✓ says a node holding no images holds none 2368ms
+     ✓ says a node qits-system does not run on cannot be read, with no Retry 2384ms
+     ✓ marks the tab as loading, then says the images cannot be read, with Retry 5482ms
+     ✓ reads the images again after a deployment went live 1557ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/projects/project-card/project-card.browser.spec.ts (9 tests) 3431ms
+   ✓ ProjectCard (screenshots) (9)
+     ✓ starts collapsed, with a button to show the languages 347ms
+     ✓ shows the component count and the lines of counted repositories 414ms
+     ✓ shows the counted repositories of a list where some were never counted 400ms
+     ✓ shows the older count of a repository whose tip is not counted yet 400ms
+     ✓ shows that lines are being counted when none is counted yet 400ms
+     ✓ shows no lines for repositories without a commit, and no work 400ms
+     ✓ shows that it is loading 498ms
+     ✓ marks the work, components and lines as failed to load 483ms
+ ✓  qits-landing-app (chromium)  src/app/routes/auth-callback.page.browser.spec.ts (8 tests) 6142ms
+   ✓ QitsAuthCallbackPage (screenshots) (7)
+     ✓ shows that the visitor is being signed in 906ms
+     ✓ sign-in failed: stays and shows that the sign-in failed: refused 934ms
+     ✓ sign-in failed: stays and shows that the sign-in failed: unknown-state 967ms
+     ✓ sign-in failed: stays and shows that the sign-in failed: no-code 1099ms
+     ✓ sign-in failed: stays and shows that the sign-in failed: not-swapped 1134ms
+     ✓ sign-in failed: stays and shows that the sign-in failed: unavailable 949ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/workspaces/[slotId]/workspace-slot.page.browser.spec.ts (5 tests) 15044ms
+   ✓ WorkspaceSlotPage (screenshots) (5)
+     ✓ shows the slot’s status strip and the agents it hosts 3612ms
+     ✓ names the agents a stop affects before it is confirmed 2861ms
+     ✓ says nobody signed the container’s harness in, and offers the sign-in terminal 3099ms
+     ✓ lists the plugins on the shared agent home 2818ms
+     ✓ says a slot that answers 404 is gone 2647ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/[id]/networks/swarm-node-networks.page.browser.spec.ts (6 tests) 15005ms
+   ✓ SwarmNodeNetworksPage (screenshots) (6)
+     ✓ lists the node’s networks, the tab current 2728ms
+     ✓ says a node listing no networks lists none 2900ms
+     ✓ says another node cannot be read on a 409, never a failure 2690ms
+     ✓ marks the tab as loading, then says the networks cannot be read, with Retry 6184ms
+     ✓ reads the networks again on Refresh 305ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/dependents/repository-dependents.page.browser.spec.ts (6 tests) 14098ms
+   ✓ RepositoryDependentsPage (screenshots) (6)
+     ✓ shows who embeds the repository, what is downstream and how far its releases got 4409ms
+     ✓ says each section is empty for a repository nothing embeds and with no release 2765ms
+     ✓ marks the page as loading, then says a refusal needs a staff role 6013ms
+     ✓ open-repository-depends-on repository: a dependent opens its own Depends on 301ms
+     ✓ open-repository-adoption release: a release opens its adoption page 315ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/services/swarm-services.page.browser.spec.ts (7 tests) 12787ms
+   ✓ SwarmServicesPage (screenshots) (7)
+     ✓ lists the swarm’s services, each with its state 2619ms
+     ✓ says an empty swarm runs no services 2680ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5432ms
+     ✓ reads the services again after a deployment went live 1502ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/project-repositories.page.browser.spec.ts (6 tests) 15679ms
+   ✓ ProjectRepositoriesPage (screenshots) (6)
+     ✓ lays the repositories out like the wrapper 3999ms
+     ✓ lists every row outside the wrapper when the project has none, a nameless one too 2699ms
+     ✓ shows a card’s clone URL, backup URL and main branch when opened 2759ms
+     ✓ marks the page as loading, then as failed to load 5604ms
+     ✓ open-repository page: a card’s name opens the repository’s page (qits-2478) 333ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/configs/[id]/swarm-config.page.browser.spec.ts (8 tests) 19301ms
+   ✓ SwarmConfigPage (screenshots) (8)
+     ✓ shows a config: its id, instants, label and data verbatim 2478ms
+     ✓ says a config holding no data is empty 2335ms
+     ✓ says a config holding binary data does, never that it is empty 2753ms
+     ✓ says there is no such config 2645ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5954ms
+     ✓ says reading the swarm needs an admin role on a 403 2749ms
+ ❯  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/[agentId]/chat/agent-chat.page.browser.spec.ts (3 tests | 1 failed) 8546ms
+   ❯ AgentChatPage (screenshots) (3)
+     ✓ shows a running agent’s transcript and its restored prompt draft 4736ms
+     × picked-reference: a pick from the Files tab, under the prompt 3481ms
+     ✓ open-picked-reference files: a pick’s ↗ opens its lines in the Files tab 325ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/secrets/swarm-secrets.page.browser.spec.ts (6 tests) 13605ms
+   ✓ SwarmSecretsPage (screenshots) (6)
+     ✓ lists the swarm’s secrets, each with the services using it, and no value 3101ms
+     ✓ says a swarm holding no secrets holds none 3076ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5652ms
+     ✓ reads the secrets again after a deployment went live 1509ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/contracts/[state]/contract-state.page.browser.spec.ts (7 tests) 9372ms
+   ✓ ContractStatePage (screenshots) (7)
+     ✓ names the bundle and says so when its golden masters cannot be read 2380ms
+     ✓ says so when no contracts bundle is published for the repository 2300ms
+     ✓ links each dependency to its state, in its own repository 3519ms
+     ✓ open-state-dependency dependency: a dependency opens the state in its repository 426ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/services/[id]/swarm-service.page.browser.spec.ts (7 tests) 17389ms
+   ✓ SwarmServicePage (screenshots) (7)
+     ✓ shows a service: its facts, rollout, keys, labels, mounts, networks and tasks 3071ms
+     ✓ says swarm has placed no task for a service 2681ms
+     ✓ says there is no such service 2654ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5832ms
+     ✓ says reading the swarm needs an admin role on a 403 2699ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/detail/[id]/refinement/refinement-room.page.browser.spec.ts (11 tests) 22911ms
+   ✓ RefinementRoomPage (screenshots) (11)
+     ✓ shows the room’s item, its moves and the project’s rooms 3604ms
+     ✓ shows the session tab 2727ms
+     ✓ shows the chat tab 2799ms
+     ✓ shows the dossier tab 2614ms
+     ✓ shows the sketch tab 2686ms
+     ✓ shows the designs tab 2585ms
+     ✓ opens a design in its frame 2814ms
+     ✓ offers Start refining for an item with no room 2231ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/deployments/requests/deployment-requests.page.browser.spec.ts (7 tests) 11599ms
+   ✓ DeploymentRequestsPage (screenshots) (7)
+     ✓ splits the requests into pending and completed, each row with its gate and deployment 3652ms
+     ✓ says once that there are none when the project has no deployment requests 2409ms
+     ✓ marks the page as loading, then says who may read deployment requests 4816ms
+     ✓ open-deployment-request request: a row’s Open opens the request’s page 313ms
+ ✓  qits-landing-app (chromium)  src/app/app.routes.browser.spec.ts (2 tests) 36ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/schedule/work-schedule.page.browser.spec.ts (5 tests) 13036ms
+   ✓ WorkSchedulePage (screenshots) (5)
+     ✓ lists the refined work to schedule and the scheduled work, each with its criteria 4637ms
+     ✓ shows the service’s refusal under an item it would not schedule 3009ms
+     ✓ says so when nothing waits to be scheduled 2303ms
+     ✓ shows that the work is loading 2831ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/configs/swarm-configs.page.browser.spec.ts (6 tests) 11055ms
+   ✓ SwarmConfigsPage (screenshots) (6)
+     ✓ lists the swarm’s configs with their labels and docker’s dates 2665ms
+     ✓ says the swarm holds no configs 2683ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5250ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/artifacts/repository-artifacts.page.browser.spec.ts (8 tests) 8627ms
+   ✓ RepositoryArtifactsPage (screenshots) (8)
+     ✓ lists what the repository publishes, with the repository sidebar open 3229ms
+     ✓ lists a frontend’s npm package and its routes site 2209ms
+     ✓ lists a daemon’s daemon artifact 2116ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/ideas/project-ideas.page.browser.spec.ts (6 tests) 14380ms
+   ✓ ProjectIdeasPage (screenshots) (6)
+     ✓ lists the ideas with their status 3512ms
+     ✓ nests an enabled idea under the idea enabling it, in the tree view 2566ms
+     ✓ shows a filtered-out enabler dimmed above its shown child, in the tree view 2482ms
+     ✓ marks the page as loading, then says it failed, with Retry 5375ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/ticket-card/ticket-card.browser.spec.ts (9 tests) 2645ms
+   ✓ TicketCard (screenshots) (9)
+     ✓ ready-for-dev 323ms
+     ✓ implementing 333ms
+     ✓ implemented 334ms
+     ✓ verifying 347ms
+     ✓ needs 353ms
+     ✓ workspace 367ms
+     ✓ lists its unmet needs on hover 417ms
+ ✓  qits-landing-app (chromium)  src/app/app.config.browser.spec.ts (2 tests) 172ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/ideas/detail/[ideaId]/idea.page.browser.spec.ts (9 tests) 9314ms
+   ✓ IdeaPage (screenshots) (9)
+     ✓ shows the idea, what it enables and the work it inspired 3259ms
+     ✓ links the idea enabling it, and says it is archived 2416ms
+     ✓ asks for a reason before it archives 2220ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/errors/observability-errors.page.browser.spec.ts (7 tests) 10140ms
+   ✓ ObservabilityErrorsPage (screenshots) (7)
+     ✓ lists the open error issues, each titled by its exception or message 3508ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 5754ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/kanban-board/kanban-board.browser.spec.ts (5 tests) 2507ms
+   ✓ KanbanBoard (screenshots) (5)
+     ✓ a board with work in every status: Ready for Dev, Implementing, Implemented, Verifying 741ms
+     ✓ a board with an epic’s features and tasks 515ms
+     ✓ highlights the card the text selection is in 1072ms
+ ✓  qits-landing-app (chromium)  src/app/routes/network-access/network-access.page.browser.spec.ts (5 tests) 15592ms
+   ✓ NetworkAccessPage (screenshots) (5)
+     ✓ lists the peers, the private edge and the connect line 2663ms
+     ✓ says no private edge has announced itself 2498ms
+     ✓ offers Add device with a name typed 3251ms
+     ✓ shows a new device’s config once, as a QR code, a file and its text 3951ms
+     ✓ shows the service’s words when it refuses a device 3226ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/artifacts/sbom-status/sbom-status.browser.spec.ts (3 tests) 922ms
+   ✓ SbomStatus (screenshots) (3)
+     ✓ statuses 318ms
+     ✓ reread-artifact-sbom queued: a re-read is queued and the versions read again 301ms
+ ✓  qits-landing-app (chromium)  src/app/routes/system/swarm/nodes/swarm-nodes.page.browser.spec.ts (6 tests) 10646ms
+   ✓ SwarmNodesPage (screenshots) (6)
+     ✓ lists the swarm’s nodes, the one qits-system runs on marked 2724ms
+     ✓ says the swarm manager lists no nodes 2414ms
+     ✓ marks the page as loading, then says the swarm cannot be read, with Retry 5064ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/ticket-list-item/ticket-list-item.browser.spec.ts (10 tests) 2266ms
+   ✓ TicketListItem (screenshots) (10)
+     ✓ reported 311ms
+     ✓ verified 350ms
+     ✓ done 333ms
+     ✓ dropped 350ms
+     ✓ needs 317ms
+     ✓ closing-request 333ms
+ ✓  qits-landing-app (chromium)  src/app/routes/mirror/repositories/mirror-repositories.page.browser.spec.ts (5 tests) 9670ms
+   ✓ MirrorRepositoriesPage (screenshots) (5)
+     ✓ lists every cache root, maven and npm included, in the server’s order 2504ms
+     ✓ says a mirror holding no cache root holds none 2214ms
+     ✓ marks the page as loading, then says the caches cannot be read, with Retry 4652ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/repositories/repository-card/repository-card.browser.spec.ts (4 tests) 1696ms
+   ✓ RepositoryCard (screenshots) (4)
+     ✓ facts 689ms
+     ✓ opened: the expandable section opens above the bottom badges 784ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/ideas/detail/[ideaId]/edit/idea-edit.page.browser.spec.ts (5 tests) 6527ms
+   ✓ IdeaEditPage (screenshots) (5)
+     ✓ edit-idea refused: a refused Save keeps the form, with the service’s words 2647ms
+     ✓ fills the form with the idea and counts its description 3221ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/desk/project-desk.page.browser.spec.ts (6 tests) 11952ms
+   ✓ ProjectDeskPage (screenshots) (6)
+     ✓ lists a message with its badge, times, and each line’s source, item and cause 3540ms
+     ✓ links a line that names a comment to that comment 2467ms
+     ✓ marks the page as loading, then says it failed, with Retry 5121ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/setup/create-repository/create-repository.page.browser.spec.ts (4 tests) 6312ms
+   ✓ CreateRepositoryPage (screenshots) (4)
+     ✓ offers both ways to add a repository, and previews where it is mounted 3380ms
+     ✓ create-repository refused: keeps the form and shows the service’s reason 2505ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/[agentId]/files/agent-files.page.browser.spec.ts (2 tests) 7047ms
+   ✓ AgentFilesPage (screenshots) (2)
+     ✓ shows the tree and an open file, with its test linked and lines picked 4261ms
+     ✓ shows a gitignored directory opened, dimmed, with a name search on 2781ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/dropdown/dropdown.browser.spec.ts (5 tests) 1128ms
+   ✓ Dropdown (screenshots) (1)
+     ✓ draws closed and open 636ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/contracts/contracts.page.browser.spec.ts (6 tests) 10812ms
+   ✓ ContractsPage (screenshots) (6)
+     ✓ lists the states the bundle records, each linking its page 3462ms
+     ✓ names the bundle and says so when its golden masters cannot be read 2292ms
+     ✓ says so when no contracts bundle is published for the repository 2200ms
+     ✓ marks the page as failed when the docs store cannot be read 2267ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/maintenance/bumps-menu/bumps-menu.browser.spec.ts (5 tests) 2210ms
+   ✓ BumpsMenu (screenshots) (5)
+     ✓ lists the pending version bumps 435ms
+     ✓ open-menu-bump bump: links each bump to its page in the open project 401ms
+     ✓ says so when there are none 348ms
+     ✓ shows the spinner while loading, and the error icon when the list fails 733ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/commits/repository-commits.page.browser.spec.ts (5 tests) 6972ms
+   ✓ RepositoryCommitsPage (screenshots) (5)
+     ✓ lists the branch’s commits not yet on its parent 3415ms
+     ✓ marks the page as loading 2655ms
+     ✓ open-repository-commit commit: a commit opens its page, remembering the branch 320ms
+     ✓ open-repository-code files: Files opens the Code page at the branch 319ms
+ ✓  qits-landing-app (chromium)  src/app/routes/toggles/toggles.page.browser.spec.ts (4 tests) 9872ms
+   ✓ TogglesPage (screenshots) (4)
+     ✓ lists the declared toggles with their rules in brief, and creates none 2253ms
+     ✓ shows when a deployed pact last used a toggle, and links its removal ticket 2437ms
+     ✓ marks the page as loading, then says the toggles cannot be read, with Retry 4979ms
+ ✓  qits-landing-app (chromium)  src/app/routes/mirror/upstreams/mirror-upstreams.page.browser.spec.ts (4 tests) 10296ms
+   ✓ MirrorUpstreamsPage (screenshots) (4)
+     ✓ lists the registries the mirror fronts, in the server’s order 2564ms
+     ✓ says a mirror fronting no registry fronts none 2430ms
+     ✓ marks the page as loading, then says the upstreams cannot be read, with Retry 5158ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/rules/observability-rules.page.browser.spec.ts (4 tests) 8752ms
+   ✓ ObservabilityRulesPage (screenshots) (4)
+     ✓ lists the project’s rules, what is not OK first 3576ms
+     ✓ marks the page as loading, then says a refusal needs qits:admin 4852ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/detail/[id]/agent/work-agent.layout.browser.spec.ts (6 tests) 3907ms
+   ✓ WorkAgentLayout (screenshots) (6)
+     ✓ waits for the item’s agents 2704ms
+ ✓  qits-landing-app (chromium)  src/app/routes/events/events.page.browser.spec.ts (3 tests) 12628ms
+   ✓ EventsPage (screenshots) (3)
+     ✓ lists the newest events of every project, linking none 5158ms
+     ✓ says so when no event matches 2334ms
+     ✓ marks the page as loading, then says it failed, with Retry 5132ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/builds/project-builds.page.browser.spec.ts (5 tests) 9116ms
+   ✓ ProjectBuildsPage (screenshots) (5)
+     ✓ shows what runs, what runs next and why, what waits, and what finished 3711ms
+     ✓ marks the page as loading, then says it failed, with Retry 4849ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/commits/[sha]/repository-commit.page.browser.spec.ts (4 tests) 8063ms
+   ✓ RepositoryCommitPage (screenshots) (4)
+     ✓ shows the files the commit changes and the chosen file’s patch 4163ms
+     ✓ marks the page as loading 3246ms
+     ✓ open-repository-commits commits: Commits goes back to the branch the reader came from 307ms
+     ✓ open-repository-code commit: Browse this commit opens the Code page at the commit 342ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/ideas/create/idea-create.page.browser.spec.ts (4 tests) 6463ms
+   ✓ IdeaCreatePage (screenshots) (4)
+     ✓ shows the shell’s menus over the form (qits-2225) 1038ms
+     ✓ shows the form with its counts, and the service’s refusal 4897ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/desk/open-issues/open-issues.browser.spec.ts (2 tests) 435ms
+   ✓ OpenIssues (screenshots) (2)
+     ✓ lists an open issue, its id linking its page 346ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/tag-link/tag-link.browser.spec.ts (2 tests) 579ms
+ ✓  qits-landing-app (chromium)  src/app/routes/agent-configuration/surfaces/[surface]/agent-surface.page.browser.spec.ts (5 tests) 8220ms
+   ✓ AgentSurfacePage (screenshots) (5)
+     ✓ names the surface and says its settings are for administrators 2627ms
+     ✓ marks the page as loading, then offers Retry when the read fails 5049ms
+ ✓  qits-landing-app (chromium)  src/app/routes/agent-configuration/agent-configuration.page.browser.spec.ts (4 tests) 8022ms
+   ✓ AgentConfigurationPage (screenshots) (4)
+     ✓ says the settings are for administrators, and lists the known surfaces by name 2561ms
+     ✓ marks the page as loading, then offers Retry when the read fails 5118ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/observability/rules/[repositoryId]/[ruleId]/observability-rule.page.browser.spec.ts (2 tests) 3638ms
+   ✓ ObservabilityRulePage (screenshots) (2)
+     ✓ shows the rule, its value over time against WARN and CRIT, and its transitions 3477ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/project-picker.page.browser.spec.ts (4 tests) 10133ms
+   ✓ ProjectPickerPage (screenshots) (4)
+     ✓ shows that the projects are loading 2680ms
+     ✓ shows one card per project 2550ms
+     ✓ says so when there are no projects 2383ms
+     ✓ marks the list as failed to load when the projects could not be loaded 2517ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/ideas/work-inspiration/work-inspiration.browser.spec.ts (2 tests) 478ms
+   ✓ WorkInspiration (screenshots) (2)
+     ✓ inspired-by 384ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/system/nodes-menu/nodes-menu.browser.spec.ts (3 tests) 2223ms
+   ✓ NodesMenu (screenshots) (3)
+     ✓ rings the icon with the busiest node’s CPU, closed 502ms
+     ✓ shows each node’s CPU, memory, storage and leases, open 551ms
+     ✓ shows the spinner while loading, and the error icon when the read fails 1166ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/action-button/action-button.browser.spec.ts (6 tests) 2677ms
+   ✓ ActionButton (screenshots) (6)
+     ✓ draws a hovered button 1067ms
+     ✓ draws the keyboard focus ring above its joined neighbours 367ms
+     ✓ with details (3)
+       ✓ opens on hover, below the button and lined up with its right edge 383ms
+       ✓ opens on keyboard focus, above the joined neighbour 317ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/components/[repo]/entities/entities.page.browser.spec.ts (3 tests) 5735ms
+   ✓ EntitiesPage (screenshots) (3)
+     ✓ lists the entities grouped by marking 3266ms
+     ✓ says so when no contracts bundle is published for the repository 2190ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/work-needs/work-needs-panel.browser.spec.ts (3 tests) 1079ms
+   ✓ WorkNeedsPanel (screenshots) (3)
+     ✓ a need not met: the item linked, the status it needs, where it is now 325ms
+     ✓ an item that needs nothing 383ms
+     ✓ adding a need: the item and the status to pick 367ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/setup/orphaned-repositories/orphaned-repositories.page.browser.spec.ts (3 tests) 8378ms
+   ✓ OrphanedRepositoriesPage (screenshots) (3)
+     ✓ lists the stored repositories no project names 3414ms
+     ✓ marks the page as loading 2701ms
+     ✓ says the stored repositories could not be read 2253ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/project.page.browser.spec.ts (4 tests) 10417ms
+   ✓ ProjectPage (screenshots) (4)
+     ✓ names the project 3315ms
+     ✓ shows that the project is loading 2647ms
+     ✓ marks the page as failed to load when the projects could not be loaded 2299ms
+     ✓ marks the page as failed to load when no project has the slug 2151ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/work-ref/work-ref.browser.spec.ts (4 tests) 1013ms
+   ✓ WorkRef (screenshots) (4)
+     ✓ tag 343ms
+     ✓ preview 450ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/docs/read/[site]/docs-read-redirect.page.browser.spec.ts (3 tests) 3585ms
+   ✓ DocsReadRedirectPage (screenshots) (3)
+     ✓ says a site no repository published has no page, and links the Repositories 3161ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/events/notifications-menu/notifications-menu.browser.spec.ts (4 tests) 1946ms
+   ✓ NotificationsMenu (screenshots) (4)
+     ✓ is a speech bubble, closed 342ms
+     ✓ lists the newest events 435ms
+     ✓ says so when there are none 382ms
+     ✓ shows the spinner while loading, and the error icon when the list fails 784ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/workspaces/agent-row/agent-row.browser.spec.ts (2 tests) 566ms
+   ✓ AgentRow (screenshots) (2)
+     ✓ rows 403ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/maintenance/bumps/[bumpId]/bump-redirect.page.browser.spec.ts (2 tests) 3856ms
+   ✓ BumpRedirectPage (screenshots) (2)
+     ✓ says an unknown bump has no page, and links the Components 3676ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/archive/work-archive.page.browser.spec.ts (4 tests) 11164ms
+   ✓ WorkArchivePage (screenshots) (4)
+     ✓ shows the work in a final state 3364ms
+     ✓ says so when nothing is archived 2430ms
+     ✓ shows that the work is loading 2996ms
+     ✓ marks the work as failed to load 2371ms
+ ✓  qits-landing-app (chromium)  src/app/routes/agent-configuration/mcp-catalog/agent-mcp-catalog.page.browser.spec.ts (3 tests) 8278ms
+   ✓ AgentMcpCatalogPage (screenshots) (3)
+     ✓ says the catalog is for administrators 2635ms
+     ✓ marks the page as loading, then offers Retry when the read fails 5416ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/repositories/repository-pages/repository-pages.browser.spec.ts (2 tests) 446ms
+   ✓ RepositoryPages (screenshots) (2)
+     ✓ linked 373ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/terminal-screen/terminal-screen.browser.spec.ts (2 tests) 422ms
+   ✓ TerminalScreen (screenshots) (2)
+     ✓ draws the session in xterm.js, fitted to its box 351ms
+ ✓  qits-landing-app (chromium)  src/app/routes/agent-configuration/surfaces/[surface]/skills/agent-surface-skills.page.browser.spec.ts (2 tests) 2427ms
+   ✓ AgentSurfaceSkillsPage (screenshots) (2)
+     ✓ says skills and subagents are not built yet 2276ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/list/list.browser.spec.ts (1 test) 351ms
+   ✓ List (screenshots) (1)
+     ✓ draws lanes, rows and cards like the board, without its columns 348ms
+ ✓  qits-landing-app (chromium)  src/app/routes/root.page.browser.spec.ts (1 test) 162ms
+ ✓  qits-landing-app (chromium)  src/app/routes/projects/[slug]/work/refinement/work-refinement.page.browser.spec.ts (3 tests) 7858ms
+   ✓ WorkRefinementPage (screenshots) (3)
+     ✓ shows the work not refined yet 3256ms
+     ✓ says so when nothing waits for refinement 2080ms
+     ✓ shows that the work is loading 2519ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/change-list/change-list.browser.spec.ts (1 test) 282ms
+ ✓  qits-landing-app (chromium)  src/app/patterns/work/work-needs/work-needs-badge.browser.spec.ts (2 tests) 615ms
+   ✓ WorkNeedsBadge (screenshots) (2)
+     ✓ one need not met 311ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/image-diff/image-diff.browser.spec.ts (1 test) 2429ms
+   ✓ ImageDiff (screenshots) (1)
+     ✓ draws added, modified, failed and loading sides 2426ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/floating/teardown.browser.spec.ts (2 tests) 80ms
+ ✓  qits-landing-app (chromium)  src/app/routes/idp/devices/idp-devices.page.browser.spec.ts (1 test) 2515ms
+   ✓ IdpDevicesPage (screenshots) (1)
+     ✓ shows the idp’s devices page in a frame filling the main slot 2511ms
+ ✓  qits-landing-app (chromium)  src/app/routes/idp/clients/idp-clients.page.browser.spec.ts (1 test) 2708ms
+   ✓ IdpClientsPage (screenshots) (1)
+     ✓ shows the idp’s clients page in a frame filling the main slot 2703ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/test-results/test-results.browser.spec.ts (1 test) 340ms
+   ✓ TestResultsView (screenshots) (1)
+     ✓ shows the totals, the failing test first with its place, then the suites 336ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/segment-log/segment-log.browser.spec.ts (2 tests) 738ms
+   ✓ SegmentLog (screenshots) (2)
+     ✓ opens the running segment, folds the settled ones, and notes a failure 368ms
+     ✓ waits for the first line 366ms
+ ✓  qits-landing-app (chromium)  src/app/routes/idp/users/idp-users.page.browser.spec.ts (1 test) 2220ms
+   ✓ IdpUsersPage (screenshots) (1)
+     ✓ shows the idp’s users page in a frame filling the main slot 2216ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/drag-handle/drag-handle.browser.spec.ts (1 test) 359ms
+   ✓ DragHandle (screenshots) (1)
+     ✓ draws the grip on its item’s bottom-right corner, centred on it 355ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/line-chart/line-chart.browser.spec.ts (1 test) 290ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/file-tree/file-tree.browser.spec.ts (1 test) 311ms
+   ✓ FileTree (screenshots) (1)
+     ✓ folds a chain into one row, open, with its chosen file 307ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/gate-shield/gate-shield.browser.spec.ts (1 test) 283ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/coverage-summary/coverage-summary.browser.spec.ts (1 test) 310ms
+   ✓ CoverageSummary (screenshots) (1)
+     ✓ shows the total against the baseline and the changed lines no test ran 306ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/automation-cog/automation-cog.browser.spec.ts (1 test) 282ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/file-view/file-view.browser.spec.ts (1 test) 312ms
+   ✓ FileView (screenshots) (1)
+     ✓ numbers the lines and marks a range 308ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/qr-code/qr-code.browser.spec.ts (1 test) 300ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/tree-folder/tree-folder.browser.spec.ts (1 test) 313ms
+   ✓ TreeFolder (screenshots) (1)
+     ✓ draws nested directories 309ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/stat/stat.browser.spec.ts (1 test) 280ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/load-failure/load-failure.browser.spec.ts (1 test) 307ms
+   ✓ LoadFailure (screenshots) (1)
+     ✓ draws the message and the Retry button 304ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/chip/chip.browser.spec.ts (1 test) 282ms
+ ✓  qits-landing-app (chromium)  src/app/ui/components/json-block/json-block.browser.spec.ts (1 test) 310ms
+   ✓ JsonBlock (screenshots) (1)
+     ✓ draws the heading, the copy button and the JSON 306ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL   qits-landing-app (chromium)  src/app/routes/system/targets/system-targets.page.browser.spec.ts > SystemTargetsPage (screenshots) > start-, submit-, cancel-target-sign-in sent: a sign-in is followed until it is cancelled
+Error: Test timed out in 15000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ task node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5109:43
+ ❯ Object.<anonymous> node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5126:16
+ ❯ Object.<anonymous> node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4916:28
+ ❯ chain node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4317:14
+ ❯ src/app/routes/system/targets/system-targets.page.browser.spec.ts:1174:3
+    1172|   });
+    1173|
+    1174|   it('start-, submit-, cancel-target-sign-in sent: a sign-in is follow…
+       |   ^
+    1175|     const { opened, card } = await render();
+    1176|     await card.getByRole('button', { name: 'Sign in to Claude again' }…
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5191:52
+ ❯ runWithSuite node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5640:8
+ ❯ Object.collect node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5191:22
+ ❯ Object.collect node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5196:51
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5825:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL   qits-landing-app (chromium)  src/app/routes/system/targets/system-targets.page.browser.spec.ts > SystemTargetsPage (screenshots) > reads the targets again on Refresh, and after a runner connected
+Error: Cannot configure the test module when the test module has already been instantiated. Make sure you are not using `inject` before `TestBed.configureTestingModule`.
+ ❯ TestBedImpl.assertNotInstantiated node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/@angular_core_testing.js?v=f1124363:1342:43
+ ❯ TestBedImpl.configureTestingModule node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/@angular_core_testing.js?v=f1124363:1216:8
+ ❯ TestBedImpl.configureTestingModule node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/@angular_core_testing.js?v=f1124363:1103:31
+ ❯ src/app/routes/system/targets/system-targets.page.browser.spec.ts:101:13
+     99|   beforeEach(() => {
+    100|     streams = [];
+    101|     TestBed.configureTestingModule({
+       |             ^
+    102|       providers: [
+    103|         provideAppRoute(),
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4108:35
+ ❯ wrapper node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4430:37
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5684:20
+ ❯ runWithTimeout node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5648:10
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5955:52
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL   qits-landing-app (chromium)  src/app/routes/projects/[slug]/releases/agents/[agentId]/chat/agent-chat.page.browser.spec.ts > AgentChatPage (screenshots) > picked-reference: a pick from the Files tab, under the prompt
+Error: Expected no open requests, found 1: GET https://workspaces.test/workspaces/agent/00000000-0000-4000-8000-0000000000a1/log?channel=TRANSCRIPT
+ ❯ HttpClientTestingBackend.verify node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/@angular_common_http_testing.js?v=f1124363:153:10
+ ❯ src/app/routes/projects/%5Bslug%5D/releases/agents/%5BagentId%5D/chat/agent-chat.page.browser.spec.ts:72:10
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4108:35
+ ❯ wrapper node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:4457:37
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5684:20
+ ❯ runWithTimeout node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5648:10
+ ❯ node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:5955:52
+ ❯ run node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:3845:20
+ ❯ limiterFn node_modules/.vite/vitest/1f034867f2de70aeb3bca22e035a12e79d60f2e2/deps/plugins.D2ut1V9b-DDzazuHB.js?v=f1124363:3855:59
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  2 failed | 156 passed (158)
+      Tests  3 failed | 1233 passed (1236)
+   Start at  13:53:45
+   Duration  1187.63s (tests 100%)
+
+qits-release: memory peak 3862 MB

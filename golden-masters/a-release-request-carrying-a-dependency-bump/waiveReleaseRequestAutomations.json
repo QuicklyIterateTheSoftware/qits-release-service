@@ -63,7 +63,8 @@
         "detail": "A person waived the automations for this fold.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "upstream-in-flight",
@@ -73,7 +74,8 @@
         "detail": "No upstream release is in flight.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "ci",
@@ -83,7 +85,8 @@
         "detail": "Waiting for the build of baf04cab5e to start.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "approval",
@@ -93,7 +96,8 @@
         "detail": "Waits for the gates before it.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       }
     ],
     "buildVerdict": null,

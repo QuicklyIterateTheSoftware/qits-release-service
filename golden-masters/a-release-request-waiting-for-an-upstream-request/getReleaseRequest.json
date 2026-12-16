@@ -63,7 +63,8 @@
         "detail": "No automation is owed on this fold.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "upstream-in-flight",
@@ -75,7 +76,8 @@
           "csl-rr-1"
         ],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "ci",
@@ -85,7 +87,8 @@
         "detail": "Waiting for the build of fdc11df77b to start.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       },
       {
         "kind": "approval",
@@ -95,7 +98,8 @@
         "detail": "Waits for the gates before it.",
         "checks": [],
         "runId": null,
-        "link": null
+        "link": null,
+        "failures": []
       }
     ],
     "buildVerdict": null,

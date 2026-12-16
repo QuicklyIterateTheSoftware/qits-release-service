@@ -20,3 +20,5 @@ node_modules/
 .qits-reports/
 *.test
 cover.out
+# The failure reader's fixtures are real step logs (qits-4026).
+!internal/failures/testdata/*.log

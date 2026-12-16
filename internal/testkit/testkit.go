@@ -38,8 +38,14 @@ import (
 )
 
 // Main runs the package's tests with its embedded Postgres (pgtest),
-// stopped after the tests.
-func Main(m *testing.M) { os.Exit(pgtest.Run(m)) }
+// stopped after the tests, then each of after.
+func Main(m *testing.M, after ...func()) {
+	code := pgtest.Run(m)
+	for _, f := range after {
+		f()
+	}
+	os.Exit(code)
+}
 
 // Idp is a fake qits-idp: discovery and JWKS, and Mint for bearers. For
 // the gate (qits-3260) it also has the client-credentials grant, which
