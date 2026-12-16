@@ -9,8 +9,8 @@ import (
 )
 
 // hugeLogSteps print 16 MiB of pact warnings and fail at the end, as
-// qpros-rr-25's golden-recordings-maven did; the step memory is learned
-// from its last line.
+// qpros-rr-25's golden-recordings-maven did; without exit 1 the step
+// memory is learned from its last line.
 const hugeLogSteps = "build:\n  - name: test\n    memory: 100\n    script: |\n" +
 	"      echo '[INFO] Scanning for projects...'\n" +
 	"      echo 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\n" +
@@ -30,7 +30,7 @@ func TestTheEndOfAHugeLogIsReadBySeeking(t *testing.T) {
 	tgt.PageBytes = 64 << 10
 	ownVolumes(t, tgt)
 	cg := fakeCgroup(t)
-	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", hugeLogSteps)
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
@@ -61,15 +61,15 @@ func TestTheEndOfAHugeLogIsReadBySeeking(t *testing.T) {
 		len(whole.Text) < 4<<20-(256<<10) || len(whole.Text) > 4<<20+(256<<10) {
 		t.Fatalf("the whole log: %d bytes, cut %v, %v", len(whole.Text), whole.Cut, err)
 	}
-	// Its peak, the log's last line, was learned.
+	// A failed test teaches no peak (qits-4007): the next test reads one.
 	req, err := store.New(f.s.DB).GetRequest(f.ctx, r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.New(f.s.DB).ListStepMemory(f.ctx, store.ListStepMemoryParams{
 		RepoID: req.RepoID, Phase: "build", Step: "test", Owner: s.Owner, Limit: 10})
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("no peak learned: %v %v", rows, err)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("a failed test taught a peak: %v %v", rows, err)
 	}
 }
 
@@ -82,7 +82,7 @@ func TestThePeakOfAHugeLogIsReadBySeeking(t *testing.T) {
 	tgt.PageBytes = 64 << 10
 	ownVolumes(t, tgt)
 	cg := fakeCgroup(t)
-	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(hugeLogSteps, "      exit 1\n", "", 1))
 	id := f.readyRequest()
 	if reads := tgt.LogReads(); reads > 32+48+34 {

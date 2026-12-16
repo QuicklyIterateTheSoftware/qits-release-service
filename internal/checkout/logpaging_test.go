@@ -26,7 +26,7 @@ func TestACommandsLogIsPagedToItsLastLine(t *testing.T) {
 	tgt.PageBytes = 4 << 10
 	ownVolumes(t, tgt)
 	cg := fakeCgroup(t)
-	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", pagedLogSteps)
 	id := f.readyRequest()
 	s := f.testStep(id)

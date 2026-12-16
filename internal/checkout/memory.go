@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,22 +13,33 @@ import (
 )
 
 // Learned sizing (qits-3958). A step asks for the memory it really needs,
-// not the worst case its release DSL declares: the most its last
-// LearnWindow commands used, plus a margin, never more than its declared
-// figure. A step with fewer than LearnMinRuns measured commands asks for its
-// declared figure. Its container's limit is what it asks, so one that needs
-// more than it learned is OOM-killed, or runs out of memory inside the limit
+// not the worst case its release DSL declares: a high percentile of what
+// its last LearnWindow commands used, plus a margin, never more than its
+// declared figure. A step with no measured command asks for its declared
+// figure. Its container's limit is what it asks, so one that needs more
+// than it learned is OOM-killed, or runs out of memory inside the limit
 // (OutOfMemory); it then runs once more at its declared figure, charged to
-// no attempt, and that raises what it learns.
+// no attempt, and that raises what it learns for its next LearnRaiseRuns
+// commands (qits-4007: before, one kill held it at its declared figure for
+// LearnWindow commands).
 const (
 	// LearnWindow is how many of a step's newest measured commands it
 	// learns from.
 	LearnWindow = 10
 	// LearnMinRuns is how many measured commands a step needs before it
-	// asks for less than it declares.
-	LearnMinRuns = 3
+	// asks for less than it declares: one, as the owner rule says (only a
+	// first run asks its declared figure).
+	LearnMinRuns = 1
+	// LearnPercentile is the percentile of the window's peaks a step asks
+	// for (nearest rank): with a full window, its one highest peak does not
+	// count.
+	LearnPercentile = 90
+	// LearnRaiseRuns is how many of a step's newest commands a command
+	// that ran out of memory must be among to raise the figure. Older, it
+	// is forgotten.
+	LearnRaiseRuns = 5
 	// LearnMarginPercent and LearnMinMarginMB are what is added to the
-	// largest peak: the larger of the two.
+	// peak: the larger of the two.
 	LearnMarginPercent = 25
 	LearnMinMarginMB   = 256
 	// learnRoundMB rounds a learned figure up, so a step's figure does not
@@ -37,24 +49,31 @@ const (
 
 // Learned is the memory, in MB, a step that declares declared MB asks for,
 // given the peaks of its newest measured commands (newest first) and
-// whether each was OOM-killed. A killed command counts as having needed
-// more than its limit: its peak is taken as its limit plus the margin.
+// whether each ran out of memory. One that did, among the newest
+// LearnRaiseRuns, counts as having needed more than its limit: as a peak
+// of its limit plus the margin, which no percentile leaves out.
 func Learned(declared int, history []store.ListStepMemoryRow) int {
-	if declared <= 0 || len(history) < LearnMinRuns {
+	if declared <= 0 {
 		return declared
 	}
-	most := 0
+	var peaks []int
+	floor := 0
 	for i, h := range history {
 		if i >= LearnWindow {
 			break
 		}
-		peak := int(h.PeakMb)
-		if h.OomKilled {
-			peak = max(peak, withMargin(int(h.LimitMb)))
+		if !h.OomKilled {
+			peaks = append(peaks, int(h.PeakMb))
+		} else if i < LearnRaiseRuns {
+			floor = max(floor, int(h.PeakMb), withMargin(int(h.LimitMb)))
 		}
-		most = max(most, peak)
 	}
-	return min(declared, roundUp(withMargin(most)))
+	if len(peaks) < LearnMinRuns {
+		return declared
+	}
+	slices.Sort(peaks)
+	rank := (len(peaks)*LearnPercentile + 99) / 100
+	return min(declared, roundUp(withMargin(max(peaks[rank-1], floor))))
 }
 
 func withMargin(mb int) int {
@@ -96,8 +115,11 @@ func underLearned(run store.ReleaseStepRun) bool {
 }
 
 // learn records what run's command used: its peak, read from the last
-// line of its log (Measured), and whether the kernel killed it. A command
-// with no peak line and no kill teaches nothing.
+// line of its log (Measured), and whether it ran out of memory. A command
+// with no peak line that did not run out teaches nothing; the caller asks
+// only for a command that exited 0 or ran out of memory (qits-4007: a
+// command that failed early, superseded or broken, used less than the step
+// needs).
 func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string, oomKilled bool) error {
 	if run.MemoryMb == nil {
 		return nil
@@ -118,10 +140,17 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 // outOfMemory matches what a process prints when it runs out of memory
 // inside its limit, or when the kernel kills a child of the step's command
 // for it (qits-3985): the JVM, Go, node, libc, and surefire's fork lost
-// under it.
+// under it; and Measured's own line when the kernel killed any process of
+// the container for its memory while the command ran (qits-4007: qrels-rr-136's
+// go test binary was killed under its learned 1536 MB, "signal: killed",
+// and the step failed instead of running again at its declared figure).
 var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: runtime: out of memory|` +
 	`JavaScript heap out of memory|Cannot allocate memory|std::bad_alloc|` +
-	`The forked VM terminated without properly saying goodbye`)
+	`The forked VM terminated without properly saying goodbye|` + regexp.QuoteMeta(OOMKillMarker))
+
+// OOMKillMarker starts the line Measured prints when the container's
+// memory.events counted an OOM kill while the command ran.
+const OOMKillMarker = "qits-release: the kernel killed a process of the container for its memory"
 
 // OutOfMemory says whether a step's log shows it ran out of memory.
 func OutOfMemory(log string) bool { return outOfMemory.MatchString(log) }
@@ -146,19 +175,34 @@ func PeakOf(log string) (int, bool) {
 	return n, err == nil
 }
 
+// MemoryTagEnv names the variable Measured gives a command's processes: a
+// value of the command's own, which its children inherit, so the sampler
+// tells them from the processes of the other commands in its container.
+const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
+
 // Measured wraps a command's script so it reports the most memory it used.
 // The script runs as a file of its own (bash where the image has it, else
 // sh, as qits-system runs a script) while a sampler reads the container's
-// cgroup (QITS_MEMORY_CGROUP, else /sys/fs/cgroup) each second: memory.current less the active and inactive file
-// cache, which the kernel reclaims before it kills. When the script ends,
-// its exit code is kept and the peak is the log's last line. Commands that
-// run at once in one container share it, so each reads the others too:
-// a peak is never less than the command used. A container without a
-// cgroup v2 memory file prints no peak.
+// cgroup (QITS_MEMORY_CGROUP, else /sys/fs/cgroup) each second:
+// memory.current less the active and inactive file cache, which the kernel
+// reclaims before it kills. When the script ends, its exit code is kept and
+// the peak is the log's last line. A container without a cgroup v2 memory
+// file prints no peak. Where the cgroup's memory.events counted an OOM kill
+// while the script ran (a child of the command, which leaves its exit code
+// to its parent), the line before says so (OOMKillMarker).
+//
+// Commands that run at once in one container share its cgroup (qits-4007:
+// before, each learned the sum of them all, and their holds counted it
+// twice). So while another measured command's processes run there, a
+// command's peak is its share of the container: the resident memory of the
+// processes that carry its MemoryTagEnv over that of every process that
+// carries one (QITS_MEMORY_PROC, else /proc). Alone, or where it cannot read
+// that, it is the whole container, as before.
 func Measured(script string) string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	end := "QITS_STEP_" + strings.ToUpper(hex.EncodeToString(b))
+	tag := strings.ToUpper(hex.EncodeToString(b))
+	end := "QITS_STEP_" + tag
 	if !strings.HasSuffix(script, "\n") {
 		script += "\n"
 	}
@@ -166,6 +210,8 @@ func Measured(script string) string {
 cat > "$qits_m/step" <<'` + end + `'
 ` + script + end + `
 qits_cg=${QITS_MEMORY_CGROUP:-/sys/fs/cgroup}
+qits_proc=${QITS_MEMORY_PROC:-/proc}
+qits_tag=` + tag + `
 qits_ws() {
   qits_c=
   [ -r "$qits_cg/memory.stat" ] || return 1
@@ -176,21 +222,51 @@ qits_ws() {
   done < "$qits_cg/memory.stat"
   echo $((qits_c - qits_f))
 }
+qits_rss() {
+  grep -l -s -e "` + MemoryTagEnv + `=$1" "$qits_proc"/[0-9]*/environ 2>/dev/null | {
+    qits_t=0
+    while read -r qits_e; do
+      read -r qits_x qits_r qits_x < "${qits_e%/environ}/statm" 2>/dev/null && qits_t=$((qits_t + qits_r))
+    done
+    echo "$qits_t"
+  }
+}
+qits_share() {
+  qits_a=$(qits_rss "")
+  qits_o=$(qits_rss "$qits_tag")
+  if [ "${qits_a:-0}" -gt "${qits_o:-0}" ]; then
+    echo $(( $1 / 1024 * qits_o / qits_a * 1024 ))
+  else
+    echo "$1"
+  fi
+}
 qits_peak() {
   qits_p=0
   [ -f "$qits_m/peak" ] && read -r qits_p < "$qits_m/peak"
   qits_n=$(qits_ws) || return 0
+  qits_n=$(qits_share "$qits_n")
   [ "$qits_n" -gt "${qits_p:-0}" ] && echo "$qits_n" > "$qits_m/peak"
   return 0
 }
+qits_kills() {
+  qits_k=0
+  [ -r "$qits_cg/memory.events" ] || { echo 0; return 0; }
+  while read -r qits_e qits_v; do
+    [ "$qits_e" = oom_kill ] && qits_k=$qits_v
+  done < "$qits_cg/memory.events"
+  echo "$qits_k"
+}
+qits_k0=$(qits_kills)
 qits_self=$$
 ( while kill -0 "$qits_self" 2>/dev/null; do qits_peak; sleep 1; done ) </dev/null >/dev/null 2>&1 &
 qits_s=$!
-if command -v bash >/dev/null 2>&1; then bash "$qits_m/step"; else sh "$qits_m/step"; fi
+if command -v bash >/dev/null 2>&1; then ` + MemoryTagEnv + `=$qits_tag bash "$qits_m/step"; else ` + MemoryTagEnv + `=$qits_tag sh "$qits_m/step"; fi
 qits_rc=$?
 kill "$qits_s" 2>/dev/null
 wait "$qits_s" 2>/dev/null
 qits_peak
+qits_k1=$(qits_kills)
+[ "$qits_k1" -gt "$qits_k0" ] 2>/dev/null && echo "` + OOMKillMarker + ` ($((qits_k1 - qits_k0)) OOM kills)" >&2
 if [ -f "$qits_m/peak" ]; then
   read -r qits_p < "$qits_m/peak"
   echo "` + PeakMarker + `$(( (qits_p + 1048575) / 1048576 )) MB" >&2

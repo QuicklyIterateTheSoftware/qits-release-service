@@ -441,9 +441,12 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		}
 		l.Env[tool.EnvNonce] = *run.Nonce
 	}
-	if s.pipe != nil && l.ImageBuild == nil {
+	if s.pipe != nil && (l.ImageBuild == nil || s.pipe.own && !s.pipe.noBuilder(ctx, l.WorkKey)) {
 		// qits-3958: the step asks for what it learned it needs, never more
-		// than it declares.
+		// than it declares. An image build too, where it runs in the
+		// request's container (qits-4007): its command is measured there
+		// like any other. One known to take the shared builder asks its
+		// declared figure, as nothing measures it there.
 		declared := commandMB(l.MemoryMB)
 		mb, err := s.sized(ctx, r, &run, declared)
 		if err != nil {
@@ -766,8 +769,15 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// figure smaller than the declared one is a smaller heap, and the
 		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
 		starved := l.OOMKilled || *l.ExitCode != 0 && (OutOfMemory(read.Tail) || OutOfMemory(read.Kept))
-		if err := s.learn(ctx, r, run, peakLog, starved); err != nil {
-			s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
+		// qits-4007: only a command that ran to its end teaches, and not
+		// one that ran again at its declared figure after it ran out of
+		// memory: a JVM sizes its heap from that limit, so it shows what
+		// the declared figure gives, not what the step needs. The run out
+		// of memory raises the figure (Learned).
+		if *l.ExitCode == 0 && run.MemoryRetries == 0 || starved {
+			if err := s.learn(ctx, r, run, peakLog, starved); err != nil {
+				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
+			}
 		}
 		if starved && underLearned(run) {
 			// Out of memory under its learned figure: it runs once more at
