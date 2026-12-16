@@ -187,7 +187,7 @@ func (q *Queries) GetContainerByRef(ctx context.Context, ownerRef string) (Relea
 }
 
 const getFoldWorktree = `-- name: GetFoldWorktree :one
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 and kind = 'FOLD'
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation from release_worktree where request_id = $1 and kind = 'FOLD'
 `
 
 func (q *Queries) GetFoldWorktree(ctx context.Context, requestID string) (ReleaseWorktree, error) {
@@ -208,6 +208,7 @@ func (q *Queries) GetFoldWorktree(ctx context.Context, requestID string) (Releas
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
+		&i.AskedGeneration,
 	)
 	return i, err
 }
@@ -352,7 +353,7 @@ func (q *Queries) GetVolumeByWorkKey(ctx context.Context, workKey string) (Relea
 }
 
 const getWorktree = `-- name: GetWorktree :one
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where id = $1
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation from release_worktree where id = $1
 `
 
 func (q *Queries) GetWorktree(ctx context.Context, id int64) (ReleaseWorktree, error) {
@@ -373,12 +374,13 @@ func (q *Queries) GetWorktree(ctx context.Context, id int64) (ReleaseWorktree, e
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
+		&i.AskedGeneration,
 	)
 	return i, err
 }
 
 const getWorktreeByName = `-- name: GetWorktreeByName :one
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 and kind = $2 and name = $3
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation from release_worktree where request_id = $1 and kind = $2 and name = $3
 `
 
 type GetWorktreeByNameParams struct {
@@ -405,6 +407,7 @@ func (q *Queries) GetWorktreeByName(ctx context.Context, arg GetWorktreeByNamePa
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
+		&i.AskedGeneration,
 	)
 	return i, err
 }
@@ -565,7 +568,7 @@ func (q *Queries) InsertStepRun(ctx context.Context, arg InsertStepRunParams) (R
 const insertWorktree = `-- name: InsertWorktree :one
 insert into release_worktree (request_id, kind, name, path, branch, state, updated_at)
 values ($1, $2, $3, $4, $5, 'WAITING', $6)
-returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation
 `
 
 type InsertWorktreeParams struct {
@@ -602,6 +605,7 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
+		&i.AskedGeneration,
 	)
 	return i, err
 }
@@ -1534,7 +1538,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 }
 
 const listUnplannedWorktrees = `-- name: ListUnplannedWorktrees :many
-select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from from release_worktree w
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation from release_worktree w
 join release_volume v on v.request_id = w.request_id
 where v.state = 'HELD' and w.generation > w.planned and w.state <> 'LEFT' and w.wanted_sha is not null
 order by w.id
@@ -1566,6 +1570,7 @@ func (q *Queries) ListUnplannedWorktrees(ctx context.Context) ([]ReleaseWorktree
 			&i.Detail,
 			&i.UpdatedAt,
 			&i.ReplannedFrom,
+			&i.AskedGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -1704,7 +1709,7 @@ func (q *Queries) ListVolumesToSync(ctx context.Context, states []string) ([]Lis
 }
 
 const listWorktrees = `-- name: ListWorktrees :many
-select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from from release_worktree where request_id = $1 order by kind, name
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation from release_worktree where request_id = $1 order by kind, name
 `
 
 func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]ReleaseWorktree, error) {
@@ -1731,6 +1736,7 @@ func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]Releas
 			&i.Detail,
 			&i.UpdatedAt,
 			&i.ReplannedFrom,
+			&i.AskedGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -1770,7 +1776,7 @@ const moveWorktree = `-- name: MoveWorktree :one
 update release_worktree
 set wanted_sha = $2, generation = generation + 1, state = 'WAITING', detail = null, updated_at = $3
 where id = $1
-returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation
 `
 
 type MoveWorktreeParams struct {
@@ -1798,6 +1804,7 @@ func (q *Queries) MoveWorktree(ctx context.Context, arg MoveWorktreeParams) (Rel
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
+		&i.AskedGeneration,
 	)
 	return i, err
 }
@@ -1932,6 +1939,22 @@ type SetVolumeMovedParams struct {
 // The request moves now (qits-3964): its next hold names move_to.
 func (q *Queries) SetVolumeMoved(ctx context.Context, arg SetVolumeMovedParams) error {
 	_, err := q.db.Exec(ctx, setVolumeMoved, arg.RequestID, arg.MovedAt, arg.MoveTo)
+	return err
+}
+
+const setWorktreeAsked = `-- name: SetWorktreeAsked :exec
+update release_worktree set asked_generation = $2 where id = $1
+`
+
+type SetWorktreeAskedParams struct {
+	ID              int64
+	AskedGeneration *int64
+}
+
+// The move is one a run was asked for (qits-3982); later moves at its commit
+// carry that run on.
+func (q *Queries) SetWorktreeAsked(ctx context.Context, arg SetWorktreeAskedParams) error {
+	_, err := q.db.Exec(ctx, setWorktreeAsked, arg.ID, arg.AskedGeneration)
 	return err
 }
 

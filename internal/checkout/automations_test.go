@@ -454,3 +454,56 @@ func running(marker string) bool {
 	}
 	return false
 }
+
+// qits-3982: a request moved to another node moves its automation worktree
+// again at the same commit, as often as it moves. The run asked carries on
+// in the newest move: its outcome is that move's, never "moved on" nor the
+// superseded steps of the move it left. A run asked since still ends it.
+func TestAnAutomationCarriesOnWhenItsRequestMoves(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	k := automations.Kind{Name: "entity-exposure", Script: "mkdir -p docs\necho '{\"a\":1}' > docs/entities.json\n", MemoryMB: 100, TimeoutSeconds: 60}
+	sha := f.mergedSha(r.ID)
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: k.Name + sha[:8], RequestID: r.ID, Sha: sha, Kind: k.Name,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return automations.Steps(k, f.s.ToolsImage), true }
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, k.Name, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	// Two moves to other nodes, the steps of each superseded.
+	for range 2 {
+		if err := checkout.MoveAnew(f.s, f.ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := f.s.Outcome(f.ctx, r.ID, k.Name, gen); err != nil || o.Failure != nil {
+			t.Fatalf("a move fails the run: %v %+v\n%s", err, o.Failure, f.describe())
+		}
+		f.pass()
+	}
+	if w := f.worktree(r.ID, checkout.KindAutomation); w.Generation != gen+2 {
+		t.Fatalf("the worktree is at move %d, want %d", w.Generation, gen+2)
+	}
+	var o automations.Outcome
+	f.until("the automation ended", func() bool {
+		o, err = f.s.Outcome(f.ctx, r.ID, k.Name, gen)
+		return err == nil && o.Done
+	})
+	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil {
+		t.Fatalf("%+v %+v\n%s", o.Failure, o.Summary, f.describe())
+	}
+	// A run asked since ends the one before it.
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, k.Name, sha); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := f.s.Outcome(f.ctx, r.ID, k.Name, gen); !o.Done || o.Failure == nil || !strings.Contains(o.Failure.Excerpt, "moved on") {
+		t.Fatalf("a run asked since does not end it: %+v", o)
+	}
+}

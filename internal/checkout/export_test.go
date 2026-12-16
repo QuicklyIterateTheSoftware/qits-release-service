@@ -64,3 +64,13 @@ func EndRequest(s *Service, ctx context.Context, requestID string) error {
 
 // VolumePatience is volumePatience, for the tests.
 const VolumePatience = volumePatience
+
+// MoveAnew holds request id's volume anew, as a move to another node does
+// (s.moveAnew), for the tests.
+func MoveAnew(s *Service, ctx context.Context, id string) error {
+	v, err := s.queries().GetVolume(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.moveAnew(ctx, v, "moved by the test")
+}

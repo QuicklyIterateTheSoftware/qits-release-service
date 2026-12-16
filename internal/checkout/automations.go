@@ -51,6 +51,12 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 	if err != nil {
 		return 0, err
 	}
+	// qits-3982: this move is the run; a later one at its commit that nobody
+	// asked for carries it on (Outcome).
+	if err := s.queries().SetWorktreeAsked(ctx, store.SetWorktreeAskedParams{ID: moved.ID, AskedGeneration: &moved.Generation}); err != nil {
+		return 0, err
+	}
+	moved.AskedGeneration = &moved.Generation
 	s.worktreeChanged(ctx, moved)
 	if err := s.supersede(ctx, moved, false); err != nil {
 		return 0, err
@@ -83,7 +89,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 		return automations.Outcome{}, err
 	}
 	if w.Generation != generation {
-		if w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1 && generation == *w.ReplannedFrom {
+		if carriedOn(w, generation) {
 			generation = w.Generation
 		} else {
 			return automations.Outcome{Done: true, Failure: &automations.Failure{Step: "the worktree", Excerpt: "it moved on to another run"}}, nil
@@ -136,6 +142,25 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 	}
 	out.Done = true
 	return out, nil
+}
+
+// carriedOn says whether the newest move of w carries on the run asked at
+// generation: every move since was at the same commit and asked by no one
+// (qits-3982). A replan moves a worktree again when this service's steps
+// changed, and a request moved to another node (moveAnew, qits-3962 and
+// qits-3964) moves every worktree again, any number of times. Read as the
+// end of the run, each failed its automation and rejected the request
+// (qdeps-rr-33, qtogs-rr-19 and qstts-rr-18 on 2026-12-16), though the next
+// move ran it to success. A run asked since (RunAutomation) ends it.
+func carriedOn(w store.ReleaseWorktree, generation int64) bool {
+	if w.Generation < generation {
+		return false
+	}
+	if w.AskedGeneration != nil {
+		return *w.AskedGeneration == generation
+	}
+	// A run asked before asked_generation was kept: one replan.
+	return w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1 && generation == *w.ReplannedFrom
 }
 
 // CheckedOutputs are the output kinds the fold's build checks.

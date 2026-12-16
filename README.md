@@ -454,6 +454,9 @@ as steps of the request.
   refuses a path outside the kind's allowlist, a link, a non-file or a file over the cap (each named),
   commits with Java's author and subject, and pushes only to `rel/<request>/auto/<kind>` with a
   token commissioned for that ref alone. The token never reaches the step that runs repository code.
+  A move of the kind's worktree at the same commit that no run asked for (a replan, the request
+  moved to another node) carries the run on: its outcome is the newest move's (qits-3982,
+  `release_worktree.asked_generation`). Only a run asked since ends it.
 - **Proven, not reported.** A publish step's printed commit is not proof. When it ends, this
   service reads the kind's branch from the githost: it must stand at the commit the step reported,
   that commit's one parent must be the fold, and every path it changes against the fold (the

@@ -546,6 +546,10 @@ func (f *fakeSystem) exec(id string, l system.StepLease) {
 	f.logs[id] = out.String()
 	if lease := f.leases[id]; lease.State == system.Running {
 		lease.State, lease.ExitCode = system.Exited, &code
+	} else if lease.State == system.Ending {
+		// Ended while it ran: gone once its process is, as a runner
+		// removes the container.
+		lease.State = system.Ended
 	}
 }
 

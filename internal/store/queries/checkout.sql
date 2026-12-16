@@ -205,6 +205,11 @@ limit 1000;
 -- The move is a replan: its plan keeps the succeeded steps of generation from.
 update release_worktree set replanned_from = $2 where id = $1;
 
+-- name: SetWorktreeAsked :exec
+-- The move is one a run was asked for (qits-3982); later moves at its commit
+-- carry that run on.
+update release_worktree set asked_generation = $2 where id = $1;
+
 -- name: ListStalePlanFailures :many
 -- The newest moves that failed because a step was no longer in the plan of
 -- its commit: planned by an older version of this service.
