@@ -34,6 +34,10 @@ const (
 	VerdictSuperseded = "SUPERSEDED"
 )
 
+// VerdictPlan is the reason of a RED verdict whose fold has no plan: its
+// release files do not compose (internal/checkout FailPlan).
+const VerdictPlan = "PLAN"
+
 // The approval states of a fold (Java ReleaseRequest.ApprovalState).
 const (
 	ApprovalNotRequired = "NOT_REQUIRED"
@@ -222,6 +226,10 @@ func (s *Service) decide(ctx context.Context, q *store.Queries, r store.ReleaseR
 	switch {
 	case f.automation.State == GateFailed:
 		after.State, after.Detail = Rejected, ptr("An automation failed on "+short(sha)+": "+f.automation.Detail)
+	case f.automation.State != GatePassed && planFailed(f.verdict):
+		// A fold with no plan runs no automation either, so its automations
+		// never decide: the plan's failure rejects it (qits-3994).
+		after.State, after.Detail = Rejected, ptr(gates[KindBuild].Detail)
 	case f.automation.State != GatePassed:
 		after = wait("Waiting for the automations of " + short(sha) + ": " + f.automation.Detail)
 	case f.upstream.State == GatePending:
@@ -312,6 +320,12 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 	}
 	after.State, after.Detail = Ready, nil
 	return after, nil
+}
+
+// planFailed says the fold's build failed because its plan does not
+// compose.
+func planFailed(v *store.ReleaseBuildVerdict) bool {
+	return v != nil && v.State == VerdictRed && text(v.Reason) == VerdictPlan
 }
 
 // buildGate is the build verdict of the fold as a gate.

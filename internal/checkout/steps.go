@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -38,7 +39,7 @@ const (
 	FailStep         = "STEP_FAILED"
 	FailLeaseRefused = "LEASE_REFUSED"
 	FailLeaseLost    = "LEASE_LOST"
-	FailPlan         = "PLAN"
+	FailPlan         = requests.VerdictPlan
 	FailBuildkit     = "BUILDKIT"
 	// FailNotStarted: the lease was granted on a target and never started,
 	// each time it was asked for.
