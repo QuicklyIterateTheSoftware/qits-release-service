@@ -44,6 +44,22 @@ const (
 	MaxLineLength = 300
 )
 
+// Bounds on the work: the reader runs in the shared pass that ends a step,
+// so a huge log must not stall it (as long log reads did, qits-3984). Each
+// reader is linear in the lines it reads.
+const (
+	// MaxRead is the most of a log that is read: its first ReadHead bytes and
+	// its last MaxRead-ReadHead bytes, where the runners print their summaries.
+	MaxRead = 1 << 20
+	// ReadHead is the part of MaxRead read from the log's start.
+	ReadHead = 256 << 10
+	// MaxSeen is the most distinct failures counted: past it the reading
+	// stops, and Summary.More is a lower bound (Summary.Cut).
+	MaxSeen = 10 * MaxFailures
+	// MaxLookAhead is the most lines read below a heading for its error lines.
+	MaxLookAhead = 50
+)
+
 // Failure is one failing test or one compiler error.
 type Failure struct {
 	Kind string `json:"kind"`
@@ -60,6 +76,8 @@ type Summary struct {
 	Failures []Failure `json:"failures"`
 	// More counts the failures past MaxFailures.
 	More int `json:"more"`
+	// Cut: the reading stopped at MaxSeen failures, so More is a lower bound.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // Empty reports whether nothing in the log was recognised.
@@ -83,7 +101,9 @@ func (s Summary) Text(width int) string {
 			b.WriteString("\n    " + cut(l, width))
 		}
 	}
-	if s.More > 0 {
+	if s.More > 0 && s.Cut {
+		b.WriteString("\n- and at least " + itoa(s.More) + " more")
+	} else if s.More > 0 {
 		b.WriteString("\n- and " + itoa(s.More) + " more")
 	}
 	return b.String()
@@ -136,8 +156,10 @@ var stamp = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+
 // ansi matches the colour and cursor escapes test runners print.
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
-// Summarize reads the failures out of a step's log.
+// Summarize reads the failures out of a step's log: at most MaxRead bytes
+// of it (bounded).
 func Summarize(log string) Summary {
+	log = bounded(log)
 	lines := strings.Split(strings.ReplaceAll(ansi.ReplaceAllString(log, ""), "\r\n", "\n"), "\n")
 	for i, l := range lines {
 		// A carriage return redraws the line: what is left after the last one shows.
@@ -164,15 +186,40 @@ func Summarize(log string) Summary {
 	return c.summary()
 }
 
-// collector keeps the failures in the order they were found, one per name.
+// bounded is the part of log that is read: all of it up to MaxRead bytes,
+// else its first ReadHead bytes and its last bytes, each cut at a line end.
+func bounded(log string) string {
+	if len(log) <= MaxRead {
+		return log
+	}
+	head := log[:ReadHead]
+	if i := strings.LastIndexByte(head, '\n'); i >= 0 {
+		head = head[:i]
+	}
+	tail := log[len(log)-(MaxRead-ReadHead):]
+	if i := strings.IndexByte(tail, '\n'); i >= 0 {
+		tail = tail[i+1:]
+	}
+	return head + "\n" + tail
+}
+
+// collector keeps the failures in the order they were found, one per name:
+// at most MaxFailures of them, and counts the rest up to MaxSeen.
 type collector struct {
 	failures []Failure
 	byName   map[string]int
+	// seen counts the distinct failures found, kept or not.
+	seen int
+	// tests: a failing test was found, kept or not.
+	tests bool
 }
+
+// full reports that MaxSeen failures were found: the readers stop.
+func (c *collector) full() bool { return c.seen >= MaxSeen }
 
 func (c *collector) add(kind, name string, lines []string) {
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" || c.full() {
 		return
 	}
 	if c.byName == nil {
@@ -192,9 +239,16 @@ func (c *collector) add(kind, name string, lines []string) {
 	if i, ok := c.byName[name]; ok {
 		// A second report of the same failure (a runner's list after its
 		// blocks): it replaces the lines only where it has more.
-		if len(kept) > len(c.failures[i].Lines) {
+		if i >= 0 && len(kept) > len(c.failures[i].Lines) {
 			c.failures[i].Lines = kept
 		}
+		return
+	}
+	c.seen++
+	c.tests = c.tests || kind == KindTest
+	if len(c.failures) == MaxFailures {
+		// Counted, not kept (-1).
+		c.byName[name] = -1
 		return
 	}
 	c.byName[name] = len(c.failures)
@@ -202,6 +256,9 @@ func (c *collector) add(kind, name string, lines []string) {
 }
 
 func (c *collector) has(kind string) bool {
+	if kind == KindTest && c.tests {
+		return true
+	}
 	for _, f := range c.failures {
 		if f.Kind == kind {
 			return true
@@ -211,13 +268,9 @@ func (c *collector) has(kind string) bool {
 }
 
 func (c *collector) summary() Summary {
-	s := Summary{Failures: c.failures}
+	s := Summary{Failures: c.failures, More: c.seen - len(c.failures), Cut: c.full()}
 	if s.Failures == nil {
 		s.Failures = []Failure{}
-	}
-	if len(s.Failures) > MaxFailures {
-		s.More = len(s.Failures) - MaxFailures
-		s.Failures = s.Failures[:MaxFailures]
 	}
 	return s
 }
@@ -253,7 +306,9 @@ func gotestsum(lines []string, c *collector) bool {
 		body      []string
 	}
 	var blocks []block
-	for i := 0; i < len(lines); i++ {
+	// The tests with a failing subtest, by package and name.
+	parents := map[string]bool{}
+	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
 		m := gotestsumFail.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
@@ -261,9 +316,12 @@ func gotestsum(lines []string, c *collector) bool {
 		b := block{pkg: m[1], name: m[2]}
 		for i+1 < len(lines) && !gotestsumHead.MatchString(lines[i+1]) && lines[i+1] != "DONE" && !strings.HasPrefix(lines[i+1], "DONE ") {
 			i++
-			b.body = append(b.body, lines[i])
+			if len(b.body) < MaxLookAhead {
+				b.body = append(b.body, lines[i])
+			}
 		}
 		blocks = append(blocks, b)
+		markParents(parents, b.pkg+" ", b.name)
 	}
 	for _, b := range blocks {
 		if b.name == "" {
@@ -274,14 +332,7 @@ func gotestsum(lines []string, c *collector) bool {
 			}
 			continue
 		}
-		parent := false
-		for _, o := range blocks {
-			if o.pkg == b.pkg && strings.HasPrefix(o.name, b.name+"/") {
-				parent = true
-				break
-			}
-		}
-		if !parent {
+		if !parents[b.pkg+" "+b.name] {
 			c.add(KindTest, b.pkg+" "+b.name, goMessages(b.body))
 		}
 	}
@@ -295,7 +346,8 @@ func goTest(lines []string, c *collector) {
 		body []string
 	}
 	var blocks []block
-	for i := 0; i < len(lines); i++ {
+	parents := map[string]bool{}
+	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
 		m := goTestFail.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
@@ -303,21 +355,29 @@ func goTest(lines []string, c *collector) {
 		b := block{name: m[2]}
 		for i+1 < len(lines) && !goTestOther.MatchString(lines[i+1]) {
 			i++
-			b.body = append(b.body, lines[i])
-		}
-		blocks = append(blocks, b)
-	}
-	for _, b := range blocks {
-		parent := false
-		for _, o := range blocks {
-			if strings.HasPrefix(o.name, b.name+"/") {
-				parent = true
-				break
+			if len(b.body) < MaxLookAhead {
+				b.body = append(b.body, lines[i])
 			}
 		}
-		if !parent {
+		blocks = append(blocks, b)
+		markParents(parents, "", b.name)
+	}
+	for _, b := range blocks {
+		if !parents[b.name] {
 			c.add(KindTest, b.name, goMessages(b.body))
 		}
+	}
+}
+
+// markParents marks every test above name (a/b/c: a and a/b) as a parent,
+// keyed by prefix and name.
+func markParents(parents map[string]bool, prefix, name string) {
+	for i := strings.LastIndexByte(name, '/'); i > 0; i = strings.LastIndexByte(name[:i], '/') {
+		key := prefix + name[:i]
+		if parents[key] {
+			return
+		}
+		parents[key] = true
 	}
 }
 
@@ -356,6 +416,9 @@ var (
 // compilers reads compiler and vet errors and go's own errors.
 func compilers(lines []string, c *collector) {
 	for i, l := range lines {
+		if c.full() {
+			return
+		}
 		switch {
 		case tscError.MatchString(l):
 			m := tscError.FindStringSubmatch(l)
@@ -373,7 +436,7 @@ func compilers(lines []string, c *collector) {
 		case javacError.MatchString(l):
 			m := javacError.FindStringSubmatch(l)
 			msg := []string{m[4]}
-			for j := i + 1; j < len(lines) && javacDetail.MatchString(lines[j]); j++ {
+			for j := i + 1; j < len(lines) && j <= i+MaxLookAhead && javacDetail.MatchString(lines[j]); j++ {
 				msg = append(msg, javacDetail.FindStringSubmatch(lines[j])[1])
 			}
 			c.add(KindCompile, m[1]+":"+m[2]+":"+m[3], msg)
@@ -407,7 +470,7 @@ var (
 // and a class with no failing method of its own (its set-up failed).
 func maven(lines []string, c *collector) {
 	listed := map[string]bool{}
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && !c.full(); i++ {
 		if !mavenListHead.MatchString(lines[i]) {
 			continue
 		}
@@ -428,7 +491,9 @@ func maven(lines []string, c *collector) {
 			// The message may go on below, untagged.
 			for i+1 < len(lines) && !mavenTagged.MatchString(lines[i+1]) && strings.TrimSpace(lines[i+1]) != "" {
 				i++
-				msg = append(msg, lines[i])
+				if len(msg) < MaxLines {
+					msg = append(msg, lines[i])
+				}
 			}
 			if m[2] != "" && len(msg) > 0 {
 				msg[0] = "line " + m[2] + ": " + msg[0]
@@ -440,7 +505,7 @@ func maven(lines []string, c *collector) {
 		}
 	}
 	failedClasses := map[string]bool{}
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && !c.full(); i++ {
 		if m := mavenClass.FindStringSubmatch(lines[i]); m != nil {
 			failedClasses[m[1]] = true
 			continue
@@ -453,7 +518,7 @@ func maven(lines []string, c *collector) {
 		var body []string
 		for i+1 < len(lines) && !mavenTagged.MatchString(lines[i+1]) {
 			i++
-			if strings.TrimSpace(lines[i]) == "" || mavenStack.MatchString(lines[i]) {
+			if len(body) == MaxLines || strings.TrimSpace(lines[i]) == "" || mavenStack.MatchString(lines[i]) {
 				continue
 			}
 			body = append(body, lines[i])
@@ -461,9 +526,17 @@ func maven(lines []string, c *collector) {
 		c.add(KindTest, name, body)
 		delete(failedClasses, classOf(m[1], m[2]))
 	}
+	// The classes the list names a test of: Class of Class.method.
+	listedClasses := map[string]bool{}
+	for name := range listed {
+		listedClasses[name] = true
+		if i := strings.IndexByte(name, '.'); i > 0 {
+			listedClasses[name[:i]] = true
+		}
+	}
 	for class := range failedClasses {
 		simple := class[strings.LastIndexByte(class, '.')+1:]
-		if !listedClass(listed, simple) && !c.hasPrefix(simple+".") {
+		if !listedClasses[simple] && !c.hasPrefix(simple+".") {
 			c.add(KindTest, simple, []string{"the class failed before its tests ran"})
 		}
 	}
@@ -490,15 +563,6 @@ func classOf(first, class string) string {
 		return first[:i]
 	}
 	return first
-}
-
-func listedClass(listed map[string]bool, simple string) bool {
-	for name := range listed {
-		if name == simple || strings.HasPrefix(name, simple+".") {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *collector) hasPrefix(prefix string) bool {
@@ -533,7 +597,7 @@ var (
 // none (the run was cut off), the × lines of its tree.
 func vitest(lines []string, c *collector) {
 	found := false
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && !c.full(); i++ {
 		m := vitestFail.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
@@ -555,6 +619,9 @@ func vitest(lines []string, c *collector) {
 		return
 	}
 	for _, l := range lines {
+		if c.full() {
+			return
+		}
 		if m := vitestCross.FindStringSubmatch(l); m != nil {
 			c.add(KindTest, m[1], nil)
 		}
@@ -583,9 +650,12 @@ func vitestName(s string) string {
 }
 
 // jsErrorLines are the error lines that follow a failing test's heading,
-// up to the next heading: the first Error line and what follows it, frames
-// and separators left out.
+// up to the next heading and at most MaxLookAhead lines below it: the first
+// Error line and what follows it, frames and separators left out.
 func jsErrorLines(rest []string) []string {
+	if len(rest) > MaxLookAhead {
+		rest = rest[:MaxLookAhead]
+	}
 	var out []string
 	started := false
 	for _, l := range rest {
@@ -615,13 +685,13 @@ func jsErrorLines(rest []string) []string {
 
 // jest reads jest's "● Suite › test" blocks.
 func jest(lines []string, c *collector) {
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && !c.full(); i++ {
 		m := jestHead.FindStringSubmatch(lines[i])
 		if m == nil || strings.HasPrefix(m[1], "Console") {
 			continue
 		}
 		var body []string
-		for j := i + 1; j < len(lines) && !jestHead.MatchString(lines[j]); j++ {
+		for j := i + 1; j < len(lines) && j <= i+MaxLookAhead && !jestHead.MatchString(lines[j]); j++ {
 			l := strings.TrimSpace(lines[j])
 			if l == "" || jsNoise.MatchString(lines[j]) || strings.HasPrefix(l, ">") {
 				continue
@@ -637,7 +707,7 @@ func jest(lines []string, c *collector) {
 
 // playwright reads playwright's numbered failures.
 func playwright(lines []string, c *collector) {
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && !c.full(); i++ {
 		m := playwrightHead.FindStringSubmatch(lines[i])
 		if m == nil || !strings.Contains(m[1], " › ") {
 			continue
