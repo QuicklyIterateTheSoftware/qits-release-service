@@ -1,0 +1,123 @@
+deployed pacts: qits-artifacts-goservice verified against deployed consumer pacts from /work/rel-qargs-rr-27/state/deployed-pacts/4a57dc2481987acb116ad66c94d8b4bd5775ecec
+sqlc diff and sqlc vet for ./sqlc.yaml
+go vet and go test in .
+∅  docs (9ms)
+✓  internal/certificate (307ms) (coverage: 80.0% of statements)
+✓  internal/config (2.193s) (coverage: 100.0% of statements)
+✓  internal/gc/engine (1.488s) (coverage: 87.3% of statements)
+✓  internal/app (1m6.661s) (coverage: 30.0% of statements)
+✓  internal/apidocs (1m15.81s) (coverage: 100.0% of statements)
+✓  internal/gc/pins (9.079s) (coverage: 94.0% of statements)
+∅  internal/families (1m22.521s) (coverage: 0.0% of statements)
+∅  internal/contracts/states (1m22.522s) (coverage: 0.0% of statements)
+✓  internal/contenthash (1m47.019s) (coverage: 85.5% of statements)
+✓  internal/gc/settings (559ms) (coverage: 93.7% of statements)
+✓  internal/ingress (689ms) (coverage: 51.9% of statements)
+✓  internal/daemons (1m41.325s) (coverage: 69.8% of statements)
+✖  internal/httpkit (1m2.258s) (coverage: 89.5% of statements)
+✓  internal/explorer (2m49.695s) (coverage: 90.7% of statements)
+✓  internal/blobs (3m0.941s) (coverage: 86.8% of statements)
+∅  internal/store (3.102s) (coverage: 0.0% of statements)
+∅  internal/testkit (257ms) (coverage: 0.0% of statements)
+✓  internal/repositories (1m38.535s) (coverage: 84.6% of statements)
+✓  internal/blobfs (3m37.503s) (coverage: 87.4% of statements)
+✓  internal/gc/docsgc (3m1.633s) (coverage: 85.0% of statements)
+✓  internal/gc/daemonsgc (3m6.631s) (coverage: 90.2% of statements)
+✓  internal/inventory (1m54.221s) (coverage: 88.9% of statements)
+✓  migrations (43.461s) (coverage: 81.2% of statements)
+✓  internal/releaseorigin (1m56.057s) (coverage: 75.7% of statements)
+✓  internal/server (49.382s) (coverage: 100.0% of statements)
+✓  internal/gc/npmgc (3m14.501s) (coverage: 92.1% of statements)
+✓  internal/gc/gogc (3m18.465s) (coverage: 94.4% of statements)
+✓  internal/gomod (2m7.925s) (coverage: 87.6% of statements)
+✓  internal/sbom (1m5.649s) (coverage: 84.8% of statements)
+✓  internal/gc/sbomgc (2m17.417s) (coverage: 84.7% of statements)
+✓  internal/docs (3m58.912s) (coverage: 82.2% of statements)
+✓  internal/gc/mavengc (3m31.722s) (coverage: 88.8% of statements)
+✓  internal/npm (2m34.601s) (coverage: 89.6% of statements)
+✓  . (4m45.047s) (coverage: 79.8% of statements)
+✓  internal/maven (3m5.643s) (coverage: 89.1% of statements)
+✓  internal/oci (3m5.966s) (coverage: 79.6% of statements)
+✓  internal/gc/ocigc (3m53.972s) (coverage: 87.1% of statements)
+✓  internal/purge (3m11.366s) (coverage: 85.8% of statements)
+✓  internal/gc (4m38.897s) (coverage: 90.4% of statements)
+✓  internal/files (5m37.03s) (coverage: 83.5% of statements)
+✖  internal/contracts (6m18.388s)
+
+=== Skipped
+=== SKIP: internal/gc TestKilledSweepChild (0.00s)
+    processes_test.go:224: only as the child process of TestASweepKilledMidwayLeavesAConsistentStore
+
+=== SKIP: internal/oci TestDocker (0.00s)
+    clients_test.go:22: docker is not installed
+
+=== Failed
+=== FAIL: internal/contracts TestConsumerPacts/daemons/qits-landing-app/download-artifact-daemon:_getDaemon/Provider_pact_verification (0.06s)
+    verifier.go:105: the verifier failed to execute (this is most likely a defect in the framework): Verifying a pact between qits-landing-app and qits-artifacts-goservice Given a daemon with two versions - download-artifact-daemon: getDaemon - One or more of the setup state change handlers has failed
+
+=== FAIL: internal/contracts TestConsumerPacts/daemons/qits-landing-app/download-artifact-daemon:_getDaemon (19.87s)
+2026/12/16 20:14:58 [ERROR] failed to log to stdout: can't set logger (applying the logger failed, perhaps because one is applied already)
+2026-12-16T20:14:58.646160Z  INFO ThreadId(34) pact_verifier: Running setup provider state change handler 'a daemon with two versions' for 'download-artifact-daemon: getDaemon'
+2026/12/16 20:14:58 [INFO] executing state handler middleware
+time=2026-12-16T20:15:03.000Z level=INFO msg="Accepted PUT /artifacts/daemons/contract-daemon/2026.1.0" surface=/artifacts/daemons/ publisher=contract-qits-ci-run
+2026-12-16T20:15:08.867683Z ERROR ThreadId(34) pact_verifier: Provider setup state change for 'a daemon with two versions' has failed - MismatchResult::Error("Invalid response: error sending request for url (http://localhost:45149/__setup)", None)
+
+Verifying a pact between [1mqits-landing-app[0m and [1mqits-artifacts-goservice[0m
+
+  download-artifact-daemon: getDaemon (0s loading, 10s 222ms verification)
+     Given a daemon with two versions
+
+  References:
+    qits-call:
+      app: qits-artifacts-goservice
+      operationId: getDaemon
+    qits-trigger:
+      app: qits-landing-app
+      interaction: download-artifact-daemon
+      kind: ui
+
+      [31mRequest Failed - One or more of the setup state change handlers has failed[0m
+
+
+Failures:
+
+1) Verifying a pact between qits-landing-app and qits-artifacts-goservice Given a daemon with two versions - download-artifact-daemon: getDaemon - One or more of the setup state change handlers has failed
+
+
+There were 1 pact failures
+
+time=2026-12-16T20:15:13.435Z level=INFO msg="Accepted PUT /artifacts/daemons/contract-daemon/2026.2.0" surface=/artifacts/daemons/ publisher=contract-qits-ci-run
+
+=== FAIL: internal/contracts TestConsumerPacts/daemons (39.04s)
+    contracts_test.go:210: contracts: 219 interactions left out: their operations are not in Options.Operations
+    contracts_test.go:210: contracts: 8 interactions verified, report in /work/rel-qargs-rr-27/fold/.qits-reports/pact-verification/go-qits-artifacts-goservice.json
+
+=== FAIL: internal/contracts TestConsumerPacts (295.57s)
+    contracts_test.go:236: 227 interactions verified
+    contracts_test.go:237: 
+        | Family | Golden masters: pass | fail | Pacts: pass | fail |
+        |---|---|---|---|---|
+        | blobs | 0 | 0 | 10 | 0 |
+        | contenthash | 0 | 0 | 11 | 0 |
+        | daemons | 0 | 0 | 7 | 1 |
+        | docs | 0 | 0 | 108 | 0 |
+        | explorer | 0 | 0 | 23 | 0 |
+        | gc | 0 | 0 | 4 | 0 |
+        | gomod | 0 | 0 | 4 | 0 |
+        | inventory | 0 | 0 | 2 | 0 |
+        | maven | 0 | 0 | 15 | 0 |
+        | npm | 0 | 0 | 17 | 0 |
+        | oci | 0 | 0 | 4 | 0 |
+        | purge | 0 | 0 | 2 | 0 |
+        | releaseorigin | 0 | 0 | 3 | 0 |
+        | sbom | 0 | 0 | 16 | 0 |
+        | **all** | 0 | 0 | 226 | 1 |
+        
+
+=== FAIL: internal/httpkit TestSendFileStallTimeout (47.67s)
+    httpkit_test.go:227: the stalled download was not ended
+2026/12/16 20:14:56 httptest.Server blocked in Close after 5 seconds, waiting for connections:
+  *net.TCPConn 0x205671882010 127.0.0.1:46308 in state active
+
+DONE 1686 tests, 2 skipped, 5 failures in 389.810s
+qits-release: memory peak 1534 MB

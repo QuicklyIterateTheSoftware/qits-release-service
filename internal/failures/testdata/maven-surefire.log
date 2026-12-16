@@ -1,0 +1,1259 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] qits-observability                                                 [pom]
+[INFO] qits-observability :: domain                                       [jar]
+[INFO] qits-observability :: telemetry                                [quarkus]
+[INFO] 
+[INFO] -----------------< eu.wohlben.qits:qits-observability >-----------------
+[INFO] Building qits-observability 2026.1216.105238                       [1/3]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ qits-observability ---
+[INFO] 
+[INFO] ---------------< eu.wohlben.qits:qits-telemetry-domain >----------------
+[INFO] Building qits-observability :: domain 2026.1216.105238             [2/3]
+[INFO]   from domain/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ qits-telemetry-domain ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ qits-telemetry-domain ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ qits-telemetry-domain ---
+[INFO] Compiling 27 source files with javac [debug parameters release 25] to target/classes
+[INFO] 
+[INFO] --- jandex:3.4.0:jandex (make-index) @ qits-telemetry-domain ---
+[INFO] Saving Jandex index: /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/domain/target/classes/META-INF/jandex.idx
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ qits-telemetry-domain ---
+[INFO] skip non existing resourceDirectory /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/domain/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ qits-telemetry-domain ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ qits-telemetry-domain ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] -------------------< eu.wohlben.qits:qits-telemetry >-------------------
+[INFO] Building qits-observability :: telemetry 2026.1216.105238          [3/3]
+[INFO]   from service/pom.xml
+[INFO] ------------------------------[ quarkus ]-------------------------------
+[WARNING] The artifact io.quarkus:quarkus-junit5:jar:3.40.1 has been relocated to io.quarkus:quarkus-junit:jar:3.40.1: Update the artifactId in your project build file. Refer to https://github.com/quarkusio/quarkus/wiki/Migration-Guide-3.31 for more information.
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ qits-telemetry ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ qits-telemetry ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- quarkus:3.40.1:generate-code (default-generate-code) @ qits-telemetry ---
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ qits-telemetry ---
+[INFO] Compiling 85 source files with javac [debug parameters release 25] to target/classes
+[INFO] 
+[INFO] --- jandex:3.4.0:jandex (make-index) @ qits-telemetry ---
+[INFO] Saving Jandex index: /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/service/target/classes/META-INF/jandex.idx
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ qits-telemetry ---
+[INFO] Copying 4 resources from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- quarkus:3.40.1:generate-code-tests (default-generate-code-tests) @ qits-telemetry ---
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ qits-telemetry ---
+[INFO] Compiling 99 source files with javac [debug parameters release 25] to target/test-classes
+[WARNING] /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/service/src/test/java/eu/wohlben/qits/telemetry/sourcemap/DocsSourceMapSourceTest.java:[71,25] MemorySize(java.math.BigInteger) in io.quarkus.runtime.configuration.MemorySize has been deprecated and marked for removal
+[INFO] /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/service/src/test/java/eu/wohlben/qits/telemetry/contracts/ClasspathPactLoader.java: Some input files use or override a deprecated API.
+[INFO] /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/service/src/test/java/eu/wohlben/qits/telemetry/contracts/ClasspathPactLoader.java: Recompile with -Xlint:deprecation for details.
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ qits-telemetry ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+2026-12-16 11:26:49,338 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) Detected a Linux x86_64 system
+2026-12-16 11:26:49,350 INFO  [io.zonky.test.db.postgres.embedded.DefaultPostgresBinaryResolver] (main) Detected distribution: 'Debian'
+2026-12-16 11:26:49,352 INFO  [io.zonky.test.db.postgres.embedded.DefaultPostgresBinaryResolver] (main) System specific postgres binaries found: 'postgres-linux-x86_64.txz'
+2026-12-16 11:26:49,442 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) Extracting Postgres...
+2026-12-16 11:26:51,257 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) Postgres binaries at /tmp/embedded-pg/PG-ec4102e4535f4bbbd9cb14d3f255d966
+2026-12-16 11:26:51,331 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) The files belonging to this database system will be owned by user "build".
+2026-12-16 11:26:51,331 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) This user must also own the server process.
+2026-12-16 11:26:51,331 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:51,331 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) The database cluster will be initialized with locale "C".
+2026-12-16 11:26:51,331 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) The default text search configuration will be set to "english".
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) Data page checksums are enabled.
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) fixing permissions on existing directory /tmp/epg17235181100287365197 ... ok
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) creating subdirectories ... ok
+2026-12-16 11:26:51,332 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) selecting dynamic shared memory implementation ... posix
+2026-12-16 11:26:51,341 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) selecting default "max_connections" ... 100
+2026-12-16 11:26:51,356 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) selecting default "shared_buffers" ... 128MB
+2026-12-16 11:26:51,376 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) selecting default time zone ... Etc/UTC
+2026-12-16 11:26:51,377 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) creating configuration files ... ok
+2026-12-16 11:26:51,507 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) running bootstrap script ... ok
+2026-12-16 11:26:51,882 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) performing post-bootstrap initialization ... ok
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) syncing data to disk ... ok
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) Success. You can now start the database server using:
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758))     /tmp/embedded-pg/PG-ec4102e4535f4bbbd9cb14d3f255d966/bin/pg_ctl -D /tmp/epg17235181100287365197 -l logfile start
+2026-12-16 11:26:53,301 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (initdb:pid(3758)) 
+2026-12-16 11:26:53,355 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) 245cff3e-d9a8-462c-90e0-1b0c7255930d initdb completed in 00:00:01.981
+2026-12-16 11:26:53,364 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) 245cff3e-d9a8-462c-90e0-1b0c7255930d postmaster started as Process[pid=3802, exitValue="not exited"] on port 44245.  Waiting up to PT10S for server startup to finish.
+2026-12-16 11:26:53,389 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) waiting for server to start....2026-12-16 11:26:53.389 UTC [3806] LOG:  starting PostgreSQL 18.4 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+2026-12-16 11:26:53,389 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) 2026-12-16 11:26:53.389 UTC [3806] LOG:  listening on IPv6 address "::1", port 44245
+2026-12-16 11:26:53,389 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) 2026-12-16 11:26:53.389 UTC [3806] LOG:  listening on IPv4 address "127.0.0.1", port 44245
+2026-12-16 11:26:53,389 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) 2026-12-16 11:26:53.389 UTC [3806] LOG:  listening on Unix socket "/tmp/.s.PGSQL.44245"
+2026-12-16 11:26:53,391 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) 2026-12-16 11:26:53.391 UTC [3812] LOG:  database system was shut down at 2026-12-16 11:26:51 UTC
+2026-12-16 11:26:53,393 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) 2026-12-16 11:26:53.393 UTC [3806] LOG:  database system is ready to accept connections
+2026-12-16 11:26:53,474 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802))  done
+2026-12-16 11:26:53,474 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (postgres:pid(3802)) server started
+2026-12-16 11:26:53,644 INFO  [io.zonky.test.db.postgres.embedded.EmbeddedPostgres] (main) 245cff3e-d9a8-462c-90e0-1b0c7255930d postmaster startup finished in 00:00:00.287
+2026-12-16 11:26:58,885 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-13) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:26:58,963 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-16) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:03,975 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-9) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:04,052 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-14) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:06,965 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-4) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:06,973 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-24) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:09,603 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-22) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:09,656 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-16) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:13,850 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-11) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:13,904 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-14) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:17,374 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-7) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:17,431 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-13) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:21,322 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-22) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:21,376 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-13) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:24,991 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-12) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:25,037 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-13) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:27,617 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-14) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:27,624 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-22) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:30,021 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-23) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:30,074 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-16) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+2026-12-16 11:27:33,777 WARN  [io.quarkus.arc.deployment.SplitPackageProcessor] (build-13) Detected a split package usage which is considered a bad practice and should be avoided. Following packages were detected in multiple archives: 
+- "eu.wohlben.qits.eventstream.control" found in [eu.wohlben.qits:qits-eventstream-contracts:2026.1216.94118, eu.wohlben.qits:qits-eventstream:2026.1216.94118]
+- "eu.wohlben.qits.telemetry.rules" found in [eu.wohlben.qits:qits-telemetry-domain:2026.1216.105238, eu.wohlben.qits:qits-telemetry:2026.1216.105238]
+2026-12-16 11:27:33,825 WARN  [io.quarkus.hibernate.orm.deployment.HibernateOrmProcessor] (build-19) Could not find a suitable persistence unit for model classes/packages:
+ - eu.wohlben.qits.eventstream.CausationStamp
+[INFO] Running eu.wohlben.qits.telemetry.DatasourceBaselineTest
+2026-12-16 11:27:36,707 INFO  [org.hibernate.orm.jpa] (main) HHH008540: Processing PersistenceUnitInfo [name: eventstream]
+2026-12-16 11:27:36,829 INFO  [org.hibernate.orm.core] (main) HHH000001: Hibernate ORM core version 7.4.9.Final
+2026-12-16 11:27:37,115 INFO  [org.hibernate.orm.connections.pooling] (main) HHH10001005: Database info:
+ Database JDBC URL [undefined/unknown]
+ Database driver: undefined/unknown
+ Database dialect: PostgreSQLDialect
+ Database version: 14.0
+ Default catalog/schema: unknown/unknown
+ Autocommit mode: undefined/unknown
+ Isolation level: <unknown>
+ JDBC fetch size: undefined/unknown
+ Pool: undefined/unknown
+ Minimum pool size: undefined/unknown
+ Maximum pool size: undefined/unknown
+2026-12-16 11:27:37,227 INFO  [org.hibernate.orm.jpa] (main) HHH008540: Processing PersistenceUnitInfo [name: observability]
+2026-12-16 11:27:37,229 INFO  [org.hibernate.orm.connections.pooling] (main) HHH10001005: Database info:
+ Database JDBC URL [undefined/unknown]
+ Database driver: undefined/unknown
+ Database dialect: PostgreSQLDialect
+ Database version: 14.0
+ Default catalog/schema: unknown/unknown
+ Autocommit mode: undefined/unknown
+ Isolation level: <unknown>
+ JDBC fetch size: undefined/unknown
+ Pool: undefined/unknown
+ Minimum pool size: undefined/unknown
+ Maximum pool size: undefined/unknown
+2026-12-16 11:27:38,090 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:27:38,119 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:27:38,121 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.010s)
+2026-12-16 11:27:38,128 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:27:38,154 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:27:38,161 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - init"
+2026-12-16 11:27:38,176 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - outbox refusals"
+2026-12-16 11:27:38,184 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "3 - durable consumers"
+2026-12-16 11:27:38,194 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "4 - environment"
+2026-12-16 11:27:38,199 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "5 - publisher"
+2026-12-16 11:27:38,204 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "6 - chain context"
+2026-12-16 11:27:38,210 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 6 migrations to schema "public", now at version v6 (execution time 00:00.017s)
+2026-12-16 11:27:38,231 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:38,240 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:27:38,240 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:38,254 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.013s)
+2026-12-16 11:27:38,264 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.008s)
+2026-12-16 11:27:38,264 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:38,272 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:38,278 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:27:38,279 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.002s)
+2026-12-16 11:27:38,284 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:27:38,292 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:27:38,294 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:27:38,305 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:27:38,317 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.014s)
+2026-12-16 11:27:39,439 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:27:39,523 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 43.991s. Listening on: http://localhost:8081
+2026-12-16 11:27:39,523 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:27:39,524 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.468 s -- in eu.wohlben.qits.telemetry.DatasourceBaselineTest
+[INFO] Running eu.wohlben.qits.telemetry.OtelLogConfigTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in eu.wohlben.qits.telemetry.OtelLogConfigTest
+[INFO] Running eu.wohlben.qits.telemetry.api.AgentReadAccessTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.544 s -- in eu.wohlben.qits.telemetry.api.AgentReadAccessTest
+[INFO] Running eu.wohlben.qits.telemetry.api.CanaryLogStreamTest
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.175 s -- in eu.wohlben.qits.telemetry.api.CanaryLogStreamTest
+[INFO] Running eu.wohlben.qits.telemetry.api.ErrorIssueControllerTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.964 s -- in eu.wohlben.qits.telemetry.api.ErrorIssueControllerTest
+[INFO] Running eu.wohlben.qits.telemetry.api.MetricRuleControllerTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.098 s -- in eu.wohlben.qits.telemetry.api.MetricRuleControllerTest
+[INFO] Running eu.wohlben.qits.telemetry.api.OpenApiSchemaExportTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.197 s -- in eu.wohlben.qits.telemetry.api.OpenApiSchemaExportTest
+[INFO] Running eu.wohlben.qits.telemetry.api.OtelIngestAnonymousTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.034 s -- in eu.wohlben.qits.telemetry.api.OtelIngestAnonymousTest
+[INFO] Running eu.wohlben.qits.telemetry.api.OtelReceiverResourceTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.084 s -- in eu.wohlben.qits.telemetry.api.OtelReceiverResourceTest
+[INFO] Running eu.wohlben.qits.telemetry.api.TelemetryRecordSearchControllerTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.390 s -- in eu.wohlben.qits.telemetry.api.TelemetryRecordSearchControllerTest
+[INFO] Running eu.wohlben.qits.telemetry.api.TelemetryStreamSocketTest
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.994 s -- in eu.wohlben.qits.telemetry.api.TelemetryStreamSocketTest
+[INFO] Running eu.wohlben.qits.telemetry.api.WorkspaceTelemetryControllerTest
+[INFO] Tests run: 25, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.652 s -- in eu.wohlben.qits.telemetry.api.WorkspaceTelemetryControllerTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.ConsumerPactVerificationTest
+2026-12-16 11:27:51,638 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given stored error issues
+  dismiss-error-issue: dismissErrorIssue
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-error-issue-logs: searchTelemetryLogs
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-error-issue: getErrorIssue
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-metric-rule: getMetricRule
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-history: listTelemetryMetricSeries
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-rules: listMetricRules
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:51,837 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,838 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:51,841 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given stored error issues
+  open-error-issue-logs: searchTelemetryLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-error-issue: getErrorIssue
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-metric-rule: getMetricRule
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-history: listTelemetryMetricSeries
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-rules: listMetricRules
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,865 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,866 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:51,868 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given stored error issues
+  open-error-issue: getErrorIssue
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     open-metric-rule: getMetricRule
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-history: listTelemetryMetricSeries
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-rules: listMetricRules
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,893 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:51,896 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric rules of a deployed repository':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given metric rules of a deployed repository
+  open-metric-rule: getMetricRule
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-history: listTelemetryMetricSeries
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-rules: listMetricRules
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,966 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,967 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,967 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,967 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:51,969 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric history from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given metric history from one platform service
+  show-metric-history: listTelemetryMetricSeries
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-metric-rules: listMetricRules
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:51,990 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:51,993 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric rules of a deployed repository':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given metric rules of a deployed repository
+  show-metric-rules: listMetricRules
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,058 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,058 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-errors: listErrorIssues
+2026-12-16 11:27:52,058 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,059 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,062 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given stored error issues
+  show-telemetry-errors: listErrorIssues
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,086 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,089 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'an empty telemetry buffer':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given an empty telemetry buffer
+  show-telemetry-logs: searchTelemetryLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,094 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,097 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-logs: searchTelemetryLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,105 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,106 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,109 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from two platform services':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from two platform services
+  show-telemetry-logs: searchTelemetryLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-logs: searchTelemetryLogs
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,119 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,122 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry records of every kind':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry records of every kind
+  show-telemetry-logs: searchTelemetryLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,129 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,130 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,132 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric history from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given metric history from one platform service
+  show-telemetry-metrics: listTelemetryMetrics
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,141 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-metrics: listTelemetryMetrics
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,142 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,145 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-metrics: listTelemetryMetrics
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,150 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,151 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,153 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'an empty telemetry buffer':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given an empty telemetry buffer
+  show-telemetry-sources: listTelemetrySources
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,157 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,160 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-sources: listTelemetrySources
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-sources: listTelemetrySources
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,165 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,167 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from two platform services':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from two platform services
+  show-telemetry-sources: listTelemetrySources
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,173 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,176 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'an empty telemetry buffer':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given an empty telemetry buffer
+  show-telemetry-trace: getTelemetryStore
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,180 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,180 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryStore
+2026-12-16 11:27:52,180 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,180 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,180 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,183 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-trace: getTelemetryStore
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,187 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,187 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,187 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,187 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,189 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'an empty telemetry buffer':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given an empty telemetry buffer
+  show-telemetry-trace: getTelemetryTrace
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,194 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,194 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-trace: getTelemetryTrace
+2026-12-16 11:27:52,194 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,196 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-trace: getTelemetryTrace
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,206 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 21 were verified. The following were missing:
+2026-12-16 11:27:52,207 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     show-telemetry-traces: listTelemetryTraces
+2026-12-16 11:27:52,209 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-landing-app and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-landing-app-pacts-qits-observability-service/2026.1210.184953/qits-landing-app-pacts-qits-observability-service-2026.1210.184953.jar!/pacts/qits-landing-app_qits-observability-service.json]
+  Given telemetry from one platform service
+  show-telemetry-traces: listTelemetryTraces
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,215 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Skipping publishing of verification results as it has been disabled (pact.verifier.publishResults is not 'true')
+2026-12-16 11:27:52,217 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given telemetry from one platform service
+  qits observe errors: listTelemetryErrors
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues dismiss: dismissErrorIssue
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues list: listErrorIssues
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues show: getErrorIssue
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics --history: listTelemetryMetricSeries
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics: listTelemetryMetrics
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,223 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,225 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given stored error issues
+  qits observe issues dismiss: dismissErrorIssue
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues list: listErrorIssues
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues show: getErrorIssue
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics --history: listTelemetryMetricSeries
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics: listTelemetryMetrics
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,242 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,243 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,243 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,243 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,245 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given stored error issues
+  qits observe issues list: listErrorIssues
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe issues show: getErrorIssue
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics --history: listTelemetryMetricSeries
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics: listTelemetryMetrics
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,268 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,271 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'stored error issues':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given stored error issues
+  qits observe issues show: getErrorIssue
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics --history: listTelemetryMetricSeries
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics: listTelemetryMetrics
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,298 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,302 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric history from one platform service':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given metric history from one platform service
+  qits observe metrics --history: listTelemetryMetricSeries
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,308 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe metrics: listTelemetryMetrics
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,309 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,312 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given telemetry from one platform service
+  qits observe metrics: listTelemetryMetrics
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe query: searchTelemetryRecords
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,318 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,321 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry records of every kind':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given telemetry records of every kind
+  qits observe query: searchTelemetryRecords
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,390 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,390 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules list: listMetricRules
+2026-12-16 11:27:52,390 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,390 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,390 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,393 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric rules of a deployed repository':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given metric rules of a deployed repository
+  qits observe rules list: listMetricRules
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,441 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,441 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe rules show: getMetricRule
+2026-12-16 11:27:52,441 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,441 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,444 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'metric rules of a deployed repository':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given metric rules of a deployed repository
+  qits observe rules show: getMetricRule
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,516 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,516 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe slow-spans: listSlowSpans
+2026-12-16 11:27:52,516 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,518 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given telemetry from one platform service
+  qits observe slow-spans: listSlowSpans
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,523 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Not all of the 11 were verified. The following were missing:
+2026-12-16 11:27:52,523 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main)     qits observe sources: listTelemetrySources
+2026-12-16 11:27:52,526 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'telemetry from one platform service':SETUP
+
+Verifying a pact between qits-platform-access-monorepo and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-platform-access-monorepo-pacts-qits-observability-service/2026.1210.183551/qits-platform-access-monorepo-pacts-qits-observability-service-2026.1210.183551.jar!/pacts/qits-platform-access-monorepo_qits-observability-service.json]
+  Given telemetry from one platform service
+  qits observe sources: listTelemetrySources
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,530 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Skipping publishing of verification results as it has been disabled (pact.verifier.publishResults is not 'true')
+2026-12-16 11:27:52,533 INFO  [au.com.dius.pact.provider.junit5.PactVerificationStateChangeExtension$Companion] (main) Invoking state change method 'an empty telemetry buffer':SETUP
+
+Verifying a pact between qits-system-runner-daemon and qits-observability-service
+  [from URL jar:file:/work/rel-qobss-rr-32/cache/m2/repository/eu/wohlben/qits/qits-system-runner-daemon-pacts-qits-observability-service/2026.1215.220309/qits-system-runner-daemon-pacts-qits-observability-service-2026.1215.220309.jar!/pacts/qits-system-runner-daemon_qits-runner-javalib_qits-observability-service.json]
+  Given an empty telemetry buffer
+  the log export interval: exportLogs
+
+    returns a response which
+      has status code 200 (OK)
+      has a matching body (OK)
+2026-12-16 11:27:52,537 WARN  [au.com.dius.pact.provider.DefaultTestResultAccumulator] (main) Skipping publishing of verification results as it has been disabled (pact.verifier.publishResults is not 'true')
+[INFO] Tests run: 33, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.500 s -- in eu.wohlben.qits.telemetry.contracts.ConsumerPactVerificationTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.GoldenMasterRecordingTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.454 s -- in eu.wohlben.qits.telemetry.contracts.GoldenMasterRecordingTest
+[INFO] Running eu.wohlben.qits.telemetry.control.MetricRulesFlowTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.197 s -- in eu.wohlben.qits.telemetry.control.MetricRulesFlowTest
+[INFO] Running eu.wohlben.qits.telemetry.control.RuleIssuesFlowTest
+2026-12-16 11:27:53,256 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-1: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:27:53,265 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-1: api-latency-p95 of qits-ruled-service was removed in 2026.1210.140655.
+2026-12-16 11:27:53,303 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-2: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:27:53,321 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-2: api-latency-p95 of qits-ruled-service is OK since 2026-12-16T11:27:53Z, no longer CRIT.
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.114 s -- in eu.wohlben.qits.telemetry.control.RuleIssuesFlowTest
+[INFO] Running eu.wohlben.qits.telemetry.control.RuleReleaseClaimTransactionTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.022 s -- in eu.wohlben.qits.telemetry.control.RuleReleaseClaimTransactionTest
+[INFO] Running eu.wohlben.qits.telemetry.ingress.EdgeModeTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.106 s -- in eu.wohlben.qits.telemetry.ingress.EdgeModeTest
+[INFO] Running eu.wohlben.qits.telemetry.api.ErrorIssuesWithoutDatabaseTest
+2026-12-16 11:27:53,641 INFO  [io.quarkus] (main) qits-observability stopped in 0.083s
+2026-12-16 11:27:55,210 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:27:55,266 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 1.533s. Listening on: http://localhost:8081
+2026-12-16 11:27:55,267 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:27:55,267 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.242 s -- in eu.wohlben.qits.telemetry.api.ErrorIssuesWithoutDatabaseTest
+[INFO] Running eu.wohlben.qits.telemetry.api.OtelTeeTest
+2026-12-16 11:27:55,828 INFO  [io.quarkus] (main) qits-observability stopped in 0.021s
+2026-12-16 11:27:56,056 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:27:56,066 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.004s)
+2026-12-16 11:27:56,074 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:27:56,075 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:27:56,088 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:56,094 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:56,118 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.023s)
+2026-12-16 11:27:56,125 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:27:56,125 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:56,132 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:56,137 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:27:56,137 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:27:56,142 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:27:56,149 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:27:56,152 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:27:56,164 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:27:56,176 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.015s)
+2026-12-16 11:27:56,211 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:27:56,214 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 0.331s. Listening on: http://localhost:8081
+2026-12-16 11:27:56,214 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:27:56,214 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.471 s -- in eu.wohlben.qits.telemetry.api.OtelTeeTest
+[INFO] Running eu.wohlben.qits.telemetry.api.OtelTeeUnreachableTest
+2026-12-16 11:27:56,363 INFO  [io.quarkus] (main) qits-observability stopped in 0.006s
+2026-12-16 11:27:57,577 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:27:57,603 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.010s)
+2026-12-16 11:27:57,613 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:27:57,614 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:27:57,628 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:57,634 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:57,651 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.016s)
+2026-12-16 11:27:57,658 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:27:57,658 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:27:57,663 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:27:57,667 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:27:57,668 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:27:57,672 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:27:57,683 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:27:57,687 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:27:57,699 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:27:57,709 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.013s)
+2026-12-16 11:27:58,369 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:27:58,426 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 1.976s. Listening on: http://localhost:8081
+2026-12-16 11:27:58,426 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:27:58,426 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.421 s -- in eu.wohlben.qits.telemetry.api.OtelTeeUnreachableTest
+[INFO] Running eu.wohlben.qits.telemetry.api.TelemetryStreamOverflowTest
+2026-12-16 11:27:58,869 INFO  [io.quarkus] (main) qits-observability stopped in 0.016s
+2026-12-16 11:27:59,993 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:00,017 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.009s)
+2026-12-16 11:28:00,027 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:00,028 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:00,041 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:00,048 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:00,064 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.015s)
+2026-12-16 11:28:00,070 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.005s)
+2026-12-16 11:28:00,071 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:00,076 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:00,080 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:00,081 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:00,084 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:00,096 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:00,100 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:00,113 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:00,124 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.014s)
+2026-12-16 11:28:00,773 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:28:00,830 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 1.889s. Listening on: http://localhost:8081
+2026-12-16 11:28:00,830 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:00,830 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.591 s -- in eu.wohlben.qits.telemetry.api.TelemetryStreamOverflowTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.IngressIdpPactTest
+2026-12-16 11:28:01,541 INFO  [io.quarkus] (main) qits-observability stopped in 0.013s
+2026-12-16 11:28:02,770 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:02,794 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.009s)
+2026-12-16 11:28:02,804 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:02,805 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:02,818 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:02,824 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:02,840 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.015s)
+2026-12-16 11:28:02,846 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.005s)
+2026-12-16 11:28:02,846 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:02,852 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:02,855 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:02,855 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:02,859 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:02,869 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:02,873 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:02,885 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:02,896 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.013s)
+2026-12-16 11:28:03,555 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:28:03,613 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 1.877s. Listening on: http://localhost:8081
+2026-12-16 11:28:03,613 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:03,613 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.458 s -- in eu.wohlben.qits.telemetry.contracts.IngressIdpPactTest
+[INFO] Running eu.wohlben.qits.telemetry.control.ErrorIssueAnnouncerTest
+2026-12-16 11:28:05,101 INFO  [io.quarkus] (main) qits-observability stopped in 0.015s
+2026-12-16 11:28:06,322 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:06,348 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.010s)
+2026-12-16 11:28:06,358 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:06,359 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:06,373 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:06,380 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:06,406 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.025s)
+2026-12-16 11:28:06,416 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.009s)
+2026-12-16 11:28:06,417 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:06,424 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:06,430 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:06,430 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.002s)
+2026-12-16 11:28:06,437 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:06,454 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:06,462 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:06,481 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:06,499 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.024s)
+2026-12-16 11:28:06,880 INFO  [io.quarkus.scheduler.runtime.SimpleScheduler] (main) Simple scheduler is disabled by config property and will not be started
+2026-12-16 11:28:07,209 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:28:07,234 WARN  [eu.wohlben.qits.eventstream.control.QitsClientBearer] (main) OIDC client quarkus.oidc-client.qits is disabled ('qits' client configuration is disabled); calls to qits-events fail closed and nothing is sent (said at most once every PT1M)
+2026-12-16 11:28:07,301 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 2.126s. Listening on: http://localhost:8081
+2026-12-16 11:28:07,301 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:07,301 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.735 s -- in eu.wohlben.qits.telemetry.control.ErrorIssueAnnouncerTest
+[INFO] Running eu.wohlben.qits.telemetry.ingress.DirectIngressTest
+2026-12-16 11:28:07,912 INFO  [io.quarkus] (main) qits-observability stopped in 0.016s
+2026-12-16 11:28:09,353 INFO  [eu.wohlben.qits.certificates.client.WildcardKeyStore] (main) TLS configuration qits-wildcard serves the public certificate from memory, per handshake
+2026-12-16 11:28:09,365 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (main) public certificate 1 (PUBLIC) taken from the deployer's files
+2026-12-16 11:28:09,634 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:09,660 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.010s)
+2026-12-16 11:28:09,670 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:09,671 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:09,684 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:09,691 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:09,707 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.016s)
+2026-12-16 11:28:09,714 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:28:09,714 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:09,720 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:09,724 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:09,724 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:09,729 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:09,740 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:09,744 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:09,756 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:09,766 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.013s)
+2026-12-16 11:28:10,135 INFO  [eu.wohlben.qits.ingress.IngressFilter] (main) ingress: TLS on, gate on, docker realm off, session paths [/observability/q/swagger-ui/*, /observability/q/openapi], anonymous [/observability/q/health/*, /observability/api/otel/v1/*], CORS on, hosts [observability.qits.example.test]
+2026-12-16 11:28:10,472 INFO  [eu.wohlben.qits.ingress.tls.WildcardTls] (main) TLS on 443: configuration qits-wildcard follows PublicCertificateHolder_ClientProxy
+2026-12-16 11:28:10,478 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (main) the public certificate comes from https://certificates.qits.example.test/certificates/api/public-certificate; holding 1 (PUBLIC) until then
+2026-12-16 11:28:10,510 WARN  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (qits-certificates-client) the public certificate could not be fetched: ConnectException. Keeping 1 (PUBLIC, until 2027-01-15T11:28:08Z). Said again every 10 minutes while it fails.
+2026-12-16 11:28:10,512 WARN  [eu.wohlben.qits.trust.AnchorPoller] (qits-trust-anchors) Trust anchors from https://certificates.qits.example.test/certificates/api/anchors could not be fetched: java.net.ConnectException (sent without a bearer: quarkus.oidc-client.qits.client-enabled is false). No bundle yet, so containers are created without one. Said once; the next line is the INFO when a fetch succeeds again.
+2026-12-16 11:28:10,549 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 2.073s. Listening on: http://localhost:8081 and https://localhost:39479
+2026-12-16 11:28:10,549 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:10,549 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.575 s -- in eu.wohlben.qits.telemetry.ingress.DirectIngressTest
+[INFO] Running eu.wohlben.qits.telemetry.ingress.MemoryCertificateTest
+2026-12-16 11:28:16,588 INFO  [io.quarkus] (main) qits-observability stopped in 5.026s
+2026-12-16 11:28:17,790 INFO  [eu.wohlben.qits.certificates.client.WildcardKeyStore] (main) TLS configuration qits-wildcard serves the public certificate from memory, per handshake
+2026-12-16 11:28:17,795 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (main) public certificate 1 (PUBLIC) taken from the deployer's files
+2026-12-16 11:28:17,967 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:17,992 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.009s)
+2026-12-16 11:28:18,001 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:18,002 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:18,015 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:18,022 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:18,040 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.017s)
+2026-12-16 11:28:18,046 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:28:18,047 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:18,052 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:18,056 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:18,057 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:18,061 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:18,072 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:18,077 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:18,088 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:18,099 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.014s)
+2026-12-16 11:28:18,615 INFO  [eu.wohlben.qits.ingress.IngressFilter] (main) ingress: TLS on, gate on, docker realm off, session paths [/observability/q/swagger-ui/*, /observability/q/openapi], anonymous [/observability/q/health/*, /observability/api/otel/v1/*], CORS on, hosts [observability.qits.example.test, other.example.test]
+2026-12-16 11:28:18,919 INFO  [eu.wohlben.qits.ingress.tls.WildcardTls] (main) TLS on 443: configuration qits-wildcard follows PublicCertificateHolder_ClientProxy
+2026-12-16 11:28:18,924 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (main) the public certificate comes from https://127.0.0.1:37025/certificates/api/public-certificate; holding 1 (PUBLIC) until then
+2026-12-16 11:28:18,945 WARN  [eu.wohlben.qits.trust.AnchorPoller] (qits-trust-anchors) Trust anchors from https://certificates.qits.example.test/certificates/api/anchors could not be fetched: java.net.ConnectException (sent without a bearer: quarkus.oidc-client.qits.client-enabled is false). No bundle yet, so containers are created without one. Said once; the next line is the INFO when a fetch succeeds again.
+2026-12-16 11:28:18,988 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 2.034s. Listening on: http://localhost:8081 and https://localhost:35753
+2026-12-16 11:28:18,988 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:18,988 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+2026-12-16 11:28:19,013 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (qits-certificates-client) public certificate 2 is not taken: the held certificate covers every served name; 1 stays
+2026-12-16 11:28:21,024 WARN  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (qits-certificates-client) public certificate 4 from qits-certificates is NOT taken: the key does not belong to the certificate
+2026-12-16 11:28:23,036 INFO  [eu.wohlben.qits.certificates.client.PublicCertificateHolder] (qits-certificates-client) public certificate 6 (PUBLIC, 2 names, until 2027-02-14T11:28:22Z) swapped in for 1 (PUBLIC): it covers a served name the held one does not
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 11.55 s -- in eu.wohlben.qits.telemetry.ingress.MemoryCertificateTest
+[INFO] Running eu.wohlben.qits.telemetry.security.BearerAuthTest
+2026-12-16 11:28:28,218 INFO  [io.quarkus] (main) qits-observability stopped in 5.023s
+2026-12-16 11:28:29,371 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:29,397 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.010s)
+2026-12-16 11:28:29,407 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:29,408 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:29,422 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:29,430 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:29,448 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.017s)
+2026-12-16 11:28:29,455 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:28:29,455 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:29,461 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:29,465 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:29,465 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:29,470 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:29,481 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:29,485 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:29,497 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:29,509 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.013s)
+2026-12-16 11:28:30,141 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:28:30,193 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 1.898s. Listening on: http://localhost:8081
+2026-12-16 11:28:30,194 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:30,194 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+2026-12-16 11:28:30,643 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-0) Token verification has failed: Issuer (iss) claim value (http://dev-qits-idp:8080/idp) doesn't match expected value of https://idp.qits.localhost
+2026-12-16 11:28:30,755 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-0) Token verification has failed: Issuer (iss) claim value (http://qits-platform-idp:8080/idp) doesn't match expected value of https://idp.qits.localhost
+2026-12-16 11:28:30,861 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-1) Token verification has failed: Audience (aud) claim [some-other-platform] doesn't contain an acceptable identifier. Expected qits-platform as an aud value.
+2026-12-16 11:28:30,986 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-0) Token verification has failed: Invalid JWS Signature: JsonWebSignature{"kid":"observability-suite-key","typ":"JWT","alg":"RS256"}-><redacted>
+2026-12-16 11:28:30,991 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-1) Token verification has failed: Invalid JWS Signature: JsonWebSignature{"kid":"observability-suite-key","typ":"JWT","alg":"RS256"}-><redacted>
+[INFO] Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 7.883 s -- in eu.wohlben.qits.telemetry.security.BearerAuthTest
+[INFO] Running eu.wohlben.qits.telemetry.security.BearerJwksTest
+2026-12-16 11:28:31,098 INFO  [io.quarkus] (main) qits-observability stopped in 0.014s
+2026-12-16 11:28:31,379 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability_eventstream (PostgreSQL 18.4)
+2026-12-16 11:28:31,386 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 6 migrations (execution time 00:00.003s)
+2026-12-16 11:28:31,393 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": 6
+2026-12-16 11:28:31,393 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Schema "public" is up to date. No migration necessary.
+2026-12-16 11:28:31,404 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:31,409 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped pre-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:31,426 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.016s)
+2026-12-16 11:28:31,433 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully cleaned schema "public" (execution time 00:00.006s)
+2026-12-16 11:28:31,433 INFO  [org.flywaydb.core.internal.command.clean.CleanExecutor] (main) Successfully dropped post-schema database level objects (execution time 00:00.000s)
+2026-12-16 11:28:31,440 INFO  [org.flywaydb.core.FlywayExecutor] (main) Database: jdbc:postgresql://localhost:44245/observability (PostgreSQL 18.4)
+2026-12-16 11:28:31,444 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-16 11:28:31,444 INFO  [org.flywaydb.core.internal.command.DbValidate] (main) Successfully validated 2 migrations (execution time 00:00.001s)
+2026-12-16 11:28:31,449 INFO  [org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory] (main) Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-16 11:28:31,456 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Current version of schema "public": << Empty Schema >>
+2026-12-16 11:28:31,457 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "1 - error issues"
+2026-12-16 11:28:31,468 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Migrating schema "public" to version "2 - metric rules"
+2026-12-16 11:28:31,480 INFO  [org.flywaydb.core.internal.command.DbMigrate] (main) Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.014s)
+2026-12-16 11:28:31,517 INFO  [eu.wohlben.qits.trust.TrustAnchors] (main) Trust anchors are not fetched, so containers are created without QITS_TRUST_ANCHORS: qits.trust.anchors-url is not set
+2026-12-16 11:28:31,520 INFO  [io.quarkus] (main) qits-observability 2026.1216.105238 on JVM (powered by Quarkus 3.40.1) started in 0.392s. Listening on: http://localhost:8081
+2026-12-16 11:28:31,520 INFO  [io.quarkus] (main) Profile test activated. 
+2026-12-16 11:28:31,520 INFO  [io.quarkus] (main) Installed features: [agroal, cdi, flyway, hibernate-orm, hibernate-orm-panache, jdbc-postgresql, narayana-jta, oidc, oidc-client, opentelemetry, rest, rest-jackson, scheduler, security, smallrye-context-propagation, smallrye-health, smallrye-openapi, swagger-ui, vertx, websockets-next]
+2026-12-16 11:28:31,607 WARN  [io.quarkus.oidc.runtime.OidcProvider] (vert.x-eventloop-thread-2) Token verification has failed: Issuer (iss) claim value (http://elsewhere:8080/idp) doesn't match expected value of https://idp.qits.localhost
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.526 s -- in eu.wohlben.qits.telemetry.security.BearerJwksTest
+[INFO] Running eu.wohlben.qits.telemetry.api.ErrorIssueWireReflectionTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in eu.wohlben.qits.telemetry.api.ErrorIssueWireReflectionTest
+[INFO] Running eu.wohlben.qits.telemetry.api.MetricRuleWireReflectionTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in eu.wohlben.qits.telemetry.api.MetricRuleWireReflectionTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.CertificatesPactTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.072 s -- in eu.wohlben.qits.telemetry.contracts.CertificatesPactTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.EventstreamPactTest
+2026-12-16 11:28:32,900 WARN  [eu.wohlben.qits.eventstream.control.EventsPublisher] (main) event 00000000-0000-4000-8000-000000000001 rejected as a reused id: 400 
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.517 s -- in eu.wohlben.qits.telemetry.contracts.EventstreamPactTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.GitHostConsumerPactTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.228 s -- in eu.wohlben.qits.telemetry.contracts.GitHostConsumerPactTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.IdpConsumerPactTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.265 s -- in eu.wohlben.qits.telemetry.contracts.IdpConsumerPactTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.ProjectsConsumerPactTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.469 s -- in eu.wohlben.qits.telemetry.contracts.ProjectsConsumerPactTest
+[INFO] Running eu.wohlben.qits.telemetry.contracts.ProviderStateCoverageTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.015 s -- in eu.wohlben.qits.telemetry.contracts.ProviderStateCoverageTest
+[INFO] Running eu.wohlben.qits.telemetry.control.ErrorFingerprinterTest
+[INFO] Tests run: 25, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.026 s -- in eu.wohlben.qits.telemetry.control.ErrorFingerprinterTest
+[INFO] Running eu.wohlben.qits.telemetry.control.ErrorIssueAggregatorTest
+2026-12-16 11:28:34,228 WARN  [eu.wohlben.qits.telemetry.control.ErrorIssueAggregator] (main) error-issue window is full at 2 fingerprints: 2 occurrences dropped so far
+2026-12-16 11:28:34,230 WARN  [eu.wohlben.qits.telemetry.control.ErrorIssueAggregator] (main) error-issue flush failed and dropped 2 occurrences (1 failed flushes so far): java.lang.IllegalStateException: the database is gone
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.011 s -- in eu.wohlben.qits.telemetry.control.ErrorIssueAggregatorTest
+[INFO] Running eu.wohlben.qits.telemetry.control.LiveConnectionTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in eu.wohlben.qits.telemetry.control.LiveConnectionTest
+[INFO] Running eu.wohlben.qits.telemetry.control.RuleFileParserTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.032 s -- in eu.wohlben.qits.telemetry.control.RuleFileParserTest
+[INFO] Running eu.wohlben.qits.telemetry.control.RuleIssuesTest
+2026-12-16 11:28:34,269 WARN  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) could not resolve issue proj-7, trying again on the next pass: timeout
+2026-12-16 11:28:34,269 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-7: api-latency-p95 of qits-ruled-service is WARN since 2026-12-10T10:00:00Z, no longer CRIT.
+2026-12-16 11:28:34,270 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-3: api-latency-p95 of qits-ruled-service was removed in 2026.1210.2.
+2026-12-16 11:28:34,270 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) issue proj-4 is gone (404), so nothing is left to resolve
+2026-12-16 11:28:34,271 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) issue proj-5 was already resolved or is gone (404/409)
+2026-12-16 11:28:34,272 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-1: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:28:34,272 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-1: api-latency-p95 of qits-ruled-service was removed in 2026.1210.1.
+2026-12-16 11:28:34,272 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-1: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:28:34,272 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) resolved issue proj-1: api-latency-p95 of qits-ruled-service is OK since 2026-12-10T10:01:30Z, no longer CRIT.
+2026-12-16 11:28:34,272 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-2: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:28:34,273 WARN  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) could not file the issue of CRIT metric rule qits-ruled-service/api-latency-p95, trying again on the next pass: qits-projects answered 503
+2026-12-16 11:28:34,273 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-1: qits-ruled-service: api-latency-p95 is CRIT
+2026-12-16 11:28:34,274 INFO  [eu.wohlben.qits.telemetry.control.RuleIssues] (main) filed issue proj-1: qits-ruled-service: api-latency-p95 is CRIT
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in eu.wohlben.qits.telemetry.control.RuleIssuesTest
+[INFO] Running eu.wohlben.qits.telemetry.control.RuleStateAnnouncerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in eu.wohlben.qits.telemetry.control.RuleStateAnnouncerTest
+[INFO] Running eu.wohlben.qits.telemetry.control.TelemetryDecoderTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.062 s -- in eu.wohlben.qits.telemetry.control.TelemetryDecoderTest
+[INFO] Running eu.wohlben.qits.telemetry.control.TelemetryFilterTest
+[INFO] Tests run: 64, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.060 s -- in eu.wohlben.qits.telemetry.control.TelemetryFilterTest
+[INFO] Running eu.wohlben.qits.telemetry.control.TelemetryQueryServiceTracesTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in eu.wohlben.qits.telemetry.control.TelemetryQueryServiceTracesTest
+[INFO] Running eu.wohlben.qits.telemetry.control.TelemetryRecordSearchTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.059 s -- in eu.wohlben.qits.telemetry.control.TelemetryRecordSearchTest
+[INFO] Running eu.wohlben.qits.telemetry.control.TelemetryStoreTest
+2026-12-16 11:28:34,472 WARN  [eu.wohlben.qits.telemetry.control.TelemetryStore] (main) Telemetry metric-series cap (2) reached for a workspace; new series are dropped
+2026-12-16 11:28:34,479 WARN  [eu.wohlben.qits.telemetry.control.TelemetryStore] (main) Telemetry metric-series cap (1) reached for a workspace; new series are dropped
+[INFO] Tests run: 24, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.014 s -- in eu.wohlben.qits.telemetry.control.TelemetryStoreTest
+[INFO] Running eu.wohlben.qits.telemetry.events.EventWireReflectionTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.018 s -- in eu.wohlben.qits.telemetry.events.EventWireReflectionTest
+[INFO] Running eu.wohlben.qits.telemetry.ingress.NativeConfigResolutionTest
+[ERROR] Tests run: 6, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.018 s <<< FAILURE! -- in eu.wohlben.qits.telemetry.ingress.NativeConfigResolutionTest
+[ERROR] eu.wohlben.qits.telemetry.ingress.NativeConfigResolutionTest.theCertificateClientResolvesToTheReloadInMemory -- Time elapsed: 0.005 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <https://dev-qits-certificates:8443/certificates/api/public-certificate> but was: <Optional.empty>
+ at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+ at eu.wohlben.qits.telemetry.ingress.NativeConfigResolutionTest.theCertificateClientResolvesToTheReloadInMemory(NativeConfigResolutionTest.java:127)
+
+[INFO] Running eu.wohlben.qits.telemetry.rules.RuleEvaluatorTest
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.020 s -- in eu.wohlben.qits.telemetry.rules.RuleEvaluatorTest
+[INFO] Running eu.wohlben.qits.telemetry.sourcemap.BrowserStackMapperTest
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.274 s -- in eu.wohlben.qits.telemetry.sourcemap.BrowserStackMapperTest
+[INFO] Running eu.wohlben.qits.telemetry.sourcemap.BrowserStackTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in eu.wohlben.qits.telemetry.sourcemap.BrowserStackTest
+[INFO] Running eu.wohlben.qits.telemetry.sourcemap.DocsSourceMapSourceTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.021 s -- in eu.wohlben.qits.telemetry.sourcemap.DocsSourceMapSourceTest
+[INFO] Running eu.wohlben.qits.telemetry.sourcemap.SourceMapCacheTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.162 s -- in eu.wohlben.qits.telemetry.sourcemap.SourceMapCacheTest
+[INFO] Running eu.wohlben.qits.telemetry.sourcemap.SourceMapTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in eu.wohlben.qits.telemetry.sourcemap.SourceMapTest
+2026-12-16 11:28:35,033 INFO  [io.quarkus] (main) qits-observability stopped in 0.019s
+[INFO] Running eu.wohlben.qits.telemetry.ArchRulesTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.796 s -- in eu.wohlben.qits.telemetry.ArchRulesTest
+[INFO] Running eu.wohlben.qits.telemetry.api.DeskAdminParityTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.273 s -- in eu.wohlben.qits.telemetry.api.DeskAdminParityTest
+[INFO] Running eu.wohlben.qits.telemetry.EntityExposureTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.082 s -- in eu.wohlben.qits.telemetry.EntityExposureTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   NativeConfigResolutionTest.theCertificateClientResolvesToTheReloadInMemory:127 expected: <https://dev-qits-certificates:8443/certificates/api/public-certificate> but was: <Optional.empty>
+[INFO] 
+[ERROR] Tests run: 448, Failures: 1, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for qits-observability 2026.1216.105238:
+[INFO] 
+[INFO] qits-observability ................................. SUCCESS [  0.128 s]
+[INFO] qits-observability :: domain ....................... SUCCESS [  3.058 s]
+[INFO] qits-observability :: telemetry .................... FAILURE [02:03 min]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  02:07 min
+[INFO] Finished at: 2026-12-16T11:28:37Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test (default-test) on project qits-telemetry: There are test failures.
+[ERROR] 
+[ERROR] See /work/rel-qobss-rr-32/auto/golden-recordings-maven-92c795f8/service/target/surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :qits-telemetry
+qits-release: memory peak 3975 MB

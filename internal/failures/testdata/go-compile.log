@@ -1,0 +1,19 @@
+go vet and go test in .
+# example.org/broken/greet
+# [example.org/broken/greet]
+vet: greet/greet.go:4:18: cannot use "hello " + name (value of type string) as int value in variable declaration
+✖  greet
+
+=== Failed
+=== FAIL: greet  (0.00s)
+FAIL	example.org/broken/greet [build failed]
+
+=== Errors
+greet/greet.go:4:6: declared and not used: count
+
+greet/greet.go:4:18: cannot use "hello " + name (value of type string) as int value in variable declaration
+
+greet/greet.go:5:9: undefined: missing
+
+
+DONE 0 tests, 1 failure, 3 errors in 0.000s
