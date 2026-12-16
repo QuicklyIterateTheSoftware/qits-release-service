@@ -205,6 +205,8 @@ type fakeSystem struct {
 	volume string
 	tmp    string
 	caFile string
+	// noCgroup is an empty directory: no cgroup, no /proc (stepEnv).
+	noCgroup string
 
 	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr, listErr error
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
@@ -491,7 +493,11 @@ func (f *fakeSystem) stepEnv() []string {
 	if f.shim != "" {
 		env[0] = "PATH=" + f.shim + ":" + path
 	}
-	return env
+	// No cgroup and no processes to measure, unless a test gives its own
+	// (a later entry wins): a step learns nothing from the machine the
+	// tests run on, where a CI container's cgroup gives real peaks and a
+	// workstation's none (qits-4007).
+	return append(env, "QITS_MEMORY_CGROUP="+f.noCgroup, "QITS_MEMORY_PROC="+f.noCgroup)
 }
 
 // usePipeline runs the steps through the pipeline runner on a fake
@@ -1008,7 +1014,7 @@ func newFixtureOf(t *testing.T, name string) *fixture {
 	repo.Commit("main", "deps.txt", "a\nb\n")
 	pool := testkit.Database(t)
 	sys := newSystem(t)
-	sys.volume, sys.tmp, sys.caFile = t.TempDir(), t.TempDir(), srv.CAFile
+	sys.volume, sys.tmp, sys.caFile, sys.noCgroup = t.TempDir(), t.TempDir(), srv.CAFile, t.TempDir()
 	// Runs before the temp directories are removed (cleanups run last
 	// first): no step process may still write into them.
 	t.Cleanup(sys.stop)
