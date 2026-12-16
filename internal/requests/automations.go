@@ -459,11 +459,12 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 	params := store.UpsertDependencyBumpParams{RequestID: a.Request.ID, Changes: stored, AskedBy: c.name(), AskedAt: now(),
 		Opened: a.Placement.Outcome == Created}
 	prev, err := q.GetDependencyBump(ctx, a.Request.ID)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && automations.SameChanges(prev.Changes, stored) {
-		_, err = q.UpsertDependencyBump(ctx, params)
+	first := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !first {
 		return nil, err
 	}
-	if err != nil {
+	if !first && automations.SameChanges(prev.Changes, stored) {
+		_, err = q.UpsertDependencyBump(ctx, params)
 		return nil, err
 	}
 	r, err := q.GetRequest(ctx, a.Request.ID)
@@ -479,6 +480,27 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 		if err == nil {
 			row = &got
 		}
+	}
+	if first {
+		if _, err := q.UpsertDependencyBump(ctx, params); err != nil {
+			return nil, err
+		}
+		// THE FIRST ASK CAME AFTER THE FOLD WAS DECIDED (qits-3995): Open
+		// folds before the ask is stored, and an automations pass in between
+		// decided the bump not applicable. Left so, the request carried no
+		// commit. The bump is owed a run at that fold.
+		if row == nil || row.State != automations.NotApplicable {
+			return nil, nil
+		}
+		again, err := q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: stored, At: now(),
+			Detail: "owed a run at this fold: " + c.name() + " asked for a bump"})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []store.ReleaseAutomation{again}, nil
 	}
 	// A row that has not started runs whatever is stored when it starts; a
 	// fold not decided yet decides with it.

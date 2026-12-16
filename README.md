@@ -457,6 +457,12 @@ as steps of the request.
   fresh or committed there and the fold changed none of its inputs, or only automation output), or
   owed a run. The derived kinds wait for the source kinds. Three automation-only folds in a row fail
   the kinds that keep changing (Java's breaker).
+- **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
+  fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
+  still adds nothing, the gates withdraw the request with that reason, before any build and
+  without a person's approval. A request younger than 30 seconds is not judged: qits-maintenance's
+  ask opens it first and stores the bump a moment later. A first ask that lands after the fold
+  was decided owes that fold's bump a run.
 - **A run** moves the kind's worktree to the fold and runs, after the checkout and dependency steps,
   `run <kind>` (the Java kind's script, the repository's code, the kind's memory, no token), then
   `publish <kind>` (this service's binary in the tools image, 0 MB). The publish step fetches the
