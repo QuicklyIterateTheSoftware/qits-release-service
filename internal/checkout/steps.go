@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1277,8 +1278,18 @@ func int32Of(v *int) *int32 {
 
 // The bounds of a step's log as this service reads it.
 const (
-	// maxLogPages is the most pages one read follows (1 MiB each).
+	// maxLogPages is the most pages one read follows from the start
+	// (256 KiB each). A longer log's end, where the failure is, is read
+	// by seeking to it (logEnd), never page by page (qits-3984).
 	maxLogPages = 16
+	// logPageBytes is the most a page of a command's log holds.
+	logPageBytes = 256 << 10
+	// maxEndPages is the most pages read from failedLogTail before the end
+	// found: two at 256 KiB, more on a runner with smaller pages.
+	maxEndPages = 16
+	// maxSeeks bounds the reads that look for a log's end: each reads at
+	// most one page, and their offsets double, then halve.
+	maxSeeks = 64
 	// maxLogRead bounds one read of a log, all its pages, so a slow runner
 	// holds the pass no longer.
 	maxLogRead = 3 * time.Minute
@@ -1326,9 +1337,98 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		after = p.Next
 	}
-	// More pages than one read follows: the rest stays unread.
-	k.unread, cut = true, true
+	// More pages than one read follows. Where the cursor is a byte offset
+	// (a command's log), the end is read instead: the middle stays unread
+	// (qits-3984).
+	from, ok := byteCursor(after)
+	if !ok || !s.seekable(leaseID) {
+		k.unread, cut = true, true
+		return done(nil)
+	}
+	start, err := s.logEnd(ctx, leaseID, from)
+	if err != nil {
+		k.unread, cut = true, true
+		return done(nil)
+	}
+	start = max(from, start-failedLogTail)
+	cut = true
+	b.Reset()
+	if start > from {
+		k.gap(cutLine("the middle of the log, unread,"))
+	}
+	after = strconv.FormatInt(start, 10)
+	for i := range maxEndPages {
+		p, err := s.System.LogPage(ctx, leaseID, after)
+		if err != nil {
+			return done(err)
+		}
+		text := p.Text
+		if i == 0 && start > from {
+			// It starts inside a line: the line goes with the middle.
+			if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+				text = text[nl+1:]
+			} else {
+				text = ""
+			}
+		}
+		b.WriteString(text)
+		k.write(text)
+		if !p.Truncated || p.Next == "" || p.Next == after {
+			return done(nil)
+		}
+		after = p.Next
+	}
+	k.unread = true
 	return done(nil)
+}
+
+// seeker is a System whose log cursor for leaseID is a byte offset into
+// the log, so a read may start anywhere in it: the pipeline's commands.
+type seeker interface {
+	Seekable(leaseID string) bool
+}
+
+func (s *Service) seekable(leaseID string) bool {
+	sk, ok := s.System.(seeker)
+	return ok && sk.Seekable(leaseID)
+}
+
+// byteCursor reads a log cursor as the byte offset it is.
+func byteCursor(after string) (int64, bool) {
+	n, err := strconv.ParseInt(after, 10, 64)
+	return n, err == nil && n >= 0
+}
+
+// logEnd finds, by seeking, an offset at which the read of a command's log
+// reaches its end with text: the page at from has more after it. The
+// offsets probed double from from until a page reaches the end, then
+// halve between the last page that had more and the first past the end.
+// Each probe reads one page, so a log of any size takes at most maxSeeks
+// reads, never every page (qits-3984).
+func (s *Service) logEnd(ctx context.Context, leaseID string, from int64) (int64, error) {
+	lo, hi, step := from, int64(-1), int64(logPageBytes)
+	for range maxSeeks {
+		x := lo + step
+		if hi >= 0 {
+			if hi-lo <= 1 {
+				return lo, nil
+			}
+			x = lo + (hi-lo)/2
+		}
+		p, err := s.System.LogPage(ctx, leaseID, strconv.FormatInt(x, 10))
+		if err != nil {
+			return 0, err
+		}
+		switch {
+		case p.Truncated:
+			lo, step = x, step*2
+		case p.Text != "":
+			return x, nil
+		default:
+			hi = x
+		}
+	}
+	return lo, nil
 }
 
 // logTail is the newest whole lines of log, at most maxLogTail bytes,

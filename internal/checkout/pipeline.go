@@ -960,6 +960,16 @@ func (p *pipeline) forgetExited(ref string) {
 	p.mu.Unlock()
 }
 
+// Seekable says whether ref's log cursor is a byte offset: a command's, read
+// in its container (target.Log), not a shared builder's lease.
+func (p *pipeline) Seekable(ref string) bool {
+	if !execRef(ref) {
+		return false
+	}
+	_, shared := p.sharedOf(ref)
+	return !shared
+}
+
 // LogPage reads a command's log, or an IMAGE_BUILD lease's log page.
 func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPage, error) {
 	if !execRef(ref) {

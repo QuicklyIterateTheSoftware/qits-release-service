@@ -201,11 +201,12 @@ exit "$qits_rc"
 }
 
 // maxPeakPages is the most log pages lastPage follows for a peak.
-const maxPeakPages = 16
+const maxPeakPages = maxLogPages
 
 // lastPage reads the last page of a command's log, where Measured's peak
-// line is, as far as it gets in maxPeakPages; "" when it cannot. Only what
-// the step learns depends on it, never its verdict.
+// line is: following its pages, at most maxPeakPages, or seeking to its end
+// where it can (logEnd); "" when it cannot. Only what the step learns
+// depends on it, never its verdict.
 func (s *Service) lastPage(ctx context.Context, leaseID string) string {
 	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
 	defer cancel()
@@ -223,5 +224,17 @@ func (s *Service) lastPage(ctx context.Context, leaseID string) string {
 		}
 		after = p.Next
 	}
-	return ""
+	from, ok := byteCursor(after)
+	if !ok || !s.seekable(leaseID) {
+		return ""
+	}
+	at, err := s.logEnd(ctx, leaseID, from)
+	if err != nil {
+		return ""
+	}
+	p, err := s.System.LogPage(ctx, leaseID, strconv.FormatInt(at, 10))
+	if err != nil || p.Truncated {
+		return ""
+	}
+	return p.Text
 }

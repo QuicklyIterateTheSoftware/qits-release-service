@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,6 +70,10 @@ type Fake struct {
 	// PerTarget makes Capacity each target's own (qits-3964), and asks wait
 	// in order on their own target only; Take holds on target-1.
 	PerTarget bool
+	// PageBytes, when set, pages a command's log by byte offsets, at most
+	// this many bytes a page, as qits-system's runner does (qits-3984).
+	PageBytes int
+	logReads  int
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
@@ -700,10 +705,50 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 		return target.LogPage{}, target.ErrNotFound
 	}
 	r, ok := b.execs[execID]
-	if !ok || after != "" {
+	if !ok {
+		return target.LogPage{}, nil
+	}
+	if f.PageBytes > 0 {
+		return f.page(r.log.String(), after)
+	}
+	if after != "" {
 		return target.LogPage{}, nil
 	}
 	return target.LogPage{Text: r.log.String()}, nil
+}
+
+// page is one page of log from the byte offset after, as qits-system's
+// runner reads a command's log: at most PageBytes, whole lines while more
+// follows, nothing past the end. Every read is counted (LogReads).
+func (f *Fake) page(log, after string) (target.LogPage, error) {
+	f.logReads++
+	off := 0
+	if after != "" {
+		n, err := strconv.Atoi(after)
+		if err != nil || n < 0 {
+			return target.LogPage{}, fmt.Errorf("%q is no log cursor", after)
+		}
+		off = n
+	}
+	if off >= len(log) {
+		return target.LogPage{}, nil
+	}
+	end := min(len(log), off+f.PageBytes)
+	text := log[off:end]
+	if end < len(log) {
+		if nl := strings.LastIndexByte(text, '\n'); nl >= 0 {
+			text = text[:nl+1]
+		}
+		return target.LogPage{Text: text, Next: strconv.Itoa(off + len(text))}, nil
+	}
+	return target.LogPage{Text: text}, nil
+}
+
+// LogReads is how many pages were read while PageBytes was set.
+func (f *Fake) LogReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logReads
 }
 
 // Cancel kills a command.

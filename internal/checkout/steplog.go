@@ -126,6 +126,20 @@ func (k *logKeeper) flushCut() {
 	}
 }
 
+// gap says the log goes on past what was read, at a later place: what
+// the keeper holds as its tail moves into the middle (its error lines are
+// kept), and line stands where the rest was left out.
+func (k *logKeeper) gap(line string) {
+	k.partial = ""
+	for _, l := range k.tail[k.tailStart:] {
+		k.drop(l)
+	}
+	k.tail, k.tailStart, k.tailBytes = nil, 0, 0
+	k.flushCut()
+	k.middle = append(k.middle, line)
+	k.headFull = true
+}
+
 // text is what a failed step stores of its log, redacted and as store.Text.
 func (k *logKeeper) text() string {
 	k.flushCut()

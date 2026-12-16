@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -538,15 +539,17 @@ func TestAStepsLog(t *testing.T) {
 
 // A long log of a failed step keeps its head and its newest whole lines,
 // at most 512 KiB, with a line where the rest was left out, and reads as
-// truncated (qits-3944).
+// truncated (qits-3944). A log whose cursor is no byte offset (a lease's)
+// is read for 16 pages at most; a command's is read at its end
+// (TestTheEndOfAHugeLogIsReadBySeeking).
 func TestALongLogKeepsItsTail(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
 	s := f.step(r.ID, checkout.KindFold, "build")
 	line := strings.Repeat("x", 99) + "\n"
 	var pages []system.LogPage
-	for i := range 20 {
-		pages = append(pages, system.LogPage{Text: strings.Repeat(line, 1000), Truncated: true, Next: "t" + string(rune('a'+i))})
+	for i := range 40 {
+		pages = append(pages, system.LogPage{Text: strings.Repeat(line, 1000), Truncated: true, Next: fmt.Sprintf("t%d", i)})
 	}
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: pages}
 	f.exit(r.ID, checkout.KindFold, "build", 1, false)
