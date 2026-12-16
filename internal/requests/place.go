@@ -75,6 +75,17 @@ func (s *Service) repository(ctx context.Context, repoID string) (githost.Reposi
 // that request. main is a source of every request, so naming main asks for
 // a main-only request.
 func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller) (Asked, error) {
+	return s.open(ctx, repoID, rawBranch, rawPriority, c, nil)
+}
+
+// created runs in the transaction that creates a request, before anything
+// else can read it: the request and what it is created with become visible
+// at one commit.
+type created func(ctx context.Context, q *store.Queries, requestID string) error
+
+// open is Open; created, when set, runs in the transaction of a request the
+// branch creates.
+func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller, onCreate created) (Asked, error) {
 	if err := c.early(ruleOpen); err != nil {
 		return Asked{}, err
 	}
@@ -144,7 +155,10 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			}
 			target = r.ID
 			placement = Placement{Created, false, fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
-			return s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box)
+			if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+				return err
+			}
+			return onCreate.run(ctx, q, r.ID)
 		}
 		counted, err := q.CountFeatures(ctx, active.ID)
 		if err != nil {
@@ -183,15 +197,28 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		}
 		target = r.ID
 		placement = Placement{Created, true, fmt.Sprintf("%s; %s opened %s, queued behind it", frozen, branch, r.QualifiedID)}
-		return s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box)
+		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+			return err
+		}
+		return onCreate.run(ctx, q, r.ID)
 	})
 	if err != nil {
 		return Asked{}, err
 	}
 	box.send(ctx)
 	s.foldUntilSettled(ctx, target)
+	if s.opened != nil {
+		s.opened(ctx, target)
+	}
 	view, err := s.view(ctx, target)
 	return Asked{view, placement}, err
+}
+
+func (f created) run(ctx context.Context, q *store.Queries, requestID string) error {
+	if f == nil {
+		return nil
+	}
+	return f(ctx, q, requestID)
 }
 
 // Join puts a branch on the named request. A frozen request takes it all the

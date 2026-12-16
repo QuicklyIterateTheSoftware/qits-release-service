@@ -415,11 +415,18 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 			return Asked{}, refuse(http.StatusBadRequest, "%s.", err.Error())
 		}
 	}
-	a, err := s.Open(ctx, repoID, rawBranch, rawPriority, c)
-	if err != nil {
+	stored, _ := json.Marshal(list)
+	// A REQUEST THE ASK OPENS IS NEVER SEEN WITHOUT IT (qits-3995): its ask
+	// is stored in the transaction that creates it, so no automations pass
+	// decides its fold as "asked for no bump" in between.
+	a, err := s.open(ctx, repoID, rawBranch, rawPriority, c, func(ctx context.Context, q *store.Queries, id string) error {
+		_, err := q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: id, Changes: stored, AskedBy: c.name(),
+			AskedAt: now(), Opened: true})
+		return err
+	})
+	if err != nil || a.Placement.Outcome == Created {
 		return a, err
 	}
-	stored, _ := json.Marshal(list)
 	var changed []store.ReleaseAutomation
 	err = s.tx(ctx, repoID, func(q *store.Queries) error {
 		changed, err = s.reask(ctx, q, a, stored, c)
@@ -485,10 +492,11 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 		if _, err := q.UpsertDependencyBump(ctx, params); err != nil {
 			return nil, err
 		}
-		// THE FIRST ASK CAME AFTER THE FOLD WAS DECIDED (qits-3995): Open
-		// folds before the ask is stored, and an automations pass in between
-		// decided the bump not applicable. Left so, the request carried no
-		// commit. The bump is owed a run at that fold.
+		// THE FIRST ASK CAME AFTER THE FOLD WAS DECIDED (qits-3995): the ask
+		// joined a request whose fold a pass had already decided, the bump not
+		// applicable. Left so, the request carried no commit. The bump is owed
+		// a run at that fold. (A request the ask opens carries its ask from
+		// the start, and a decision reads the ask under this same lock.)
 		if row == nil || row.State != automations.NotApplicable {
 			return nil, nil
 		}

@@ -308,6 +308,73 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	if err != nil {
 		return githostErr("the fold's plan", err)
 	}
+	// A fold that adds nothing to main runs no derived kind until a source
+	// kind changes that (qits-3995): its request is withdrawn once they
+	// settle, and a 6 GB recording of main is no release.
+	empty, err := AddsNothing(ctx, q, s.Githost, r, sha)
+	if err != nil {
+		return err
+	}
+	var written, ended []store.ReleaseAutomation
+	if err := s.locked(ctx, r.RepoID, func(q *store.Queries) error {
+		// THE ASK IS READ UNDER THE REPOSITORY'S LOCK (qits-3995): a bump
+		// ask stores itself under that lock, and reads this fold's row there
+		// to owe it a run. Read before the lock, an ask could land between
+		// the read and the rows: the row said "asked for no bump", the ask
+		// found no row to owe, and the request was withdrawn as empty.
+		bump, err := q.GetDependencyBump(ctx, r.ID)
+		switch {
+		case err == nil:
+			facts.bump = bump.Changes
+		case errors.Is(err, pgx.ErrNoRows):
+			facts.bump = nil
+		default:
+			return err
+		}
+		written, ended, err = s.write(ctx, q, r, sha, prev, hasPrev, changed, facts, checked, empty)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, a := range written {
+		s.changed(ctx, a)
+	}
+	for _, a := range ended {
+		s.changed(ctx, a)
+		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// locked runs fn in one transaction, after locking the repository's counter
+// row: the lock every write on the repository's requests takes
+// (requests.Service.tx).
+func (s *Service) locked(ctx context.Context, repoID string, fn func(q *store.Queries) error) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	q := store.Open(tx)
+	if err := q.EnsureCounter(ctx, repoID); err != nil {
+		return err
+	}
+	if _, err := q.LockRepository(ctx, repoID); err != nil {
+		return err
+	}
+	if err := fn(q); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// write writes the decision of r's fold at sha: each kind's row, the fold's
+// own, and the rows of older folds it supersedes. It answers the rows it
+// wrote and the ones it ended.
+func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, prev store.ReleaseAutomationFold,
+	hasPrev bool, changed []string, facts facts, checked []string, empty bool) (written, ended []store.ReleaseAutomation, err error) {
 	applicable := map[string]Kind{}
 	for _, k := range Kinds {
 		if facts.applies(k) {
@@ -330,12 +397,12 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	automationOnly := hasPrev && len(changed) > 0 && within(changed, union(false))
 	if automationOnly {
 		if automationOnly, err = q.AutomationOutputFoldedAt(ctx, store.AutomationOutputFoldedAtParams{RequestID: r.ID, FoldedSha: &sha}); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	folds, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: r.ID, Limit: breaker - 1})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	// The streak counts automation-only folds under one ask: a fold whose
 	// bump ran another list than this fold's moved because qits-maintenance
@@ -350,7 +417,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 			}
 			ran, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: f.Sha, Kind: "dependency-bump"})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
+				return nil, nil, err
 			}
 			if !sameAsk(ran.Changes, facts.bump) {
 				break
@@ -358,25 +425,22 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 			streak++
 		}
 	}
-	// A fold that adds nothing to main runs no derived kind until a source
-	// kind changes that (qits-3995): its request is withdrawn once they
-	// settle, and a 6 GB recording of main is no release.
-	empty, err := AddsNothing(ctx, q, s.Githost, r, sha)
-	if err != nil {
-		return err
-	}
 	at := s.now()
 	sourcesOwed := false
 	for _, k := range Kinds {
 		state, detail := Requested, "owed a run at this fold"
 		kind, ok := applicable[k.Name]
+		carried := ""
+		if ok && hasPrev {
+			carried = s.carries(ctx, q, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
+		}
 		switch {
 		case !ok:
 			state, detail = NotApplicable, facts.why(k)
 		case kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name):
 			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
-		case hasPrev && s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump) != "":
-			state, detail = Fresh, s.carries(ctx, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
+		case carried != "":
+			state, detail = Fresh, carried
 		case streak >= breaker:
 			state, detail = Failed, fmt.Sprintf("not converging after %d commits: the automations' own output keeps changing at every fold", breaker)
 		case kind.Stage == StageDerived && sourcesOwed:
@@ -394,10 +458,10 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
 			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return nil, nil, err
 		}
 		if err == nil {
-			s.changed(ctx, row)
+			written = append(written, row)
 		}
 	}
 	var prevSha *string
@@ -406,20 +470,14 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	}
 	if _, err := q.InsertAutomationFold(ctx, store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha,
 		AutomationOnly: automationOnly, DecidedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+		return nil, nil, err
 	}
-	ended, err := q.SupersedeAutomations(ctx, store.SupersedeAutomationsParams{RequestID: r.ID, Sha: sha,
+	ended, err = q.SupersedeAutomations(ctx, store.SupersedeAutomationsParams{RequestID: r.ID, Sha: sha,
 		Detail: "superseded: the request moved to the fold " + short(sha), At: at})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	for _, a := range ended {
-		s.changed(ctx, a)
-		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
-			return err
-		}
-	}
-	return nil
+	return written, ended, nil
 }
 
 // carries says why a kind's state carries from the previous fold, or ""
@@ -428,8 +486,8 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 // every changed path is the automations' own output. The dependency bump
 // carries only when the request's ask is the list it ran with there: a
 // newer ask runs it again (qits-3933).
-func (s *Service) carries(ctx context.Context, r store.ReleaseRequest, prev string, k Kind, changed, union []string, bump []byte) string {
-	was, err := s.q().GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
+func (s *Service) carries(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev string, k Kind, changed, union []string, bump []byte) string {
+	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
 	if err != nil || was.State != Fresh && was.State != Committed {
 		return ""
 	}
