@@ -187,7 +187,7 @@ runs on: fold
 image: qits/build-images/ci-slot:latest
 user: build
 timeout: 3600s
-lease: 1000 MB, limit 1000 MB
+lease: 6000 MB, limit 6000 MB
 buildkit: true
 qits-cli: true
 script:

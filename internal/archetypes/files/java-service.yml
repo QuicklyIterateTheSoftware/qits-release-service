@@ -103,11 +103,13 @@ build:
         (cd "$dir" && npm run build)
       done
 
-  # 6000 MB: a platform-owned IMAGE_BUILD lease (qits-3379), which qits-system holds against the release
-  # memory and the target's shared buildkitd (qits-3886). The Dockerfile's native-image runs with
-  # -Xmx4g beside maven, so 4000 let two native builds into an 8 GiB builder and the kernel killed one.
+  # 8000 MB: the build runs in the request's own container (qits-3959, qits-4015), so its limit is
+  # what the step asks. The Dockerfile's native-image runs with -Xmx4g beside maven and buildkitd:
+  # qits-containers-service used 6769 MB (native-image peak RSS 5.49 GB), and the kernel killed
+  # qits-containers-service and qits-system-service under 6000 on 2026-12-16. A run asks what it
+  # learned, so a build from the cache asks less.
   - name: build image
-    memory: 6000
+    memory: 8000
     timeout: 3600
     buildkit: true
     script: |
@@ -299,9 +301,10 @@ publish:
         (cd "$dir" && npm run build)
       done
 
-  # 2500 MB: as the QA image build.
+  # 8000 MB: as the build image step. From that step's cache it uses little and learns to ask
+  # little; without that cache (the request moved) it is the whole native build again.
   - name: publish image
-    memory: 2500
+    memory: 8000
     timeout: 3600
     buildkit: true
     script: |
