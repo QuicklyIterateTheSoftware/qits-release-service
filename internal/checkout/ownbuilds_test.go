@@ -110,7 +110,7 @@ func builds(t *testing.T, dir, kind string) []string {
 // container, with a volume of each request's own, as on a target.
 func ownPipeline(t *testing.T, f *fixture) *targettest.Fake {
 	tgt := f.usePipeline(2)
-	f.s.OwnImageBuilds(true)
+	f.s.OwnImageBuilds(true, nil)
 	volumes := t.TempDir()
 	tgt.Volume = func(key string) string {
 		dir := filepath.Join(volumes, key)
@@ -456,5 +456,47 @@ func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *
 				t.Fatal("no own build ran")
 			}
 		})
+	}
+}
+
+// qits-3959: own builds for named repositories: a request of a listed
+// repository asks for its own builder, one of another does not.
+func TestOnlyAListedRepositoryAsksForItsOwnBuilder(t *testing.T) {
+	for _, tc := range []struct {
+		repos []string
+		want  bool
+	}{{[]string{"other", "qits-y"}, false}, {nil, false}} {
+		f := newFixture(t)
+		tgt := f.usePipeline(2)
+		f.s.OwnImageBuilds(false, tc.repos)
+		f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+		f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
+		r, _ := f.folded()
+		_ = r
+		f.until("the request asks for a container", func() bool { return len(tgt.Specs()) > 0 })
+		if len(tgt.Specs()) == 0 {
+			t.Fatal("no request container")
+		}
+		for _, s := range tgt.Specs() {
+			if got := s.User == checkout.BuilderUID && s.Env[checkout.ImageBuilderEnv] == checkout.ImageBuilderRootless; got != tc.want {
+				t.Fatalf("repos %v: builder asked = %v: %+v", tc.repos, got, s)
+			}
+		}
+	}
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.s.OwnImageBuilds(false, []string{"nobody", f.name})
+	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
+	r, _ := f.folded()
+	_ = r
+	f.until("the request asks for a container", func() bool { return len(tgt.Specs()) > 0 })
+	if len(tgt.Specs()) == 0 {
+		t.Fatal("no request container")
+	}
+	for _, s := range tgt.Specs() {
+		if s.User != checkout.BuilderUID || s.Env[checkout.ImageBuilderEnv] != checkout.ImageBuilderRootless {
+			t.Fatalf("a listed repository's container did not ask for its own builder: %+v", s)
+		}
 	}
 }

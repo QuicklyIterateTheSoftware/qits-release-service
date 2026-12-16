@@ -656,9 +656,13 @@ func (s *Service) UsePipeline(t target.Target, execs int) {
 
 // OwnImageBuilds runs each image build in its request's own container
 // (qits-3959, ownbuilds.go); without it every build takes the node's shared
-// builder. Call it after UsePipeline.
-func (s *Service) OwnImageBuilds(on bool) {
+// builder. on turns it on for every repository, repos for those named only.
+// Call it after UsePipeline.
+func (s *Service) OwnImageBuilds(on bool, repos []string) {
 	if s.pipe != nil {
-		s.pipe.own = on
+		s.pipe.own, s.pipe.ownRepos = on, map[string]bool{}
+		for _, r := range repos {
+			s.pipe.ownRepos[r] = true
+		}
 	}
 }

@@ -359,10 +359,15 @@ func (p *pipeline) warnUnavailable(ctx context.Context, cid, ref string) {
 		"command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
 }
 
+// ownFor says whether the image builds of repo run in the request's
+// container: all of them when own is set, else those of the named
+// repositories (qits-3959).
+func (p *pipeline) ownFor(repo string) bool { return p.own || p.ownRepos[repo] }
+
 // startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
 // on the shared builder where it cannot run there.
 func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	if !p.own {
+	if !p.ownFor(l.Repository) {
 		return p.System.StartStep(ctx, l)
 	}
 	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)

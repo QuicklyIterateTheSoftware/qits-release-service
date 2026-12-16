@@ -441,7 +441,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		}
 		l.Env[tool.EnvNonce] = *run.Nonce
 	}
-	if s.pipe != nil && (l.ImageBuild == nil || s.pipe.own && !s.pipe.noBuilder(ctx, l.WorkKey)) {
+	if s.pipe != nil && (l.ImageBuild == nil || s.pipe.ownFor(l.Repository) && !s.pipe.noBuilder(ctx, l.WorkKey)) {
 		// qits-3958: the step asks for what it learned it needs, never more
 		// than it declares. An image build too, where it runs in the
 		// request's container (qits-4007): its command is measured there

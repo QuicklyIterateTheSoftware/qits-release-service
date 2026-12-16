@@ -85,6 +85,13 @@ type Config struct {
 	// hands an own builder the node's registry mirrors and an own build is
 	// proven live (qits-3959); then the default turns true in code.
 	OwnImageBuilds bool
+	// OwnImageBuildRepositories are the repositories whose builds run so
+	// while OwnImageBuilds is off (QITS_RELEASE_OWN_IMAGE_BUILD_REPOSITORIES,
+	// comma-separated names): the bool turns own builds on for every
+	// repository, the list for those only. The default names one,
+	// qits-public-service, so an own build is proven live (qits-3959)
+	// before the bool's default turns true. Set but empty: none.
+	OwnImageBuildRepositories []string
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -153,6 +160,7 @@ func Load() (Config, error) {
 	if c.OwnImageBuilds, err = boolean("QITS_RELEASE_OWN_IMAGE_BUILDS", false); err != nil {
 		return Config{}, err
 	}
+	c.OwnImageBuildRepositories = names("QITS_RELEASE_OWN_IMAGE_BUILD_REPOSITORIES", []string{"qits-public-service"})
 	c.Domain = get("QITS_DOMAIN", "")
 	c.CLIPackage, c.CLIVersion = get("QITS_ARTIFACTS_CLI_PACKAGE", ""), get("QITS_ARTIFACTS_CLI_VERSION", "")
 	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", DefaultToolsImage); !toolsImageRule.MatchString(c.ToolsImage) {
@@ -218,6 +226,22 @@ func get(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// names reads a comma-separated list, trimmed, empty entries dropped. Unset
+// is def; set but empty is none.
+func names(name string, def []string) []string {
+	v, ok := os.LookupEnv(name)
+	if !ok {
+		return def
+	}
+	out := []string{}
+	for _, n := range strings.Split(v, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func duration(name string, def time.Duration) (time.Duration, error) {

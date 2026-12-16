@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +207,35 @@ func TestOwnImageBuildsAreOffByDefault(t *testing.T) {
 	t.Setenv("QITS_RELEASE_OWN_IMAGE_BUILDS", "true")
 	if c, err = Load(); err != nil || !c.OwnImageBuilds {
 		t.Fatalf("QITS_RELEASE_OWN_IMAGE_BUILDS=true did not turn them on: %v", err)
+	}
+}
+
+// qits-3959: one repository builds its own images by default, so an own
+// build is proven live before the bool turns true.
+func TestOwnImageBuildRepositories(t *testing.T) {
+	set(t)
+	const k = "QITS_RELEASE_OWN_IMAGE_BUILD_REPOSITORIES"
+	for _, tc := range []struct {
+		set  bool
+		in   string
+		want []string
+	}{
+		{false, "", []string{"qits-public-service"}},
+		{true, " qits-a , qits-b,, ", []string{"qits-a", "qits-b"}},
+		{true, "", []string{}},
+	} {
+		if tc.set {
+			t.Setenv(k, tc.in)
+		} else {
+			t.Setenv(k, "")
+			os.Unsetenv(k)
+		}
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(c.OwnImageBuildRepositories, tc.want) {
+			t.Fatalf("set=%v %q: %#v, want %#v", tc.set, tc.in, c.OwnImageBuildRepositories, tc.want)
+		}
 	}
 }
