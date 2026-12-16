@@ -152,6 +152,12 @@ var toolCommands = map[string]string{
 // smallest release target (qits-laptop, 13000 MB) once at a time.
 const NativeImageBuildMB = 10000
 
+// SourcemapsMB is what the export sourcemaps step declares (qits-4025).
+// Since qits-4015 it builds the sourcemaps stage in its own container, so
+// the stage's npm ci and app build run under this limit: the landing's
+// peaked above 4000 MB, as much as its own build step declares (6000).
+const SourcemapsMB = 6000
+
 // The publish phase's platform steps.
 const (
 	ExportSourcemapsStep = "export sourcemaps"
@@ -285,7 +291,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if in.HasSourcemaps {
 			s := platformStep(Publish, ExportSourcemapsStep, "", 1800)
 			s.Buildkit = true
-			s.MemoryMB, s.LimitMB = 4000, 4000
+			s.MemoryMB, s.LimitMB = SourcemapsMB, SourcemapsMB
 			out = append(out, s)
 		}
 		if in.HasDaemon {

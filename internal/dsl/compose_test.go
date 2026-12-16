@@ -507,3 +507,15 @@ func TestADependencyStepMayAskForMemory(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+// qits-4025: the source-map export builds an app in its own container, so
+// it declares as much as an app's build.
+func TestTheSourcemapsExportDeclaresAnAppBuildsMemory(t *testing.T) {
+	p, err := Compose(mustArchetype(t, base), nil, Inputs{HasSourcemaps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := step(t, p, Publish, ExportSourcemapsStep); s.MemoryMB != 6000 || s.LimitMB != 6000 {
+		t.Fatalf("%+v", s)
+	}
+}
