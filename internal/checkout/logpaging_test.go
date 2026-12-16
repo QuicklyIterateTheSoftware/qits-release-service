@@ -110,3 +110,29 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+// qits-4003: a reader that paged a lease's log and asks with the lease's
+// cursor once its container is gone is answered the stored tail, marked
+// STORED and with no next: the end of the log, not a continuation. Both of
+// a command's cursor (a byte offset) and a lease's own (an instant).
+func TestALeasesCursorAfterTheLeaseEndedReadsTheStoredTail(t *testing.T) {
+	for _, cursor := range []string{"262078", "2026-12-08T10:00:01.5Z"} {
+		f := newFixture(t)
+		r, _ := f.building()
+		s := f.step(r.ID, checkout.KindFold, "build")
+		f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
+			{Text: "one\n", Truncated: true, Next: cursor},
+			{Text: "two\nfailed: exit 2\n", Next: ""},
+		}}
+		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+		if err != nil || p.Source != "LEASE" || p.Next != cursor {
+			t.Fatalf("%+v %v", p, err)
+		}
+		f.exit(r.ID, checkout.KindFold, "build", 2, false)
+		f.sys.logErr = system.ErrNoLog
+		p, err = f.s.StepLog(f.ctx, r.ID, s.ID, cursor)
+		if err != nil || p.Source != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {
+			t.Fatalf("after %q: %+v %v", cursor, p, err)
+		}
+	}
+}

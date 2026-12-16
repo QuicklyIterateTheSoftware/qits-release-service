@@ -309,7 +309,7 @@ components:
           format: int64
         text:
           type: string
-          description: Whole lines, each led by docker's RFC 3339 timestamp; bearers redacted.
+          description: "Whole lines, bearers redacted. A lease's own log (an image build) leads each with docker's RFC 3339 timestamp; a command's log carries none."
         truncated:
           type: boolean
         next:
@@ -318,6 +318,7 @@ components:
         source:
           type: string
           enum: [LEASE, STORED]
+          description: "LEASE: read from the step's container now, the page after the cursor asked. STORED: the end of the log kept when the step failed, one page whatever the cursor asked, never a continuation of LEASE pages (qits-4003)."
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -2451,7 +2452,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log:
     get:
       summary: One page of a step run's log
-      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page until a page answers none, and truncated says more is there now. The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. Once the container is gone, a failed step answers the tail kept when it failed (source STORED, at most 64 KiB), and any other step an empty page. 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log, 503 when qits-system cannot be read. New with qits-3377."
+      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page until a page answers none, and truncated says more is there now. The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. Once the container is gone, a failed step answers the tail kept when it failed (source STORED, at most 64 KiB, no next), whatever after was asked: a reader that paged the lease asks again with its last next and is answered the stored end of the log, not a continuation of its pages, so the stored tail may repeat lines it already read (qits-4003). Any other step answers an empty page. 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log, 503 when qits-system cannot be read. New with qits-3377."
       operationId: getReleaseRequestStepLog
       parameters:
         - name: repoId

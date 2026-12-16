@@ -274,7 +274,10 @@ type LogPage struct {
 	// Source is LEASE (read from qits-system now) or STORED (what was kept
 	// when the step ended, after its container went). A STORED page is
 	// truncated when lines were left out of it, each place marked by a
-	// line of its own (qits-3944); there is no later page to ask for.
+	// line of its own (qits-3944); there is no later page to ask for. It is
+	// the stored end of the log whatever after was asked, never the
+	// continuation of a LEASE page: a reader that paged the lease reads it
+	// as the end, which may repeat lines it already has (qits-4003).
 	Source string `json:"source"`
 }
 
@@ -291,8 +294,10 @@ var ErrBadCursor = errors.New("after is not a cursor of the step's log")
 
 // StepLog reads one page of a step run's log after the cursor after, the
 // Next of the page before ("" from the start): from qits-system while its
-// lease has a container, else the tail stored when it failed. Every page
-// is redacted here as well.
+// lease has a container, else the tail stored when it failed, whole,
+// whatever after is: a lease's cursor is no position in the stored tail,
+// and a reader that paged the lease until it ended must still be answered
+// how it ended (qits-4003). Every page is redacted here as well.
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -302,7 +307,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return LogPage{}, err
 	}
 	stored := func() (LogPage, error) {
-		if run.LogTail == nil || after != "" {
+		if run.LogTail == nil {
 			return LogPage{StepRunID: run.ID, Source: "STORED"}, nil
 		}
 		return LogPage{StepRunID: run.ID, Text: *run.LogTail, Truncated: logCut(*run.LogTail), Source: "STORED"}, nil

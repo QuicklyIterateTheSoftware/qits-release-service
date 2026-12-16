@@ -511,8 +511,10 @@ func TestAStepsLog(t *testing.T) {
 	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || !strings.Contains(p.Text, "two") {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Text != "" {
-		t.Fatalf("a later page of the stored tail: %+v %v", p, err)
+	// Asked with the lease's cursor, it is still the stored tail, whole,
+	// and the end of the log (qits-4003).
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Source != "STORED" || p.Next != "" || !strings.Contains(p.Text, "two") {
+		t.Fatalf("the stored tail after the lease's cursor: %+v %v", p, err)
 	}
 	// A step that never got a lease: queued has nothing yet, skipped
 	// answers an empty page.
