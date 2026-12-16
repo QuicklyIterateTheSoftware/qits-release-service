@@ -32,8 +32,10 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   less file cache, sampled each second; the log's last line, `qits-release: memory peak <n> MB`),
   kept per repository and step in `release_step_memory`. After 3 measured runs a step asks for the
   most of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares.
-  Its container's limit is that figure. A step the kernel kills under it runs once more at its
-  declared figure, charged to no attempt, and the kill raises what it learns.
+  Its container's limit is that figure. A step the kernel kills under it, or one that fails with a
+  memory error in its log (a JVM sizes its heap from the limit: `java.lang.OutOfMemoryError`, exit
+  1; qits-3985), runs once more at its declared figure, charged to no attempt, and that raises what
+  it learns.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events

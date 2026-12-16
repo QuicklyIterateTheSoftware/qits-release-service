@@ -16,8 +16,9 @@ import (
 // LearnWindow commands used, plus a margin, never more than its declared
 // figure. A step with fewer than LearnMinRuns measured commands asks for its
 // declared figure. Its container's limit is what it asks, so one that needs
-// more than it learned is OOM-killed; it then runs once more at its declared
-// figure, charged to no attempt, and the kill raises what it learns.
+// more than it learned is OOM-killed, or runs out of memory inside the limit
+// (OutOfMemory); it then runs once more at its declared figure, charged to
+// no attempt, and that raises what it learns.
 const (
 	// LearnWindow is how many of a step's newest measured commands it
 	// learns from.
@@ -113,6 +114,17 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner,
 		PeakMb: int32(peak), LimitMb: int32(limit), OomKilled: oomKilled, StepRunID: &run.ID})
 }
+
+// outOfMemory matches what a process prints when it runs out of memory
+// inside its limit, or when the kernel kills a child of the step's command
+// for it (qits-3985): the JVM, Go, node, libc, and surefire's fork lost
+// under it.
+var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: runtime: out of memory|` +
+	`JavaScript heap out of memory|Cannot allocate memory|std::bad_alloc|` +
+	`The forked VM terminated without properly saying goodbye`)
+
+// OutOfMemory says whether a step's log shows it ran out of memory.
+func OutOfMemory(log string) bool { return outOfMemory.MatchString(log) }
 
 // peakLine is the last line Measured prints: the most memory the command's
 // container used at once while it ran, less its file cache, in MB.

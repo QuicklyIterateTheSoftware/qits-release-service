@@ -95,6 +95,76 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	}
 }
 
+// learnedHeapSteps is learnedSteps whose JVM runs out of heap once, exit
+// 1, no kill, when the test left heap-once there; it fails for good when
+// the test left fail-once.
+const learnedHeapSteps = "build:\n  - name: test\n    memory: 6000\n    script: |\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/heap-once\" ]; then rm \"$QITS_MEMORY_CGROUP/heap-once\"; echo 'java.lang.OutOfMemoryError: Java heap space'; exit 1; fi\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/fail-once\" ]; then rm \"$QITS_MEMORY_CGROUP/fail-once\"; echo 'Tests run: 3, Failures: 1'; exit 1; fi\n" +
+	"      echo 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\n"
+
+func TestAMemoryErrorIsToldFromAnyFailure(t *testing.T) {
+	for _, log := range []string{
+		"An exception has occurred in the compiler (25.0.4.1).\njava.lang.OutOfMemoryError: Java heap space\n",
+		"fatal error: runtime: out of memory\n",
+		"FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n",
+		"[ERROR] The forked VM terminated without properly saying goodbye. VM crash or System.exit called?\n",
+	} {
+		if !checkout.OutOfMemory(log) {
+			t.Errorf("not a memory error: %q", log)
+		}
+	}
+	if checkout.OutOfMemory("[ERROR] Tests run: 3, Failures: 1\nBUILD FAILURE\n") {
+		t.Error("a failed test is a memory error")
+	}
+}
+
+// qits-3985: a JVM sizes its heap from its limit, so under a learned
+// figure it can run out of heap and exit 1, no kill. That runs once more
+// at the declared figure, as a kill does; a failure that is no memory
+// error fails as before.
+func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity = 20000
+	ownVolumes(t, tgt)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", learnedHeapSteps)
+	for range checkout.LearnMinRuns {
+		f.readyRequest()
+	}
+	if err := os.WriteFile(filepath.Join(cg, "heap-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	again := f.testStep(f.readyRequest())
+	if again.State != checkout.StepSucceeded || again.Attempt != 2 || again.MemoryMB == nil || *again.MemoryMB != 6000 {
+		t.Fatalf("the step out of heap runs once more at 6000 MB: %+v", again)
+	}
+	raised := f.testStep(f.readyRequest())
+	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 {
+		t.Fatalf("running out of heap raised what it learned above 896 MB: %v", raised.MemoryMB)
+	}
+
+	// A failed test is no memory error: it fails, under its learned figure.
+	if err := os.WriteFile(filepath.Join(cg, "fail-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := f.folded()
+	f.untilLong("the step failed", func() bool {
+		for _, s := range f.steps(r.ID) {
+			if s.Step == "test" && s.State == checkout.StepFailed {
+				return true
+			}
+		}
+		return false
+	})
+	failed := f.testStep(r.ID)
+	if failed.Attempt != 1 || failed.MemoryMB == nil || *failed.MemoryMB == 6000 {
+		t.Fatalf("a failed test runs again: %+v", failed)
+	}
+}
+
 // learnedSteps writes 700 MiB (600 MiB less the cache) to the fake cgroup,
 // and is OOM-killed once when the test left oom-once there.
 const learnedSteps = "build:\n  - name: test\n    memory: 6000\n    script: |\n" +

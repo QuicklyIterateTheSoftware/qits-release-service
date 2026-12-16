@@ -726,20 +726,29 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if !needsLog(run, *l.ExitCode) {
 			peakLog = s.lastPage(ctx, l.ID)
 		}
-		if err := s.learn(ctx, r, run, peakLog, l.OOMKilled); err != nil {
+		// Killed by the kernel, or out of memory inside its limit: a JVM
+		// sizes its heap from the limit it starts under, so a learned
+		// figure smaller than the declared one is a smaller heap, and the
+		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
+		starved := l.OOMKilled || *l.ExitCode != 0 && (OutOfMemory(read.Tail) || OutOfMemory(read.Kept))
+		if err := s.learn(ctx, r, run, peakLog, starved); err != nil {
 			s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
 		}
-		if l.OOMKilled && underLearned(run) {
-			// Killed under its learned figure: it runs once more at its
-			// declared one, charged to no attempt (lost).
+		if starved && underLearned(run) {
+			// Out of memory under its learned figure: it runs once more at
+			// its declared one, charged to no attempt (lost).
 			if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
 				ID: run.ID, MemoryDeclaredMb: run.MemoryDeclaredMb, MemoryRetries: run.MemoryRetries + 1}); err != nil {
 				return false, err
 			}
 			s.end(ctx, l.ID, ReasonExited)
 			run.MemoryRetries++
-			run.Detail = ptr(fmt.Sprintf("Attempt %d was killed for its memory under the %d MB it learned; it runs again at the %d MB it declares.",
-				run.Attempt, *run.MemoryMb, *run.MemoryDeclaredMb))
+			how := "was killed for its memory"
+			if !l.OOMKilled {
+				how = "ran out of memory"
+			}
+			run.Detail = ptr(fmt.Sprintf("Attempt %d %s under the %d MB it learned; it runs again at the %d MB it declares.",
+				run.Attempt, how, *run.MemoryMb, *run.MemoryDeclaredMb))
 			return true, s.again(ctx, run)
 		}
 	}
