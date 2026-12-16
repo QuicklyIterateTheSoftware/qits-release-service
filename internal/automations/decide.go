@@ -52,6 +52,7 @@ type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
 	Tree(ctx context.Context, repoID, rev string) ([]string, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
+	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error)
 	Log(ctx context.Context, repoID, tip, base string) (githost.Log, error)
 	ProjectRepositories(ctx context.Context, project string) ([]githost.Repository, error)
 	TagList(ctx context.Context, repoID string) ([]githost.Tag, error)

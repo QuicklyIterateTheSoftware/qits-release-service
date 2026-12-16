@@ -178,7 +178,7 @@ func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.Re
 	if err != nil {
 		return "", nil, "", "", err
 	}
-	changes, err := s.Githost.Changes(ctx, r.RepoID, b.SHA, a.Sha)
+	changes, err := allChanges(ctx, s.Githost, r.RepoID, b.SHA, a.Sha)
 	if err != nil {
 		return "", nil, "", "", githostErr("the changes of "+short(b.SHA), err)
 	}
@@ -204,6 +204,47 @@ func (s *Service) proven(ctx context.Context, r store.ReleaseRequest, a store.Re
 	}
 	sort.Strings(paths)
 	return b.SHA, paths, "", rules.SkippedDetail(), nil
+}
+
+// maxChangePages bounds allChanges: 100 pages of the githost's 2000 files.
+const maxChangePages = 100
+
+// allChanges reads every page of commit's changes against base
+// (qits-4002): the githost answers at most 2000 files a page, and a
+// screenshot-baselines commit of the landing app changes more than 7000.
+// The answer stays Truncated when a page brings a path already read (a
+// githost older than qits-4002 ignores the offset and answers the first
+// page again) or the pages run out.
+func allChanges(ctx context.Context, gh Githost, repoID, commit, base string) (githost.Changes, error) {
+	all, err := gh.Changes(ctx, repoID, commit, base)
+	if err != nil {
+		return all, err
+	}
+	seen := make(map[string]bool, len(all.Files))
+	for _, f := range all.Files {
+		seen[f.Path] = true
+	}
+	for range maxChangePages {
+		if !all.Truncated {
+			return all, nil
+		}
+		page, err := gh.ChangesFrom(ctx, repoID, commit, base, len(all.Files))
+		if err != nil {
+			return all, err
+		}
+		if len(page.Files) == 0 {
+			return all, nil
+		}
+		for _, f := range page.Files {
+			if seen[f.Path] {
+				return all, nil
+			}
+			seen[f.Path] = true
+		}
+		all.Files = append(all.Files, page.Files...)
+		all.Truncated = page.Truncated
+	}
+	return all, nil
 }
 
 // withSkipped adds what a bump skipped to a detail.
