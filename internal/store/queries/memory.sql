@@ -13,3 +13,12 @@ limit $5;
 -- name: SetStepMemorySizing :exec
 -- What the step declares, and how often it ran again at that after an OOM kill.
 update release_step_run set memory_declared_mb = $2, memory_retries = $3 where id = $1;
+
+-- name: SetStepBorrowRetries :exec
+-- How often the step ran again because its container lacked what its store borrows (qits-4030).
+update release_step_run set borrow_retries = $2 where id = $1;
+
+-- name: StepBorrowRetries :one
+-- What the step's runs of the worktree ran again for that, every move counted (qits-4030).
+select coalesce(sum(borrow_retries), 0)::integer from release_step_run
+where worktree_id = $1 and phase = $2 and step = $3 and owner = $4;

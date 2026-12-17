@@ -214,9 +214,6 @@ type Service struct {
 	// held anew in this pass, whose steps the pass then leaves alone.
 	checked map[string]time.Time
 	moved   map[string]bool
-	// lacking counts, by request, the containers that did not see the
-	// objects its store borrows (qits-4030).
-	lacking map[string]int
 	// waiting is the step each request was seen waiting with for memory or
 	// a builder on its node, with no step running, and since when
 	// (qits-3964, qits-3997, moves.go).

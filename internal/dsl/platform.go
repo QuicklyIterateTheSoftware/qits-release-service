@@ -356,18 +356,43 @@ const (
 	LacksBorrowedNote = "qits-release: this container does not see the objects the request's store borrows"
 )
 
+// LacksBorrowed answers the path a step's log names after LacksBorrowedNote,
+// when it lies under the node git mirror's mount (NodeGitDir); ok is false
+// for any other log.
+func LacksBorrowed(log string) (path string, ok bool) {
+	i := strings.LastIndex(log, LacksBorrowedNote+" (")
+	if i < 0 {
+		return "", false
+	}
+	rest := log[i+len(LacksBorrowedNote)+2:]
+	j := strings.Index(rest, ")")
+	if j < 0 {
+		return "", false
+	}
+	path = rest[:j]
+	if !strings.HasPrefix(path, NodeGitDir+"/") || strings.Contains(path, "/../") || !strings.HasSuffix(path, ".git/objects") {
+		return "", false
+	}
+	return path, true
+}
+
 // borrowedPrologue: in a request's container (the preparer is told
-// QITS_NODE_GIT_MIRROR, and sees the whole mirror), every path the store's
-// objects/info/alternates names must be there (qits-4030). The checkout,
+// QITS_NODE_GIT_MIRROR, and sees the whole mirror), every path under
+// NodeGitDir the store's objects/info/alternates names must be there
+// (qits-4030); a line anywhere else is no mount of the runner's, and left
+// to git. The checkout,
 // in the preparer, borrows the node mirror's objects where it sees them;
 // a container made without the mirror's objects (one made while its
 // runner updated) would fail every git read, on every rerun.
 var borrowedPrologue = "if [ -z \"${QITS_NODE_GIT_MIRROR:-}\" ] && [ -f \"$" + RootEnv + "/git/objects/info/alternates\" ]; then\n" +
 	"  while IFS= read -r qits_borrowed || [ -n \"$qits_borrowed\" ]; do\n" +
-	"    if [ -n \"$qits_borrowed\" ] && [ ! -d \"$qits_borrowed\" ]; then\n" +
-	"      echo \"" + LacksBorrowedNote + " ($qits_borrowed); it is made again\" >&2\n" +
-	"      exit " + strconv.Itoa(LacksBorrowedExit) + "\n" +
-	"    fi\n" +
+	"    case \"$qits_borrowed\" in\n" +
+	"      " + NodeGitDir + "/*/*.git/objects)\n" +
+	"        if [ ! -d \"$qits_borrowed\" ]; then\n" +
+	"          echo \"" + LacksBorrowedNote + " (" + "$qits_borrowed" + "); it is made again\" >&2\n" +
+	"          exit " + strconv.Itoa(LacksBorrowedExit) + "\n" +
+	"        fi ;;\n" +
+	"    esac\n" +
 	"  done < \"$" + RootEnv + "/git/objects/info/alternates\"\n" +
 	"fi\n"
 

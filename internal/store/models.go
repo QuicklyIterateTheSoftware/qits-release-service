@@ -348,6 +348,7 @@ type ReleaseStepRun struct {
 	MemoryDeclaredMb *int32
 	MemoryRetries    int32
 	Failures         []byte
+	BorrowRetries    int32
 }
 
 type ReleaseThread struct {
