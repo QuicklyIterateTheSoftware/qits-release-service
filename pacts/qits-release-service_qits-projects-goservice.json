@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-projects-service",
+            "app": "qits-projects-goservice",
             "operationId": "addWorkComment"
           },
           "qits-trigger": {
@@ -72,7 +72,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-projects-service",
+            "app": "qits-projects-goservice",
             "operationId": "createWork"
           },
           "qits-trigger": {
@@ -181,6 +181,6 @@
     }
   },
   "provider": {
-    "name": "qits-projects-service"
+    "name": "qits-projects-goservice"
   }
 }

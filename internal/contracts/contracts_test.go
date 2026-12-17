@@ -32,7 +32,7 @@ import (
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
-	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
@@ -280,7 +280,7 @@ const projectsClient = "internal/projects.Client.do"
 // agent could be told about, and a later comment on it. The ticket's body is
 // the one this service sends; the project comes from the provider state.
 func projectsPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
+	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	on := func(base string) *projects.Client { return &projects.Client{BaseURL: base, HTTP: http.DefaultClient} }
 	trigger := contracts.OnEvent(requests.NameThreadUnattended)
 	const state = "a project exists"

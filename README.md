@@ -828,7 +828,7 @@ from `internal/contracts`:
   (`…/commits/{sha}/diff`) has no row: the githost recorded it only without a parent (and without
   `oldPath`, which the review threads' anchors send for a rename), and this service always sends
   one. The work API calls of `internal/projects` (an unattended review thread's ticket and comments)
-  are built from qits-projects' Go golden masters (`qits.<QITS_DOMAIN>/qits-projects-golden-masters`).
+  are built from qits-projects-goservice's Go golden masters (`qits.<QITS_DOMAIN>/qits-projects-goservice-golden-masters`).
 - **The OpenAPI document**, `docs/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`, and the reads that are new here. Served at
   `/release/q/openapi`. `TestOpenAPI` holds it to the routes, and qits-ci's golden-master coverage
@@ -837,7 +837,8 @@ from `internal/contracts`:
   says so.
 
 - **The golden masters**, `golden-masters/` (`contracts.golden-masters`, published as the Maven
-  `eu.wohlben.qits:qits-release-golden-masters` and the npm `@qits/release-golden-masters`): this
+  `eu.wohlben.qits:qits-release-golden-masters`, the npm `@qits/release-golden-masters` and the Go
+  module `qits.<QITS_DOMAIN>/qits-release-golden-masters`): this
   service's answer to every operation of `docs/openapi.yml`, in provider states that write real rows
   (qits-3669).
   - `internal/contracts/states_test.go`: the states qits-landing-app and the qits CLI name, for the

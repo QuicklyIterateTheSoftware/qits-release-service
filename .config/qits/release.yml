@@ -12,8 +12,9 @@ artifacts:
 #   (internal/contracts/states_test.go) and those of the rest of the API, made through the
 #   service's own API (flows_test.go). TestGoldenMasters keeps them current; qits-ci's golden-master
 #   coverage gate (qits-1940) holds them to the document. Published as
-#   eu.wohlben.qits:qits-release-golden-masters and @qits/release-golden-masters, each only when its
-#   content changed.
+#   eu.wohlben.qits:qits-release-golden-masters, @qits/release-golden-masters and the Go module
+#   qits.<domain>/qits-release-golden-masters (for Go consumers, such as qits-workspaces-goservice),
+#   each only when its content changed.
 # - provider: the consumers publish their pacts for this repository, qits-release-service (pacts are
 #   named by repository), and this service verifies those, as published (deployed and rollback
 #   versions): TestConsumerPacts, in the provider states of states_test.go and flows_test.go.
@@ -29,18 +30,18 @@ artifacts:
 #   without a parent, and this service always sends one. The qits-system calls of internal/system
 #   (the request's work volume and its steps' RELEASE leases), built with qits-system-golib's
 #   leasepact from qits-system's Go golden masters. The work API calls of internal/projects (the
-#   ticket and comments of an unattended review thread, qits-3639), from qits-projects' Go golden
-#   masters.
+#   ticket and comments of an unattended review thread, qits-3639), from qits-projects-goservice's
+#   Go golden masters.
 contracts:
   application: qits-release
   provider: qits-release-service
-  golden-masters: { from: golden-masters/, packages: [maven, npm] }
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
     qits-system-service: { packages: [maven] }
-    qits-projects-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
     # The consistency step's host check of a fold's deployments.yml (qits-4001).
     qits-deployments-service: { packages: [maven] }
