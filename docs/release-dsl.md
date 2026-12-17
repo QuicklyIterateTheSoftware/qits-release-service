@@ -197,6 +197,13 @@ Where the path is not there (a node without the mirror, a lease made before the 
 repository) and the store borrowed before, the line is taken away and the branch is fetched again
 in full (`git fetch --refetch`), so the store holds what it borrowed.
 
+A request's container that does not see a path the store borrows (one made while its runner
+updated, qits-4030) would fail every git read, on every rerun. Every step outside the preparer
+checks the store's `objects/info/alternates` lines first, and where one is not a directory it stops
+before its script (exit 76, `dsl.LacksBorrowedExit`). That is no failure of the step: its container
+ends and the step runs again in a new one. When a new container lacks them too, the request moves
+to a node with a free place, or with none it waits in the queue at its place.
+
 The mirror prunes what its refs no longer reach (`fetch --prune` and git's gc). That is a matter of
 correctness, so each checkout copies into the store's own packs what its commit needs that no tip
 of the mirror reaches and that the store does not hold (`pack-objects --revs --honor-pack-keep`,

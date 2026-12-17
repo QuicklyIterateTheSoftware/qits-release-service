@@ -898,6 +898,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if *l.ExitCode == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
 		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
 	}
+	if *l.ExitCode == dsl.LacksBorrowedExit && strings.Contains(log+whole, dsl.LacksBorrowedNote) && s.pipe != nil {
+		return s.lacksBorrowed(ctx, run)
+	}
 	why, failure := fmt.Sprintf("it exited with %d", *l.ExitCode), FailStep
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
@@ -988,6 +991,45 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
+	return true, s.again(ctx, run)
+}
+
+// lacksBorrowed answers a step whose container does not see the objects
+// the request's store borrows (qits-4030, dsl.LacksBorrowedExit): it never
+// fails for that. The first time, the container ends and the step runs
+// again in a new one, which the runner makes with the node mirror's
+// objects. When a new container lacks them too, the node cannot give them:
+// the request moves, to a node with a free place or, with none, back into
+// the queue (resumeElsewhere's rule), and its store is made again there.
+func (s *Service) lacksBorrowed(ctx context.Context, run store.ReleaseStepRun) (bool, error) {
+	s.mu.Lock()
+	if s.lacking == nil {
+		s.lacking = map[string]int{}
+	}
+	s.lacking[run.RequestID]++
+	times := s.lacking[run.RequestID]
+	if times > 1 {
+		delete(s.lacking, run.RequestID)
+	}
+	s.mu.Unlock()
+	why := "it does not see the objects the request's store borrows"
+	if err := s.pipe.endLive(ctx, run.RequestID, why); err != nil {
+		return false, err
+	}
+	if times == 1 {
+		s.log().Warn("a request's container lacks the objects its store borrows; it is made again", "request", run.RequestID, "step run", run.ID)
+		run.Detail = ptr(clip(fmt.Sprintf("Attempt %d ran in a container that %s; the container is made again and the step runs again.", run.Attempt, why)))
+		return true, s.again(ctx, run)
+	}
+	v, err := s.queries().GetVolume(ctx, run.RequestID)
+	if err != nil {
+		return false, err
+	}
+	if err := s.pipe.moveOff(ctx, v); err != nil {
+		return false, err
+	}
+	s.log().Warn("a request's new container lacks the objects its store borrows too; the request moves", "request", run.RequestID, "from", text(v.TargetID))
+	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d ran in a new container that %s too; the request moves to another node.", run.Attempt, why)))
 	return true, s.again(ctx, run)
 }
 
