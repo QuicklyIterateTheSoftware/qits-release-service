@@ -252,6 +252,8 @@ func (h handlers) builds(r *http.Request) (int, any, error) {
 type decisionBody struct {
 	MergedSha string  `json:"mergedSha"`
 	Note      *string `json:"note"`
+	// Kind (qits-4032): SHA (the default) or REQUEST; a decline takes SHA only.
+	Kind string `json:"kind"`
 }
 
 // decide approves or declines the fold mergedSha names.
@@ -261,7 +263,8 @@ func (h handlers) decide(decision string) func(*http.Request) (int, any, error) 
 		if err := decode(r, &b, false); err != nil {
 			return 0, nil, err
 		}
-		v, err := h.s.Decide(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), decision, b.MergedSha, b.Note, requests.CallerFrom(r.Context()))
+		v, err := h.s.DecideKind(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), decision, b.Kind, b.MergedSha, b.Note,
+			requests.CallerFrom(r.Context()))
 		return http.StatusOK, one{v}, err
 	}
 }

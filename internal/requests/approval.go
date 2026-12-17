@@ -15,8 +15,10 @@ import (
 
 // Approval and decline, with the rules of the Java ReleaseRequests.decide
 // (qits-projects-service domain/.../control/ReleaseRequests.java:2917-3113).
-// A decision names one fold (mergedSha) and counts only for it: a new fold
-// reads WAITING again, and nothing is deleted.
+// A decision names one fold (mergedSha). A SHA decision counts only for it:
+// a new fold reads WAITING again, and nothing is deleted. A REQUEST approval
+// (qits-4032, carry.go) counts at every later fold too, while the
+// ApprovalCarryPolicy keeps it.
 //
 // Where this differs from Java, it is stricter:
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
@@ -28,11 +30,22 @@ import (
 // READY, RRR:54-60); READY and WITHDRAWN answer 409.
 var decidable = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rejected}
 
-// Decide records an approval or a decline of the fold mergedSha names.
+// Decide records a SHA approval or decline of the fold mergedSha names.
 func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha string, note *string, c Caller) (View, error) {
+	return s.DecideKind(ctx, repoID, ref, decision, ApprovalKindSHA, mergedSha, note, c)
+}
+
+// DecideKind records an approval or a decline of the fold mergedSha names,
+// of the kind asked: SHA (or empty) holds for that fold, REQUEST for every
+// later fold of the request too. A decline is SHA only.
+func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, mergedSha string, note *string, c Caller) (View, error) {
 	verb := "approve"
 	if decision == DecisionDeclined {
 		verb = "decline"
+	}
+	kind, err := approvalKind(kind, decision)
+	if err != nil {
+		return View{}, err
 	}
 	a, ok := c.approverOf()
 	if !ok {
@@ -96,7 +109,7 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 			return refuse(http.StatusConflict, "Release request %s is on %s now, not %s; re-read it and %s the fold you are looking at.",
 				r.QualifiedID, *cur.MergedSha, mergedSha, verb)
 		}
-		decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: mergedSha})
+		decisions, err := s.decisionsAt(ctx, q, cur, mergedSha)
 		if err != nil {
 			return err
 		}
@@ -131,12 +144,12 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 		}
 		at := now()
 		if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
-			Actor: a.name, Roles: held, Note: note, DecidedAt: at}); err != nil {
+			Actor: a.name, Roles: held, Note: note, DecidedAt: at, Kind: kind}); err != nil {
 			return err
 		}
 		// The requirements already announced on this fold move at once
 		// (Java ApprovalNotices.reconcile, gateReached=false).
-		st = standingOf(reqs, append(decisions, store.ReleaseApproval{Actor: a.name, Roles: held, Decision: decision, Note: note}), authors)
+		st = standingOf(reqs, append(decisions, store.ReleaseApproval{Actor: a.name, Roles: held, Decision: decision, Note: note, Kind: kind, MergedSha: mergedSha}), authors)
 		return s.reconcile(ctx, q, cur, reqs, st, authors, &box)
 	})
 	if err != nil {
@@ -290,6 +303,9 @@ type ApprovalView struct {
 	Note      *string  `json:"note"`
 	DecidedAt string   `json:"decidedAt"`
 	Roles     []string `json:"roles"`
+	// Kind (qits-4032) is SHA, for the fold mergedSha names only, or
+	// REQUEST, for every later fold of the request too.
+	Kind string `json:"kind"`
 }
 
 // Approvals answers the request's decisions, newest first.
@@ -310,7 +326,7 @@ func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]Approval
 			roles = []string{rolePerson}
 		}
 		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, Note: a.Note,
-			DecidedAt: events.Instant(a.DecidedAt), Roles: roles})
+			DecidedAt: events.Instant(a.DecidedAt), Roles: roles, Kind: a.Kind})
 	}
 	return out, nil
 }

@@ -77,8 +77,8 @@ func (q *Queries) GetVerdict(ctx context.Context, arg GetVerdictParams) (Release
 }
 
 const insertApproval = `-- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8)
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertApprovalParams struct {
@@ -90,6 +90,7 @@ type InsertApprovalParams struct {
 	Roles     []string
 	Note      *string
 	DecidedAt time.Time
+	Kind      string
 }
 
 func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
@@ -102,6 +103,7 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 		arg.Roles,
 		arg.Note,
 		arg.DecidedAt,
+		arg.Kind,
 	)
 	return err
 }
@@ -167,7 +169,7 @@ func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementPa
 }
 
 const listApprovals = `-- name: ListApprovals :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at from release_approval where request_id = $1 order by decided_at desc, id desc
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind from release_approval where request_id = $1 order by decided_at desc, id desc
 `
 
 // A request's decisions, newest first.
@@ -189,6 +191,7 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 			&i.Roles,
 			&i.Note,
 			&i.DecidedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -200,18 +203,23 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 	return items, nil
 }
 
-const listApprovalsAt = `-- name: ListApprovalsAt :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at from release_approval where request_id = $1 and merged_sha = $2 order by decided_at, id
+const listApprovalsStanding = `-- name: ListApprovalsStanding :many
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind from release_approval
+where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+order by decided_at, id
 `
 
-type ListApprovalsAtParams struct {
+type ListApprovalsStandingParams struct {
 	RequestID string
 	MergedSha string
 }
 
-// The decisions on one fold, oldest first.
-func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams) ([]ReleaseApproval, error) {
-	rows, err := q.db.Query(ctx, listApprovalsAt, arg.RequestID, arg.MergedSha)
+// The decisions that may count at one fold, oldest first: every decision
+// on that fold, and every REQUEST decision on any other fold of the
+// request. Whether such a carried decision still holds is the approval
+// carry policy's to say (internal/requests, qits-4032), not this query's.
+func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ReleaseApproval, error) {
+	rows, err := q.db.Query(ctx, listApprovalsStanding, arg.RequestID, arg.MergedSha)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +236,7 @@ func (q *Queries) ListApprovalsAt(ctx context.Context, arg ListApprovalsAtParams
 			&i.Roles,
 			&i.Note,
 			&i.DecidedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

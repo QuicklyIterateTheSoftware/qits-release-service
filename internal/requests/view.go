@@ -217,6 +217,11 @@ type SatisfiedView struct {
 	Approver string   `json:"approver"`
 	Roles    []string `json:"roles"`
 	At       string   `json:"at"`
+	// Kind and MergedSha (qits-4032) are the approval's kind and the fold
+	// it was given at: a REQUEST approval carried from an earlier fold names
+	// that fold, not the current one.
+	Kind      string `json:"kind"`
+	MergedSha string `json:"mergedSha"`
 }
 
 // SourceView is one source. Every source is a named branch: the released
@@ -526,7 +531,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 				})
 			}
 		}
-		if err := gatesView(ctx, q, r, &v); err != nil {
+		if err := s.gatesView(ctx, q, r, &v); err != nil {
 			return nil, err
 		}
 		if err := threadsView(ctx, q, r, &v); err != nil {

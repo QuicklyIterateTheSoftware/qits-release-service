@@ -293,7 +293,7 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 		gates[KindApproval] = Gate{State: GatePending, Detail: "The approval requirements are read once the githost answers."}
 		return wait("Waiting for the githost to read the approval requirements of " + short(sha) + ".")
 	}
-	decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: sha})
+	decisions, err := s.decisionsAt(ctx, q, r, sha)
 	if err != nil {
 		return r, err
 	}

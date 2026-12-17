@@ -74,7 +74,14 @@ func TestTheGateAPIs(t *testing.T) {
 	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":`); code != http.StatusBadRequest {
 		t.Fatalf("a bad body: %d %v", code, body)
 	}
-	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":"`+sha+`","note":"ok"}`); code != http.StatusOK ||
+	// The kind is SHA or REQUEST (qits-4032); anything else is a 400.
+	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":"`+sha+`","kind":"FOLD"}`); code != http.StatusBadRequest {
+		t.Fatalf("an unknown kind: %d %v", code, body)
+	}
+	if code, body = person.do("POST", base+"/ci-rr-1/decline", `{"mergedSha":"`+sha+`","kind":"REQUEST"}`); code != http.StatusBadRequest {
+		t.Fatalf("a REQUEST decline: %d %v", code, body)
+	}
+	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":"`+sha+`","note":"ok","kind":"REQUEST"}`); code != http.StatusOK ||
 		field(body, "request", "state") != "READY" || field(body, "request", "approvedBy") != "alice" {
 		t.Fatalf("approve: %d %v", code, body)
 	}
@@ -84,7 +91,8 @@ func TestTheGateAPIs(t *testing.T) {
 	if code, body = person.do("POST", base+"/ci-rr-1/decline", `{`); code != http.StatusBadRequest {
 		t.Fatalf("%d %v", code, body)
 	}
-	if code, body = sys.do("GET", base+"/ci-rr-1/approvals", ""); code != http.StatusOK || len(field(body, "approvals").([]any)) != 1 {
+	if code, body = sys.do("GET", base+"/ci-rr-1/approvals", ""); code != http.StatusOK || len(field(body, "approvals").([]any)) != 1 ||
+		field(body, "approvals").([]any)[0].(map[string]any)["kind"] != "REQUEST" {
 		t.Fatalf("approvals: %d %v", code, body)
 	}
 	if code, body = person.do("POST", base+"/ci-rr-1/upstream-overrides", `{"upstreamRequestId":"ci-rr-1"}`); code != http.StatusConflict {

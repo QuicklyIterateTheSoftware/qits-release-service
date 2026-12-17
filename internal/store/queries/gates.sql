@@ -72,16 +72,21 @@ insert into release_approval_reading (request_id, sha, read_at) values ($1, $2, 
 select exists (select 1 from release_approval_reading where request_id = $1 and sha = $2) as read;
 
 -- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8);
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: ListApprovals :many
 -- A request's decisions, newest first.
 select * from release_approval where request_id = $1 order by decided_at desc, id desc;
 
--- name: ListApprovalsAt :many
--- The decisions on one fold, oldest first.
-select * from release_approval where request_id = $1 and merged_sha = $2 order by decided_at, id;
+-- name: ListApprovalsStanding :many
+-- The decisions that may count at one fold, oldest first: every decision
+-- on that fold, and every REQUEST decision on any other fold of the
+-- request. Whether such a carried decision still holds is the approval
+-- carry policy's to say (internal/requests, qits-4032), not this query's.
+select * from release_approval
+where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+order by decided_at, id;
 
 -- name: InsertNotice :one
 -- Records an announcement; answers false when it was made before.
