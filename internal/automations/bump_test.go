@@ -1215,3 +1215,116 @@ func TestAReaskResetsTheStreak(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// agentsPom is qits-agents-service's root pom after qits-3398: it pins the Go
+// service's golden masters and no longer the retired Java service's.
+const agentsPom = `<project>
+  <groupId>eu.wohlben.qits</groupId>
+  <properties>
+    <qits.projects-goservice-golden-masters.version>2026.1216.163203</qits.projects-goservice-golden-masters.version>
+    <qits.system-golden-masters.version>2026.1211.114629</qits.system-golden-masters.version>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>${project.groupId}</groupId>
+        <artifactId>qits-projects-goservice-golden-masters</artifactId>
+        <version>${qits.projects-goservice-golden-masters.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>${project.groupId}</groupId>
+        <artifactId>qits-system-golden-masters</artifactId>
+        <version>${qits.system-golden-masters.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>
+`
+
+// The case of qits-4033: qits-maintenance plans from main and asks to move
+// ${qits.projects-golden-masters.version}, which the fold dropped. That one
+// change is skipped and named; the others go ahead.
+func TestPlanBumpSkipsAPinTheFoldDropped(t *testing.T) {
+	gone := chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-projects-golden-masters", "2026.1209.200940", "2026.1216.140923",
+		"property:qits.projects-golden-masters.version")
+	system := chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-system-golden-masters", "2026.1211.114629", "2026.1216.212008",
+		"property:qits.system-golden-masters.version")
+	literal := chg(EcoMaven, "service/pom.xml", "eu.wohlben.qits:qits-z", "1.0", "1.1", "dependency:eu.wohlben.qits:qits-z")
+	npm := chg(EcoNpm, "web/package.json", "@qits/projects-golden-masters", "1.0.0", "1.1.0", "")
+	npmGone := chg(EcoNpm, "old/package.json", "@qits/ui", "1.0.0", "1.1.0", "")
+	gomod := chg(EcoGo, "go.mod", "qits.wohlben.eu/qits-projects-golden-masters", "v0.20261209.1", "v0.20261216.140923", "")
+	in := inputs(gone, system, literal, npm, npmGone, gomod)
+	in.tree = []string{"pom.xml", "service/pom.xml", "web/package.json", "go.mod"}
+	in.read = files(map[string]string{
+		"pom.xml": agentsPom,
+		"service/pom.xml": "<project>\n  <dependencies>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n" +
+			"      <artifactId>qits-projects-goservice-golden-masters</artifactId>\n    </dependency>\n  </dependencies>\n</project>\n",
+		"web/package.json": `{"devDependencies":{"@qits/projects-goservice-golden-masters":"2026.1216.163203"}}`,
+		"go.mod":           "module m\n\nrequire qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261216.163203\n",
+	})
+	rules, err := planBump(in, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"maven eu.wohlben.qits:qits-projects-golden-masters -> 2026.1216.140923 (pom.xml property:qits.projects-golden-masters.version): the fold no longer pins it",
+		"maven eu.wohlben.qits:qits-z -> 1.1 (service/pom.xml dependency:eu.wohlben.qits:qits-z): the fold no longer pins it",
+		"npm @qits/projects-golden-masters -> 1.1.0 (web/package.json): the fold no longer pins it",
+		"npm @qits/ui -> 1.1.0 (old/package.json): the fold no longer pins it",
+		"go qits.wohlben.eu/qits-projects-golden-masters -> v0.20261216.140923 (go.mod): the fold no longer pins it",
+	}
+	if strings.Join(rules.Dropped, "\n") != strings.Join(want, "\n") || len(rules.Skipped) != 0 {
+		t.Fatalf("%q %q", rules.Dropped, rules.Skipped)
+	}
+	if d := rules.SkippedDetail(); !strings.HasPrefix(d, "skipped 5 edit(s) of a pin the fold no longer carries: maven eu.wohlben.qits:qits-projects-golden-masters") {
+		t.Fatal(d)
+	}
+	if len(rules.Changes) != 1 || rules.Changes[0].Name != system.Name || strings.Join(rules.Paths, " ") != "pom.xml" ||
+		!strings.HasPrefix(rules.Message, "bump(qits-12): 1 dependencies\n") {
+		t.Fatalf("%+v", rules)
+	}
+
+	// A pin the fold still names in any form is not dropped: the edit's own
+	// planning decides it, and refuses as before.
+	for name, pom := range map[string]string{
+		"defined, not used": "<project>\n  <properties>\n    <qits.projects-golden-masters.version>1</qits.projects-golden-masters.version>\n  </properties>\n</project>\n",
+		"used, not defined": "<project>\n  <dependencies>\n    <dependency>\n      <groupId>eu.wohlben.qits</groupId>\n" +
+			"      <artifactId>qits-projects-golden-masters</artifactId>\n      <version>2026.1209.200940</version>\n    </dependency>\n  </dependencies>\n</project>\n",
+		"not a pom it reads": "<project><!DOCTYPE x></project>",
+	} {
+		in := inputs(gone)
+		in.tree = []string{"pom.xml"}
+		in.read = files(map[string]string{"pom.xml": pom})
+		if rules, err := planBump(in, domain); err == nil || len(rules.Dropped) != 0 {
+			t.Errorf("%s: %+v %v", name, rules, err)
+		}
+	}
+	// A package the manifest still names, an alias included, is not dropped.
+	in = inputs(npm)
+	in.tree = []string{"web/package.json"}
+	in.read = files(map[string]string{"web/package.json": `{"dependencies":{"x":"npm:@qits/projects-golden-masters@1.0.0"}}`})
+	if rules, err := planBump(in, domain); err == nil || len(rules.Dropped) != 0 {
+		t.Fatalf("%+v %v", rules, err)
+	}
+	// A githost that does not answer is waited on, not taken for a drop.
+	in = inputs(gone)
+	in.tree = []string{"pom.xml"}
+	in.read = func(string) ([]byte, error) { return nil, errors.New("githost down") }
+	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "githost down") {
+		t.Fatal(err)
+	}
+}
+
+// The service says the dropped pin in the kind's detail, and with nothing
+// left to move the bump is fresh rather than failed.
+func TestTheServiceSkipsADroppedPin(t *testing.T) {
+	gone := chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-projects-golden-masters", "2026.1209.200940", "2026.1216.140923",
+		"property:qits.projects-golden-masters.version")
+	w := bumpWorld(t, map[string]string{"pom.xml": agentsPom}, gone)
+	w.pass()
+	a := w.row(sha1Fold, "dependency-bump")
+	if a.State != Fresh || w.run.runs["dependency-bump"] != 0 || !strings.Contains(*a.Detail, "unchanged at fold") ||
+		!strings.Contains(*a.Detail, "skipped 1 edit(s) of a pin the fold no longer carries: maven eu.wohlben.qits:qits-projects-golden-masters") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+}
