@@ -116,13 +116,16 @@ func (s *states) handlers() map[string]func() params {
 			s.waitingForVolume()
 			return mirrored
 		},
+		// The release memory states also hold landing's request page read,
+		// getProjectReleaseRequest by the qualified id, with its placement
+		// (qits-3961).
 		stateBuilding: func() params {
 			s.building(checkout.StepRunning, 2048, true)
-			return mirrored
+			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateMemory: func() params {
 			s.building(checkout.StepLeased, 4096, false)
-			return mirrored
+			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateBlocked: func() params {
 			s.blocked()

@@ -855,7 +855,8 @@ from `internal/contracts`:
   service's answer to every operation of `docs/openapi.yml`, in provider states that write real rows
   (qits-3669).
   - `internal/contracts/states_test.go`: the states qits-landing-app and the qits CLI name, for the
-    reads they make (`getReleaseRequest`, `getReleaseRequestStepLog`, `listShadowPairs`,
+    reads they make (`getReleaseRequest`, `getProjectReleaseRequest` with its placement in the two
+    release memory states (qits-3961), `getReleaseRequestStepLog`, `listShadowPairs`,
     `getShadowSummary`, `listProjectReleaseRequests`, `listProjectLastReleases`), written straight into the tables at fixed
     ids and instants (the Java request, its repository and project and the target at the ids the
     consumers' stand-ins used). Each state's own repository reads `listShadowPairs?repoId=`; the
