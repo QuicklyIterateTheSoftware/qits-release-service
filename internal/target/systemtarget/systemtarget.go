@@ -319,6 +319,9 @@ func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, er
 			err = fmt.Errorf("qits-system holds a lease for %s and lists none", s.OwnerRef)
 		}
 	}
+	if leases.HasCode(err, leases.CodeReleaseTargetUnavailable) {
+		return target.Container{}, fmt.Errorf("%w: %v", target.ErrTargetFull, err)
+	}
 	if err != nil {
 		return target.Container{}, err
 	}

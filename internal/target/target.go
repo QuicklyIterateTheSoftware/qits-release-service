@@ -65,6 +65,12 @@ func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
 // command waits and is run again later.
 var ErrNotReady = errors.New("target: the command cannot start yet")
 
+// ErrTargetFull is Start's answer for a request that counts on no node now
+// (its container ended at a gate) while the node of its work volume holds
+// as many requests as it builds at once (qits-4037): it does not resume
+// there, it moves, or waits in the queue.
+var ErrTargetFull = errors.New("target: the node holds as many requests as it builds at once")
+
 // Container is a preparer or a request's container.
 type Container struct {
 	ID       string

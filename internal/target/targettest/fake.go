@@ -70,6 +70,10 @@ type Fake struct {
 	// PerTarget makes Capacity each target's own (qits-3964), and asks wait
 	// in order on their own target only; Take holds on target-1.
 	PerTarget bool
+	// Refuse, when set and it answers an error, refuses a new request
+	// container with it, as qits-system refuses the container of a request
+	// that resumes onto a full node (qits-4037, target.ErrTargetFull).
+	Refuse func(s target.Spec) error
 	// PageBytes, when set, pages a command's log by byte offsets, at most
 	// this many bytes a page, as qits-system's runner does (qits-3984).
 	PageBytes int
@@ -215,6 +219,11 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	}
 	if id, ok := f.byRef[s.OwnerRef]; ok && f.containers[id].State != target.Ended {
 		return f.containers[id].Container, nil
+	}
+	if f.Refuse != nil {
+		if err := f.Refuse(s); err != nil {
+			return target.Container{}, err
+		}
 	}
 	// A new container: the request goes at the highest priority of its
 	// live ones, as in qits-system.
