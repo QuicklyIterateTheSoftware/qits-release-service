@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,8 +36,15 @@ import (
 )
 
 // TestMain removes the service binary binDir built: it is 37 MB, and
-// every run left one in the temp directory.
+// every run left one in the temp directory. It runs at most
+// fixturesAtOnce tests at once, unless -test.parallel says otherwise.
 func TestMain(m *testing.M) {
+	flag.Parse()
+	given := false
+	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+	if !given {
+		_ = flag.Set("test.parallel", strconv.Itoa(min(fixturesAtOnce, runtime.GOMAXPROCS(0))))
+	}
 	testkit.Main(m, func() {
 		if bin != "" {
 			_ = os.RemoveAll(bin)
@@ -1106,6 +1116,25 @@ build:
 `
 )
 
+// fixturesAtOnce is how many tests of this package run at once (qits-4045).
+// One at a time, the package took 6.5 minutes on the workstation and passed
+// go test's 10-minute timeout on qits-laptop (qrels-rr-152, qrels-rr-154).
+// More at once would ask more of the step's memory.
+const fixturesAtOnce = 4
+
+// parallelTests are the tests parallel ran beside the others already.
+var parallelTests sync.Map
+
+// parallel runs t beside the other tests of the package, once: each fixture
+// has its own git server, database, clock and directories.
+func parallel(t *testing.T) {
+	if _, done := parallelTests.LoadOrStore(t, true); !done {
+		t.Parallel()
+	}
+}
+
+// newFixture is a fixture of a repository called qits-x, its test run
+// beside the others.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	return newFixtureOf(t, "qits-x")
@@ -1113,6 +1142,14 @@ func newFixture(t *testing.T) *fixture {
 
 // newFixtureOf is newFixture for a repository called name.
 func newFixtureOf(t *testing.T, name string) *fixture {
+	t.Helper()
+	parallel(t)
+	return serialFixtureOf(t, name)
+}
+
+// serialFixtureOf is newFixtureOf for a test that must not run beside the
+// others, such as one whose subtest must end before t.Run returns.
+func serialFixtureOf(t *testing.T, name string) *fixture {
 	t.Helper()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", name)

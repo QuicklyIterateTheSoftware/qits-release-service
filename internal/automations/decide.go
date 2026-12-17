@@ -284,8 +284,17 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	// A fold decided before is one the request came back to (qits-4045):
+	// a source left and the fold is the earlier one again. The later fold's
+	// decision superseded its kinds, and its output (a bump) is no longer in
+	// it; nothing carries over from the fold it left.
+	_, err = q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: r.ID, Sha: sha})
+	revisit := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	var changed []string
-	if hasPrev {
+	if hasPrev && !revisit {
 		c, err := s.Githost.Changes(ctx, r.RepoID, sha, prev.Sha)
 		if err != nil {
 			return githostErr("the changes since the last fold", err)
@@ -331,7 +340,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		default:
 			return err
 		}
-		written, ended, err = s.write(ctx, q, r, sha, prev, hasPrev, changed, facts, checked, empty)
+		written, ended, err = s.write(ctx, q, r, sha, prev, hasPrev, revisit, changed, facts, checked, empty)
 		return err
 	}); err != nil {
 		return err
@@ -373,8 +382,14 @@ func (s *Service) locked(ctx context.Context, repoID string, fn func(q *store.Qu
 // write writes the decision of r's fold at sha: each kind's row, the fold's
 // own, and the rows of older folds it supersedes. It answers the rows it
 // wrote and the ones it ended.
+//
+// revisit: the request came back to sha, decided before (qits-4045). Its
+// rows are decided again, from sha's own facts: a kind FRESH there stays
+// (the bump only for the same ask), every other kind is owed anew. Kept as
+// they were, its superseded and committed rows held the gate for ever and
+// no pass drove them (qsyss-rr-65).
 func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, prev store.ReleaseAutomationFold,
-	hasPrev bool, changed []string, facts facts, checked []string, empty bool) (written, ended []store.ReleaseAutomation, err error) {
+	hasPrev, revisit bool, changed []string, facts facts, checked []string, empty bool) (written, ended []store.ReleaseAutomation, err error) {
 	applicable := map[string]Kind{}
 	for _, k := range Kinds {
 		if facts.applies(k) {
@@ -394,7 +409,7 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	// that took in none moved by its sources (a source pushed, main moved on
 	// under a release), even when the files it changed are all outputs, such
 	// as a release commit's pom versions (qits-3836).
-	automationOnly := hasPrev && len(changed) > 0 && within(changed, union(false))
+	automationOnly := hasPrev && !revisit && len(changed) > 0 && within(changed, union(false))
 	if automationOnly {
 		if automationOnly, err = q.AutomationOutputFoldedAt(ctx, store.AutomationOutputFoldedAtParams{RequestID: r.ID, FoldedSha: &sha}); err != nil {
 			return nil, nil, err
@@ -430,8 +445,15 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	for _, k := range Kinds {
 		state, detail := Requested, "owed a run at this fold"
 		kind, ok := applicable[k.Name]
+		if revisit && ok {
+			if kept, err := s.stillFresh(ctx, q, r, sha, k, facts.bump); err != nil {
+				return nil, nil, err
+			} else if kept {
+				continue
+			}
+		}
 		carried := ""
-		if ok && hasPrev {
+		if ok && hasPrev && !revisit {
 			carried = s.carries(ctx, q, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
 		}
 		switch {
@@ -455,7 +477,13 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		if k.Name == "dependency-bump" && facts.bump != nil {
 			changes = facts.bump
 		}
-		row, err := q.InsertAutomation(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
+		insert := q.InsertAutomation
+		if revisit {
+			insert = func(ctx context.Context, p store.InsertAutomationParams) (store.ReleaseAutomation, error) {
+				return q.RedecideAutomation(ctx, store.RedecideAutomationParams(p))
+			}
+		}
+		row, err := insert(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
 			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, err
@@ -468,8 +496,15 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	if hasPrev {
 		prevSha = &prev.Sha
 	}
-	if _, err := q.InsertAutomationFold(ctx, store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha,
-		AutomationOnly: automationOnly, DecidedAt: at}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	fold := store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha, AutomationOnly: automationOnly, DecidedAt: at}
+	if revisit {
+		// The newest decision again: the request is decided once more only
+		// when it comes back to another fold.
+		_, err = q.RedecideAutomationFold(ctx, store.RedecideAutomationFoldParams(fold))
+	} else {
+		_, err = q.InsertAutomationFold(ctx, fold)
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, err
 	}
 	ended, err = q.SupersedeAutomations(ctx, store.SupersedeAutomationsParams{RequestID: r.ID, Sha: sha,
@@ -478,6 +513,20 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		return nil, nil, err
 	}
 	return written, ended, nil
+}
+
+// stillFresh says whether kind k's row at sha, a fold the request came back
+// to, is FRESH there still: its output is in sha, and the bump's only for
+// the ask it ran.
+func (s *Service) stillFresh(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, k Kind, bump []byte) (bool, error) {
+	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: sha, Kind: k.Name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return was.State == Fresh && (k.Name != "dependency-bump" || SameChanges(was.Changes, bump)), nil
 }
 
 // carries says why a kind's state carries from the previous fold, or ""

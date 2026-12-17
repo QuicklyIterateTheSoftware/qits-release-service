@@ -13,6 +13,17 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 on conflict (request_id, sha, kind) do nothing
 returning *;
 
+-- name: RedecideAutomation :one
+-- A kind's row at a fold the request came back to (qits-4045): the row of
+-- the earlier visit is decided again, with no outcome.
+insert into release_automation (id, request_id, sha, kind, state, detail, trigger, changes, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+on conflict (request_id, sha, kind) do update
+set state = excluded.state, detail = excluded.detail, trigger = excluded.trigger, changes = excluded.changes,
+    attempt = release_automation.attempt + 1, generation = null, result_sha = null, paths = '{}', failure = null,
+    folded_sha = null, created_at = excluded.created_at, updated_at = excluded.updated_at
+returning *;
+
 -- name: UpdateAutomation :one
 update release_automation
 set state = $2, detail = $3, generation = $4, result_sha = $5, paths = $6, failure = $7, changes = $8, updated_at = $9
@@ -62,14 +73,26 @@ values ($1, $2, $3, $4, $5)
 on conflict (request_id, sha) do nothing
 returning *;
 
+-- name: RedecideAutomationFold :one
+-- The decision of a fold the request came back to (qits-4045): it is the
+-- newest decision again.
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
+values ($1, $2, $3, $4, $5)
+on conflict (request_id, sha) do update
+set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at
+returning *;
+
 -- name: GetAutomationFold :one
 select * from release_automation_fold where request_id = $1 and sha = $2;
 
 -- name: ListFoldsToDecide :many
--- The requests whose newest fold has no decision of its kinds yet.
+-- The requests whose fold is not their newest decision: it has none yet, or
+-- the request came back to a fold decided before a later one (qits-4045),
+-- whose decision that later one superseded.
 select r.* from release_request r
 where r.state = any(@states::text[]) and r.merged_sha is not null
-  and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha)
+  and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha
+    and not exists (select 1 from release_automation_fold n where n.request_id = r.id and n.decided_at > f.decided_at))
 order by r.updated_at
 limit 100;
 

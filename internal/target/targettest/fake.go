@@ -78,6 +78,12 @@ type Fake struct {
 	// this many bytes a page, as qits-system's runner does (qits-3984).
 	PageBytes int
 	logReads  int
+	// ShrinkKills, when set and it answers true for a request container
+	// whose memory is given back down to mb, ends that container, and its
+	// commands' logs with it: the kernel kills a container whose processes
+	// use more than the limit it shrinks to (qits-4050, qrels-rr-154). It
+	// is called with the fake's lock held.
+	ShrinkKills func(c target.Container, mb int) bool
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
@@ -168,6 +174,8 @@ type box struct {
 	execs   map[string]*run
 	tmp     string
 	env     map[string]string
+	// killed: ShrinkKills ended it, and its commands' logs went with it.
+	killed bool
 }
 
 type run struct {
@@ -494,6 +502,12 @@ func (f *Fake) Resize(_ context.Context, id string, mb int) (target.Container, e
 		return target.Container{}, &target.NeverFitsError{Detail: fmt.Sprintf(
 			"target-1 offers %d MB of release memory, less than the %d MB asked: it never runs there", f.Capacity, mb)}
 	}
+	if mb < b.GrantedMB && !b.preparer && f.ShrinkKills != nil && f.ShrinkKills(b.Container, mb) {
+		f.end(b, id)
+		b.killed = true
+		f.grant()
+		return b.Container, nil
+	}
 	if mb <= b.GrantedMB {
 		b.GrantedMB, b.RequestedMB, b.askedAt = mb, mb, 0
 	} else {
@@ -547,6 +561,14 @@ func (f *Fake) End(_ context.Context, id, _ string) error {
 	if !ok {
 		return nil
 	}
+	f.end(b, id)
+	f.grant()
+	return nil
+}
+
+// end ends container id, b, and kills the commands that run in it. Locked
+// by the caller.
+func (f *Fake) end(b *box, id string) {
 	b.State, b.GrantedMB, b.RequestedMB, b.askedAt = target.Ended, 0, 0, 0
 	for eid, r := range b.execs {
 		if r.state.State == target.ExecRunning {
@@ -556,8 +578,6 @@ func (f *Fake) End(_ context.Context, id, _ string) error {
 			}
 		}
 	}
-	f.grant()
-	return nil
 }
 
 // Run starts a command.
@@ -710,7 +730,7 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 	defer f.mu.Unlock()
 	f.init()
 	b, ok := f.containers[id]
-	if !ok {
+	if !ok || b.killed {
 		return target.LogPage{}, target.ErrNotFound
 	}
 	r, ok := b.execs[execID]

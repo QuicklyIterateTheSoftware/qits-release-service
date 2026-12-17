@@ -965,9 +965,11 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	if err != nil {
 		return system.Lease{}, false, err
 	}
-	if e.State != target.ExecRunning {
-		p.done(ctx, cid, ref)
-	}
+	// A command that ended keeps its memory until its step is ended
+	// (EndStep), after its log is read: given back first, the limit fell
+	// under what the processes it left behind used, the kernel killed the
+	// container, and the failed step's log went with it (qits-4050,
+	// qrels-rr-154).
 	return p.ownExited(ctx, cid, ref, leaseOf(ref, c.TargetID, e))
 }
 
