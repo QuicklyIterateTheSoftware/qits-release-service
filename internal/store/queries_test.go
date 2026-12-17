@@ -61,6 +61,7 @@ func code(err error) string {
 const (
 	uniqueViolation     = "23505"
 	foreignKeyViolation = "23503"
+	checkViolation      = "23514"
 )
 
 func ids(rows []store.ReleaseRequest) []string {

@@ -33,6 +33,7 @@ type ReleaseApproval struct {
 	Roles     []string
 	Note      *string
 	DecidedAt time.Time
+	Kind      string
 }
 
 type ReleaseApprovalNotice struct {

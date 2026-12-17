@@ -225,14 +225,19 @@ func TestApprovals(t *testing.T) {
 		{ID: "a3", RequestID: "1", MergedSha: "s2", Decision: "DECLINED", Actor: "q", Roles: []string{}, Note: ptr("no"), DecidedAt: at(3)},
 		{ID: "a2", RequestID: "1", MergedSha: "s1", Decision: "APPROVED", Actor: "r", Roles: []string{"agent"}, DecidedAt: at(2)},
 		{ID: "b1", RequestID: "1", MergedSha: "s1", Decision: "APPROVED", Actor: "s", Roles: []string{}, DecidedAt: at(2)},
-		{ID: "x", RequestID: "2", MergedSha: "s1", Decision: "APPROVED", Actor: "p", Roles: []string{}, DecidedAt: at(9)},
+		{ID: "x", RequestID: "2", MergedSha: "s1", Decision: "APPROVED", Actor: "p", Roles: []string{}, DecidedAt: at(9), Kind: "REQUEST"},
+		{ID: "c1", RequestID: "1", MergedSha: "s0", Decision: "APPROVED", Actor: "t", Roles: []string{}, DecidedAt: at(0), Kind: "REQUEST"},
+		{ID: "c2", RequestID: "1", MergedSha: "s9", Decision: "APPROVED", Actor: "u", Roles: []string{}, DecidedAt: at(4), Kind: "SHA"},
 	} {
+		if a.Kind == "" {
+			a.Kind = "SHA"
+		}
 		if err := q.InsertApproval(ctx, a); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: "a1", RequestID: "1", MergedSha: "s1", Decision: "APPROVED",
-		Actor: "p", Roles: []string{}, DecidedAt: at(1)}); code(err) != uniqueViolation {
+		Actor: "p", Roles: []string{}, DecidedAt: at(1), Kind: "SHA"}); code(err) != uniqueViolation {
 		t.Fatalf("an id twice: %v", err)
 	}
 	approvalIDs := func(rows []store.ReleaseApproval) []string {
@@ -243,12 +248,21 @@ func TestApprovals(t *testing.T) {
 		return out
 	}
 	all, err := q.ListApprovals(ctx, "1")
-	if err != nil || !slices.Equal(approvalIDs(all), []string{"a3", "b1", "a2", "a1"}) || *all[0].Note != "no" {
+	if err != nil || !slices.Equal(approvalIDs(all), []string{"c2", "a3", "b1", "a2", "a1", "c1"}) || *all[1].Note != "no" {
 		t.Fatalf("%v %v", err, approvalIDs(all))
 	}
-	fold, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: "1", MergedSha: "s1"})
-	if err != nil || !slices.Equal(approvalIDs(fold), []string{"a1", "a2", "b1"}) || !slices.Equal(fold[1].Roles, []string{"agent"}) {
+	// At s1: its own decisions and the REQUEST decision of another fold
+	// (c1), never another fold's SHA decision (a3, c2) nor another
+	// request's (x).
+	fold, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
+	if err != nil || !slices.Equal(approvalIDs(fold), []string{"c1", "a1", "a2", "b1"}) || !slices.Equal(fold[2].Roles, []string{"agent"}) ||
+		fold[0].Kind != "REQUEST" || fold[1].Kind != "SHA" {
 		t.Fatalf("%v %v", err, approvalIDs(fold))
+	}
+	// The kind is one of two.
+	if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: "k", RequestID: "1", MergedSha: "s1", Decision: "APPROVED",
+		Actor: "p", Roles: []string{}, DecidedAt: at(1), Kind: "FOLD"}); code(err) != checkViolation {
+		t.Fatalf("an unknown kind: %v", err)
 	}
 }
 
@@ -392,10 +406,13 @@ func TestGateQueriesWithoutADatabase(t *testing.T) {
 		"MarkRequirementsRead": func() error {
 			return q.MarkRequirementsRead(gone, store.MarkRequirementsReadParams{})
 		},
-		"RequirementsRead":      func() error { _, err := q.RequirementsRead(gone, store.RequirementsReadParams{}); return err },
-		"InsertApproval":        func() error { return q.InsertApproval(gone, store.InsertApprovalParams{}) },
-		"ListApprovals":         func() error { _, err := q.ListApprovals(gone, "1"); return err },
-		"ListApprovalsAt":       func() error { _, err := q.ListApprovalsAt(gone, store.ListApprovalsAtParams{}); return err },
+		"RequirementsRead": func() error { _, err := q.RequirementsRead(gone, store.RequirementsReadParams{}); return err },
+		"InsertApproval":   func() error { return q.InsertApproval(gone, store.InsertApprovalParams{}) },
+		"ListApprovals":    func() error { _, err := q.ListApprovals(gone, "1"); return err },
+		"ListApprovalsStanding": func() error {
+			_, err := q.ListApprovalsStanding(gone, store.ListApprovalsStandingParams{})
+			return err
+		},
 		"InsertNotice":          func() error { _, err := q.InsertNotice(gone, store.InsertNoticeParams{}); return err },
 		"ListNoticesLeftBehind": func() error { _, err := q.ListNoticesLeftBehind(gone, store.ListNoticesLeftBehindParams{}); return err },
 		"UpsertOverride":        func() error { return q.UpsertOverride(gone, store.UpsertOverrideParams{}) },
@@ -441,8 +458,8 @@ func TestAGateListTheDatabaseStopsIsAnError(t *testing.T) {
 			return err
 		},
 		"ListApprovals": func() error { _, err := q.ListApprovals(ctx, "1"); return err },
-		"ListApprovalsAt": func() error {
-			_, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: "1", MergedSha: "s"})
+		"ListApprovalsStanding": func() error {
+			_, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s"})
 			return err
 		},
 		"ListNoticesLeftBehind": func() error {
