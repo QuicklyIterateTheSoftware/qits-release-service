@@ -340,7 +340,7 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 	pass := contracts.OnSchedule("checkout.Service.Pass")
 	const exited = leasepact.ExitedReleaseLease
 	const cmd = leasepact.ReleaseLeaseRunningACommand
-	return leasepact.Pact(t, systemgoldenmasters.FS,
+	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		// A request's volume, held when it opens; held again is no error.
 		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new"},
 		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.HoldWorkVolume, Variant: "held"},
@@ -413,6 +413,8 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: leasepact.RunningReleaseLease, Call: leasepact.ListLeases,
 			Reads: []string{"$[*].id", "$[*].state", "$[*].workKey", "$[*].slotType", "$[*].targetId", "$[*].releaseMemory"}},
 	)
+	p.Provider = "qits-system-goservice"
+	return p
 }
 
 // githostPact is this service's calls to the githost (internal/githost), one
@@ -665,7 +667,9 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Libraries = append(contracts.Libraries, leasepact.Library(systemCalls...))
+	systemLib := leasepact.Library(systemCalls...)
+	systemLib.Provider = "qits-system-goservice"
+	contracts.Libraries = append(contracts.Libraries, systemLib)
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
 		// qits-artifacts publishes its golden masters for Maven and npm only
 		// (golden-masters: { packages: [maven, npm] }), none for Go, so a Go

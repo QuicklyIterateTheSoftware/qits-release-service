@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "cancelLeaseExec"
           },
           "qits-trigger": {
@@ -133,7 +133,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "createLease"
           },
           "qits-trigger": {
@@ -278,7 +278,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "createLease"
           },
           "qits-trigger": {
@@ -422,7 +422,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "endLease"
           },
           "qits-trigger": {
@@ -552,7 +552,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "endLease"
           },
           "qits-trigger": {
@@ -682,7 +682,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getLease"
           },
           "qits-trigger": {
@@ -844,7 +844,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getLease"
           },
           "qits-trigger": {
@@ -986,7 +986,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getLease"
           },
           "qits-trigger": {
@@ -1130,7 +1130,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getLeaseExec"
           },
           "qits-trigger": {
@@ -1256,7 +1256,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getReleasePreparer"
           },
           "qits-trigger": {
@@ -1400,7 +1400,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "getTargetCapacity"
           },
           "qits-trigger": {
@@ -1542,7 +1542,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "holdWorkVolume"
           },
           "qits-trigger": {
@@ -1674,7 +1674,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "holdWorkVolume"
           },
           "qits-trigger": {
@@ -1806,7 +1806,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "leaseExecLogPage"
           },
           "qits-trigger": {
@@ -1955,7 +1955,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "leaseLogPage"
           },
           "qits-trigger": {
@@ -2099,7 +2099,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listLeaseExecs"
           },
           "qits-trigger": {
@@ -2261,7 +2261,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listLeases"
           },
           "qits-trigger": {
@@ -2412,7 +2412,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -2510,7 +2510,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "purgeWorkVolume"
           },
           "qits-trigger": {
@@ -2588,7 +2588,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "putReleasePreparer"
           },
           "qits-trigger": {
@@ -2748,7 +2748,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "resizeLeaseMemory"
           },
           "qits-trigger": {
@@ -2893,7 +2893,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "startLeaseExec"
           },
           "qits-trigger": {
@@ -3033,7 +3033,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "startLeaseExec"
           },
           "qits-trigger": {
@@ -3172,7 +3172,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "leaseLogPage"
           },
           "qits-trigger": {
@@ -3316,7 +3316,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listLeases"
           },
           "qits-trigger": {
@@ -3478,7 +3478,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -3574,7 +3574,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -3673,6 +3673,6 @@
     }
   },
   "provider": {
-    "name": "qits-system-service"
+    "name": "qits-system-goservice"
   }
 }

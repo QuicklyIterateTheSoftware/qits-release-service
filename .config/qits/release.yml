@@ -40,7 +40,7 @@ contracts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
-    qits-system-service: { packages: [maven] }
+    qits-system-goservice: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
     # The consistency step's host check of a fold's deployments.yml (qits-4001).
