@@ -250,6 +250,13 @@ roles.
   decision bound to one fold by `mergedSha`, a decline lifted by its own approver. Where this
   service is stricter: an approval needs the fold's verdict `GREEN`, read in the transaction that
   records it; `{repoId}` is checked; a bound agent of another project is refused first.
+- **Two kinds of approval** (qits-4032). Approve takes `kind`: `SHA`, the default, holds for the
+  fold `mergedSha` names and lapses on a re-fold (a join, a dependency bump, an automation commit);
+  `REQUEST` holds at every later fold of the same request too. Whether a carried `REQUEST`
+  approval still holds is decided in one place, `ApprovalCarryPolicy` (`internal/requests/carry.go`,
+  default: always), and every reader of the decisions goes through `Service.decisionsAt`. Only
+  the decision carries: the build verdict, the automations and every other gate stay per fold. A
+  decline is always `SHA`.
 - **One driver at a time, across replicas.** `internal/pglock` keeps Postgres session advisory
   locks (keyed by schema and name, never waited for): the checkout pass (`checkout-pass`), the
   automations pass (`automations-pass`), the release pass (`release-pass`), each release

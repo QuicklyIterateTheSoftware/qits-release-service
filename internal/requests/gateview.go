@@ -20,7 +20,7 @@ var gateOrder = []struct{ kind, label, position string }{
 
 // gatesView fills v with the gates, the build verdict and the approval of
 // r's fold, as the last evaluation stored them.
-func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
+func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
 	v.QualityGates, v.ApprovalRequirements = []QualityGateView{}, []RequirementView{}
 	if r.MergedSha == nil {
 		return nil
@@ -71,7 +71,7 @@ func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v 
 	if err != nil {
 		return err
 	}
-	decisions, err := q.ListApprovalsAt(ctx, store.ListApprovalsAtParams{RequestID: r.ID, MergedSha: sha})
+	decisions, err := s.decisionsAt(ctx, q, r, sha)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v 
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail}
 		if d, ok := st.satisfied[req.ID]; ok {
 			rv.Satisfied = true
-			rv.SatisfiedBy = &SatisfiedView{Approver: d.Actor, Roles: d.Roles, At: events.Instant(d.DecidedAt)}
+			rv.SatisfiedBy = &SatisfiedView{Approver: d.Actor, Roles: d.Roles, At: events.Instant(d.DecidedAt), Kind: d.Kind, MergedSha: d.MergedSha}
 			v.ApprovedBy, v.ApprovedAt, v.ApprovalNote = &d.Actor, ptr(events.Instant(d.DecidedAt)), d.Note
 		}
 		v.ApprovalRequirements = append(v.ApprovalRequirements, rv)

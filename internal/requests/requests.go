@@ -138,6 +138,10 @@ type Service struct {
 	// Work files the ticket of a review thread nobody could be told about
 	// (qits-3639); nil files none.
 	Work Work
+	// ApprovalCarry decides whether a REQUEST approval of an earlier fold
+	// still holds at the current one (qits-4032, carry.go); nil carries
+	// every one.
+	ApprovalCarry ApprovalCarryPolicy
 
 	// opened, when set, runs once Open committed and folded the request it
 	// placed the branch on: a test's automations pass in between.
