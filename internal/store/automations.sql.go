@@ -365,12 +365,15 @@ func (q *Queries) ListAutomationsToFold(ctx context.Context, arg ListAutomations
 const listFoldsToDecide = `-- name: ListFoldsToDecide :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at from release_request r
 where r.state = any($1::text[]) and r.merged_sha is not null
-  and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha)
+  and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha
+    and not exists (select 1 from release_automation_fold n where n.request_id = r.id and n.decided_at > f.decided_at))
 order by r.updated_at
 limit 100
 `
 
-// The requests whose newest fold has no decision of its kinds yet.
+// The requests whose fold is not their newest decision: it has none yet, or
+// the request came back to a fold decided before a later one (qits-4045),
+// whose decision that later one superseded.
 func (q *Queries) ListFoldsToDecide(ctx context.Context, states []string) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, listFoldsToDecide, states)
 	if err != nil {
@@ -562,6 +565,101 @@ func (q *Queries) NoteOnAutomation(ctx context.Context, arg NoteOnAutomationPara
 		&i.Changes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const redecideAutomation = `-- name: RedecideAutomation :one
+insert into release_automation (id, request_id, sha, kind, state, detail, trigger, changes, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+on conflict (request_id, sha, kind) do update
+set state = excluded.state, detail = excluded.detail, trigger = excluded.trigger, changes = excluded.changes,
+    attempt = release_automation.attempt + 1, generation = null, result_sha = null, paths = '{}', failure = null,
+    folded_sha = null, created_at = excluded.created_at, updated_at = excluded.updated_at
+returning id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at
+`
+
+type RedecideAutomationParams struct {
+	ID        string
+	RequestID string
+	Sha       string
+	Kind      string
+	State     string
+	Detail    *string
+	Trigger   string
+	Changes   []byte
+	CreatedAt time.Time
+}
+
+// A kind's row at a fold the request came back to (qits-4045): the row of
+// the earlier visit is decided again, with no outcome.
+func (q *Queries) RedecideAutomation(ctx context.Context, arg RedecideAutomationParams) (ReleaseAutomation, error) {
+	row := q.db.QueryRow(ctx, redecideAutomation,
+		arg.ID,
+		arg.RequestID,
+		arg.Sha,
+		arg.Kind,
+		arg.State,
+		arg.Detail,
+		arg.Trigger,
+		arg.Changes,
+		arg.CreatedAt,
+	)
+	var i ReleaseAutomation
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Sha,
+		&i.Kind,
+		&i.State,
+		&i.Detail,
+		&i.Trigger,
+		&i.Attempt,
+		&i.Generation,
+		&i.ResultSha,
+		&i.Paths,
+		&i.Failure,
+		&i.FoldedSha,
+		&i.Changes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const redecideAutomationFold = `-- name: RedecideAutomationFold :one
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
+values ($1, $2, $3, $4, $5)
+on conflict (request_id, sha) do update
+set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at
+returning request_id, sha, previous_sha, automation_only, decided_at
+`
+
+type RedecideAutomationFoldParams struct {
+	RequestID      string
+	Sha            string
+	PreviousSha    *string
+	AutomationOnly bool
+	DecidedAt      time.Time
+}
+
+// The decision of a fold the request came back to (qits-4045): it is the
+// newest decision again.
+func (q *Queries) RedecideAutomationFold(ctx context.Context, arg RedecideAutomationFoldParams) (ReleaseAutomationFold, error) {
+	row := q.db.QueryRow(ctx, redecideAutomationFold,
+		arg.RequestID,
+		arg.Sha,
+		arg.PreviousSha,
+		arg.AutomationOnly,
+		arg.DecidedAt,
+	)
+	var i ReleaseAutomationFold
+	err := row.Scan(
+		&i.RequestID,
+		&i.Sha,
+		&i.PreviousSha,
+		&i.AutomationOnly,
+		&i.DecidedAt,
 	)
 	return i, err
 }

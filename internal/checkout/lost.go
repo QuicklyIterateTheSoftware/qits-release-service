@@ -153,6 +153,13 @@ func (s *Service) published(ctx context.Context, w store.ReleaseWorktree, run st
 	if last.ID == run.ID {
 		return false, nil
 	}
+	if automationPublish && w.AskedGeneration != nil && last.Generation < *w.AskedGeneration {
+		// qits-4045: it published for an earlier run. A run asked since
+		// (RunAutomation) publishes its own output: replayed, the old summary
+		// named the old commit, which the new ask's rules refused
+		// (qsyss-rr-65).
+		return false, nil
+	}
 	if last.LogTail != nil {
 		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: last.LogTail}); err != nil {
 			return false, err

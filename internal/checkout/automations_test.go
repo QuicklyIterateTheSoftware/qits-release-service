@@ -550,3 +550,39 @@ func TestARunLeftBeforeItsPlanSaysSo(t *testing.T) {
 		t.Fatalf("%+v %+v\n%s", o.Failure, o.Summary, f.describe())
 	}
 }
+
+// qits-4045 (qsyss-rr-65): a run asked again at the commit an earlier run
+// published at publishes its own output. Its publish step is not skipped
+// as published already, which replayed the earlier run's summary and
+// commit; the new ask's rules then refused that commit. A move nobody
+// asked for still carries the run on (TestAnAutomationCarriesOnWhenItsRequestMoves).
+func TestARunAskedAgainAtOneCommitPublishesItsOwnOutput(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	first := f.automation(r, "dependency-bump", "mkdir -p docs\necho '{\"a\":1}' > docs/entities.json\n")
+	if first.Failure != nil || first.Summary == nil || first.Summary.Commit == nil {
+		t.Fatalf("%+v %+v", first.Failure, first.Summary)
+	}
+	sha := f.mergedSha(r.ID)
+	k := automations.Kind{Name: "dependency-bump", Script: "mkdir -p docs\necho '{\"a\":2}' > docs/entities.json\n", MemoryMB: 100, TimeoutSeconds: 60}
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return automations.Steps(k, f.s.ToolsImage), true }
+	gen, err := f.s.RunAutomation(f.ctx, r.ID, k.Name, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o automations.Outcome
+	f.until("the second run ended", func() bool {
+		o, err = f.s.Outcome(f.ctx, r.ID, k.Name, gen)
+		return err == nil && o.Done
+	})
+	if o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil || *o.Summary.Commit == *first.Summary.Commit {
+		t.Fatalf("the second run replayed the first: %+v %+v\n%s", o.Failure, o.Summary, f.describe())
+	}
+	if head := f.repo.Head(requests.AutomationBranch(r, k.Name)); head != *o.Summary.Commit {
+		t.Fatalf("the branch is at %s, want %s", head, *o.Summary.Commit)
+	}
+}

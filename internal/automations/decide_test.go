@@ -803,3 +803,92 @@ func TestALeftRunIsAskedAgain(t *testing.T) {
 		t.Fatalf("%s, %d runs", got, w.run.runs["cli-tapes"])
 	}
 }
+
+// qits-4045, the replay of qsyss-rr-65: the bump committed onto fold A and
+// the request folded to B with it, which superseded A's derived kinds. A
+// source move then folded the request back to A. A is decided again: the
+// bump, whose output A no longer holds, runs again and the derived kinds
+// wait for it. Kept as they were, A's rows (the bump COMMITTED and folded,
+// the derived SUPERSEDED) held the gate for ever and no pass drove them.
+func TestAFoldTheRequestComesBackToIsDecidedAgain(t *testing.T) {
+	files := map[string]string{"Dockerfile": olderArg, "pom.xml": pom, ".config/qits/release.yml": release}
+	w := bumpWorld(t, files, releaseArg("2026.1214.132217"))
+	w.pass()
+	w.pass()
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["entity-exposure"] != Waiting || got["golden-recordings-maven"] != Waiting {
+		t.Fatalf("A at first: %v", got)
+	}
+	commit := strings.Repeat("c", 40)
+	w.pushed("dependency-bump", commit, sha1Fold, "Dockerfile")
+	w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Commit: &commit, Paths: []string{"Dockerfile"}}}
+	w.pass()
+	if a := w.row(sha1Fold, "dependency-bump"); a.State != Committed {
+		t.Fatalf("%+v", a)
+	}
+	w.run.outcomes = map[string]Outcome{}
+	bumped := map[string]string{"Dockerfile": strings.Replace(olderArg, "2026.1214.1", "2026.1214.132217", 1),
+		"pom.xml": pom, ".config/qits/release.yml": release}
+	w.foldOutput(sha1Fold, "dependency-bump", sha2Fold, bumped, "Dockerfile")
+	if got := w.states(sha1Fold); got["entity-exposure"] != Superseded || got["golden-recordings-maven"] != Superseded {
+		t.Fatalf("A after B: %v", got)
+	}
+
+	// The source move: the request is on A again.
+	w.fold(sha1Fold, files)
+	w.pass()
+	got := w.states(sha1Fold)
+	if got["dependency-bump"] != Running || got["entity-exposure"] != Waiting || got["golden-recordings-maven"] != Waiting {
+		t.Fatalf("A again: %v", got)
+	}
+	if a := w.row(sha1Fold, "dependency-bump"); a.FoldedSha != nil || a.ResultSha != nil || a.Attempt != 2 || w.run.runs["dependency-bump"] < 2 {
+		t.Fatalf("the bump is not owed anew: %+v, runs %d", a, w.run.runs["dependency-bump"])
+	}
+	for kind, state := range w.states(sha2Fold) {
+		if state == Requested || state == Running || state == Waiting {
+			t.Fatalf("B's %s is still %s", kind, state)
+		}
+	}
+	// Decided once: the next pass decides nothing again.
+	todo, err := w.q.ListFoldsToDecide(ctx, w.s.States)
+	if err != nil || len(todo) != 0 {
+		t.Fatalf("%d to decide, %v", len(todo), err)
+	}
+
+	// The bump commits again; the next fold takes it in.
+	again := strings.Repeat("d", 40)
+	w.pushed("dependency-bump", again, sha1Fold, "Dockerfile")
+	w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Commit: &again, Paths: []string{"Dockerfile"}}}
+	owed := len(w.f.owed)
+	w.pass()
+	if a := w.row(sha1Fold, "dependency-bump"); a.State != Committed || *a.ResultSha != again || len(w.f.owed) != owed+1 {
+		t.Fatalf("%+v %v", a, w.f.owed)
+	}
+}
+
+// A kind FRESH at the fold the request comes back to stays FRESH there: its
+// output is in that fold, so it does not run again.
+func TestAFreshKindStaysFreshOnTheFoldComeBackTo(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"tapes/prepare.sh": ""}
+	w.fold(sha1Fold, files)
+	w.run.outcomes["cli-tapes"] = Outcome{Done: true, Summary: &Summary{Kind: "cli-tapes", Paths: []string{}}}
+	w.pass()
+	if got := w.states(sha1Fold)["cli-tapes"]; got != Fresh {
+		t.Fatal(got)
+	}
+	w.run.outcomes = map[string]Outcome{}
+	w.fold(sha2Fold, files, "src/main.go")
+	if got := w.states(sha2Fold)["cli-tapes"]; got != Running {
+		t.Fatal(got)
+	}
+	w.fold(sha1Fold, files)
+	if got := w.states(sha1Fold)["cli-tapes"]; got != Fresh || w.run.runs["cli-tapes"] != 2 {
+		t.Fatalf("%s, %d runs", got, w.run.runs["cli-tapes"])
+	}
+	if got := w.states(sha2Fold)["cli-tapes"]; got != Superseded {
+		t.Fatal(got)
+	}
+	if todo, err := w.q.ListFoldsToDecide(ctx, w.s.States); err != nil || len(todo) != 0 {
+		t.Fatalf("%d to decide, %v", len(todo), err)
+	}
+}
