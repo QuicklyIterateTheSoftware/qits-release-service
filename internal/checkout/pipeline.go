@@ -110,21 +110,30 @@ func commandMB(mb int) int {
 // first preparer command of a request places and starts it, idle, while
 // the checkout runs (qits-3950). A failure is only logged: the first
 // container step makes it again.
-func (p *pipeline) provision(ctx context.Context, l system.StepLease) {
+//
+// It answers errWaitMove while the request moves (qits-4037): a request
+// that resumes onto a node that is full again runs nothing there, not its
+// checkout either.
+func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 	if l.WorkKey == "" {
-		return
+		return nil
 	}
 	q := p.s.queries()
 	v, err := q.GetVolumeByWorkKey(ctx, l.WorkKey)
 	if err != nil {
-		return
+		return nil
 	}
 	if _, err := q.LiveContainer(ctx, v.RequestID); !errors.Is(err, pgx.ErrNoRows) {
-		return
+		return nil
 	}
-	if _, err := p.container(ctx, l); err != nil && !errors.Is(err, errWaitContainer) {
+	_, err = p.container(ctx, l)
+	switch {
+	case errors.Is(err, errWaitMove):
+		return err
+	case err != nil && !errors.Is(err, errWaitContainer):
 		p.s.log().Warn("a request's container could not be made ahead of its steps", "work key", l.WorkKey, "error", err)
 	}
+	return nil
 }
 
 // StartStep starts a step's command, or holds it until it can start.
@@ -155,6 +164,9 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	}
 	row, err := q.LiveContainer(ctx, v.RequestID)
 	switch {
+	case errors.Is(err, pgx.ErrNoRows) && v.MoveAskedAt != nil:
+		// It moves: no new container on the node it leaves (qits-4037).
+		return target.Container{}, errWaitMove
 	case errors.Is(err, pgx.ErrNoRows):
 		n, err := q.CountContainers(ctx, v.RequestID)
 		if err != nil {
@@ -240,6 +252,9 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,
 		Env: env, LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
 		Priority: l.Priority, GitReadOnly: true})
+	if errors.Is(err, target.ErrTargetFull) {
+		return target.Container{}, p.resumeElsewhere(ctx, v, row)
+	}
 	if err != nil {
 		return target.Container{}, err
 	}
@@ -282,6 +297,54 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 
 // errWaitContainer: the request's container runs another image.
 var errWaitContainer = errors.New("the request's container runs another image; this step waits until it ends")
+
+// errWaitMove: the request moves to another node, or waits in the queue
+// for a free place (qits-4037).
+var errWaitMove = errors.New("its node holds as many requests as it builds at once; the request moves to a node with a free place, or waits in the queue for one")
+
+// resumeElsewhere answers a request that resumed (its container ended at a
+// gate, so it counted on no node) onto a node that is full again
+// (qits-4037): qits-system refused its container there. It never runs over
+// the node's bound: it moves to a node with a free place, by the rule
+// every move keeps (qits-4022, the moves on their way counted), and with
+// none it is moved to no node named, so its volume is purged and held
+// again without one: it waits unprovisioned in the queue at its place
+// (priority, then when it was first held) until the next free place.
+func (p *pipeline) resumeElsewhere(ctx context.Context, v store.ReleaseVolume, row store.ReleaseContainer) error {
+	q := p.s.queries()
+	why := "its node holds as many requests as it builds at once"
+	if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: &why, UpdatedAt: p.s.now()}); err != nil {
+		return err
+	}
+	if err := p.moveOff(ctx, v); err != nil {
+		return err
+	}
+	return errWaitMove
+}
+
+// moveOff asks the request to move off its node: to a node with a
+// free place, by the rule every move keeps (qits-4022, the moves on their
+// way counted), or with none to no node named, so its volume is purged
+// and held again without one and it waits in the queue at its place.
+func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
+	q := p.s.queries()
+	var to *string
+	if p.s.System != nil && v.TargetID != nil {
+		rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
+		if err != nil {
+			return err
+		}
+		if best, ok := mostRoomFor(rooms, *v.TargetID, 1, func(id string) bool { return free[id] > 0 }); ok {
+			to = &best.TargetID
+		}
+	}
+	if err := q.AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: v.RequestID, MoveAskedAt: ptr(p.s.now()), MoveTo: to}); err != nil {
+		return err
+	}
+	p.s.log().Info("a request moves off its node", "workKey", v.WorkKey, "from", text(v.TargetID), "to", text(to))
+	p.s.Kick()
+	return nil
+}
 
 // errWaitPreparer: the preparer of the request's target waits to start.
 var errWaitPreparer = errors.New("the preparer of the target waits to start; the request's container starts after it")
@@ -341,12 +404,15 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 				return out, nil
 			}
 		}
-		p.provision(ctx, l)
+		if err := p.provision(ctx, l); err != nil {
+			out.Detail = err.Error()
+			return out, nil
+		}
 		c, err = p.t.Preparer(ctx, l.TargetID)
 	} else {
 		c, err = p.container(ctx, l)
 	}
-	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) {
+	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) || errors.Is(err, errWaitMove) {
 		out.Detail = err.Error()
 		return out, nil
 	}
@@ -1017,6 +1083,11 @@ func (p *pipeline) end(ctx context.Context, containerID, why string) {
 
 // endRequest ends the request's live container, before its volume goes.
 func (p *pipeline) endRequest(ctx context.Context, requestID string) error {
+	return p.endLive(ctx, requestID, "the request ended")
+}
+
+// endLive ends the request's live container, if it has one, for why.
+func (p *pipeline) endLive(ctx context.Context, requestID, why string) error {
 	row, err := p.s.queries().LiveContainer(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -1025,9 +1096,9 @@ func (p *pipeline) endRequest(ctx context.Context, requestID string) error {
 		return err
 	}
 	if row.ContainerID == nil {
-		return p.s.queries().EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr("the request ended"), UpdatedAt: p.s.now()})
+		return p.s.queries().EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: &why, UpdatedAt: p.s.now()})
 	}
-	return p.endContainer(ctx, *row.ContainerID, "the request ended")
+	return p.endContainer(ctx, *row.ContainerID, why)
 }
 
 // containerIdle is how long a request's container is kept with nothing of

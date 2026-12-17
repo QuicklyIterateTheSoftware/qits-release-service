@@ -898,6 +898,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if *l.ExitCode == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
 		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
 	}
+	if missing, ok := dsl.LacksBorrowed(log + "\n" + whole); ok && *l.ExitCode == dsl.LacksBorrowedExit && s.pipe != nil {
+		return s.lacksBorrowed(ctx, w, run, missing)
+	}
 	why, failure := fmt.Sprintf("it exited with %d", *l.ExitCode), FailStep
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
@@ -984,10 +987,58 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
+	return true, s.again(ctx, run)
+}
+
+// maxBorrowRetries is how often a step's runs of one worktree run again
+// because their container did not see what the store borrows (qits-4030):
+// once in a new container, once on another node.
+const maxBorrowRetries = 2
+
+// lacksBorrowed answers a step whose container does not see missing, the
+// node git mirror's objects the request's store borrows (qits-4030,
+// dsl.LacksBorrowedExit). The first time, the container ends and the step
+// runs again in a new one, which the runner makes with the mirror's
+// objects. When a new container lacks them too, the node cannot give them:
+// the request moves, to a node with a free place or, with none, back into
+// the queue (moveOff), and its store is made again there. The count is
+// kept on the step's runs and adds up over every move: past
+// maxBorrowRetries the step fails, naming the missing mount.
+func (s *Service) lacksBorrowed(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, missing string) (bool, error) {
+	q := s.queries()
+	done, err := q.StepBorrowRetries(ctx, store.StepBorrowRetriesParams{WorktreeID: run.WorktreeID, Phase: run.Phase, Step: run.Step, Owner: run.Owner})
+	if err != nil {
+		return false, err
+	}
+	why := "its container does not see " + missing + ", the node git mirror's objects the request's store borrows"
+	if done >= maxBorrowRetries {
+		return false, s.fail(ctx, w, run, FailStep, fmt.Sprintf("%s; it ran again %d times, in a new container and on another node, and the mount was still missing", why, done))
+	}
+	run.BorrowRetries++
+	if err := q.SetStepBorrowRetries(ctx, store.SetStepBorrowRetriesParams{ID: run.ID, BorrowRetries: run.BorrowRetries}); err != nil {
+		return false, err
+	}
+	if err := s.pipe.endLive(ctx, run.RequestID, "it does not see "+missing); err != nil {
+		return false, err
+	}
+	if done == 0 {
+		s.log().Warn("a request's container lacks the objects its store borrows; it is made again", "request", run.RequestID, "step run", run.ID, "missing", missing)
+		run.Detail = ptr(clip(fmt.Sprintf("Attempt %d ran in a container that %s; the container is made again and the step runs again.", run.Attempt, strings.TrimPrefix(why, "its container "))))
+		return true, s.again(ctx, run)
+	}
+	v, err := q.GetVolume(ctx, run.RequestID)
+	if err != nil {
+		return false, err
+	}
+	if err := s.pipe.moveOff(ctx, v); err != nil {
+		return false, err
+	}
+	s.log().Warn("a request's new container lacks the objects its store borrows too; the request moves", "request", run.RequestID, "from", text(v.TargetID), "missing", missing)
+	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d ran in a new container that %s too; the request moves to another node.", run.Attempt, strings.TrimPrefix(why, "its container "))))
 	return true, s.again(ctx, run)
 }
 

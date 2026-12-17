@@ -88,6 +88,21 @@ func (q *Queries) ListStepMemory(ctx context.Context, arg ListStepMemoryParams) 
 	return items, nil
 }
 
+const setStepBorrowRetries = `-- name: SetStepBorrowRetries :exec
+update release_step_run set borrow_retries = $2 where id = $1
+`
+
+type SetStepBorrowRetriesParams struct {
+	ID            int64
+	BorrowRetries int32
+}
+
+// How often the step ran again because its container lacked what its store borrows (qits-4030).
+func (q *Queries) SetStepBorrowRetries(ctx context.Context, arg SetStepBorrowRetriesParams) error {
+	_, err := q.db.Exec(ctx, setStepBorrowRetries, arg.ID, arg.BorrowRetries)
+	return err
+}
+
 const setStepMemorySizing = `-- name: SetStepMemorySizing :exec
 update release_step_run set memory_declared_mb = $2, memory_retries = $3 where id = $1
 `
@@ -102,4 +117,29 @@ type SetStepMemorySizingParams struct {
 func (q *Queries) SetStepMemorySizing(ctx context.Context, arg SetStepMemorySizingParams) error {
 	_, err := q.db.Exec(ctx, setStepMemorySizing, arg.ID, arg.MemoryDeclaredMb, arg.MemoryRetries)
 	return err
+}
+
+const stepBorrowRetries = `-- name: StepBorrowRetries :one
+select coalesce(sum(borrow_retries), 0)::integer from release_step_run
+where worktree_id = $1 and phase = $2 and step = $3 and owner = $4
+`
+
+type StepBorrowRetriesParams struct {
+	WorktreeID int64
+	Phase      string
+	Step       string
+	Owner      string
+}
+
+// What the step's runs of the worktree ran again for that, every move counted (qits-4030).
+func (q *Queries) StepBorrowRetries(ctx context.Context, arg StepBorrowRetriesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, stepBorrowRetries,
+		arg.WorktreeID,
+		arg.Phase,
+		arg.Step,
+		arg.Owner,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }

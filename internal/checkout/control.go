@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // A person's cancel and rerun of one step (qits-3953), the parity of the
@@ -70,10 +71,19 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	if reason = strings.TrimRight(strings.TrimSpace(reason), "."); reason != "" {
 		why += ": " + reason
 	}
+	whole := ""
 	if ref := run.LeaseID; ref != nil || run.OwnerRef != nil {
 		if ref == nil {
 			ref = run.OwnerRef
 		}
+		// A cancelled step keeps its log too (qits-4008): read before the
+		// command ends, as ending it may take the log with it. A read
+		// that fails keeps what it read and never holds the cancel.
+		read, err := s.readLog(ctx, *ref)
+		if err != nil && !errors.Is(err, system.ErrNoLog) {
+			s.log().Warn("a cancelled step's log could not be read whole", "step run", run.ID, "error", err)
+		}
+		whole = read.Whole
 		if err := s.System.EndStep(ctx, *ref, "cancelled by "+by); err != nil {
 			// The command may still run: the step is not marked, so the
 			// pass keeps following it.
@@ -86,6 +96,11 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	}
 	if err := s.fail(ctx, &w, run, FailCancelled, why+"."); err != nil {
 		return run, err
+	}
+	if whole != "" {
+		if err := q.SetStepLog(ctx, store.SetStepLogParams{StepRunID: run.ID, Text: whole, Cut: logCut(whole), StoredAt: s.now()}); err != nil {
+			return run, err
+		}
 	}
 	s.log().Info("a step was cancelled", "request", run.RequestID, "step", run.ID, "name", run.Phase+"/"+run.Step, "by", by)
 	s.Kick()

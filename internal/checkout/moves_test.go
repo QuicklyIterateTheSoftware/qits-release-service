@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 )
 
@@ -653,5 +655,89 @@ func TestAMoveByNameToAFullNodeNeedsForce(t *testing.T) {
 	var force bool
 	if err := f.s.DB.QueryRow(f.ctx, "select move_force from release_volume where request_id = $1", id).Scan(&force); err != nil || force {
 		t.Fatalf("move_force = %v, %v", force, err)
+	}
+}
+
+// resumed sets up the 2026-12-17 11:20 case (qits-4037): qlana-rr-56 ran
+// on qits-laptop, which builds one request at once, and waited at a gate
+// there; qplam-rr-48 was given the laptop's place meanwhile. Then a new
+// fold resumes qlana-rr-56. While the laptop is full, qits-system refuses
+// its container there. It answers the request and the number of
+// containers it started on the laptop.
+func resumed(t *testing.T, places map[string]int) (*fixture, *targettest.Fake, string, *atomic.Bool, func() int) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 2)
+	f.clock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	f.sys.bound(map[string]int{"target-1": 0, "target-2": 1, "target-3": 0})
+	r, _ := f.folded()
+	id := r.ID
+	f.until("the request is ready on the laptop", f.all(id, checkout.Ready))
+	key := f.view(id).Volume.WorkKey
+	if on := *f.view(id).Volume.TargetID; on != "target-2" {
+		t.Fatalf("on %s", on)
+	}
+	var full atomic.Bool
+	full.Store(true)
+	var onLaptop atomic.Int32
+	tgt.Refuse = func(s target.Spec) error {
+		if s.WorkKey != key || f.sys.targetOf(key) != "target-2" {
+			return nil
+		}
+		if full.Load() {
+			return target.ErrTargetFull
+		}
+		onLaptop.Add(1)
+		return nil
+	}
+	f.sys.occupy("target-2", 1) // qplam-rr-48
+	f.sys.bound(places)
+	f.fold(f.request(id), requests.Folded, map[string]string{"resume.txt": "a new fold"})
+	return f, tgt, id, &full, func() int { return int(onLaptop.Load()) }
+}
+
+// With a free place on ws-proof, the request that resumed onto the full
+// laptop moves there and finishes; the laptop never runs it beside
+// qplam-rr-48.
+func TestARequestThatResumesOntoItsFullNodeMovesToAFreePlace(t *testing.T) {
+	f, _, id, _, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 1})
+	f.until("it is held on ws-proof", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID == "target-3"
+	})
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if n := laptop(); n != 0 {
+		t.Fatalf("%d containers of it ran on the full laptop", n)
+	}
+	f.sys.mu.Lock()
+	defer f.sys.mu.Unlock()
+	if strings.Join(f.sys.named, ",") != "target-3" || len(f.sys.forced) != 0 {
+		t.Fatalf("named %v, forced %v", f.sys.named, f.sys.forced)
+	}
+}
+
+// With no free place anywhere, the request gives its volume back and waits
+// unprovisioned in the queue; when qplam-rr-48 ends, the free place is its
+// own, and it finishes there.
+func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
+	f, _, id, full, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 0})
+	f.until("it waits for a place", func() bool {
+		v := f.view(id).Volume
+		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
+	})
+	for range 5 {
+		f.pass()
+	}
+	if v := f.view(id).Volume; v.TargetID != nil {
+		t.Fatalf("held while every node is full: %+v", v)
+	}
+	full.Store(false)
+	f.sys.free("target-2")
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if v := f.view(id).Volume; *v.TargetID != "target-2" {
+		t.Fatalf("%+v", v)
+	}
+	if n := laptop(); n == 0 {
+		t.Fatal("it never ran on the laptop once the place was free")
 	}
 }

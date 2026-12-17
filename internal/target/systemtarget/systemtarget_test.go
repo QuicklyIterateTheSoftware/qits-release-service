@@ -423,6 +423,21 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// qits-4037: qits-system refuses the container of a request that resumes
+// onto a node that is full again; Start answers target.ErrTargetFull.
+func TestAStartOnAFullNodeIsTargetFull(t *testing.T) {
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	f.err["CreateLease"] = &leases.Refused{Status: 409, Code: leases.CodeReleaseTargetUnavailable}
+	if _, err := tg.Start(t.Context(), target.Spec{OwnerRef: "o", WorkKey: "rel-a"}); !errors.Is(err, target.ErrTargetFull) {
+		t.Fatalf("%v", err)
+	}
+	f.err["CreateLease"] = &leases.Refused{Status: 409, Code: leases.CodeWorkVolumeInUse}
+	if _, err := tg.Start(t.Context(), target.Spec{OwnerRef: "o", WorkKey: "rel-a"}); err == nil || errors.Is(err, target.ErrTargetFull) {
+		t.Fatalf("%v", err)
+	}
+}
+
 // qits-3601: qits-system keeps a refused start as a FAILED command with no
 // start time and gives its key to the next start. It ran nothing: it is no
 // command of the caller's id, so it is neither read as lost nor kept.

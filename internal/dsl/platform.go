@@ -3,6 +3,7 @@ package dsl
 import (
 	"embed"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -346,6 +347,55 @@ func pattern(path string) string {
 	return "\"$" + RootEnv + "\"" + strings.TrimPrefix(path, VolumeRoot)
 }
 
+// LacksBorrowedExit is the exit of a step whose container does not see the
+// objects the request's store borrows (qits-4030), and LacksBorrowedNote
+// the line it prints. qits-release makes the container again, and moves
+// the request when a new one lacks them too.
+const (
+	LacksBorrowedExit = 76
+	LacksBorrowedNote = "qits-release: this container does not see the objects the request's store borrows"
+)
+
+// LacksBorrowed answers the path a step's log names after LacksBorrowedNote,
+// when it lies under the node git mirror's mount (NodeGitDir); ok is false
+// for any other log.
+func LacksBorrowed(log string) (path string, ok bool) {
+	i := strings.LastIndex(log, LacksBorrowedNote+" (")
+	if i < 0 {
+		return "", false
+	}
+	rest := log[i+len(LacksBorrowedNote)+2:]
+	j := strings.Index(rest, ")")
+	if j < 0 {
+		return "", false
+	}
+	path = rest[:j]
+	if !strings.HasPrefix(path, NodeGitDir+"/") || strings.Contains(path, "/../") || !strings.HasSuffix(path, ".git/objects") {
+		return "", false
+	}
+	return path, true
+}
+
+// borrowedPrologue: in a request's container (the preparer is told
+// QITS_NODE_GIT_MIRROR, and sees the whole mirror), every path under
+// NodeGitDir the store's objects/info/alternates names must be there
+// (qits-4030); a line anywhere else is no mount of the runner's, and left
+// to git. The checkout,
+// in the preparer, borrows the node mirror's objects where it sees them;
+// a container made without the mirror's objects (one made while its
+// runner updated) would fail every git read, on every rerun.
+var borrowedPrologue = "if [ -z \"${QITS_NODE_GIT_MIRROR:-}\" ] && [ -f \"$" + RootEnv + "/git/objects/info/alternates\" ]; then\n" +
+	"  while IFS= read -r qits_borrowed || [ -n \"$qits_borrowed\" ]; do\n" +
+	"    case \"$qits_borrowed\" in\n" +
+	"      " + NodeGitDir + "/*/*.git/objects)\n" +
+	"        if [ ! -d \"$qits_borrowed\" ]; then\n" +
+	"          echo \"" + LacksBorrowedNote + " (" + "$qits_borrowed" + "); it is made again\" >&2\n" +
+	"          exit " + strconv.Itoa(LacksBorrowedExit) + "\n" +
+	"        fi ;;\n" +
+	"    esac\n" +
+	"  done < \"$" + RootEnv + "/git/objects/info/alternates\"\n" +
+	"fi\n"
+
 // Render is the shell text a container runs for a step (the runner's
 // QITS_RELEASE_STEP): the platform's prologue, then the step's script. A
 // builtin has none.
@@ -367,6 +417,10 @@ func Render(s PlanStep) string {
 	b.WriteString("case \"$QITS_WORKTREE\" in\n  */.* | *[!A-Za-z0-9._/-]*)\n" +
 		"    echo \"qits-release: QITS_WORKTREE is not a worktree of the volume\" >&2; exit 2 ;;\nesac\n")
 	b.WriteString(stepTmpPrologue)
+	if s.Phase != Checkout {
+		// The checkout drops a line it does not see itself (checkout.sh).
+		b.WriteString(borrowedPrologue)
+	}
 	for _, v := range StoreEnv {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}

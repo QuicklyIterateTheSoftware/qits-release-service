@@ -149,7 +149,12 @@ once on every request change:
    requests than it builds at once, however much memory it has free. qits-system holds to that
    bound too: a hold that names a full node is refused, and the request is held without a node, so
    it waits unprovisioned in the one queue at its place (priority, then when it opened) and the
-   next free place anywhere takes it. A request lost with its node is placed the same way.
+   next free place anywhere takes it. A request lost with its node is placed the same way. A
+   request whose container ended at a gate counts on no node; when it resumes (a new fold, an
+   approval) and its node is full again, qits-system refuses its container there (409
+   `RELEASE_TARGET_UNAVAILABLE`, qits-4037). It runs nothing there, not its checkout either: it
+   moves to a node with a free place, or with none it gives its volume back and waits in the
+   queue at its place.
    `POST .../{requestId}/relocate` (`qits release-request relocate`, the request page's Move
    button) moves it on command, to a named node or the one with the most room and a free place; it
    is refused while a step runs, unless `force`, which makes the move once that step ended and
@@ -188,8 +193,9 @@ once on every request change:
    providers) and its `fetch the qits CLI` step get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
 
-Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code keeps its
-log (`release_step_log`, qits-4008), redacted, read from qits-system before its lease ends: whole up
+Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, and every
+step a person cancels, keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
+before its lease or command ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
