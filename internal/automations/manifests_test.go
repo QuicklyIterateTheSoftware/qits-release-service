@@ -1,6 +1,7 @@
 package automations
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,6 +95,24 @@ func TestAPropertyMovesOnlyForInternalUses(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// A property change names the pom that defines the property: the root pom
+// defining it and a module pom using it, a change naming the module pom is
+// refused at planning, before any step runs (the refusal the request's
+// automations gate quotes, qits-4060).
+func TestAPropertyChangeNamesItsDefiningPom(t *testing.T) {
+	const prop = "qits.x-golden-masters.version"
+	root := "<project>\n  <properties>\n    <" + prop + ">1</" + prop + ">\n  </properties>\n</project>\n"
+	module := "<project>\n  <dependencies>\n" + dep(ours, "qits-x-golden-masters", "${"+prop+"}") + "  </dependencies>\n</project>\n"
+	poms := map[string]string{"pom.xml": root, "a/pom.xml": module}
+	in := inputs(chg(EcoMaven, "a/pom.xml", ours+":qits-x-golden-masters", "1", "2", "property:"+prop))
+	in.tree, in.read = []string{"pom.xml", "a/pom.xml"}, files(poms)
+	_, err := planBump(in, domain)
+	var refused *Refusal
+	if !errors.As(err, &refused) || refused.Reason != "refusing to bump ${"+prop+"}: it is defined in pom.xml, not in a/pom.xml" {
+		t.Fatalf("%v", err)
 	}
 }
 

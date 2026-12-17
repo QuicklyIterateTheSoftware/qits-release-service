@@ -60,7 +60,7 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 				owed = append(owed, label)
 				continue
 			}
-			failed = append(failed, label)
+			failed = append(failed, failedLabel(label, row.Detail))
 		case automations.Requested, automations.Running, automations.Committed, automations.Superseded, automations.Waiting:
 			waiting = append(waiting, label)
 		case automations.Deferred:
@@ -69,7 +69,11 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 	}
 	switch {
 	case len(failed) > 0:
-		return Gate{State: GateFailed, Detail: "Failed: " + strings.Join(failed, ", ") + "."}, nil
+		// Each failed kind quotes why (its row's detail): a kind refused
+		// before any step ran has no step log to read it from. The whole is
+		// clipped, as the gate stores it and the request's REJECTED detail
+		// quotes it (varchar(4000)).
+		return Gate{State: GateFailed, Detail: clip("Failed: " + strings.Join(failed, "; ") + ".")}, nil
 	case len(waiting) > 0:
 		return Gate{State: GatePending, Detail: "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
 	case len(owed) > 0:
@@ -81,6 +85,20 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 		return Gate{State: GatePassed, Detail: "QA checks: " + strings.Join(checked, ", ") + "."}, nil
 	}
 	return Gate{State: GatePassed, Detail: "No automation is owed on this fold."}, nil
+}
+
+// failedDetailLen bounds the detail one failed kind quotes in the gate.
+const failedDetailLen = 400
+
+// failedLabel is a failed kind as the gate names it: its label and, when
+// its row says why, the reason, e.g. "Dependency bump (refusing to bump
+// ${x}: it is defined in pom.xml, not in a/pom.xml)".
+func failedLabel(label string, detail *string) string {
+	why := strings.TrimSpace(text(detail))
+	if why == "" {
+		return label
+	}
+	return label + " (" + clipTo(why, failedDetailLen) + ")"
 }
 
 // owedBuildkit says a FAILED row's run step was owed a BuildKit builder

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
@@ -419,11 +420,21 @@ func nonNil(v []string) []string {
 	return v
 }
 
-func clip(s string) string {
-	if len(s) > 1000 {
-		return s[:1000] + "…"
+// clip bounds a detail to 1000 bytes; the columns it lands in are
+// varchar(4000).
+func clip(s string) string { return clipTo(s, 1000) }
+
+// clipTo bounds s to n bytes, cut on a rune boundary: a cut inside a rune
+// would be invalid UTF-8, which the database refuses.
+func clipTo(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return s
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // AutomationBranch is a kind's own branch of the request:

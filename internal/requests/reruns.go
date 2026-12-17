@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -350,4 +352,70 @@ func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsV
 		out.Artifacts = append(out.Artifacts, ArtifactView{Type: a.Type, Name: a.Name, Version: v})
 	}
 	return out, nil
+}
+
+// RerunAutomations owes every FAILED automation of the request's current
+// fold a run again, as Regenerate owes one kind (a QA rerun, qits-4060): a
+// kind refused before any step ran (a dependency bump whose change list the
+// service refuses) left no build to run again, and is asked again here. A
+// row whose run step was owed a BuildKit builder (qits-3750) stays FAILED:
+// running it again cannot help, a person waives it. A fold a person waived
+// is left as it is. The rows are written under the repository's lock; the
+// gates are read again at once, so a REJECTED request waits for the
+// automations again. It answers how many rows it asked again: none when no
+// automation failed, which changes nothing.
+func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Caller) (int, error) {
+	r, err := resolve(ctx, s.queries(), repoID, ref)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+		return 0, err
+	}
+	var again []store.ReleaseAutomation
+	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		// The automations drive rows of a request in a gate state only; a
+		// row asked again on another is superseded at once.
+		if cur.MergedSha == nil || !slices.Contains(GateStates, cur.State) {
+			return nil
+		}
+		sha := *cur.MergedSha
+		if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: cur.ID, MergedSha: sha}); err == nil {
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		rows, err := q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: cur.ID, Sha: sha})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.State != automations.Failed || owedBuildkit(row.Failure) {
+				continue
+			}
+			a, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: "asked again by " + c.name(), At: now()})
+			if err != nil {
+				return err
+			}
+			again = append(again, a)
+		}
+		return nil
+	})
+	if err != nil || len(again) == 0 {
+		return 0, err
+	}
+	for _, row := range again {
+		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row))
+	}
+	if s.KickAutomations != nil {
+		s.KickAutomations()
+	}
+	if err := s.Evaluate(ctx, r.ID); err != nil && !errors.Is(err, ErrGithost) {
+		return len(again), err
+	}
+	return len(again), nil
 }

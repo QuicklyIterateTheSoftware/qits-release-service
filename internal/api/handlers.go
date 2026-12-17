@@ -332,8 +332,8 @@ func (h handlers) dependencyChanges(r *http.Request) (int, any, error) {
 }
 
 // rerun runs a phase of the request's fold again (Java
-// ReleaseRequests.java:3640-3725). QA runs the fold's build again on its
-// standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
+// ReleaseRequests.java:3640-3725). QA asks the fold's failed automations
+// again and runs the fold's build again on its standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
 // re-arms a failed deployment verdict.
 func (h handlers) rerun(r *http.Request) (int, any, error) {
 	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
@@ -354,9 +354,19 @@ func (h handlers) rerun(r *http.Request) (int, any, error) {
 	default:
 		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("Unknown pipeline phase '%s': expected QA, PUBLISH or DEPLOY — the three phases of a release.", r.PathValue("phase"))}
 	}
-	if err := h.c.Rerun(r.Context(), v.ID); errors.Is(err, checkout.ErrNotRerunnable) {
+	// The fold's failed automations are asked again first (qits-4060): a
+	// kind that failed before any step ran (a refused bump) rejects the
+	// request with no build to run again, and is retried only here.
+	again, err := h.s.RerunAutomations(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
+	if err != nil {
+		return 0, nil, err
+	}
+	// A fold worktree that cannot move again now (not checked out, its
+	// build waiting on the automations gate) refuses the rerun only when no
+	// automation was asked again: that build starts once the gate passes.
+	if err := h.c.Rerun(r.Context(), v.ID); errors.Is(err, checkout.ErrNotRerunnable) && again == 0 {
 		return 0, nil, &requests.Problem{Status: http.StatusConflict, Message: "The build of " + v.QualifiedID + " cannot run again now: " + err.Error() + "."}
-	} else if err != nil {
+	} else if err != nil && !errors.Is(err, checkout.ErrNotRerunnable) {
 		return 0, nil, err
 	}
 	v, err = h.s.Get(r.Context(), r.PathValue("repoId"), v.ID)

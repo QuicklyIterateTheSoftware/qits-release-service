@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -85,10 +86,10 @@ func TestTheStoredAutomationsGate(t *testing.T) {
 	}{
 		{nil, requests.GatePassed, "No automation is owed"},
 		{map[string]string{"cli-tapes": "RUNNING", "entity-diagram": "FRESH"}, requests.GatePending, "Waiting for: CLI tapes."},
-		{map[string]string{"cli-tapes": "FAILED", "entity-diagram": "WAITING"}, requests.GateFailed, "Failed: CLI tapes."},
+		{map[string]string{"cli-tapes": "FAILED", "entity-diagram": "WAITING"}, requests.GateFailed, "Failed: CLI tapes (set by the test)."},
 		{map[string]string{"entity-diagram": "DEFERRED", "cli-tapes": "NOT_APPLICABLE"}, requests.GatePassed, "QA checks: entity-diagram."},
 		{map[string]string{"cli-tapes": "OWED", "entity-diagram": "FRESH"}, requests.GatePending, "Owed to the platform: CLI tapes"},
-		{map[string]string{"cli-tapes": "OWED", "entity-diagram": "FAILED"}, requests.GateFailed, "Failed: Entity diagram."},
+		{map[string]string{"cli-tapes": "OWED", "entity-diagram": "FAILED"}, requests.GateFailed, "Failed: Entity diagram (set by the test)."},
 	} {
 		s, q, v, _ := stored(t)
 		if g := gate(t, s, v); g.State != requests.GatePending || !strings.Contains(g.Detail, "not decided") {
@@ -98,6 +99,116 @@ func TestTheStoredAutomationsGate(t *testing.T) {
 		if g := gate(t, s, v); g.State != c.state || !strings.Contains(g.Detail, c.detail) {
 			t.Errorf("%v: %+v", c.kinds, g)
 		}
+	}
+}
+
+// failedWith fails the fold's kind before any step ran, as the drive does on
+// a refusal: the reason in its detail, no generation and no failure.
+func failedWith(t *testing.T, q *store.Queries, v requests.View, kind, detail string) {
+	t.Helper()
+	a, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: kind})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: "FAILED", Detail: &detail, Paths: []string{},
+		UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed kind's gate quotes why it failed (qits-4060): a bump refused
+// before any step ran has no step log to read it from, so the REJECTED
+// request's detail carries the reason. Several failed kinds are joined
+// with "; ", a kind with no detail keeps its label, and a long reason is
+// clipped on a rune boundary so the request's detail still stores.
+func TestAFailedKindQuotesItsReason(t *testing.T) {
+	const why = "refusing to bump ${qits.x-golden-masters.version}: it is defined in pom.xml, not in a/pom.xml"
+	s, q, v, _ := stored(t)
+	decided(t, q, v, map[string]string{"dependency-bump": "REQUESTED", "cli-tapes": "FRESH"})
+	failedWith(t, q, v, "dependency-bump", why)
+	if g := gate(t, s, v); g.State != requests.GateFailed || g.Detail != "Failed: Dependency bump ("+why+")." {
+		t.Fatalf("%+v", g)
+	}
+	if err := s.Evaluate(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	r, err := q.GetRequest(ctx, v.ID)
+	if err != nil || r.State != requests.Rejected || !strings.Contains(text(r.Detail), "An automation failed on ") ||
+		!strings.Contains(text(r.Detail), "Dependency bump ("+why+")") {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if g, _ := q.GetGate(ctx, store.GetGateParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: requests.KindAutomations}); !strings.Contains(text(g.Detail), why) {
+		t.Fatalf("%+v", g)
+	}
+
+	// Two failed kinds, one with no detail; and a reason as long as its row holds.
+	failedWith(t, q, v, "cli-tapes", "")
+	if g := gate(t, s, v); g.Detail != "Failed: CLI tapes; Dependency bump ("+why+")." {
+		t.Fatalf("%+v", g)
+	}
+	failedWith(t, q, v, "dependency-bump", strings.Repeat("ä", 1990))
+	g := gate(t, s, v)
+	if g.State != requests.GateFailed || len(g.Detail) > 1003 || !utf8.ValidString(g.Detail) || !strings.Contains(g.Detail, "Dependency bump (ää") {
+		t.Fatalf("%d %q", len(g.Detail), g.Detail)
+	}
+	if err := s.Evaluate(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := q.GetRequest(ctx, v.ID); r.State != requests.Rejected || !strings.Contains(text(r.Detail), "Dependency bump (ää") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A QA rerun asks every failed kind of the fold again (qits-4060), as
+// Regenerate asks one: a REJECTED request whose bump was refused before
+// any step ran waits for its automations again. A kind owed a BuildKit
+// builder stays FAILED; with nothing failed, nothing changes.
+func TestRerunAutomations(t *testing.T) {
+	s, q, v, _ := stored(t)
+	kicks := 0
+	s.KickAutomations = func() { kicks++ }
+	if n, err := s.RerunAutomations(ctx, repo, v.ID, agent); err != nil || n != 0 {
+		t.Fatalf("undecided: %d %v", n, err)
+	}
+	decided(t, q, v, map[string]string{"dependency-bump": "REQUESTED", "cli-tapes": "OWED", "entity-diagram": "FRESH"})
+	failedWith(t, q, v, "dependency-bump", "refusing to bump ${x}: it is defined in pom.xml, not in a/pom.xml")
+	if err := s.Evaluate(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := q.GetRequest(ctx, v.ID); r.State != requests.Rejected {
+		t.Fatalf("%+v", r)
+	}
+	other := requests.Caller{Principal: "a2", Subject: "a2", Roles: []string{"qits:agent"}, Project: "p2", ContextKind: "workspace"}
+	refusal(t, ignore(s.RerunAutomations(ctx, repo, v.ID, other)), http.StatusForbidden, "")
+	n, err := s.RerunAutomations(ctx, repo, v.ID, agent)
+	if err != nil || n != 1 || kicks != 1 {
+		t.Fatalf("%d %v %d", n, err, kicks)
+	}
+	bump, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "dependency-bump"})
+	if bump.State != "REQUESTED" || text(bump.Detail) != "asked again by agent-1" || bump.Trigger != "MANUAL" || bump.Attempt != 2 {
+		t.Fatalf("%+v", bump)
+	}
+	if tapes, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: "cli-tapes"}); tapes.State != "FAILED" {
+		t.Fatalf("%+v", tapes)
+	}
+	// The gates were read again: the request waits for the bump.
+	if r, _ := q.GetRequest(ctx, v.ID); r.State != requests.Folded || !strings.Contains(text(r.Detail), "Waiting for: Dependency bump") {
+		t.Fatalf("%+v", r)
+	}
+	// Nothing failed (but the owed kind): nothing is asked, nothing kicked.
+	if n, err := s.RerunAutomations(ctx, repo, v.ID, agent); err != nil || n != 0 || kicks != 1 {
+		t.Fatalf("%d %v %d", n, err, kicks)
+	}
+	// A waived fold is left as it is.
+	failedWith(t, q, v, "dependency-bump", "again")
+	if _, err := s.Waive(ctx, repo, v.ID, *v.MergedSha, "known", alice); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RerunAutomations(ctx, repo, v.ID, agent); err != nil || n != 0 {
+		t.Fatalf("waived: %d %v", n, err)
+	}
+	if _, err := s.RerunAutomations(ctx, repo, "nope", agent); err == nil {
+		t.Fatal("an unknown request")
 	}
 }
 
