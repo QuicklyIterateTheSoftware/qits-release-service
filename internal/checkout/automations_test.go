@@ -424,7 +424,7 @@ func TestTheHarnessOutlivesNoStep(t *testing.T) {
 	marker := fmt.Sprintf("qits-harness-marker-%d", time.Now().UnixNano())
 	start := time.Now()
 	t.Run("step", func(t *testing.T) {
-		f := newFixture(t)
+		f := serialFixtureOf(t, "qits-x")
 		f.sys.run = true
 		if _, err := f.sys.StartStep(f.ctx, system.StepLease{OwnerRef: "x", Env: map[string]string{
 			"QITS_RELEASE_STEP": "(sleep 60; echo " + marker + ") & sleep 60 # " + marker}}); err != nil {
