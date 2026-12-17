@@ -154,7 +154,12 @@ once on every request change:
    approval) and its node is full again, qits-system refuses its container there (409
    `RELEASE_TARGET_UNAVAILABLE`, qits-4037). It runs nothing there, not its checkout either: it
    moves to a node with a free place, or with none it gives its volume back and waits in the
-   queue at its place.
+   queue at its place. A node's bound can fall after its requests were placed, as the requests'
+   estimate rises (qits-4049): while qits-system counts more requests on a node
+   (`releaseMemory.provisioned`) than it runs at once (`requestsAtOnce`), the requests over the
+   bound that run no step leave it, the ones the queue ranks last first, the same way, even with
+   work that passed. A step that runs is never stopped: while every request on it runs one, none
+   moves.
    `POST .../{requestId}/relocate` (`qits release-request relocate`, the request page's Move
    button) moves it on command, to a named node or the one with the most room and a free place; it
    is refused while a step runs, unless `force`, which makes the move once that step ended and

@@ -1,9 +1,11 @@
 package checkout
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -389,11 +391,16 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		rooms[imageBuild] = r
 		return r, nil
 	}
+	var failed items
+	if err := s.overBound(ctx, held, byRequest); err != nil {
+		if err := failed.add(ctx, "the moves off nodes over their bound", err); err != nil {
+			return err
+		}
+	}
 	// free is how many more requests each node takes, read with the first
 	// room read and counted off as requests move there in this pass.
 	var free map[string]int
 	seen := map[string]bool{}
-	var failed items
 	for _, v := range held {
 		seen[v.RequestID] = true
 		if v.TargetID == nil || s.wasMoved(v.RequestID) {
@@ -565,4 +572,155 @@ func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target stri
 	s.waited(v.RequestID, 0)
 	s.log().Info("a request moves to a node with room", "workKey", v.WorkKey, "from", text(v.TargetID), "to", target, "why", why)
 	return s.moveAnew(ctx, v, moveNote+why)
+}
+
+// provisionGrace is how long qits-system counts a volume on its node
+// before a lease mounts it (its release.provision-grace).
+const provisionGrace = 10 * time.Minute
+
+// overBound moves requests off each node that holds more requests than it
+// runs at once (qits-4049). That bound falls when the requests' estimate
+// rises, after the requests were placed. A request over the bound that runs
+// no step moves to a node with a free place or, with none, gives its volume
+// back and waits unprovisioned at its place in the queue. A step that runs
+// is never stopped: while every request on the node runs one, none moves.
+// The requests that leave first are the ones the queue ranks last.
+func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byRequest map[string][]store.ReleaseStepRun) error {
+	if s.System == nil {
+		return nil
+	}
+	rooms, err := s.System.Room(ctx, false)
+	if err != nil {
+		// qits-system does not answer: no move is made on a guess.
+		s.log().Warn("the nodes' room could not be read; no request moves off a node over its bound now", "error", err)
+		return nil
+	}
+	over := map[string]int{}
+	for _, r := range rooms {
+		if r.RequestsAtOnce > 0 && r.Provisioned > r.RequestsAtOnce {
+			over[r.TargetID] = r.Provisioned - r.RequestsAtOnce
+		}
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	q := s.queries()
+	containers, err := q.ListLiveContainers(ctx)
+	if err != nil {
+		return err
+	}
+	live := map[string]bool{}
+	for _, c := range containers {
+		live[c.RequestID] = true
+	}
+	isHeld := map[string]bool{}
+	for _, v := range held {
+		isHeld[v.RequestID] = true
+		if v.TargetID != nil && v.MoveAskedAt != nil {
+			// Asked to move: it leaves once its step ended.
+			over[*v.TargetID]--
+		}
+	}
+	for id := range live {
+		if isHeld[id] {
+			continue
+		}
+		// Held anew: its old volume counts on its node until it is purged.
+		v, err := q.GetVolume(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if v.TargetID != nil && v.VolumeName != nil {
+			over[*v.TargetID]--
+		}
+	}
+	type candidate struct {
+		v    store.ReleaseVolume
+		rank int
+	}
+	var leave []candidate
+	for _, v := range held {
+		if v.TargetID == nil || over[*v.TargetID] <= 0 || v.MoveAskedAt != nil || s.wasMoved(v.RequestID) {
+			continue
+		}
+		if runningStep(byRequest[v.RequestID]) != nil {
+			continue
+		}
+		counts, err := s.countsOnNode(ctx, v, live[v.RequestID])
+		if err != nil {
+			return err
+		}
+		if !counts {
+			// It waits at a gate: qits-system counts it nowhere, and it is
+			// refused its node when it resumes while the node is full.
+			continue
+		}
+		rank, err := s.rank(ctx, v.RequestID)
+		if err != nil {
+			return err
+		}
+		leave = append(leave, candidate{v: v, rank: rank})
+	}
+	// Last in the queue first: lowest priority, then the newest.
+	slices.SortStableFunc(leave, func(a, b candidate) int {
+		if a.rank != b.rank {
+			return a.rank - b.rank
+		}
+		return cmp.Compare(b.v.CreatedAt.UnixNano(), a.v.CreatedAt.UnixNano())
+	})
+	free, err := s.placesFree(ctx, rooms, "")
+	if err != nil {
+		return err
+	}
+	var failed items
+	for _, c := range leave {
+		from := *c.v.TargetID
+		if over[from] <= 0 {
+			continue
+		}
+		to := ""
+		if best, ok := mostRoomFor(rooms, from, 1, func(id string) bool { return free[id] > 0 }); ok {
+			to = best.TargetID
+		}
+		why := fmt.Sprintf("its node holds %d requests more than it runs at once now, and no step of this one runs", over[from])
+		if to == "" {
+			why += "; no node has a free place, so it waits in the queue"
+		}
+		if err := s.moveTo(ctx, c.v, to, false, why); err != nil {
+			if err := failed.add(ctx, "the move of request "+c.v.RequestID, err); err != nil {
+				return err
+			}
+			continue
+		}
+		over[from]--
+		if to != "" {
+			free[to]--
+		}
+	}
+	return failed.err()
+}
+
+// countsOnNode says whether qits-system counts v's request on its node
+// now: a live container mounts its volume, or it was held less than
+// provisionGrace ago and no container of it started since.
+func (s *Service) countsOnNode(ctx context.Context, v store.ReleaseVolume, live bool) (bool, error) {
+	if live {
+		return true, nil
+	}
+	if v.HeldAt == nil || s.now().Sub(*v.HeldAt) >= provisionGrace {
+		return false, nil
+	}
+	containers, err := s.queries().ListContainersOfRequest(ctx, v.RequestID)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range containers {
+		if !c.CreatedAt.Before(*v.HeldAt) {
+			return false, nil
+		}
+	}
+	return true, nil
 }

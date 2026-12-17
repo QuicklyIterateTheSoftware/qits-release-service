@@ -192,6 +192,11 @@ type Room struct {
 	FreeMB       int
 	Detail       string
 	RequestsFree int
+	// Provisioned is how many release requests qits-system counts on it
+	// now, and RequestsAtOnce how many it runs at once (qits-4049): when
+	// that bound falls below what it holds, the requests over it that run
+	// no step move off.
+	Provisioned, RequestsAtOnce int
 }
 
 // CodeTargetUnavailable is qits-system's 409 to a hold that names a target
@@ -282,15 +287,17 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	if err != nil {
 		return nil, err
 	}
-	places := make(map[string]int, len(targets))
+	memory := make(map[string]leases.ReleaseMemory, len(targets))
 	for _, t := range targets {
 		if t.ReleaseMemory != nil {
-			places[t.ID] = t.ReleaseMemory.RequestsFree
+			memory[t.ID] = *t.ReleaseMemory
 		}
 	}
 	out := make([]Room, 0, len(got.Targets))
 	for _, t := range got.Targets {
-		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail, RequestsFree: places[t.ID]})
+		m := memory[t.ID]
+		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
+			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce})
 	}
 	return out, nil
 }
