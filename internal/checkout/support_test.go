@@ -500,6 +500,9 @@ func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, er
 	defer f.mu.Unlock()
 	for i := range out {
 		out[i].RequestsFree = max(0, f.placesLeft(out[i].TargetID))
+		if limit, ok := f.places[out[i].TargetID]; ok {
+			out[i].RequestsAtOnce, out[i].Provisioned = limit, limit-f.placesLeft(out[i].TargetID)
+		}
 	}
 	return out, nil
 }
