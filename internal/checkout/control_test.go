@@ -34,6 +34,9 @@ func TestCancelAStep(t *testing.T) {
 		t.Fatalf("marked though its command may still run: %+v", run)
 	}
 	f.sys.endErr = nil
+	f.sys.mu.Lock()
+	f.sys.logs[*s.LeaseID] = "compiling\nAuthorization: Bearer qits_tok_secret123\nstill compiling\n"
+	f.sys.mu.Unlock()
 
 	run, err := f.s.Cancel(f.ctx, r.ID, s.ID, "ann", "it blocks a hotfix")
 	if err != nil {
@@ -47,6 +50,12 @@ func TestCancelAStep(t *testing.T) {
 	f.sys.mu.Unlock()
 	if reason != "cancelled by ann" {
 		t.Errorf("its lease ended for %q", reason)
+	}
+	// qits-4008: what it printed until the cancel is kept, as any ended
+	// step's log is, redacted.
+	if kept, err := f.q.GetStepLog(f.ctx, s.ID); err != nil || kept.Cut ||
+		!strings.Contains(kept.Text, "compiling\n") || !strings.Contains(kept.Text, "still compiling") || strings.Contains(kept.Text, "qits_tok_secret") {
+		t.Fatalf("a cancelled step's log: %+v %v", kept, err)
 	}
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
 		t.Errorf("its worktree %+v", w)

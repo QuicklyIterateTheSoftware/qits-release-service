@@ -188,8 +188,9 @@ once on every request change:
    providers) and its `fetch the qits CLI` step get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
 
-Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code keeps its
-log (`release_step_log`, qits-4008), redacted, read from qits-system before its lease ends: whole up
+Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, and every
+step a person cancels, keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
+before its lease or command ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
