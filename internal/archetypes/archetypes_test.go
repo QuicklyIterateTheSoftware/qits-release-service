@@ -233,6 +233,11 @@ func TestGoServiceChecksItsOwnPacts(t *testing.T) {
 	if !strings.Contains(s.Script, `-skip '^TestOwnPacts$'`) {
 		t.Error("the go test run does not skip TestOwnPacts")
 	}
+	// go test's default 10m per package is too close to a database-heavy
+	// package's real run (qits-4044).
+	if !strings.Contains(s.Script, "-timeout 30m") {
+		t.Error("the go test run does not set its -timeout")
+	}
 	if !strings.HasSuffix(strings.TrimSpace(s.Script), `[ "$status" = 0 ] || exit "$status"`) {
 		t.Error("the script ends in an exit, so the appended check never runs")
 	}

@@ -260,8 +260,11 @@ script:
     fi
     echo "go vet and go test in $dir"
     (cd "$dir" && go vet ./...) || status=1
+    # -timeout: go test's own default is 10m per package, which a database-heavy package
+    # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
+    # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
     (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-      -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
+      -timeout 30m -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
   done
   # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
   [ "$status" = 0 ] || exit "$status"
