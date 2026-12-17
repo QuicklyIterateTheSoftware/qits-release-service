@@ -79,6 +79,11 @@ type ImageBuild struct {
 	// bounds the build lease.
 	MemoryMB       int
 	TimeoutSeconds int
+	// DeclaredMB, when above MemoryMB, is what the build declares where
+	// MemoryMB is a figure it learned (qits-3958): an own build that runs
+	// out of memory under that runs once more at it, and the shared builder
+	// is asked for it. Not part of the build's key.
+	DeclaredMB int
 }
 
 // The spec variables of an image build from git (qits-3952), as the runner
@@ -348,6 +353,19 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		sb.mu.Unlock()
 		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
 	case system.Exited:
+		if sb.learn(ctx, b, l) {
+			// Out of memory under the figure it learned: it runs once more
+			// at the one it declares, as a step does (qits-3958). Its
+			// command id carries that figure, so it is a new one.
+			if sb.Log != nil {
+				sb.Log.Info("an image's own build ran out of memory under the figure it learned; it runs again at the one it declares",
+					"image", b.Name, "version", b.Version, "command", l.ID, "declared", b.DeclaredMB)
+			}
+			sb.cleanup(ctx, l.ID, ReasonExited, credID)
+			again := b
+			again.MemoryMB = b.DeclaredMB
+			return sb.startLease(ctx, ownerRef, again)
+		}
 		var detail string
 		ok := l.ExitCode != nil && *l.ExitCode == 0
 		if !ok {
@@ -475,6 +493,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		User:           dsl.DefaultUser,
 		Env:            env,
 		MemoryMB:       mem,
+		DeclaredMB:     b.DeclaredMB,
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
 	}
@@ -678,9 +697,19 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 	if why != "" {
 		return nil, ImageFailed, why, nil
 	}
-	memory := s.imageMemoryMB(ctx, r, text(rel.ReleaseSha))
+	sha := text(rel.ReleaseSha)
+	memory := s.imageMemoryMB(ctx, r, sha)
 	for _, ib := range asks {
-		ib.WorkKey, ib.MemoryMB = key, max(ib.MemoryMB, memory)
+		declared := max(ib.MemoryMB, memory)
+		ib.WorkKey, ib.MemoryMB, ib.DeclaredMB = key, declared, declared
+		if s.pipe != nil {
+			// qits-3958: an image asks for what it learned it needs where
+			// it builds in the request's container, never more than it
+			// declares (the shared builder is asked that: atDeclared).
+			if ib.MemoryMB, err = s.imageSized(ctx, r, sha, ib, declared); err != nil {
+				return nil, "", "", err
+			}
+		}
 		st, err := s.imageBuilds().Build(ctx, ib)
 		if err != nil {
 			return nil, "", "", err
@@ -1148,4 +1177,148 @@ func (s *Service) imageMemoryMB(ctx context.Context, r store.ReleaseRequest, sha
 		}
 	}
 	return mb
+}
+
+// The step under which a release image's own builds learn their memory
+// (qits-3958): phase ImageMemoryPhase, which no plan step has, owner
+// platform, and the step imageMemoryStep names.
+const ImageMemoryPhase = "release"
+
+// imageMemoryStepMax is the longest step name release_step_memory keeps.
+const imageMemoryStepMax = 255
+
+// imageMemoryStep names the image build b among its repository's measured
+// commands: "image <name>", and a check's target or an export's after it,
+// as each builds another stage. A name too long for the column is the
+// hash of it.
+func imageMemoryStep(b ImageBuild) string {
+	step := "image " + b.Name
+	switch {
+	case b.Check != "":
+		step += " check " + b.Check
+	case b.OutputDir != "":
+		step += " export " + b.Target
+	}
+	if len(step) > imageMemoryStepMax {
+		h := sha256.Sum256([]byte(step))
+		step = "image sha256:" + hex.EncodeToString(h[:])
+	}
+	return step
+}
+
+// imageSized is the memory the image build b of the release at sha asks
+// for, when it declares declared MB: what its own newest builds learned
+// (Learned). Until one of them was measured, it learns from the release's
+// build-phase buildkit steps, which build the same Dockerfile in the fold
+// (build image, build daemon): the one that learned the most. Its own
+// builds that ran out of memory count first, so one raises the figure
+// either way. With no history at all it asks declared.
+func (s *Service) imageSized(ctx context.Context, r store.ReleaseRequest, sha string, b ImageBuild, declared int) (int, error) {
+	q := s.queries()
+	own, err := q.ListStepMemory(ctx, store.ListStepMemoryParams{RepoID: r.RepoID, Phase: ImageMemoryPhase,
+		Step: imageMemoryStep(b), Owner: string(dsl.OwnerPlatform), Limit: LearnWindow})
+	if err != nil {
+		return 0, err
+	}
+	var steps [][]store.ListStepMemoryRow
+	if measured(own) < LearnMinRuns && sha != "" {
+		if plan, err := s.planOf(ctx, r, sha); err == nil {
+			for _, st := range imageBuildSteps(plan) {
+				h, err := q.ListStepMemory(ctx, store.ListStepMemoryParams{RepoID: r.RepoID, Phase: string(st.Phase),
+					Step: st.Name, Owner: string(st.Owner), Limit: LearnWindow})
+				if err != nil {
+					return 0, err
+				}
+				steps = append(steps, h)
+			}
+		}
+	}
+	return learnedImage(declared, own, steps), nil
+}
+
+// learnedImage is what an image build that declares declared MB asks, from
+// its own history and, while that measured fewer than LearnMinRuns builds,
+// the history of the step among steps that learned the most (imageSized).
+func learnedImage(declared int, own []store.ListStepMemoryRow, steps [][]store.ListStepMemoryRow) int {
+	if measured(own) >= LearnMinRuns {
+		return Learned(declared, own)
+	}
+	var best []store.ListStepMemoryRow
+	most := -1
+	for _, h := range steps {
+		if measured(h) < LearnMinRuns {
+			continue
+		}
+		if mb := Learned(declared, h); mb > most {
+			best, most = h, mb
+		}
+	}
+	return Learned(declared, append(slices.Clone(own), best...))
+}
+
+// measured counts the commands of history that ran to their end with a peak.
+func measured(history []store.ListStepMemoryRow) int {
+	n := 0
+	for _, h := range history {
+		if !h.OomKilled {
+			n++
+		}
+	}
+	return n
+}
+
+// imageBuildSteps are the build-phase steps of plan that build through
+// BuildKit: what a release image learns from before it measured a build
+// of its own.
+func imageBuildSteps(plan dsl.Plan) []dsl.PlanStep {
+	var out []dsl.PlanStep
+	for _, ph := range plan.Phases {
+		if ph.Phase != dsl.Build {
+			continue
+		}
+		for _, st := range ph.Steps {
+			if st.Buildkit {
+				out = append(out, st)
+			}
+		}
+	}
+	return out
+}
+
+// imageMeasurer is the pipeline runner, which says whether an own build ran
+// in its request's container, measured (pipeline.Measures).
+type imageMeasurer interface {
+	Measures(ref string) bool
+}
+
+// learn records what the own build l of b used, under b's
+// imageMemoryStep (qits-3958), and says whether it ran out of memory under
+// less than b declares, so it runs once more at that. Only a build that ran
+// in its request's container was measured; one that exited 0 at more than
+// b asks now ran again at its declared figure after it ran out of memory,
+// and teaches nothing (qits-4007: it shows what that figure gives, not what
+// it needs).
+func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
+	m, ok := sb.System.(imageMeasurer)
+	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || *l.ExitCode == OwnBuildUnavailable {
+		return false
+	}
+	_, mb, ok := imageRunOf(l.ID)
+	if !ok {
+		return false
+	}
+	limit, asks := commandMB(mb), b.MemoryMB
+	if asks <= 0 {
+		asks = DefaultImageBuildMB
+	}
+	log := lastPageOf(ctx, sb.System, l.ID)
+	oom := ranOutOfMemory(l, log)
+	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || oom) {
+		if err := recordPeak(ctx, store.Open(sb.DB), store.InsertStepMemoryParams{
+			RepoID: b.Repository, Phase: ImageMemoryPhase, Step: imageMemoryStep(b), Owner: string(dsl.OwnerPlatform),
+			LimitMb: int32(limit)}, log, oom); err != nil && sb.Log != nil {
+			sb.Log.Warn("an image build's memory peak was not recorded", "image", b.Name, "command", l.ID, "error", err)
+		}
+	}
+	return oom && limit < b.DeclaredMB
 }

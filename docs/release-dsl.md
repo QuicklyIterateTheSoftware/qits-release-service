@@ -832,7 +832,7 @@ artifacts:
 | `latest` | Also tags the push `:latest`. It is the same build, so `:latest` and `:<version>` share one digest. |
 | `sbom-target` | After the push, this stage is exported (a build that pushes nothing) into the directory of the artifact's `sbom:` path in the release worktree, and the publish step submits that file as the image's SBOM. Needs `sbom:`, a `.json` file in a directory of its own (`out/sbom.json`, not `sbom.json`). The file must be a CycloneDX JSON document; when it is not there, not readable or not CycloneDX, or the export fails, the document derived from the Dockerfile's `FROM` lines is submitted instead. The export is one of the image's builds, so `publish artifacts`, held until every build of the release's images is done (qits-3884), runs only once the file is there; a failed export is done too, and does not hold it. |
 | `central` | `direct` sets the build arg `QITS_MAVEN_CENTRAL_URL` empty, which keeps the runner from pointing it at the node's mirror of qits-mirror (for qits-mirror itself, which must not build through itself). The one value; it cannot go with an `args:` of the same name. |
-| `memory-mb`, `timeout-seconds` | The build lease's memory (at least what the plan's buildkit build steps declare, and 4000) and its limit (default 3600). |
+| `memory-mb`, `timeout-seconds` | The build's declared memory (at least what the plan's buildkit build steps declare, and 4000) and its limit (default 3600). Built in the request's container, it asks what it learned it needs, never more (qits-3958, README "Learned memory"). |
 
 A key it does not know, a target or check that is not `[A-Za-z0-9._-]+`, a path that is absolute,
 not clean or inside `.git`, or any value it cannot use refuses `release.yml`: the fold's plan fails

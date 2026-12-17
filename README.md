@@ -40,7 +40,13 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   1; qits-3985; or a child the kernel killed, which the container's memory.events counts), runs
   once more at its declared figure, charged to no attempt; the kill raises the
   figure (as a peak of its limit plus 25%) for the step's next 5 runs. Only a run that exited 0 at
-  its learned figure, or ran out of memory, teaches.
+  its learned figure, or ran out of memory, teaches. A release image built in the request's
+  container learns the same way, under phase `release`, owner `platform`, step `image <name>` (a
+  check or export adds its target): it declares its largest buildkit step's memory (at least 4000
+  MB; a java-service's 10000), and until one of its own builds was measured it learns from the
+  fold's build-phase buildkit steps (`build image`, `build daemon`), the one that learned the most.
+  Out of memory under that, it runs once more at its declared figure, under a new command id. A
+  build on the node's shared builder is measured by nothing and asks its declared figure.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events

@@ -365,7 +365,7 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)
 	if err != nil {
 		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
-		return p.System.StartStep(ctx, l)
+		return p.System.StartStep(ctx, atDeclared(l))
 	}
 	if p.noBuilder(ctx, l.WorkKey) {
 		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
@@ -450,6 +450,7 @@ func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
 // toShared starts the shared builder's lease of the own build ref, l. Its
 // answer carries ref: the caller follows the build by it (sharedStep).
 func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease) (system.Lease, error) {
+	l = atDeclared(l)
 	got, err := p.System.StartStep(ctx, l)
 	if system.Exists(err) {
 		var found bool
@@ -467,6 +468,25 @@ func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease)
 	p.mu.Unlock()
 	got.ID = ref
 	return got, nil
+}
+
+// atDeclared is l as the shared builder takes it: at the figure it
+// declares, not one it learned (qits-3958): nothing measures a build
+// there, so it could not learn that it ran out of memory.
+func atDeclared(l system.StepLease) system.StepLease {
+	l.MemoryMB = max(l.MemoryMB, l.DeclaredMB)
+	return l
+}
+
+// Measures says whether the release image's own build ref runs in its
+// request's container, where Measured reports its peak, and not on the
+// shared builder (qits-3958).
+func (p *pipeline) Measures(ref string) bool {
+	if !imageRunRefRule.MatchString(ref) {
+		return false
+	}
+	_, shared := p.sharedOf(ref)
+	return !shared
 }
 
 // sharedOf answers the shared builder's lease an own build ref went to.

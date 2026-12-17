@@ -23,8 +23,9 @@ const fakeDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 // (or exits at once with FAKE_NO_BUILDER) after it recorded its arguments
 // and the config it was given in dir, and buildctl answers its workers
 // and, for a build, records its arguments, its environment and the docker
-// config it was given in dir, waits until FAKE_WAIT builds started at once
-// when that is set, or while a file hold is in dir, writes what an export writes and the metadata of a push.
+// config it was given in dir, runs out of heap once while a file oom-once is
+// in dir, waits until FAKE_WAIT builds started at once when that is set, or
+// while a file hold is in dir, writes what an export writes and the metadata of a push.
 func fakeBuilder(t *testing.T, tgt *targettest.Fake, noBuilder bool, wait int) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -41,6 +42,7 @@ touch "$XDG_RUNTIME_DIR/fake-up"; exec sleep 300`,
 shift 2
 id=$$-$RANDOM
 printf '%s\n' "$@" > "$FAKE_BUILDS/args.$id"
+if [ -e "$FAKE_BUILDS/oom-once" ]; then rm "$FAKE_BUILDS/oom-once"; echo 'java.lang.OutOfMemoryError: Java heap space'; exit 1; fi
 env > "$FAKE_BUILDS/env.$id"
 cp "$DOCKER_CONFIG/config.json" "$FAKE_BUILDS/config.$id"
 meta='' dest=''

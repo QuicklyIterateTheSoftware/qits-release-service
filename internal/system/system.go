@@ -50,6 +50,11 @@ type StepLease struct {
 	User       string
 	Env        map[string]string
 	MemoryMB   int
+	// DeclaredMB, when above MemoryMB, is what the step declares where
+	// MemoryMB is a figure it learned (qits-3958). The pipeline runner asks
+	// the node's shared builder for it, as nothing measures a build there;
+	// qits-system's lease API does not read it.
+	DeclaredMB int
 	// Place and TargetID are for the pipeline runner (qits-3601): where
 	// the step runs, and the target that holds the request's volume.
 	// qits-system's lease API reads neither.

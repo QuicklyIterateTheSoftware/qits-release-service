@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // Learned sizing (qits-3958). A step asks for the memory it really needs,
@@ -124,17 +125,37 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 	if run.MemoryMb == nil {
 		return nil
 	}
+	return recordPeak(ctx, s.queries(), store.InsertStepMemoryParams{
+		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner,
+		LimitMb: int32(commandMB(int(*run.MemoryMb))), StepRunID: &run.ID}, log, oomKilled)
+}
+
+// recordPeak records one measured command under p's step, which ran under
+// p.LimitMb: the peak Measured printed last in log, and whether it ran out
+// of memory, then at its limit when it printed none. One with no peak line
+// that did not run out records nothing.
+func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryParams, log string, oomKilled bool) error {
 	peak, ok := PeakOf(log)
 	if !ok && !oomKilled {
 		return nil
 	}
-	limit := commandMB(int(*run.MemoryMb))
 	if !ok {
-		peak = limit
+		peak = int(p.LimitMb)
 	}
-	return s.queries().InsertStepMemory(ctx, store.InsertStepMemoryParams{
-		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner,
-		PeakMb: int32(peak), LimitMb: int32(limit), OomKilled: oomKilled, StepRunID: &run.ID})
+	p.PeakMb, p.OomKilled = int32(peak), oomKilled
+	return q.InsertStepMemory(ctx, p)
+}
+
+// ranOutOfMemory says whether the command l ran out of memory: killed by the
+// kernel, or exited non-zero with an out-of-memory line in one of logs.
+func ranOutOfMemory(l system.Lease, logs ...string) bool {
+	if l.OOMKilled {
+		return true
+	}
+	if l.ExitCode == nil || *l.ExitCode == 0 {
+		return false
+	}
+	return slices.ContainsFunc(logs, OutOfMemory)
 }
 
 // outOfMemory matches what a process prints when it runs out of memory
@@ -284,11 +305,16 @@ const maxPeakPages = maxLogPages
 // where it can (logEnd); "" when it cannot. Only what the step learns
 // depends on it, never its verdict.
 func (s *Service) lastPage(ctx context.Context, leaseID string) string {
+	return lastPageOf(ctx, s.System, leaseID)
+}
+
+// lastPageOf is lastPage, read through sys.
+func lastPageOf(ctx context.Context, sys system.System, leaseID string) string {
 	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
 	defer cancel()
 	after, last := "", ""
 	for range maxPeakPages {
-		p, err := s.System.LogPage(ctx, leaseID, after)
+		p, err := sys.LogPage(ctx, leaseID, after)
 		if err != nil {
 			return ""
 		}
@@ -301,14 +327,14 @@ func (s *Service) lastPage(ctx context.Context, leaseID string) string {
 		after = p.Next
 	}
 	from, ok := byteCursor(after)
-	if !ok || !s.seekable(leaseID) {
+	if !ok || !seekableOf(sys, leaseID) {
 		return ""
 	}
-	at, err := s.logEnd(ctx, leaseID, from)
+	at, err := logEndOf(ctx, sys, leaseID, from)
 	if err != nil {
 		return ""
 	}
-	p, err := s.System.LogPage(ctx, leaseID, strconv.FormatInt(at, 10))
+	p, err := sys.LogPage(ctx, leaseID, strconv.FormatInt(at, 10))
 	if err != nil || p.Truncated {
 		return ""
 	}

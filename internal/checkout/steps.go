@@ -453,7 +453,10 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		if mb < declared {
-			l.MemoryMB = mb
+			// An image build found only later to have no builder of its
+			// own still asks the shared builder for its declared figure
+			// (toShared).
+			l.MemoryMB, l.DeclaredMB = mb, declared
 		}
 	}
 	if err := s.asks(ctx, &run, l.MemoryMB); err != nil {
@@ -768,7 +771,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// sizes its heap from the limit it starts under, so a learned
 		// figure smaller than the declared one is a smaller heap, and the
 		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
-		starved := l.OOMKilled || *l.ExitCode != 0 && (OutOfMemory(read.Tail) || OutOfMemory(read.Kept))
+		starved := ranOutOfMemory(l, read.Tail, read.Kept)
 		// qits-4007: only a command that ran to its end teaches, and not
 		// one that ran again at its declared figure after it ran out of
 		// memory: a JVM sizes its heap from that limit, so it shows what
@@ -1465,8 +1468,10 @@ type seeker interface {
 	Seekable(leaseID string) bool
 }
 
-func (s *Service) seekable(leaseID string) bool {
-	sk, ok := s.System.(seeker)
+func (s *Service) seekable(leaseID string) bool { return seekableOf(s.System, leaseID) }
+
+func seekableOf(sys system.System, leaseID string) bool {
+	sk, ok := sys.(seeker)
 	return ok && sk.Seekable(leaseID)
 }
 
@@ -1483,6 +1488,11 @@ func byteCursor(after string) (int64, bool) {
 // Each probe reads one page, so a log of any size takes at most maxSeeks
 // reads, never every page (qits-3984).
 func (s *Service) logEnd(ctx context.Context, leaseID string, from int64) (int64, error) {
+	return logEndOf(ctx, s.System, leaseID, from)
+}
+
+// logEndOf is logEnd, read through sys.
+func logEndOf(ctx context.Context, sys system.System, leaseID string, from int64) (int64, error) {
 	lo, hi, step := from, int64(-1), int64(logPageBytes)
 	for range maxSeeks {
 		x := lo + step
@@ -1492,7 +1502,7 @@ func (s *Service) logEnd(ctx context.Context, leaseID string, from int64) (int64
 			}
 			x = lo + (hi-lo)/2
 		}
-		p, err := s.System.LogPage(ctx, leaseID, strconv.FormatInt(x, 10))
+		p, err := sys.LogPage(ctx, leaseID, strconv.FormatInt(x, 10))
 		if err != nil {
 			return 0, err
 		}
