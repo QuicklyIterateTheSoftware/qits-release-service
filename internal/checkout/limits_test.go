@@ -184,7 +184,7 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 	}
 	f.sys.add(system.Lease{ID: "ending", OwnerRef: orphan(50), State: system.Ending, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
 	f.sys.add(system.Lease{ID: "workspace", OwnerRef: "17", State: system.Failed, WorkKey: "ws-17", SlotType: "WORKSPACE"})
-	f.sys.add(system.Lease{ID: "slot", OwnerRef: orphan(51), State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "CI"})
+	f.sys.add(system.Lease{ID: "image-build", OwnerRef: orphan(51), State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "IMAGE_BUILD"})
 	f.sys.add(system.Lease{ID: "unknown-run", OwnerRef: "step-999999-1", State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
 	f.sys.add(system.Lease{ID: "other-volume", OwnerRef: orphan(52), State: system.Failed, WorkKey: "rel-other", SlotType: "RELEASE"})
 	f.sys.listErr = system.Unreachable("listLeases")
@@ -209,7 +209,7 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 			t.Fatalf("%s was not ended on the next pass", id)
 		}
 	}
-	for _, id := range []string{*live.LeaseID, "ending", "workspace", "slot", "unknown-run", "other-volume"} {
+	for _, id := range []string{*live.LeaseID, "ending", "workspace", "image-build", "unknown-run", "other-volume"} {
 		if f.sys.endCount(id) != 0 {
 			t.Fatalf("the sweep ended %s", id)
 		}
