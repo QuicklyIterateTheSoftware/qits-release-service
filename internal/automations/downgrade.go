@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,10 +19,17 @@ import (
 // others go ahead. A pin the guard cannot read or compare is bumped as
 // before.
 
-// skippedChange is one change the guard skipped: the fold's pin is newer.
+// The guard also skips a change whose pin the fold no longer carries at all
+// (qits-4033): a ticket that drops a dependency, as qits-3398 dropped the
+// retired qits-projects-service's golden masters, would otherwise fail the
+// whole bump, because qits-maintenance still plans the move from main.
+
+// skippedChange is one change the guard skipped: the fold's pin is newer,
+// or, when dropped, the fold has no such pin.
 type skippedChange struct {
 	change  Change
 	current string
+	dropped bool
 }
 
 // String names the skipped edit as the automation's detail says it.
@@ -31,16 +39,23 @@ func (s skippedChange) String() string {
 	if loc := text(c.Location); loc != "" {
 		where += " " + loc
 	}
+	if s.dropped {
+		return fmt.Sprintf("%s %s -> %s (%s): the fold no longer pins it", c.Ecosystem, c.Name, c.To, where)
+	}
 	return fmt.Sprintf("%s %s -> %s (%s): the fold pins %s, which is newer", c.Ecosystem, c.Name, c.To, where, s.current)
 }
 
 // SkippedDetail is what a bump's detail says of the changes it skipped, ""
 // when it skipped none.
 func (r Rules) SkippedDetail() string {
-	if len(r.Skipped) == 0 {
-		return ""
+	var parts []string
+	if len(r.Skipped) > 0 {
+		parts = append(parts, fmt.Sprintf("skipped %d edit(s) that would downgrade a pin: %s", len(r.Skipped), strings.Join(r.Skipped, "; ")))
 	}
-	return fmt.Sprintf("skipped %d edit(s) that would downgrade a pin: %s", len(r.Skipped), strings.Join(r.Skipped, "; "))
+	if len(r.Dropped) > 0 {
+		parts = append(parts, fmt.Sprintf("skipped %d edit(s) of a pin the fold no longer carries: %s", len(r.Dropped), strings.Join(r.Dropped, "; ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // comparableVersion is a version the guard compares: dotted numbers, an
@@ -63,6 +78,14 @@ func newer(current, to string) bool {
 // pin that cannot be read is not skipped.
 func splitDowngrades(in bumpInputs, poms []string) (kept []Change, skipped []skippedChange, err error) {
 	for _, c := range in.changes {
+		gone, err := dropped(in, c, poms)
+		if err != nil {
+			return nil, nil, err
+		}
+		if gone {
+			skipped = append(skipped, skippedChange{change: c, dropped: true})
+			continue
+		}
 		current, err := pinnedAt(in, c, poms)
 		if err != nil {
 			return nil, nil, err
@@ -80,6 +103,59 @@ func splitDowngrades(in bumpInputs, poms []string) (kept []Change, skipped []ski
 		kept = append(kept, c)
 	}
 	return kept, skipped, nil
+}
+
+// dropped says whether the fold no longer carries change c's pin at all
+// (qits-4033). Only a Maven, npm or Go pin is judged, and only when every
+// file it needs reads cleanly: a Maven pin is dropped when no tracked pom
+// names the coordinates and, for a property, none defines the property; an
+// npm or Go pin when its manifest is gone from the fold or does not name
+// the package or module anywhere. Anything else is not dropped, and the
+// edit's own planning decides it as before.
+func dropped(in bumpInputs, c Change, poms []string) (bool, error) {
+	if in.read == nil || len(in.tree) == 0 {
+		return false, nil
+	}
+	switch c.Ecosystem {
+	case EcoMaven:
+		kind, rest, _ := strings.Cut(text(c.Location), ":")
+		prop := ""
+		switch kind {
+		case "property":
+			prop = rest
+		case "dependency":
+		default:
+			return false, nil
+		}
+		for _, p := range poms {
+			content, err := in.read(p)
+			if err != nil || content == nil {
+				return false, unreadable(err)
+			}
+			scan, serr := scanPom(p, content, prop)
+			if serr != nil || len(scan.defs) > 0 || scan.coords[c.Name] {
+				return false, nil
+			}
+		}
+		return true, nil
+	case EcoNpm, EcoGo:
+		if !slices.Contains(in.tree, c.ManifestPath) {
+			return true, nil
+		}
+		content, err := in.read(c.ManifestPath)
+		if err != nil || content == nil {
+			return false, unreadable(err)
+		}
+		if c.Ecosystem == EcoGo {
+			if _, ok := parseGoMod(content); !ok {
+				return false, nil
+			}
+		} else if json.Unmarshal(content, new(map[string]any)) != nil {
+			return false, nil
+		}
+		return !strings.Contains(strings.ToLower(string(content)), strings.ToLower(c.Name)), nil
+	}
+	return false, nil
 }
 
 // newest is the highest comparable version of vs, "" when none is.

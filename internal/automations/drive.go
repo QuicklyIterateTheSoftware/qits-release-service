@@ -102,7 +102,8 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 			return err
 		}
 		if skipped = rules.SkippedDetail(); skipped != "" && rules.Message == "" {
-			// Every change was skipped: the fold pins each one newer (qits-3930).
+			// Every change was skipped: the fold pins each one newer (qits-3930)
+			// or no longer pins it (qits-4033).
 			return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: %s", short(a.Sha), skipped), nil, nil, nil)
 		}
 	}

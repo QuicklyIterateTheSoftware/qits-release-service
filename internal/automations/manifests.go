@@ -226,6 +226,8 @@ type pomScan struct {
 	users []string
 	// pins are the literal versions of coordinates, by "<group>:<artifact>".
 	pins map[string][]pomSpan
+	// coords are every coordinate the pom names, with a version or without.
+	coords map[string]bool
 }
 
 var coordElements = []string{"dependency", "plugin", "parent", "extension"}
@@ -238,7 +240,7 @@ var coordElements = []string{"dependency", "plugin", "parent", "extension"}
 // the element. A definition of prop anywhere but <project><properties>
 // refuses too.
 func scanPom(file string, content []byte, prop string) (pomScan, error) {
-	scan := pomScan{pins: map[string][]pomSpan{}}
+	scan := pomScan{pins: map[string][]pomSpan{}, coords: map[string]bool{}}
 	if len(content) > maxManifestBytes {
 		return scan, refusef("refusing the bump: %s is over %d bytes", file, maxManifestBytes)
 	}
@@ -319,6 +321,7 @@ func scanPom(file string, content []byte, prop string) (pomScan, error) {
 					group = "org.apache.maven.plugins"
 				}
 				coords := group + ":" + artifact
+				scan.coords[coords] = true
 				if f.versionUse {
 					if !coordChars.MatchString(group) || !coordChars.MatchString(artifact) {
 						return scan, refuse("<"+f.path+">", "uses "+use+" for coordinates the bump cannot read ("+coords+")")

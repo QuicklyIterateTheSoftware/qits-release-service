@@ -125,6 +125,9 @@ type Rules struct {
 	// Skipped names a bump's changes left out because the fold already pins
 	// a newer version (qits-3930); the automation's detail says them.
 	Skipped []string
+	// Dropped names a bump's changes left out because the fold no longer
+	// carries their pin at all (qits-4033); the detail says them too.
+	Dropped []string
 	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
 	// for screenshot-baselines (qits-3382), where thousands of .ref files are
 	// verified by the test runner itself and would overflow the 96 KiB manifest.

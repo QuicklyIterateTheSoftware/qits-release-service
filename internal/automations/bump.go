@@ -324,6 +324,10 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 		return rules, err
 	}
 	for _, s := range skipped {
+		if s.dropped {
+			rules.Dropped = append(rules.Dropped, s.String())
+			continue
+		}
 		rules.Skipped = append(rules.Skipped, s.String())
 	}
 	if len(kept) == 0 {
