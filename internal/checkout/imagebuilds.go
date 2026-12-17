@@ -1256,11 +1256,12 @@ func learnedImage(declared int, own []store.ListStepMemoryRow, steps [][]store.L
 	return Learned(declared, append(slices.Clone(own), best...))
 }
 
-// measured counts the commands of history that ran to their end with a peak.
+// measured counts the commands of history that ran to their end with a
+// peak, as ordinary samples: a raise (qits-4034) is none.
 func measured(history []store.ListStepMemoryRow) int {
 	n := 0
 	for _, h := range history {
-		if !h.OomKilled {
+		if !h.OomKilled && !h.Raise {
 			n++
 		}
 	}
@@ -1295,9 +1296,10 @@ type imageMeasurer interface {
 // imageMemoryStep (qits-3958), and says whether it ran out of memory under
 // less than b declares, so it runs once more at that. Only a build that ran
 // in its request's container was measured; one that exited 0 at more than
-// b asks now ran again at its declared figure after it ran out of memory,
-// and teaches nothing (qits-4007: it shows what that figure gives, not what
-// it needs).
+// b asks now ran again at its declared figure after it ran out of memory:
+// it is no sample (qits-4007: it shows what that figure gives), but its
+// peak is recorded as a raise (qits-4034), which lifts what the image asks
+// for its next LearnRaiseRuns builds to that peak plus the margin.
 func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
 	m, ok := sb.System.(imageMeasurer)
 	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || *l.ExitCode == OwnBuildUnavailable {
@@ -1313,10 +1315,11 @@ func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.L
 	}
 	log := lastPageOf(ctx, sb.System, l.ID)
 	oom := ranOutOfMemory(l, log)
-	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || oom) {
+	raise := *l.ExitCode == 0 && limit > asks && !oom
+	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || oom || raise) {
 		if err := recordPeak(ctx, store.Open(sb.DB), store.InsertStepMemoryParams{
 			RepoID: b.Repository, Phase: ImageMemoryPhase, Step: imageMemoryStep(b), Owner: string(dsl.OwnerPlatform),
-			LimitMb: int32(limit)}, log, oom); err != nil && sb.Log != nil {
+			LimitMb: int32(limit), Raise: raise}, log, oom); err != nil && sb.Log != nil {
 			sb.Log.Warn("an image build's memory peak was not recorded", "image", b.Name, "command", l.ID, "error", err)
 		}
 	}

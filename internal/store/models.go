@@ -308,6 +308,7 @@ type ReleaseStepMemory struct {
 	OomKilled  bool
 	StepRunID  *int64
 	RecordedAt time.Time
+	Raise      bool
 }
 
 type ReleaseStepRun struct {

@@ -115,6 +115,61 @@ func TestAReleaseImageOutOfMemoryUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(
 	}
 }
 
+// qits-4034: a release image's own build that ran out of memory under its
+// learned figure, then built at its declared one with a peak of 7900 MB,
+// records that peak as a raise: its next build asks it plus the margin,
+// not a quarter more than the figure it ran out of memory under.
+func TestAReleaseImageRunAgainAtItsDeclaredFigureRaisesWhatItAsks(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	list := func() []store.ListStepMemoryRow {
+		t.Helper()
+		got, err := f.q.ListStepMemory(f.ctx, store.ListStepMemoryParams{RepoID: r.RepoID, Phase: checkout.ImageMemoryPhase,
+			Step: "image qits/x", Owner: "platform", Limit: checkout.LearnWindow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// Three earlier builds peaked at about 1100 MB: it learned 1408 MB.
+	for _, peak := range []int32{1080, 1100, 1050} {
+		if err := f.q.InsertStepMemory(f.ctx, store.InsertStepMemoryParams{RepoID: r.RepoID, Phase: checkout.ImageMemoryPhase,
+			Step: "image qits/x", Owner: "platform", PeakMb: peak, LimitMb: 1408}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := checkout.Learned(checkout.NativeImageBuildMB, list()); got != 1408 {
+		t.Fatalf("its builds' 1100 MB peaks ask 1408 MB: %d", got)
+	}
+	b := ownImage(f, r)
+	b.MemoryMB, b.DeclaredMB = 1408, checkout.NativeImageBuildMB
+	if err := os.WriteFile(filepath.Join(dir, "oom-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 8000 MiB, 7900 MiB less the cache.
+	if err := os.WriteFile(filepath.Join(dir, "memory-once"), []byte("8388608000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	builtBy(t, f, ownBuilds(f), b)
+	if runs := ownRuns(tgt); len(runs) != 2 || !strings.HasSuffix(runs[1].ExecID, "-"+strconv.Itoa(checkout.NativeImageBuildMB)) {
+		t.Fatalf("%+v, want a run at 1408 MB, then one at %d MB", runs, checkout.NativeImageBuildMB)
+	}
+	got := list()
+	if len(got) != 5 || !got[0].Raise || got[0].PeakMb != 7900 || got[0].LimitMb != int32(checkout.NativeImageBuildMB) ||
+		!got[1].OomKilled || got[1].LimitMb != 1408 {
+		t.Fatalf("%+v, want the raise at its 7900 MB peak, then the run out of memory at 1408 MB", got)
+	}
+	if asks := checkout.Learned(checkout.NativeImageBuildMB, got); asks != 9920 {
+		t.Fatalf("its next build asks its 7900 MB peak and a quarter more, 9920 MB: %d", asks)
+	}
+}
+
 // qits-3958: a release image built at the figure it asks is measured: its
 // peak is recorded under the image.
 func TestAReleaseImageBuiltInItsContainerRecordsItsPeak(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 )
 
 const insertStepMemory = `-- name: InsertStepMemory :exec
-insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id)
-values ($1, $2, $3, $4, $5, $6, $7, $8)
+insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id, raise)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertStepMemoryParams struct {
@@ -23,9 +23,11 @@ type InsertStepMemoryParams struct {
 	LimitMb   int32
 	OomKilled bool
 	StepRunID *int64
+	Raise     bool
 }
 
-// One measured command of a step (qits-3958).
+// One measured command of a step (qits-3958); raise marks the run again at
+// its declared figure after it ran out of memory (qits-4034).
 func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryParams) error {
 	_, err := q.db.Exec(ctx, insertStepMemory,
 		arg.RepoID,
@@ -36,12 +38,13 @@ func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryPara
 		arg.LimitMb,
 		arg.OomKilled,
 		arg.StepRunID,
+		arg.Raise,
 	)
 	return err
 }
 
 const listStepMemory = `-- name: ListStepMemory :many
-select peak_mb, limit_mb, oom_killed from release_step_memory
+select peak_mb, limit_mb, oom_killed, raise from release_step_memory
 where repo_id = $1 and phase = $2 and step = $3 and owner = $4
 order by id desc
 limit $5
@@ -59,6 +62,7 @@ type ListStepMemoryRow struct {
 	PeakMb    int32
 	LimitMb   int32
 	OomKilled bool
+	Raise     bool
 }
 
 // A step's newest measured commands, newest first.
@@ -77,7 +81,12 @@ func (q *Queries) ListStepMemory(ctx context.Context, arg ListStepMemoryParams) 
 	var items []ListStepMemoryRow
 	for rows.Next() {
 		var i ListStepMemoryRow
-		if err := rows.Scan(&i.PeakMb, &i.LimitMb, &i.OomKilled); err != nil {
+		if err := rows.Scan(
+			&i.PeakMb,
+			&i.LimitMb,
+			&i.OomKilled,
+			&i.Raise,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -58,6 +58,9 @@ func TestAReleaseImageLearnsFromItsOwnBuildsElseItsBuildSteps(t *testing.T) {
 		{"its own run out of memory raises its step's figure", []store.ListStepMemoryRow{oom},
 			[][]store.ListStepMemoryRow{peaks(2000, 1100)}, 2240},
 		{"never more than it declares", nil, [][]store.ListStepMemoryRow{peaks(20000, 15000)}, 10000},
+		{"a raise is no sample of its own builds, and raises its step's figure (qits-4034)",
+			[]store.ListStepMemoryRow{{PeakMb: 7900, LimitMb: 10000, Raise: true}},
+			[][]store.ListStepMemoryRow{peaks(2000, 1100)}, 9920},
 	}
 	for _, c := range cases {
 		if got := learnedImage(10000, c.own, c.steps); got != c.want {

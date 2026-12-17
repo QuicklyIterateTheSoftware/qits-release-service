@@ -111,6 +111,44 @@ func TestAKillAtTheDeclaredFigureDoesNotPinIt(t *testing.T) {
 	}
 }
 
+// raisedAt is the run again at its declared figure, limit MB, that exited
+// 0 after it ran out of memory under a learned one, at peak MB (qits-4034).
+func raisedAt(peak, limit int32) store.ListStepMemoryRow {
+	return store.ListStepMemoryRow{PeakMb: peak, LimitMb: limit, Raise: true}
+}
+
+// qits-4034: a step killed under its learned 1088 MB ran again at its
+// declared 10000 MB and peaked at 7900 MB. That peak is what it needs: the
+// next run asks it plus the margin, not a quarter more than the 1088 MB it
+// was killed under, and is not killed again.
+func TestARunAgainAtTheDeclaredFigureRaisesTheFigureToItsPeak(t *testing.T) {
+	ordinary := rows(900, 880, 910, 870, 905, 890, 900, 895)
+	history := append([]store.ListStepMemoryRow{raisedAt(7900, 10000), killedAt(1088)}, ordinary...)
+	if got := checkout.Learned(10000, history); got != 9920 {
+		t.Fatalf("the raise asks its 7900 MB peak and a quarter more, by 64 MB: %d, want 9920", got)
+	}
+	if got := checkout.Learned(9000, history); got != 9000 {
+		t.Fatalf("never more than declared: %d", got)
+	}
+	// Older than LearnRaiseRuns newer runs, it raises nothing.
+	before := checkout.Learned(10000, ordinary)
+	aged := append([]store.ListStepMemoryRow{raisedAt(7900, 10000)}, ordinary...)
+	for range checkout.LearnRaiseRuns {
+		aged = append(rows(900), aged...)
+	}
+	if got, want := checkout.Learned(10000, aged), checkout.Learned(10000, append(rows(900, 900, 900, 900, 900), ordinary...)); got != want || got > before {
+		t.Fatalf("a raise %d runs old still raises the figure: %d, want %d", checkout.LearnRaiseRuns, got, want)
+	}
+	// At any age it is no percentile sample: a step with only a raise knows no peak.
+	if got := checkout.Learned(10000, []store.ListStepMemoryRow{raisedAt(7900, 10000)}); got != 10000 {
+		t.Fatalf("a step that only has a raise asks what it declares: %d", got)
+	}
+	older := append(rows(500, 500, 500, 500, 500), raisedAt(7900, 10000))
+	if got, want := checkout.Learned(10000, older), checkout.Learned(10000, rows(500, 500, 500, 500, 500)); got != want {
+		t.Fatalf("an old raise counted as a sample: %d, want %d", got, want)
+	}
+}
+
 func TestThePeakIsReadFromTheLogsLastLineOnly(t *testing.T) {
 	if mb, ok := checkout.PeakOf("built\nqits-release: memory peak 532 MB\n"); !ok || mb != 532 {
 		t.Fatalf("%d %v", mb, ok)
@@ -355,6 +393,60 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 	raised := f.testStep(f.readyRequest())
 	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 || *raised.MemoryMB >= 6000 {
 		t.Fatalf("the kill raised what it learned above 896 MB: %v", raised.MemoryMB)
+	}
+}
+
+// raisingSteps declares 12000 MB; it is OOM-killed once when the test left
+// oom-once there, and peaks at 7900 MiB (8000 less the cache) once when it
+// left big-once, else at 600 MiB.
+const raisingSteps = "build:\n  - name: test\n    memory: 12000\n    script: |\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/oom-once\" ]; then rm \"$QITS_MEMORY_CGROUP/oom-once\"; echo qits-test: oom; exit 137; fi\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/big-once\" ]; then rm \"$QITS_MEMORY_CGROUP/big-once\"; echo 8388608000 > \"$QITS_MEMORY_CGROUP/memory.current\"; exit 0; fi\n" +
+	"      echo 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\n"
+
+// qits-4034: a step killed under its learned figure runs again at its
+// declared one, exits 0 and peaks at 7900 MB. Before, that peak was lost
+// and the next run asked only a quarter more than the figure it was killed
+// under; it asks the peak plus the margin now.
+func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity = 30000
+	ownVolumes(t, tgt)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release-steps.yml", raisingSteps)
+	f.readyRequest()
+	learned := f.testStep(f.readyRequest())
+	if learned.MemoryMB == nil || *learned.MemoryMB != 896 {
+		t.Fatalf("after a 600 MB peak it asks 896 MB: %v", learned.MemoryMB)
+	}
+	for _, name := range []string{"oom-once", "big-once"} {
+		if err := os.WriteFile(filepath.Join(cg, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	killed := f.testStep(f.readyRequest())
+	if killed.State != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMB == nil || *killed.MemoryMB != 12000 {
+		t.Fatalf("the killed step runs once more at 12000 MB: %+v", killed)
+	}
+	var raises int
+	if err := f.s.DB.QueryRow(f.ctx, "select count(*) from release_step_memory where step = 'test' and raise and peak_mb = 7900").Scan(&raises); err != nil {
+		t.Fatal(err)
+	}
+	if raises != 1 {
+		t.Fatalf("the run again at 12000 MB is recorded as one raise at its 7900 MB peak: %d", raises)
+	}
+	// The next run starts from 600 MiB again.
+	if err := os.WriteFile(filepath.Join(cg, "memory.current"), []byte("734003200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raised := f.testStep(f.readyRequest())
+	if raised.MemoryMB == nil || *raised.MemoryMB != 9920 {
+		t.Fatalf("the raise asks its 7900 MB peak and a quarter more, 9920 MB: %v", raised.MemoryMB)
+	}
+	if raised.Attempt != 1 {
+		t.Fatalf("at 9920 MB it is not killed again: %+v", raised)
 	}
 }
 

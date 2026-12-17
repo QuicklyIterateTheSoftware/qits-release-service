@@ -772,13 +772,16 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// figure smaller than the declared one is a smaller heap, and the
 		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
 		starved := ranOutOfMemory(l, read.Tail, read.Kept)
-		// qits-4007: only a command that ran to its end teaches, and not
-		// one that ran again at its declared figure after it ran out of
-		// memory: a JVM sizes its heap from that limit, so it shows what
-		// the declared figure gives, not what the step needs. The run out
-		// of memory raises the figure (Learned).
-		if *l.ExitCode == 0 && run.MemoryRetries == 0 || starved {
-			if err := s.learn(ctx, r, run, peakLog, starved); err != nil {
+		// qits-4007: only a command that ran to its end teaches. One that
+		// ran again at its declared figure after it ran out of memory is
+		// no sample: a JVM sizes its heap from that limit, so it shows
+		// what the declared figure gives. qits-4034: it is recorded as a
+		// raise instead, its peak the only measure of what the step
+		// needs, which raises the figure for the next few runs (Learned);
+		// before, it was lost and the next run was killed again.
+		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !starved
+		if *l.ExitCode == 0 && run.MemoryRetries == 0 || starved || raise {
+			if err := s.learn(ctx, r, run, peakLog, starved, raise); err != nil {
 				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
 			}
 		}

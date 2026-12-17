@@ -22,7 +22,13 @@ import (
 // (OutOfMemory); it then runs once more at its declared figure, charged to
 // no attempt, and that raises what it learns for its next LearnRaiseRuns
 // commands (qits-4007: before, one kill held it at its declared figure for
-// LearnWindow commands).
+// LearnWindow commands). When that run again exits 0 its peak is recorded
+// as a raise (qits-4034): the only measure of what the step really needs,
+// it raises the figure for the next LearnRaiseRuns commands to that peak
+// plus the margin, and is never a percentile sample (a JVM fills what the
+// declared figure gives it). Before, it was lost, and the next run asked
+// only a quarter more than the figure it was killed under, and was killed
+// again.
 const (
 	// LearnWindow is how many of a step's newest measured commands it
 	// learns from.
@@ -52,7 +58,10 @@ const (
 // given the peaks of its newest measured commands (newest first) and
 // whether each ran out of memory. One that did, among the newest
 // LearnRaiseRuns, counts as having needed more than its limit: as a peak
-// of its limit plus the margin, which no percentile leaves out.
+// of its limit plus the margin, which no percentile leaves out. A raise
+// (qits-4034: the run again at the declared figure that exited 0) among
+// the newest LearnRaiseRuns counts as a peak of its own, which no
+// percentile leaves out either; at any age it is never a sample.
 func Learned(declared int, history []store.ListStepMemoryRow) int {
 	if declared <= 0 {
 		return declared
@@ -63,9 +72,14 @@ func Learned(declared int, history []store.ListStepMemoryRow) int {
 		if i >= LearnWindow {
 			break
 		}
-		if !h.OomKilled {
+		switch {
+		case h.Raise:
+			if i < LearnRaiseRuns {
+				floor = max(floor, int(h.PeakMb))
+			}
+		case !h.OomKilled:
 			peaks = append(peaks, int(h.PeakMb))
-		} else if i < LearnRaiseRuns {
+		case i < LearnRaiseRuns:
 			floor = max(floor, int(h.PeakMb), withMargin(int(h.LimitMb)))
 		}
 	}
@@ -116,27 +130,29 @@ func underLearned(run store.ReleaseStepRun) bool {
 }
 
 // learn records what run's command used: its peak, read from the last
-// line of its log (Measured), and whether it ran out of memory. A command
-// with no peak line that did not run out teaches nothing; the caller asks
-// only for a command that exited 0 or ran out of memory (qits-4007: a
-// command that failed early, superseded or broken, used less than the step
-// needs).
-func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string, oomKilled bool) error {
+// line of its log (Measured), and whether it ran out of memory, or whether
+// it is a raise (qits-4034: it ran again at its declared figure after it
+// ran out of memory under a learned one, and exited 0). A command with no
+// peak line that did not run out teaches nothing; the caller asks only for
+// a command that exited 0 or ran out of memory (qits-4007: a command that
+// failed early, superseded or broken, used less than the step needs).
+func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string, oomKilled, raise bool) error {
 	if run.MemoryMb == nil {
 		return nil
 	}
 	return recordPeak(ctx, s.queries(), store.InsertStepMemoryParams{
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner,
-		LimitMb: int32(commandMB(int(*run.MemoryMb))), StepRunID: &run.ID}, log, oomKilled)
+		LimitMb: int32(commandMB(int(*run.MemoryMb))), StepRunID: &run.ID, Raise: raise}, log, oomKilled)
 }
 
 // recordPeak records one measured command under p's step, which ran under
 // p.LimitMb: the peak Measured printed last in log, and whether it ran out
 // of memory, then at its limit when it printed none. One with no peak line
-// that did not run out records nothing.
+// that did not run out records nothing, and so does a raise (p.Raise,
+// qits-4034) with none: its limit says nothing of what it needed.
 func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryParams, log string, oomKilled bool) error {
 	peak, ok := PeakOf(log)
-	if !ok && !oomKilled {
+	if !ok && (!oomKilled || p.Raise) {
 		return nil
 	}
 	if !ok {
