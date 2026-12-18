@@ -165,7 +165,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
 	// The release (qits-3379).
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh}
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh,
+		StallPending: cfg.StallPending, StallReady: cfg.StallReady, StallReleased: cfg.StallReleased}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,

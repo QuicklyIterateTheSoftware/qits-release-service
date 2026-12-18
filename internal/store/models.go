@@ -241,6 +241,8 @@ type ReleaseRequest struct {
 	DeployHoldReason  *string
 	AttemptStartedAt  time.Time
 	AttemptFinishedAt *time.Time
+	StateSince        time.Time
+	StalledAt         *time.Time
 }
 
 type ReleaseRequestFold struct {

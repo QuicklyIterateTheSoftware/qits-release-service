@@ -49,6 +49,11 @@ const (
 	// NameBranchDeliveryChanged is the Java branch-delivery ledger event
 	// (qits-1719, qits-3381): read by qits wait branch and qits-workspaces.
 	NameBranchDeliveryChanged = "BranchDeliveryChanged"
+
+	// NameStalled is new (qits-4035): the request has stood in one state on
+	// one fold past that state's threshold. It goes out once per stay; the
+	// Java flow has none like it.
+	NameStalled = "ReleaseRequestStalled"
 )
 
 // Names are every name this service publishes. A test holds the list to
@@ -56,7 +61,7 @@ const (
 var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
-	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged,
+	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged, NameStalled,
 }
 
 // Release is SCMRelease, field for field as Java's (qits-projects
@@ -171,6 +176,26 @@ type StateChanged struct {
 	Branches                  []string `json:"branches"`
 	// Version is the release's version once it is tagged (Java's field).
 	Version *string `json:"version,omitempty"`
+}
+
+// Stalled is ReleaseRequestStalled: the request has stood in State since
+// Since, past the threshold of that state, and the stall was announced at
+// StalledAt. Detail is the request's; for RELEASED, where the request holds
+// none, its newest release's.
+type Stalled struct {
+	ReleaseRequestID          string   `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
+	ProjectID                 string   `json:"projectId"`
+	RepoID                    string   `json:"repoId"`
+	RepoName                  *string  `json:"repoName,omitempty"`
+	BackingBranch             string   `json:"backingBranch"`
+	Branches                  []string `json:"branches"`
+	State                     string   `json:"state"`
+	MergedSha                 *string  `json:"mergedSha,omitempty"`
+	Detail                    *string  `json:"detail,omitempty"`
+	Version                   *string  `json:"version,omitempty"`
+	Since                     string   `json:"since"`
+	StalledAt                 string   `json:"stalledAt"`
 }
 
 // SourceMoved is ReleaseRequestSourceMoved: a source moved to the request

@@ -16,6 +16,9 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_DB_RETRY_DEADLINE", "")
 	t.Setenv("QITS_RELEASE_FOLD_INTERVAL", "")
 	t.Setenv("QITS_RELEASE_STEP_INTERVAL", "")
+	t.Setenv("QITS_RELEASE_STALL_PENDING", "")
+	t.Setenv("QITS_RELEASE_STALL_READY", "")
+	t.Setenv("QITS_RELEASE_STALL_RELEASED", "")
 	t.Setenv("QITS_RELEASE_STEP_START_TIMEOUT", "")
 	t.Setenv("QITS_RELEASE_PREPARER_EXECS", "")
 	t.Setenv("QITS_ARTIFACTS_CLI_PACKAGE", "")
@@ -68,6 +71,8 @@ func TestLoadRefusesABadGithostOrInterval(t *testing.T) {
 		{"QITS_RELEASE_PROJECTS_URL", "projects:8080", "QITS_RELEASE_PROJECTS_URL"},
 		{"QITS_RELEASE_FOLD_INTERVAL", "never", "QITS_RELEASE_FOLD_INTERVAL"},
 		{"QITS_RELEASE_STEP_INTERVAL", "never", "QITS_RELEASE_STEP_INTERVAL"},
+		{"QITS_RELEASE_STALL_READY", "never", "QITS_RELEASE_STALL_READY"},
+		{"QITS_RELEASE_STALL_RELEASED", "-1h", "QITS_RELEASE_STALL_RELEASED"},
 		{"QITS_RELEASE_STEP_START_TIMEOUT", "-5s", "QITS_RELEASE_STEP_START_TIMEOUT"},
 		{"QITS_RELEASE_PREPARER_EXECS", "0", "QITS_RELEASE_PREPARER_EXECS"},
 		{"QITS_RELEASE_PREPARER_EXECS", "many", "QITS_RELEASE_PREPARER_EXECS"},
@@ -187,5 +192,26 @@ func TestTheIngressSettings(t *testing.T) {
 			t.Fatalf("%s: %v", k, err)
 		}
 		t.Setenv(k, "")
+	}
+}
+
+// The stall thresholds default to 2h, 1h and 1h; zero turns one off.
+func TestLoadReadsTheStallThresholds(t *testing.T) {
+	set(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.StallPending != 2*time.Hour || c.StallReady != time.Hour || c.StallReleased != time.Hour {
+		t.Fatalf("defaults: %v %v %v", c.StallPending, c.StallReady, c.StallReleased)
+	}
+	t.Setenv("QITS_RELEASE_STALL_PENDING", "0")
+	t.Setenv("QITS_RELEASE_STALL_READY", "30m")
+	t.Setenv("QITS_RELEASE_STALL_RELEASED", "0s")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if c.StallPending != 0 || c.StallReady != 30*time.Minute || c.StallReleased != 0 {
+		t.Fatalf("set: %v %v %v", c.StallPending, c.StallReady, c.StallReleased)
 	}
 }
