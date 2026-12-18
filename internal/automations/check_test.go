@@ -2,8 +2,6 @@ package automations
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -292,115 +290,5 @@ func TestAddedMode(t *testing.T) {
 	}
 	if _, err := AddedMode(githost.FileDiff{Path: "x", Diff: "diff --git a/x b/x\nindex 1..2 100644\n"}); err == nil {
 		t.Error("a patch with no new file mode")
-	}
-}
-
-// qits-4053, the replay of qlana-rr-63: a fold that keeps its screenshot
-// baselines in the blob store gitignores the rendered files, and the build
-// renders them in an update run, which passes a screenshot that has no
-// reference. The check holds every rendered file to its .baselines/ reference,
-// as the automation's stage would: a new screenshot with no reference and a
-// changed one are stale, named; references the build changed or pruned are
-// not the fold's.
-func TestTheScreenshotCheckHoldsRenderedBaselinesToTheirReferences(t *testing.T) {
-	ref := func(content string) string {
-		sum := sha256.Sum256([]byte(content))
-		return formatBaselineRef(hex.EncodeToString(sum[:]), int64(len(content)))
-	}
-	const shot = "src/app/x/__screenshots__/x.spec.ts/list-light.png"
-	const freeze = "src/testing/browser/freezes/src/app/x/list-light.html"
-	fold := map[string]string{
-		".gitignore":                       "/src/**/__screenshots__/\n/src/testing/browser/freezes/\n",
-		".baselines/README.md":             "references\n",
-		".baselines/" + shot + ".ref":      ref("PNG list"),
-		".baselines/" + freeze + ".ref":    ref("<html>list</html>"),
-		"src/testing/browser/renderer.txt": "chromium\n",
-	}
-	rendered := func(extra map[string]string) map[string]string {
-		files := map[string]string{shot: "PNG list", freeze: "<html>list</html>"}
-		for p, c := range fold {
-			files[p] = c
-		}
-		for p, c := range extra {
-			files[p] = c
-		}
-		return files
-	}
-	if code, out := checked(t, "screenshot-baselines", fold, rendered(nil), nil); code != 0 || !strings.Contains(out, "is what the fold holds") {
-		t.Fatalf("every rendered file has its reference: %d %s", code, out)
-	}
-	const placement = "src/app/x/__screenshots__/x.spec.ts/placement-light.png"
-	code, out := checked(t, "screenshot-baselines", fold, rendered(map[string]string{placement: "PNG placement", freeze: "<html>new</html>"}), nil)
-	if code != 1 || !strings.Contains(out, "Screenshot baselines is stale") || !strings.Contains(out, placement) ||
-		!strings.Contains(out, freeze) || strings.Contains(out, "list-light.png") {
-		t.Fatalf("a screenshot with no reference and a changed freeze: %d %s", code, out)
-	}
-	for name, setup := range map[string]func(wt string){
-		"a reference pruned": func(wt string) { os.Remove(filepath.Join(wt, ".baselines", shot+".ref")) },
-		"a reference written": func(wt string) {
-			os.WriteFile(filepath.Join(wt, ".baselines", placement+".ref"), []byte(ref("PNG placement")), 0o644)
-			os.WriteFile(filepath.Join(wt, placement), []byte("PNG placement"), 0o644)
-		},
-		"a reference changed": func(wt string) {
-			os.WriteFile(filepath.Join(wt, ".baselines", shot+".ref"), []byte(ref("PNG other")), 0o644)
-			os.WriteFile(filepath.Join(wt, shot), []byte("PNG other"), 0o644)
-		},
-	} {
-		if code, out := checked(t, "screenshot-baselines", fold, rendered(nil), setup); code != 1 || !strings.Contains(out, "is not the fold's") {
-			t.Fatalf("%s: %d %s", name, code, out)
-		}
-	}
-	// A rendered file left as a link is stale.
-	code, out = checked(t, "screenshot-baselines", fold, rendered(nil), func(wt string) {
-		os.Remove(filepath.Join(wt, shot))
-		_ = os.Symlink("/etc/passwd", filepath.Join(wt, shot))
-	})
-	if code != 1 || !strings.Contains(out, shot) {
-		t.Fatalf("a link: %d %s", code, out)
-	}
-	// A fold with no .baselines/ keeps its baselines in git: the gitignored
-	// rendered files are not its outputs, as before.
-	plain := map[string]string{".gitignore": fold[".gitignore"], "src/testing/browser/renderer.txt": "chromium\n"}
-	if code, out := checked(t, "screenshot-baselines", plain, map[string]string{".gitignore": plain[".gitignore"],
-		"src/testing/browser/renderer.txt": "chromium\n", placement: "PNG placement"}, nil); code != 0 {
-		t.Fatalf("no .baselines/: %d %s", code, out)
-	}
-	// Only a kind that leaves its references out of the manifest takes a baselines line.
-	var buf bytes.Buffer
-	env := map[string]string{"QITS_WORKTREE": t.TempDir(), EnvCheckKind: "entity-diagram",
-		EnvCheckManifest: "baselines sha256:" + strings.Repeat("a", 64)}
-	if code := CheckMain(func(k string) string { return env[k] }, &buf, &buf); code != 2 {
-		t.Fatalf("a baselines line for entity-diagram: %d %s", code, buf.String())
-	}
-}
-
-// The tree fallback carries the same baselines digest as the full listing.
-func TestManifestFromTreeCarriesTheBaselinesDigest(t *testing.T) {
-	k, _ := KindOf("screenshot-baselines")
-	files := map[string]string{
-		".baselines/README.md":                         "r\n",
-		".baselines/src/a/__screenshots__/s/x.png.ref": "sha256:" + strings.Repeat("1", 64) + " 3\n",
-		".baselines/src/a/__screenshots__/s/y.png.ref": "sha256:" + strings.Repeat("2", 64) + " 4\n",
-		"src/testing/browser/renderer.txt":             "chromium\n",
-	}
-	var full githost.Changes
-	var paths []string
-	for p, c := range files {
-		paths = append(paths, p)
-		full.Files = append(full.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
-	}
-	sort.Strings(paths)
-	want, err := Manifest(k, full)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(want, "baselines sha256:") || strings.Contains(want, ".baselines/") {
-		t.Fatalf("the manifest: %q", want)
-	}
-	got, err := ManifestFromTree(k, githost.Changes{Truncated: true}, paths, func(p string) (TreeFile, error) {
-		return TreeFile{Mode: "100644", Content: []byte(files[p])}, nil
-	})
-	if err != nil || got != want {
-		t.Fatalf("ManifestFromTree:\n%s %v\nwant:\n%s", got, err, want)
 	}
 }

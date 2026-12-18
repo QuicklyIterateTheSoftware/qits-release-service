@@ -316,17 +316,7 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 	if !ok || !k.CheckedByQA {
 		return nil, fmt.Errorf("%q is no output QA checks", step.Kind)
 	}
-	// Every page of the listing (qits-4002): a fold with its baselines in
-	// the blob store holds thousands of references, which the manifest's
-	// baselines digest covers (qits-4053), and reading them one by one in
-	// the tree fallback would cost two requests each.
-	var all githost.Changes
-	var err error
-	if pages, ok := s.Githost.(githost.ChangesReader); ok {
-		all, err = githost.AllChanges(ctx, pages, r.RepoID, run.Sha, githost.EmptyTree)
-	} else {
-		all, err = s.Githost.Changes(ctx, r.RepoID, run.Sha, githost.EmptyTree)
-	}
+	all, err := s.Githost.Changes(ctx, r.RepoID, run.Sha, githost.EmptyTree)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the fold's files: %v", errUnreachable, err)
 	}
