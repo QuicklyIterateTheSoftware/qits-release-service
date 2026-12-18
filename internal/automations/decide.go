@@ -42,6 +42,13 @@ const (
 	NotApplicable = "NOT_APPLICABLE"
 )
 
+// A row's trigger: a fold owed it, or someone asked for it (regenerate, a
+// QA rerun) or for it at an earlier fold (qits-4155).
+const (
+	triggerFold   = "FOLD"
+	triggerManual = "MANUAL"
+)
+
 // breaker is how many automation-only folds in a row stop the kinds:
 // they do not converge (Java's breaker).
 const breaker = 3
@@ -449,12 +456,22 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		}
 		carried := ""
 		if ok && hasPrev && !revisit {
-			carried = s.carries(ctx, q, r, prev.Sha, sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
+			carried = s.carries(ctx, q, r, prev.Sha, sha, kind, changed, union(kind.Stage == StageDerived), facts.paths(kind), facts.bump)
+		}
+		deferred := ok && kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name)
+		trigger, asked := triggerFold, false
+		if deferred && prev.Sha != "" {
+			if asked, err = askedAt(ctx, q, r, prev.Sha, k); err != nil {
+				return nil, nil, err
+			}
+		}
+		if asked {
+			trigger, detail = triggerManual, "asked at an earlier fold (regenerate); its output does not carry over to this fold: owed a run again"
 		}
 		switch {
 		case !ok:
 			state, detail = NotApplicable, facts.why(k)
-		case kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name):
+		case deferred && !asked:
 			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
 		case carried != "":
 			state, detail = Fresh, carried
@@ -479,7 +496,7 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			}
 		}
 		row, err := insert(ctx, store.InsertAutomationParams{ID: uuid.NewString(), RequestID: r.ID, Sha: sha,
-			Kind: k.Name, State: state, Detail: &detail, Trigger: "FOLD", Changes: changes, CreatedAt: at})
+			Kind: k.Name, State: state, Detail: &detail, Trigger: trigger, Changes: changes, CreatedAt: at})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, err
 		}
@@ -511,6 +528,28 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	return written, ended, nil
 }
 
+// askedAt says whether kind k, one QA checks, was asked for at the fold
+// prev and the ask did not fail (qits-4155). A fold is made again from the
+// sources alone, so it holds an automation's commit only in the round that
+// took it in: deferred again at the next fold, a regenerate's output was
+// lost at the next push to a source, and QA failed the request as stale
+// until someone asked again (qlana-rr-69). An ask holds for the request: the
+// kind is decided as any other kind, carried while the fold holds its output
+// and none of its inputs changed, else run again. A kind nobody asked for
+// stays deferred: QA runs its script at every fold already, and a second
+// run there is the cost deferring avoids (screenshots: 6 GB, 30 minutes).
+// A failed ask ends it: the request waits for a person, who asks again.
+func askedAt(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev string, k Kind) (bool, error) {
+	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return was.Trigger == triggerManual && slices.Contains([]string{Requested, Running, Waiting, Committed, Fresh}, was.State), nil
+}
+
 // stillFresh says whether kind k's row at sha, a fold the request came back
 // to, is FRESH there still: its output is in sha, and the bump's only for
 // the ask it ran.
@@ -537,7 +576,12 @@ func (s *Service) stillFresh(ctx context.Context, q *store.Queries, r store.Rele
 // read, and a run again makes them again. golden-recordings read
 // **/*.json, which matches their own pacts/*.json: they ran once more at
 // the fold of their own commit, and the breaker failed them there.
-func (s *Service) carries(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev, sha string, k Kind, changed, union []string, bump []byte) string {
+//
+// Any other change of the kind's own paths (own) means the fold does not
+// hold what its run left, and the kind never carries (qits-4155): a source
+// changed them, or the fold was made again from the sources alone (Rebuild)
+// and left out the commit an earlier fold took in.
+func (s *Service) carries(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev, sha string, k Kind, changed, union, own []string, bump []byte) string {
 	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
 	if err != nil || was.State != Fresh && was.State != Committed {
 		return ""
@@ -547,6 +591,9 @@ func (s *Service) carries(ctx context.Context, q *store.Queries, r store.Release
 	}
 	if was.State == Committed && was.FoldedSha != nil && *was.FoldedSha == sha {
 		changed = slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return slices.Contains(was.Paths, p) })
+	}
+	if touched(changed, own) {
+		return ""
 	}
 	if k.Inputs != nil {
 		if touched(changed, k.Inputs) {

@@ -44,7 +44,8 @@ type Kind struct {
 	// change outside every kind's output does (Java's carry-over rule).
 	Inputs []string
 	// CheckedByQA: a build step may check it (check-outputs); then it is
-	// DEFERRED and runs only when asked.
+	// DEFERRED and runs only when asked. An ask holds at the request's later
+	// folds until a run fails (qits-4155).
 	CheckedByQA bool
 	// RunsWhenChecked: QA's check does not defer it; it still runs at every
 	// fold it is owed, so its output is committed before QA checks it

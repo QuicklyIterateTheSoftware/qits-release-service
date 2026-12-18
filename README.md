@@ -521,6 +521,10 @@ as steps of the request.
   not applicable, deferred (QA checks it), carried over from the last fold (Java's rule: it was
   fresh or committed there and the fold changed none of its inputs, or only automation output), or
   owed a run. A kind's own commit, which the fold took in, is no changed input of it (qits-4154).
+  A fold is made from the sources alone, so it holds a kind's commit only in the round that takes
+  it in: a kind whose own output a fold changed otherwise never carries (qits-4155). A deferred
+  kind runs only when asked (`regenerate`). The ask holds for the request until a run fails: at
+  each later fold the kind carries while the fold holds its output, else it runs again.
   The derived kinds wait for the source kinds. Three automation-only folds in a row under one bump
   list fail the kinds that keep changing (Java's breaker). Each fold keeps the list it was decided
   under (`release_automation_fold.ask`): a newer ask rewrites the bump row, never that record.

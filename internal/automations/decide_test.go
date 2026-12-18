@@ -371,7 +371,7 @@ func TestOutcomes(t *testing.T) {
 	}
 	// The next fold takes in only the automation's output: the kinds that
 	// read none of it carry over, the one it changed is decided again.
-	w.fold(sha2Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}, "docs/entities.json")
+	w.foldOutput(sha1Fold, "entity-exposure", sha2Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}, "docs/entities.json")
 	got = w.states(sha2Fold)
 	if got["entity-diagram"] != Fresh || got["entity-exposure"] != Fresh || got["cli-tapes"] != Running {
 		t.Fatalf("%v", got)
@@ -890,5 +890,134 @@ func TestAFreshKindStaysFreshOnTheFoldComeBackTo(t *testing.T) {
 	}
 	if todo, err := w.q.ListFoldsToDecide(ctx, w.s.States); err != nil || len(todo) != 0 {
 		t.Fatalf("%d to decide, %v", len(todo), err)
+	}
+}
+
+// regenerate asks for kind's run again at the fold at, as the API does.
+func (w *world) regenerate(at, kind string) {
+	w.t.Helper()
+	if _, err := w.q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: w.row(at, kind).ID, Detail: "asked again by agent-1",
+		At: time.Now()}); err != nil {
+		w.t.Fatal(err)
+	}
+	w.pass()
+}
+
+// qlana-rr-69 (qits-4155): a regenerate committed the screenshot baselines,
+// a fold took them in, and then a source joined. The fold made again from
+// the sources left the baselines out, the kind was deferred again, nothing
+// ran, and QA rejected the request as stale. The ask holds for the request:
+// the kind carries at the fold of its own commit and runs again at each
+// fold that does not hold its output.
+func TestAnAskedDeferredKindRunsAgainWhenARefoldDropsItsOutput(t *testing.T) {
+	w := newWorld(t)
+	w.run.checked = []string{"screenshot-baselines"}
+	files := map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "x"}
+	png := "src/__screenshots__/a.png"
+	w.fold(sha1Fold, files)
+	if got := w.states(sha1Fold)["screenshot-baselines"]; got != Deferred {
+		t.Fatal(got)
+	}
+	w.regenerate(sha1Fold, "screenshot-baselines")
+	b831 := strings.Repeat("b", 40)
+	w.commits("screenshot-baselines", sha1Fold, b831, png)
+	runs := w.run.runs["screenshot-baselines"]
+
+	// The fold that took in the baselines holds them: they carry, still asked.
+	w.foldOutput(sha1Fold, "screenshot-baselines", sha2Fold, files, png)
+	a := w.row(sha2Fold, "screenshot-baselines")
+	if a.State != Fresh || a.Trigger != triggerManual || w.run.runs["screenshot-baselines"] != runs {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+
+	// ticket/qits-3973 joins: the fold is made from the sources alone, its
+	// changes against the last fold undo the baselines.
+	s488 := strings.Repeat("4", 40)
+	w.fold(s488, files, "src/app.ts", png)
+	if a := w.row(s488, "screenshot-baselines"); a.State != Running || a.Trigger != triggerManual || w.run.runs["screenshot-baselines"] != runs+1 {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	g, err := w.q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: "r", Sha: s488})
+	if err != nil || len(g) != len(Kinds) {
+		t.Fatal(g, err)
+	}
+
+	// Its commit is taken in, and a fold that moves no input but drops the
+	// output again (main moved on under a release commit) runs it again too.
+	s5, s6 := strings.Repeat("5", 40), strings.Repeat("6", 40)
+	w.commits("screenshot-baselines", s488, strings.Repeat("c", 40), png)
+	w.foldOutput(s488, "screenshot-baselines", s5, files, png)
+	if got := w.states(s5)["screenshot-baselines"]; got != Fresh {
+		t.Fatal(got)
+	}
+	w.fold(s6, files, png)
+	if got := w.states(s6)["screenshot-baselines"]; got != Running {
+		t.Fatal(got)
+	}
+}
+
+// A deferred kind nobody asked for stays deferred at every fold, and an ask
+// that failed ends: the kind is deferred again at the next fold.
+func TestADeferredKindRunsOnlyWhileAsked(t *testing.T) {
+	w := newWorld(t)
+	w.run.checked = []string{"screenshot-baselines"}
+	files := map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "x"}
+	w.fold(sha1Fold, files)
+	w.fold(sha2Fold, files, "src/app.ts")
+	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Deferred || w.run.runs["screenshot-baselines"] != 0 {
+		t.Fatal(got)
+	}
+	w.regenerate(sha2Fold, "screenshot-baselines")
+	w.run.outcomes["screenshot-baselines"] = Outcome{Done: true, Failure: &Failure{Step: "automation/run screenshot-baselines"}}
+	w.pass()
+	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Failed {
+		t.Fatal(got)
+	}
+	s3 := strings.Repeat("3", 40)
+	w.fold(s3, files, "src/app.ts")
+	if a := w.row(s3, "screenshot-baselines"); a.State != Deferred || a.Trigger != triggerFold || w.run.runs["screenshot-baselines"] != 1 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// An ask the request left before it ran holds at the next fold: the kind is
+// owed its run there.
+func TestAnAskNotRunYetHoldsAtTheNextFold(t *testing.T) {
+	w := newWorld(t)
+	w.run.checked = []string{"cli-tapes"}
+	files := map[string]string{"tapes/prepare.sh": ""}
+	w.fold(sha1Fold, files)
+	w.regenerate(sha1Fold, "cli-tapes")
+	w.fold(sha2Fold, files, "src/main.go")
+	if w.row(sha1Fold, "cli-tapes").State != Superseded || w.states(sha2Fold)["cli-tapes"] != Running {
+		t.Fatalf("%+v %v", w.row(sha1Fold, "cli-tapes"), w.states(sha2Fold))
+	}
+}
+
+// A kind whose inputs do not cover its own output did carry over a fold
+// that no longer held it: entity-exposure's map was left out of a fold made
+// again from the sources, and it stayed FRESH (qits-4155). It carries only
+// while the fold holds what it committed.
+func TestADroppedOutputIsNeverCarried(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"pom.xml": pom, ".config/qits/release.yml": release}
+	w.fold(sha1Fold, files)
+	w.pass()
+	commit := strings.Repeat("c", 40)
+	w.commits("entity-exposure", sha1Fold, commit, "docs/entities.json")
+	w.foldOutput(sha1Fold, "entity-exposure", sha2Fold, files, "docs/entities.json")
+	if got := w.states(sha2Fold)["entity-exposure"]; got != Fresh {
+		t.Fatal(got)
+	}
+	// A source moved README.md alone: the map is still in the fold.
+	s3, s4 := strings.Repeat("3", 40), strings.Repeat("4", 40)
+	w.foldOutput(sha2Fold, "golden-recordings-maven", s3, files, "README.md")
+	if got := w.states(s3)["entity-exposure"]; got != Fresh {
+		t.Fatal(got)
+	}
+	// The next fold left the map out.
+	w.fold(s4, files, "README.md", "docs/entities.json")
+	if got := w.states(s4)["entity-exposure"]; got != Running {
+		t.Fatal(got)
 	}
 }
