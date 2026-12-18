@@ -420,6 +420,14 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if l.Priority, err = s.rank(ctx, r.ID); err != nil {
 		return err
 	}
+	// qits-4173: release.yml's requires: goes on every RELEASE lease of the
+	// request (StartStep leaves it off a shared-builder IMAGE_BUILD lease).
+	// A plan that cannot be read places nothing: never a lease without it.
+	plan, err := s.planOf(ctx, r, run.Sha)
+	if err != nil {
+		return s.wait(ctx, run, clip("Waiting to read the repository's requires: from its plan: "+err.Error()))
+	}
+	l.Requires = plan.Requires
 	if l.ImageBuild == nil {
 		maps.Copy(l.Env, extra)
 		if cli, err := s.cliOf(ctx, run); err != nil {

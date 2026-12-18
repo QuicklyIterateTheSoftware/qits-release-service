@@ -251,7 +251,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	}
 	c, err := p.t.Start(ctx, target.Spec{OwnerRef: row.OwnerRef, WorkKey: l.WorkKey, Image: l.Image, User: user,
 		Env: env, LimitMB: dsl.FixedLimitMB, ProjectID: l.ProjectID, Repository: l.Repository,
-		Priority: l.Priority, GitReadOnly: true})
+		Priority: l.Priority, GitReadOnly: true, Requires: l.Requires})
 	if errors.Is(err, target.ErrTargetFull) {
 		return target.Container{}, p.resumeElsewhere(ctx, v, row)
 	}

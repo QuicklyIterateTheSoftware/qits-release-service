@@ -170,8 +170,14 @@ func TestTwoRequestsBuildTheirImagesAtOnceEachInItsOwnContainer(t *testing.T) {
 			t.Fatalf("a request container did not ask for its own builder: %+v", s)
 		}
 	}
+	// The container's registries reach the build as build args, Google
+	// Maven's among them (qits-4167).
+	google := f.s.Platform.Registries()["QITS_MAVEN_GOOGLE_URL"]
+	if google != "https://mirror.qits."+f.s.Platform.Domain+"/mirror/maven/google" {
+		t.Fatalf("QITS_MAVEN_GOOGLE_URL is %q", google)
+	}
 	for _, args := range builds(t, dir, "args") {
-		for _, want := range []string{"--frontend", "dockerfile.v0", "context=.", "dockerfile=.", "filename=Dockerfile", "build-arg:QITS_DOMAIN=" + f.s.Platform.Domain, "--metadata-file"} {
+		for _, want := range []string{"--frontend", "dockerfile.v0", "context=.", "dockerfile=.", "filename=Dockerfile", "build-arg:QITS_DOMAIN=" + f.s.Platform.Domain, "build-arg:QITS_MAVEN_GOOGLE_URL=" + google, "--metadata-file"} {
 			if !strings.Contains(args, want) {
 				t.Fatalf("buildctl was not given %q:\n%s", want, args)
 			}

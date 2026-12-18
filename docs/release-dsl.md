@@ -13,7 +13,7 @@ How qits-release describes a release: its phases, the steps in each, and the mem
   that replace or add to the archetype's. It is optional.
 
 qits-ci is retired, and qits-release is the only reader of `release.yml`. It reads `archetype:`,
-`artifacts:`, `contracts:` and `memory:` there. It refuses `release-request:`, `release:` and `build:` at
+`artifacts:`, `contracts:`, `memory:` and `requires:` there. It refuses `release-request:`, `release:` and `build:` at
 planning, naming each one it finds, because nothing runs those slots; the refusal holds whether or
 not the repository has a `release-steps.yml`. A repository's own steps go in `release-steps.yml`.
 
@@ -233,6 +233,19 @@ The prologue sends every package read through the platform's addresses:
   `MAVEN_ARGS=-gs <file>`. `qits-maven` goes to `QITS_MAVEN_REPOSITORY_URL`, and every other remote
   repository, Central too, to `QITS_MAVEN_CENTRAL_URL`. A repository's own `-s` settings still
   apply on top. A repository with no settings file no longer reads Maven Central directly.
+- Gradle: it writes an init script (`internal/dsl/platform/gradle-init.gradle.kts`) and exports
+  its path as `QITS_GRADLE_INIT`; a step runs `gradle -I "$QITS_GRADLE_INIT"`. Before
+  `settings.gradle.kts` runs, it sets the `pluginManagement` and `dependencyResolutionManagement`
+  repositories to `QITS_MAVEN_REPOSITORY_URL`, then `QITS_MAVEN_GOOGLE_URL` (the platform's cache
+  of maven.google.com, default `https://mirror.qits.$QITS_DOMAIN/mirror/maven/google`), then
+  `QITS_MAVEN_CENTRAL_URL`, and sets `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, so a project's own
+  `repositories {}` fails the build. Repositories the settings script adds itself (`google()`,
+  `mavenCentral()`, `gradlePluginPortal()`) are dropped once it has run. A `buildscript {}`
+  classpath, which that mode does not cover, gets the same three ahead of its own. AGP's plugin
+  markers are on Google Maven and Kotlin's on Central, so no Plugin Portal is needed; Gradle itself
+  is the image's, never `services.gradle.org`. Each repository sends `QITS_MAVEN_AUTH_USR`/`PSW`
+  when both are set (a build outside a step); a step has neither and needs neither. A plain
+  `http://` address (the node mirror) is allowed.
 - npm and pnpm: `npm_config_registry` is `QITS_NPM_PROXY_URL`, so an `npx` does not reach
   registry.npmjs.org.
 - Go reads only `GOPROXY`, which ends in `off`.
@@ -263,6 +276,33 @@ answer 401 to a step with no token.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
   Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
   OWED in the build phase (see "Image builds" below).
+
+## Target capabilities
+
+A repository whose steps need something only some targets have says so at the top of
+`release.yml` (qits-4173):
+
+```yaml
+archetype: go-service
+requires: [kvm]
+```
+
+- `requires:` is a list of capabilities, each one qits-system knows (`leases.Capabilities` in
+  qits-system-golib; today only `kvm`, a target whose runner reports `/dev/kvm`). A value it does
+  not know, one named twice, or anything but a list of names is refused at planning, naming
+  `release.yml` and its line, so a typo never reads as "runs anywhere". `requires: []` and no
+  `requires:` ask for nothing.
+- It is per request, not per step: one volume pins every step of a request to one target. It is
+  read from the plan of the commit a step runs at.
+- It goes on every RELEASE lease of the request (`leases.CreateLease.Requires`): each step's lease,
+  and with the `pipeline` runner the request's container, where every command of the request runs,
+  its own image builds and automations included. qits-system places such a lease only on a target
+  that reports the capability, and while none is connected the lease waits with the reason.
+- It does not go on an IMAGE_BUILD lease of the node's shared builder: an image build runs no step
+  of the repository's that could need the capability.
+- The work volume is held before any lease, and the hold does not carry `requires:` yet, so the
+  volume is placed without it. A request whose volume lands on a target without the capability
+  has its leases refused there until the hold carries it.
 
 ## Pipelines, jobs and steps
 
@@ -316,8 +356,10 @@ qits-system's API):
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
     repository's own script reads the variable too.
-  - The registries' read addresses (`QITS_MAVEN_*`, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in
-    the spec of the preparer and of each request's container, never in a command's environment.
+  - The registries' read addresses (`QITS_MAVEN_*`, Google Maven's `QITS_MAVEN_GOOGLE_URL`
+    among them, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in the spec of the preparer and of each
+    request's container, never in a command's environment. A build in the request's own BuildKit
+    gets each that is set as a build arg of the same name, unless the build names it itself.
     The runner puts its node mirror's addresses in place of a spec's, and the node adds its own
     bearer. A command that named the public addresses would override the node's, and get 401: a
     step has no token for the registries.

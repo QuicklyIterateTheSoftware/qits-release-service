@@ -767,7 +767,7 @@ for ((i = 0; i < ${QITS_IMAGE_BUILD_ARGS:-0}; i++)); do
   explicit["${kv%%=*}"]=1
   args+=(--opt "build-arg:$kv")
 done
-for key in QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_CENTRAL_URL QITS_NPM_REGISTRY_URL QITS_NPM_PROXY_URL GOPROXY; do
+for key in QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_GOOGLE_URL QITS_MAVEN_CENTRAL_URL QITS_NPM_REGISTRY_URL QITS_NPM_PROXY_URL GOPROXY; do
   if [ -n "${!key:-}" ] && [ -z "${explicit[$key]:-}" ]; then args+=(--opt "build-arg:$key=${!key}"); fi
 done
 if [ -n "${QITS_NPM_PROXY_URL:-}" ] && [ -z "${explicit[QITS_NPM_REPLACE_REGISTRY_HOST]:-}" ]; then

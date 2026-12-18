@@ -217,3 +217,27 @@ func TestLogReadsHaveALongerTimeout(t *testing.T) {
 		t.Fatalf("%v %+v", err, p)
 	}
 }
+
+// qits-4173: release.yml's requires: goes on a step's RELEASE lease, and
+// never on an IMAGE_BUILD lease of the node's shared builder.
+func TestAStepLeaseCarriesRequires(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"POST /system/api/leases": reply(201, `{"id":"l1","ownerRef":"step-1-1","state":"QUEUED"}`),
+	}}
+	c := f.serve(t)
+	img := "registry.qits.example/qits/build-images/ci-slot:latest"
+	if _, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-1-1", WorkKey: "rel-a-rr-1", Image: img, Requires: []string{"kvm"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-2-1", WorkKey: "rel-a-rr-1", Image: img}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartStep(ctx, system.StepLease{OwnerRef: "step-3-1", WorkKey: "rel-a-rr-1", Image: img, Requires: []string{"kvm"},
+		ImageBuild: &leases.ImageBuild{Worktree: "fold", Context: ".", DockerfileDir: "docker", Dockerfile: "Dockerfile"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.bodies) != 3 || !strings.Contains(f.bodies[0], `"requires":["kvm"]`) ||
+		strings.Contains(f.bodies[1], "requires") || strings.Contains(f.bodies[2], "requires") {
+		t.Fatalf("sent:\n%s", strings.Join(f.bodies, "\n"))
+	}
+}

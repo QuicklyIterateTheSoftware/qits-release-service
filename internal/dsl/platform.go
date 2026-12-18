@@ -13,7 +13,7 @@ import (
 // with no container, which a later feature brings. docs/release-dsl.md
 // lists every duty and where it went.
 
-//go:embed platform/*.sh platform/maven-settings.xml
+//go:embed platform/*.sh platform/maven-settings.xml platform/gradle-init.gradle.kts
 var platformScripts embed.FS
 
 func platformScript(name string) string {
@@ -611,6 +611,13 @@ const stepTmpPrologue = "find /tmp -maxdepth 1 -type d -name 'qits-step.*' -mmin
 // MavenSettings is where the prologue writes the global Maven settings.
 const MavenSettings = "$" + StepTmpEnv + "/maven-settings.xml"
 
+// GradleInitEnv names the Gradle init script the prologue writes, the
+// counterpart of the Maven settings: a step runs gradle -I "$QITS_GRADLE_INIT".
+const GradleInitEnv = "QITS_GRADLE_INIT"
+
+// GradleInit is where the prologue writes it.
+const GradleInit = "$" + StepTmpEnv + "/gradle-init.gradle.kts"
+
 // registryPrologue sends every package manager's reads through the
 // platform's addresses, whatever the repository configures. The runner
 // puts its node mirror in the QITS_* variables; the defaults are the
@@ -619,11 +626,18 @@ const MavenSettings = "$" + StepTmpEnv + "/maven-settings.xml"
 // no longer reads Maven Central directly. npm and pnpm get the npm proxy
 // as their default registry, so an npx in a build does not reach
 // registry.npmjs.org. Go already reads only GOPROXY, which ends in off.
+// Gradle has no global settings it reads by itself, so the prologue writes
+// an init script (platform/gradle-init.gradle.kts: the platform's
+// repository, then Google Maven, then Central) and names it in
+// QITS_GRADLE_INIT for the step's gradle -I.
 var registryPrologue = "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}\"\n" +
+	"export QITS_MAVEN_GOOGLE_URL=\"${QITS_MAVEN_GOOGLE_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/google}\"\n" +
 	"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/central}\"\n" +
 	"export npm_config_registry=\"${QITS_NPM_PROXY_URL:-https://mirror.qits.$QITS_DOMAIN/npm/npmjs/}\"\n" +
 	"cat > \"" + MavenSettings + "\" <<'QITS_MAVEN_SETTINGS'\n" + platformScript("maven-settings.xml") + "QITS_MAVEN_SETTINGS\n" +
-	"export MAVEN_ARGS=\"-gs " + MavenSettings + "${MAVEN_ARGS:+ $MAVEN_ARGS}\"\n"
+	"export MAVEN_ARGS=\"-gs " + MavenSettings + "${MAVEN_ARGS:+ $MAVEN_ARGS}\"\n" +
+	"cat > \"" + GradleInit + "\" <<'QITS_GRADLE_INIT_SCRIPT'\n" + platformScript("gradle-init.gradle.kts") + "QITS_GRADLE_INIT_SCRIPT\n" +
+	"export " + GradleInitEnv + "=\"" + GradleInit + "\"\n"
 
 // GitCredential says whether a step gets the git credential helper. Only
 // the steps whose git calls reach the githost get it: every checkout step

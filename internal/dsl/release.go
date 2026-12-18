@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // ReleasePath is the release file qits-release reads.
@@ -47,6 +48,11 @@ type ReleaseFacts struct {
 	// repository's steps probe downward for their memory; nil when the file
 	// says nothing, and the archetype decides.
 	MemoryProbe *bool
+	// Requires is requires: (qits-4173): the capabilities a target must
+	// report to run this repository's requests, each one of
+	// leases.Capabilities (e.g. kvm). It is per request, not per step: one
+	// volume pins every step of a request to one target.
+	Requires []string
 	// Slots are the refused top-level keys the file declares, in document
 	// order. ReadRelease returns them together with its refusal.
 	Slots []string
@@ -81,6 +87,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	}
 	var slots []string
 	var probe *bool
+	var requires []string
 	firstLine := 0
 	if len(top.Content) == 1 && top.Content[0].Kind == yaml.MappingNode {
 		m := top.Content[0].Content
@@ -91,6 +98,13 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 					return ReleaseFacts{}, err
 				}
 				probe = p
+			}
+			if m[i].Value == "requires" {
+				r, err := readRequires(m[i+1])
+				if err != nil {
+					return ReleaseFacts{}, err
+				}
+				requires = r
 			}
 			if slices.Contains(refusedSlots, m[i].Value) {
 				if firstLine == 0 {
@@ -116,7 +130,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 				"contracts.former-providers names %q, which is no repository name other than contracts.provider", name)}
 		}
 	}
-	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders, MemoryProbe: probe}
+	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders, MemoryProbe: probe, Requires: requires}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
 	}
@@ -164,6 +178,30 @@ func memoryProbe(v *yaml.Node) (*bool, error) {
 		return err
 	})
 	return probe, err
+}
+
+// readRequires reads release.yml's requires: (qits-4173), a list of
+// capabilities a target must report. A value qits-system does not know, one
+// named twice or anything but a list of names is refused, so a typo never
+// reads as "runs anywhere".
+func readRequires(v *yaml.Node) ([]string, error) {
+	if v.Kind != yaml.SequenceNode {
+		return nil, errAt(ReleasePath, v, "requires: is a list of capabilities, for example requires: [kvm] (known: %s)", strings.Join(leases.Capabilities, ", "))
+	}
+	out := make([]string, 0, len(v.Content))
+	for _, c := range v.Content {
+		if c.Kind != yaml.ScalarNode || c.Tag != "!!str" {
+			return nil, errAt(ReleasePath, c, "requires: holds capability names, for example requires: [kvm] (known: %s)", strings.Join(leases.Capabilities, ", "))
+		}
+		out = append(out, c.Value)
+		if err := leases.ValidateRequires(out); err != nil {
+			return nil, errAt(ReleasePath, c, "requires: %v", err)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // DaemonSbomFile is the one file the daemon SBOM export writes: the

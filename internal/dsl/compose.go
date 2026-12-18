@@ -24,6 +24,9 @@ type Plan struct {
 	// memory (qits-4007): release.yml's memory: {probe:}, else the
 	// archetype's memory-probe:, else off.
 	MemoryProbe bool
+	// Requires is release.yml's requires: (qits-4173): the capabilities
+	// the target of every RELEASE lease of the request must report.
+	Requires []string
 	// Phases in the order of Phases; each holds at least the platform's
 	// steps.
 	Phases []PlanPhase
@@ -106,12 +109,14 @@ type Inputs struct {
 	// MemoryProbe is release.yml's memory: {probe:}; nil when it says
 	// nothing, and the archetype decides (qits-4007).
 	MemoryProbe *bool
+	// Requires is release.yml's requires: (qits-4173).
+	Requires []string
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
 // its overrides (nil for none). It is a pure function.
 func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
-	plan := Plan{}
+	plan := Plan{Requires: in.Requires}
 	defaults := Defaults{}
 	if arch != nil {
 		plan.Archetype = arch.Name
