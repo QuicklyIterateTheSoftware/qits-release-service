@@ -109,7 +109,18 @@ cannot be reached.
 `ReleaseRequestSourceMoved` and `ApprovalRequirementChanged` (each approval requirement of a fold,
 once per state: `OPEN`, `SATISFIED`, `DECLINED`, and `VOID` when the fold moved on): the Java names
 and fields, with the new ids. The review threads add `ReleaseRequestThreadCommented` and
-`ReleaseRequestThreadResolved`, which are new (see "Review threads"). All
+`ReleaseRequestThreadResolved`, which are new (see "Review threads").
+
+`ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
+state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
+stall after `QITS_RELEASE_STALL_PENDING` (default `2h`), READY after `QITS_RELEASE_STALL_READY`
+(default `1h`), RELEASED without a deploy hold after `QITS_RELEASE_STALL_RELEASED` (default `1h`);
+`0` turns that check off. No other state stalls. The clock is `state_since`, which a state move or
+a new fold commit restarts and a detail-only change leaves alone; the pass that runs with the
+folder claims a stay by setting `stalled_at` in one statement, so one stay is announced once across
+passes and replicas, and the next state move clears it. The payload carries the ids, `backingBranch`,
+`branches`, `state`, `mergedSha`, `detail` (for RELEASED, the newest release's detail, else its
+publish or deploy detail), `version`, `since` and `stalledAt`. All
 go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
 
 ## The standing checkout
@@ -793,6 +804,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_GITHOST_URL` | The githost's origin. Default `https://githost.qits.<QITS_DOMAIN>`; with neither the start stops. |
 | `QITS_RELEASE_PROJECTS_URL` | qits-projects' origin, for the tickets of unattended review threads. Default `https://projects.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
+| `QITS_RELEASE_STALL_PENDING`, `_READY`, `_RELEASED` | How long a request may stand in PENDING or FOLDED, in READY and in RELEASED (without a deploy hold) before `ReleaseRequestStalled` announces it. Default `2h`, `1h` and `1h`; `0` turns that check off. |
 | `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |

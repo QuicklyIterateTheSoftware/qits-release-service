@@ -69,7 +69,9 @@ order by w.repo_id;
 -- name: UpdateRequest :exec
 update release_request
 set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7,
-    attempt_started_at = $8, attempt_finished_at = $9
+    attempt_started_at = $8, attempt_finished_at = $9,
+    state_since = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then $7 else state_since end,
+    stalled_at = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then null else stalled_at end
 where id = $1;
 
 -- name: OweFold :exec
@@ -230,3 +232,14 @@ update release_request set refs_deleted_at = $2 where id = $1;
 
 -- name: SetRefsFailed :exec
 update release_request set refs_attempts = refs_attempts + 1, refs_due_at = $2 where id = $1;
+
+-- name: ClaimStalled :many
+-- Marks the requests that have stood in their state past its threshold and
+-- whose stay is not announced yet, and answers them: the claim is the
+-- announcement's once, across passes and replicas (qits-4035).
+update release_request set stalled_at = @now::timestamptz
+where stalled_at is null
+  and ((state in ('PENDING', 'FOLDED') and @pending_on::bool and state_since < @pending_before::timestamptz)
+    or (state = 'READY' and @ready_on::bool and state_since < @ready_before::timestamptz)
+    or (state = 'RELEASED' and not deploy_hold and @released_on::bool and state_since < @released_before::timestamptz))
+returning *;

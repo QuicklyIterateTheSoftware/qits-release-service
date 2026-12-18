@@ -319,6 +319,9 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 		if err := s.DeleteEndedRefs(ctx); err != nil && ctx.Err() == nil {
 			s.log().Error("the sweep of ended requests' refs failed; the next pass tries again", "error", err)
 		}
+		if err := s.StallPass(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("the stall pass failed; the next one tries again", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

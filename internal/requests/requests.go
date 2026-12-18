@@ -160,6 +160,11 @@ type Service struct {
 	// nil falls back to the stored deploy verdict only.
 	Deployments DeploymentRequests
 
+	// The stall thresholds (qits-4035, stall.go): how long a request may
+	// stand in PENDING or FOLDED, in READY and in RELEASED before
+	// StallPass announces it. Zero turns that check off.
+	StallPending, StallReady, StallReleased time.Duration
+
 	// folding serialises the folds of one request in this process.
 	folding sync.Map
 	kick    chan struct{}

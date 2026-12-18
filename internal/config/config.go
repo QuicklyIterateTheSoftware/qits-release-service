@@ -54,6 +54,12 @@ type Config struct {
 	// FoldInterval is how often the folder retries the folds still owed
 	// (QITS_RELEASE_FOLD_INTERVAL, default 30s).
 	FoldInterval time.Duration
+	// StallPending, StallReady and StallReleased are how long a request may
+	// stand in PENDING or FOLDED, in READY and in RELEASED before its stall
+	// is announced once as ReleaseRequestStalled (QITS_RELEASE_STALL_PENDING,
+	// default 2h; QITS_RELEASE_STALL_READY and QITS_RELEASE_STALL_RELEASED,
+	// default 1h). Zero turns that state's check off.
+	StallPending, StallReady, StallReleased time.Duration
 	// Domain is QITS_DOMAIN. The standing checkout derives a step's
 	// registries and git address from it, and does not start without it.
 	Domain string
@@ -135,6 +141,15 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.StepInterval, err = duration("QITS_RELEASE_STEP_INTERVAL", 10*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.StallPending, err = threshold("QITS_RELEASE_STALL_PENDING", 2*time.Hour); err != nil {
+		return Config{}, err
+	}
+	if c.StallReady, err = threshold("QITS_RELEASE_STALL_READY", time.Hour); err != nil {
+		return Config{}, err
+	}
+	if c.StallReleased, err = threshold("QITS_RELEASE_STALL_RELEASED", time.Hour); err != nil {
 		return Config{}, err
 	}
 	if c.StepStartTimeout, err = duration("QITS_RELEASE_STEP_START_TIMEOUT", 900*time.Second); err != nil {
@@ -221,6 +236,16 @@ func duration(name string, def time.Duration) (time.Duration, error) {
 		return def, fmt.Errorf("%s: %q is not a positive duration such as 15s or 1m", name, v)
 	}
 	return d, nil
+}
+
+// threshold reads a duration as duration does, and also takes zero: the
+// check it sets is off.
+func threshold(name string, def time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if d, err := time.ParseDuration(strings.TrimPrefix(strings.ToLower(v), "pt")); err == nil && d == 0 || v == "0" {
+		return 0, nil
+	}
+	return duration(name, def)
 }
 
 // count reads a positive whole number of at most 64.
