@@ -35,7 +35,7 @@ func TestStepsOfEachKind(t *testing.T) {
 			wantSteps = 3
 			runIdx = 1
 			build := steps[0]
-			if build.Name != BuildStep(k.Name) || !build.Buildkit || build.MemoryMB != 4000 || build.Phase != dsl.Automation {
+			if build.Name != BuildStep(k.Name) || !build.Buildkit || build.MemoryMB != dsl.NativeImageBuildMB || build.LimitMB != dsl.NativeImageBuildMB || build.Phase != dsl.Automation {
 				t.Errorf("%s build step: %+v", k.Name, build)
 			}
 			if kind, pub := KindOfStep(build.Name); kind != k.Name || pub {
