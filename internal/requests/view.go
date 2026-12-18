@@ -49,6 +49,17 @@ type View struct {
 	// attempt ended; queue waits and approval waits left out. Null while the
 	// attempt runs.
 	ReleaseSeconds *int64 `json:"releaseSeconds"`
+	// P95ReleaseSeconds is the repository's historical p95 release duration
+	// in whole seconds (qits-4160), computed from up to the newest 25
+	// finalized releases using the same non-wait attempt timing. Null when
+	// the repository has no completed releases.
+	P95ReleaseSeconds *int64 `json:"p95ReleaseSeconds"`
+	// Timing is the live timing of an in-progress attempt for client-side
+	// duration calculation without re-fetching (qits-4160): accumulated
+	// active work seconds so far (excluding queue and approval waits), the
+	// start of the current active work segment (null when ended or paused),
+	// and per-step elapsed durations.
+	Timing TimingView `json:"timing"`
 
 	// The fold's gates and approval (qits-3377), the Java DTO's names.
 	QualityGates         []QualityGateView `json:"qualityGates"`
@@ -422,10 +433,20 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	if err != nil {
 		return nil, err
 	}
-	var reqIDs, repoIDs, behind []string
+	var reqIDs, repoIDs, uniqueRepoIDs, inProgressIDs, behind []string
+	seenRepos := map[string]bool{}
+	seenReqs := map[string]bool{}
 	for _, r := range rows {
 		reqIDs = append(reqIDs, r.ID)
+		seenReqs[r.ID] = true
 		repoIDs = append(repoIDs, r.RepoID)
+		if !seenRepos[r.RepoID] {
+			seenRepos[r.RepoID] = true
+			uniqueRepoIDs = append(uniqueRepoIDs, r.RepoID)
+		}
+		if inProgressState(r.State) {
+			inProgressIDs = append(inProgressIDs, r.ID)
+		}
 		if r.QueuedBehind != nil {
 			behind = append(behind, *r.QueuedBehind)
 		}
@@ -476,10 +497,30 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	for _, n := range next {
 		nextOf[*n.QueuedBehind] = n
 	}
-	timing, err := readTimingFacts(ctx, q, reqIDs, now())
+	histRows, err := q.RecentFinalizedForTiming(ctx, store.RecentFinalizedForTimingParams{
+		RepoIds: uniqueRepoIDs,
+		PerRepo: p95SampleSize,
+	})
 	if err != nil {
 		return nil, err
 	}
+	timingIDs := slices.Clone(reqIDs)
+	var approvedCheckIDs []string
+	for _, h := range histRows {
+		if !seenReqs[h.ID] {
+			seenReqs[h.ID] = true
+			timingIDs = append(timingIDs, h.ID)
+		}
+		if h.ApprovalRequired && h.VerdictUpdatedAt != nil {
+			approvedCheckIDs = append(approvedCheckIDs, h.ID)
+		}
+	}
+	clock := s.queueOf().Clock()
+	timing, err := readTimingFacts(ctx, q, timingIDs, inProgressIDs, approvedCheckIDs)
+	if err != nil {
+		return nil, err
+	}
+	p95ByRepo := repoP95ReleaseSeconds(histRows, timing)
 	for _, r := range rows {
 		v := View{
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName,
@@ -545,6 +586,8 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			return nil, err
 		}
 		v.ReleaseSeconds = releaseSeconds(v, timing)
+		v.P95ReleaseSeconds = p95ByRepo[r.RepoID]
+		v.Timing = liveTiming(v, timing, clock)
 		sum, live := places[r.ID]
 		v.Queue, v.created, v.updated = placeOf(v, sum, live), r.CreatedAt, r.UpdatedAt
 		v.rank, v.live = sum.Rank, live && v.Queue.Group != queue.Finished

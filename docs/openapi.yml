@@ -1158,6 +1158,15 @@ components:
             trigger (a fold that landed, a rerun, a retry) until main took the release, or until
             the attempt ended. Time in the queue for a turn or for room, and time waiting for a
             person's approval, are left out. Null while the attempt runs.
+        p95ReleaseSeconds:
+          type: [integer, "null"]
+          format: int64
+          description: >-
+            The repository's historical p95 release duration in seconds (qits-4160), computed from
+            up to the newest 25 finalized releases using the same non-wait attempt timing as
+            releaseSeconds. Null when the repository has no completed releases yet.
+        timing:
+          $ref: "#/components/schemas/ReleaseTimingDto"
         pipeline:
           oneOf:
             - $ref: "#/components/schemas/ReleasePipelineDto"
@@ -1208,6 +1217,51 @@ components:
           $ref: "#/components/schemas/ReleaseQueueDto"
         placement:
           $ref: "#/components/schemas/ReleasePlacementDto"
+    ReleaseTimingDto:
+      description: >-
+        Live timing of an in-progress release attempt for client-side duration calculation without
+        re-fetching (qits-4160): accumulated non-wait work seconds before the current active
+        segment (excluding queue and approval waits), the start timestamp of the current active
+        work segment (null while paused or once ended), and per-step durations of the current
+        attempt. Always non-null; once ended, elapsedSeconds and activeStartedAt are null and steps
+        is empty.
+      type: object
+      required: [elapsedSeconds, activeStartedAt, steps]
+      properties:
+        elapsedSeconds:
+          type: [integer, "null"]
+          format: int64
+        activeStartedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseStepTimingDto"
+    ReleaseStepTimingDto:
+      description: >-
+        One started step run's timing in the current release attempt (qits-4160): completed steps
+        carry durationSeconds, and a currently active step carries startedAt.
+      type: object
+      required: [stepRunId, phase, step, state, durationSeconds, startedAt]
+      properties:
+        stepRunId:
+          type: integer
+          format: int64
+        phase:
+          type: string
+        step:
+          type: string
+        state:
+          type: string
+        durationSeconds:
+          type: [integer, "null"]
+          format: int64
+        startedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
     ReleaseDto:
       description: "The release of the request's current fold (new; Java has no such field): its fold, mode, stage and plan, the tag and the commit it made, and how far publish, deploy and the merge to main got. Null until the current fold has a release: an earlier fold's release is in getReleaseRequestBuilds (qits-3929)."
       type: object

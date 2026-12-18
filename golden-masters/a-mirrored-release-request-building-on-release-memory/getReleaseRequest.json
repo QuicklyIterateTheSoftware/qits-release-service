@@ -54,6 +54,45 @@
     "attemptStartedAt": "2026-01-01T00:00:00Z",
     "attemptFinishedAt": null,
     "releaseSeconds": null,
+    "p95ReleaseSeconds": null,
+    "timing": {
+      "elapsedSeconds": 0,
+      "activeStartedAt": "2026-01-01T00:00:00Z",
+      "steps": [
+        {
+          "stepRunId": 90,
+          "phase": "checkout",
+          "step": "checkout",
+          "state": "SUCCEEDED",
+          "durationSeconds": 70,
+          "startedAt": null
+        },
+        {
+          "stepRunId": 102,
+          "phase": "checkout",
+          "step": "checkout",
+          "state": "SUCCEEDED",
+          "durationSeconds": 70,
+          "startedAt": null
+        },
+        {
+          "stepRunId": 103,
+          "phase": "dependencies",
+          "step": "npm ci",
+          "state": "SUCCEEDED",
+          "durationSeconds": 70,
+          "startedAt": null
+        },
+        {
+          "stepRunId": 104,
+          "phase": "build",
+          "step": "npm test",
+          "state": "RUNNING",
+          "durationSeconds": null,
+          "startedAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
     "qualityGates": [
       {
         "kind": "automations",

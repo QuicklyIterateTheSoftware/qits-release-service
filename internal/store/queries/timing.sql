@@ -56,3 +56,46 @@ select request_id, coalesce(granted_at, started_at)::timestamptz as since, finis
 from release_step_run
 where request_id = any(@ids::text[]) and coalesce(granted_at, started_at) is not null
 order by request_id, since;
+
+-- name: TimingStepsOf :many
+-- The step runs of the given requests that have started (granted or
+-- started), in execution order, for per-step timing on in-progress
+-- requests (qits-4160).
+select id, request_id, phase, step, state, granted_at, started_at, finished_at
+from release_step_run
+where request_id = any(@ids::text[])
+  and coalesce(granted_at, started_at) is not null
+  and state not in ('SUPERSEDED', 'SKIPPED')
+order by request_id, coalesce(started_at, granted_at), id;
+
+-- name: RecentFinalizedForTiming :many
+-- The newest @per_repo finalized releases of each repository, with the
+-- timestamps needed to compute each one's release time for historical p95
+-- aggregation (qits-4160).
+select t.id, t.repo_id, t.attempt_started_at, t.merged_at,
+       t.verdict_updated_at, t.approval_required
+from (
+  select r.id, r.repo_id, r.attempt_started_at, rel.merged_at,
+         v.updated_at as verdict_updated_at,
+         exists(select 1 from release_approval_requirement req
+                where req.request_id = r.id and req.sha = r.merged_sha) as approval_required,
+         row_number() over (partition by r.repo_id order by rel.merged_at desc, r.id desc) as rn
+  from release_request r
+  join release_release rel on rel.request_id = r.id and rel.fold_sha = r.merged_sha
+  left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
+  where r.repo_id = any(@repo_ids::text[])
+    and r.state = 'FINALIZED'
+    and rel.merged_at is not null
+) t
+where t.rn <= @per_repo::int;
+
+-- name: ApprovalsOf :many
+-- The newest APPROVED decision of each request (for the fold or the whole
+-- request), for computing historical release approval waits (qits-4160).
+select a.request_id, max(a.decided_at)::timestamptz as at
+from release_approval a
+join release_request r on r.id = a.request_id
+where a.request_id = any(@ids::text[])
+  and a.decision = 'APPROVED'
+  and (a.merged_sha = r.merged_sha or a.kind = 'REQUEST')
+group by a.request_id;

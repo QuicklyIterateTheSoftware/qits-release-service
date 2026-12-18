@@ -422,22 +422,37 @@ func TestTheQitsCliStepHasAToken(t *testing.T) {
 // TestAnAutomationThatFails: "directory not empty").
 func TestTheHarnessOutlivesNoStep(t *testing.T) {
 	marker := fmt.Sprintf("qits-harness-marker-%d", time.Now().UnixNano())
-	start := time.Now()
-	t.Run("step", func(t *testing.T) {
+	var sys *fakeSystem
+	var id string
+	if !t.Run("step", func(t *testing.T) {
 		f := serialFixtureOf(t, "qits-x")
 		f.sys.run = true
-		if _, err := f.sys.StartStep(f.ctx, system.StepLease{OwnerRef: "x", Env: map[string]string{
-			"QITS_RELEASE_STEP": "(sleep 60; echo " + marker + ") & sleep 60 # " + marker}}); err != nil {
+		sys = f.sys
+		lease, err := f.sys.StartStep(f.ctx, system.StepLease{OwnerRef: "x", Env: map[string]string{
+			"QITS_RELEASE_STEP": "(sleep 60; echo " + marker + ") & sleep 60 # " + marker}})
+		if err != nil {
 			t.Fatal(err)
 		}
-		for deadline := time.Now().Add(10 * time.Second); !running(marker); time.Sleep(50 * time.Millisecond) {
+		id = lease.ID
+		for deadline := time.Now().Add(30 * time.Second); !running(marker); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("the step never started")
 			}
 		}
-	})
-	if time.Since(start) > 30*time.Second {
-		t.Fatal("the test waited for the step to end by itself")
+	}) {
+		return
+	}
+	// Killed, not ended by itself: no clock, which a loaded node stretches
+	// (qits-4159).
+	sys.mu.Lock()
+	lease, log := *sys.leases[id], sys.logs[id]
+	sys.mu.Unlock()
+	if lease.ExitCode == nil || *lease.ExitCode != -1 || strings.Contains(log, marker) {
+		code := "none"
+		if lease.ExitCode != nil {
+			code = fmt.Sprint(*lease.ExitCode)
+		}
+		t.Fatalf("the test waited for the step to end by itself: %s, exit %s, log %q", lease.State, code, log)
 	}
 	if running(marker) {
 		t.Fatal("a step process outlived its test")
