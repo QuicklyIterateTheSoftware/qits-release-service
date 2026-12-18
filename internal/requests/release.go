@@ -30,7 +30,7 @@ const (
 	Obsolete  = "OBSOLETE"
 )
 
-// The modes and stages of a release row (release_release).
+// The mode and stages of a release row (release_release).
 const (
 	ModeReal = "REAL"
 
@@ -258,9 +258,6 @@ func (s *Service) advance(ctx context.Context, rel store.ReleaseRelease) error {
 	r, err := q.GetRequest(ctx, rel.RequestID)
 	if err != nil {
 		return err
-	}
-	if rel.Mode != ModeReal {
-		return nil
 	}
 	switch rel.Stage {
 	case StagePlanned, StageCutting, StageFailed:

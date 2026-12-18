@@ -129,7 +129,7 @@ folder claims a stay by setting `stalled_at` in one statement, so one stay is an
 passes and replicas, and the next state move clears it. The payload carries the ids, `backingBranch`,
 `branches`, `state`, `mergedSha`, `detail` (for RELEASED, the newest release's detail, else its
 publish or deploy detail), `version`, `since` and `stalledAt`. All
-go out through `internal/events`, which puts `QITS_EVENTSTREAM_NAME_PREFIX` before each name (`shadow.` unless set).
+go out through `internal/events` under their bare names.
 
 ## The standing checkout
 
@@ -312,7 +312,7 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   yet). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
   nothing to run (qits-3998). `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
-- **The release row** (`release_release`, one per request and fold): mode (`SHADOW` or `REAL`),
+- **The release row** (`release_release`, one per request and fold): mode (`REAL`),
   stage (`PLANNED`, `CUTTING`, `TAGGED`, `PUBLISHING`, `DEPLOYING`, `MERGING`, `FINALIZED`, `FAILED`,
   `SUPERSEDED`), version, Go version, tag, the plan, attempts, the release commit, when it was
   tagged, the publish and deploy gates, main's merge commit. `GET` on a request answers it as
@@ -330,12 +330,6 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   `package-lock.json` (its version and its root package's) and `projects/*/package.json`. Each
   edit splices the version into the span the parser found. A fold with neither manifest is tagged
   itself. A manifest that cannot be stamped refuses the release for good.
-- **The shadow run.** While the event prefix is set (`QITS_EVENTSTREAM_NAME_PREFIX`, `shadow.` by
-  default), or for a request the shadow trigger opened, a release is planned and stops there: the
-  request stays `READY` and its `release` shows what it would have done (mode `SHADOW`, stage
-  `PLANNED`, the plan, and a sentence). The last thing it does is read the fold, its tags and the
-  changes since the newest tag from the githost. The first thing it does not do is the release
-  commit; nothing after it runs either: no tag, no merge, no `SCMRelease`, no publish, no deploy.
 - **The release commit and the tag**, under the repository's lock, in transactions that each first
   checks again that the request is `READY` (or `FAILED`, retryable) at exactly this fold, that its
   build verdict is `GREEN` and its automations, build and approval gates `PASSED` on it (upstream
@@ -632,76 +626,6 @@ as steps of the request.
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
 
-## The shadow trigger (qits-3380)
-
-While the Java flow (qits-projects-service) runs release requests, this service can mirror each one.
-It opens its own request for the same repository and branches, and keeps both verdicts. The owner
-then compares the verdict and the time to verdict. Temporary: it goes with the shadow code (qits-3382).
-
-- **The setting.** `QITS_RELEASE_SHADOW_TRIGGER` is `on` or `off`. Unset is `off`. Any other value
-  stops the start. The start logs whether it is on.
-- **The listener** is `release-shadow` (storage: never rename it). It runs only while the setting is
-  on, and starts at the head of the log. It hears these names, unprefixed:
-  - `ReleaseRequestStateChanged` of the Java flow. While the Java request is open (any state but the
-    ended ones), its branches are put on a request of this service: the first opens one, the others
-    join it. Main alone opens a request with main as its only source. A branch named later joins
-    too. When the Java request ends `WITHDRAWN`, `OBSOLETE` or `FAILED`, the mirror is withdrawn at
-    once, with a reason that names the Java request. When it ends `RELEASED` or `FINALIZED`, the
-    mirror builds its fold on to its own build verdict. Then it is withdrawn with the detail
-    `shadow: Java released <version>; mirror verdict GREEN|RED`. It never goes past the verdict. A
-    mirror with no verdict after `QITS_RELEASE_SHADOW_HOLD` (default 2h, counted from the stored end)
-    is withdrawn all the same.
-  - `ReleaseRequestChanged` of the Java flow: a new Java fold and its time.
-  - `BuildSuccessful` and `BuildFailed` of qits-ci, phase `RELEASE_REQUEST` only: Java's verdict
-    (`GREEN` or `RED`) on its newest fold. A new fold clears it.
-- It skips the events of this service (publisher `qits-release-service`): at the cutover they carry
-  the same names. It skips a payload that does not decode.
-- It acts as `qits:system`, named `qits-release-shadow`. The freeze and queue rules still apply, so
-  a mirror may land in a queued request. A refusal (no short slug, a branch on another request, an
-  unknown repository) is kept on the pair as `detail`, and the event is not offered again. A githost
-  out of reach makes the event come again.
-- **What it never does.** It never tags, publishes, deploys, merges or moves main: the release
-  (qits-3379) is not built, and a `READY` request only waits. Its events go out with the prefix
-  (`shadow.` unless set), so no listener of the Java flow acts on them.
-- **The pair** is one row per Java request (`shadow_pair`, `shadow_java_fold`). This service's
-  verdict is not copied: it is the build verdict of its request's current fold.
-- **Time to verdict** is the verdict's time minus the fold's time. For Java, the fold's time is the
-  `ReleaseRequestChanged` of the fold the verdict names, else the time the Java request opened. For
-  this service, it is the time its fold first landed, else the time its request was made.
-
-The two APIs (roles as the other reads):
-
-- `GET /release/api/shadow/requests?repoId=&limit=` answers `{"pairs": [...]}`, newest Java request
-  first, `limit` 100 by default and at most 1000. Each pair:
-  `{repoId, repoName, projectId, openedAt, java: {id, qualifiedId, state, foldSha, verdict, verdictAt,
-  secondsToVerdict}, release: {the same, and buildState}, same, detail}`. `same` is null while either
-  side has no verdict. `buildState` is the raw state of this service's build verdict (`WAITING`,
-  `RUNNING`, `GREEN`, `RED`, `BLOCKED`, `SUPERSEDED`); only `GREEN` and `RED` are a verdict.
-- `GET /release/api/shadow/summary` answers `{pairs, bothVerdicts, sameVerdict, differentVerdict,
-  java: {medianSecondsToVerdict, meanSecondsToVerdict}, release: {the same}, releaseFirst}`. The
-  times and `releaseFirst` count only the pairs with both verdicts. `releaseFirst` is how many this
-  service decided at an earlier time than Java.
-
-### How the wildcard listeners were checked
-
-Checked on 2026-12-08 against every repository of the estate (checkouts and `origin/main`).
-
-- **The match is exact.** qits-events sends an event to a subscriber that names it exactly, or
-  that names `*` (`EventStreamSubscriptions.matches`); its REST log filters with `name in (…)`.
-  The Java and Go eventstream libraries match the same way. No code on the estate matches an event
-  name by prefix, suffix or substring, or strips a prefix (searched with `grep` for
-  `startsWith|endsWith|contains|HasPrefix|HasSuffix|TrimPrefix|replace` on event names, and for
-  `shadow.` in every `.java`, `.go` and `.ts` file).
-- **The `*` listeners** (`Set.of(ALL)`, `Names: []string{"*"}`, `on([ALL])`, `qits events`):
-  - qits-ci `CiEventTriggerListener`: claims every event and evaluates the triggers, but starts a
-    run only when a trigger file's `event:` equals the name. No file names a `shadow.` event.
-  - qits-workspaces `AgentWaitListener` (Java and Go): acts only when an open wait names the event
-    exactly.
-  - The landing app's notifications menu and events list, qits-events-frontend's log page and
-    `qits events`: they only show the event.
-- **So a `shadow.` event acts nowhere** unless somebody writes that exact name into a CI trigger
-  file or an agent wait. Its one cost: qits-ci records a claim and evaluates its triggers for it.
-
 ## The signing key (qits-4180)
 
 The platform's Android signing key lives here, with its one user: the release signs the release APK
@@ -860,13 +784,9 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
-| `QITS_RELEASE_RUNNER` | How a fold's steps run: `leases` (default) asks qits-system for a lease per step; `pipeline` runs them as commands in the target's standing preparer and in one container per request (qits-3601, see `docs/release-dsl.md`, "Pipelines, jobs and steps"). Any other value stops the start. |
-| `QITS_RELEASE_PREPARER_EXECS` | With `pipeline`: the most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
+| `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. With a package and no version, each fold's plan reads the newest release from the registry and keeps it for that plan (`docs/release-dsl.md`, "The qits CLI version"). |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
-| `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |
-| `QITS_RELEASE_SHADOW_HOLD` | How long a mirror builds on after its Java request was released, to reach its own verdict, before it is withdrawn without one. Default `2h`. A value that is no positive duration stops the start. |
-| `QITS_RELEASE_SHADOW_TRIGGER` | `on` or `off`; unset is `off`. On, the listener `release-shadow` mirrors every Java release request (see "The shadow trigger"). Any other value stops the start. |
 | `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
@@ -901,8 +821,6 @@ it takes).
 - `run_test.go` starts the whole service and checks that each missing setting stops the start.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
   `qits:system` reach the route. It also drives the served APIs end to end.
-- `internal/shadow` tests the mirror and the comparison with frames, as the bus hands them over, and
-  proves no listener of this service names a `shadow.` event.
 - `internal/requests` tests the operations, the fold, the fold's reads and the listener against a
   fake githost (`testkit.Githost`), which speaks the githost's wire and keeps a commit graph;
   `Answer` fixes what one read answers. `internal/store` tests the queries.

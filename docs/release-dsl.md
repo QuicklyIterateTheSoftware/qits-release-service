@@ -304,11 +304,10 @@ PUBLISH PENDING. `GET …/release-requests/{id}/builds` keeps every fold (qits-3
 one first, then the earlier ones newest first, each with its build verdict, its release, its phases
 as they ended there and its pipelines.
 
-Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUNNER`:
+Jobs are planned with every fold. The steps run as commands (`internal/target/systemtarget`, on
+qits-system's API):
 
-- `leases` (the default, until qits-system is ready): each step is a lease of its own, as above.
-- `pipeline`: the steps run as commands (internal/target/systemtarget, on qits-system's API). The
-  preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
+- The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
   /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
   resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
   /leases/{id}/execs`), found again after a restart by an environment variable named after the
@@ -533,8 +532,7 @@ again" for "retry this run with qits ci retry"); qits-release always lists B's o
   and last a `qits-release-reports: {json}` line.
 - **Sending** runs in qits-release, after the step exited 0: it reads that last line, records the
   summary in the step's detail and hands it to `checkout.Reports`. The stand-in `UnsentReports`
-  sends nothing and says why: `not sent: shadow run` while the event prefix (`QITS_EVENTSTREAM_NAME_PREFIX`, `shadow.` by default) is not empty, and
-  otherwise `not sent: no service takes reports from qits-release yet`. A step that printed no
+  sends nothing and says `not sent: no service takes reports from qits-release yet`. A step that printed no
   summary fails with reason `STEP`.
 
 The step comes after the build's steps and is skipped when one failed: `always` is not honoured
@@ -634,8 +632,8 @@ fetched.
 
 ## The release commit
 
-On the pipeline runner (`QITS_RELEASE_RUNNER=pipeline`, qits-3545) the release commit is made in the
-request's object store and pushed from there, as a step: CUTTING, then the release commit step, then
+The release commit is made in the
+request's object store and pushed from there, as a step (qits-3545): CUTTING, then the release commit step, then
 the tag, then the publish phase. The service asks for it on each pass while the release is
 `CUTTING` (`internal/checkout`, `CommitRelease`): a worktree of kind `RELEASE_COMMIT`, named by the
 version, at the fold (`/workspace/rel/<version>-commit`), whose one step is `release commit`:

@@ -182,7 +182,7 @@ func TestStallOfAReleaseCarriesTheReleaseDetail(t *testing.T) {
 	env, s, gh := stallSetup(t)
 	r := open(t, s, branch(gh, "ticket/qits-1")).Request
 	q := store.Open(env.Deps.DB)
-	rel, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: r.ID, FoldSha: *r.MergedSha, Mode: "TAG", Stage: "DEPLOYING",
+	rel, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: r.ID, FoldSha: *r.MergedSha, Mode: requests.ModeReal, Stage: "DEPLOYING",
 		Version: "1.2.3", Tag: "1.2.3", Plan: []byte(`{}`), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

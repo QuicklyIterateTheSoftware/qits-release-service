@@ -16,7 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
-// pipeline runs the steps of QITS_RELEASE_RUNNER=pipeline (qits-3601) behind
+// pipeline runs each request's steps (qits-3601) behind
 // the lease calls the step pass already makes, so ordering, limits,
 // retries, tokens, logs and verdicts stay one code. A step's "lease" is a
 // command:

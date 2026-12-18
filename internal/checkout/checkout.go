@@ -664,10 +664,9 @@ func clip(s string) string {
 }
 
 // UsePipeline runs the steps as commands in t: in the target's standing
-// preparer and in one container per request (QITS_RELEASE_RUNNER=pipeline,
-// qits-3601), at most execs commands in one preparer at a time. Without
-// it, each step asks qits-system for a lease of its own. Call it before
-// the first pass; volumes stay qits-system's.
+// preparer and in one container per request (qits-3601), at most execs
+// commands in one preparer at a time. Call it before the first pass; volumes
+// stay qits-system's.
 func (s *Service) UsePipeline(t target.Target, execs int) {
 	s.pipe = newPipeline(s, s.System, t, execs)
 	s.System = s.pipe
