@@ -311,3 +311,31 @@ func TestTheMemoryProbeIsRead(t *testing.T) {
 		}
 	}
 }
+
+// qits-4173: release.yml's requires: is read, and a value qits-system does
+// not know, one named twice, or anything but a list of names is refused,
+// naming release.yml and its line.
+func TestRequiresIsRead(t *testing.T) {
+	if f, err := ReadRelease([]byte("archetype: go-service\n")); err != nil || f.Requires != nil {
+		t.Fatalf("no requires: asks for nothing: %+v %v", f, err)
+	}
+	for _, yml := range []string{"requires: [kvm]\n", "requires:\n  - kvm\n"} {
+		if f, err := ReadRelease([]byte(yml)); err != nil || !reflect.DeepEqual(f.Requires, []string{"kvm"}) {
+			t.Fatalf("%q: %+v %v", yml, f, err)
+		}
+	}
+	if f, err := ReadRelease([]byte("requires: []\n")); err != nil || f.Requires != nil {
+		t.Fatalf("an empty list asks for nothing: %+v %v", f, err)
+	}
+	for yml, want := range map[string]string{
+		"archetype: x\nrequires: [gpu]\n": `release.yml:2: requires: unknown capability "gpu" (known: kvm)`,
+		"requires: [kvm, kvm]\n":          `duplicate capability "kvm"`,
+		"requires: kvm\n":                 "requires: is a list of capabilities",
+		"requires: [{kvm: true}]\n":       "requires: holds capability names",
+		"requires: [true]\n":              "requires: holds capability names",
+	} {
+		if _, err := ReadRelease([]byte(yml)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want %q, got %v", yml, want, err)
+		}
+	}
+}

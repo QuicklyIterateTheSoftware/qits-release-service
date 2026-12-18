@@ -123,6 +123,9 @@ type Spec struct {
 	// the container (qits-3510): what runs there is the repository's code,
 	// and only the preparer writes the store.
 	GitReadOnly bool
+	// Requires is release.yml's requires: (qits-4173): the capabilities
+	// the container's target must report (leases.CreateLease.Requires).
+	Requires []string
 }
 
 // Exec runs one command in a running container.

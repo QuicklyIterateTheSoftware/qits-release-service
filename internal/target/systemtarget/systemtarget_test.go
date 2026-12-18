@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -729,6 +730,23 @@ func TestARequestLeaseIsIsolated(t *testing.T) {
 		Message: "the lease's runner does not report releaseIsolation"}
 	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-3-1", Script: "x", SecretFiles: true}); !errors.Is(err, target.ErrNotReady) {
 		t.Fatalf("an unsupported runner: %v", err)
+	}
+}
+
+// qits-4173: a request's lease carries release.yml's requires:, and one
+// without it asks for none.
+func TestARequestLeaseCarriesRequires(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{})
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", Requires: []string{"kvm"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 2 || !slices.Equal(f.created[0].Requires, []string{"kvm"}) || f.created[1].Requires != nil {
+		t.Fatalf("%+v", f.created)
 	}
 }
 

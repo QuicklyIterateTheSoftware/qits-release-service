@@ -523,3 +523,15 @@ func TestTheMemoryProbeIsOnForTheGoArchetypesOnly(t *testing.T) {
 		}
 	}
 }
+
+// qits-4173: release.yml's requires: reaches the plan, which every RELEASE
+// lease of the request reads it from.
+func TestRequiresReachesThePlan(t *testing.T) {
+	plan, err := Plan([]byte("archetype: go-service\nrequires: [kvm]\n"), nil, false)
+	if err != nil || len(plan.Requires) != 1 || plan.Requires[0] != "kvm" {
+		t.Fatalf("%v %v", plan.Requires, err)
+	}
+	if plan, err := Plan([]byte("archetype: go-service\n"), nil, false); err != nil || plan.Requires != nil {
+		t.Fatalf("%v %v", plan.Requires, err)
+	}
+}

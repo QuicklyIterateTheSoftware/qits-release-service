@@ -13,7 +13,7 @@ How qits-release describes a release: its phases, the steps in each, and the mem
   that replace or add to the archetype's. It is optional.
 
 qits-ci is retired, and qits-release is the only reader of `release.yml`. It reads `archetype:`,
-`artifacts:`, `contracts:` and `memory:` there. It refuses `release-request:`, `release:` and `build:` at
+`artifacts:`, `contracts:`, `memory:` and `requires:` there. It refuses `release-request:`, `release:` and `build:` at
 planning, naming each one it finds, because nothing runs those slots; the refusal holds whether or
 not the repository has a `release-steps.yml`. A repository's own steps go in `release-steps.yml`.
 
@@ -263,6 +263,33 @@ answer 401 to a step with no token.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
   Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
   OWED in the build phase (see "Image builds" below).
+
+## Target capabilities
+
+A repository whose steps need something only some targets have says so at the top of
+`release.yml` (qits-4173):
+
+```yaml
+archetype: go-service
+requires: [kvm]
+```
+
+- `requires:` is a list of capabilities, each one qits-system knows (`leases.Capabilities` in
+  qits-system-golib; today only `kvm`, a target whose runner reports `/dev/kvm`). A value it does
+  not know, one named twice, or anything but a list of names is refused at planning, naming
+  `release.yml` and its line, so a typo never reads as "runs anywhere". `requires: []` and no
+  `requires:` ask for nothing.
+- It is per request, not per step: one volume pins every step of a request to one target. It is
+  read from the plan of the commit a step runs at.
+- It goes on every RELEASE lease of the request (`leases.CreateLease.Requires`): each step's lease,
+  and with the `pipeline` runner the request's container, where every command of the request runs,
+  its own image builds and automations included. qits-system places such a lease only on a target
+  that reports the capability, and while none is connected the lease waits with the reason.
+- It does not go on an IMAGE_BUILD lease of the node's shared builder: an image build runs no step
+  of the repository's that could need the capability.
+- The work volume is held before any lease, and the hold does not carry `requires:` yet, so the
+  volume is placed without it. A request whose volume lands on a target without the capability
+  has its leases refused there until the hold carries it.
 
 ## Pipelines, jobs and steps
 
