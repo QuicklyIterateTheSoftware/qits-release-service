@@ -828,6 +828,31 @@ func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]Re
 	return items, nil
 }
 
+const listReposWithRequestsInStates = `-- name: ListReposWithRequestsInStates :many
+select distinct repo_id from release_request where state = any($1::text[]) order by repo_id
+`
+
+// The repositories holding a request in one of the given states (qits-4157).
+func (q *Queries) ListReposWithRequestsInStates(ctx context.Context, states []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listReposWithRequestsInStates, states)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var repo_id string
+		if err := rows.Scan(&repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, repo_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReposWithStrandedQueue = `-- name: ListReposWithStrandedQueue :many
 select distinct w.repo_id from release_request w
 left join release_request b on b.id = w.queued_behind

@@ -102,6 +102,13 @@ main alone is withdrawn. Pushes to `rel/…` and to the Java flow's `release/…
 folder folds what is owed at once, and again every `QITS_RELEASE_FOLD_INTERVAL` while the githost
 cannot be reached.
 
+A retired repository's requests end (qits-4157): on its first round and every five minutes after,
+the folder asks the githost about each repository holding a request that has not ended (an open
+one or a RELEASED one), and when the repository is deleted from its project (404) or archived it
+withdraws every such request, naming the retirement, and supersedes its live releases. Their
+containers, leases and volumes then go as for any ended request. A repository the githost does not
+answer for is asked again later.
+
 ### Events
 
 `ReleaseRequestStateChanged` (each state move), `ReleaseRequestChanged` (a new fold commit, with

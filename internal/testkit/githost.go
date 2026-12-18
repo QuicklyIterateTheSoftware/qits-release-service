@@ -145,6 +145,14 @@ func (g *Githost) SetArchived(repo string, archived bool) {
 	}
 }
 
+// RemoveRepository drops a repository's row, as a delete from its project
+// does: the row answers 404 from then on.
+func (g *Githost) RemoveRepository(repo string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.repos, repo)
+}
+
 // Push adds a commit on a branch, making the branch off main when it is
 // not there. The commit changes <branch>.txt.
 func (g *Githost) Push(repo, branch string) string {

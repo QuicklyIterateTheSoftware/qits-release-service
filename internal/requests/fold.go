@@ -304,11 +304,20 @@ func (s *Service) FoldOwed(ctx context.Context) {
 }
 
 // Run folds what is owed every interval, and at once when Kick is called,
-// until ctx ends.
+// until ctx ends. Every retirePassEvery, and on its first round, it ends the
+// requests of retired repositories (RetirePass).
 func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var retiredAt time.Time
 	for {
+		if time.Since(retiredAt) >= retirePassEvery {
+			if err := s.RetirePass(ctx); err != nil && ctx.Err() == nil {
+				s.log().Error("the retired repositories' requests could not be ended; a later pass tries again", "error", err)
+			} else {
+				retiredAt = time.Now()
+			}
+		}
 		if err := s.PromoteStranded(ctx); err != nil && ctx.Err() == nil {
 			s.log().Error("the stranded queues could not be promoted; the next pass tries again", "error", err)
 		}
