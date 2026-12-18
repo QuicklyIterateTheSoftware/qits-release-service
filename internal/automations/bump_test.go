@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -1325,6 +1326,163 @@ func TestTheServiceSkipsADroppedPin(t *testing.T) {
 	a := w.row(sha1Fold, "dependency-bump")
 	if a.State != Fresh || w.run.runs["dependency-bump"] != 0 || !strings.Contains(*a.Detail, "unchanged at fold") ||
 		!strings.Contains(*a.Detail, "skipped 1 edit(s) of a pin the fold no longer carries: maven eu.wohlben.qits:qits-projects-golden-masters") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+}
+
+// reask stores a newer ask and owes the bump at the request's fold a run
+// with it, as requests.Service.reask does for a bump that ran there
+// (qits-3933): its row is rewritten to the newer list.
+func (w *world) reask(at string, changes ...Change) {
+	w.t.Helper()
+	w.ask(changes...)
+	raw, _ := json.Marshal(changes)
+	row := w.row(at, "dependency-bump")
+	if _, err := w.q.CountBumpRestart(ctx, "r"); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: raw, At: time.Now(),
+		Detail: "owed a run at this fold: m asked for newer versions"}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// commits answers kind's run as one commit on the fold at, changing paths.
+func (w *world) commits(kind, at, commit string, paths ...string) {
+	w.t.Helper()
+	w.pushed(kind, commit, at, paths...)
+	w.run.outcomes[kind] = Outcome{Done: true, Summary: &Summary{Kind: kind, Commit: &commit, Paths: paths}}
+	w.pass()
+	if a := w.row(at, kind); a.State != Committed {
+		w.t.Fatalf("%s at %s: %+v %s", kind, short(at), a, *a.Detail)
+	}
+	delete(w.run.outcomes, kind)
+}
+
+// landing is an npm frontend with pinned golden masters, as
+// qits-landing-app: the bump and golden-recordings-npm apply.
+func landing(workspaces, release string) map[string]string {
+	return map[string]string{
+		"package.json":      fmt.Sprintf(`{"dependencies":{"@qits/workspaces-golden-masters":%q,"@qits/release-golden-masters":%q}}`, workspaces, release),
+		"package-lock.json": "{}",
+		"pacts/qits-landing-app_qits-workspaces-goservice.json": "{}",
+		".config/qits/release.yml":                              "archetype: frontend\ncontracts:\n  pacts:\n    qits-workspaces-goservice: {}\n",
+	}
+}
+
+// qlana-rr-69 (qits-4154): the bump committed list 1 (1fdac), qits-maintenance
+// asked again while the request was at 1fdac and the bump there committed list
+// 2 (89eed), and golden-recordings-npm re-recorded (95b6a). The ask rewrote
+// 1fdac's bump row, so the breaker read 1fdac as a fold of list 2 and failed
+// golden-recordings-npm at 95b6a, the third fold, where it also ran again on
+// its own pacts. 1fdac was decided under list 1: list 2's streak is two
+// folds, and the recordings carry from their own commit.
+func TestAReaskAfterTheFoldWasDecidedRestartsTheCount(t *testing.T) {
+	ws := func(to string) Change {
+		return chg(EcoNpm, "package.json", "@qits/workspaces-golden-masters", "1.0.0", to, "")
+	}
+	rel := chg(EcoNpm, "package.json", "@qits/release-golden-masters", "1.0.0", "1.1.0", "")
+	w := bumpWorld(t, landing("1.0.0", "1.0.0"), ws("1.1.0"))
+	w.pass()
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["golden-recordings-npm"] != Waiting {
+		t.Fatalf("%v", got)
+	}
+	bumpPaths := []string{"package-lock.json", "package.json"}
+	fdac, eed, b6a := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("e", 40)
+
+	// List 1's commit.
+	w.commits("dependency-bump", sha1Fold, fdac, bumpPaths...)
+	w.foldOutput(sha1Fold, "dependency-bump", fdac, landing("1.1.0", "1.0.0"), bumpPaths...)
+	if got := w.states(fdac); got["dependency-bump"] != Fresh || got["golden-recordings-npm"] != Running {
+		t.Fatalf("1fdac: %v", got)
+	}
+	// List 2, asked while the request is at 1fdac: its bump row is rewritten.
+	list2 := []Change{ws("1.1.0"), rel}
+	w.reask(fdac, list2...)
+	w.pass()
+	if a := w.row(fdac, "dependency-bump"); a.State != Running || !strings.Contains(string(a.Changes), "release-golden-masters") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	w.commits("dependency-bump", fdac, eed, bumpPaths...)
+	w.foldOutput(fdac, "dependency-bump", eed, landing("1.1.0", "1.1.0"), bumpPaths...)
+	if got := w.states(eed); got["dependency-bump"] != Fresh || got["golden-recordings-npm"] != Running {
+		t.Fatalf("89eed: %v", got)
+	}
+	// The recordings' own commit.
+	runs := w.run.runs["golden-recordings-npm"]
+	pact := "pacts/qits-landing-app_qits-workspaces-goservice.json"
+	w.commits("golden-recordings-npm", eed, b6a, pact)
+	w.foldOutput(eed, "golden-recordings-npm", b6a, landing("1.1.0", "1.1.0"), pact)
+	got := w.states(b6a)
+	if got["dependency-bump"] != Fresh || got["golden-recordings-npm"] != Fresh || w.run.runs["golden-recordings-npm"] != runs {
+		t.Fatalf("95b6a: %v, %d runs", got, w.run.runs["golden-recordings-npm"])
+	}
+	if d := *w.row(b6a, "golden-recordings-npm").Detail; !strings.Contains(d, "carried from fold "+short(eed)+", where it was COMMITTED") {
+		t.Fatal(d)
+	}
+	// Each fold kept the list it was decided under.
+	list1, _ := json.Marshal([]Change{ws("1.1.0")})
+	raw2, _ := json.Marshal(list2)
+	for sha, want := range map[string][]byte{fdac: list1, eed: raw2, b6a: raw2} {
+		f, err := w.q.GetAutomationFold(ctx, store.GetAutomationFoldParams{RequestID: "r", Sha: sha})
+		if err != nil || !f.AutomationOnly || !SameChanges(f.Ask, want) {
+			t.Fatalf("%s: %+v %s %v", short(sha), f, f.Ask, err)
+		}
+	}
+}
+
+// A kind's own commit is no input of it, but the other paths the fold took
+// in still are: golden-recordings-npm runs again when a source's test came in
+// with its pacts.
+func TestOwnOutputIsNoInputButOtherOutputIs(t *testing.T) {
+	w := bumpWorld(t, landing("1.0.0", "1.0.0"), chg(EcoNpm, "package.json", "@qits/workspaces-golden-masters", "1.0.0", "1.1.0", ""))
+	w.pass()
+	w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Paths: []string{}}}
+	w.pass()
+	w.pass()
+	if got := w.states(sha1Fold); got["dependency-bump"] != Fresh || got["golden-recordings-npm"] != Running {
+		t.Fatalf("%v", got)
+	}
+	pact := "pacts/qits-landing-app_qits-workspaces-goservice.json"
+	commit := strings.Repeat("c", 40)
+	w.commits("golden-recordings-npm", sha1Fold, commit, pact)
+	// A source changed a test in the fold that took the pacts in.
+	w.foldOutput(sha1Fold, "golden-recordings-npm", sha2Fold, landing("1.0.0", "1.0.0"), pact, "src/app.spec.ts")
+	if got := w.states(sha2Fold); got["golden-recordings-npm"] != Running {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A newer ask that rewrites the bump row of a fold already decided
+// (qits-3933) does not make that fold one of the newer list's streak
+// (qits-4154): it was decided under the older list, and the newer list's
+// streak starts at the fold after it.
+func TestAReaskAtADecidedFoldRestartsTheCount(t *testing.T) {
+	files := map[string]string{"Dockerfile": olderArg}
+	w := bumpWorld(t, files, releaseArg("2026.1214.100000"))
+	w.pass()
+	s2, s3, s4, s5 := strings.Repeat("2", 40), strings.Repeat("3", 40), strings.Repeat("4", 40), strings.Repeat("5", 40)
+	w.foldOutput(sha1Fold, "dependency-bump", s2, files, "Dockerfile")
+	w.foldOutput(s2, "dependency-bump", s3, files, "Dockerfile")
+	w.run.outcomes["dependency-bump"] = Outcome{Done: true, Summary: &Summary{Kind: "dependency-bump", Paths: []string{}}}
+	w.pass()
+	delete(w.run.outcomes, "dependency-bump")
+	if a := w.row(s3, "dependency-bump"); a.State != Fresh {
+		t.Fatalf("%+v", a)
+	}
+	w.reask(s3, releaseArg("2026.1214.110000"))
+	w.pass()
+	// Before qits-4154 s5 read as the third fold of the newer list: s3's row
+	// carries it now.
+	w.foldOutput(s3, "dependency-bump", s4, files, "Dockerfile")
+	w.foldOutput(s4, "dependency-bump", s5, files, "Dockerfile")
+	if a := w.row(s5, "dependency-bump"); a.State != Running {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	// Its third fold still trips the breaker.
+	s6 := strings.Repeat("6", 40)
+	w.foldOutput(s5, "dependency-bump", s6, files, "Dockerfile")
+	if a := w.row(s6, "dependency-bump"); a.State != Failed {
 		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 }

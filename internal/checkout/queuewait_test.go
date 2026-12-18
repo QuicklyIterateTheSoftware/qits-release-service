@@ -65,6 +65,10 @@ func TestWhatWaitsInTheQueue(t *testing.T) {
 		"target workstation is not connected":                                            true,
 		"the preparer runs another command of this request; this one waits for its turn": false,
 		"its container waits for 320 MB of release memory: waits to grow to 320 MB of release memory: target ws-proof has 11040 of 20000 MB of release memory free, but 17656 MB of it go first to what was asked before; this waits for 192": true,
+		"its container waits for 960 MB of release memory: waits to grow to 960 MB of release memory: target workstation's CPUs are busy (load 25.0 on 24 cores); this waits for one to be free": true,
+		"target workstation's CPUs are busy (load 25.0 on 24 cores); this waits for one to be free": true,
+		"target workstation is in maintenance":                                                    true,
+		"its node holds as many requests as it builds at once; the request moves to a node with a free place, or waits in the queue for one": true,
 		"its container waits for 3000 MB of release memory":                         false,
 		"the preparer is updating to a newer image; this step waits":                false,
 		"the request's container runs another image; this step waits until it ends": false,
@@ -73,5 +77,40 @@ func TestWhatWaitsInTheQueue(t *testing.T) {
 		if got := checkout.InQueue(detail); got != want {
 			t.Errorf("%q: %v, want %v", detail, got, want)
 		}
+	}
+}
+
+// A request waiting unprovisioned in the queue (initially when every target is
+// busy, or behind another queued request) records a request-level queue wait
+// that ends once a target holds its volume (qits-4151).
+func TestUnprovisionedVolumeQueueWaitsAreStored(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.sys.holdErr = system.ErrTargetsBusy
+	first, _ := f.folded()
+	second, _ := f.folded()
+	opened := c.now().Truncate(time.Microsecond)
+	// First pass: first hits ErrTargetsBusy and second sits behind it; both
+	// open a request-level queue wait.
+	f.pass()
+	c.add(12 * time.Minute)
+	f.sys.holdErr = nil
+	f.pass()
+
+	waits, err := f.q.QueueWaitsOf(f.ctx, []string{first.ID, second.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed []time.Duration
+	for _, w := range waits {
+		if w.EndedAt != nil {
+			if !w.StartedAt.Equal(opened) {
+				t.Fatalf("opened %s: got %+v", opened, w)
+			}
+			closed = append(closed, w.EndedAt.Sub(w.StartedAt))
+		}
+	}
+	if len(closed) != 2 || closed[0] != 12*time.Minute || closed[1] != 12*time.Minute {
+		t.Fatalf("expected two 12m closed volume queue waits, got closed=%v all=%+v", closed, waits)
 	}
 }

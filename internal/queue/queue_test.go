@@ -209,9 +209,48 @@ func TestParseFilter(t *testing.T) {
 	if f, _ := queue.ParseFilter("", "", "", ""); f.Limit != queue.DefaultLimit || f.Groups != nil || f.States != nil {
 		t.Errorf("default filter %+v", f)
 	}
+	if f, _ := queue.ParseFilter("stopped", "", "", ""); !slices.Equal(f.Groups, []string{queue.Stopped}) {
+		t.Errorf("stopped filter %+v", f)
+	}
 	for _, bad := range [][2]string{{"BUSY", ""}, {"", "0"}, {"", "501"}, {"", "many"}} {
 		if _, err := queue.ParseFilter(bad[0], "", "", bad[1]); !errors.Is(err, queue.ErrFilter) {
 			t.Errorf("state %q limit %q: %v", bad[0], bad[1], err)
 		}
+	}
+}
+
+// The waiting steps of a request that does not move by itself are STOPPED
+// (qits-3973), with the request's state and detail, after the WAITING
+// ones; a step behind one that runs still waits, and so does every step of
+// a request that moves.
+func TestWithStopped(t *testing.T) {
+	rejected := func(r queue.Row) queue.Row {
+		r.RequestState, r.RequestDetail = "REJECTED", ptr("An automation failed on abc1234: Golden recordings (maven)")
+		return r
+	}
+	rows := []queue.Row{
+		rejected(row(1, "a", 10, 1, "test", "QUEUED", 0)),
+		rejected(row(2, "a", 10, 2, "report", "QUEUED", 0)),
+		rejected(running(row(3, "a", 20, 0, "bump", "RUNNING", 0), 5, "t1")),
+		rejected(row(4, "a", 20, 1, "commit", "QUEUED", 0)),
+		row(5, "b", 30, 0, "test", "QUEUED", 10),
+	}
+	conflicted := row(6, "c", 40, 0, "checkout", "QUEUED", 20)
+	conflicted.RequestState = "CONFLICTED"
+	rows = append(rows, conflicted)
+	p := queue.Compute(rows, nil, at(100)).WithStopped()
+	if got, want := ids(p), []int64{3, 4, 5, 1, 2, 6}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	for id, want := range map[int64]string{1: queue.Stopped, 2: queue.Stopped, 3: queue.Running, 4: queue.Waiting, 5: queue.Waiting, 6: queue.Stopped} {
+		if got := p.Places[id].Group; got != want {
+			t.Errorf("step %d: %s, want %s", id, got, want)
+		}
+	}
+	if got := *p.Places[2].Reason; got != "The request is REJECTED: An automation failed on abc1234: Golden recordings (maven)" {
+		t.Errorf("reason %q", got)
+	}
+	if got := *p.Places[6].Reason; got != "The request is CONFLICTED." {
+		t.Errorf("reason without a detail %q", got)
 	}
 }

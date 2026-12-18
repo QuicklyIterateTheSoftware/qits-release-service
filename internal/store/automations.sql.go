@@ -76,7 +76,7 @@ func (q *Queries) GetAutomation(ctx context.Context, arg GetAutomationParams) (R
 }
 
 const getAutomationFold = `-- name: GetAutomationFold :one
-select request_id, sha, previous_sha, automation_only, decided_at from release_automation_fold where request_id = $1 and sha = $2
+select request_id, sha, previous_sha, automation_only, decided_at, ask from release_automation_fold where request_id = $1 and sha = $2
 `
 
 type GetAutomationFoldParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) GetAutomationFold(ctx context.Context, arg GetAutomationFoldPa
 		&i.PreviousSha,
 		&i.AutomationOnly,
 		&i.DecidedAt,
+		&i.Ask,
 	)
 	return i, err
 }
@@ -171,10 +172,10 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 }
 
 const insertAutomationFold = `-- name: InsertAutomationFold :one
-insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
-values ($1, $2, $3, $4, $5)
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at, ask)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, sha) do nothing
-returning request_id, sha, previous_sha, automation_only, decided_at
+returning request_id, sha, previous_sha, automation_only, decided_at, ask
 `
 
 type InsertAutomationFoldParams struct {
@@ -183,8 +184,10 @@ type InsertAutomationFoldParams struct {
 	PreviousSha    *string
 	AutomationOnly bool
 	DecidedAt      time.Time
+	Ask            []byte
 }
 
+// ask: the bump list the fold is decided under, kept as it was (qits-4154).
 func (q *Queries) InsertAutomationFold(ctx context.Context, arg InsertAutomationFoldParams) (ReleaseAutomationFold, error) {
 	row := q.db.QueryRow(ctx, insertAutomationFold,
 		arg.RequestID,
@@ -192,6 +195,7 @@ func (q *Queries) InsertAutomationFold(ctx context.Context, arg InsertAutomation
 		arg.PreviousSha,
 		arg.AutomationOnly,
 		arg.DecidedAt,
+		arg.Ask,
 	)
 	var i ReleaseAutomationFold
 	err := row.Scan(
@@ -200,6 +204,7 @@ func (q *Queries) InsertAutomationFold(ctx context.Context, arg InsertAutomation
 		&i.PreviousSha,
 		&i.AutomationOnly,
 		&i.DecidedAt,
+		&i.Ask,
 	)
 	return i, err
 }
@@ -231,7 +236,7 @@ func (q *Queries) InsertWaiver(ctx context.Context, arg InsertWaiverParams) erro
 }
 
 const listAutomationFolds = `-- name: ListAutomationFolds :many
-select request_id, sha, previous_sha, automation_only, decided_at from release_automation_fold where request_id = $1 order by decided_at desc limit $2
+select request_id, sha, previous_sha, automation_only, decided_at, ask from release_automation_fold where request_id = $1 order by decided_at desc limit $2
 `
 
 type ListAutomationFoldsParams struct {
@@ -255,6 +260,7 @@ func (q *Queries) ListAutomationFolds(ctx context.Context, arg ListAutomationFol
 			&i.PreviousSha,
 			&i.AutomationOnly,
 			&i.DecidedAt,
+			&i.Ask,
 		); err != nil {
 			return nil, err
 		}
@@ -505,7 +511,7 @@ func (q *Queries) ListLiveAutomations(ctx context.Context) ([]ListLiveAutomation
 }
 
 const newestDecidedFold = `-- name: NewestDecidedFold :one
-select request_id, sha, previous_sha, automation_only, decided_at from release_automation_fold
+select request_id, sha, previous_sha, automation_only, decided_at, ask from release_automation_fold
 where request_id = $1 and sha <> $2
 order by decided_at desc
 limit 1
@@ -526,6 +532,7 @@ func (q *Queries) NewestDecidedFold(ctx context.Context, arg NewestDecidedFoldPa
 		&i.PreviousSha,
 		&i.AutomationOnly,
 		&i.DecidedAt,
+		&i.Ask,
 	)
 	return i, err
 }
@@ -628,11 +635,12 @@ func (q *Queries) RedecideAutomation(ctx context.Context, arg RedecideAutomation
 }
 
 const redecideAutomationFold = `-- name: RedecideAutomationFold :one
-insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
-values ($1, $2, $3, $4, $5)
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at, ask)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, sha) do update
-set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at
-returning request_id, sha, previous_sha, automation_only, decided_at
+set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at,
+    ask = excluded.ask
+returning request_id, sha, previous_sha, automation_only, decided_at, ask
 `
 
 type RedecideAutomationFoldParams struct {
@@ -641,6 +649,7 @@ type RedecideAutomationFoldParams struct {
 	PreviousSha    *string
 	AutomationOnly bool
 	DecidedAt      time.Time
+	Ask            []byte
 }
 
 // The decision of a fold the request came back to (qits-4045): it is the
@@ -652,6 +661,7 @@ func (q *Queries) RedecideAutomationFold(ctx context.Context, arg RedecideAutoma
 		arg.PreviousSha,
 		arg.AutomationOnly,
 		arg.DecidedAt,
+		arg.Ask,
 	)
 	var i ReleaseAutomationFold
 	err := row.Scan(
@@ -660,6 +670,7 @@ func (q *Queries) RedecideAutomationFold(ctx context.Context, arg RedecideAutoma
 		&i.PreviousSha,
 		&i.AutomationOnly,
 		&i.DecidedAt,
+		&i.Ask,
 	)
 	return i, err
 }

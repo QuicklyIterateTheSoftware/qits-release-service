@@ -149,6 +149,125 @@ func TestARunAgainAtTheDeclaredFigureRaisesTheFigureToItsPeak(t *testing.T) {
 	}
 }
 
+// limitBound is ten clean commands whose peak tracked their 6000 MB limit
+// (qits-4007): a JVM sizes its heap from the limit, so it never learns it
+// fits in less.
+func limitBound() []store.ListStepMemoryRow {
+	return rows(5967, 5967, 5967, 5967, 5967, 5967, 5967, 5967, 5967, 5967)
+}
+
+// probeAt is a probe at limit MB that peaked at peak MB and exited 0, or
+// ran out of memory.
+func probeAt(peak, limit int32, oom bool) store.ListStepMemoryRow {
+	return store.ListStepMemoryRow{PeakMb: peak, LimitMb: limit, OomKilled: oom, Probe: true}
+}
+
+// qits-4007: without the memory probe a step learns what it learned
+// before, a limit-bound one included.
+func TestWithoutTheProbeAStepLearnsAsBefore(t *testing.T) {
+	if got, probing := checkout.LearnedWith(6000, limitBound(), false); got != 6000 || probing || checkout.Learned(6000, limitBound()) != 6000 {
+		t.Fatalf("ten 5967 MB peaks under 6000 MB ask 6000 MB, no probe: %d %v", got, probing)
+	}
+	for _, h := range [][]store.ListStepMemoryRow{
+		nil, rows(532), rows(532, 600, 500), rows(1900, 1945, 1800), rows(5500, 5000, 5200),
+		append([]store.ListStepMemoryRow{killedAt(2944)}, rows(2038, 2353, 2100)...),
+		append([]store.ListStepMemoryRow{raisedAt(7900, 10000), killedAt(1088)}, rows(900, 900)...),
+		append([]store.ListStepMemoryRow{probeAt(4700, 4800, false)}, limitBound()...),
+		append([]store.ListStepMemoryRow{probeAt(4800, 4800, true)}, limitBound()...),
+	} {
+		got, probing := checkout.LearnedWith(6000, h, false)
+		if probing || got != checkout.Learned(6000, h) {
+			t.Errorf("%+v: %d %v, Learned says %d", h, got, probing, checkout.Learned(6000, h))
+		}
+	}
+}
+
+// qits-4007: with the probe, a clean command never teaches more than its
+// limit when its peak tracked it, and a step whose peaks do not track
+// their limit learns as before.
+func TestWithTheProbeACleanRunNeverTeachesMoreThanItsLimit(t *testing.T) {
+	// 4500 MB under a learned 4800 MB limit tracked it: before, it taught
+	// 4500 MB and a quarter more.
+	bound := []store.ListStepMemoryRow{{PeakMb: 4500, LimitMb: 4800}}
+	if got, _ := checkout.LearnedWith(6000, bound, true); got > 4800 {
+		t.Fatalf("a run limit-bound under 4800 MB taught %d MB", got)
+	}
+	if got := checkout.Learned(6000, bound); got != 5632 {
+		t.Fatalf("without the probe it still teaches 5632 MB: %d", got)
+	}
+	for _, h := range [][]store.ListStepMemoryRow{
+		rows(532), rows(532, 600, 500), rows(1900, 1945, 1800), rows(5000, 5000, 5200),
+		{{PeakMb: 4000, LimitMb: 4800}},
+		append([]store.ListStepMemoryRow{killedAt(2944)}, rows(2038, 2353, 2100)...),
+	} {
+		got, probing := checkout.LearnedWith(6000, h, true)
+		if probing || got != checkout.Learned(6000, h) {
+			t.Errorf("not limit-bound, %+v: %d %v, Learned says %d", h, got, probing, checkout.Learned(6000, h))
+		}
+	}
+}
+
+// qits-4007: a limit-bound step asks a probe, 80% of its limit rounded up
+// to 64 MB; one that exits 0 lowers what it asks next, and it probes again
+// only after LearnWindow commands.
+func TestALimitBoundStepProbesBelowItsLimit(t *testing.T) {
+	if got, probing := checkout.LearnedWith(6000, limitBound(), true); got != 4800 || !probing {
+		t.Fatalf("ten 5967 MB peaks under 6000 MB probe at 4800 MB: %d %v", got, probing)
+	}
+	if got, probing := checkout.LearnedWith(6000, rows(5967), true); got != 4800 || !probing {
+		t.Fatalf("one is enough: %d %v", got, probing)
+	}
+	if got, probing := checkout.LearnedWith(5000, []store.ListStepMemoryRow{{PeakMb: 4990, LimitMb: 5000}}, true); got != 4032 || !probing {
+		t.Fatalf("80%% of 5000 MB rounded up to 64 MB is 4032 MB: %d %v", got, probing)
+	}
+	for _, peak := range []int32{4700, 3000} {
+		h := append([]store.ListStepMemoryRow{probeAt(peak, 4800, false)}, limitBound()[:9]...)
+		if got, probing := checkout.LearnedWith(6000, h, true); got != 4800 || probing {
+			t.Fatalf("a probe at 4800 MB that peaked at %d MB and exited 0: asks %d MB (probe %v), want 4800", peak, got, probing)
+		}
+	}
+	// Probing again waits until the probe left the window, then goes lower.
+	held := []store.ListStepMemoryRow{probeAt(4700, 4800, false)}
+	for range checkout.LearnWindow - 1 {
+		held = append([]store.ListStepMemoryRow{{PeakMb: 4700, LimitMb: 4800}}, held...)
+		if got, probing := checkout.LearnedWith(6000, held, true); got != 4800 || probing {
+			t.Fatalf("%d commands after the probe: %d %v", len(held)-1, got, probing)
+		}
+	}
+	held = append([]store.ListStepMemoryRow{{PeakMb: 4700, LimitMb: 4800}}, held...)
+	if got, probing := checkout.LearnedWith(6000, held, true); got != 3840 || !probing {
+		t.Fatalf("a window after the probe it probes at 3840 MB: %d %v", got, probing)
+	}
+	// A clean run under more, newer than the probe (a raise ran since),
+	// is not capped by it.
+	newer := append([]store.ListStepMemoryRow{{PeakMb: 3000, LimitMb: 6000}, probeAt(4700, 4800, false)}, limitBound()[:8]...)
+	if got, _ := checkout.LearnedWith(6000, newer, true); got != 4800 {
+		t.Fatalf("p90 of a 3840 MB sample and capped 4800 MB ones: %d", got)
+	}
+}
+
+// qits-4007: a probe that ran out of memory raises the figure as any kill
+// does, and no probe runs while it is among the newest LearnWindow
+// commands.
+func TestAKilledProbeIsNotProbedAgainWithinTheWindow(t *testing.T) {
+	// newest first, as ListStepMemory answers: n clean commands since the
+	// probe killed at 4800 MB and its raise at 6000 MB, then older ones;
+	// at most LearnWindow of them.
+	after := func(n int) []store.ListStepMemoryRow {
+		h := limitBound()[:n]
+		h = append(h, raisedAt(5967, 6000), probeAt(4800, 4800, true))
+		return append(h, limitBound()...)[:checkout.LearnWindow]
+	}
+	for n := range checkout.LearnWindow - 1 {
+		if got, probing := checkout.LearnedWith(6000, after(n), true); got != 6000 || probing {
+			t.Fatalf("%d commands after the killed probe it asks 6000 MB, no probe: %d %v", n, got, probing)
+		}
+	}
+	if got, probing := checkout.LearnedWith(6000, after(checkout.LearnWindow-1), true); got != 4800 || !probing {
+		t.Fatalf("once the killed probe left the window it probes again: %d %v", got, probing)
+	}
+}
+
 func TestThePeakIsReadFromTheLogsLastLineOnly(t *testing.T) {
 	if mb, ok := checkout.PeakOf("built\nqits-release: memory peak 532 MB\n"); !ok || mb != 532 {
 		t.Fatalf("%d %v", mb, ok)
@@ -447,6 +566,85 @@ func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
 	}
 	if raised.Attempt != 1 {
 		t.Fatalf("at 9920 MB it is not killed again: %+v", raised)
+	}
+}
+
+// probeSteps declares 6000 MB and peaks at 6000 MiB (6100 less the
+// cache) whatever its limit, as a JVM sized from it does; it is OOM-killed
+// once when the test left oom-once there.
+const probeSteps = "build:\n  - name: test\n    memory: 6000\n    script: |\n" +
+	"      if [ -f \"$QITS_MEMORY_CGROUP/oom-once\" ]; then rm \"$QITS_MEMORY_CGROUP/oom-once\"; echo qits-test: oom; exit 137; fi\n" +
+	"      echo 6396313600 > \"$QITS_MEMORY_CGROUP/memory.current\"\n"
+
+// probeFixture is a fixture whose release.yml turns the memory probe on
+// and whose test step is probeSteps' (qits-4007).
+func probeFixture(t *testing.T) (*fixture, string) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity = 20000
+	ownVolumes(t, tgt)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release.yml", "artifacts: []\nmemory: { probe: true }\n")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", probeSteps)
+	return f, cg
+}
+
+// probeRows counts the step's measured commands recorded as probes under
+// limit MB, out of memory or not.
+func (f *fixture) probeRows(limit int, oom bool) int {
+	f.t.Helper()
+	var n int
+	if err := f.s.DB.QueryRow(f.ctx, "select count(*) from release_step_memory where step = 'test' and probe and limit_mb = $1 and oom_killed = $2",
+		limit, oom).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+// qits-4007: a step whose peak tracks its limit asks a probe at 80% of it;
+// one that exits 0 is recorded as a probe and the step holds its figure.
+func TestALimitBoundStepProbesAndHoldsWhatItsProbeShowed(t *testing.T) {
+	f, _ := probeFixture(t)
+	if s := f.testStep(f.readyRequest()); s.MemoryMB == nil || *s.MemoryMB != 6000 {
+		t.Fatalf("the first run asks its declared 6000 MB: %v", s.MemoryMB)
+	}
+	probe := f.testStep(f.readyRequest())
+	if probe.State != checkout.StepSucceeded || probe.Attempt != 1 || probe.MemoryMB == nil || *probe.MemoryMB != 4800 {
+		t.Fatalf("a peak of 6000 MB under 6000 MB probes at 4800 MB: %+v", probe)
+	}
+	if n := f.probeRows(4800, false); n != 1 {
+		t.Fatalf("the probe at 4800 MB is recorded as one: %d", n)
+	}
+	held := f.testStep(f.readyRequest())
+	if held.MemoryMB == nil || *held.MemoryMB != 4800 {
+		t.Fatalf("after a probe that exited 0 at 4800 MB it asks 4800 MB: %v", held.MemoryMB)
+	}
+	if n := f.probeRows(4800, false); n != 1 {
+		t.Fatalf("the run after the probe is no probe: %d", n)
+	}
+}
+
+// qits-4007: a probe killed for its memory runs once more at its declared
+// figure, charged to no attempt, and is not probed again within the window.
+func TestAProbeKilledForItsMemoryRunsAgainAtItsDeclaredFigure(t *testing.T) {
+	f, cg := probeFixture(t)
+	f.readyRequest()
+	if err := os.WriteFile(filepath.Join(cg, "oom-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	killed := f.testStep(f.readyRequest())
+	if killed.State != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMB == nil || *killed.MemoryMB != 6000 {
+		t.Fatalf("the probe killed at 4800 MB runs once more at 6000 MB: %+v", killed)
+	}
+	if n := f.probeRows(4800, true); n != 1 {
+		t.Fatalf("the killed probe is recorded as one: %d", n)
+	}
+	if n := f.probeRows(6000, false); n != 0 {
+		t.Fatalf("its run again at 6000 MB is a raise, no probe: %d", n)
+	}
+	if again := f.testStep(f.readyRequest()); again.MemoryMB == nil || *again.MemoryMB != 6000 || again.Attempt != 1 {
+		t.Fatalf("after a killed probe it asks 6000 MB, no probe: %+v", again)
 	}
 }
 

@@ -68,18 +68,20 @@ where request_id = @request_id::text and sha <> @sha::text and state in ('REQUES
 returning *;
 
 -- name: InsertAutomationFold :one
-insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
-values ($1, $2, $3, $4, $5)
+-- ask: the bump list the fold is decided under, kept as it was (qits-4154).
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at, ask)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, sha) do nothing
 returning *;
 
 -- name: RedecideAutomationFold :one
 -- The decision of a fold the request came back to (qits-4045): it is the
 -- newest decision again.
-insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at)
-values ($1, $2, $3, $4, $5)
+insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at, ask)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, sha) do update
-set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at
+set previous_sha = excluded.previous_sha, automation_only = excluded.automation_only, decided_at = excluded.decided_at,
+    ask = excluded.ask
 returning *;
 
 -- name: GetAutomationFold :one

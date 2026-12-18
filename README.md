@@ -449,6 +449,11 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
     (`Waiting: target workstation has 4000 of 10000 MB free`);
   - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
     request; `reason` says which;
+  - `STOPPED` (the step reads only, qits-3973): it has not started, its request does not move by
+    itself (`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `FAILED`, or ended), and nothing before it
+    in its pipeline runs or asks for its lease; `reason` is `The request is <state>: <its detail>`.
+    Such steps are not ended: a QA rerun or an approval moves the request on and its steps with
+    it, and a push folds it again and makes new steps. They answer after `WAITING`;
   - `FINISHED`: it ended.
 - **A request** is `RUNNING` when one of its steps runs, `NEXT` (numbered by its first waiting
   lease) when one waits for its lease, `WAITING` with a reason from its state and gates when it has
@@ -462,8 +467,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   when that one ends. Nothing is predicted without a good run.
 - **`GET …/projects/{projectId}/steps`** answers the live steps of the project, all of them, then the
   newest ended ones (`limit`, 50 by default, at most 500). `state` takes groups (`RUNNING`, `NEXT`,
-  `WAITING`, `FINISHED`, `LIVE`) and step states; `repository` a repository's id or name; `request` a
-  request's id or qualified id. Each row names its request, repository, worktree, target (by name,
+  `WAITING`, `STOPPED`, `FINISHED`, `LIVE`, which is the first three) and step states; `counts`
+  has each group, `stopped` apart from `waiting`; `repository` a repository's id or name; `request` a
+  request's id or qualified id. Each row names its request (and its `requestState`), repository, worktree, target (by name,
   from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
   code, failure and the path of its log.
 - **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's
@@ -514,8 +520,14 @@ as steps of the request.
 - **Decided per fold.** For each new fold the service decides every kind (`release_automation`):
   not applicable, deferred (QA checks it), carried over from the last fold (Java's rule: it was
   fresh or committed there and the fold changed none of its inputs, or only automation output), or
-  owed a run. The derived kinds wait for the source kinds. Three automation-only folds in a row fail
-  the kinds that keep changing (Java's breaker).
+  owed a run. A kind's own commit, which the fold took in, is no changed input of it (qits-4154).
+  A fold is made from the sources alone, so it holds a kind's commit only in the round that takes
+  it in: a kind whose own output a fold changed otherwise never carries (qits-4155). A deferred
+  kind runs only when asked (`regenerate`). The ask holds for the request until a run fails: at
+  each later fold the kind carries while the fold holds its output, else it runs again.
+  The derived kinds wait for the source kinds. Three automation-only folds in a row under one bump
+  list fail the kinds that keep changing (Java's breaker). Each fold keeps the list it was decided
+  under (`release_automation_fold.ask`): a newer ask rewrites the bump row, never that record.
 - **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
   fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
   still adds nothing, the gates withdraw the request with that reason, before any build and

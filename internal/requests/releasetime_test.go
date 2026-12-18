@@ -70,4 +70,16 @@ func TestTheReleaseTimeStartsAtTheLatestTrigger(t *testing.T) {
 			t.Fatalf("listed: %v", l.ReleaseSeconds)
 		}
 	}
+	// An unprovisioned volume queue wait (step_run_id null, qits-4151) is
+	// subtracted from the release time just like a step queue wait.
+	q := store.New(s.DB)
+	if err := q.OpenVolumeQueueWait(ctx, store.OpenVolumeQueueWaitParams{RequestID: v.ID, StartedAt: merged.Add(-45 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CloseVolumeQueueWait(ctx, store.CloseVolumeQueueWaitParams{RequestID: v.ID, At: merged.Add(-25 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, s, v.ID).ReleaseSeconds; got == nil || *got != 2400 {
+		t.Fatalf("with 20m volume queue wait: %v, want 2400", got)
+	}
 }

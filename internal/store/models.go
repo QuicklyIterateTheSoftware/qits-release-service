@@ -86,6 +86,7 @@ type ReleaseAutomationFold struct {
 	PreviousSha    *string
 	AutomationOnly bool
 	DecidedAt      time.Time
+	Ask            []byte
 }
 
 type ReleaseAutomationWaiver struct {
@@ -177,7 +178,7 @@ type ReleasePipeline struct {
 type ReleaseQueueWait struct {
 	ID        int64
 	RequestID string
-	StepRunID int64
+	StepRunID *int64
 	StartedAt time.Time
 	EndedAt   *time.Time
 }
@@ -309,6 +310,7 @@ type ReleaseStepMemory struct {
 	StepRunID  *int64
 	RecordedAt time.Time
 	Raise      bool
+	Probe      bool
 }
 
 type ReleaseStepRun struct {
@@ -351,6 +353,7 @@ type ReleaseStepRun struct {
 	MemoryRetries    int32
 	Failures         []byte
 	BorrowRetries    int32
+	MemoryProbe      bool
 }
 
 type ReleaseThread struct {

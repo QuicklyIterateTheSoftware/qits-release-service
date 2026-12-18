@@ -11,7 +11,7 @@ import (
 )
 
 const getQueueStep = `-- name: GetQueueStep :one
-select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
 from release_step_run s
 join release_request r on r.id = s.request_id
@@ -79,6 +79,7 @@ func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (Get
 		&i.ReleaseStepRun.MemoryRetries,
 		&i.ReleaseStepRun.Failures,
 		&i.ReleaseStepRun.BorrowRetries,
+		&i.ReleaseStepRun.MemoryProbe,
 		&i.QualifiedID,
 		&i.RequestState,
 		&i.ProjectID,
@@ -91,7 +92,7 @@ func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (Get
 }
 
 const listQueueEndedSteps = `-- name: ListQueueEndedSteps :many
-select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
 from release_step_run s
 join release_request r on r.id = s.request_id
@@ -179,6 +180,7 @@ func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedSte
 			&i.ReleaseStepRun.MemoryRetries,
 			&i.ReleaseStepRun.Failures,
 			&i.ReleaseStepRun.BorrowRetries,
+			&i.ReleaseStepRun.MemoryProbe,
 			&i.QualifiedID,
 			&i.RequestState,
 			&i.ProjectID,
@@ -199,7 +201,7 @@ func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedSte
 
 const listQueueLiveSteps = `-- name: ListQueueLiveSteps :many
 
-select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
@@ -226,6 +228,7 @@ type ListQueueLiveStepsRow struct {
 	ReleaseStepRun   ReleaseStepRun
 	QualifiedID      string
 	RequestState     string
+	RequestDetail    *string
 	ProjectID        string
 	RepoID           string
 	RepoName         string
@@ -244,7 +247,8 @@ type ListQueueLiveStepsRow struct {
 // in the scheduler's queue. priority is the highest of the request's
 // sources, as its index in the priorities (requests.Priorities), the default's
 // when none names a known one; qits-system grants by it, then by
-// attempt_started_at (qits-3950, qits-3961).
+// attempt_started_at (qits-3950, qits-3961). request_detail says why a
+// request that does not move by itself stopped (qits-3973).
 func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveStepsParams) ([]ListQueueLiveStepsRow, error) {
 	rows, err := q.db.Query(ctx, listQueueLiveSteps, arg.Priorities, arg.DefaultPriority, arg.Project)
 	if err != nil {
@@ -294,8 +298,10 @@ func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveSteps
 			&i.ReleaseStepRun.MemoryRetries,
 			&i.ReleaseStepRun.Failures,
 			&i.ReleaseStepRun.BorrowRetries,
+			&i.ReleaseStepRun.MemoryProbe,
 			&i.QualifiedID,
 			&i.RequestState,
+			&i.RequestDetail,
 			&i.ProjectID,
 			&i.RepoID,
 			&i.RepoName,
@@ -316,7 +322,7 @@ func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveSteps
 }
 
 const listQueueLiveStepsOfRequests = `-- name: ListQueueLiveStepsOfRequests :many
-select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
@@ -392,6 +398,7 @@ func (q *Queries) ListQueueLiveStepsOfRequests(ctx context.Context, requestIds [
 			&i.ReleaseStepRun.MemoryRetries,
 			&i.ReleaseStepRun.Failures,
 			&i.ReleaseStepRun.BorrowRetries,
+			&i.ReleaseStepRun.MemoryProbe,
 			&i.QualifiedID,
 			&i.RequestState,
 			&i.ProjectID,

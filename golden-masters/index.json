@@ -1930,6 +1930,42 @@
           }
         }
       ]
+    },
+    {
+      "name": "a project with the steps of a rejected request",
+      "slug": "a-project-with-the-steps-of-a-rejected-request",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000003"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps",
+          "status": 200,
+          "file": "a-project-with-the-steps-of-a-rejected-request/listProjectReleaseSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].requestId",
+              "$.steps[*].projectId",
+              "$.steps[*].repoId",
+              "$.steps[*].targetId"
+            ],
+            "instants": [
+              "$.steps[*].queuedAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt",
+              "$.steps[*].queue.predictedStartAt",
+              "$.steps[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

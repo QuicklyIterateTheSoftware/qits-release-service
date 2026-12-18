@@ -30,6 +30,18 @@ const (
 	runningStep = 312
 )
 
+// The provider state of a REJECTED request's steps in the project-wide
+// read (qits-3973): its checkout ran, and its build waits at the
+// automations gate that rejected it. Both build steps are STOPPED, with the
+// request's detail, and counted apart from WAITING.
+const stateStopped = "a project with the steps of a rejected request"
+
+// The request of stateStopped and its rejection.
+const (
+	stoppedRequest = "00000000-0000-4000-8000-000000000031"
+	stoppedDetail  = "An automation failed on a1b2c3d: Golden recordings (maven)"
+)
+
 // queueNow is the clock of every place and prediction: 100 s after the
 // fold.
 var queueNow = at.Add(100 * time.Second)
@@ -88,7 +100,32 @@ func (s *states) queueStates() map[string]func() params {
 			s.queue()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": queueNext, "stepRunId": fmt.Sprint(nextStep)}
 		},
+		stateStopped: func() params {
+			s.stopped()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": stoppedRequest}
+		},
 	}
+}
+
+// stopped writes stateStopped.
+func (s *states) stopped() {
+	qid := shortSlug + "-rr-5"
+	s.insertRequest(request{id: stoppedRequest, qualifiedID: qid, number: 5, state: requests.Rejected, mergedSHA: ptr(foldSHA),
+		detail: ptr(stoppedDetail), created: instant(-600), updated: instant(-300)})
+	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+		updated_at) values (51, $1, $2, $3, $4, $3, $5, 1, 1, $5, $6, $7)`,
+		stoppedRequest, checkout.KindFold, "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, checkout.InBuild, at)
+	step := func(id, position int, phase, name, state string, detail *string, started, finished, exitCode, target any) {
+		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+			state, attempt, exit_code, detail, created_at, started_at, finished_at, updated_at, memory_mb, target_id, granted_at)
+			values ($1, $2, 51, 1, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12, $13, $14, $12, 0, $15, $13)`,
+			id, stoppedRequest, position, phase, name, string(dsl.OwnerArchetype), foldSHA, digest, state, exitCode, detail, at,
+			started, finished, target)
+	}
+	step(511, 0, string(dsl.Checkout), "checkout", checkout.StepSucceeded, nil, instant(0), instant(30), 0, targetID)
+	step(512, 1, string(dsl.Build), "npm test", checkout.StepQueued, ptr("the automations gate: Failed: Golden recordings (maven)"),
+		nil, nil, nil, nil)
+	step(513, 2, string(dsl.Build), "submit reports", checkout.StepQueued, nil, nil, nil, nil, nil)
 }
 
 // queue writes stateQueue.

@@ -341,6 +341,7 @@
     "running": 1,
     "next": 1,
     "waiting": 1,
+    "stopped": 0,
     "finished": 5
   }
 }

@@ -433,6 +433,12 @@ func (s *Service) volumes(ctx context.Context) error {
 	}
 	var failed items
 	for _, v := range ended {
+		if err := s.volumeQueueWait(ctx, v.RequestID, false); err != nil {
+			if err := failed.add(ctx, "volume "+v.WorkKey, err); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := s.setVolume(ctx, v, VolumeReleasing, nil, 0, s.now()); err != nil {
 			if err := failed.add(ctx, "volume "+v.WorkKey, err); err != nil {
 				return err
@@ -469,7 +475,10 @@ func (s *Service) volumes(ctx context.Context) error {
 		switch v.State {
 		case VolumeCommissioning:
 			if busy {
-				continue
+				// Every release target is already busy this pass: record that
+				// this queued request is waiting for a place too (qits-4151).
+				err = s.volumeQueueWait(ctx, v.RequestID, true)
+				break
 			}
 			busy, err = s.hold(ctx, v)
 		case VolumeReleasing:
@@ -524,7 +533,11 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if errors.Is(err, system.ErrTargetsBusy) {
 		// Not a failure: the request waits its turn, unprovisioned, and is
 		// asked again on the next pass, oldest first (volumes), so it is
-		// placed as soon as a provisioned one ends (qits-3950).
+		// placed as soon as a provisioned one ends (qits-3950). Pause its
+		// release timer while it waits in the queue (qits-4151).
+		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
+			return true, qerr
+		}
 		detail := targetsBusy
 		return true, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now())
 	}
@@ -543,6 +556,9 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	// volume is not asked after again before lostCheckEvery.
 	s.checkDue(v.WorkKey)
 	if err := s.queries().SetVolumeHeldAt(ctx, store.SetVolumeHeldAtParams{RequestID: v.RequestID, HeldAt: ptr(s.now())}); err != nil {
+		return false, err
+	}
+	if err := s.volumeQueueWait(ctx, v.RequestID, false); err != nil {
 		return false, err
 	}
 	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())

@@ -284,3 +284,30 @@ func TestReadReleaseRefusesUnrunSlots(t *testing.T) {
 		})
 	}
 }
+
+// qits-4007: an archetype's memory-probe: and release.yml's memory: {probe:}.
+func TestTheMemoryProbeIsRead(t *testing.T) {
+	a, err := ParseArchetype("x.yml", "x", []byte("memory-probe: true\n"+minimal))
+	if err != nil || !a.MemoryProbe {
+		t.Fatalf("memory-probe: true: %+v %v", a, err)
+	}
+	if a, err := ParseArchetype("x.yml", "x", []byte(minimal)); err != nil || a.MemoryProbe {
+		t.Fatalf("no memory-probe: is off: %+v %v", a, err)
+	}
+	if _, err := ParseArchetype("x.yml", "x", []byte("memory-probe: yes please\n"+minimal)); err == nil || !strings.Contains(err.Error(), "memory-probe: is true or false") {
+		t.Fatalf("a memory-probe: that is no boolean: %v", err)
+	}
+	if f, err := ReadRelease([]byte("archetype: go-service\n")); err != nil || f.MemoryProbe != nil {
+		t.Fatalf("a release.yml without memory: leaves it to the archetype: %+v %v", f, err)
+	}
+	for yml, want := range map[string]bool{"memory: { probe: true }\n": true, "memory:\n  probe: false\n": false} {
+		if f, err := ReadRelease([]byte(yml)); err != nil || f.MemoryProbe == nil || *f.MemoryProbe != want {
+			t.Fatalf("%q: %+v %v", yml, f, err)
+		}
+	}
+	for _, bad := range []string{"memory: 4000\n", "memory: { probe: maybe }\n", "memory: { probes: true }\n", "memory: { probe: true, probe: false }\n"} {
+		if _, err := ReadRelease([]byte(bad)); err == nil || !strings.Contains(err.Error(), ReleasePath) {
+			t.Errorf("%q is refused, naming release.yml: %v", bad, err)
+		}
+	}
+}

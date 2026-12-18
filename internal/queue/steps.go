@@ -50,19 +50,22 @@ type StepView struct {
 	// Failures are what failed in a FAILED step, read from its log
 	// (qits-4026); empty otherwise.
 	Failures        failures.List `json:"failures"`
-	QueuedAt        time.Time          `json:"queuedAt"`
-	StartedAt       *time.Time         `json:"startedAt"`
-	FinishedAt      *time.Time         `json:"finishedAt"`
-	DurationSeconds *int64             `json:"durationSeconds"`
-	ExpectedSeconds *int64             `json:"expectedSeconds"`
-	LogPath         string             `json:"logPath"`
+	QueuedAt        time.Time     `json:"queuedAt"`
+	StartedAt       *time.Time    `json:"startedAt"`
+	FinishedAt      *time.Time    `json:"finishedAt"`
+	DurationSeconds *int64        `json:"durationSeconds"`
+	ExpectedSeconds *int64        `json:"expectedSeconds"`
+	LogPath         string        `json:"logPath"`
 }
 
 // Counts are how many steps of each group an answer holds.
 type Counts struct {
-	Running  int `json:"running"`
-	Next     int `json:"next"`
-	Waiting  int `json:"waiting"`
+	Running int `json:"running"`
+	Next    int `json:"next"`
+	Waiting int `json:"waiting"`
+	// Stopped are the steps of requests that do not move by themselves
+	// (qits-3973), apart from Waiting.
+	Stopped  int `json:"stopped"`
 	Finished int `json:"finished"`
 }
 
@@ -135,7 +138,7 @@ func ParseFilter(state, repository, request, limit string) (Filter, error) {
 		case slices.Contains(LiveStates, w) || slices.Contains(EndedStates, w):
 			f.States = append(f.States, w)
 		default:
-			return f, fmt.Errorf("%w: state is a comma list of RUNNING, NEXT, WAITING, FINISHED, LIVE or a step state (%s, %s), not %q",
+			return f, fmt.Errorf("%w: state is a comma list of RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE or a step state (%s, %s), not %q",
 				ErrFilter, strings.Join(LiveStates, ", "), strings.Join(EndedStates, ", "), w)
 		}
 	}
@@ -221,6 +224,7 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
+	plan = plan.WithStopped()
 	names := r.targetNames(ctx)
 	out := Answer{Steps: []StepView{}}
 	for _, row := range plan.Rows {
@@ -262,6 +266,8 @@ func (a *Answer) count(g string) {
 		a.Counts.Next++
 	case Waiting:
 		a.Counts.Waiting++
+	case Stopped:
+		a.Counts.Stopped++
 	default:
 		a.Counts.Finished++
 	}
@@ -295,6 +301,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 	if err != nil {
 		return StepView{}, err
 	}
+	plan = plan.WithStopped()
 	for _, live := range plan.Rows {
 		if live.Step.ID == id {
 			return viewOf(live, plan.Places[id], d, r.targetNames(ctx), now), nil

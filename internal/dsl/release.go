@@ -43,6 +43,10 @@ type ReleaseFacts struct {
 	// HasOciMaven is true when an oci repository also declares a Maven
 	// artifact (e.g. qits-workspace-editor-oci's version coordinate jar).
 	HasOciMaven bool
+	// MemoryProbe is memory: {probe: true|false} (qits-4007): whether the
+	// repository's steps probe downward for their memory; nil when the file
+	// says nothing, and the archetype decides.
+	MemoryProbe *bool
 	// Slots are the refused top-level keys the file declares, in document
 	// order. ReadRelease returns them together with its refusal.
 	Slots []string
@@ -76,10 +80,18 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
 	}
 	var slots []string
+	var probe *bool
 	firstLine := 0
 	if len(top.Content) == 1 && top.Content[0].Kind == yaml.MappingNode {
 		m := top.Content[0].Content
 		for i := 0; i+1 < len(m); i += 2 {
+			if m[i].Value == "memory" {
+				p, err := memoryProbe(m[i+1])
+				if err != nil {
+					return ReleaseFacts{}, err
+				}
+				probe = p
+			}
 			if slices.Contains(refusedSlots, m[i].Value) {
 				if firstLine == 0 {
 					firstLine = m[i].Line
@@ -104,7 +116,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 				"contracts.former-providers names %q, which is no repository name other than contracts.provider", name)}
 		}
 	}
-	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders}
+	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders, MemoryProbe: probe}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
 	}
@@ -136,6 +148,22 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		}
 	}
 	return f, nil
+}
+
+// memoryProbe reads release.yml's memory: (qits-4007), a mapping whose one
+// key is probe: true or false. Anything else there is refused, so a typo
+// never reads as the archetype's default.
+func memoryProbe(v *yaml.Node) (*bool, error) {
+	if v.Kind != yaml.MappingNode {
+		return nil, errAt(ReleasePath, v, "memory: is a mapping, for example memory: { probe: false }")
+	}
+	var probe *bool
+	err := eachKey(ReleasePath, v, []string{"probe"}, func(_ string, _, v *yaml.Node) error {
+		p, err := boolean(ReleasePath, v, "memory: probe")
+		probe = &p
+		return err
+	})
+	return probe, err
 }
 
 // DaemonSbomFile is the one file the daemon SBOM export writes: the
