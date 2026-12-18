@@ -116,7 +116,8 @@ answer for is asked again later.
 `ReleaseRequestSourceMoved` and `ApprovalRequirementChanged` (each approval requirement of a fold,
 once per state: `OPEN`, `SATISFIED`, `DECLINED`, and `VOID` when the fold moved on): the Java names
 and fields, with the new ids. The review threads add `ReleaseRequestThreadCommented` and
-`ReleaseRequestThreadResolved`, which are new (see "Review threads").
+`ReleaseRequestThreadResolved`, which are new (see "Review threads"). The signing key adds
+`SigningKeyCreated` and `SigningKeyExported`, new too (see "The signing key").
 
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
@@ -701,6 +702,43 @@ Checked on 2026-12-08 against every repository of the estate (checkouts and `ori
 - **So a `shadow.` event acts nowhere** unless somebody writes that exact name into a CI trigger
   file or an agent wait. Its one cost: qits-ci records a claim and evaluates its triggers for it.
 
+## The signing key (qits-4180)
+
+The platform's Android signing key lives here, with its one user: the release signs the release APK
+with it (epic qits-2397). `internal/signingkeys` keeps it.
+
+- **One key, never replaced.** Table `signing_key` (migration `V0044`), one row per kind (`android`
+  only): the PKCS#12 keystore and its password, each sealed, the certificate's fingerprint, its
+  source (`generated` or `imported`), when and by whom.
+- **Sealed at rest** with AES-256-GCM, a fresh 12-byte nonce per value, the column's purpose
+  authenticated with it. The sealing key is `QITS_RELEASE_SEALING_KEY` (32 bytes, base64), a secret
+  setting of `qits-release` at qits-deployments: it lives in another database, so a dump of this
+  one opens nothing. The first stored key also stores a check value (`sealing_check`) sealed under
+  it. A start whose sealing key does not open it stops with an error that says so; nothing is ever
+  overwritten. Without the setting the service starts, `GET` still answers, and generate, import,
+  export and the sign step's `Unseal` answer 503 `sealing-key-missing`.
+- **The key**: RSA 4096, a self-signed SHA256withRSA certificate for `CN=qits, O=<QITS_DOMAIN>`, valid
+  50 years, in a PKCS#12 keystore written with go-pkcs12's Modern encoder (PBES2, AES-256-CBC,
+  HMAC-SHA-256). Store and key share one password, 32 random bytes in base64url. go-pkcs12 names no
+  key, and Java (keytool, apksigner) would call it `1`, so the key bag is given the friendlyName
+  `qits-release` and the MAC is computed again (`friendlyname.go`): `--ks-key-alias qits-release`
+  works. An imported keystore is stored the same way, under `qits-release`, with its own password.
+- **The fingerprint** is the SHA-256 of the DER certificate, uppercase hex pairs joined by colons, as
+  `apksigner verify --print-certs` and `keytool -list` print it.
+
+| Door | operationId | Roles | Answer |
+|---|---|---|---|
+| `GET /release/api/signing-keys/android` | `getSigningKey` | the request reads' roles | `{kind, certificateSha256, source, createdAt, createdBy}`; 404 `no-signing-key` |
+| `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin` | 201 and the `GET` body; 409 `signing-key-exists` |
+| `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
+| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
+
+`qits:admin-agent`, the desk and agents are refused on every write and on export: an agent must never
+hold the key. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
+createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256, exportedBy,
+exportedAt}`, `exportedBy` the caller's principal name, and an export whose event cannot be written
+is refused. An export may be done again: a one-time download is a trap.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
@@ -720,6 +758,7 @@ feature that implements it.
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
+| `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
@@ -828,6 +867,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_EVENTSTREAM_NAME_PREFIX` | Goes before every event name this service publishes. Unset means `shadow.`, so the listeners of the Java flow (qits-ci and others) do not act on its events. Set but empty (`QITS_EVENTSTREAM_NAME_PREFIX=`) means no prefix: the cutover (feature qits-3381) sets it so. The start logs which names it publishes under. |
 | `QITS_RELEASE_SHADOW_HOLD` | How long a mirror builds on after its Java request was released, to reach its own verdict, before it is withdrawn without one. Default `2h`. A value that is no positive duration stops the start. |
 | `QITS_RELEASE_SHADOW_TRIGGER` | `on` or `off`; unset is `off`. On, the listener `release-shadow` mirrors every Java release request (see "The shadow trigger"). Any other value stops the start. |
+| `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that

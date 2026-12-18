@@ -53,6 +53,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
+	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/systemtarget"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -201,6 +202,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err != nil {
 		return err
 	}
+	keys, err := signingKeys(ctx, cfg, pool, &events.Publisher{Bus: bus, Log: log}, log)
+	if err != nil {
+		return err
+	}
 	platform := checkout.NewPlatform(cfg.Domain, cfg.CLIPackage, cfg.CLIVersion)
 	if err := platform.Check(); err != nil {
 		return fmt.Errorf("the standing checkout cannot start: %w", err)
@@ -297,6 +302,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Log:      log,
 		Requests: rr,
 		Checkout: co,
+		// The Android signing key (qits-4180).
+		SigningKeys: keys,
 	}
 
 	var probes health.Registry
@@ -332,6 +339,26 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		listening(plain.Addr(), secure)
 	}
 	return tlsserve.Serve(ctx, handler, opts)
+}
+
+// signingKeys is the signing key's keeper (qits-4180). Without a sealing
+// key the service starts and its doors answer 503; a sealing key that does
+// not open the stored check value stops the start.
+func signingKeys(ctx context.Context, cfg config.Config, pool *db.Pool, pub *events.Publisher, log *slog.Logger) (*signingkeys.Service, error) {
+	keys := &signingkeys.Service{DB: pool, Events: pub, Domain: cfg.Domain}
+	if cfg.SealingKey == nil {
+		log.Warn("no sealing key (QITS_RELEASE_SEALING_KEY): the signing-key doors and signing answer 503 sealing-key-missing")
+		return keys, nil
+	}
+	sealer, err := signingkeys.NewSealer(cfg.SealingKey)
+	if err != nil {
+		return nil, err
+	}
+	keys.Sealer = sealer
+	if err := keys.CheckSealing(ctx); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 // certificateFromEnv is the certificate the deployer hands over for

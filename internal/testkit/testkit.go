@@ -34,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
+	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/testdb"
 )
 
@@ -249,6 +250,17 @@ type Env struct {
 	Register func(mux app.Mux)
 }
 
+// SealingKey is the tests' sealing key: 32 bytes.
+var SealingKey = []byte("qits-release-tests-sealing-key-!")
+
+func mustSealer(key []byte) *signingkeys.Sealer {
+	s, err := signingkeys.NewSealer(key)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
 // Start runs the whole service for the test.
 func Start(t testing.TB) *Env {
 	t.Helper()
@@ -274,6 +286,8 @@ func Start(t testing.TB) *Env {
 		// The checkout's reads need its database only; the tests of
 		// internal/checkout drive its steps.
 		Checkout: &checkout.Service{DB: pool, Events: pub, Log: log},
+		// The signing key (qits-4180), sealed under SealingKey.
+		SigningKeys: &signingkeys.Service{DB: pool, Sealer: mustSealer(SealingKey), Events: pub, Domain: "wohlben.eu"},
 	}
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)

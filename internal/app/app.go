@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -47,6 +48,9 @@ type Deps struct {
 	Requests *requests.Service
 	// Checkout reads the requests' standing checkouts.
 	Checkout *checkout.Service
+	// SigningKeys keeps the Android signing key (qits-4180). Without it
+	// its doors answer 501.
+	SigningKeys *signingkeys.Service
 }
 
 // Problem is the error body, the Java services' ApiError: a message, and a

@@ -25,6 +25,7 @@ func set(t *testing.T) {
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
 	t.Setenv("QITS_RELEASE_PROJECTS_URL", "")
+	t.Setenv("QITS_RELEASE_SEALING_KEY", "")
 	t.Setenv("QITS_DOMAIN", "example.test")
 }
 
@@ -213,5 +214,30 @@ func TestLoadReadsTheStallThresholds(t *testing.T) {
 	}
 	if c.StallPending != 0 || c.StallReady != 30*time.Minute || c.StallReleased != 0 {
 		t.Fatalf("set: %v %v %v", c.StallPending, c.StallReady, c.StallReleased)
+	}
+}
+
+// The sealing key (qits-4180): absent is none, 32 bytes of base64 are
+// read, anything else stops the start without naming the value.
+func TestLoadReadsTheSealingKey(t *testing.T) {
+	set(t)
+	c, err := Load()
+	if err != nil || c.SealingKey != nil {
+		t.Fatalf("unset: %v, %v", c.SealingKey, err)
+	}
+	key := strings.Repeat("A", 43) + "="
+	t.Setenv("QITS_RELEASE_SEALING_KEY", key)
+	if c, err = Load(); err != nil || len(c.SealingKey) != 32 {
+		t.Fatalf("set: %d bytes, %v", len(c.SealingKey), err)
+	}
+	t.Setenv("QITS_RELEASE_SEALING_KEY", strings.Repeat("A", 43))
+	if c, err = Load(); err != nil || len(c.SealingKey) != 32 {
+		t.Fatalf("unpadded: %d bytes, %v", len(c.SealingKey), err)
+	}
+	for _, bad := range []string{"c2hvcnQ=", "not base64!"} {
+		t.Setenv("QITS_RELEASE_SEALING_KEY", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_RELEASE_SEALING_KEY") || strings.Contains(err.Error(), bad) {
+			t.Fatalf("%q: %v", bad, err)
+		}
 	}
 }

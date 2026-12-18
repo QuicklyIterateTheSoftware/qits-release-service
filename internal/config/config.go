@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -84,6 +85,11 @@ type Config struct {
 	// PreparerExecs bounds the commands one preparer runs at a time
 	// (QITS_RELEASE_PREPARER_EXECS, default 4).
 	PreparerExecs int
+	// SealingKey seals the signing key at rest (QITS_RELEASE_SEALING_KEY,
+	// 32 bytes in base64; qits-4180), a secret setting of qits-release.
+	// Without it the service starts and the signing-key doors answer 503
+	// sealing-key-missing; a value that is not 32 bytes of base64 stops it.
+	SealingKey []byte
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -163,6 +169,9 @@ func Load() (Config, error) {
 	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", DefaultToolsImage); !toolsImageRule.MatchString(c.ToolsImage) {
 		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
 	}
+	if c.SealingKey, err = sealingKey("QITS_RELEASE_SEALING_KEY"); err != nil {
+		return Config{}, err
+	}
 	if c.GithostURL, err = origin("QITS_RELEASE_GITHOST_URL", "githost"); err != nil {
 		return Config{}, err
 	}
@@ -204,6 +213,24 @@ func origin(name, app string) (string, error) {
 		return "", fmt.Errorf("%s: no address, and no QITS_DOMAIN to derive one from", name)
 	}
 	return "https://" + app + ".qits." + domain, nil
+}
+
+// sealingKey is the setting's 32 bytes, base64 (padded or not), or nil
+// when it is not set.
+func sealingKey(name string) ([]byte, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return nil, nil
+	}
+	key, err := base64.StdEncoding.DecodeString(v)
+	if err != nil {
+		key, err = base64.RawStdEncoding.DecodeString(v)
+	}
+	if err != nil || len(key) != 32 {
+		// The value is a secret: it is never named.
+		return nil, fmt.Errorf("%s is not 32 bytes in base64 (make one with `openssl rand -base64 32`)", name)
+	}
+	return key, nil
 }
 
 func boolean(name string, def bool) (bool, error) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -22,6 +23,7 @@ var wantCounts = map[string]int{
 	"ReleaseRequestController":         37, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads), 1 of qits-3929 (builds), 2 of qits-3953 (a step's cancel and rerun), 1 of qits-3964 (relocate)
 	"ProjectReleaseRequestsController": 5,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases)
 	"BranchDeliveriesController":       1,
+	"SigningKeys":                      4, // qits-4180: get, generate, import, export
 }
 
 // known are every role the Java controllers name; other is one they never
@@ -45,12 +47,12 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 43 {
-		t.Errorf("%d tables and %d routes, want %d and 43", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 47 {
+		t.Errorf("%d tables and %d routes, want %d and 47", len(api.Tables), total, len(wantCounts))
 	}
 }
 
-var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601|3639|3929|3953|3964)$`)
+var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601|3639|3929|3953|3964|4180)$`)
 
 // Every route has a feature of the epic, roles the Java controllers know, a
 // pattern no other route has, and a path under /release/api.
@@ -92,7 +94,7 @@ const implemented = http.StatusTeapot
 // stubs are the implemented routes, each answering implemented.
 func stubs() map[string]http.Handler {
 	out := map[string]http.Handler{}
-	for pattern := range api.Handlers(nil, nil, slog.Default()) {
+	for pattern := range allHandlers() {
 		out[pattern] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(implemented) })
 	}
 	return out
@@ -100,7 +102,7 @@ func stubs() map[string]http.Handler {
 
 // Every route in api.Tables is implemented.
 func TestHandlersAreTheTasksRoutes(t *testing.T) {
-	handlers := api.Handlers(nil, nil, slog.Default())
+	handlers := allHandlers()
 	n := 0
 	for _, table := range api.Tables {
 		for _, r := range table.Routes {
@@ -116,6 +118,13 @@ func TestHandlersAreTheTasksRoutes(t *testing.T) {
 	if n != len(handlers) {
 		t.Errorf("%d handlers match no route", len(handlers)-n)
 	}
+}
+
+// allHandlers are the request routes' and the signing key's (qits-4180).
+func allHandlers() map[string]http.Handler {
+	out := api.Handlers(nil, nil, slog.Default())
+	maps.Copy(out, api.SigningKeyHandlers(nil, slog.Default()))
+	return out
 }
 
 func serve(t *testing.T) (*testkit.Idp, *httptest.Server) {

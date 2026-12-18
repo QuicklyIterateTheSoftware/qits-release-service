@@ -146,6 +146,9 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.queueStates() {
 		all[name] = setup
 	}
+	for name, setup := range s.signingKeyStates() {
+		all[name] = setup
+	}
 	return all
 }
 

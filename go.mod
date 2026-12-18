@@ -19,6 +19,7 @@ require (
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261218.131615
 	qits.wohlben.eu/qits-system-golden-masters v0.20261218.104635
 	qits.wohlben.eu/qits-system-golib v0.20261218.10420
+	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
 require (
@@ -55,6 +56,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.46.0 // indirect
 	go.opentelemetry.io/otel/trace v1.46.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
+	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect

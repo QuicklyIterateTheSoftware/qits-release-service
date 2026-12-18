@@ -3,6 +3,7 @@
 package server
 
 import (
+	"maps"
 	"net/http"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -35,6 +36,12 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 	var handlers map[string]http.Handler
 	if d.Requests != nil {
 		handlers = api.Handlers(d.Requests, d.Checkout, d.Log)
+	}
+	if d.SigningKeys != nil {
+		if handlers == nil {
+			handlers = map[string]http.Handler{}
+		}
+		maps.Copy(handlers, api.SigningKeyHandlers(d.SigningKeys, d.Log))
 	}
 	api.Register(mux, d.Auth, handlers, tables...)
 }

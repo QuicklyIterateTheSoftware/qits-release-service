@@ -1490,6 +1490,67 @@ components:
         priority:
           type: string
           pattern: \S
+    SigningKeyDto:
+      type: object
+      description: "The platform's signing key of one kind, never the key itself (qits-4180)."
+      properties:
+        kind:
+          type: string
+          enum: [android]
+        certificateSha256:
+          type: string
+          description: "The SHA-256 of the key's DER certificate, uppercase hex in pairs joined by colons, as apksigner verify --print-certs and keytool -list print it."
+          examples:
+            - "17:AF:43:3B:41:B1:4F:15:DF:99:08:75:3B:6E:7F:A4:18:7E:09:DE:E8:E9:63:5A:25:3F:0F:1B:C5:0B:DF:34"
+        source:
+          type: string
+          enum: [generated, imported]
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        createdBy:
+          type: string
+          description: The principal name of the admin who generated or imported it.
+    ImportSigningKey:
+      type: object
+      required: [keystore, password]
+      properties:
+        keystore:
+          type: string
+          contentEncoding: base64
+          description: A PKCS#12 keystore holding exactly one private key and its certificate.
+        password:
+          type: string
+          description: The keystore's password, which is also its key's; the stored keystore keeps it.
+    ExportSigningKey:
+      type: object
+      required: [confirm]
+      properties:
+        confirm:
+          type: string
+          description: The stored key's certificateSha256 (case does not matter); it is the confirmation.
+    SigningKeyExportDto:
+      type: object
+      properties:
+        keystore:
+          type: string
+          contentEncoding: base64
+          description: The PKCS#12 keystore, its key under alias.
+        password:
+          type: string
+          description: The keystore's password, which is also its key's.
+        alias:
+          type: string
+          enum: [qits-release]
+        certificateSha256:
+          type: string
+    SigningKeyProblem:
+      type: object
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+          description: "sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch or invalid-keystore"
     SubmoduleChangesDto:
       type: object
       properties:
@@ -3392,6 +3453,168 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/signing-keys/android:
+    get:
+      summary: The Android signing key
+      description: "What Android signing key the platform holds (qits-4180): its fingerprint, where it came from, when and by whom. Never the key itself. 404 no-signing-key before one is generated or imported. Answered without the sealing key."
+      operationId: getSigningKey
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "no-signing-key: none is stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+    post:
+      summary: Generate the Android signing key
+      description: "Generates the platform's Android signing key once (qits-4180): RSA 4096, a self-signed SHA256withRSA certificate for CN=qits, O=<QITS_DOMAIN> valid 50 years, in a PKCS#12 keystore under the alias qits-release with a random password, sealed at rest. Publishes SigningKeyCreated. A key is never replaced: 409 signing-key-exists when one is stored. A person's admin sign-in only: qits:admin-agent, the desk and agents are refused. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
+      operationId: createSigningKey
+      responses:
+        "201":
+          description: Generated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "409":
+          description: "signing-key-exists: a key is stored, and is never replaced"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+        "503":
+          description: "sealing-key-missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:system
+  /release/api/signing-keys/android/keystore:
+    put:
+      summary: Import the Android signing key
+      description: "Stores an existing key (qits-4180): a PKCS#12 keystore (base64) holding exactly one private key and its certificate, opened with password. It is stored under the alias qits-release with the same password, sealed at rest, and SigningKeyCreated is published. 201 when none was stored; 200 and no change when the stored key has the same fingerprint; 409 signing-key-differs naming both fingerprints otherwise: a key is never replaced. 400 invalid-keystore for a keystore that does not open or holds anything else. A person's admin sign-in only. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
+      operationId: importSigningKey
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportSigningKey"
+        required: true
+      responses:
+        "201":
+          description: Imported
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyDto"
+        "200":
+          description: The same key is stored already; nothing changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyDto"
+        "400":
+          description: "invalid-keystore, or a body that is no JSON"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "409":
+          description: "signing-key-differs: another key is stored; the message names both fingerprints"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+        "503":
+          description: "sealing-key-missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:system
+  /release/api/signing-keys/android/export:
+    post:
+      summary: Export the Android signing key
+      description: "Hands the key to an admin who names its fingerprint (qits-4180): the PKCS#12 keystore (base64), its password, the alias and the fingerprint. confirm must equal the stored certificateSha256 (400 confirm-mismatch otherwise): that is the confirmation. Every export is published as SigningKeyExported naming the caller, and an export that cannot be recorded is refused (500). It may be done again. A person's admin sign-in only: qits:admin-agent, the desk and agents are refused, as an agent must never hold the key. 404 no-signing-key, 503 sealing-key-missing."
+      operationId: exportSigningKey
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportSigningKey"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyExportDto"
+        "400":
+          description: "confirm-mismatch, or a body that is no JSON"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "no-signing-key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+        "503":
+          description: "sealing-key-missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyProblem"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:system
 info:
   title: qits-release API
   version: planned

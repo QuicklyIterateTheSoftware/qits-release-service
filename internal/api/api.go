@@ -94,6 +94,7 @@ var Tables = []Table{
 	releaseRequestController,
 	projectReleaseRequestsController,
 	branchDeliveriesController,
+	signingKeysTable,
 }
 
 // Role lists the Java controllers name.

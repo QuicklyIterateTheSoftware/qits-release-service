@@ -54,6 +54,11 @@ const (
 	// one fold past that state's threshold. It goes out once per stay; the
 	// Java flow has none like it.
 	NameStalled = "ReleaseRequestStalled"
+
+	// The signing key's events (qits-4180) are new: SigningKeyCreated from
+	// a generate or an import, SigningKeyExported from every export.
+	NameSigningKeyCreated  = "SigningKeyCreated"
+	NameSigningKeyExported = "SigningKeyExported"
 )
 
 // Names are every name this service publishes. A test holds the list to
@@ -62,6 +67,25 @@ var Names = []string{
 	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
 	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged, NameStalled,
+	NameSigningKeyCreated, NameSigningKeyExported,
+}
+
+// SigningKeyCreated is a signing key stored: generated or imported
+// (qits-4180). createdBy is the caller's principal name.
+type SigningKeyCreated struct {
+	Kind              string `json:"kind"`
+	CertificateSha256 string `json:"certificateSha256"`
+	Source            string `json:"source"`
+	CreatedBy         string `json:"createdBy"`
+}
+
+// SigningKeyExported is a signing key handed to an admin (qits-4180).
+// exportedBy is the caller's principal name, as a request's requestedBy is.
+type SigningKeyExported struct {
+	Kind              string `json:"kind"`
+	CertificateSha256 string `json:"certificateSha256"`
+	ExportedBy        string `json:"exportedBy"`
+	ExportedAt        string `json:"exportedAt"`
 }
 
 // Release is SCMRelease, field for field as Java's (qits-projects

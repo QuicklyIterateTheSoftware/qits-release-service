@@ -448,3 +448,19 @@ type RepositoryCounter struct {
 	FreezeThreshold int32
 	FreezeSource    string
 }
+
+type SealingCheck struct {
+	ID          bool
+	CheckSealed []byte
+	CreatedAt   time.Time
+}
+
+type SigningKey struct {
+	Kind              string
+	KeystoreSealed    []byte
+	PasswordSealed    []byte
+	CertificateSha256 string
+	Source            string
+	CreatedAt         time.Time
+	CreatedBy         string
+}
