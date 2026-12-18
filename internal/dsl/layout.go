@@ -138,6 +138,7 @@ var StepEnv = []string{
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
+	"QITS_MAVEN_GOOGLE_URL",                                    // the Google Maven read (Gradle's init script), may name the node's mirror
 	"QITS_NODE_GOPROXY",                                        // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
 	"QITS_NODE_GIT_URL",                                        // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
 	"QITS_NODE_GIT_OBJECTS",                                    // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)

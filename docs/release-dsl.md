@@ -233,6 +233,19 @@ The prologue sends every package read through the platform's addresses:
   `MAVEN_ARGS=-gs <file>`. `qits-maven` goes to `QITS_MAVEN_REPOSITORY_URL`, and every other remote
   repository, Central too, to `QITS_MAVEN_CENTRAL_URL`. A repository's own `-s` settings still
   apply on top. A repository with no settings file no longer reads Maven Central directly.
+- Gradle: it writes an init script (`internal/dsl/platform/gradle-init.gradle.kts`) and exports
+  its path as `QITS_GRADLE_INIT`; a step runs `gradle -I "$QITS_GRADLE_INIT"`. Before
+  `settings.gradle.kts` runs, it sets the `pluginManagement` and `dependencyResolutionManagement`
+  repositories to `QITS_MAVEN_REPOSITORY_URL`, then `QITS_MAVEN_GOOGLE_URL` (the platform's cache
+  of maven.google.com, default `https://mirror.qits.$QITS_DOMAIN/mirror/maven/google`), then
+  `QITS_MAVEN_CENTRAL_URL`, and sets `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, so a project's own
+  `repositories {}` fails the build. Repositories the settings script adds itself (`google()`,
+  `mavenCentral()`, `gradlePluginPortal()`) are dropped once it has run. A `buildscript {}`
+  classpath, which that mode does not cover, gets the same three ahead of its own. AGP's plugin
+  markers are on Google Maven and Kotlin's on Central, so no Plugin Portal is needed; Gradle itself
+  is the image's, never `services.gradle.org`. Each repository sends `QITS_MAVEN_AUTH_USR`/`PSW`
+  when both are set (a build outside a step); a step has neither and needs neither. A plain
+  `http://` address (the node mirror) is allowed.
 - npm and pnpm: `npm_config_registry` is `QITS_NPM_PROXY_URL`, so an `npx` does not reach
   registry.npmjs.org.
 - Go reads only `GOPROXY`, which ends in `off`.
@@ -344,8 +357,10 @@ Jobs are planned with every fold. How the steps run depends on `QITS_RELEASE_RUN
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
     repository's own script reads the variable too.
-  - The registries' read addresses (`QITS_MAVEN_*`, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in
-    the spec of the preparer and of each request's container, never in a command's environment.
+  - The registries' read addresses (`QITS_MAVEN_*`, Google Maven's `QITS_MAVEN_GOOGLE_URL`
+    among them, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in the spec of the preparer and of each
+    request's container, never in a command's environment. A build in the request's own BuildKit
+    gets each that is set as a build arg of the same name, unless the build names it itself.
     The runner puts its node mirror's addresses in place of a spec's, and the node adds its own
     bearer. A command that named the public addresses would override the node's, and get 401: a
     step has no token for the registries.

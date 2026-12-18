@@ -102,6 +102,7 @@ func (p Platform) Registries() map[string]string {
 	registry, mirror := "https://registry.qits."+p.Domain, "https://mirror.qits."+p.Domain
 	return map[string]string{
 		"QITS_MAVEN_REPOSITORY_URL": registry + "/artifacts/maven/maven",
+		"QITS_MAVEN_GOOGLE_URL":     mirror + "/mirror/maven/google",
 		"QITS_MAVEN_CENTRAL_URL":    mirror + "/mirror/maven/central",
 		"QITS_NPM_REGISTRY_URL":     registry + "/artifacts/npm/npm/",
 		"QITS_NPM_PROXY_URL":        mirror + "/npm/npmjs/",
