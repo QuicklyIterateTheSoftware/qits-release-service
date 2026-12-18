@@ -10,6 +10,43 @@ import (
 	"time"
 )
 
+const approvalsOf = `-- name: ApprovalsOf :many
+select a.request_id, max(a.decided_at)::timestamptz as at
+from release_approval a
+join release_request r on r.id = a.request_id
+where a.request_id = any($1::text[])
+  and a.decision = 'APPROVED'
+  and (a.merged_sha = r.merged_sha or a.kind = 'REQUEST')
+group by a.request_id
+`
+
+type ApprovalsOfRow struct {
+	RequestID string
+	At        time.Time
+}
+
+// The newest APPROVED decision of each request (for the fold or the whole
+// request), for computing historical release approval waits (qits-4160).
+func (q *Queries) ApprovalsOf(ctx context.Context, ids []string) ([]ApprovalsOfRow, error) {
+	rows, err := q.db.Query(ctx, approvalsOf, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ApprovalsOfRow
+	for rows.Next() {
+		var i ApprovalsOfRow
+		if err := rows.Scan(&i.RequestID, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const busyStepsOf = `-- name: BusyStepsOf :many
 select request_id, coalesce(granted_at, started_at)::timestamptz as since, finished_at
 from release_step_run
@@ -206,6 +243,69 @@ func (q *Queries) QueueWaitsOf(ctx context.Context, ids []string) ([]QueueWaitsO
 	return items, nil
 }
 
+const recentFinalizedForTiming = `-- name: RecentFinalizedForTiming :many
+select t.id, t.repo_id, t.attempt_started_at, t.merged_at,
+       t.verdict_updated_at, t.approval_required
+from (
+  select r.id, r.repo_id, r.attempt_started_at, rel.merged_at,
+         v.updated_at as verdict_updated_at,
+         exists(select 1 from release_approval_requirement req
+                where req.request_id = r.id and req.sha = r.merged_sha) as approval_required,
+         row_number() over (partition by r.repo_id order by rel.merged_at desc, r.id desc) as rn
+  from release_request r
+  join release_release rel on rel.request_id = r.id and rel.fold_sha = r.merged_sha
+  left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
+  where r.repo_id = any($1::text[])
+    and r.state = 'FINALIZED'
+    and rel.merged_at is not null
+) t
+where t.rn <= $2::int
+`
+
+type RecentFinalizedForTimingParams struct {
+	RepoIds []string
+	PerRepo int32
+}
+
+type RecentFinalizedForTimingRow struct {
+	ID               string
+	RepoID           string
+	AttemptStartedAt time.Time
+	MergedAt         *time.Time
+	VerdictUpdatedAt *time.Time
+	ApprovalRequired bool
+}
+
+// The newest @per_repo finalized releases of each repository, with the
+// timestamps needed to compute each one's release time for historical p95
+// aggregation (qits-4160).
+func (q *Queries) RecentFinalizedForTiming(ctx context.Context, arg RecentFinalizedForTimingParams) ([]RecentFinalizedForTimingRow, error) {
+	rows, err := q.db.Query(ctx, recentFinalizedForTiming, arg.RepoIds, arg.PerRepo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentFinalizedForTimingRow
+	for rows.Next() {
+		var i RecentFinalizedForTimingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.AttemptStartedAt,
+			&i.MergedAt,
+			&i.VerdictUpdatedAt,
+			&i.ApprovalRequired,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const rerunsOf = `-- name: RerunsOf :many
 select request_id, max(at)::timestamptz as at from release_rerun
 where request_id = any($1::text[])
@@ -228,6 +328,58 @@ func (q *Queries) RerunsOf(ctx context.Context, ids []string) ([]RerunsOfRow, er
 	for rows.Next() {
 		var i RerunsOfRow
 		if err := rows.Scan(&i.RequestID, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const timingStepsOf = `-- name: TimingStepsOf :many
+select id, request_id, phase, step, state, granted_at, started_at, finished_at
+from release_step_run
+where request_id = any($1::text[])
+  and coalesce(granted_at, started_at) is not null
+  and state not in ('SUPERSEDED', 'SKIPPED')
+order by request_id, coalesce(started_at, granted_at), id
+`
+
+type TimingStepsOfRow struct {
+	ID         int64
+	RequestID  string
+	Phase      string
+	Step       string
+	State      string
+	GrantedAt  *time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+}
+
+// The step runs of the given requests that have started (granted or
+// started), in execution order, for per-step timing on in-progress
+// requests (qits-4160).
+func (q *Queries) TimingStepsOf(ctx context.Context, ids []string) ([]TimingStepsOfRow, error) {
+	rows, err := q.db.Query(ctx, timingStepsOf, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TimingStepsOfRow
+	for rows.Next() {
+		var i TimingStepsOfRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Phase,
+			&i.Step,
+			&i.State,
+			&i.GrantedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

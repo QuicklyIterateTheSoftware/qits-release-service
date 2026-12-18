@@ -55,6 +55,29 @@
       "attemptStartedAt": "2026-01-01T00:00:00Z",
       "attemptFinishedAt": null,
       "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": [
+          {
+            "stepRunId": 311,
+            "phase": "checkout",
+            "step": "checkout",
+            "state": "SUCCEEDED",
+            "durationSeconds": 30,
+            "startedAt": null
+          },
+          {
+            "stepRunId": 312,
+            "phase": "build",
+            "step": "npm test",
+            "state": "RUNNING",
+            "durationSeconds": null,
+            "startedAt": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
       "qualityGates": [],
       "buildVerdict": null,
       "approvalRequired": false,
@@ -172,6 +195,21 @@
       "attemptStartedAt": "2026-01-01T00:00:00Z",
       "attemptFinishedAt": null,
       "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": [
+          {
+            "stepRunId": 321,
+            "phase": "checkout",
+            "step": "checkout",
+            "state": "SUCCEEDED",
+            "durationSeconds": 40,
+            "startedAt": null
+          }
+        ]
+      },
       "qualityGates": [],
       "buildVerdict": null,
       "approvalRequired": false,
@@ -289,6 +327,12 @@
       "attemptStartedAt": "2026-01-01T00:00:00Z",
       "attemptFinishedAt": null,
       "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": null,
+        "steps": []
+      },
       "qualityGates": [],
       "buildVerdict": null,
       "approvalRequired": false,
@@ -386,6 +430,12 @@
       "attemptStartedAt": "2026-01-01T00:00:00Z",
       "attemptFinishedAt": null,
       "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": null,
+        "activeStartedAt": null,
+        "steps": []
+      },
       "qualityGates": [],
       "buildVerdict": null,
       "approvalRequired": false,

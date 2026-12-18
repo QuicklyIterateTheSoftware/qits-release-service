@@ -55,6 +55,12 @@
       "attemptStartedAt": "2026-01-01T00:00:00Z",
       "attemptFinishedAt": null,
       "releaseSeconds": null,
+      "p95ReleaseSeconds": 1800,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": []
+      },
       "qualityGates": [],
       "buildVerdict": null,
       "approvalRequired": false,
