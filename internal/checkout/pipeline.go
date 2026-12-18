@@ -462,11 +462,14 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	// until its runner applied the limit (qits-3945). Never shrink here: a
 	// command that ended gives its memory back (done), and another pending
 	// command on the same container or preparer may already have asked for
-	// more (qits-4151).
+	// more (qits-4151). Two commands that waited in one container each set
+	// its ask to their own figure on every pass, so no limit was applied
+	// long enough for either to start, and each resize woke the next pass
+	// at once (qits-4153: from 2026-12-18 04:00Z no release step ran).
 	if c.GrantedMB < want {
 		fixed := false
 		if c.RequestedMB < want {
-			grown, err := p.t.Resize(ctx, c.ID, want)
+			grown, err := p.resize(ctx, c, want)
 			var never *target.NeverFitsError
 			switch {
 			case errors.Is(err, target.ErrFixed):
@@ -833,10 +836,25 @@ func (p *pipeline) done(ctx context.Context, containerID, ref string) {
 	// once. A command that waits to grow this container asks again, behind
 	// every older ask (qits-3950).
 	if ok && had > 0 {
-		if _, err := p.t.Resize(ctx, containerID, left); err != nil && !errors.Is(err, target.ErrFixed) {
+		c, err := p.t.Get(ctx, containerID)
+		if err == nil {
+			_, err = p.resize(ctx, c, left)
+		}
+		if err != nil && !errors.Is(err, target.ErrFixed) && !errors.Is(err, target.ErrNotFound) {
 			p.s.log().Warn("a container's memory could not be given back; the barrier pass gives it back", "container", containerID, "error", err)
 		}
 	}
+}
+
+// resize asks for mb of release memory for c, unless c asks for mb
+// already: a resize that changes nothing is never sent (qits-4153). Each
+// one qits-system takes wakes every reader of its lease events, this
+// service's next pass too.
+func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (target.Container, error) {
+	if c.RequestedMB == mb {
+		return c, nil
+	}
+	return p.t.Resize(ctx, c.ID, mb)
 }
 
 // where finds the container a started command runs in: from memory, else
@@ -1203,7 +1221,7 @@ func (p *pipeline) preparers(ctx context.Context) {
 		}
 		p.mu.Unlock()
 		if c.RequestedMB > peak {
-			if _, err := p.t.Resize(ctx, c.ID, peak); err != nil && !errors.Is(err, target.ErrFixed) {
+			if _, err := p.resize(ctx, c, peak); err != nil && !errors.Is(err, target.ErrFixed) {
 				p.s.log().Warn("a preparer's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}
@@ -1330,7 +1348,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 			}
 		}
 		if c.RequestedMB > peak {
-			if _, err := p.t.Resize(ctx, c.ID, peak); err != nil {
+			if _, err := p.resize(ctx, c, peak); err != nil {
 				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}

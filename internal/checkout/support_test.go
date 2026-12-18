@@ -997,6 +997,21 @@ type brokenTarget struct {
 	// mirrorWaits, when set and true, refuses every command as a runner
 	// does while its node mirror is on but not routed (qits-3986).
 	mirrorWaits func() bool
+	// resized is every resize sent to the target, in order (qits-4153).
+	resized []resizeCall
+}
+
+// resizeCall is one resize sent to the target.
+type resizeCall struct {
+	id string
+	mb int
+}
+
+// resizes answers the resizes sent to the target so far.
+func (b *brokenTarget) resizes() []resizeCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.resized)
 }
 
 // breakNext makes the next n calls of method fail.
@@ -1086,6 +1101,9 @@ func (b *brokenTarget) Cancel(ctx context.Context, id, exec string) error {
 }
 
 func (b *brokenTarget) Resize(ctx context.Context, id string, mb int) (target.Container, error) {
+	b.mu.Lock()
+	b.resized = append(b.resized, resizeCall{id, mb})
+	b.mu.Unlock()
 	if err := b.err("Resize"); err != nil {
 		return target.Container{}, err
 	}

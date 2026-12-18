@@ -565,3 +565,94 @@ func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
 		t.Fatalf("expected resizes to be exercised")
 	}
 }
+
+// depsOf is a steps file whose dependency step, run in the request's
+// container, declares mb.
+func depsOf(mb int) string {
+	return fmt.Sprintf("dependencies:\n  - name: fetch\n    key: [deps.txt]\n    memory: %d\n    script: 'true'\n"+
+		"build:\n  - name: build\n    memory: 100\n    script: 'true'\n", mb)
+}
+
+// asksOf are the MB of the resizes sent for container id.
+func asksOf(calls []resizeCall, id string) []int {
+	var out []int
+	for _, c := range calls {
+		if c.id == id {
+			out = append(out, c.mb)
+		}
+	}
+	return out
+}
+
+// Two commands that wait for memory in one container never take turns
+// setting its ask to their own figure: the ask only grows, and pass after
+// pass sends no resize at all. Before, each waiting command set the ask
+// to its own figure on every pass, no limit was applied long enough for
+// either to start, and each resize woke the next pass at once (qits-4153:
+// from 2026-12-18 04:00Z no release step ran, and qits-release resized
+// its containers 3 times a second). Once nothing runs, the passes send no
+// resize either: the container already asks for what it holds.
+func TestCommandsWaitingInOneContainerDoNotResizeItInTurn(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	tgt.Capacity = 2500
+	f.repo.Commit("main", ".config/qits/release-steps.yml", depsOf(2100))
+	f.repo.Commit("ticket/qits-1", ".config/qits/release-steps.yml", depsOf(2200))
+	// The request's container waits for a target until both worktrees
+	// are checked out, so both dependency steps wait in it at once.
+	tgt.Queue = true
+	r := f.open(requests.Pending, "ticket/qits-1")
+	f.fold(r, requests.Folded, nil)
+	waits := func(what string) func() bool {
+		return func() bool {
+			for _, w := range f.view(r.ID).Worktrees {
+				if w.Kind == checkout.KindSource {
+					for _, kind := range []string{checkout.KindFold, checkout.KindSource} {
+						s := f.step(r.ID, kind, "fetch")
+						if s.State != checkout.StepLeased || !strings.Contains(detail(s.Detail), what) {
+							return false
+						}
+					}
+					return true
+				}
+			}
+			return false
+		}
+	}
+	f.until("both dependency steps wait for the container", waits("waits for a target"))
+	f.until("the preparer holds nothing", idle(tgt))
+	// 2000 MB free: neither dependency step fits.
+	tgt.Take(500)
+	tgt.Release()
+	f.until("both dependency steps wait for memory", waits("MB of release memory"))
+	cs := requestContainers(tgt)
+	if len(cs) != 1 {
+		t.Fatalf("request containers: %+v", cs)
+	}
+	id := cs[0].ID
+	before := len(asksOf(f.broken.resizes(), id))
+	for range 10 {
+		f.pass()
+	}
+	asks := asksOf(f.broken.resizes(), id)
+	if len(asks) != before || len(asks) > 2 {
+		t.Fatalf("the waiting commands resized their container %d times, %d of them in 10 passes: %v",
+			len(asks), len(asks)-before, asks)
+	}
+	for i := 1; i < len(asks); i++ {
+		if asks[i] < asks[i-1] {
+			t.Fatalf("a waiting command lowered its container's ask: %v", asks)
+		}
+	}
+
+	tgt.Take(-500)
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	f.until("every container gives its memory back", idle(tgt))
+	sent := len(f.broken.resizes())
+	for range 5 {
+		f.pass()
+	}
+	if calls := f.broken.resizes(); len(calls) != sent {
+		t.Fatalf("passes over containers that hold what they ask resized them: %v", calls[sent:])
+	}
+}
