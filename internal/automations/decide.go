@@ -419,22 +419,17 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	if err != nil {
 		return nil, nil, err
 	}
-	// The streak counts automation-only folds under one ask: a fold whose
-	// bump ran another list than this fold's moved because qits-maintenance
+	// The streak counts automation-only folds under one ask: a fold decided
+	// under another list than this fold's moved because qits-maintenance
 	// asked again, not because the output does not settle, and ends it
-	// (qits-3938).
+	// (qits-3938). The list is the one the fold kept at its decision, not its
+	// bump row's: a newer ask rewrites that row (qits-3933), and the fold
+	// then read as decided under the newer list (qits-4154).
 	streak := 0
 	if automationOnly {
 		streak = 1
 		for _, f := range folds {
-			if !f.AutomationOnly {
-				break
-			}
-			ran, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: f.Sha, Kind: "dependency-bump"})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return nil, nil, err
-			}
-			if !sameAsk(ran.Changes, facts.bump) {
+			if !f.AutomationOnly || !sameAsk(f.Ask, facts.bump) {
 				break
 			}
 			streak++
@@ -454,7 +449,7 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		}
 		carried := ""
 		if ok && hasPrev && !revisit {
-			carried = s.carries(ctx, q, r, prev.Sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
+			carried = s.carries(ctx, q, r, prev.Sha, sha, kind, changed, union(kind.Stage == StageDerived), facts.bump)
 		}
 		switch {
 		case !ok:
@@ -496,7 +491,8 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	if hasPrev {
 		prevSha = &prev.Sha
 	}
-	fold := store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha, AutomationOnly: automationOnly, DecidedAt: at}
+	fold := store.InsertAutomationFoldParams{RequestID: r.ID, Sha: sha, PreviousSha: prevSha, AutomationOnly: automationOnly, DecidedAt: at,
+		Ask: facts.bump}
 	if revisit {
 		// The newest decision again: the request is decided once more only
 		// when it comes back to another fold.
@@ -535,13 +531,22 @@ func (s *Service) stillFresh(ctx context.Context, q *store.Queries, r store.Rele
 // every changed path is the automations' own output. The dependency bump
 // carries only when the request's ask is the list it ran with there: a
 // newer ask runs it again (qits-3933).
-func (s *Service) carries(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev string, k Kind, changed, union []string, bump []byte) string {
+//
+// The paths of the kind's own commit, which this fold (sha) took in, are no
+// changed input of it (qits-4154): its run made them from the inputs it
+// read, and a run again makes them again. golden-recordings read
+// **/*.json, which matches their own pacts/*.json: they ran once more at
+// the fold of their own commit, and the breaker failed them there.
+func (s *Service) carries(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev, sha string, k Kind, changed, union []string, bump []byte) string {
 	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
 	if err != nil || was.State != Fresh && was.State != Committed {
 		return ""
 	}
 	if k.Name == "dependency-bump" && !SameChanges(was.Changes, bump) {
 		return ""
+	}
+	if was.State == Committed && was.FoldedSha != nil && *was.FoldedSha == sha {
+		changed = slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return slices.Contains(was.Paths, p) })
 	}
 	if k.Inputs != nil {
 		if touched(changed, k.Inputs) {

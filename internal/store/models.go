@@ -86,6 +86,7 @@ type ReleaseAutomationFold struct {
 	PreviousSha    *string
 	AutomationOnly bool
 	DecidedAt      time.Time
+	Ask            []byte
 }
 
 type ReleaseAutomationWaiver struct {

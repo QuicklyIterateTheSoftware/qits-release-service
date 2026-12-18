@@ -520,8 +520,10 @@ as steps of the request.
 - **Decided per fold.** For each new fold the service decides every kind (`release_automation`):
   not applicable, deferred (QA checks it), carried over from the last fold (Java's rule: it was
   fresh or committed there and the fold changed none of its inputs, or only automation output), or
-  owed a run. The derived kinds wait for the source kinds. Three automation-only folds in a row fail
-  the kinds that keep changing (Java's breaker).
+  owed a run. A kind's own commit, which the fold took in, is no changed input of it (qits-4154).
+  The derived kinds wait for the source kinds. Three automation-only folds in a row under one bump
+  list fail the kinds that keep changing (Java's breaker). Each fold keeps the list it was decided
+  under (`release_automation_fold.ask`): a newer ask rewrites the bump row, never that record.
 - **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
   fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
   still adds nothing, the gates withdraw the request with that reason, before any build and
