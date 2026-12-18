@@ -198,4 +198,22 @@ func TestHistoricalP95AndLiveTiming(t *testing.T) {
 	if pausedA.Timing.ActiveStartedAt != nil {
 		t.Fatalf("paused activeStartedAt=%v, want nil", *pausedA.Timing.ActiveStartedAt)
 	}
+
+	// Faulty historical releases marked timing_valid = false are excluded from
+	// both p95ReleaseSeconds and releaseSeconds.
+	exec(`update release_request set timing_valid = false where id = '2'`)
+	afterInvalid, err := s.Get(ctx, "repo-a", "open-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterInvalid.P95ReleaseSeconds == nil || *afterInvalid.P95ReleaseSeconds != 100 {
+		t.Fatalf("p95 after excluding id=2: %v, want 100", afterInvalid.P95ReleaseSeconds)
+	}
+	invalidRow, err := s.Get(ctx, "repo-a", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invalidRow.ReleaseSeconds != nil {
+		t.Fatalf("invalid row releaseSeconds=%d, want nil", *invalidRow.ReleaseSeconds)
+	}
 }

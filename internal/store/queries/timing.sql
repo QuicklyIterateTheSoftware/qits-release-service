@@ -85,6 +85,7 @@ from (
   left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
   where r.repo_id = any(@repo_ids::text[])
     and r.state = 'FINALIZED'
+    and r.timing_valid
     and rel.merged_at is not null
 ) t
 where t.rn <= @per_repo::int;

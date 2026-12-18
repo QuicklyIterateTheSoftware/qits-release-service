@@ -257,6 +257,7 @@ from (
   left join release_build_verdict v on v.request_id = r.id and v.sha = r.merged_sha
   where r.repo_id = any($1::text[])
     and r.state = 'FINALIZED'
+    and r.timing_valid
     and rel.merged_at is not null
 ) t
 where t.rn <= $2::int

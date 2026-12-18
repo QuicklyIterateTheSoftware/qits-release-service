@@ -585,7 +585,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if err := s.pipelineView(ctx, q, r, rel, &v, askDeploy); err != nil {
 			return nil, err
 		}
-		v.ReleaseSeconds = releaseSeconds(v, timing)
+		if r.TimingValid {
+			v.ReleaseSeconds = releaseSeconds(v, timing)
+		}
 		v.P95ReleaseSeconds = p95ByRepo[r.RepoID]
 		v.Timing = liveTiming(v, timing, clock)
 		sum, live := places[r.ID]

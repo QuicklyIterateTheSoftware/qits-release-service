@@ -243,6 +243,7 @@ type ReleaseRequest struct {
 	AttemptFinishedAt *time.Time
 	StateSince        time.Time
 	StalledAt         *time.Time
+	TimingValid       bool
 }
 
 type ReleaseRequestFold struct {
