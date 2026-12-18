@@ -120,6 +120,11 @@ type Archetype struct {
 	Source   string
 	Defaults Defaults
 	Steps    map[Phase][]Step
+	// MemoryProbe (memory-probe:) is whether a step of the archetype probes
+	// downward for its memory by default (qits-4007): a step whose peak
+	// tracks its limit asks for less now and then, to learn whether it
+	// fits. A repository's release.yml says otherwise with memory: {probe:}.
+	MemoryProbe bool
 }
 
 // StepRef names a step: <phase>/<name>.

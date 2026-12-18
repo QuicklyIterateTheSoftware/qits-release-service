@@ -52,6 +52,14 @@ const (
 	// learnRoundMB rounds a learned figure up, so a step's figure does not
 	// move by a few MB between runs.
 	learnRoundMB = 64
+	// LimitBoundPercent is how much of its limit a clean command's peak
+	// reaches for it to be limit-bound (qits-4007): its peak tracks the
+	// limit it ran under (a JVM sizes its heap from it), so it says nothing
+	// of what the step needs below that limit.
+	LimitBoundPercent = 90
+	// ProbePercent is the share of its limit a probe asks for (qits-4007),
+	// rounded up to learnRoundMB.
+	ProbePercent = 80
 )
 
 // Learned is the memory, in MB, a step that declares declared MB asks for,
@@ -63,32 +71,83 @@ const (
 // the newest LearnRaiseRuns counts as a peak of its own, which no
 // percentile leaves out either; at any age it is never a sample.
 func Learned(declared int, history []store.ListStepMemoryRow) int {
+	mb, _ := LearnedWith(declared, history, false)
+	return mb
+}
+
+// LearnedWith is Learned for a step whose plan probes downward for its
+// memory (probe, qits-4007), or does not; without the probe it answers
+// what Learned answers. With it, a clean command teaches no more than its
+// limit when it is limit-bound or a probe (it proved that limit was
+// enough), and a clean probe caps every older clean command likewise: the
+// commands before it ran under more, and a limit-bound one's peak tracked
+// that. A step whose figure is the limit of its newest clean limit-bound
+// command then asks a probe figure (probing true): ProbePercent of that
+// limit, when no probe ran among its newest LearnWindow commands (a probe
+// that ran out of memory forbids another while it is among them, and one
+// that exited 0 is a sample like any other) and no kill or raise holds its
+// figure up. A probe that runs out of memory runs again at its declared
+// figure, as any command under a learned one does (underLearned).
+func LearnedWith(declared int, history []store.ListStepMemoryRow, probe bool) (mb int, probing bool) {
 	if declared <= 0 {
-		return declared
+		return declared, false
 	}
-	var peaks []int
-	floor := 0
+	// Each clean command's sample is its peak with the margin, rounded up:
+	// that transform keeps the order of the peaks, so its percentile is
+	// what the percentile of the peaks was, with the margin and rounded up.
+	var samples []int
+	// capMB is the smallest limit of a newer clean probe; bound the limit
+	// of the newest clean limit-bound command.
+	floor, capMB, bound := 0, 0, 0
+	probed := false
 	for i, h := range history {
 		if i >= LearnWindow {
 			break
 		}
+		probed = probed || h.Probe
 		switch {
 		case h.Raise:
 			if i < LearnRaiseRuns {
 				floor = max(floor, int(h.PeakMb))
 			}
 		case !h.OomKilled:
-			peaks = append(peaks, int(h.PeakMb))
+			sample := roundUp(withMargin(int(h.PeakMb)))
+			if probe {
+				limitBound := int(h.PeakMb)*100 >= int(h.LimitMb)*LimitBoundPercent
+				if limitBound && bound == 0 {
+					bound = int(h.LimitMb)
+				}
+				if limitBound || h.Probe {
+					sample = min(sample, int(h.LimitMb))
+				}
+				if capMB > 0 {
+					sample = min(sample, capMB)
+				}
+				if h.Probe && (capMB == 0 || int(h.LimitMb) < capMB) {
+					capMB = int(h.LimitMb)
+				}
+			}
+			samples = append(samples, sample)
 		case i < LearnRaiseRuns:
 			floor = max(floor, int(h.PeakMb), withMargin(int(h.LimitMb)))
 		}
 	}
-	if len(peaks) < LearnMinRuns {
-		return declared
+	if len(samples) < LearnMinRuns {
+		return declared, false
 	}
-	slices.Sort(peaks)
-	rank := (len(peaks)*LearnPercentile + 99) / 100
-	return min(declared, roundUp(withMargin(max(peaks[rank-1], floor))))
+	slices.Sort(samples)
+	rank := (len(samples)*LearnPercentile + 99) / 100
+	if floor > 0 {
+		floor = roundUp(withMargin(floor))
+	}
+	mb = min(declared, max(samples[rank-1], floor))
+	if !probe || probed || floor > 0 || bound == 0 || mb != bound {
+		return mb, false
+	}
+	if at := roundUp((bound*ProbePercent + 99) / 100); at < mb {
+		return at, true
+	}
+	return mb, false
 }
 
 func withMargin(mb int) int {
@@ -101,8 +160,11 @@ func roundUp(mb int) int {
 
 // sized answers the memory run asks for when its step declares declared
 // MB, and records the declared figure on run. A run that was OOM-killed
-// under a learned figure asks for its declared one.
-func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.ReleaseStepRun, declared int) (int, error) {
+// under a learned figure asks for its declared one. probe says whether the
+// plan of run's commit probes downward (qits-4007): a run that asks a
+// probe figure says so on itself (memory_probe), so learn records its
+// command as a probe whatever the history holds by then.
+func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.ReleaseStepRun, declared int, probe bool) (int, error) {
 	if run.MemoryDeclaredMb == nil || int(*run.MemoryDeclaredMb) != declared {
 		n := int32(declared)
 		if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
@@ -112,14 +174,35 @@ func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.
 		run.MemoryDeclaredMb = &n
 	}
 	if run.MemoryRetries > 0 {
-		return declared, nil
+		return declared, s.probing(ctx, run, false)
 	}
 	history, err := s.queries().ListStepMemory(ctx, store.ListStepMemoryParams{
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner, Limit: LearnWindow})
 	if err != nil {
 		return 0, err
 	}
-	return Learned(declared, history), nil
+	mb, probing := LearnedWith(declared, history, probe)
+	return mb, s.probing(ctx, run, probing)
+}
+
+// probing records on run whether it asks a probe figure (qits-4007).
+func (s *Service) probing(ctx context.Context, run *store.ReleaseStepRun, probe bool) error {
+	if run.MemoryProbe == probe {
+		return nil
+	}
+	if err := s.queries().SetStepMemoryProbe(ctx, store.SetStepMemoryProbeParams{ID: run.ID, MemoryProbe: probe}); err != nil {
+		return err
+	}
+	run.MemoryProbe = probe
+	return nil
+}
+
+// memoryProbe says whether the plan of r's repository at sha probes
+// downward for its steps' memory (qits-4007). A plan that cannot be read
+// probes nothing: the step asks what it learned, as without the probe.
+func (s *Service) memoryProbe(ctx context.Context, r store.ReleaseRequest, sha string) bool {
+	plan, err := s.planOf(ctx, r, sha)
+	return err == nil && plan.MemoryProbe
 }
 
 // underLearned says whether run ran under less memory than its step
@@ -132,7 +215,8 @@ func underLearned(run store.ReleaseStepRun) bool {
 // learn records what run's command used: its peak, read from the last
 // line of its log (Measured), and whether it ran out of memory, or whether
 // it is a raise (qits-4034: it ran again at its declared figure after it
-// ran out of memory under a learned one, and exited 0). A command with no
+// ran out of memory under a learned one, and exited 0), or a probe
+// (qits-4007: sized marked the run, and it has not run again since). A command with no
 // peak line that did not run out teaches nothing; the caller asks only for
 // a command that exited 0 or ran out of memory (qits-4007: a command that
 // failed early, superseded or broken, used less than the step needs).
@@ -142,7 +226,8 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 	}
 	return recordPeak(ctx, s.queries(), store.InsertStepMemoryParams{
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner,
-		LimitMb: int32(commandMB(int(*run.MemoryMb))), StepRunID: &run.ID, Raise: raise}, log, oomKilled)
+		LimitMb: int32(commandMB(int(*run.MemoryMb))), StepRunID: &run.ID, Raise: raise,
+		Probe: run.MemoryProbe && run.MemoryRetries == 0 && !raise}, log, oomKilled)
 }
 
 // recordPeak records one measured command under p's step, which ran under

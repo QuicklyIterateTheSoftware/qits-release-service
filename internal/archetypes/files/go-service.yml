@@ -6,6 +6,8 @@
 # docs/release-dsl.md describes the format. Memory figures and their evidence are in the comment
 # above each build and publish step.
 archetype: go-service
+# qits-4007: a Go step's peak may track its limit; it probes downward for its memory.
+memory-probe: true
 
 dependencies:
   - name: frontend packages

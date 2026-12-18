@@ -50,7 +50,7 @@ func ParseArchetype(source, name string, content []byte) (Archetype, error) {
 		return Archetype{}, err
 	}
 	a := Archetype{Source: source, Steps: map[Phase][]Step{}}
-	allowed := []string{"archetype", "defaults", "checkout", "dependencies", "build", "publish"}
+	allowed := []string{"archetype", "defaults", "memory-probe", "checkout", "dependencies", "build", "publish"}
 	err = eachKey(source, root, allowed, func(key string, k, v *yaml.Node) error {
 		switch key {
 		case "archetype":
@@ -68,6 +68,12 @@ func ParseArchetype(source, name string, content []byte) (Archetype, error) {
 				return err
 			}
 			a.Defaults = d
+		case "memory-probe":
+			p, err := boolean(source, v, "memory-probe")
+			if err != nil {
+				return err
+			}
+			a.MemoryProbe = p
 		default:
 			steps, err := parseSteps(source, Phase(key), v, false)
 			if err != nil {

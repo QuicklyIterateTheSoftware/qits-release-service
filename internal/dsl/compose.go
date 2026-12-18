@@ -20,6 +20,10 @@ const (
 type Plan struct {
 	// Archetype is the archetype composed, "" for none.
 	Archetype string
+	// MemoryProbe is whether the plan's steps probe downward for their
+	// memory (qits-4007): release.yml's memory: {probe:}, else the
+	// archetype's memory-probe:, else off.
+	MemoryProbe bool
 	// Phases in the order of Phases; each holds at least the platform's
 	// steps.
 	Phases []PlanPhase
@@ -99,6 +103,9 @@ type Inputs struct {
 	HasDaemonSbom bool
 	DaemonSbomDir string
 	HasOciMaven   bool
+	// MemoryProbe is release.yml's memory: {probe:}; nil when it says
+	// nothing, and the archetype decides (qits-4007).
+	MemoryProbe *bool
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -109,6 +116,10 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	if arch != nil {
 		plan.Archetype = arch.Name
 		defaults = arch.Defaults
+		plan.MemoryProbe = arch.MemoryProbe
+	}
+	if in.MemoryProbe != nil {
+		plan.MemoryProbe = *in.MemoryProbe
 	}
 	declared := map[Phase][]PlanStep{}
 	for _, phase := range Phases {

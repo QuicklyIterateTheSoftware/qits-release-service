@@ -72,6 +72,6 @@ func Plan(release, overrides []byte, coverageGate bool) (dsl.Plan, error) {
 	return dsl.Compose(arch, over, dsl.Inputs{
 		GoldenMasters: facts.GoldenMasters, GoldenMastersFrom: facts.GoldenMastersFrom, CoverageGate: coverageGate,
 		RoutesFrom: facts.RoutesFrom, HasSourcemaps: facts.HasSourcemaps, HasDaemon: facts.HasDaemon, HasDaemonSbom: facts.HasDaemonSbom,
-		DaemonSbomDir: facts.DaemonSbomDir, HasOciMaven: facts.HasOciMaven,
+		DaemonSbomDir: facts.DaemonSbomDir, HasOciMaven: facts.HasOciMaven, MemoryProbe: facts.MemoryProbe,
 	})
 }

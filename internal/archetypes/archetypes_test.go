@@ -486,3 +486,40 @@ func TestOciWithMavenArtifactAddsPublishOciJarsStep(t *testing.T) {
 		t.Fatalf("bash -n: %v\n%s", err, out)
 	}
 }
+
+// qits-4007: the memory probe is on for the Go archetypes and off for every
+// other one (owner decision: Java as it was); a repository's release.yml
+// says otherwise with memory: {probe:}.
+func TestTheMemoryProbeIsOnForTheGoArchetypesOnly(t *testing.T) {
+	for _, name := range Names() {
+		plan, err := Plan([]byte("archetype: "+name+"\n"), nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := name == "go-service" || name == "go-library"; plan.MemoryProbe != want {
+			t.Errorf("%s: memory probe %v, want %v", name, plan.MemoryProbe, want)
+		}
+	}
+	for _, c := range []struct {
+		release string
+		want    bool
+	}{
+		{"archetype: go-service\nmemory: { probe: false }\n", false},
+		{"archetype: go-library\nmemory:\n  probe: false\n", false},
+		{"archetype: java-service\nmemory: { probe: true }\n", true},
+		{"archetype: go-service\nmemory: { probe: true }\n", true},
+		{"memory: { probe: true }\n", true},
+	} {
+		overrides := []byte(nil)
+		if !strings.Contains(c.release, "archetype:") {
+			overrides = []byte("build:\n  - name: b\n    memory: 100\n    script: make\n")
+		}
+		plan, err := Plan([]byte(c.release), overrides, false)
+		if err != nil {
+			t.Fatalf("%q: %v", c.release, err)
+		}
+		if plan.MemoryProbe != c.want {
+			t.Errorf("%q: memory probe %v, want %v", c.release, plan.MemoryProbe, c.want)
+		}
+	}
+}

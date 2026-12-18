@@ -10,8 +10,8 @@ import (
 )
 
 const insertStepMemory = `-- name: InsertStepMemory :exec
-insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id, raise)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id, raise, probe)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertStepMemoryParams struct {
@@ -24,10 +24,12 @@ type InsertStepMemoryParams struct {
 	OomKilled bool
 	StepRunID *int64
 	Raise     bool
+	Probe     bool
 }
 
 // One measured command of a step (qits-3958); raise marks the run again at
-// its declared figure after it ran out of memory (qits-4034).
+// its declared figure after it ran out of memory (qits-4034); probe marks a
+// run at a probe figure (qits-4007).
 func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryParams) error {
 	_, err := q.db.Exec(ctx, insertStepMemory,
 		arg.RepoID,
@@ -39,12 +41,13 @@ func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryPara
 		arg.OomKilled,
 		arg.StepRunID,
 		arg.Raise,
+		arg.Probe,
 	)
 	return err
 }
 
 const listStepMemory = `-- name: ListStepMemory :many
-select peak_mb, limit_mb, oom_killed, raise from release_step_memory
+select peak_mb, limit_mb, oom_killed, raise, probe from release_step_memory
 where repo_id = $1 and phase = $2 and step = $3 and owner = $4
 order by id desc
 limit $5
@@ -63,6 +66,7 @@ type ListStepMemoryRow struct {
 	LimitMb   int32
 	OomKilled bool
 	Raise     bool
+	Probe     bool
 }
 
 // A step's newest measured commands, newest first.
@@ -86,6 +90,7 @@ func (q *Queries) ListStepMemory(ctx context.Context, arg ListStepMemoryParams) 
 			&i.LimitMb,
 			&i.OomKilled,
 			&i.Raise,
+			&i.Probe,
 		); err != nil {
 			return nil, err
 		}
@@ -109,6 +114,21 @@ type SetStepBorrowRetriesParams struct {
 // How often the step ran again because its container lacked what its store borrows (qits-4030).
 func (q *Queries) SetStepBorrowRetries(ctx context.Context, arg SetStepBorrowRetriesParams) error {
 	_, err := q.db.Exec(ctx, setStepBorrowRetries, arg.ID, arg.BorrowRetries)
+	return err
+}
+
+const setStepMemoryProbe = `-- name: SetStepMemoryProbe :exec
+update release_step_run set memory_probe = $2 where id = $1
+`
+
+type SetStepMemoryProbeParams struct {
+	ID          int64
+	MemoryProbe bool
+}
+
+// Whether the step asks a probe figure, below what it learned (qits-4007).
+func (q *Queries) SetStepMemoryProbe(ctx context.Context, arg SetStepMemoryProbeParams) error {
+	_, err := q.db.Exec(ctx, setStepMemoryProbe, arg.ID, arg.MemoryProbe)
 	return err
 }
 

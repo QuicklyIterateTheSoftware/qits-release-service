@@ -448,7 +448,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// like any other. One known to take the shared builder asks its
 		// declared figure, as nothing measures it there.
 		declared := commandMB(l.MemoryMB)
-		mb, err := s.sized(ctx, r, &run, declared)
+		mb, err := s.sized(ctx, r, &run, declared, s.memoryProbe(ctx, r, run.Sha))
 		if err != nil {
 			return err
 		}

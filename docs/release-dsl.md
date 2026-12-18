@@ -13,7 +13,7 @@ How qits-release describes a release: its phases, the steps in each, and the mem
   that replace or add to the archetype's. It is optional.
 
 qits-ci is retired, and qits-release is the only reader of `release.yml`. It reads `archetype:`,
-`artifacts:` and `contracts:` there. It refuses `release-request:`, `release:` and `build:` at
+`artifacts:`, `contracts:` and `memory:` there. It refuses `release-request:`, `release:` and `build:` at
 planning, naming each one it finds, because nothing runs those slots; the refusal holds whether or
 not the repository has a `release-steps.yml`. A repository's own steps go in `release-steps.yml`.
 
@@ -41,6 +41,7 @@ defaults:                      # optional
   image: qits/build-images/ci-slot:latest
   user: build
   timeout: 1800                # seconds
+memory-probe: true             # an archetype only, optional: the memory probe (qits-4007)
 checkout:     [ <step>, … ]
 dependencies: [ <step>, … ]
 build:        [ <step>, … ]
@@ -248,6 +249,17 @@ answer 401 to a step with no token.
 - A build or publish step leases its `memory:`. Its container limit is the same figure.
 - A repository changes a figure in `release-steps.yml` (`memory: { build/build and test: 8000 }`)
   or by replacing the step. A replacing step without `memory:` keeps the archetype's figure.
+- **The memory probe** (qits-4007). A step asks for what it learned it needs (README, "Learned
+  memory"). A step whose peak tracks the limit it runs under (a JVM sizes its heap from it) never
+  learns it fits in less. With the probe on, a clean run whose peak reaches 90% of its limit
+  (limit-bound) teaches no more than that limit; when the step's figure is the limit of its newest
+  limit-bound run and no probe ran among its last 10 runs (and no kill or raise holds its figure
+  up), it asks 80% of that limit, rounded up to 64 MB. A probe that exits 0 is a sample like any
+  other, so the step then holds the probe figure; one that runs out of memory runs once more at
+  the declared figure, charged to no attempt, and no probe runs while it is among the last 10.
+  An archetype turns it on with `memory-probe: true`: `go-service` and `go-library` do, every
+  other archetype is off. A repository says otherwise in `release.yml` with
+  `memory: { probe: true }` or `memory: { probe: false }`; `memory:` takes no other key.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
   Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
   OWED in the build phase (see "Image builds" below).
