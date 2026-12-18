@@ -43,6 +43,9 @@ func capOf(name string) int64 {
 	switch path.Ext(name) {
 	case ".jar", ".tgz", ".zip", ".bin":
 		return 512 << 20
+	case ".apk":
+		// The apk store's default QITS_ARTIFACTS_APK_MAX_SIZE.
+		return 256 << 20
 	case ".pom":
 		return 4 << 20
 	case ".mod":
@@ -206,6 +209,8 @@ func checkArtifact(a Artifact, m Manifest, read map[string][]byte) (string, erro
 		return checkDaemon(a, read)
 	case TypeDocs:
 		return checkDocs(a, read)
+	case TypeApk:
+		return checkApk(a, read)
 	}
 	return "", fmt.Errorf("the type %q is not published", a.Type)
 }

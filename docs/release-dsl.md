@@ -675,7 +675,8 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
    writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:
    `<path>/target/<artifactId>-<version>.jar`, `<path>/pom.xml`), `aN.tgz` (npm:
    `<path>/<name without @, / as ->-<version>.tgz`), `aN.zip`/`aN.mod`/`aN.info` (Go: the module
-   zip it builds from the files the manifest lists), and `aN.sbom.json`.
+   zip it builds from the files the manifest lists), `aN.apk` (apk: the file `path` names), and
+   `aN.sbom.json`.
 3. **`publish artifacts`** (internal/publish, a `qits:ci-run` token with the request's repository
    claim and a lifetime): in this order, so the token is never beside anything read from the volume:
    - it runs the check as a child of its own with a cleared environment (no token). The check
@@ -686,7 +687,7 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
      stamped version; the tarball holds only `package/` files and its `package.json` names the
      package at the version, not private; the Go zip holds only `<module>@<go version>/` files,
      exactly the manifest's, its `go.mod` declares the module and equals the `.mod`, and the
-     `.info` names the Go version. It computes the qits CLI's content hash and copies what passed
+     `.info` names the Go version; an APK is a zip that holds `AndroidManifest.xml`. It computes the qits CLI's content hash and copies what passed
      into a 0700 directory in the container's `/tmp`.
    - with the token, it reads only those copies, holds each to the SHA-256 the check answered, and
      sends the bytes as `qits artifacts publish` does. Before each upload it runs the CLI's
@@ -740,6 +741,39 @@ the volume is not read. An image, `contracts:` (golden masters, pacts), `docs`/`
 the reason on the request (`release.publishState`, `release.publishDetail`). The step calls
 qits-artifacts' APIs itself rather than run the qits CLI: the CLI would read the worktree with the
 token in its environment, and this binary comes from the tools image, not from the volume.
+
+### APKs (`type: apk`)
+
+qits-4177, epic qits-2397. A signed Android APK goes to qits-artifacts' apk store, from which
+qits-public serves the newest version anonymously:
+
+```yaml
+artifacts:
+  - type: apk
+    name: qits-landing-kotlinapp          # the store's name: [a-z0-9][a-z0-9._-]{0,63}
+    path: app/build/outputs/apk/release/app-release.apk   # the signed APK the sign step leaves
+```
+
+- `path` is required and names the `.apk` file in the release worktree (not a directory). The
+  entry takes no `publish:` (every release publishes it, as a daemon), no `sbom:` (none is
+  required), no `link:` or `include:`; any of them refuses the file.
+- `stage artifacts` copies the file as `aN.apk` (cap 256 MiB, the store's default size limit);
+  the check holds it to be a zip with an `AndroidManifest.xml`. Its content hash is its SHA-256.
+- `publish artifacts` sends `HEAD /artifacts/apk/<name>/<version>` first. A version the store holds
+  (200) is not uploaded again (`present`); with other bytes than this release's it stops the
+  release, unless this release's own record says an earlier attempt stored them (as a daemon).
+- Otherwise it `PUT`s the bytes to the same path with two headers the store requires:
+  - `X-Artifacts-Apk-Version-Code`: the APK's `versionCode`. The step reads
+    `QITS_APK_VERSION_CODE` when its environment sets it, and otherwise computes the same value
+    the android-app archetype stamps: whole minutes from 2026-01-01T00:00Z to the UTC time the
+    release version `YYYY.MMDD.HHMMSS` names (`internal/apkversion`, `FromCalver`;
+    `2026.1218.162526` is 506425). The platform passes no variable from an archetype step to
+    this step, so in practice the archetype must stamp the APK with that same computation.
+  - `X-Artifacts-Apk-Certificate-Sha256`: the signing certificate's SHA-256, from the
+    `Signer #1 certificate SHA-256 digest:` line of `apksigner verify --print-certs` on the
+    checked copy. apksigner (the tools image's build-tools, on the step's `PATH`) runs with
+    `PATH`, `JAVA_HOME` and `LANG` only, never the token. A missing apksigner, an APK that does
+    not verify (unsigned) or one with more than one signer fails the step; nothing is uploaded.
 
 ## Image builds
 

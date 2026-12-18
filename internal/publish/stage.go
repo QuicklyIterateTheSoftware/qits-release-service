@@ -114,6 +114,8 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 			out[a.ID+".bin"], err = stageDaemon(wt, a)
 		case TypeDocs:
 			out[a.ID+".tgz"], err = stageDocs(wt, a)
+		case TypeApk:
+			out[a.ID+".apk"], err = readRegular(wt, a.Path, capOf(".apk"))
 		}
 		if err == nil && a.Sbom != "" {
 			out[a.ID+".sbom.json"], err = readRegular(wt, a.Sbom, capOf(".sbom.json"))
@@ -225,7 +227,7 @@ func ParseStaged(log string) (Staged, bool) {
 	return Staged{}, false
 }
 
-var stagedName = regexp.MustCompile(`^(a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|bin|sbom\.json)|cdocs\.tgz)$`)
+var stagedName = regexp.MustCompile(`^(a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|bin|apk|sbom\.json)|cdocs\.tgz)$`)
 
 // stagedOf reads and checks a Staged document.
 func stagedOf(raw string) (Staged, error) {

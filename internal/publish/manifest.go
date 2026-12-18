@@ -41,6 +41,9 @@ const (
 	TypeGo     = "go"
 	TypeDaemon = "daemon"
 	TypeDocs   = "docs"
+	// TypeApk is a signed Android APK (epic qits-2397): release.yml's
+	// {type: apk, name, path}, path the APK file in the release worktree.
+	TypeApk = "apk"
 )
 
 // Docs kinds staged by the platform.
@@ -160,6 +163,8 @@ func FilesOf(a Artifact) []string {
 		out = []string{a.ID + ".bin"}
 	case TypeDocs:
 		out = []string{a.ID + ".tgz"}
+	case TypeApk:
+		out = []string{a.ID + ".apk"}
 	}
 	if a.Sbom != "" || a.hasGeneratedSbom() {
 		out = append(out, a.ID+".sbom.json")
@@ -181,6 +186,9 @@ var (
 	daemonRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	docsRule    = regexp.MustCompile(`^@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$`)
 	domainRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[a-z0-9]$`)
+	// apkRule is the apk store's name grammar (qits-artifacts' apk
+	// nameGrammar): the daemon's, at most 64 characters.
+	apkRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
 // cleanPath says whether p is a clean path inside the worktree ("." is
@@ -236,6 +244,20 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			blocked = append(blocked, Blocked{a.Type, a.Name, ImageBlocked})
 			continue
 		case TypeMaven, TypeNpm, TypeGo, TypeDaemon:
+		case TypeApk:
+			// The signed APK file the archetype's sign step leaves: a
+			// file, named, never the worktree; no SBOM and no publish:
+			// (every release publishes it, as a daemon).
+			switch {
+			case text(e["path"]) == "" || a.Path == "." || !strings.HasSuffix(a.Path, ".apk"):
+				return m, nil, fmt.Errorf("release.yml's apk artifact %s names no APK file: write path: <the signed .apk in the worktree>", a.Name)
+			case e["publish"] != nil:
+				return m, nil, fmt.Errorf("release.yml's apk artifact %s cannot declare publish: (every release publishes it)", a.Name)
+			case e["sbom"] != nil:
+				return m, nil, fmt.Errorf("release.yml's apk artifact %s cannot declare sbom:", a.Name)
+			case e["link"] != nil || e["include"] != nil:
+				return m, nil, fmt.Errorf("release.yml's apk artifact %s cannot declare link: or include:", a.Name)
+			}
 		case TypeDocs:
 			if !docsRule.MatchString(a.Name) {
 				blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
@@ -285,7 +307,7 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		}
 		switch publish := text(e["publish"]); publish {
 		case "", "if-changed":
-			if a.Type != TypeDaemon && !(a.Type == TypeDocs && a.DocsKind == DocsKindDir) {
+			if a.Type != TypeDaemon && a.Type != TypeApk && !(a.Type == TypeDocs && a.DocsKind == DocsKindDir) {
 				a.IfChanged = true
 			}
 		case "always":
@@ -315,6 +337,8 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			a.Module = "qits." + domain + "/" + a.Name
 		case TypeDaemon:
 			ok = daemonRule.MatchString(a.Name)
+		case TypeApk:
+			ok = apkRule.MatchString(a.Name)
 		case TypeDocs:
 			ok = docsRule.MatchString(a.Name)
 		}
@@ -708,6 +732,9 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 			ok = ok && len(a.Tag) == len(a.Files)
 		case a.Type == TypeDaemon:
 			ok = ok && daemonRule.MatchString(a.Name) && len(a.Tag) == 0
+		case a.Type == TypeApk:
+			ok = ok && apkRule.MatchString(a.Name) && len(a.Tag) == 0 && a.Sbom == "" && !a.IfChanged &&
+				a.Path != "." && strings.HasSuffix(a.Path, ".apk") && len(a.Link) == 0 && len(a.Include) == 0
 		case a.Type == TypeDocs:
 			ok = ok && docsRule.MatchString(a.Name) && (a.DocsKind == DocsKindOpenAPI || a.DocsKind == DocsKindDir) && a.Sbom == ""
 			if a.DocsKind == DocsKindOpenAPI {

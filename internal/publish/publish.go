@@ -217,7 +217,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: this step was told no record of the release's earlier publish attempts:", err)
 		return 2
 	}
-	r := registry{base: registryBase(domain), token: token, earlier: earlier, record: stdout, bound: tool.Bound(getenv)}
+	r := registry{base: registryBase(domain), token: token, earlier: earlier, record: stdout, bound: tool.Bound(getenv), getenv: getenv}
 	var summary Summary
 	doneGroup := map[string]bool{}
 	for i, a := range m.Artifacts {
@@ -327,7 +327,7 @@ func checkedOf(out string, m Manifest) ([]Checked, error) {
 	for i, a := range m.Artifacts {
 		names := FilesOf(a)
 		validHash := strings.HasPrefix(checked[i].ContentHash, HashPrefix) ||
-			((a.Type == TypeDaemon || a.Type == TypeDocs) && strings.HasPrefix(checked[i].ContentHash, "sha256:"))
+			((a.Type == TypeDaemon || a.Type == TypeDocs || a.Type == TypeApk) && strings.HasPrefix(checked[i].ContentHash, "sha256:"))
 		if checked[i].ID != a.ID || len(checked[i].Files) != len(names) || !validHash {
 			return nil, fmt.Errorf("the check's summary does not answer %s", a.ID)
 		}
@@ -376,6 +376,17 @@ type registry struct {
 	// record gets the StoredPrefix lines, each after bound (the nonce).
 	record io.Writer
 	bound  string
+	// getenv is the step's environment: the apk versionCode
+	// (apkversion.Env) and what apksigner runs with.
+	getenv func(string) string
+}
+
+// env reads the step's environment; "" when it was given none.
+func (r registry) env(key string) string {
+	if r.getenv == nil {
+		return ""
+	}
+	return r.getenv(key)
 }
 
 // load reads the check's copies and holds each to the SHA-256 the check
@@ -541,6 +552,8 @@ func (r registry) publish(a Artifact, m Manifest, files map[string][]byte, hash 
 		return r.publishDaemon(a, m, files, hash, log)
 	case TypeDocs:
 		return r.publishDocs(a, m, files, hash, log)
+	case TypeApk:
+		return r.publishApk(a, m, files, hash, log)
 	}
 	p := Published{ID: a.ID, Type: a.Type, Name: a.Name, Version: m.Version}
 	name := a.Name
