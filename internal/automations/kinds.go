@@ -222,10 +222,13 @@ func KindOfStep(name string) (kind string, publish bool) {
 func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 	var steps []dsl.PlanStep
 	if k.TapesKit {
+		// The tapes kit holds the CLI built by GraalVM native-image (-Xmx4g), with
+		// buildkitd and Maven in the same container: a native-image build's memory
+		// (qits-4208). At 4000 MB the kernel killed an uncached build (qplam-rr-61).
 		steps = append(steps, dsl.PlanStep{
 			Phase: dsl.Automation, Name: BuildStep(k.Name), Owner: dsl.OwnerPlatform,
 			Image: dsl.DefaultImage, User: dsl.DefaultUser,
-			TimeoutSeconds: 5400, MemoryMB: 4000, LimitMB: 4000, Buildkit: true,
+			TimeoutSeconds: 5400, MemoryMB: dsl.NativeImageBuildMB, LimitMB: dsl.NativeImageBuildMB, Buildkit: true,
 		})
 	}
 	if k.Script != "" {
