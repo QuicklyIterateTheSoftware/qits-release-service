@@ -51,13 +51,29 @@ where step_run_id = $1 and ended_at is null
 `
 
 type CloseQueueWaitParams struct {
-	StepRunID int64
+	StepRunID *int64
 	At        time.Time
 }
 
 // Ends the step run's open queue wait, if it has one.
 func (q *Queries) CloseQueueWait(ctx context.Context, arg CloseQueueWaitParams) error {
 	_, err := q.db.Exec(ctx, closeQueueWait, arg.StepRunID, arg.At)
+	return err
+}
+
+const closeVolumeQueueWait = `-- name: CloseVolumeQueueWait :exec
+update release_queue_wait set ended_at = greatest(started_at, $2::timestamptz)
+where request_id = $1 and step_run_id is null and ended_at is null
+`
+
+type CloseVolumeQueueWaitParams struct {
+	RequestID string
+	At        time.Time
+}
+
+// Ends the request's open volume queue wait, if it has one (qits-4151).
+func (q *Queries) CloseVolumeQueueWait(ctx context.Context, arg CloseVolumeQueueWaitParams) error {
+	_, err := q.db.Exec(ctx, closeVolumeQueueWait, arg.RequestID, arg.At)
 	return err
 }
 
@@ -117,7 +133,7 @@ on conflict (step_run_id) where ended_at is null do nothing
 
 type OpenQueueWaitParams struct {
 	RequestID string
-	StepRunID int64
+	StepRunID *int64
 	StartedAt time.Time
 }
 
@@ -128,10 +144,29 @@ func (q *Queries) OpenQueueWait(ctx context.Context, arg OpenQueueWaitParams) er
 	return err
 }
 
+const openVolumeQueueWait = `-- name: OpenVolumeQueueWait :exec
+insert into release_queue_wait (request_id, step_run_id, started_at)
+values ($1, null, $2)
+on conflict (request_id) where step_run_id is null and ended_at is null do nothing
+`
+
+type OpenVolumeQueueWaitParams struct {
+	RequestID string
+	StartedAt time.Time
+}
+
+// Starts a request-level queue wait (waiting unprovisioned for a node,
+// initially or after yielding back to the queue), unless one is open
+// (qits-4151).
+func (q *Queries) OpenVolumeQueueWait(ctx context.Context, arg OpenVolumeQueueWaitParams) error {
+	_, err := q.db.Exec(ctx, openVolumeQueueWait, arg.RequestID, arg.StartedAt)
+	return err
+}
+
 const queueWaitsOf = `-- name: QueueWaitsOf :many
 select w.request_id, w.started_at, w.ended_at, s.finished_at as step_finished_at
 from release_queue_wait w
-join release_step_run s on s.id = w.step_run_id
+left join release_step_run s on s.id = w.step_run_id
 where w.request_id = any($1::text[])
 order by w.request_id, w.started_at
 `
@@ -144,7 +179,8 @@ type QueueWaitsOfRow struct {
 }
 
 // The queue waits of the requests, each with when its step ended: a wait
-// still open ends there at the latest.
+// still open ends there at the latest. Request-level volume queue waits
+// have no step_run_id (left join, qits-4151).
 func (q *Queries) QueueWaitsOf(ctx context.Context, ids []string) ([]QueueWaitsOfRow, error) {
 	rows, err := q.db.Query(ctx, queueWaitsOf, ids)
 	if err != nil {

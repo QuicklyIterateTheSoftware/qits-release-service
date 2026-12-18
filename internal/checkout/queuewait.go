@@ -28,7 +28,8 @@ func inQueue(detail string) bool {
 		return false
 	}
 	for _, w := range []string{"for its turn", "no target", "with room", "for room", "mb free", "memory free",
-		"go first", "waits for a target", "not signed in", "not connected", "quarantined", "release targets"} {
+		"go first", "waits for a target", "not signed in", "not connected", "quarantined", "release targets",
+		"cpus are busy", "maintenance", "waits in the queue", "waits to grow"} {
 		if strings.Contains(d, w) {
 			return true
 		}
@@ -38,10 +39,21 @@ func inQueue(detail string) bool {
 
 // queueWait starts run's queue wait when waiting, else ends it.
 func (s *Service) queueWait(ctx context.Context, run store.ReleaseStepRun, waiting bool) error {
+	id := run.ID
 	if waiting {
-		return s.queries().OpenQueueWait(ctx, store.OpenQueueWaitParams{RequestID: run.RequestID, StepRunID: run.ID, StartedAt: s.now()})
+		return s.queries().OpenQueueWait(ctx, store.OpenQueueWaitParams{RequestID: run.RequestID, StepRunID: &id, StartedAt: s.now()})
 	}
-	return s.queries().CloseQueueWait(ctx, store.CloseQueueWaitParams{StepRunID: run.ID, At: s.now()})
+	return s.queries().CloseQueueWait(ctx, store.CloseQueueWaitParams{StepRunID: &id, At: s.now()})
+}
+
+// volumeQueueWait starts requestID's unprovisioned queue wait when waiting for
+// a node (initially or after yielding back to the queue), else ends it
+// (qits-4151).
+func (s *Service) volumeQueueWait(ctx context.Context, requestID string, waiting bool) error {
+	if waiting {
+		return s.queries().OpenVolumeQueueWait(ctx, store.OpenVolumeQueueWaitParams{RequestID: requestID, StartedAt: s.now()})
+	}
+	return s.queries().CloseVolumeQueueWait(ctx, store.CloseVolumeQueueWaitParams{RequestID: requestID, At: s.now()})
 }
 
 // waitsForLease says whether run's lease is asked for and not granted:
