@@ -45,6 +45,7 @@ func TestMain(m *testing.M) {
 	if !given {
 		_ = flag.Set("test.parallel", strconv.Itoa(min(fixturesAtOnce, runtime.GOMAXPROCS(0))))
 	}
+	buildBin()
 	testkit.Main(m, func() {
 		if bin != "" {
 			_ = os.RemoveAll(bin)
@@ -290,9 +291,10 @@ var (
 	binErr  error
 )
 
-// binDir is a directory holding this service's binary, built once per test
-// run: the lockfile origin check runs it in a step.
-func binDir(t testing.TB) string {
+// buildBin builds this service's binary, once per test run, before any test
+// starts: a test's deadline never counts the build, which takes a minute on
+// a loaded node with a cold cache (qrels-rr-182).
+func buildBin() {
 	binOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "qits-release-bin-")
 		if err != nil {
@@ -305,6 +307,12 @@ func binDir(t testing.TB) string {
 		}
 		bin = dir
 	})
+}
+
+// binDir is a directory holding this service's binary: the lockfile origin
+// check runs it in a step.
+func binDir(t testing.TB) string {
+	buildBin()
 	if binErr != nil {
 		t.Fatal(binErr)
 	}
