@@ -2,9 +2,12 @@ package automations
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,6 +40,36 @@ const maxManifest = 96 << 10
 
 var manifestLine = regexp.MustCompile(`^(100644|100755|120000) ([0-9a-f]{40}) (.+)$`)
 
+// The baselines line of a manifest (qits-4053). A kind whose references
+// the manifest leaves out (Rules.SkipBaselines: thousands of
+// .baselines/<path>.ref files would overflow it, qits-3382) carries
+// instead one digest of every reference the fold holds, when the fold has
+// a .baselines/ directory: the sha256 of their sorted "<mode> <blob id>
+// <path>" lines. The check holds the worktree's references to it, and then
+// each rendered baseline file to its reference. Without it a fold whose
+// baselines are gitignored checked nothing: the build renders in an update
+// run, which passes a screenshot that has no reference, and the rendered
+// files are ignored, so no new or changed baseline was ever stale.
+var baselinesLine = regexp.MustCompile(`^baselines sha256:([0-9a-f]{64})$`)
+
+// baselinesDigest is the baselines line's digest of the reference lines.
+func baselinesDigest(lines []string) string {
+	sorted := append([]string(nil), lines...)
+	sort.Strings(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// baselinesManifestLine is the line for the fold's reference lines, or ""
+// when the kind carries its references itself or the fold has no
+// .baselines/ directory.
+func baselinesManifestLine(rules Rules, opted bool, refs []string) []string {
+	if !rules.SkipBaselines || !opted {
+		return nil
+	}
+	return []string{"baselines sha256:" + baselinesDigest(refs)}
+}
+
 // checkRules returns the allowlist rules for QA's check-outputs step.
 func checkRules(k Kind) Rules {
 	return Rules{Kind: k.Name, Paths: k.Paths, SkipBaselines: k.Name == "screenshot-baselines"}
@@ -50,8 +83,15 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 		return "", errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
 	}
 	rules := checkRules(k)
-	var lines []string
+	var lines, refs []string
+	opted := false
 	for _, f := range all.Files {
+		if strings.HasPrefix(f.Path, baselinesDir+"/") && f.NewMode != nil && f.NewSha != nil {
+			opted = true
+			if isBaselineRefPath(k.Name, f.Path) {
+				refs = append(refs, *f.NewMode+" "+*f.NewSha+" "+f.Path)
+			}
+		}
 		// The fold's .gitignore files ride along: the check reads git's
 		// ignore rules from them, once their content is the fold's.
 		if f.NewMode == nil || f.NewSha == nil || *f.NewMode == "160000" || !rules.allowed(f.Path) && path.Base(f.Path) != ".gitignore" {
@@ -59,7 +99,7 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 		}
 		lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+f.Path)
 	}
-	return formatManifest(k.Name, lines)
+	return formatManifest(k.Name, append(lines, baselinesManifestLine(rules, opted, refs)...))
 }
 
 // TreeFile is one fold file as the tree fallback reads it from the
@@ -82,31 +122,42 @@ func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(
 			known[f.Path] = f
 		}
 	}
-	var lines []string
+	var lines, refs []string
+	opted := false
 	for _, p := range paths {
-		if !rules.allowed(p) && path.Base(p) != ".gitignore" {
+		inBaselines := strings.HasPrefix(p, baselinesDir+"/")
+		opted = opted || inBaselines
+		ref := rules.SkipBaselines && inBaselines && isBaselineRefPath(k.Name, p)
+		if !ref && !rules.allowed(p) && path.Base(p) != ".gitignore" {
 			continue
 		}
+		line := ""
 		if f, ok := known[p]; ok {
-			if *f.NewMode != "160000" {
-				lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+p)
+			if *f.NewMode == "160000" {
+				continue
 			}
-			continue
+			line = *f.NewMode + " " + *f.NewSha + " " + p
+		} else {
+			file, err := read(p)
+			if err != nil {
+				return "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
+			}
+			if file.Mode != "100644" && file.Mode != "100755" && file.Mode != "120000" {
+				return "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
+			}
+			sha, err := blobID(bytes.NewReader(file.Content), int64(len(file.Content)))
+			if err != nil {
+				return "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
+			}
+			line = file.Mode + " " + sha + " " + p
 		}
-		file, err := read(p)
-		if err != nil {
-			return "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
+		if ref {
+			refs = append(refs, line)
+		} else {
+			lines = append(lines, line)
 		}
-		if file.Mode != "100644" && file.Mode != "100755" && file.Mode != "120000" {
-			return "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
-		}
-		sha, err := blobID(bytes.NewReader(file.Content), int64(len(file.Content)))
-		if err != nil {
-			return "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
-		}
-		lines = append(lines, file.Mode+" "+sha+" "+p)
 	}
-	return formatManifest(k.Name, lines)
+	return formatManifest(k.Name, append(lines, baselinesManifestLine(rules, opted, refs)...))
 }
 
 var addedMode = regexp.MustCompile(`(?m)^new file mode ([0-7]{6})$`)
@@ -136,13 +187,18 @@ func formatManifest(kind string, lines []string) (string, error) {
 }
 
 // manifestFrom reads the manifest back, refusing any line it did not write:
-// the kind's outputs, and the fold's .gitignore files apart.
-func manifestFrom(raw string, rules Rules) (tree, ignores map[string]entry, err error) {
+// the kind's outputs, the fold's .gitignore files apart, and the baselines
+// line (its digest; "" when there is none).
+func manifestFrom(raw string, rules Rules) (tree, ignores map[string]entry, baselines string, err error) {
 	tree, ignores = map[string]entry{}, map[string]entry{}
 	if raw == "" {
-		return tree, ignores, nil
+		return tree, ignores, "", nil
 	}
 	for _, line := range strings.Split(raw, "\n") {
+		if b := baselinesLine.FindStringSubmatch(line); b != nil && rules.SkipBaselines && baselines == "" {
+			baselines = b[1]
+			continue
+		}
 		m := manifestLine.FindStringSubmatch(line)
 		switch {
 		case m == nil || !safePath(m[3]):
@@ -153,9 +209,9 @@ func manifestFrom(raw string, rules Rules) (tree, ignores map[string]entry, err 
 			ignores[m[3]] = entry{mode: m[1], id: m[2]}
 			continue
 		}
-		return nil, nil, fmt.Errorf("%s holds a line no manifest has: %q", EnvCheckManifest, line)
+		return nil, nil, "", fmt.Errorf("%s holds a line no manifest has: %q", EnvCheckManifest, line)
 	}
-	return tree, ignores, nil
+	return tree, ignores, baselines, nil
 }
 
 // worktreeIgnores reads the worktree's .gitignore files the manifest names,
@@ -192,12 +248,18 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rules := checkRules(k)
-	tree, ignores, err := manifestFrom(getenv(EnvCheckManifest), rules)
+	tree, ignores, baselines, err := manifestFrom(getenv(EnvCheckManifest), rules)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
 	}
 	stale, err := staleOutputs(wt, rules, tree, ignores)
+	if err == nil && baselines != "" {
+		var rendered []string
+		rendered, err = staleBaselines(wt, k.Name, baselines)
+		stale = append(stale, rendered...)
+		sort.Strings(stale)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "qits-release: %s is stale: %v\n", k.Label, err)
 		return 1
@@ -244,4 +306,98 @@ func staleOutputs(wt string, rules Rules, tree, ignores map[string]entry) ([]str
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// staleBaselines are the rendered baseline files of a fold that keeps its
+// baselines in the blob store (qits-4053): each one whose reference,
+// .baselines/<path>.ref, is missing or names other bytes, as the
+// automation's stage would upload it and commit its reference
+// (scanBaselines). The references are read from the worktree only once
+// they are the fold's, every one: their digest is the manifest's. One the
+// build added, changed or removed (screenshots:prune deletes a reference no
+// test asked for) is stale, since only the automation commits them. The
+// rendered files are gitignored, so git's ignore rules are not read here.
+func staleBaselines(wt, kind, digest string) ([]string, error) {
+	root, err := os.OpenRoot(wt)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var lines []string
+	refs := map[string][]byte{}
+	err = fs.WalkDir(root.FS(), baselinesDir, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && p == baselinesDir {
+			return fs.SkipDir
+		}
+		if err != nil || d.IsDir() || !isBaselineRefPath(kind, p) {
+			return err
+		}
+		id, mode, what, err := state(root, p)
+		if err != nil {
+			return err
+		}
+		if what != "file" && what != "link" {
+			return fmt.Errorf("the worktree's %s is no file", p)
+		}
+		lines = append(lines, mode+" "+id+" "+p)
+		if what == "file" {
+			if refs[p], err = readWorktree(root, p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if baselinesDigest(lines) != digest {
+		return nil, fmt.Errorf("the worktree's %s/ is not the fold's: the build added, changed or removed a reference, "+
+			"which only the %s automation commits", baselinesDir, kind)
+	}
+	var stale []string
+	seen := 0
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if seen++; seen > maxWalk {
+			return fmt.Errorf("the worktree holds more than %d entries", maxWalk)
+		}
+		if d.IsDir() {
+			if p != "." && (d.Name() == ".git" || d.Name() == "node_modules" || p == baselinesDir) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !matchesBaselinePath(kind, p) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			stale = append(stale, p)
+			return nil
+		}
+		want, size, ok := parseBaselineRef(refs[baselineRefPath(p)])
+		if !ok {
+			stale = append(stale, p)
+			return nil
+		}
+		f, info, err := openFile(root, p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if info.Size() != size {
+			stale = append(stale, p)
+			return nil
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != want {
+			stale = append(stale, p)
+		}
+		return nil
+	})
+	return stale, err
 }

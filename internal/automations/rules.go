@@ -129,8 +129,11 @@ type Rules struct {
 	// carries their pin at all (qits-4033); the detail says them too.
 	Dropped []string
 	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
-	// for screenshot-baselines (qits-3382), where thousands of .ref files are
-	// verified by the test runner itself and would overflow the 96 KiB manifest.
+	// for screenshot-baselines (qits-3382): thousands of .ref files would
+	// overflow the 96 KiB manifest. The test runner does not verify them (the
+	// build renders in an update run), so the manifest carries their digest
+	// instead and the check holds each rendered file to its reference
+	// (qits-4053, check.go).
 	SkipBaselines bool
 }
 

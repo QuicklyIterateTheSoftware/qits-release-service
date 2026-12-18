@@ -252,3 +252,48 @@ func manifestOf(t *testing.T, files map[string]foldFixture, kind string) string 
 	}
 	return env[automations.EnvCheckManifest]
 }
+
+// pagedHost is a githost that answers the listing page by page (qits-4002).
+type pagedHost struct{ *treeHost }
+
+func (h pagedHost) ChangesFrom(_ context.Context, _, _, _ string, offset int) (githost.Changes, error) {
+	c := h.full()
+	c.Files = c.Files[min(offset, len(c.Files)):]
+	if len(c.Files) > h.limit {
+		c.Files, c.Truncated = c.Files[:h.limit], true
+	}
+	return c, nil
+}
+
+// qits-4053: a fold that keeps its screenshot baselines in the blob store
+// holds thousands of .baselines/ references. The manifest carries their
+// digest, read from every page of the listing, so no reference is read one
+// by one; the tree fallback carries the same digest.
+func TestCheckEnvDigestsTheBaselinesReferences(t *testing.T) {
+	files := map[string]foldFixture{
+		".gitignore":                       {"100644", "/src/**/__screenshots__/\n"},
+		".baselines/README.md":             {"100644", "references\n"},
+		"src/testing/browser/renderer.txt": {"100644", "chromium\n"},
+	}
+	for i := range 4500 {
+		files[fmt.Sprintf(".baselines/src/app/f-%04d/__screenshots__/s.spec.ts/v.png.ref", i)] =
+			foldFixture{"100644", fmt.Sprintf("sha256:%064x %d\n", i, i)}
+	}
+	k, _ := automations.KindOf("screenshot-baselines")
+	h := &treeHost{t: t, files: files, limit: 2000}
+	want, err := automations.Manifest(k, h.full())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(want, "baselines sha256:") {
+		t.Fatalf("no baselines digest: %q", want)
+	}
+	step := dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: k.Name}
+	env, err := (&Service{Githost: pagedHost{h}}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"}, step)
+	if err != nil || env[automations.EnvCheckManifest] != want || len(h.raws) != 0 {
+		t.Fatalf("paged: %v, %d raw reads\n%s\nwant:\n%s", err, len(h.raws), env[automations.EnvCheckManifest], want)
+	}
+	if got := manifestOf(t, files, k.Name); got != want {
+		t.Fatalf("the tree fallback:\n%s\nwant:\n%s", got, want)
+	}
+}
