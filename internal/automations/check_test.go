@@ -2,11 +2,13 @@ package automations
 
 import (
 	"bytes"
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,13 +28,42 @@ func blob(t *testing.T, content string) string {
 // fold holds, and answers its exit code and output.
 func checked(t *testing.T, kind string, fold, files map[string]string, setup func(wt string)) (int, string) {
 	t.Helper()
+	return checkedVia(t, viaVariable, kind, fold, files, setup)
+}
+
+// A carrier puts the manifest and the references set into the check step's
+// environment.
+type carrier func(env map[string]string, manifest, references string)
+
+// viaVariable is how the service carries them since qits-4158.
+func viaVariable(env map[string]string, manifest, references string) {
+	env[EnvCheckManifest] = manifest
+	if references != "" {
+		env[EnvCheckReferences] = references
+	}
+}
+
+// viaLegacyLine is how qits-4053's service carried them: a references line
+// in the manifest.
+func viaLegacyLine(env map[string]string, manifest, references string) {
+	if references != "" {
+		if manifest != "" {
+			manifest += "\n"
+		}
+		manifest += "references " + references
+	}
+	env[EnvCheckManifest] = manifest
+}
+
+func checkedVia(t *testing.T, carry carrier, kind string, fold, files map[string]string, setup func(wt string)) (int, string) {
+	t.Helper()
 	var all githost.Changes
 	for p, c := range fold {
 		all.Files = append(all.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
 	}
 	all.Files = append(all.Files, githost.FileChange{Path: "components/x", NewMode: ptr("160000"), NewSha: ptr(strings.Repeat("a", 40))})
 	k, _ := KindOf(kind)
-	manifest, err := Manifest(k, all)
+	manifest, references, err := Manifest(k, all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +79,8 @@ func checked(t *testing.T, kind string, fold, files map[string]string, setup fun
 	if setup != nil {
 		setup(wt)
 	}
-	env := map[string]string{"QITS_WORKTREE": wt, EnvCheckKind: kind, EnvCheckManifest: manifest}
+	env := map[string]string{"QITS_WORKTREE": wt, EnvCheckKind: kind}
+	carry(env, manifest, references)
 	var out bytes.Buffer
 	code := CheckMain(func(k string) string { return env[k] }, &out, &out)
 	return code, out.String()
@@ -113,7 +145,7 @@ func TestTheOutputCheckRefusesABadEnvironment(t *testing.T) {
 // The manifest refuses a partial listing and one too large to carry.
 func TestTheManifestsLimits(t *testing.T) {
 	k, _ := KindOf("screenshot-baselines")
-	if _, err := Manifest(k, githost.Changes{Truncated: true}); err == nil {
+	if _, _, err := Manifest(k, githost.Changes{Truncated: true}); err == nil {
 		t.Fatal("a partial listing")
 	}
 	var all githost.Changes
@@ -121,7 +153,7 @@ func TestTheManifestsLimits(t *testing.T) {
 		all.Files = append(all.Files, githost.FileChange{Path: "src/__screenshots__/" + strings.Repeat("x", 40) + string(rune('a'+i%26)) + "/" + strings.Repeat("y", i%7) + ".png",
 			NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("b", 40))})
 	}
-	if _, err := Manifest(k, all); err == nil || !strings.Contains(err.Error(), "more screenshot-baselines output") {
+	if _, _, err := Manifest(k, all); err == nil || !strings.Contains(err.Error(), "more screenshot-baselines output") {
 		t.Fatal(err)
 	}
 	// .baselines/ blob-store references are skipped so repositories with thousands of .ref files
@@ -136,12 +168,24 @@ func TestTheManifestsLimits(t *testing.T) {
 	withRefs.Files = append(withRefs.Files, githost.FileChange{
 		Path: "src/testing/browser/renderer.txt", NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("a", 40)),
 	})
-	got, err := Manifest(k, withRefs)
+	got, refs, err := Manifest(k, withRefs)
 	if err != nil {
 		t.Fatalf("Manifest with .baselines/ refs failed: %v", err)
 	}
-	if strings.Contains(got, ".baselines/") || !strings.Contains(got, "src/testing/browser/renderer.txt") {
-		t.Fatalf("unexpected manifest: %q", got)
+	if strings.Contains(got, ".baselines/") || !strings.Contains(got, "src/testing/browser/renderer.txt") || refs == "" {
+		t.Fatalf("unexpected manifest: %q, references %q", got, refs)
+	}
+	// The references set has its own cap, under the kernel's limit on one
+	// environment string.
+	var huge githost.Changes
+	for i := range 6000 {
+		huge.Files = append(huge.Files, githost.FileChange{
+			Path:    fmt.Sprintf(".baselines/src/__screenshots__/%x.png.ref", sha1.Sum([]byte(strconv.Itoa(i)))),
+			NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("b", 40)),
+		})
+	}
+	if _, _, err := Manifest(k, huge); err == nil || !strings.Contains(err.Error(), "more screenshot-baselines references") {
+		t.Fatalf("a references set past its cap: %v", err)
 	}
 }
 
@@ -239,7 +283,7 @@ func TestManifestFromTreeMatchesManifest(t *testing.T) {
 		full.Files = append(full.Files, githost.FileChange{Path: p, NewMode: ptr(f.mode), NewSha: ptr(blob(t, f.content))})
 	}
 	sort.Strings(paths)
-	want, err := Manifest(k, full)
+	want, _, err := Manifest(k, full)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,26 +291,26 @@ func TestManifestFromTreeMatchesManifest(t *testing.T) {
 	sort.Slice(full.Files, func(i, j int) bool { return full.Files[i].Path < full.Files[j].Path })
 	listed := githost.Changes{Files: full.Files[:2], Truncated: true, Total: len(full.Files)}
 	var read []string
-	got, err := ManifestFromTree(k, listed, paths, func(p string) (TreeFile, error) {
+	got, refs, err := ManifestFromTree(k, listed, paths, func(p string) (TreeFile, error) {
 		read = append(read, p)
 		return TreeFile{Mode: files[p].mode, Content: []byte(files[p].content)}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
+	if got != want || refs != "" {
 		t.Fatalf("ManifestFromTree:\n%s\nwant:\n%s", got, want)
 	}
 	if strings.Join(read, " ") != "docs/database/diagram.png docs/database/epics.md docs/database/projects.md docs/database/render.sh" {
 		t.Fatalf("read %v: only the kind's files and .gitignore files the listing does not hold", read)
 	}
 	// A mode the check cannot compare, and a read that fails, fail it.
-	if _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
+	if _, _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
 		return TreeFile{Mode: "040000"}, nil
 	}); err == nil || !strings.Contains(err.Error(), "mode") {
 		t.Fatalf("a tree's mode: %v", err)
 	}
-	if _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
+	if _, _, err := ManifestFromTree(k, githost.Changes{}, paths, func(string) (TreeFile, error) {
 		return TreeFile{}, errors.New("down")
 	}); err == nil || !strings.Contains(err.Error(), "down") {
 		t.Fatalf("a failed read: %v", err)
@@ -322,8 +366,23 @@ func TestTheScreenshotCheckRequiresAReferenceForEveryRenderedBaseline(t *testing
 		}
 		return files
 	}
-	if code, out := checked(t, "screenshot-baselines", fold, worktree(nil), nil); code != 0 || !strings.Contains(out, "is what the fold holds") {
-		t.Fatalf("every rendered file has its reference: %d %s", code, out)
+	// The set read from QITS_CHECK_REFERENCES (qits-4158), and from the
+	// legacy references line an older service writes, flags and passes the same.
+	for name, carry := range map[string]carrier{"variable": viaVariable, "legacy line": viaLegacyLine} {
+		if code, out := checkedVia(t, carry, "screenshot-baselines", fold, worktree(nil), nil); code != 0 || !strings.Contains(out, "is what the fold holds") {
+			t.Fatalf("%s: every rendered file has its reference: %d %s", name, code, out)
+		}
+		placement := map[string]string{"src/app/y/__screenshots__/y.spec.ts/placement-light.png": "PNG"}
+		if code, out := checkedVia(t, carry, "screenshot-baselines", fold, worktree(placement), nil); code != 1 ||
+			!strings.Contains(out, "rendered 1 baseline(s)") || !strings.Contains(out, ".baselines/src/app/y/__screenshots__/y.spec.ts/placement-light.png.ref") {
+			t.Fatalf("%s: a rendered baseline with no reference: %d %s", name, code, out)
+		}
+	}
+	// An opted fold with no reference at all still carries a set, the empty
+	// one: every rendered baseline then lacks its reference.
+	bare := map[string]string{".gitignore": fold[".gitignore"], ".baselines/README.md": "references\n", "src/testing/browser/renderer.txt": "chromium\n"}
+	if code, out := checked(t, "screenshot-baselines", bare, worktree(nil), nil); code != 1 || !strings.Contains(out, "rendered 3 baseline(s)") {
+		t.Fatalf("an empty references set: %d %s", code, out)
 	}
 
 	// The regression from caaf27f: rendered on another host, every file's
@@ -393,15 +452,64 @@ func TestTheScreenshotCheckRequiresAReferenceForEveryRenderedBaseline(t *testing
 		t.Fatalf("no .baselines/: %d %s", code, out)
 	}
 
-	// Only a kind that leaves its references out of the manifest reads a references line.
+	// Only a kind that leaves its references out of the manifest reads a
+	// references set, from the variable or from a legacy line.
 	payload, err := encodeReferences(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	env := map[string]string{"QITS_WORKTREE": t.TempDir(), EnvCheckKind: "entity-diagram", EnvCheckManifest: "references " + payload}
-	if code := CheckMain(func(k string) string { return env[k] }, &buf, &buf); code != 2 {
-		t.Fatalf("a references line for entity-diagram: %d %s", code, buf.String())
+	for name, env := range map[string]map[string]string{
+		"a references line for entity-diagram":      {EnvCheckKind: "entity-diagram", EnvCheckManifest: "references " + payload},
+		"QITS_CHECK_REFERENCES for entity-diagram":  {EnvCheckKind: "entity-diagram", EnvCheckReferences: payload},
+		"a malformed QITS_CHECK_REFERENCES":         {EnvCheckKind: "screenshot-baselines", EnvCheckReferences: "AAAA"},
+		"a QITS_CHECK_REFERENCES that is no base64": {EnvCheckKind: "screenshot-baselines", EnvCheckReferences: "!!"},
+	} {
+		env["QITS_WORKTREE"] = t.TempDir()
+		var buf bytes.Buffer
+		if code := CheckMain(func(k string) string { return env[k] }, &buf, &buf); code != 2 {
+			t.Fatalf("%s: %d %s", name, code, buf.String())
+		}
+		if env[EnvCheckReferences] != "" && !strings.Contains(buf.String(), EnvCheckReferences) {
+			t.Fatalf("%s names no %s: %s", name, EnvCheckReferences, buf.String())
+		}
+	}
+
+	// Both carried: the variable wins over the legacy line.
+	k, _ := KindOf("screenshot-baselines")
+	var all githost.Changes
+	for p, c := range fold {
+		all.Files = append(all.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
+	}
+	foldManifest, references, err := Manifest(k, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := encodeReferences(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := t.TempDir()
+	for p, c := range worktree(nil) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, p), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		line, variable string
+		want           int
+	}{
+		{none, references, 0},
+		{references, none, 1},
+	} {
+		env := map[string]string{"QITS_WORKTREE": wt, EnvCheckKind: k.Name,
+			EnvCheckManifest: foldManifest + "\nreferences " + c.line, EnvCheckReferences: c.variable}
+		var buf bytes.Buffer
+		if code := CheckMain(func(k string) string { return env[k] }, &buf, &buf); code != c.want {
+			t.Fatalf("both carried, the variable's set the one read: %d, want %d: %s", code, c.want, buf.String())
+		}
 	}
 }
 
@@ -433,8 +541,10 @@ func TestTheReferencesSet(t *testing.T) {
 	}
 }
 
-// The tree fallback carries the same references line as the full listing,
-// reading no reference.
+// The manifest of a fold with .baselines/ holds only manifest lines, the
+// grammar the lagging release-tools binary reads (qits-4158); the references
+// set travels apart, and the tree fallback carries the same one as the full
+// listing, reading no reference.
 func TestManifestFromTreeCarriesTheReferences(t *testing.T) {
 	k, _ := KindOf("screenshot-baselines")
 	files := map[string]string{
@@ -450,20 +560,31 @@ func TestManifestFromTreeCarriesTheReferences(t *testing.T) {
 		full.Files = append(full.Files, githost.FileChange{Path: p, NewMode: ptr("100644"), NewSha: ptr(blob(t, c))})
 	}
 	sort.Strings(paths)
-	want, err := Manifest(k, full)
+	want, wantRefs, err := Manifest(k, full)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(want, "\nreferences ") || strings.Contains(want, ".baselines/") {
-		t.Fatalf("the manifest: %q", want)
-	}
-	got, err := ManifestFromTree(k, githost.Changes{Truncated: true}, paths, func(p string) (TreeFile, error) {
+	got, gotRefs, err := ManifestFromTree(k, githost.Changes{Truncated: true}, paths, func(p string) (TreeFile, error) {
 		if strings.HasPrefix(p, ".baselines/") {
 			t.Errorf("read %s", p)
 		}
 		return TreeFile{Mode: "100644", Content: []byte(files[p])}, nil
 	})
-	if err != nil || got != want {
-		t.Fatalf("ManifestFromTree:\n%s %v\nwant:\n%s", got, err, want)
+	if err != nil || got != want || gotRefs != wantRefs {
+		t.Fatalf("ManifestFromTree:\n%s %s %v\nwant:\n%s %s", got, gotRefs, err, want, wantRefs)
+	}
+	for name, c := range map[string][2]string{"Manifest": {want, wantRefs}, "ManifestFromTree": {got, gotRefs}} {
+		if c[0] == "" || strings.Contains(c[0], ".baselines/") {
+			t.Fatalf("%s: the manifest: %q", name, c[0])
+		}
+		for _, line := range strings.Split(c[0], "\n") {
+			if !manifestLine.MatchString(line) {
+				t.Fatalf("%s: a line no older binary reads: %q", name, line)
+			}
+		}
+		set, err := decodeReferences(c[1])
+		if err != nil || len(set) != 2 || !set["src/a/__screenshots__/s/x.png"] || !set["src/a/__screenshots__/s/y.png"] {
+			t.Fatalf("%s: the references %v %v", name, set, err)
+		}
 	}
 }

@@ -31,23 +31,46 @@ import (
 const CheckCommand = "check-outputs"
 
 // The check step's environment.
+//
+// The manifest's grammar is frozen (qits-4158): the binary that reads it is
+// the release-tools image's (QITS_RELEASE_TOOLS_IMAGE), which lags the
+// service that writes it by a bump, and it refuses every line it does not
+// know, so a new kind of line fails every check until the image catches up
+// (as qits-4053's references line did). New check data travels in a new
+// environment variable instead, which an older binary simply ignores.
 const (
 	EnvCheckKind     = "QITS_CHECK_KIND"
 	EnvCheckManifest = "QITS_CHECK_MANIFEST"
+	// EnvCheckReferences carries the fold's references set
+	// (encodeReferences' payload), when the check has one: see referencesLine.
+	EnvCheckReferences = "QITS_CHECK_REFERENCES"
 )
 
 // maxManifest caps the manifest the environment carries.
 const maxManifest = 96 << 10
 
+// maxReferencesPayload caps the references payload the environment carries,
+// well under Linux's 128 KiB limit on one environment string.
+const maxReferencesPayload = 96 << 10
+
+// manifestLine is the manifest's one line: "<mode> <blob id> <path>". Its
+// grammar is frozen, see EnvCheckManifest: never add another kind of line.
 var manifestLine = regexp.MustCompile(`^(100644|100755|120000) ([0-9a-f]{40}) (.+)$`)
 
-// The references line of a manifest (qits-4053). A kind whose .baselines/
+// The references set of a check (qits-4053). A kind whose .baselines/
 // references the manifest leaves out (Rules.SkipBaselines: thousands of
 // "<mode> <blob id> <path>" lines would overflow it, qits-3382) carries
 // instead, when the fold has a .baselines/ directory, the set of rendered
-// paths the fold holds a reference for: "references <base64>", the deflated
-// sorted paths, each after the prefix it shares with the one before
-// (encodeReferences). The set of paths only, never their digests: rendered
+// paths the fold holds a reference for: the deflated sorted paths, each
+// after the prefix it shares with the one before, in base64
+// (encodeReferences). It travels in EnvCheckReferences (qits-4158), never in
+// the manifest: qits-4053 first sent it as a "references <base64>" line of
+// the manifest, which the lagging release-tools binary refused as a line no
+// manifest has, failing every screenshot check. manifestFrom still reads
+// that legacy line, so a newer binary run by an older service passes; the
+// variable wins when both are there. An empty set (a .baselines/ directory
+// with no reference in it) is still a payload, never the empty string, so
+// it is told apart from no set at all. The set of paths only, never their digests: rendered
 // bytes differ by host, and the test runner compares the pixels. The check
 // then requires every rendered baseline file to have its reference in the
 // fold. Without it the gitignored rendered files were never compared at
@@ -132,19 +155,22 @@ func decodeReferences(payload string) (map[string]bool, error) {
 	return set, nil
 }
 
-// referencesManifestLine is the references line for a fold's paths: none
-// when the kind carries its references itself, or the fold has no
-// .baselines/ directory (it keeps its baselines in git, where the kind's
-// paths compare them).
-func referencesManifestLine(k Kind, rules Rules, opted bool, targets []string) ([]string, error) {
+// referencesPayload is the references set for a fold's paths, as
+// EnvCheckReferences carries it: none ("") when the kind carries its
+// references itself, or the fold has no .baselines/ directory (it keeps its
+// baselines in git, where the kind's paths compare them).
+func referencesPayload(k Kind, rules Rules, opted bool, targets []string) (string, error) {
 	if !rules.SkipBaselines || !opted {
-		return nil, nil
+		return "", nil
 	}
 	payload, err := encodeReferences(targets)
 	if err != nil {
-		return nil, fmt.Errorf("encoding the fold's %s references: %w", k.Name, err)
+		return "", fmt.Errorf("encoding the fold's %s references: %w", k.Name, err)
 	}
-	return []string{"references " + payload}, nil
+	if len(payload) > maxReferencesPayload {
+		return "", fmt.Errorf("the fold holds more %s references than the check can carry (%d bytes)", k.Name, len(payload))
+	}
+	return payload, nil
 }
 
 // referenceTarget is the rendered path a fold path references, when it is
@@ -163,10 +189,11 @@ func checkRules(k Kind) Rules {
 
 // Manifest is what the fold holds under the kind's paths, as the check
 // step's environment carries it: "<mode> <blob id> <path>" per line,
-// from the githost's listing of the fold against the empty tree.
-func Manifest(k Kind, all githost.Changes) (string, error) {
+// from the githost's listing of the fold against the empty tree. references
+// is the fold's references set for EnvCheckReferences, "" when there is none.
+func Manifest(k Kind, all githost.Changes) (manifest, references string, err error) {
 	if all.Truncated {
-		return "", errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
+		return "", "", errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
 	}
 	rules := checkRules(k)
 	var lines, targets []string
@@ -185,11 +212,7 @@ func Manifest(k Kind, all githost.Changes) (string, error) {
 		}
 		lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+f.Path)
 	}
-	refs, err := referencesManifestLine(k, rules, opted, targets)
-	if err != nil {
-		return "", err
-	}
-	return formatManifest(k.Name, append(lines, refs...))
+	return checkInput(k, rules, lines, opted, targets)
 }
 
 // TreeFile is one fold file as the tree fallback reads it from the
@@ -199,12 +222,25 @@ type TreeFile struct {
 	Content []byte
 }
 
-// ManifestFromTree builds the same check manifest when the githost's
+// checkInput is the manifest of lines and the references payload.
+func checkInput(k Kind, rules Rules, lines []string, opted bool, targets []string) (string, string, error) {
+	references, err := referencesPayload(k, rules, opted, targets)
+	if err != nil {
+		return "", "", err
+	}
+	manifest, err := formatManifest(k.Name, lines)
+	if err != nil {
+		return "", "", err
+	}
+	return manifest, references, nil
+}
+
+// ManifestFromTree builds the same check manifest and references when the githost's
 // listing of the fold against the empty tree is truncated (more files than
 // its changes cap): paths is the fold's whole tree. A file the truncated
 // listing holds keeps the listing's mode and blob id; any other file under
 // the kind's paths, and any .gitignore, is read and hashed here.
-func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (string, error) {
+func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (manifest, references string, err error) {
 	rules := checkRules(k)
 	known := map[string]githost.FileChange{}
 	for _, f := range listed.Files {
@@ -235,22 +271,18 @@ func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(
 		}
 		file, err := read(p)
 		if err != nil {
-			return "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
+			return "", "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
 		}
 		if file.Mode != "100644" && file.Mode != "100755" && file.Mode != "120000" {
-			return "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
+			return "", "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
 		}
 		sha, err := blobID(bytes.NewReader(file.Content), int64(len(file.Content)))
 		if err != nil {
-			return "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
+			return "", "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
 		}
 		lines = append(lines, file.Mode+" "+sha+" "+p)
 	}
-	refs, err := referencesManifestLine(k, rules, opted, targets)
-	if err != nil {
-		return "", err
-	}
-	return formatManifest(k.Name, append(lines, refs...))
+	return checkInput(k, rules, lines, opted, targets)
 }
 
 var addedMode = regexp.MustCompile(`(?m)^new file mode ([0-7]{6})$`)
@@ -280,8 +312,8 @@ func formatManifest(kind string, lines []string) (string, error) {
 }
 
 // manifestFrom reads the manifest back, refusing any line it did not write:
-// the kind's outputs, the fold's .gitignore files apart, and the references
-// line (refs, nil when there is none).
+// the kind's outputs, the fold's .gitignore files apart, and the legacy
+// references line an older service wrote (refs, nil when there is none).
 func manifestFrom(raw string, rules Rules) (tree, ignores map[string]entry, refs map[string]bool, err error) {
 	tree, ignores = map[string]entry{}, map[string]entry{}
 	if raw == "" {
@@ -347,6 +379,16 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
 		return 2
+	}
+	if payload := getenv(EnvCheckReferences); payload != "" {
+		if !rules.SkipBaselines {
+			fmt.Fprintf(stderr, "qits-release: %s carries references, which the %s check never reads\n", EnvCheckReferences, k.Name)
+			return 2
+		}
+		if refs, err = decodeReferences(payload); err != nil {
+			fmt.Fprintf(stderr, "qits-release: %s holds a references set it cannot read: %v\n", EnvCheckReferences, err)
+			return 2
+		}
 	}
 	stale, err := staleOutputs(wt, rules, tree, ignores)
 	var unreferenced []string

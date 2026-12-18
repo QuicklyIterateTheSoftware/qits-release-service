@@ -290,7 +290,11 @@ header file, never on a command line. A step that runs this service's binary fro
 image (`exec qits-release-service …`: an automation's publish, publish artifacts, the release
 commit) takes its token in its environment instead: that binary is the one
 `QITS_RELEASE_TOOLS_IMAGE` carries, which lags this service, and one older than qits-3510 reads
-`QITS_TOKEN` alone. `GET …/release-requests/{id}/pipelines`
+`QITS_TOKEN` alone. The same lag freezes what such a binary reads (qits-4158): the `check <kind>`
+step's `QITS_CHECK_MANIFEST` keeps its `<mode> <blob id> <path>` lines and nothing else, because
+an older binary refuses any other line; new check data travels in a new environment variable,
+which an older binary ignores, as the screenshot check's references set does in
+`QITS_CHECK_REFERENCES`. `GET …/release-requests/{id}/pipelines`
 shows the pipelines, newest first, with their jobs and steps. `GET …/steps` is unchanged; each step
 now also names its `jobId`.
 

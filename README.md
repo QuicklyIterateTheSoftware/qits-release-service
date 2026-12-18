@@ -253,7 +253,12 @@ roles.
   two memories. Then `check <kind>` (`check-outputs`) compares the worktree's files under the kind's
   paths with what the fold holds, which this service reads from the githost and hands the step in
   `QITS_CHECK_MANIFEST`. A difference fails it as stale, the paths named; QA never commits the
-  output. It reads the worktree only as files, never the volume's git.
+  output. It reads the worktree only as files, never the volume's git. The screenshot check of a
+  fold with `.baselines/` is also told the set of rendered paths the fold holds a reference for, in
+  `QITS_CHECK_REFERENCES`, and fails a rendered baseline with none (qits-4053). The manifest's
+  grammar is frozen (qits-4158): the step runs the release-tools image's binary, which lags this
+  service and refuses any line it does not know, so new check data goes in a new environment
+  variable, which an older binary ignores.
 - **The publish phase** runs in a release's own worktree, not in the fold's verdict (see
   [docs/release-dsl.md](docs/release-dsl.md#the-publish-phase)).
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every

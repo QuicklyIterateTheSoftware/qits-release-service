@@ -331,9 +331,12 @@ func TestCliTapesCheckOutputsIncludesBaselineRefs(t *testing.T) {
 		{Path: "tapes/golden/a.txt", NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("b", 40))},
 		{Path: ".baselines/README.md", NewMode: ptr("100644"), NewSha: ptr(strings.Repeat("c", 40))},
 	}}
-	got, err := Manifest(k, all)
+	got, refs, err := Manifest(k, all)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if refs != "" {
+		t.Fatalf("cli-tapes compares its references in the manifest, yet carries a references set: %q", refs)
 	}
 	if !strings.Contains(got, ".baselines/tapes/recordings/a.gif.ref") || !strings.Contains(got, "tapes/golden/a.txt") || strings.Contains(got, ".baselines/README.md") {
 		t.Fatalf("unexpected cli-tapes check manifest:\n%s", got)

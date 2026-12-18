@@ -113,7 +113,7 @@ func (h *treeHost) Diff(_ context.Context, _, commit, base, p string) (githost.F
 
 func blobOf(t *testing.T, content string) string {
 	t.Helper()
-	m, err := automations.ManifestFromTree(automations.Kind{Name: "x", Paths: []string{"f"}}, githost.Changes{}, []string{"f"},
+	m, _, err := automations.ManifestFromTree(automations.Kind{Name: "x", Paths: []string{"f"}}, githost.Changes{}, []string{"f"},
 		func(string) (automations.TreeFile, error) {
 			return automations.TreeFile{Mode: "100644", Content: []byte(content)}, nil
 		})
@@ -203,7 +203,7 @@ func TestCheckEnvOnAFoldPastTheListingCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			k, _ := automations.KindOf(c.kind)
-			want, err := automations.Manifest(k, h.full())
+			want, _, err := automations.Manifest(k, h.full())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -251,4 +251,42 @@ func manifestOf(t *testing.T, files map[string]foldFixture, kind string) string 
 		t.Fatal(err)
 	}
 	return env[automations.EnvCheckManifest]
+}
+
+// qits-4158: a screenshot-baselines fold with .baselines/ has its references
+// set told in QITS_CHECK_REFERENCES, never in the manifest, whose grammar the
+// lagging release-tools binary reads; on either side of the listing's cap.
+// A fold without .baselines/ is told no references at all.
+func TestCheckEnvCarriesTheReferencesApart(t *testing.T) {
+	files := map[string]foldFixture{
+		".gitignore":           {"100644", "/src/**/__screenshots__/\n"},
+		".baselines/README.md": {"100644", "references\n"},
+		".baselines/src/a/__screenshots__/s/x.png.ref": {"100644", "sha256:" + strings.Repeat("1", 64) + " 3\n"},
+		"src/testing/browser/renderer.txt":             {"100644", "chromium\n"},
+	}
+	for _, limit := range []int{100, 1} {
+		h := &treeHost{t: t, files: files, limit: limit}
+		env, err := (&Service{Githost: h}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"},
+			dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: "screenshot-baselines"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, _ := automations.KindOf("screenshot-baselines")
+		_, want, err := automations.Manifest(k, h.full())
+		if err != nil || want == "" {
+			t.Fatalf("the fold's references: %q %v", want, err)
+		}
+		manifest := env[automations.EnvCheckManifest]
+		if env[automations.EnvCheckReferences] != want || strings.Contains(manifest, "references") || strings.Contains(manifest, want) ||
+			!strings.Contains(manifest, " src/testing/browser/renderer.txt") {
+			t.Fatalf("limit %d: %v", limit, env)
+		}
+	}
+	delete(files, ".baselines/README.md")
+	delete(files, ".baselines/src/a/__screenshots__/s/x.png.ref")
+	env, err := (&Service{Githost: &treeHost{t: t, files: files, limit: 100}}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"},
+		store.ReleaseStepRun{Sha: "fold"}, dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: "screenshot-baselines"})
+	if _, ok := env[automations.EnvCheckReferences]; err != nil || ok {
+		t.Fatalf("a fold without .baselines/: %v %v", env, err)
+	}
 }

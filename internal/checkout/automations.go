@@ -307,7 +307,9 @@ func (s *Service) withOutputs(step dsl.PlanStep) dsl.PlanStep {
 }
 
 // checkEnv is what a check <kind> step is told: its kind, and what the
-// fold holds under the kind's paths, read from the githost.
+// fold holds under the kind's paths, read from the githost. The references
+// set, when the fold has one, travels in its own variable, never in the
+// manifest, whose grammar the lagging release-tools binary reads (qits-4158).
 func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	if step.Builtin != dsl.BuiltinCheckOutputs {
 		return nil, nil
@@ -320,7 +322,7 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 	if err != nil {
 		return nil, fmt.Errorf("%w: the fold's files: %v", errUnreachable, err)
 	}
-	var manifest string
+	var manifest, references string
 	if all.Truncated {
 		tree, ok := s.Githost.(treeGithost)
 		if !ok {
@@ -330,19 +332,23 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 		if err != nil {
 			return nil, fmt.Errorf("%w: the fold's tree: %v", errUnreachable, err)
 		}
-		manifest, err = automations.ManifestFromTree(k, all, paths, func(p string) (automations.TreeFile, error) {
+		manifest, references, err = automations.ManifestFromTree(k, all, paths, func(p string) (automations.TreeFile, error) {
 			return foldFile(ctx, tree, r.RepoID, run.Sha, p)
 		})
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		manifest, err = automations.Manifest(k, all)
+		manifest, references, err = automations.Manifest(k, all)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}, nil
+	env := map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}
+	if references != "" {
+		env[automations.EnvCheckReferences] = references
+	}
+	return env, nil
 }
 
 // treeGithost is what the output check reads of a fold whose changes

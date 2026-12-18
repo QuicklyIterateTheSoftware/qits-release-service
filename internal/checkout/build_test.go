@@ -649,7 +649,8 @@ func TestTheOutputCheckSteps(t *testing.T) {
 	}
 	f.built(r.ID)
 	lease := f.started(r.ID, check)
-	if lease.Env[automations.EnvCheckKind] != "entity-diagram" || !strings.HasSuffix(lease.Env[automations.EnvCheckManifest], " docs/database/a.md") ||
+	if _, refs := lease.Env[automations.EnvCheckReferences]; lease.Env[automations.EnvCheckKind] != "entity-diagram" ||
+		!strings.HasSuffix(lease.Env[automations.EnvCheckManifest], " docs/database/a.md") || refs ||
 		lease.Env["QITS_TOKEN"] != "" || lease.MemoryMB != 0 {
 		t.Fatalf("%+v", lease)
 	}
