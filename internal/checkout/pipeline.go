@@ -460,10 +460,12 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	p.mu.Unlock()
 	// Grow the container to what runs in it plus this command, and wait
 	// until its runner applied the limit (qits-3945). Never shrink here: a
-	// command that ended gives its memory back (done).
+	// command that ended gives its memory back (done), and another pending
+	// command on the same container or preparer may already have asked for
+	// more (qits-4151).
 	if c.GrantedMB < want {
 		fixed := false
-		if c.RequestedMB != want {
+		if c.RequestedMB < want {
 			grown, err := p.t.Resize(ctx, c.ID, want)
 			var never *target.NeverFitsError
 			switch {
@@ -1191,15 +1193,17 @@ func (p *pipeline) preparers(ctx context.Context) {
 		for _, mb := range p.need[c.ID] {
 			runs += mb
 		}
-		waits := false
+		peak := runs
 		for _, l := range p.pending {
 			if l.Place == PlacePreparer && (l.TargetID == "" || l.TargetID == c.TargetID) {
-				waits = true
+				if w := runs + commandMB(l.MemoryMB); w > peak {
+					peak = w
+				}
 			}
 		}
 		p.mu.Unlock()
-		if !waits && c.RequestedMB > runs {
-			if _, err := p.t.Resize(ctx, c.ID, runs); err != nil && !errors.Is(err, target.ErrFixed) {
+		if c.RequestedMB > peak {
+			if _, err := p.t.Resize(ctx, c.ID, peak); err != nil && !errors.Is(err, target.ErrFixed) {
 				p.s.log().Warn("a preparer's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}
@@ -1304,9 +1308,13 @@ func (p *pipeline) barriers(ctx context.Context) error {
 			runs += mb
 		}
 		waits := false
+		peak := runs
 		for _, l := range p.pending {
 			if l.Place != PlacePreparer && l.WorkKey == v.WorkKey {
 				waits = true
+				if w := runs + commandMB(l.MemoryMB); w > peak {
+					peak = w
+				}
 			}
 		}
 		p.mu.Unlock()
@@ -1321,8 +1329,8 @@ func (p *pipeline) barriers(ctx context.Context) error {
 				continue
 			}
 		}
-		if !waits && c.RequestedMB > runs {
-			if _, err := p.t.Resize(ctx, c.ID, runs); err != nil {
+		if c.RequestedMB > peak {
+			if _, err := p.t.Resize(ctx, c.ID, peak); err != nil {
 				p.s.log().Warn("a container's memory could not be given back", "container", c.ID, "error", err)
 			}
 		}

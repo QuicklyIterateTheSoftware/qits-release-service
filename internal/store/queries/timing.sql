@@ -11,6 +11,19 @@ on conflict (step_run_id) where ended_at is null do nothing;
 update release_queue_wait set ended_at = greatest(started_at, @at::timestamptz)
 where step_run_id = $1 and ended_at is null;
 
+-- name: OpenVolumeQueueWait :exec
+-- Starts a request-level queue wait (waiting unprovisioned for a node,
+-- initially or after yielding back to the queue), unless one is open
+-- (qits-4151).
+insert into release_queue_wait (request_id, step_run_id, started_at)
+values ($1, null, $2)
+on conflict (request_id) where step_run_id is null and ended_at is null do nothing;
+
+-- name: CloseVolumeQueueWait :exec
+-- Ends the request's open volume queue wait, if it has one (qits-4151).
+update release_queue_wait set ended_at = greatest(started_at, @at::timestamptz)
+where request_id = $1 and step_run_id is null and ended_at is null;
+
 -- name: InsertRerun :exec
 insert into release_rerun (request_id, phase, at) values ($1, $2, $3);
 
@@ -28,10 +41,11 @@ group by request_id;
 
 -- name: QueueWaitsOf :many
 -- The queue waits of the requests, each with when its step ended: a wait
--- still open ends there at the latest.
+-- still open ends there at the latest. Request-level volume queue waits
+-- have no step_run_id (left join, qits-4151).
 select w.request_id, w.started_at, w.ended_at, s.finished_at as step_finished_at
 from release_queue_wait w
-join release_step_run s on s.id = w.step_run_id
+left join release_step_run s on s.id = w.step_run_id
 where w.request_id = any(@ids::text[])
 order by w.request_id, w.started_at;
 

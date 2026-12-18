@@ -177,7 +177,7 @@ type ReleasePipeline struct {
 type ReleaseQueueWait struct {
 	ID        int64
 	RequestID string
-	StepRunID int64
+	StepRunID *int64
 	StartedAt time.Time
 	EndedAt   *time.Time
 }

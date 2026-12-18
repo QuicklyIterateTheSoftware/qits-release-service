@@ -436,3 +436,132 @@ func (b *brokenTarget) Rerank(ctx context.Context, containerID string, priority 
 	}
 	return r.Rerank(ctx, containerID, priority)
 }
+
+// laggingResizeTarget wraps a target.Target to emulate qits-3983's
+// memory_generation lag: whenever Resize changes a container's RequestedMB,
+// GrantedMB reads as 0 until settle() is called without another Resize on that
+// container. With the old c.RequestedMB != want check, two concurrent pending
+// commands with different memory sizes ping-ponged Resize every pass so
+// settle() could never confirm a generation (qits-4151).
+type laggingResizeTarget struct {
+	target.Target
+	mu        sync.Mutex
+	unsettled map[string]int
+	resizes   map[string][]int
+}
+
+func newLaggingResizeTarget(inner target.Target) *laggingResizeTarget {
+	return &laggingResizeTarget{
+		Target:    inner,
+		unsettled: map[string]int{},
+		resizes:   map[string][]int{},
+	}
+}
+
+func (l *laggingResizeTarget) mask(c target.Container) target.Container {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if gen, ok := l.unsettled[c.ID]; ok && gen > 0 {
+		c.GrantedMB = 0
+	}
+	return c
+}
+
+func (l *laggingResizeTarget) Get(ctx context.Context, id string) (target.Container, error) {
+	c, err := l.Target.Get(ctx, id)
+	if err != nil {
+		return c, err
+	}
+	return l.mask(c), nil
+}
+
+func (l *laggingResizeTarget) Preparer(ctx context.Context, targetID string) (target.Container, error) {
+	c, err := l.Target.Preparer(ctx, targetID)
+	if err != nil {
+		return c, err
+	}
+	return l.mask(c), nil
+}
+
+func (l *laggingResizeTarget) Resize(ctx context.Context, id string, mb int) (target.Container, error) {
+	c, err := l.Target.Resize(ctx, id, mb)
+	if err != nil {
+		return c, err
+	}
+	l.mu.Lock()
+	l.unsettled[id]++
+	l.resizes[id] = append(l.resizes[id], mb)
+	l.mu.Unlock()
+	c.GrantedMB = 0
+	return c, nil
+}
+
+// settle confirms every container whose memory_generation did not move since
+// the snapshot snap.
+func (l *laggingResizeTarget) snapshot() map[string]int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make(map[string]int, len(l.unsettled))
+	for k, v := range l.unsettled {
+		out[k] = v
+	}
+	return out
+}
+
+func (l *laggingResizeTarget) settleUnchanged(before map[string]int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, gen := range l.unsettled {
+		if gen > 0 && before[id] == gen {
+			l.unsettled[id] = 0
+		}
+	}
+}
+
+// 2026-12-18 (qits-4151): two concurrent pending steps on the same request
+// container with different memory demands (960 MB vs 320 MB) must not shrink
+// each other's Resize while waiting for the runner to confirm memory_generation.
+func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	ownVolumes(t, tgt)
+	lag := newLaggingResizeTarget(f.broken.Target)
+	f.broken.Target = lag
+
+	// Give the two source branches different dependency step sizes (320 MB vs
+	// 960 MB) so both become LEASED on the same request container at the same
+	// time, directly reproducing the 2026-12-18 resize livelock.
+	f.repo.Commit("ticket/qits-a", ".config/qits/release-steps.yml",
+		"dependencies:\n  - name: deps\n    key: [deps.txt]\n    memory: 320\n    script: 'true'\n"+
+			"build:\n  - name: build\n    memory: 320\n    script: 'true'\n")
+	f.repo.Commit("ticket/qits-b", ".config/qits/release-steps.yml",
+		"dependencies:\n  - name: deps\n    key: [deps.txt]\n    memory: 960\n    script: 'true'\n"+
+			"build:\n  - name: build\n    memory: 1536\n    script: 'true'\n")
+	r := f.open(requests.Pending, "ticket/qits-a", "ticket/qits-b")
+	f.fold(r, requests.Folded, map[string]string{
+		".config/qits/release-steps.yml": "dependencies:\n  - name: deps\n    key: [deps.txt]\n    memory: 640\n    script: 'true'\n" +
+			"build:\n  - name: build\n    memory: 1536\n    script: 'true'\n",
+	})
+
+	// Drive passes; between passes, settle only containers whose generation
+	// stayed stable across a full pass (matching a real runner catching up
+	// only when Resize stops oscillating).
+	deadline := time.Now().Add(30 * time.Second)
+	for !f.all(r.ID, checkout.Ready)() {
+		for _, s := range f.steps(r.ID) {
+			if s.State == checkout.StepFailed {
+				t.Fatalf("step %s failed: %s", s.Step, detail(s.Detail))
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("request livelocked under lagging resize confirmation\nresizes: %+v\nsteps: %s", lag.resizes, f.describe())
+		}
+		snap := lag.snapshot()
+		f.pass()
+		lag.settleUnchanged(snap)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(lag.resizes) == 0 {
+		t.Fatalf("expected resizes to be exercised")
+	}
+}

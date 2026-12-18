@@ -568,6 +568,13 @@ func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target stri
 	if err := s.queries().SetVolumeMoved(ctx, store.SetVolumeMovedParams{RequestID: v.RequestID, MovedAt: ptr(s.now()), MoveTo: to, MoveForce: force}); err != nil {
 		return err
 	}
+	if to == nil {
+		// Yielding back to the unprovisioned queue with no node free: pause
+		// the request's execution timer immediately (qits-4151).
+		if err := s.volumeQueueWait(ctx, v.RequestID, true); err != nil {
+			return err
+		}
+	}
 	v.MoveTo, v.MoveForce = to, force
 	s.waited(v.RequestID, 0)
 	s.log().Info("a request moves to a node with room", "workKey", v.WorkKey, "from", text(v.TargetID), "to", target, "why", why)
