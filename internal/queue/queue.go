@@ -29,14 +29,27 @@ import (
 
 // The groups, in the order the lists answer them.
 const (
-	Running  = "RUNNING"
-	Next     = "NEXT"
-	Waiting  = "WAITING"
+	Running = "RUNNING"
+	Next    = "NEXT"
+	Waiting = "WAITING"
+	// Stopped is a step that has not started and does not move by itself:
+	// its request is in a StoppedRequestStates state, and no step before it
+	// in its pipeline runs or asks for its lease (qits-3973). A push folds
+	// the request again and makes new steps; a QA rerun or an approval
+	// moves the request on, and its steps with it.
+	Stopped  = "STOPPED"
 	Finished = "FINISHED"
 )
 
 // Groups are the groups in answer order.
-var Groups = []string{Running, Next, Waiting, Finished}
+var Groups = []string{Running, Next, Waiting, Stopped, Finished}
+
+// StoppedRequestStates are the request states a request does not leave by
+// itself (internal/requests): REJECTED, CONFLICTED and SOURCE_MISSING wait
+// for a push, a rerun or an approval, a FAILED release for a rerun, and
+// the ended states for nothing. A live step of such a request that waits
+// is STOPPED, not WAITING.
+var StoppedRequestStates = []string{"REJECTED", "CONFLICTED", "SOURCE_MISSING", "FAILED", "WITHDRAWN", "OBSOLETE", "FINALIZED"}
 
 // The step states, as internal/checkout names them.
 const (
@@ -69,11 +82,14 @@ type Row struct {
 	Step         store.ReleaseStepRun
 	QualifiedID  string
 	RequestState string
-	ProjectID    string
-	RepoID       string
-	RepoName     string
-	WorktreeKind string
-	WorktreeName string
+	// RequestDetail is the request's detail: why it stopped, for one in a
+	// StoppedRequestStates state.
+	RequestDetail *string
+	ProjectID     string
+	RepoID        string
+	RepoName      string
+	WorktreeKind  string
+	WorktreeName  string
 	// TurnAt is when the step's turn in its pipeline came (live steps only).
 	TurnAt time.Time
 	// Priority is the request's (requests.Rank), higher first, and
@@ -254,6 +270,55 @@ func waitingReason(r Row, before *Row) *string {
 	return ptr("Waits for its turn in the pipeline.")
 }
 
+// WithStopped moves the WAITING steps of a request that does not move by
+// itself to STOPPED (qits-3973), each with its request's state and detail
+// as its reason, and answers them after the WAITING ones. A step behind one
+// that runs or asks for its lease still WAITs: its pipeline moves.
+func (p Plan) WithStopped() Plan {
+	places := make(map[int64]Place, len(p.Places))
+	for id, pl := range p.Places {
+		places[id] = pl
+	}
+	byWorktree := map[int64][]Row{}
+	for _, r := range p.Rows {
+		byWorktree[r.Step.WorktreeID] = append(byWorktree[r.Step.WorktreeID], r)
+	}
+	for _, ws := range byWorktree {
+		slices.SortFunc(ws, func(a, b Row) int {
+			return cmp.Or(cmp.Compare(a.Step.Generation, b.Step.Generation), cmp.Compare(a.Step.Position, b.Step.Position), cmp.Compare(a.Step.ID, b.Step.ID))
+		})
+		moving := false
+		for _, r := range ws {
+			pl := places[r.Step.ID]
+			switch {
+			case pl.Group == Running || pl.Group == Next:
+				moving = true
+			case pl.Group == Waiting && !moving && slices.Contains(StoppedRequestStates, r.RequestState):
+				places[r.Step.ID] = Place{Group: Stopped, Reason: stoppedReason(r)}
+			}
+		}
+	}
+	rows := make([]Row, 0, len(p.Rows))
+	var stopped []Row
+	for _, r := range p.Rows {
+		if places[r.Step.ID].Group == Stopped {
+			stopped = append(stopped, r)
+			continue
+		}
+		rows = append(rows, r)
+	}
+	return Plan{Rows: append(rows, stopped...), Places: places}
+}
+
+// stoppedReason is why a STOPPED step does not move: its request's state
+// and detail.
+func stoppedReason(r Row) *string {
+	if d := text(r.RequestDetail); d != "" {
+		return ptr("The request is " + r.RequestState + ": " + d)
+	}
+	return ptr("The request is " + r.RequestState + ".")
+}
+
 // EndedPlace is the place of an ended step.
 func EndedPlace() Place { return Place{Group: Finished} }
 
@@ -334,8 +399,8 @@ func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row
 	}
 	rows := make([]Row, 0, len(got))
 	for _, g := range got {
-		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
-			RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt,
+		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, RequestDetail: g.RequestDetail,
+			ProjectID: g.ProjectID, RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt,
 			Priority: int(g.Priority), RunStart: g.AttemptStartedAt})
 	}
 	return rows, nil

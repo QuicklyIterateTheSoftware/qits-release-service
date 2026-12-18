@@ -449,6 +449,11 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
     (`Waiting: target workstation has 4000 of 10000 MB free`);
   - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
     request; `reason` says which;
+  - `STOPPED` (the step reads only, qits-3973): it has not started, its request does not move by
+    itself (`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `FAILED`, or ended), and nothing before it
+    in its pipeline runs or asks for its lease; `reason` is `The request is <state>: <its detail>`.
+    Such steps are not ended: a QA rerun or an approval moves the request on and its steps with
+    it, and a push folds it again and makes new steps. They answer after `WAITING`;
   - `FINISHED`: it ended.
 - **A request** is `RUNNING` when one of its steps runs, `NEXT` (numbered by its first waiting
   lease) when one waits for its lease, `WAITING` with a reason from its state and gates when it has
@@ -462,8 +467,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   when that one ends. Nothing is predicted without a good run.
 - **`GET …/projects/{projectId}/steps`** answers the live steps of the project, all of them, then the
   newest ended ones (`limit`, 50 by default, at most 500). `state` takes groups (`RUNNING`, `NEXT`,
-  `WAITING`, `FINISHED`, `LIVE`) and step states; `repository` a repository's id or name; `request` a
-  request's id or qualified id. Each row names its request, repository, worktree, target (by name,
+  `WAITING`, `STOPPED`, `FINISHED`, `LIVE`, which is the first three) and step states; `counts`
+  has each group, `stopped` apart from `waiting`; `repository` a repository's id or name; `request` a
+  request's id or qualified id. Each row names its request (and its `requestState`), repository, worktree, target (by name,
   from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
   code, failure and the path of its log.
 - **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's

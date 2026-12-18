@@ -167,6 +167,39 @@ func TestSteps(t *testing.T) {
 		t.Errorf("another project's step: %v", err)
 	}
 
+	// A REJECTED request's steps that wait are STOPPED, with its detail:
+	// apart in the counts, after the waiting ones, left out of LIVE
+	// (qits-3973).
+	c := f.request("c", "p", "r1", "app-one", 2, "REJECTED")
+	f.exec(`update release_request set detail = 'An automation failed on abc1234: Golden recordings (maven)' where id = 'c'`)
+	f.step(stepRow{id: 8, request: "c", worktree: c, pos: 0, name: "test", state: "QUEUED", detail: ptr("the automations gate: Failed")})
+	f.step(stepRow{id: 9, request: "c", worktree: c, pos: 1, name: "report", state: "QUEUED"})
+	all, err = r.Steps(ctx, "p", queue.Filter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stepIDs(all), []int64{3, 6, 4, 8, 9, 2, 1, 5}; !slices.Equal(got, want) {
+		t.Fatalf("order with a rejected request %v, want %v", got, want)
+	}
+	if all.Counts != (queue.Counts{Running: 1, Next: 1, Waiting: 1, Stopped: 2, Finished: 3}) {
+		t.Errorf("counts with a rejected request %+v", all.Counts)
+	}
+	if s := all.Steps[4]; s.RequestState != "REJECTED" || s.Queue.Group != queue.Stopped ||
+		*s.Queue.Reason != "The request is REJECTED: An automation failed on abc1234: Golden recordings (maven)" {
+		t.Errorf("stopped step %+v %+v", s, s.Queue)
+	}
+	if live, err := r.Steps(ctx, "p", queue.Filter{Groups: []string{queue.Running, queue.Next, queue.Waiting}, Limit: 10}); err != nil ||
+		!slices.Equal(stepIDs(live), []int64{3, 6, 4}) {
+		t.Errorf("live steps with a rejected request %v, %v", stepIDs(live), err)
+	}
+	if stopped, err := r.Steps(ctx, "p", queue.Filter{Groups: []string{queue.Stopped}, Limit: 10}); err != nil ||
+		!slices.Equal(stepIDs(stopped), []int64{8, 9}) || stopped.Counts != (queue.Counts{Stopped: 2}) {
+		t.Errorf("stopped steps %v %+v, %v", stepIDs(stopped), stopped.Counts, err)
+	}
+	if one, err := r.Step(ctx, "p", 9); err != nil || one.Queue.Group != queue.Stopped {
+		t.Errorf("one stopped step %+v, %v", one.Queue, err)
+	}
+
 	// A target qits-system does not name is answered by its id alone.
 	blind := &queue.Reader{DB: f.pool, Targets: noNames{}, Now: func() time.Time { return at(600) }}
 	got, err := blind.Steps(ctx, "p", queue.Filter{Limit: 1})

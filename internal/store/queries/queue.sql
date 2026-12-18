@@ -8,8 +8,9 @@
 -- in the scheduler's queue. priority is the highest of the request's
 -- sources, as its index in the priorities (requests.Priorities), the default's
 -- when none names a known one; qits-system grants by it, then by
--- attempt_started_at (qits-3950, qits-3961).
-select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+-- attempt_started_at (qits-3950, qits-3961). request_detail says why a
+-- request that does not move by itself stopped (qits-3973).
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),

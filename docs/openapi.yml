@@ -180,11 +180,11 @@ components:
               reason:
                 type: [string, "null"]
     ReleaseQueueDto:
-      description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval, a failed step, a conflict), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
+      description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval, a failed step, a conflict), STOPPED (steps only, qits-3973: a step that has not started, whose request does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended — and before which nothing of its pipeline runs or asks for its lease; reason names the request's state and detail. A push folds the request again and makes new steps; a QA rerun or an approval moves it on), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then STOPPED, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
       type: object
       required: [group, position, reason, predictedStartAt, predictedFinishAt]
       properties:
-        group: {type: string, enum: [RUNNING, NEXT, WAITING, FINISHED]}
+        group: {type: string, enum: [RUNNING, NEXT, WAITING, STOPPED, FINISHED]}
         position: {type: [integer, "null"], format: int32}
         reason: {type: [string, "null"], description: "Why it is not running: the lease's wait (for example 'target workstation has 4000 of 10000 MB free'), the step it waits for, or the request's gate. Null while it runs and once it ended."}
         predictedStartAt: {type: [string, "null"], format: date-time}
@@ -218,12 +218,13 @@ components:
             $ref: "#/components/schemas/ReleaseProjectStepRunDto"
         counts:
           type: object
-          required: [running, next, waiting, finished]
-          description: "How many steps of each group the filters match; finished counts only the rows answered (limit)."
+          required: [running, next, waiting, stopped, finished]
+          description: "How many steps of each group the filters match; finished counts only the rows answered (limit). stopped (qits-3973) counts the STOPPED steps, which waiting leaves out."
           properties:
             running: {type: integer, format: int32}
             next: {type: integer, format: int32}
             waiting: {type: integer, format: int32}
+            stopped: {type: integer, format: int32}
             finished: {type: integer, format: int32}
     ReleaseProjectStepRunAnswerDto:
       type: object
@@ -269,7 +270,7 @@ components:
         id: {type: integer, format: int64}
         requestId: {type: string}
         requestQualifiedId: {type: string}
-        requestState: {type: string}
+        requestState: {type: string, description: "The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is one that does not move by itself (qits-3973)."}
         projectId: {type: string}
         repoId: {type: string}
         repository: {type: string}
@@ -1539,7 +1540,7 @@ paths:
   /release/api/projects/{projectId}/steps:
     get:
       summary: "The step runs of the project, in execution order"
-      description: "Every live step run of the project's release requests, across its repositories, then the newest ended ones (qits-3953). Running first, then what runs next in the scheduler's order (position 1, 2, …), then what waits on something, each with its reason, then ended steps newest first. {projectId} is the project's id or slug. state narrows to step states or groups, comma separated (RUNNING, NEXT, WAITING, FINISHED, LIVE, or QUEUED, LEASED, FAILED, …); repository to a repository's id or name; request to a request's id or qualified id. limit caps the ended steps (default 50, at most 500); live steps are always all answered. 400 for a state or limit this API does not know."
+      description: "Every live step run of the project's release requests, across its repositories, then the newest ended ones (qits-3953). Running first, then what runs next in the scheduler's order (position 1, 2, …), then what waits on something, each with its reason, then the STOPPED steps of requests that do not move by themselves (qits-3973: REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended; counted apart, as counts.stopped), then ended steps newest first. {projectId} is the project's id or slug. state narrows to step states or groups, comma separated (RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE, or QUEUED, LEASED, FAILED, …); LIVE is RUNNING, NEXT and WAITING, without STOPPED; repository to a repository's id or name; request to a request's id or qualified id. limit caps the ended steps (default 50, at most 500); live steps are always all answered. 400 for a state or limit this API does not know."
       operationId: listProjectReleaseSteps
       parameters:
         - name: projectId
