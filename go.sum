@@ -127,8 +127,8 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c/go.mod h1:JHkPIbrfpd72SG/EV
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261213.221827 h1:GlpzhHN/BwGPcBbwP5kbKLayoxTOrs2N/7615bJCOao=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261213.221827/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261218.184927 h1:e5k7FgXGx7xw9BiWqEFGFtwB/jpGw1rSlYP7ry4iNT0=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261218.184927/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
 qits.wohlben.eu/qits-deployments-golden-masters v0.20261216.174828 h1:J7Su9o57LEgEJra0+3Vf1ivOYAn2QFOBXgzDPAiHR7M=
 qits.wohlben.eu/qits-deployments-golden-masters v0.20261216.174828/go.mod h1:RCXWTu7t0XvwxK/RU8zrkn2BwcioXjz+Hv+ALZjj0Io=
 qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021 h1:2XJQtFCSEKYtXzm9JYgeA/NOB1Cza837DmRNUUuhFa0=
@@ -145,5 +145,5 @@ qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261218.131615 h1:5w2
 qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261218.131615/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
 qits.wohlben.eu/qits-system-golden-masters v0.20261218.104635 h1:5vNUhVnNY68BWoX6cC4n4AbNSI0rqEgRGtHdXGWINmQ=
 qits.wohlben.eu/qits-system-golden-masters v0.20261218.104635/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
-qits.wohlben.eu/qits-system-golib v0.20261218.10420 h1:3vt82+8D8eT2og69kw0Ure46JjNc0iBGNOtUYY4ER/w=
-qits.wohlben.eu/qits-system-golib v0.20261218.10420/go.mod h1:9FZaNBJC3Rke7iS7afOVlTWfMcC0lDIejxvIRylrRsI=
+qits.wohlben.eu/qits-system-golib v0.20261218.180921 h1:NU1j+8I84cOdjOpI9OMDo7PfNxa7FwVCVqik7nEE5FM=
+qits.wohlben.eu/qits-system-golib v0.20261218.180921/go.mod h1:9FZaNBJC3Rke7iS7afOVlTWfMcC0lDIejxvIRylrRsI=
