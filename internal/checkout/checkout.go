@@ -208,6 +208,8 @@ type Service struct {
 	mu    sync.Mutex
 	pipe  *pipeline
 	plans map[string]cachedPlan
+	// manifests are the bound manifests of release commits (manifest).
+	manifests map[string]cachedManifest
 	// pins are the digests of a request's step images, by request id and
 	// then image as named: one digest for every step of a request.
 	pins map[string]map[string]string

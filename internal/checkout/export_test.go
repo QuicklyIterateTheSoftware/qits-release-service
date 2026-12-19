@@ -77,3 +77,15 @@ func MoveAnew(s *Service, ctx context.Context, id string) error {
 
 // InQueue is inQueue, for the tests.
 var InQueue = inQueue
+
+// ForgetManifests empties s's kept bound manifests, for the tests.
+func ForgetManifests(s *Service) {
+	s.mu.Lock()
+	s.manifests = nil
+	s.mu.Unlock()
+}
+
+// Manifest is s.manifest, for the tests.
+func Manifest(s *Service, ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, []string, error) {
+	return s.manifest(ctx, r, rel)
+}
