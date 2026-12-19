@@ -2,7 +2,9 @@ package parity
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -119,6 +121,56 @@ func ReadContracts(content []byte) (*Contracts, error) {
 		c.Mirror = m
 	}
 	return c, nil
+}
+
+// ReadMirror reads only the contracts.mirror of a release.yml, as
+// ReadContracts reads it, and answers nil when none is declared. The
+// release's contract docs (qits-3877) publish its exclusions without
+// holding the rest of contracts: to the check's rules.
+func ReadMirror(content []byte) (*Mirror, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(content, &doc); err != nil {
+		return nil, fmt.Errorf("%s does not parse: %v", ReleasePath, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	section := value(doc.Content[0], "contracts")
+	if section == nil || section.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	raw := value(section, "mirror")
+	if raw == nil {
+		return nil, nil
+	}
+	return mirror(raw)
+}
+
+// ExclusionRow is one exclusion of a Mirror, flattened: Operation is "*"
+// when the whole provider is excluded.
+type ExclusionRow struct {
+	Provider  string `json:"provider"`
+	Operation string `json:"operation"`
+	Reason    string `json:"reason"`
+}
+
+// WholeProvider is an ExclusionRow's Operation when the provider is
+// excluded whole.
+const WholeProvider = "*"
+
+// Rows are m's exclusions, sorted by provider and then operation.
+func (m Mirror) Rows() []ExclusionRow {
+	var rows []ExclusionRow
+	for _, provider := range slices.Sorted(maps.Keys(m.Excluded)) {
+		e := m.Excluded[provider]
+		if e.Reason != "" {
+			rows = append(rows, ExclusionRow{Provider: provider, Operation: WholeProvider, Reason: e.Reason})
+		}
+		for _, op := range slices.Sorted(maps.Keys(e.Operations)) {
+			rows = append(rows, ExclusionRow{Provider: provider, Operation: op, Reason: e.Operations[op]})
+		}
+	}
+	return rows
 }
 
 // mirror reads contracts.mirror, as CiContracts.mirror does.

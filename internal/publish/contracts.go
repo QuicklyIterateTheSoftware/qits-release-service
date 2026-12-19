@@ -19,15 +19,23 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
 // declareContracts parses release.yml's contracts: section into contract
 // packages (golden-masters, pacts), contract-docs (@contracts/<app>), and
-// routes (@routes/<app>).
-func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, domain string, nextID *int, blocked *[]Blocked) error {
+// routes (@routes/<app>). mirror is contracts.mirror, nil when none is
+// declared.
+func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, domain string, mirror *parity.Mirror, nextID *int, blocked *[]Blocked) error {
 	app := text(raw["application"])
-	if gmRaw, ok := raw["golden-masters"]; ok && gmRaw != nil {
+	excluded, err := excludedCallsPath(raw, tree)
+	if err != nil {
+		return err
+	}
+	gmRaw, gmDeclared := raw["golden-masters"]
+	gmDeclared = gmDeclared && gmRaw != nil
+	if gmDeclared {
 		gmMap, _ := gmRaw.(map[string]any)
 		from := strings.TrimSuffix(text(gmMap["from"]), "/")
 		pkgs := stringSlice(gmMap["packages"])
@@ -41,26 +49,11 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 			if len(files) == 0 {
 				return fmt.Errorf("release.yml's contracts.golden-masters from %q holds no files at the tag", from)
 			}
-			cdocs := &ContractDocsSpec{
-				Application: app,
-				From:        from,
-				Files:       files,
-				Entities:    strings.TrimSuffix(text(raw["entities"]), "/"),
-				Database:    strings.TrimSuffix(text(raw["database"]), "/"),
+			cdocs, err := contractDocsSpec(raw, tree, app, excluded, mirror)
+			if err != nil {
+				return err
 			}
-			if cdocs.Entities != "" && !cleanPath(cdocs.Entities) {
-				return fmt.Errorf("release.yml's contracts.entities names a path outside its tree: %q", cdocs.Entities)
-			}
-			if cdocs.Database != "" {
-				if !cleanPath(cdocs.Database) {
-					return fmt.Errorf("release.yml's contracts.database names a path outside its tree: %q", cdocs.Database)
-				}
-				for _, f := range treeUnder(tree, cdocs.Database) {
-					if !strings.Contains(f, "/") && strings.HasSuffix(f, ".md") {
-						cdocs.DatabaseFiles = append(cdocs.DatabaseFiles, f)
-					}
-				}
-			}
+			cdocs.From, cdocs.Files = from, files
 			for _, eco := range pkgs {
 				coord := contractCoordinate(ContractKindGoldenMasters, app, "", eco)
 				if coord == "" {
@@ -90,6 +83,20 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 					Ecosystem:  eco,
 					Coordinate: docCoord,
 				})
+			}
+			m.ContractDocs = cdocs
+		}
+	} else if excluded != "" || (mirror != nil && len(mirror.Excluded) > 0) {
+		// A consumer-only repository (qits-3877): no golden masters, but
+		// the calls it does not make are published all the same.
+		if app == "" || !contractAppRule.MatchString(app) {
+			if excluded != "" {
+				return fmt.Errorf("release.yml's contracts.excluded needs contracts.application to name its @contracts/<application> bundle, and it is %q", app)
+			}
+		} else {
+			cdocs, err := contractDocsSpec(raw, tree, app, excluded, mirror)
+			if err != nil {
+				return err
 			}
 			m.ContractDocs = cdocs
 		}
@@ -169,6 +176,62 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 	return nil
 }
 
+// ExcludedCallsFile is the excluded outbound calls' file in a contract
+// docs bundle (qits-3877), staged from contracts.excluded.
+const ExcludedCallsFile = "excluded-calls.json"
+
+// excludedCallsPath is contracts.excluded: a repository-relative path to
+// the committed excluded-calls.json the contract guards write, "" when it
+// is not declared. A path that is not a file at the tag is refused.
+func excludedCallsPath(raw map[string]any, tree []string) (string, error) {
+	v, ok := raw["excluded"]
+	if !ok || v == nil {
+		return "", nil
+	}
+	p, isString := v.(string)
+	p = strings.TrimSpace(p)
+	if !isString || p == "" {
+		return "", errors.New("release.yml's contracts.excluded must be the repository-relative path of the excluded calls file, e.g. docs/excluded-calls.json")
+	}
+	if !cleanPath(p) || p == "." {
+		return "", fmt.Errorf("release.yml's contracts.excluded names a path outside its tree: %q", p)
+	}
+	if !slices.Contains(tree, p) {
+		return "", fmt.Errorf("release.yml's contracts.excluded names %q, which is no file at the tag", p)
+	}
+	return p, nil
+}
+
+// contractDocsSpec is the @contracts/<app> bundle's spec without its
+// golden masters: entities, database diagrams, and excluded calls.
+func contractDocsSpec(raw map[string]any, tree []string, app, excluded string, mirror *parity.Mirror) (*ContractDocsSpec, error) {
+	cdocs := &ContractDocsSpec{
+		Application: app,
+		Files:       []string{},
+		Entities:    strings.TrimSuffix(text(raw["entities"]), "/"),
+		Database:    strings.TrimSuffix(text(raw["database"]), "/"),
+		Excluded:    excluded,
+		Packages:    []ContractDocsPackage{},
+	}
+	if mirror != nil {
+		cdocs.Mirror = mirror.Rows()
+	}
+	if cdocs.Entities != "" && !cleanPath(cdocs.Entities) {
+		return nil, fmt.Errorf("release.yml's contracts.entities names a path outside its tree: %q", cdocs.Entities)
+	}
+	if cdocs.Database != "" {
+		if !cleanPath(cdocs.Database) {
+			return nil, fmt.Errorf("release.yml's contracts.database names a path outside its tree: %q", cdocs.Database)
+		}
+		for _, f := range treeUnder(tree, cdocs.Database) {
+			if !strings.Contains(f, "/") && strings.HasSuffix(f, ".md") {
+				cdocs.DatabaseFiles = append(cdocs.DatabaseFiles, f)
+			}
+		}
+	}
+	return cdocs, nil
+}
+
 func stringSlice(v any) []string {
 	list, ok := v.([]any)
 	if !ok {
@@ -208,7 +271,9 @@ const (
 )
 
 // ContractDocsSpec describes the @contracts/<application> docs bundle emitted
-// alongside golden-masters packages.
+// alongside golden-masters packages, or on its own for a consumer-only
+// repository that declares contracts.excluded or contracts.mirror
+// (qits-3877): then From is "" and Files and Packages are empty.
 type ContractDocsSpec struct {
 	Application   string                `json:"application"`
 	From          string                `json:"from"`
@@ -217,6 +282,11 @@ type ContractDocsSpec struct {
 	Database      string                `json:"database,omitempty"`
 	DatabaseFiles []string              `json:"databaseFiles,omitempty"`
 	Packages      []ContractDocsPackage `json:"packages"`
+	// Excluded is contracts.excluded, the excluded-calls.json the bundle
+	// carries as ExcludedCallsFile; "" when none is declared.
+	Excluded string `json:"excluded,omitempty"`
+	// Mirror are contracts.mirror.excluded's rows at the release commit.
+	Mirror []parity.ExclusionRow `json:"mirror,omitempty"`
 	// Tag holds tag SHA-256 digests of the contract-docs source files.
 	Tag map[string]string `json:"tag,omitempty"`
 }
@@ -667,7 +737,7 @@ func checkContractGo(a Artifact, goVersion string, zipBytes, modBytes, infoBytes
 // stageContractDocs packs golden-masters files, optional entities.json, and
 // optional database diagrams + database/index.json into cdocs.tgz.
 func stageContractDocs(wt *os.Root, spec *ContractDocsSpec) ([]byte, error) {
-	entries := make([]entry, 0, len(spec.Files)+len(spec.DatabaseFiles)+2)
+	entries := make([]entry, 0, len(spec.Files)+len(spec.DatabaseFiles)+3)
 	for _, rel := range spec.Files {
 		b, err := readRegular(wt, path.Join(spec.From, rel), 64<<20)
 		if err != nil {
@@ -681,6 +751,16 @@ func stageContractDocs(wt *os.Root, spec *ContractDocsSpec) ([]byte, error) {
 			return nil, err
 		}
 		entries = append(entries, entry{name: "entities.json", data: b})
+	}
+	if spec.Excluded != "" {
+		b, err := readRegular(wt, spec.Excluded, 16<<20)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := excludedCallSites(b); err != nil {
+			return nil, fmt.Errorf("%s: %v", spec.Excluded, err)
+		}
+		entries = append(entries, entry{name: ExcludedCallsFile, data: b})
 	}
 	if spec.Database != "" && len(spec.DatabaseFiles) > 0 {
 		type dbUnit struct {
@@ -709,7 +789,28 @@ func stageContractDocs(wt *os.Root, spec *ContractDocsSpec) ([]byte, error) {
 			entries = append(entries, entry{name: "database/index.json", data: append(idx, '\n')})
 		}
 	}
-	return writeDeterministicTarGz(entries)
+	return writeTarGz(entries)
+}
+
+// excludedCallSites is how many entries an excluded-calls.json lists: the
+// file the contract guards write, {"formatVersion":1,"repository":...,
+// "guard":"go|java","excluded":[{"kind","name","reason","where","count",
+// "stale"}]}.
+func excludedCallSites(b []byte) (int, error) {
+	if err := strict.JSON(b); err != nil {
+		return 0, fmt.Errorf("is not JSON: %v", err)
+	}
+	var doc struct {
+		FormatVersion int               `json:"formatVersion"`
+		Excluded      []json.RawMessage `json:"excluded"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return 0, fmt.Errorf("is not an excluded calls file: %v", err)
+	}
+	if doc.FormatVersion != 1 {
+		return 0, fmt.Errorf("has formatVersion %d; this release reads 1", doc.FormatVersion)
+	}
+	return len(doc.Excluded), nil
 }
 
 type dbEntity struct {
@@ -812,7 +913,7 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 		})
 	}
 	site := "@contracts/" + spec.Application
-	if !anyMoved && spec.Entities == "" && spec.Database == "" {
+	if !anyMoved && spec.Entities == "" && spec.Database == "" && spec.Excluded == "" && len(spec.Mirror) == 0 {
 		fmt.Fprintf(log, "qits-release: contract docs %s unchanged; not published\n", site)
 		return &Published{ID: "cdocs", Type: TypeDocs, Name: site, Version: m.Version, Outcome: OutcomeUnchanged}, nil
 	}
@@ -820,16 +921,39 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 	if err != nil {
 		return nil, err
 	}
+	// The calls the repository does not make (qits-3877): how many sites
+	// its contract guard excludes, and the counterpart's operations its
+	// mirror excludes. Omitted when it declares neither.
+	type excludedEntry struct {
+		CallSites int                   `json:"callSites"`
+		Mirror    []parity.ExclusionRow `json:"mirror"`
+	}
+	var excluded *excludedEntry
+	if spec.Excluded != "" || len(spec.Mirror) > 0 {
+		excluded = &excludedEntry{Mirror: spec.Mirror}
+		if excluded.Mirror == nil {
+			excluded.Mirror = []parity.ExclusionRow{}
+		}
+		for _, e := range entries {
+			if e.name == ExcludedCallsFile {
+				if excluded.CallSites, err = excludedCallSites(e.data); err != nil {
+					return nil, fmt.Errorf("%s: %v", ExcludedCallsFile, err)
+				}
+			}
+		}
+	}
 	doc, _ := json.MarshalIndent(struct {
-		FormatVersion int        `json:"formatVersion"`
-		Application   string     `json:"application"`
-		Version       string     `json:"version"`
-		Packages      []pkgEntry `json:"packages"`
+		FormatVersion int            `json:"formatVersion"`
+		Application   string         `json:"application"`
+		Version       string         `json:"version"`
+		Packages      []pkgEntry     `json:"packages"`
+		Excluded      *excludedEntry `json:"excluded,omitempty"`
 	}{
 		FormatVersion: 1,
 		Application:   spec.Application,
 		Version:       m.Version,
 		Packages:      pkgs,
+		Excluded:      excluded,
 	}, "", "  ")
 	entries = append(entries, entry{name: "contracts.json", data: append(doc, '\n')})
 	tgz, err := writeDeterministicTarGz(entries)

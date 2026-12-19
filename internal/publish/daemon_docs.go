@@ -28,6 +28,13 @@ func writeDeterministicTarGz(entries []entry) ([]byte, error) {
 	if len(entries) == 0 {
 		return nil, errors.New("docs archive holds no regular files")
 	}
+	return writeTarGz(entries)
+}
+
+// writeTarGz is writeDeterministicTarGz without its refusal of an empty
+// archive: a consumer-only contract docs bundle that declares only a
+// mirror stages nothing until contracts.json is added (qits-3877).
+func writeTarGz(entries []entry) ([]byte, error) {
 	sorted := slices.Clone(entries)
 	slices.SortFunc(sorted, func(a, b entry) int { return strings.Compare(a.name, b.name) })
 	var buf bytes.Buffer
