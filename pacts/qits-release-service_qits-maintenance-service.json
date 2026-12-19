@@ -1,0 +1,302 @@
+{
+  "consumer": {
+    "name": "qits-release-service"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
+            "operationId": "getRepositoryDownstream"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "call": "requests.Service.readRequirements",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "requests.Service.readRequirements: getRepositoryDownstream",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with downstream components",
+          "params": {
+            "repoName": "contract-ui-jslib",
+            "repositoryId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/maintenance/api/repositories/${repositoryId}/downstream",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/maintenance/api/repositories/00000000-0000-4000-8000-000000000001/downstream"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "downstream": [
+              {
+                "repository": "contract-frontend"
+              },
+              {
+                "repository": "contract-frontend"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.downstream": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.downstream[*].repository": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
+            "operationId": "getRepositoryDownstream"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "call": "requests.Service.upstreamGate",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "requests.Service.upstreamGate: getRepositoryDownstream",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with downstream components",
+          "params": {
+            "repoName": "contract-ui-jslib",
+            "repositoryId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/maintenance/api/repositories/${repositoryId}/downstream",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/maintenance/api/repositories/00000000-0000-4000-8000-000000000001/downstream"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "downstream": [
+              {
+                "repository": "contract-frontend"
+              },
+              {
+                "repository": "contract-frontend"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.downstream": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.downstream[*].repository": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
+            "operationId": "getRepositoryDownstream"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "call": "requests.Service.upstreamGate",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "requests.Service.upstreamGate: getRepositoryDownstream",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with nothing pinned",
+          "params": {
+            "repoName": "contract-service"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/maintenance/api/repositories/${repoName}/downstream",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/maintenance/api/repositories/contract-service/downstream"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "downstream": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-maintenance-service"
+  }
+}
