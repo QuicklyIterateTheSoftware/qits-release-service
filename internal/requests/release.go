@@ -1304,13 +1304,16 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	case PhaseFailed:
 		rel.Detail = ptr(clip("The publish phase failed: " + out.Detail))
 		rel.DueAt = ptr(now().Add(releaseRetry))
+		if wasFailed {
+			// Keep UpdatedAt frozen at the original failure instant while
+			// pacing DueAt so the row does not churn every pass.
+			return s.saveReleaseAt(ctx, s.queries(), from, rel, rel.UpdatedAt)
+		}
 		if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
 			return err
 		}
-		if !wasFailed {
-			s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
-			s.Kick()
-		}
+		s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
+		s.Kick()
 		return nil
 	case PhaseBlocked:
 		rel.Stage, rel.Detail, rel.DueAt = StagePublishing, ptr(clip("The publish phase is blocked: "+out.Detail)), ptr(now().Add(releaseRetry))
@@ -1538,10 +1541,14 @@ func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, sto
 // saveRelease writes rel while its row stands at stage from; errMoved when
 // another driver moved it.
 func (s *Service) saveRelease(ctx context.Context, q *store.Queries, from string, rel store.ReleaseRelease) error {
+	return s.saveReleaseAt(ctx, q, from, rel, now())
+}
+
+func (s *Service) saveReleaseAt(ctx context.Context, q *store.Queries, from string, rel store.ReleaseRelease, updatedAt time.Time) error {
 	n, err := q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
 		Tag: rel.Tag, Plan: rel.Plan, Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: rel.TaggedAt,
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
-		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: now(),
+		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: updatedAt,
 		TaggingSha: rel.TaggingSha, Failure: rel.Failure, FromStage: from})
 	if err == nil && n == 0 {
 		err = errMoved

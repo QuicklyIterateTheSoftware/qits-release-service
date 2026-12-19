@@ -263,6 +263,37 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	if ended.ElapsedSeconds != nil || ended.ActiveStartedAt != nil || len(ended.Steps) != 0 {
 		t.Fatalf("ended timing=%+v", ended)
 	}
+
+	// RELEASED with failed publish: live timer stops (empty TimingView) and
+	// releaseSeconds freezes at the publish failure instant.
+	vPubFail := View{
+		ID:               "pf",
+		State:            Released,
+		AttemptStartedAt: *instant(at(10, 0, 0)),
+		Release:          &ReleaseView{Stage: StagePublishing, PublishState: ptr(PhaseFailed), UpdatedAt: *instant(at(10, 6, 0))},
+		Pipeline:         &PipelineView{Phases: []PhaseView{{Phase: PhasePublish, State: PipelineFailed, FinishedAt: instant(at(10, 4, 0))}}},
+	}
+	if got := secondsOf(t, releaseSeconds(vPubFail, timingFacts{})); got != 240 {
+		t.Fatalf("publish-failed releaseSeconds=%d, want 240", got)
+	}
+	if pubFailTiming := liveTiming(vPubFail, timingFacts{}, at(10, 30, 0)); pubFailTiming.ElapsedSeconds != nil || pubFailTiming.ActiveStartedAt != nil || len(pubFailTiming.Steps) != 0 {
+		t.Fatalf("publish-failed liveTiming=%+v, want empty", pubFailTiming)
+	}
+
+	// RELEASED with failed deploy: live timer stops and releaseSeconds freezes
+	// at the release's UpdatedAt when pipeline FinishedAt is absent.
+	vDepFail := View{
+		ID:               "df",
+		State:            Released,
+		AttemptStartedAt: *instant(at(10, 0, 0)),
+		Release:          &ReleaseView{Stage: StageDeploying, DeployState: ptr(PhaseFailed), UpdatedAt: *instant(at(10, 5, 0))},
+	}
+	if got := secondsOf(t, releaseSeconds(vDepFail, timingFacts{})); got != 300 {
+		t.Fatalf("deploy-failed releaseSeconds=%d, want 300", got)
+	}
+	if depFailTiming := liveTiming(vDepFail, timingFacts{}, at(10, 30, 0)); depFailTiming.ElapsedSeconds != nil || depFailTiming.ActiveStartedAt != nil || len(depFailTiming.Steps) != 0 {
+		t.Fatalf("deploy-failed liveTiming=%+v, want empty", depFailTiming)
+	}
 }
 
 func TestPercentileSeconds(t *testing.T) {

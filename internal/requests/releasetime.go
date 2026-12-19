@@ -295,6 +295,34 @@ func attemptStart(attemptStarted time.Time, id string, f timingFacts) time.Time 
 	return start
 }
 
+// releaseFailedAt reports whether v is a RELEASED request whose publish or
+// deploy phase failed, and returns the instant it failed (the failed phase's
+// FinishedAt, else the release row's UpdatedAt).
+func releaseFailedAt(v View) (time.Time, bool) {
+	if v.State != Released || v.Release == nil {
+		return time.Time{}, false
+	}
+	var phase string
+	switch {
+	case text(v.Release.PublishState) == PhaseFailed:
+		phase = PhasePublish
+	case text(v.Release.DeployState) == PhaseFailed:
+		phase = PhaseDeploy
+	default:
+		return time.Time{}, false
+	}
+	if v.Pipeline != nil {
+		for _, p := range v.Pipeline.Phases {
+			if p.Phase == phase && p.FinishedAt != nil {
+				if at := parsed(p.FinishedAt); !at.IsZero() {
+					return at, true
+				}
+			}
+		}
+	}
+	return parsed(&v.Release.UpdatedAt), true
+}
+
 // releaseSeconds is v's release time in seconds (releaseTiming), from v's
 // own fields and f; nil while its latest attempt runs.
 func releaseSeconds(v View, f timingFacts) *int64 {
@@ -302,6 +330,11 @@ func releaseSeconds(v View, f timingFacts) *int64 {
 	var finish time.Time
 	if v.State == Released || v.State == Finalized {
 		finish = parsed(v.MergedToMainAt)
+		if finish.IsZero() {
+			if failedAt, ok := releaseFailedAt(v); ok {
+				finish = failedAt
+			}
+		}
 	} else {
 		finish = parsed(v.AttemptFinishedAt)
 	}
@@ -407,6 +440,9 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 		return TimingView{ElapsedSeconds: &zero, Steps: []StepTimingView{}}
 	}
 	if !inProgressState(v.State) {
+		return empty
+	}
+	if _, failed := releaseFailedAt(v); failed {
 		return empty
 	}
 	start := attemptStart(parsed(&v.AttemptStartedAt), v.ID, f)
