@@ -274,7 +274,10 @@ func (s *Service) Pass(ctx context.Context) error {
 		// What the pipeline holds in this process is held up against the
 		// store before any step is followed or started (qits-3876), and
 		// the standing release preparer's image digest is kept current.
-		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer)
+		// Then the commands' states are read at once, for this pass only
+		// (qits-4220).
+		defer s.pipe.endPass()
+		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer, s.pipe.readStates)
 	}
 	phases = append(phases, s.steps, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {

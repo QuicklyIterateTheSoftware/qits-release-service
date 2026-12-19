@@ -164,6 +164,11 @@ where worktree_id = $1 and phase = $2 and step = $3 and owner = $4 and sha = $5 
 order by id desc
 limit 1;
 
+-- name: ListUnheldVolumes :many
+-- The volumes owed a hold (qits-4219): each a request that waits for a
+-- node, whose steps ask for release memory once it is placed there.
+select * from release_volume where state = 'COMMISSIONING' order by request_id limit 500;
+
 -- name: ListHeldVolumes :many
 -- The volumes qits-system holds now.
 select * from release_volume where state = 'HELD' order by request_id;

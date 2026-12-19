@@ -556,6 +556,21 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			return err
 		}
 		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
+		// The answer is stored as follow stores it (qits-4219): a command
+		// that started at once is RUNNING, and a wait says what it waits
+		// for. Stored as LEASED with no detail, both read "Waiting for a
+		// target with room for it." until the next pass, also on a target
+		// with room for it.
+		switch got.State {
+		case system.Queued:
+			if got.Detail != "" {
+				run.Detail = ptr(clip("Waiting: " + got.Detail))
+			}
+		case system.Granted:
+			run.GrantedAt = ptr(s.now())
+		case system.Running:
+			run.State, run.StartedAt = StepRunning, ptr(s.now())
+		}
 		if err := s.saveStep(ctx, run); err != nil {
 			return err
 		}

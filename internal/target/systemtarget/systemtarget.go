@@ -391,6 +391,7 @@ func containerOf(l leases.Lease, root string) target.Container {
 		// A queued lease holds nothing of what it asks for.
 		c.GrantedMB = 0
 	}
+	c.HeldMB = c.GrantedMB
 	if l.State == leases.StateRunning && c.GrantedMB > 0 {
 		applied := appliedMB(l)
 		if applied > c.GrantedMB {

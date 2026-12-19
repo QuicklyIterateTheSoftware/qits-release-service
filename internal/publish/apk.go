@@ -106,8 +106,11 @@ func (r registry) apkCertificate(file string) (string, error) {
 }
 
 var (
-	signerDigest = regexp.MustCompile(`^Signer #([0-9]+) certificate SHA-256 digest:\s*(.*)$`)
-	signerAny    = regexp.MustCompile(`^Signer #([0-9]+) `)
+	// apksigner names the signer "Signer #N" when it verified a v1 or v2
+	// signature, and "V3.x Signer:" (or "V3.x Signer #N:") when it verified
+	// only v3, as it does for an APK whose minSdk is 28 or more.
+	signerDigest = regexp.MustCompile(`^(?:Signer #([0-9]+)|V3[.0-9]* Signer(?: #([0-9]+))?:) certificate SHA-256 digest:\s*(.*)$`)
+	signerAny    = regexp.MustCompile(`^(?:Signer #([0-9]+) |V3[.0-9]* Signer #([0-9]+):)`)
 )
 
 // parseApksignerCerts reads `apksigner verify --print-certs` output: the
@@ -118,16 +121,21 @@ func parseApksignerCerts(out []byte) (string, error) {
 	var digest string
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		if m := signerAny.FindStringSubmatch(line); m != nil && m[1] != "1" {
-			return "", fmt.Errorf("the APK has more than one signer (apksigner prints Signer #%s); the store keeps one certificate", m[1])
+		if m := signerAny.FindStringSubmatch(line); m != nil {
+			if n := m[1] + m[2]; n != "1" {
+				return "", fmt.Errorf("the APK has more than one signer (apksigner prints signer #%s); the store keeps one certificate", n)
+			}
 		}
 		m := signerDigest.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
-		d := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(m[2]), ":", ""))
+		if n := m[1] + m[2]; n != "" && n != "1" {
+			return "", fmt.Errorf("the APK has more than one signer (apksigner prints signer #%s); the store keeps one certificate", n)
+		}
+		d := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(m[3]), ":", ""))
 		if !digestRule.MatchString(d) {
-			return "", fmt.Errorf("apksigner printed no SHA-256 digest for signer #1: %q", m[2])
+			return "", fmt.Errorf("apksigner printed no SHA-256 digest for signer #1: %q", m[3])
 		}
 		if digest != "" && digest != d {
 			return "", errors.New("apksigner printed two SHA-256 digests for signer #1")
@@ -135,7 +143,7 @@ func parseApksignerCerts(out []byte) (string, error) {
 		digest = d
 	}
 	if digest == "" {
-		return "", errors.New("apksigner printed no \"Signer #1 certificate SHA-256 digest:\" line, so the APK is not signed")
+		return "", errors.New("apksigner printed no signer's \"certificate SHA-256 digest:\" line, so the APK is not signed")
 	}
 	return digest, nil
 }

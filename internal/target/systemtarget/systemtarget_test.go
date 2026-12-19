@@ -617,7 +617,7 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	}
 	l := f.leases[c.ID]
 	l.State = leases.StateRunning
-	if c, err = tg.Resize(ctx, c.ID, 3000); err != nil || c.RequestedMB != 3000 || c.GrantedMB != 0 {
+	if c, err = tg.Resize(ctx, c.ID, 3000); err != nil || c.RequestedMB != 3000 || c.GrantedMB != 0 || c.HeldMB != 0 {
 		t.Fatalf("a resize asked for: %+v %v", c, err)
 	}
 	// Granted in qits-system's store, still limited to the checkout's 1 GiB.
@@ -625,7 +625,7 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	l.ReleaseMemory, l.ReleaseMemoryRequested = &three, nil
 	gib := int64(1 << 30)
 	l.MemoryLimitBytes = &gib
-	if got, err := tg.Get(ctx, c.ID); err != nil || got.GrantedMB != 1024 || got.RequestedMB != 3000 {
+	if got, err := tg.Get(ctx, c.ID); err != nil || got.GrantedMB != 1024 || got.RequestedMB != 3000 || got.HeldMB != 3000 {
 		t.Fatalf("a grant its runner has not applied counts: %+v %v", got, err)
 	}
 	l.MemoryLimitBytes = nil
@@ -641,7 +641,7 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	// Grown to 6000 in the store, the container still limited to 3000.
 	six := 6000
 	l.ReleaseMemory = &six
-	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 {
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 6000 || got.HeldMB != 6000 {
 		t.Fatalf("a growth its runner has not applied: %+v", got)
 	}
 	// qits-3983: given back to 0 (the idle limit) and granted 2000 again at
@@ -650,7 +650,9 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	// 2000.
 	two := 2000
 	l.ReleaseMemory = &two
-	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 0 || got.RequestedMB != 2000 {
+	// qits-4219: it holds the 2000 it asks for, so its ask waits for no
+	// memory, though no command may start yet.
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 0 || got.RequestedMB != 2000 || got.HeldMB != 2000 {
 		t.Fatalf("a shrink its runner has not applied counts: %+v", got)
 	}
 	idle := int64(128) << 20

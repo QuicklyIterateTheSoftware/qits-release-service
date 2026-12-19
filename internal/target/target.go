@@ -81,6 +81,12 @@ type Container struct {
 	// The preparer has both, like a request's container (qits-3950).
 	RequestedMB int
 	GrantedMB   int
+	// HeldMB is what qits-system grants the container in its pool now,
+	// applied by its runner or not; 0 when the target does not say
+	// (GrantedMB counts then). It only says whether the container's ask
+	// still waits for memory (qits-4219): never start a command by it,
+	// only by GrantedMB (qits-3945).
+	HeldMB int
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
 	// Root holds a request's directory at Root/<work key>, in a preparer
