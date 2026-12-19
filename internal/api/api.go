@@ -84,6 +84,7 @@ const (
 	taskBuilds     = "qits-3929" // a request's history by fold
 	taskQueue      = "qits-3953" // the project's steps in execution order
 	taskMoves      = "qits-3964" // a request moves to a node with room
+	taskReports    = "qits-3721" // a fold's reports: pact parity
 )
 
 // Prefix is where the REST API is served.
@@ -159,6 +160,9 @@ var releaseRequestController = Table{"ReleaseRequestController", []Route{
 	{Method: "POST", Path: request + "/{requestId}/automations/waivers", Roles: gateKeepers, Task: taskAutomation},
 	{Method: "PUT", Path: request + "/{requestId}/deploy-hold", Roles: holders, Task: taskRelease},
 	{Method: "GET", Path: request + "/{requestId}/artifacts", Roles: callers, Task: taskRelease},
+	// The reports the fold submitted (new with qits-3721): the request
+	// reads' roles.
+	{Method: "GET", Path: request + "/{requestId}/reports", Roles: callers, Task: taskReports},
 	// Review threads (qits-3639) have no Java equivalent: no Java
 	// controller serves them, and nothing is ported. They take approve's
 	// roles: people and agents, no machine.
@@ -177,6 +181,9 @@ var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController",
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/last-releases", Roles: callers, Task: taskRequests},
+	// Each repository's pact parity at its newest release (new with
+	// qits-3721): the request reads' roles.
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/parity", Roles: callers, Task: taskReports},
 	// The project's step runs in execution order, and one of them (new
 	// with qits-3953): the request reads' roles.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps", Roles: callers, Task: taskQueue},

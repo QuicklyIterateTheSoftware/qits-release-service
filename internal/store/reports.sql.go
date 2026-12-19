@@ -11,23 +11,36 @@ import (
 )
 
 const getReleasedReport = `-- name: GetReleasedReport :one
-select r.request_id, r.sha, r.kind, r.repo_id, r.payload, r.created_at from release_request_report r
+select r.request_id, r.sha, r.kind, r.repo_id, r.payload, r.created_at, l.version from release_request_report r
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 where r.repo_id = $1 and r.kind = $2 and l.mode = 'REAL' and l.tagged_at is not null
+  and r.request_id <> $3::text
 order by l.tagged_at desc, l.id desc
 limit 1
 `
 
 type GetReleasedReportParams struct {
-	RepoID string
-	Kind   string
+	RepoID     string
+	Kind       string
+	NotRequest string
+}
+
+type GetReleasedReportRow struct {
+	RequestID string
+	Sha       string
+	Kind      string
+	RepoID    string
+	Payload   []byte
+	CreatedAt time.Time
+	Version   string
 }
 
 // A repository's report of one kind at its newest release: the fold commit
-// of the newest real release that was tagged.
-func (q *Queries) GetReleasedReport(ctx context.Context, arg GetReleasedReportParams) (ReleaseRequestReport, error) {
-	row := q.db.QueryRow(ctx, getReleasedReport, arg.RepoID, arg.Kind)
-	var i ReleaseRequestReport
+// of the newest real release that was tagged, of another request than
+// not_request (what main holds, as that request sees it).
+func (q *Queries) GetReleasedReport(ctx context.Context, arg GetReleasedReportParams) (GetReleasedReportRow, error) {
+	row := q.db.QueryRow(ctx, getReleasedReport, arg.RepoID, arg.Kind, arg.NotRequest)
+	var i GetReleasedReportRow
 	err := row.Scan(
 		&i.RequestID,
 		&i.Sha,
@@ -35,6 +48,7 @@ func (q *Queries) GetReleasedReport(ctx context.Context, arg GetReleasedReportPa
 		&i.RepoID,
 		&i.Payload,
 		&i.CreatedAt,
+		&i.Version,
 	)
 	return i, err
 }

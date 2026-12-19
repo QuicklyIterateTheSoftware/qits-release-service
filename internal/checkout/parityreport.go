@@ -11,7 +11,7 @@ import (
 
 // ReportParity is the kind of the pact parity check's report in
 // release_request_report (qits-3721).
-const ReportParity = "parity"
+const ReportParity = parity.ReportKind
 
 // keepParityReport stores the report the pact parity check printed in
 // log, the step's whole log, at the step's fold commit. A step that

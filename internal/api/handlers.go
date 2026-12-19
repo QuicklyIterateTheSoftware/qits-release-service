@@ -46,6 +46,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":                   h.serve(h.rerun),
 		"PUT " + request + "/{requestId}/deploy-hold":                               h.serve(h.deployHold),
 		"GET " + request + "/{requestId}/artifacts":                                 h.serve(h.artifacts),
+		"GET " + request + "/{requestId}/reports":                                   h.serve(h.reports),
 		"POST " + request + "/{requestId}/upstream-overrides":                       h.serve(h.override),
 		"GET " + request + "/{requestId}/automations":                               h.serve(h.automations),
 		"POST " + request + "/{requestId}/automations/{kind}/runs":                  h.serve(h.regenerate),
@@ -59,6 +60,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + Prefix + "/projects/{projectId}/release-requests":                  h.serve(h.projectList),
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
 		"GET " + Prefix + "/projects/{projectId}/last-releases":                     h.serve(h.projectLastReleases),
+		"GET " + Prefix + "/projects/{projectId}/parity":                            h.serve(h.projectParity),
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 	}
 	h.stepRoutes(m)
@@ -553,6 +555,19 @@ func (h handlers) deployHold(r *http.Request) (int, any, error) {
 // ReleaseArtifactsDto).
 func (h handlers) artifacts(r *http.Request) (int, any, error) {
 	v, err := h.s.Artifacts(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, v, err
+}
+
+// reports answers the reports of the request's current fold (qits-3721).
+func (h handlers) reports(r *http.Request) (int, any, error) {
+	v, err := h.s.Reports(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	return http.StatusOK, v, err
+}
+
+// projectParity answers each repository's pact parity at its newest
+// release (qits-3721).
+func (h handlers) projectParity(r *http.Request) (int, any, error) {
+	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"))
 	return http.StatusOK, v, err
 }
 

@@ -796,6 +796,133 @@ components:
           type: string
         version:
           type: string
+    ParityEntryDto:
+      type: object
+      required: [provider, operationId, madeBy, lackedBy, status, pact]
+      properties:
+        provider:
+          type: string
+        operationId:
+          type: string
+        madeBy:
+          type: string
+        lackedBy:
+          type: string
+        status:
+          type: string
+          enum: [unmatched, ignored]
+        reason:
+          type: string
+        pact:
+          type: string
+    ParityClosedEntryDto:
+      type: object
+      required: [provider, operationId, madeBy, lackedBy, status, pact, now]
+      properties:
+        provider:
+          type: string
+        operationId:
+          type: string
+        madeBy:
+          type: string
+        lackedBy:
+          type: string
+        status:
+          type: string
+          enum: [unmatched, ignored]
+        reason:
+          type: string
+        pact:
+          type: string
+        now:
+          type: string
+          enum: [matched, ignored]
+    ParityBaselineDto:
+      type: object
+      properties:
+        version:
+          type: string
+        sha:
+          type: string
+        unmatched:
+          type: integer
+          format: int32
+    ParityReportDto:
+      type: object
+      properties:
+        repository:
+          type: string
+        counterpart:
+          type: string
+        counterpartAt:
+          type: string
+        failures:
+          type: array
+          items:
+            type: string
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParityEntryDto"
+        unmatched:
+          type: integer
+          format: int32
+        ignored:
+          type: integer
+          format: int32
+        main:
+          oneOf:
+            - $ref: "#/components/schemas/ParityBaselineDto"
+            - type: "null"
+        added:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParityEntryDto"
+        closed:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParityClosedEntryDto"
+    ReleaseRequestReportsDto:
+      type: object
+      properties:
+        sha:
+          type: [string, "null"]
+        parity:
+          oneOf:
+            - $ref: "#/components/schemas/ParityReportDto"
+            - type: "null"
+    RepositoryParityDto:
+      type: object
+      properties:
+        repoId:
+          type: string
+        repoName:
+          type: [string, "null"]
+        version:
+          type: string
+        sha:
+          type: string
+        counterpart:
+          type: string
+        counterpartAt:
+          type: string
+        unmatched:
+          type: integer
+          format: int32
+        ignored:
+          type: integer
+          format: int32
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParityEntryDto"
+    ProjectParityDto:
+      type: object
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/RepositoryParityDto"
     ReleaseArtifactsDto:
       type: object
       properties:
@@ -1807,6 +1934,37 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/projects/{projectId}/parity:
+    get:
+      summary: "The current pact parity of the project's mirrored consumers"
+      description: "One entry per repository whose newest release (tagged, real) carries a parity report (qits-3721): the version and fold commit it was read at, its counterpart and where that was read, and the operations this repository makes that its counterpart does not, unmatched or ignored with the reason. unmatched counts only the unmatched ones. A repository with no such release is left out."
+      operationId: getProjectParity
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectParityDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/release-requests/{ref}:
     get:
       summary: "One of the project's release requests, by its id or qualified id"
@@ -2101,6 +2259,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseArtifactsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: Not Found
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/reports:
+    get:
+      summary: "The reports this request's current fold submitted"
+      description: "Information, never a gate (qits-3721). parity is the pact parity check's report at the fold commit sha: every operation one of two mirrored consumers (contracts.mirror) makes and the other does not, unmatched, or ignored with the exclusion's reason from the side that lacks it; the counterpart is read at its newest release. main is the report of the repository's newest release (another request's), and added and closed are what this fold adds to its unmatched entries and which of them it closes (now matched, or now ignored); main is null and both lists empty when no release has a report yet. parity is null while the fold has none: the repository declares no mirror, or its check has not run at this fold. sha is null before the first fold. 404 for an unknown request or one that is not this repository's."
+      operationId: getReleaseRequestReports
+      parameters:
+        - name: repoId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestReportsDto"
         "401":
           description: Not Authorized
         "403":

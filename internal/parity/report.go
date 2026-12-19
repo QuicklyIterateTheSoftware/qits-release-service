@@ -24,6 +24,9 @@ import (
 // JSON (header); this service reads the last such line of the step's log.
 const ReportPrefix = "qits-release-parity: "
 
+// ReportKind is the kind release_request_report stores the report under.
+const ReportKind = "parity"
+
 // The statuses of an entry.
 const (
 	Unmatched = "unmatched"

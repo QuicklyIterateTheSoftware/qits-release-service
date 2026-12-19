@@ -13,10 +13,12 @@ select * from release_request_report where request_id = @request_id and sha = @s
 
 -- name: GetReleasedReport :one
 -- A repository's report of one kind at its newest release: the fold commit
--- of the newest real release that was tagged.
-select r.* from release_request_report r
+-- of the newest real release that was tagged, of another request than
+-- not_request (what main holds, as that request sees it).
+select r.*, l.version from release_request_report r
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 where r.repo_id = @repo_id and r.kind = @kind and l.mode = 'REAL' and l.tagged_at is not null
+  and r.request_id <> @not_request::text
 order by l.tagged_at desc, l.id desc
 limit 1;
 
