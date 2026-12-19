@@ -209,7 +209,8 @@ func (s *Service) imageHold(ctx context.Context, r store.ReleaseRequest, w store
 	if rel.Version != w.Name || text(rel.ReleaseSha) != run.Sha {
 		return "", "", nil // releaseEnv refuses the step, saying so
 	}
-	_, blocked, tree, err := s.manifest(ctx, r, rel)
+	// Declared only: the wait reads no file the manifest binds (qits-4216).
+	_, blocked, tree, err := s.declared(ctx, r, rel)
 	if err != nil {
 		return "", "", err
 	}
@@ -448,8 +449,80 @@ func dockerfileDirOf(tree []string) string {
 
 // manifest is what the release publishes, decided from the release
 // commit's release.yml and tree as the githost serves them: never from the
-// volume.
+// volume. Bound once per release commit and kept (cachedManifest): every
+// file it binds is the commit's, which never changes.
 func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, []string, error) {
+	key := manifestKey(r, rel)
+	s.mu.Lock()
+	c, ok := s.manifests[key]
+	s.mu.Unlock()
+	if ok {
+		return c.copy()
+	}
+	m, blocked, tree, err := s.declared(ctx, r, rel)
+	if err != nil {
+		return m, blocked, tree, err
+	}
+	if !onlyImagesBlocked(blocked) {
+		return m, blocked, tree, nil
+	}
+	sha := text(rel.ReleaseSha)
+	err = publish.Bind(&m, func(p string) ([]byte, error) {
+		b, err := s.raw(ctx, r.RepoID, sha, p)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, p, short(sha), err)
+		}
+		return b, nil
+	}, s.pomSource(ctx))
+	m.CommitSha = sha
+	m.Repository = text(r.RepoName)
+	if err != nil || sha == "" {
+		return m, blocked, tree, err
+	}
+	c = cachedManifest{m: m, blocked: blocked, tree: tree}
+	s.mu.Lock()
+	if s.manifests == nil || len(s.manifests) >= 64 {
+		s.manifests = map[string]cachedManifest{}
+	}
+	s.manifests[key] = c
+	s.mu.Unlock()
+	return c.copy()
+}
+
+// cachedManifest is a release commit's bound manifest (manifest). Only a
+// manifest bound without error is kept; its readers never change it.
+type cachedManifest struct {
+	m       publish.Manifest
+	blocked []publish.Blocked
+	tree    []string
+}
+
+// copy is c as manifest answers it: its slices the caller's own.
+func (c cachedManifest) copy() (publish.Manifest, []publish.Blocked, []string, error) {
+	m := c.m
+	m.Artifacts = slices.Clone(c.m.Artifacts)
+	return m, slices.Clone(c.blocked), slices.Clone(c.tree), nil
+}
+
+// manifestKey names everything a bound manifest is made from: the release
+// commit, and what is told of it beside its files.
+func manifestKey(r store.ReleaseRequest, rel store.ReleaseRelease) string {
+	return strings.Join([]string{r.RepoID, text(rel.ReleaseSha), rel.Version, text(rel.GoVersion), text(r.RepoName)}, "\x00")
+}
+
+// onlyImagesBlocked says whether nothing but images blocks the release, so
+// its manifest is bound.
+func onlyImagesBlocked(blocked []publish.Blocked) bool {
+	return !slices.ContainsFunc(blocked, func(b publish.Blocked) bool {
+		return !(b.Type == "docker" && b.Reason == publish.ImageBlocked)
+	})
+}
+
+// declared is manifest as release.yml declares it, unbound: two githost
+// reads (release.yml and the tree), where binding reads every file the
+// manifest names. For what needs only the declaration, such as the
+// publish step's wait for its images (qits-4216), which runs every pass.
+func (s *Service) declared(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, []string, error) {
 	sha := text(rel.ReleaseSha)
 	content, err := s.file(ctx, r.RepoID, sha, dsl.ReleasePath)
 	if err != nil {
@@ -460,23 +533,6 @@ func (s *Service) manifest(ctx context.Context, r store.ReleaseRequest, rel stor
 		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
 	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.Domain)
-	if err != nil {
-		return m, blocked, tree, err
-	}
-	for _, b := range blocked {
-		if !(b.Type == "docker" && b.Reason == publish.ImageBlocked) {
-			return m, blocked, tree, nil
-		}
-	}
-	err = publish.Bind(&m, func(p string) ([]byte, error) {
-		b, err := s.raw(ctx, r.RepoID, sha, p)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s at %s: %v", errUnreachable, p, short(sha), err)
-		}
-		return b, nil
-	}, s.pomSource(ctx))
-	m.CommitSha = sha
-	m.Repository = text(r.RepoName)
 	return m, blocked, tree, err
 }
 
