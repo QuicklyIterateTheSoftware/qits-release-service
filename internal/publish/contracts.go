@@ -86,20 +86,20 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 			}
 			m.ContractDocs = cdocs
 		}
-	} else if excluded != "" || (mirror != nil && len(mirror.Excluded) > 0) {
+	} else if excluded != "" {
 		// A consumer-only repository (qits-3877): no golden masters, but
-		// the calls it does not make are published all the same.
+		// the calls it does not make are published all the same. Mirror
+		// exclusions alone give no bundle: the landing UI and ui-builder
+		// still expect golden masters in one; they ride along in
+		// contracts.json when a bundle exists for another reason.
 		if app == "" || !contractAppRule.MatchString(app) {
-			if excluded != "" {
-				return fmt.Errorf("release.yml's contracts.excluded needs contracts.application to name its @contracts/<application> bundle, and it is %q", app)
-			}
-		} else {
-			cdocs, err := contractDocsSpec(raw, tree, app, excluded, mirror)
-			if err != nil {
-				return err
-			}
-			m.ContractDocs = cdocs
+			return fmt.Errorf("release.yml's contracts.excluded needs contracts.application to name its @contracts/<application> bundle, and it is %q", app)
 		}
+		cdocs, err := contractDocsSpec(raw, tree, app, excluded, mirror)
+		if err != nil {
+			return err
+		}
+		m.ContractDocs = cdocs
 	}
 	if pactsRaw, ok := raw["pacts"]; ok && pactsRaw != nil {
 		pactsMap, _ := pactsRaw.(map[string]any)
@@ -272,8 +272,8 @@ const (
 
 // ContractDocsSpec describes the @contracts/<application> docs bundle emitted
 // alongside golden-masters packages, or on its own for a consumer-only
-// repository that declares contracts.excluded or contracts.mirror
-// (qits-3877): then From is "" and Files and Packages are empty.
+// repository that declares contracts.excluded (qits-3877): then From is ""
+// and Files and Packages are empty.
 type ContractDocsSpec struct {
 	Application   string                `json:"application"`
 	From          string                `json:"from"`
@@ -789,7 +789,7 @@ func stageContractDocs(wt *os.Root, spec *ContractDocsSpec) ([]byte, error) {
 			entries = append(entries, entry{name: "database/index.json", data: append(idx, '\n')})
 		}
 	}
-	return writeTarGz(entries)
+	return writeDeterministicTarGz(entries)
 }
 
 // excludedCallSites is how many entries an excluded-calls.json lists: the

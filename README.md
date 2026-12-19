@@ -910,5 +910,9 @@ Every repository's release, not only this service's, publishes a docs bundle at
 
 Every file but `contracts.json` and `database/index.json` is held to its digest at the tag, as the
 packages are. A repository with no golden masters still gets the bundle when it declares
-`contracts.excluded` or mirror exclusions (a consumer-only repository, such as qits-landing-app or
-the qits CLI): then it holds no `golden-masters/` and `contracts.json` lists no packages.
+`contracts.excluded` (a consumer-only repository, such as qits-landing-app or the qits CLI): then
+it holds no `golden-masters/` and `contracts.json` lists no packages. Mirror exclusions alone give
+no bundle, since the landing UI and ui-builder still expect golden masters in one; they only ride
+along in `contracts.json` when the bundle exists for golden masters or `contracts.excluded`. A
+bundle that carries an excluded calls file or mirror rows is published on every release, not only
+when a package moved.

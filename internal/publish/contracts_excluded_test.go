@@ -176,25 +176,6 @@ func TestContractDocsConsumerOnlyExcludedAndMirror(t *testing.T) {
 	}
 }
 
-// A mirror alone gives a consumer-only bundle too, with no call sites.
-func TestContractDocsConsumerOnlyMirror(t *testing.T) {
-	releaseYML := "" +
-		"contracts:\n" +
-		"  application: qits-demo\n" +
-		"  mirror:\n" +
-		"    repository: qits-demo-cli\n" +
-		"    excluded:\n" +
-		"      qits-zeta-service: \"no door of it\"\n"
-	_, files := releaseContractDocs(t, releaseYML, map[string]string{"README.md": "x"}, "qits-demo-app", "qits-demo")
-	if _, ok := files[ExcludedCallsFile]; ok {
-		t.Errorf("the bundle holds %s, which is not declared", ExcludedCallsFile)
-	}
-	doc := readContractsDoc(t, files["contracts.json"])
-	if doc.Excluded == nil || doc.Excluded.CallSites != 0 || len(doc.Excluded.Mirror) != 1 {
-		t.Errorf("excluded = %+v, want 0 call sites and one mirror row", doc.Excluded)
-	}
-}
-
 // Beside golden masters, the excluded calls file is staged and counted, and
 // the mirror block is empty.
 func TestContractDocsGoldenMastersWithExcluded(t *testing.T) {
@@ -254,6 +235,19 @@ func TestContractDocsExcludedDeclaration(t *testing.T) {
 	if err != nil || m.ContractDocs != nil {
 		t.Errorf("ContractDocs = %+v, err = %v, want none", m.ContractDocs, err)
 	}
+	// Mirror exclusions alone give no bundle either: a consumer-only
+	// repository such as qits-landing-app publishes none until it declares
+	// contracts.excluded.
+	m, _, err = DeclareWithRepo([]byte("contracts:\n  application: qits-demo\n  pacts:\n    qits-idp-service: { packages: [maven] }\n  mirror: { repository: qits-x, excluded: { qits-zeta-service: why } }\n"), tree, "qits-demo-app", version, goVersion, domain)
+	if err != nil || m.ContractDocs != nil {
+		t.Errorf("mirror-only ContractDocs = %+v, err = %v, want none", m.ContractDocs, err)
+	}
+	// Beside golden masters, the mirror's rows ride along in the bundle.
+	gmTree := append([]string{"golden-masters/index.json"}, tree...)
+	m, _, err = DeclareWithRepo([]byte("contracts:\n  application: qits-demo\n  golden-masters: { from: golden-masters, packages: [maven] }\n  mirror: { repository: qits-x, excluded: { qits-zeta-service: why } }\n"), gmTree, "qits-demo-app", version, goVersion, domain)
+	if err != nil || m.ContractDocs == nil || len(m.ContractDocs.Mirror) != 1 {
+		t.Errorf("golden masters + mirror ContractDocs = %+v, err = %v, want one mirror row", m.ContractDocs, err)
+	}
 	// A mirror without an application gives no bundle, and refuses nothing.
 	m, _, err = DeclareWithRepo([]byte("contracts:\n  mirror: { repository: qits-x, excluded: { qits-zeta-service: why } }\n"), tree, "qits-demo-app", version, goVersion, domain)
 	if err != nil || m.ContractDocs != nil {
@@ -275,7 +269,7 @@ func TestContractDocsExcludedDigestAndFormat(t *testing.T) {
 	if err := checkContractDocs(spec, tampered); err == nil || !strings.Contains(err.Error(), "does not match the tag") {
 		t.Errorf("checkContractDocs(tampered) = %v", err)
 	}
-	missing, _ := writeTarGz([]entry{})
+	missing, _ := writeDeterministicTarGz([]entry{{name: "database/index.json", data: []byte(`{}`)}})
 	if err := checkContractDocs(spec, missing); err == nil || !strings.Contains(err.Error(), "missing "+ExcludedCallsFile) {
 		t.Errorf("checkContractDocs(missing) = %v", err)
 	}
