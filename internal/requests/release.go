@@ -389,6 +389,7 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 	if err != nil {
 		return nil, err
 	}
+	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
 	var stop *halt
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, why, err := s.checked(ctx, q, rel, mainHead)
@@ -401,7 +402,7 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		if rel.Stage == StageSuperseded {
 			return nil
 		}
-		holder, err := s.heldBy(ctx, q, cur)
+		holder, err := s.heldBy(ctx, q, cur, liveRed)
 		if err != nil {
 			return err
 		}
@@ -466,6 +467,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 	if err != nil {
 		return false, err
 	}
+	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
 	var stop *halt
 	var wait string
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
@@ -476,7 +478,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 			}
 			return err
 		}
-		if wait, err = s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
+		if wait, err = s.releaseInFlight(ctx, q, cur, liveRed); err != nil || wait != "" {
 			return err
 		}
 		p, why, again := s.stamped(ctx, cur, rel)
@@ -522,7 +524,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 			}
 			return err
 		}
-		if wait, err = s.releaseInFlight(ctx, q, cur); err != nil || wait != "" {
+		if wait, err = s.releaseInFlight(ctx, q, cur, liveRed); err != nil || wait != "" {
 			return err
 		}
 		_, err = s.Releases.CreateTag(ctx, cur.RepoID, githost.NewTag{Name: rel.Tag, SHA: *rel.TaggingSha, Message: planOf(rel).Message,
@@ -537,7 +539,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 			return nil
 		}
 		released = true
-		return s.release(ctx, q, cur, rel, *rel.TaggingSha, &box)
+		return s.release(ctx, q, cur, rel, *rel.TaggingSha, liveRed, &box)
 	})
 	switch {
 	case errors.Is(err, errMoved):
@@ -578,8 +580,9 @@ func (s *Service) stamped(ctx context.Context, r store.ReleaseRequest, rel store
 }
 
 // release records in q that cur's release rel is out at commit: the
-// request RELEASED with the version, the row TAGGED.
-func (s *Service) release(ctx context.Context, q *store.Queries, cur store.ReleaseRequest, rel store.ReleaseRelease, commit string, box *outbox) error {
+// request RELEASED with the version, the row TAGGED, and any earlier red
+// RELEASED sibling of the repository marked OBSOLETE (Java qits-1471).
+func (s *Service) release(ctx context.Context, q *store.Queries, cur store.ReleaseRequest, rel store.ReleaseRelease, commit string, liveRed map[string]string, box *outbox) error {
 	if cur.State != Ready && cur.State != Failed {
 		return errMoved
 	}
@@ -593,7 +596,10 @@ func (s *Service) release(ctx context.Context, q *store.Queries, cur store.Relea
 	}
 	from := rel.Stage
 	rel.Stage, rel.ReleaseSha, rel.TaggedAt, rel.Detail, rel.DueAt, rel.Failure = StageTagged, &commit, ptr(now()), nil, nil, nil
-	return s.saveRelease(ctx, q, from, rel)
+	if err := s.saveRelease(ctx, q, from, rel); err != nil {
+		return err
+	}
+	return s.obsoleteRed(ctx, q, after, liveRed, box)
 }
 
 // tagged adopts the tag this release cut at its stored SHA, found by a
@@ -610,6 +616,7 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 	if err != nil {
 		return err
 	}
+	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
 	var box outbox
 	released := false
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
@@ -621,7 +628,7 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 		if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha {
 			why = "the request moved to another fold since"
 		} else if why, err = s.bound(ctx, q, cur, rel, ""); err == nil && why == "" {
-			why, err = s.releaseInFlight(ctx, q, cur)
+			why, err = s.releaseInFlight(ctx, q, cur, liveRed)
 		}
 		if err != nil {
 			return err
@@ -632,7 +639,7 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 			return s.saveRelease(ctx, q, from, rel)
 		}
 		released = true
-		return s.release(ctx, q, cur, rel, commit, &box)
+		return s.release(ctx, q, cur, rel, commit, liveRed, &box)
 	})
 	if err != nil || !released {
 		return err
@@ -743,25 +750,186 @@ func (s *Service) bound(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	return "", nil
 }
 
+// redSibling is a RELEASED request of a repository whose publish or
+// deployment failed and never went live, so a later request supersedes it
+// as OBSOLETE rather than waiting behind it (Java qits-1471).
+type redSibling struct {
+	req store.ReleaseRequest
+	rel *store.ReleaseRelease
+	why string
+}
+
+// redReleaseReason says why rel's recorded state makes its RELEASED request
+// red, or "" while it is still in flight.
+func redReleaseReason(rel store.ReleaseRelease) string {
+	if text(rel.PublishState) == PhaseFailed {
+		return "the publish phase of " + rel.Version + " failed"
+	}
+	if rel.Stage == StageDeploying && text(rel.DeployState) == PhaseFailed {
+		return "the deployment of " + rel.Tag + " failed and never went live"
+	}
+	return ""
+}
+
+// failedDeploymentStatus reports the qits-deployments statuses that mean a
+// deployment failed and never went live (Java ReleaseFinalization.failedDeployment).
+func failedDeploymentStatus(status string) bool {
+	switch status {
+	case "ROLLED_BACK", "IMAGE_MISSING", "SPEC_UNREADABLE", "FAILED", "DECLARATION_REFUSED":
+		return true
+	}
+	return false
+}
+
+// liveRedDeployments asks qits-deployments (outside any DB transaction) for
+// any RELEASED sibling of repoID whose deployment failed or was declined
+// before an event arrived here. Unreachable or empty answers fail closed
+// (counted as still in flight), matching Java releasedSiblingsOf.
+func (s *Service) liveRedDeployments(ctx context.Context, repoID, exceptID string) map[string]string {
+	if s.Deployments == nil {
+		return nil
+	}
+	q := s.queries()
+	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: repoID, ID: exceptID})
+	if err != nil || len(others) == 0 {
+		return nil
+	}
+	var red map[string]string
+	for _, other := range others {
+		if other.State != Released {
+			continue
+		}
+		rel, err := currentRelease(ctx, q, other)
+		if err != nil || rel.Stage != StageDeploying || text(rel.DeployState) == PhasePassed || text(rel.DeployState) == PhaseFailed || strings.TrimSpace(rel.Tag) == "" {
+			continue
+		}
+		reqs, err := s.Deployments.ForRelease(ctx, other.RepoID, rel.Tag)
+		if err != nil || len(reqs) == 0 {
+			continue
+		}
+		newest := reqs[0]
+		var why string
+		switch {
+		case newest.DeclinedAt != nil:
+			why = "the deployment of " + rel.Tag + " was declined"
+		case newest.DeploymentStatus != nil && failedDeploymentStatus(*newest.DeploymentStatus):
+			why = "the deployment of " + rel.Tag + " failed and never went live (" + *newest.DeploymentStatus + ")"
+		}
+		if why != "" {
+			if red == nil {
+				red = map[string]string{}
+			}
+			red[other.ID] = why
+		}
+	}
+	return red
+}
+
+// classifySiblings partitions the other RELEASED/CUTTING requests of repoID
+// into those still in flight (which hold a successor) and the red ones
+// (which a successor supersedes as OBSOLETE instead of waiting behind).
+func (s *Service) classifySiblings(ctx context.Context, q *store.Queries, repoID, exceptID string, liveRed map[string]string) ([]store.ReleaseRequest, []redSibling, error) {
+	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: repoID, ID: exceptID})
+	if err != nil || len(others) == 0 {
+		return nil, nil, err
+	}
+	var inFlight []store.ReleaseRequest
+	var red []redSibling
+	for _, other := range others {
+		if other.State != Released {
+			inFlight = append(inFlight, other)
+			continue
+		}
+		rel, err := currentRelease(ctx, q, other)
+		if errors.Is(err, pgx.ErrNoRows) {
+			inFlight = append(inFlight, other)
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		why := redReleaseReason(rel)
+		if why == "" && rel.Stage == StageDeploying && text(rel.DeployState) != PhasePassed {
+			why = liveRed[other.ID]
+		}
+		if why != "" {
+			rCopy := rel
+			red = append(red, redSibling{req: other, rel: &rCopy, why: why})
+		} else {
+			inFlight = append(inFlight, other)
+		}
+	}
+	return inFlight, red, nil
+}
+
+// obsoleteRed ends every red RELEASED sibling of successor's repository as
+// OBSOLETE naming successor in superseded_by (Java ReleaseRequests.obsolete,
+// qits-1471). Siblings still in flight are left alone.
+func (s *Service) obsoleteRed(ctx context.Context, q *store.Queries, successor store.ReleaseRequest, liveRed map[string]string, box *outbox) error {
+	_, red, err := s.classifySiblings(ctx, q, successor.RepoID, successor.ID, liveRed)
+	if err != nil || len(red) == 0 {
+		return err
+	}
+	at := now()
+	for _, rs := range red {
+		detail := "Superseded by release request " + successor.QualifiedID
+		if rs.req.Version != nil && *rs.req.Version != "" {
+			detail += " (replacing " + *rs.req.Version + ")"
+		}
+		detail += ": " + rs.why
+		detail = clip(detail)
+		if rs.rel != nil && rs.rel.Stage != StageFinalized && rs.rel.Stage != StageFailed && rs.rel.Stage != StageSuperseded {
+			from := rs.rel.Stage
+			rel := *rs.rel
+			rel.Stage, rel.Detail, rel.DueAt = StageSuperseded, &detail, nil
+			if err := s.saveRelease(ctx, q, from, rel); err != nil {
+				return err
+			}
+		}
+		n, err := q.SupersedeRequest(ctx, store.SupersedeRequestParams{
+			ID: rs.req.ID, SupersededBy: &successor.ID, Detail: &detail, UpdatedAt: at,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		after := rs.req
+		after.State, after.SupersededBy, after.Detail, after.Retryable, after.UpdatedAt = Obsolete, &successor.ID, &detail, false, at
+		if after.AttemptFinishedAt == nil {
+			after.AttemptFinishedAt = &at
+		}
+		if err := s.announceState(ctx, q, after, rs.req.State, box); err != nil {
+			return err
+		}
+		if err := s.concluded(ctx, q, after, box); err != nil {
+			return err
+		}
+		s.log().Info("red release request superseded as OBSOLETE", "request", rs.req.QualifiedID, "version", text(rs.req.Version), "supersededBy", successor.QualifiedID, "reason", rs.why)
+	}
+	return nil
+}
+
 // releaseInFlight says what r waits for: another release of the
-// repository that is cutting its tag or not finalized (Java
+// repository that is cutting its tag or still in flight (Java
 // inFlightReleasesOf). "" when none.
-func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (string, error) {
-	holder, err := s.heldBy(ctx, q, r)
+func (s *Service) releaseInFlight(ctx context.Context, q *store.Queries, r store.ReleaseRequest, liveRed map[string]string) (string, error) {
+	holder, err := s.heldBy(ctx, q, r, liveRed)
 	if err != nil || holder == nil {
 		return "", err
 	}
 	return inFlight(*holder), nil
 }
 
-// heldBy is the other request of r's repository whose release r waits
-// for (releaseInFlight); nil when none.
-func (s *Service) heldBy(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (*store.ReleaseRequest, error) {
-	others, err := q.ListInFlightReleasesOfRepository(ctx, store.ListInFlightReleasesOfRepositoryParams{RepoID: r.RepoID, ID: r.ID})
-	if err != nil || len(others) == 0 {
+// heldBy is the other request of r's repository whose non-red release r
+// waits for (releaseInFlight); nil when none.
+func (s *Service) heldBy(ctx context.Context, q *store.Queries, r store.ReleaseRequest, liveRed map[string]string) (*store.ReleaseRequest, error) {
+	inFlight, _, err := s.classifySiblings(ctx, q, r.RepoID, r.ID, liveRed)
+	if err != nil || len(inFlight) == 0 {
 		return nil, err
 	}
-	return &others[0], nil
+	return &inFlight[0], nil
 }
 
 // inFlight is the release row's wait on holder.
@@ -827,9 +995,6 @@ func (s *Service) holdDetail(ctx context.Context, q *store.Queries, holder store
 		}
 	}
 	detail := fmt.Sprintf("Waiting for %s (RELEASED %s) to %s %s", holder.QualifiedID, text(holder.Version), finish, holdSuffix)
-	if rel != nil && text(rel.PublishState) == PhaseFailed {
-		detail += fmt.Sprintf(" Its publish failed; a person can withdraw it (qits release-request withdraw --request %s) to let this request release.", holder.QualifiedID)
-	}
 	return detail, nil
 }
 
@@ -1039,6 +1204,7 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 			return s.saveRelease(ctx, s.queries(), from, rel)
 		}
 	}
+	wasFailed := text(rel.PublishState) == PhaseFailed
 	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))
 	switch out.State {
 	case PhasePassed:
@@ -1062,10 +1228,14 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		return nil
 	case PhaseFailed:
 		rel.Detail = ptr(clip("The publish phase failed: " + out.Detail))
+		rel.DueAt = ptr(now().Add(releaseRetry))
 		if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
 			return err
 		}
-		s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
+		if !wasFailed {
+			s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
+			s.Kick()
+		}
 		return nil
 	case PhaseBlocked:
 		rel.Stage, rel.Detail, rel.DueAt = StagePublishing, ptr(clip("The publish phase is blocked: "+out.Detail)), ptr(now().Add(releaseRetry))

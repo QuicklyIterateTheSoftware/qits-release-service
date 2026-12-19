@@ -115,6 +115,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 	freeze := s.freezeOf(ctx, repo)
 	main := repo.Main()
 	feature := counts(branch, main)
+	liveRed := s.liveRedDeployments(ctx, repo.ID, "")
 
 	var target string
 	var placement Placement
@@ -156,6 +157,9 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			target = r.ID
 			placement = Placement{Created, false, fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
 			if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+				return err
+			}
+			if err := s.obsoleteRed(ctx, q, r, liveRed, &box); err != nil {
 				return err
 			}
 			return onCreate.run(ctx, q, r.ID)
@@ -755,7 +759,7 @@ func (s *Service) participate(ctx context.Context, q *store.Queries, id string, 
 // ($start) at that new event point.
 func isAttemptFinish(state string) bool {
 	switch state {
-	case Rejected, Conflicted, SourceMissing, Failed, Withdrawn, Finalized:
+	case Rejected, Conflicted, SourceMissing, Failed, Withdrawn, Obsolete, Finalized:
 		return true
 	}
 	return false

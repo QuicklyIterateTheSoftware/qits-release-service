@@ -115,6 +115,14 @@ func waitOf(v View) queue.Wait {
 	case Ready:
 		return w(queue.WaitRelease, detail("Ready: ", "waits for its release, behind an earlier ready request of its repository if there is one."))
 	case Released:
+		if v.Release != nil {
+			if text(v.Release.PublishState) == PhaseFailed {
+				return w(queue.WaitPush, "Released: publish failed. Rerun PUBLISH or open a successor to supersede it.")
+			}
+			if text(v.Release.DeployState) == PhaseFailed {
+				return w(queue.WaitDeploy, "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+			}
+		}
 		return w(queue.WaitDeploy, "Released: waits for its deploy and for main to take its tag.")
 	}
 	// FOLDED: the first gate that has not passed.

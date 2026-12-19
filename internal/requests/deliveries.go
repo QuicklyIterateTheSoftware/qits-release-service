@@ -258,6 +258,14 @@ func (s *Service) recordDeliveryForState(ctx context.Context, q *store.Queries, 
 		}
 	case Withdrawn, Obsolete:
 		for _, src := range sources {
+			if !trackedBranch(src.Branch, r.MainBranch) {
+				continue
+			}
+			if prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: r.RepoID, Branch: src.Branch}); err == nil && prev.RequestID != nil && *prev.RequestID != r.ID {
+				// Another request already owns this branch's delivery row
+				// (e.g. a successor superseding or replacing a red RELEASED request).
+				continue
+			}
 			s.recordDelivery(ctx, q, r, deliveryUpdate{
 				Branch: src.Branch, Step: DeliveryWithdrawn, FoldSha: r.MergedSha, At: at,
 			}, box)
@@ -288,6 +296,12 @@ func (s *Service) recordDeliveryGateFailure(ctx context.Context, r store.Release
 	var box outbox
 	at := now()
 	for _, src := range sources {
+		if !trackedBranch(src.Branch, r.MainBranch) {
+			continue
+		}
+		if prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: r.RepoID, Branch: src.Branch}); err == nil && prev.RequestID != nil && *prev.RequestID != r.ID {
+			continue
+		}
 		s.recordDelivery(ctx, q, r, deliveryUpdate{
 			Branch: src.Branch, Step: DeliveryFailed, FoldSha: r.MergedSha, Failure: ptr(failure), Version: ptr(version), At: at,
 		}, &box)

@@ -308,8 +308,8 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
 - **States after READY**, as Java has them: `RELEASED` (the tag is cut; publish and deploy are
   gates on it, not states), `FINALIZED` (main holds the tag), `FAILED` (the release did not
   happen; `retryable` says a later pass tries again at the same fold, and a new fold re-arms it, as
-  for `REJECTED`) and `OBSOLETE` (kept for a red release a later one supersedes; nothing sets it
-  yet). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
+  for `REJECTED`) and `OBSOLETE` (a red `RELEASED` request whose publish or deployment failed,
+  superseded by a later request with `supersededBy` set, matching Java qits-1471). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
   nothing to run (qits-3998). `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
 - **The release row** (`release_release`, one per request and fold): mode (`REAL`),

@@ -56,6 +56,14 @@ set state = $2, detail = $3, updated_at = $4, attempt_started_at = $5, attempt_f
     stalled_at = case when state is distinct from $2::varchar then null else stalled_at end
 where id = $1 and state = @from_state;
 
+-- name: SupersedeRequest :execrows
+-- Ends a red RELEASED request as OBSOLETE naming the successor that superseded it.
+update release_request
+set state = 'OBSOLETE', superseded_by = $2, detail = $3, retryable = false,
+    updated_at = $4, attempt_finished_at = coalesce(attempt_finished_at, $4),
+    state_since = $4, stalled_at = null
+where id = $1 and state = 'RELEASED';
+
 -- name: SetDeployHoldFrom :execrows
 -- The deploy hold route: only while the request stands at the state its
 -- writer read.

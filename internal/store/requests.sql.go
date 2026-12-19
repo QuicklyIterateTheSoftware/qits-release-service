@@ -30,7 +30,7 @@ where stalled_at is null
   and ((state in ('PENDING', 'FOLDED') and $2::bool and state_since < $3::timestamptz)
     or (state = 'READY' and $4::bool and state_since < $5::timestamptz)
     or (state = 'RELEASED' and not deploy_hold and $6::bool and state_since < $7::timestamptz))
-returning id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid
+returning id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by
 `
 
 type ClaimStalledParams struct {
@@ -96,6 +96,7 @@ func (q *Queries) ClaimStalled(ctx context.Context, arg ClaimStalledParams) ([]R
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -197,7 +198,7 @@ func (q *Queries) EnsureCounter(ctx context.Context, repoID string) error {
 }
 
 const getProjectRequest = `-- name: GetProjectRequest :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request
 where (project_id = $1::text or project_slug = $1::text)
   and (id = $2::text or lower(qualified_id) = lower($2::text))
 order by created_at desc
@@ -246,12 +247,13 @@ func (q *Queries) GetProjectRequest(ctx context.Context, arg GetProjectRequestPa
 		&i.StateSince,
 		&i.StalledAt,
 		&i.TimingValid,
+		&i.SupersededBy,
 	)
 	return i, err
 }
 
 const getRequest = `-- name: GetRequest :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request where id = $1
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request where id = $1
 `
 
 func (q *Queries) GetRequest(ctx context.Context, id string) (ReleaseRequest, error) {
@@ -290,12 +292,13 @@ func (q *Queries) GetRequest(ctx context.Context, id string) (ReleaseRequest, er
 		&i.StateSince,
 		&i.StalledAt,
 		&i.TimingValid,
+		&i.SupersededBy,
 	)
 	return i, err
 }
 
 const getRequestByQualifiedID = `-- name: GetRequestByQualifiedID :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request where repo_id = $1 and lower(qualified_id) = lower($2::text)
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request where repo_id = $1 and lower(qualified_id) = lower($2::text)
 `
 
 type GetRequestByQualifiedIDParams struct {
@@ -339,6 +342,7 @@ func (q *Queries) GetRequestByQualifiedID(ctx context.Context, arg GetRequestByQ
 		&i.StateSince,
 		&i.StalledAt,
 		&i.TimingValid,
+		&i.SupersededBy,
 	)
 	return i, err
 }
@@ -707,7 +711,7 @@ func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]Relea
 }
 
 const listProjectLastReleases = `-- name: ListProjectLastReleases :many
-select distinct on (repo_id) id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request
+select distinct on (repo_id) id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request
 where (project_id = $1::text or project_slug = $1::text)
   and (state = any($2::text[]) or (state = any($3::text[]) and version is not null))
 order by repo_id, state = any($2::text[]) desc, created_at desc, id desc
@@ -763,6 +767,7 @@ func (q *Queries) ListProjectLastReleases(ctx context.Context, arg ListProjectLa
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -775,7 +780,7 @@ func (q *Queries) ListProjectLastReleases(ctx context.Context, arg ListProjectLa
 }
 
 const listProjectRequests = `-- name: ListProjectRequests :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request
 where project_id = $1::text or project_slug = $1::text
 order by updated_at desc, id
 `
@@ -823,6 +828,7 @@ func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]Re
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -889,7 +895,7 @@ func (q *Queries) ListReposWithStrandedQueue(ctx context.Context, openStates []s
 }
 
 const listRepositoryRequests = `-- name: ListRepositoryRequests :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request where repo_id = $1 order by created_at desc, number desc
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request where repo_id = $1 order by created_at desc, number desc
 `
 
 // Newest first.
@@ -935,6 +941,7 @@ func (q *Queries) ListRepositoryRequests(ctx context.Context, repoID string) ([]
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -947,7 +954,7 @@ func (q *Queries) ListRepositoryRequests(ctx context.Context, repoID string) ([]
 }
 
 const listRequestsInStates = `-- name: ListRequestsInStates :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request
 where repo_id = $1 and state = any($2::text[])
 order by created_at, number
 `
@@ -1000,6 +1007,7 @@ func (q *Queries) ListRequestsInStates(ctx context.Context, arg ListRequestsInSt
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -1012,7 +1020,7 @@ func (q *Queries) ListRequestsInStates(ctx context.Context, arg ListRequestsInSt
 }
 
 const listRequestsOwingRefCleanup = `-- name: ListRequestsOwingRefCleanup :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request
 where state = any($1::text[]) and refs_deleted_at is null
   and (refs_due_at is null or refs_due_at <= $2::timestamptz)
 order by updated_at, id
@@ -1067,6 +1075,7 @@ func (q *Queries) ListRequestsOwingRefCleanup(ctx context.Context, arg ListReque
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -1079,7 +1088,7 @@ func (q *Queries) ListRequestsOwingRefCleanup(ctx context.Context, arg ListReque
 }
 
 const listRequestsQueuedBehind = `-- name: ListRequestsQueuedBehind :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request where queued_behind = $1 and state = any($2::text[]) order by created_at
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request where queued_behind = $1 and state = any($2::text[]) order by created_at
 `
 
 type ListRequestsQueuedBehindParams struct {
@@ -1129,6 +1138,7 @@ func (q *Queries) ListRequestsQueuedBehind(ctx context.Context, arg ListRequests
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -1231,7 +1241,7 @@ func (q *Queries) NextNumber(ctx context.Context, repoID string) (int64, error) 
 }
 
 const openRequestsOfBranch = `-- name: OpenRequestsOfBranch :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid from release_request r
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by from release_request r
 join release_request_source s on s.request_id = r.id
 where r.repo_id = $1 and s.branch = $2::text and r.state = any($3::text[])
 order by r.created_at
@@ -1286,6 +1296,7 @@ func (q *Queries) OpenRequestsOfBranch(ctx context.Context, arg OpenRequestsOfBr
 			&i.StateSince,
 			&i.StalledAt,
 			&i.TimingValid,
+			&i.SupersededBy,
 		); err != nil {
 			return nil, err
 		}
@@ -1426,7 +1437,7 @@ func (q *Queries) QueuedNextOf(ctx context.Context, ids []string) ([]QueuedNextO
 }
 
 const requestOfFoldBranch = `-- name: RequestOfFoldBranch :one
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid from release_request where repo_id = $1 and fold_branch = $2
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by from release_request where repo_id = $1 and fold_branch = $2
 `
 
 type RequestOfFoldBranchParams struct {
@@ -1470,6 +1481,7 @@ func (q *Queries) RequestOfFoldBranch(ctx context.Context, arg RequestOfFoldBran
 		&i.StateSince,
 		&i.StalledAt,
 		&i.TimingValid,
+		&i.SupersededBy,
 	)
 	return i, err
 }

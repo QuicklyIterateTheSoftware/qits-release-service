@@ -150,12 +150,12 @@ func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
 	}
 }
 
-// A READY request held by an earlier RELEASED request of its repository
-// says so in its detail, naming the holder (qits-3954); once the holder's
-// publish failed it says a person can withdraw it. A pass that changes
-// nothing leaves the detail and updatedAt alone and announces nothing.
-// After a person withdraws the holder, the READY request releases and its
-// detail clears.
+// A READY request held by an earlier in-flight RELEASED request of its
+// repository says so in its detail, naming the holder (qits-3954), and a
+// gate re-evaluation preserves that hold detail. A pass that changes nothing
+// leaves the detail and updatedAt alone and announces nothing. Once the
+// holder's publish fails, it is red: the waiting READY request releases past
+// it and marks the red holder OBSOLETE naming the successor (Java qits-1471).
 func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 	env, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
@@ -177,18 +177,10 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 		t.Fatalf("queuedBehind is the fold queue's, not the release's: %v", *got.QueuedBehind)
 	}
 
-	// The holder's publish fails: the detail says how a person lets it go.
-	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
-	forceDue(t, s, first.ID)
-	pass(t, s)
-	if h := get(t, s, first.ID); h.State != requests.Released || text(h.Release.PublishState) != requests.PhaseFailed {
-		t.Fatalf("first publish: %s %+v", h.State, h.Release)
-	}
-	forceDue(t, s, second.ID)
-	pass(t, s)
-	want += " Its publish failed; a person can withdraw it (qits release-request withdraw --request ci-rr-1) to let this request release."
+	// Re-evaluating gates on a held READY request must preserve its hold detail.
+	second = evaluate(t, s, second)
 	if got = get(t, s, second.ID); got.State != requests.Ready || text(got.Detail) != want {
-		t.Fatalf("second with failed holder: %s %q", got.State, text(got.Detail))
+		t.Fatalf("evaluate wiped hold detail: %s %q", got.State, text(got.Detail))
 	}
 
 	// Nothing changed: no write of the request, no state announced.
@@ -201,14 +193,24 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 		t.Fatalf("a pass that changed nothing churned: %s -> %s", got.UpdatedAt, again.UpdatedAt)
 	}
 
-	// A person withdraws the holder: the held request releases, its detail cleared.
-	person := requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}}
-	if _, err := s.Withdraw(ctx, repo, first.ID, "publish cannot pass", person); err != nil {
-		t.Fatalf("person withdraw failed: %v", err)
+	// The holder's publish fails: it is now red, so the waiting READY request
+	// releases past it, clears its hold detail, and marks the red holder OBSOLETE.
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+	if h := get(t, s, first.ID); h.State != requests.Released || text(h.Release.PublishState) != requests.PhaseFailed {
+		t.Fatalf("first publish: %s %+v", h.State, h.Release)
 	}
+	s.Publish = nil
 	forceDue(t, s, second.ID)
 	pass(t, s)
 	if got = get(t, s, second.ID); got.State != requests.Released || got.Detail != nil || got.Version == nil {
-		t.Fatalf("second after withdraw: %s %q %+v", got.State, text(got.Detail), got.Release)
+		t.Fatalf("second after holder failed publish: %s %q %+v", got.State, text(got.Detail), got.Release)
+	}
+	if ob := get(t, s, first.ID); ob.State != requests.Obsolete || text(ob.SupersededBy) != second.ID ||
+		text(ob.SupersededByQualifiedID) != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded ||
+		ob.AttemptFinishedAt == nil {
+		t.Fatalf("first not marked OBSOLETE: %s sup=%v/%v stage=%s fin=%v detail=%q",
+			ob.State, ob.SupersededBy, ob.SupersededByQualifiedID, ob.Release.Stage, ob.AttemptFinishedAt, text(ob.Detail))
 	}
 }

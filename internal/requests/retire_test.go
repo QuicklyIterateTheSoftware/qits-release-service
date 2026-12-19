@@ -8,30 +8,23 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
-// releasedWithAFailedPublish brings a request of repo to RELEASED with its
-// publish phase failed, as qmais-rr-49 stood (qits-4157).
-func releasedWithAFailedPublish(t *testing.T, s *requests.Service, gh *testkit.Githost) requests.View {
-	t.Helper()
-	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
-	v := toReady(t, s, gh)
-	s.Publish = publishing{state: requests.PhaseFailed, detail: "publish/stage artifacts failed"}
-	forceDue(t, s, v.ID)
-	pass(t, s)
-	got := get(t, s, v.ID)
-	if got.State != requests.Released || got.Release.Stage != requests.StagePublishing {
-		t.Fatalf("%s %+v", got.State, got.Release)
-	}
-	return got
-}
-
 // A repository deleted from its project ends its requests: the RELEASED
 // one whose publish failed and the open one queued behind nothing alike,
 // withdrawn naming the retirement, their releases superseded. A request
 // of a repository still in the project is untouched.
 func TestARetiredRepositorysRequestsEnd(t *testing.T) {
 	_, s, gh := releasing(t)
-	released := releasedWithAFailedPublish(t, s, gh)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	released := toReady(t, s, gh)
+	// Open a second request while the first is still publishing (in flight),
+	// then fail the first's publish so both sit open when the repo is retired.
 	queued := open(t, s, branch(gh, "ticket/qits-2")).Request
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "publish/stage artifacts failed"}
+	forceDue(t, s, released.ID)
+	pass(t, s)
+	if got := get(t, s, released.ID); got.State != requests.Released || got.Release.Stage != requests.StagePublishing {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
 
 	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-beta-service", ShortSlug: "bet"})
 	gh.Push("r2", "ticket/qits-100")

@@ -339,7 +339,14 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 	if r.FoldOwedAt != nil {
 		return wait("Waiting for the fold to be made again: a source changed.")
 	}
-	after.State, after.Detail = Ready, nil
+	// Preserve a READY request's release-hold detail written by noteHold
+	// (qits-3954); noteHold clears it once the holder finishes.
+	after.State = Ready
+	if r.State == Ready && strings.Contains(text(r.Detail), holdSuffix) {
+		after.Detail = r.Detail
+	} else {
+		after.Detail = nil
+	}
 	return after, nil
 }
 

@@ -244,6 +244,7 @@ type ReleaseRequest struct {
 	StateSince        time.Time
 	StalledAt         *time.Time
 	TimingValid       bool
+	SupersededBy      *string
 }
 
 type ReleaseRequestFold struct {

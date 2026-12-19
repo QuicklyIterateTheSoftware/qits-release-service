@@ -36,6 +36,8 @@ type View struct {
 	QueuedBehindQualifiedID *string       `json:"queuedBehindQualifiedId"`
 	QueuedNext              *string       `json:"queuedNext"`
 	QueuedNextQualifiedID   *string       `json:"queuedNextQualifiedId"`
+	SupersededBy            *string       `json:"supersededBy,omitempty"`
+	SupersededByQualifiedID *string       `json:"supersededByQualifiedId,omitempty"`
 	FeatureFreeze           FreezeView    `json:"featureFreeze"`
 	Participants            []string      `json:"participants"`
 	SourceMoves             []MoveView    `json:"sourceMoves"`
@@ -450,6 +452,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if r.QueuedBehind != nil {
 			behind = append(behind, *r.QueuedBehind)
 		}
+		if r.SupersededBy != nil {
+			behind = append(behind, *r.SupersededBy)
+		}
 	}
 	sources, err := q.ListSourcesOf(ctx, reqIDs)
 	if err != nil {
@@ -532,6 +537,12 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		if r.QueuedBehind != nil {
 			if name, ok := qualified[*r.QueuedBehind]; ok {
 				v.QueuedBehindQualifiedID = &name
+			}
+		}
+		if r.SupersededBy != nil {
+			v.SupersededBy = r.SupersededBy
+			if name, ok := qualified[*r.SupersededBy]; ok {
+				v.SupersededByQualifiedID = &name
 			}
 		}
 		if n, ok := nextOf[r.ID]; ok {
