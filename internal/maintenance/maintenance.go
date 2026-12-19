@@ -22,8 +22,15 @@ import (
 // DefaultTTL is how long a successful downstream closure is cached.
 const DefaultTTL = 5 * time.Minute
 
+// entry is one repository of a closure and its depth: 1 pins the
+// repository itself, 2 pins one that does, and so on.
+type entry struct {
+	name  string
+	depth int
+}
+
 type cached struct {
-	names     []string
+	entries   []entry
 	expiresAt time.Time
 }
 
@@ -63,19 +70,45 @@ func (c *Client) ttl() time.Duration {
 	return DefaultTTL
 }
 
-// Of returns the downstream repository names of repoID (nearest first).
-// Any network, auth, or decode error wraps requests.ErrClosureUnknown so an
-// unreachable maintenance service makes the gate UNKNOWN rather than blocking.
+// Of returns every downstream repository name of repoID, direct or not
+// (nearest first). Any network, auth, or decode error wraps
+// requests.ErrClosureUnknown so an unreachable maintenance service makes the
+// gate UNKNOWN rather than blocking.
 func (c *Client) Of(ctx context.Context, repoID string) ([]string, error) {
+	return c.names(ctx, repoID, func(entry) bool { return true })
+}
+
+// Direct returns only the repositories that pin repoID themselves (depth
+// 1). An entry with no depth (an older maintenance answer) counts as
+// direct, so the gate holds rather than skips. Errors are as for Of.
+func (c *Client) Direct(ctx context.Context, repoID string) ([]string, error) {
+	return c.names(ctx, repoID, func(e entry) bool { return e.depth <= 1 })
+}
+
+func (c *Client) names(ctx context.Context, repoID string, keep func(entry) bool) ([]string, error) {
+	entries, err := c.closure(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if keep(e) {
+			names = append(names, e.name)
+		}
+	}
+	return names, nil
+}
+
+// closure reads repoID's closure, from the cache while it is fresh.
+func (c *Client) closure(ctx context.Context, repoID string) ([]entry, error) {
 	if c == nil || c.BaseURL == "" || strings.TrimSpace(repoID) == "" {
 		return nil, requests.ErrClosureUnknown
 	}
 	now := c.now()
 	c.mu.Lock()
-	if entry, ok := c.cache[repoID]; ok && now.Before(entry.expiresAt) {
-		out := append([]string(nil), entry.names...)
+	if hit, ok := c.cache[repoID]; ok && now.Before(hit.expiresAt) {
 		c.mu.Unlock()
-		return out, nil
+		return hit.entries, nil
 	}
 	c.mu.Unlock()
 
@@ -89,25 +122,26 @@ func (c *Client) Of(ctx context.Context, repoID string) ([]string, error) {
 	var payload struct {
 		Downstream []struct {
 			Repository string `json:"repository"`
+			Depth      int    `json:"depth"`
 		} `json:"downstream"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil || payload.Downstream == nil {
 		return nil, fmt.Errorf("%w: maintenance answer carried no downstream array", requests.ErrClosureUnknown)
 	}
-	names := make([]string, 0, len(payload.Downstream))
-	for _, entry := range payload.Downstream {
-		if strings.TrimSpace(entry.Repository) == "" {
+	entries := make([]entry, 0, len(payload.Downstream))
+	for _, e := range payload.Downstream {
+		if strings.TrimSpace(e.Repository) == "" {
 			return nil, fmt.Errorf("%w: maintenance closure entry named no repository", requests.ErrClosureUnknown)
 		}
-		names = append(names, entry.Repository)
+		entries = append(entries, entry{name: e.Repository, depth: e.Depth})
 	}
 	c.mu.Lock()
 	if c.cache == nil {
 		c.cache = map[string]cached{}
 	}
-	c.cache[repoID] = cached{names: append([]string(nil), names...), expiresAt: c.now().Add(c.ttl())}
+	c.cache[repoID] = cached{entries: entries, expiresAt: c.now().Add(c.ttl())}
 	c.mu.Unlock()
-	return names, nil
+	return entries, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string) (int, []byte, error) {

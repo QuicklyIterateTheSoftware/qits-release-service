@@ -292,3 +292,7 @@ type staticDownstream map[string][]string
 func (d staticDownstream) Of(_ context.Context, repoID string) ([]string, error) {
 	return d[repoID], nil
 }
+
+func (d staticDownstream) Direct(ctx context.Context, repoID string) ([]string, error) {
+	return d.Of(ctx, repoID)
+}

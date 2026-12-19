@@ -564,7 +564,8 @@ func TestRequirementsWhileTheGithostIsDown(t *testing.T) {
 	}
 }
 
-// downstream answers each repository's downstream closure.
+// downstream answers each repository's downstream closure, all of it at
+// depth 1.
 type downstream map[string][]string
 
 func (d downstream) Of(_ context.Context, repoID string) ([]string, error) {
@@ -573,6 +574,90 @@ func (d downstream) Of(_ context.Context, repoID string) ([]string, error) {
 		return nil, requests.ErrClosureUnknown
 	}
 	return names, nil
+}
+
+func (d downstream) Direct(ctx context.Context, repoID string) ([]string, error) {
+	return d.Of(ctx, repoID)
+}
+
+// layered answers each repository's downstream closure by depth: layer i
+// holds the repositories at depth i+1.
+type layered map[string][][]string
+
+func (d layered) Of(_ context.Context, repoID string) ([]string, error) {
+	layers, ok := d[repoID]
+	if !ok {
+		return nil, requests.ErrClosureUnknown
+	}
+	return slices.Concat(layers...), nil
+}
+
+func (d layered) Direct(_ context.Context, repoID string) ([]string, error) {
+	layers, ok := d[repoID]
+	if !ok {
+		return nil, requests.ErrClosureUnknown
+	}
+	if len(layers) == 0 {
+		return []string{}, nil
+	}
+	return layers[0], nil
+}
+
+// The upstream gate counts only a direct downstream (qits-4222): a request
+// of a repository deeper in the closure does not wait, one at depth 1
+// does, and a cycle counts only at depth 1.
+func TestTheUpstreamGateHoldsOnlyDirectDownstream(t *testing.T) {
+	env, s, gh, _ := gated(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"})
+	gh.Push("r2", "ticket/qits-2")
+	up, err := s.Open(ctx, "r2", "ticket/qits-2", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, up.Request, requests.VerdictRunning, "")
+	// qits-ci-service at depth 2 and deeper: not held.
+	s.Downstream = layered{"r2": {{"qits-mid"}, {"qits-ci-service"}, {"qits-far"}}, repo: {}}
+	v := evaluate(t, s, open(t, s, branch(gh, "ticket/qits-1")).Request)
+	if g := gateOf(v, requests.KindUpstream); g.State != requests.GatePassed || *g.Detail != "No upstream release is in flight." {
+		t.Fatalf("an indirect downstream was held: %+v %q", g, text(g.Detail))
+	}
+	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, alice)
+	refusal(t, err, http.StatusConflict, "moot")
+	// qits-ci-service at depth 1: held.
+	s.Downstream = layered{"r2": {{"qits-ci-service"}, {"qits-far"}}, repo: {}}
+	if g := gateOf(evaluate(t, s, v), requests.KindUpstream); g.State != requests.GatePending || !slices.Equal(g.Checks, []string{"lib-rr-1"}) {
+		t.Fatalf("a direct downstream was not held: %+v", g)
+	}
+	// A way back only at depth 2 is no cycle: still held.
+	s.Downstream = layered{"r2": {{"qits-ci-service"}}, repo: {{"qits-mid"}, {"qits-lib"}}}
+	if g := gateOf(evaluate(t, s, v), requests.KindUpstream); g.State != requests.GatePending {
+		t.Fatalf("a depth-2 way back counted as a cycle: %+v", g)
+	}
+	// Each directly upstream of the other: neither holds.
+	s.Downstream = layered{"r2": {{"qits-ci-service"}}, repo: {{"qits-lib"}}}
+	if g := gateOf(evaluate(t, s, v), requests.KindUpstream); g.State != requests.GatePassed {
+		t.Fatalf("a depth-1 cycle held: %+v", g)
+	}
+	if _, err := (requests.UnknownDownstream{}).Direct(ctx, "r"); !errors.Is(err, requests.ErrClosureUnknown) {
+		t.Fatal(err)
+	}
+}
+
+// The contract review still reads the whole closure: a consumer outside
+// the project at depth 2 asks for it (qits-4222 narrows only the gate).
+func TestTheContractReviewSeesTheWholeClosure(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", Name: "qits-consumer-service", Archetype: "SERVICE"})
+	s.Downstream = layered{repo: {{"qits-consumer-service"}, {"other-project-consumer"}}}
+	gh.PushFiles(repo, "ticket/qits-1", "golden-masters/index.json")
+	v := open(t, s, "ticket/qits-1").Request
+	verdict(t, s, v, requests.VerdictGreen, "")
+	v = evaluate(t, s, v)
+	if v.State == requests.Ready || !slices.ContainsFunc(v.ApprovalRequirements, func(r requests.RequirementView) bool {
+		return strings.HasPrefix(r.ID, "contract:")
+	}) {
+		t.Fatalf("a depth-2 consumer outside the project asked no contract review: state=%s reqs=%+v", v.State, v.ApprovalRequirements)
+	}
 }
 
 // The upstream-in-flight gate holds the build while an upstream request is

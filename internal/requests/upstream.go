@@ -22,10 +22,15 @@ import (
 //   - It is in flight when it is READY, or FOLDED with its build running at
 //     its fold (Java: a QA run QUEUED or RUNNING; UR:260-292). A released
 //     request still publishing counts in Java too; qits-3379 brings that.
-//   - It is upstream when the downstream closure of its repository names
-//     this request's repository (UR:186-200). The closure comes through
-//     Downstream; an unknown one never holds (UNKNOWN; UR:188-192). Two
-//     requests upstream of each other hold neither (UR:197-225).
+//   - It is upstream when its repository's DIRECT downstream names this
+//     request's repository: this repository pins that one itself (depth 1
+//     in the closure; qits-4222). Java used the whole closure (UR:186-200),
+//     but an indirect downstream gains nothing by waiting: when the
+//     upstream releases, the repositories in between have not, so the held
+//     request builds against the same inputs anyway. The closure comes
+//     through Downstream; an unknown one never holds (UNKNOWN; UR:188-192).
+//     Two requests directly upstream of each other hold neither
+//     (UR:197-225).
 //   - It applies only while the fold's build has not started (UG:76-90).
 //   - A person or the delivery desk overrides it per upstream request; an
 //     override never expires (C:1143-1146).
@@ -105,10 +110,11 @@ func (s *Service) inFlight(ctx context.Context, q *store.Queries, c store.Releas
 	return err == nil && v.State == VerdictRunning, err
 }
 
-// upstreamOf says whether c's repository is upstream of a repository named
-// any of names; known is false when the closure cannot be read.
+// upstreamOf says whether c's repository is directly upstream of a
+// repository named any of names: one that pins c's repository itself.
+// known is false when the closure cannot be read.
 func (s *Service) upstreamOf(ctx context.Context, c store.ReleaseRequest, names []string) (up, known bool) {
-	closure, err := s.downstream().Of(ctx, c.RepoID)
+	closure, err := s.downstream().Direct(ctx, c.RepoID)
 	if err != nil {
 		return false, false
 	}

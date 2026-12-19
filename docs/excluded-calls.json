@@ -48,7 +48,7 @@
       "name": "internal/maintenance.Client.do",
       "reason": "qits-maintenance publishes no Go golden masters for its downstream API",
       "where": [
-        "internal/maintenance/maintenance.go:114"
+        "internal/maintenance/maintenance.go:148"
       ],
       "count": 1,
       "stale": false

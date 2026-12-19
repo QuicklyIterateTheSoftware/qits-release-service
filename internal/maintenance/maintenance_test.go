@@ -49,3 +49,43 @@ func TestDownstreamCachesAndHandlesErrors(t *testing.T) {
 		t.Fatalf("expected ErrClosureUnknown after expiry: calls=%d err=%v", calls, err)
 	}
 }
+
+// Direct keeps depth 1 only, and an entry with no depth (an older
+// maintenance answer) counts as depth 1; Of keeps every entry. Both read
+// one cached answer.
+func TestDirectReadsTheDepth(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"downstream":[` +
+			`{"repository":"qits-ci-service","depth":1,"via":[]},` +
+			`{"repository":"qits-old-answer"},` +
+			`{"repository":"qits-landing-app","depth":2,"via":["qits-ci-service"]},` +
+			`{"repository":"qits-system-goservice","depth":6,"via":["a","b","c","d","e"]}]}`))
+	}))
+	defer srv.Close()
+	c := &maintenance.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	direct, err := c.Direct(context.Background(), "r1")
+	if err != nil || !slices.Equal(direct, []string{"qits-ci-service", "qits-old-answer"}) {
+		t.Fatalf("direct=%v err=%v", direct, err)
+	}
+	all, err := c.Of(context.Background(), "r1")
+	if err != nil || !slices.Equal(all, []string{"qits-ci-service", "qits-old-answer", "qits-landing-app", "qits-system-goservice"}) || calls != 1 {
+		t.Fatalf("all=%v err=%v calls=%d", all, err, calls)
+	}
+}
+
+// Direct fails as Of does: an unreadable closure is unknown.
+func TestDirectUnknown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"downstream":[{"depth":1}]}`))
+	}))
+	defer srv.Close()
+	c := &maintenance.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	if _, err := c.Direct(context.Background(), "r1"); !errors.Is(err, requests.ErrClosureUnknown) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := (&maintenance.Client{}).Direct(context.Background(), "r1"); !errors.Is(err, requests.ErrClosureUnknown) {
+		t.Fatalf("err=%v", err)
+	}
+}

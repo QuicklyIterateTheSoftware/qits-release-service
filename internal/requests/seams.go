@@ -55,12 +55,15 @@ func (NoAutomations) Requirements(context.Context, store.ReleaseRequest, string,
 	return nil, nil
 }
 
-// Downstream answers the repository names downstream of a repository: the
-// repositories that pin it, directly or not (Java reads qits-maintenance's
+// Downstream answers the repository names downstream of a repository
+// (Java reads qits-maintenance's
 // GET /maintenance/api/repositories/{repoId}/downstream, cached 5 minutes).
+// Of is the whole closure: the repositories that pin it, directly or not.
+// Direct is only the repositories that pin it themselves (depth 1).
 // ErrClosureUnknown says it cannot tell.
 type Downstream interface {
 	Of(ctx context.Context, repoID string) ([]string, error)
+	Direct(ctx context.Context, repoID string) ([]string, error)
 }
 
 // ErrClosureUnknown is a downstream closure that cannot be read. An active
@@ -74,6 +77,11 @@ type UnknownDownstream struct{}
 
 // Of is always ErrClosureUnknown.
 func (UnknownDownstream) Of(context.Context, string) ([]string, error) { return nil, ErrClosureUnknown }
+
+// Direct is always ErrClosureUnknown.
+func (UnknownDownstream) Direct(context.Context, string) ([]string, error) {
+	return nil, ErrClosureUnknown
+}
 
 // Releaser takes a request whose fold passed every gate (state READY) and
 // releases it: stamp, tag, merge to main, publish, deploy (feature
