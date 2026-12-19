@@ -109,7 +109,9 @@ type Inputs struct {
 	// MemoryProbe is release.yml's memory: {probe:}; nil when it says
 	// nothing, and the archetype decides (qits-4007).
 	MemoryProbe *bool
-	// Requires is release.yml's requires: (qits-4173).
+	// Requires is release.yml's requires: (qits-4173). An archetype step
+	// whose own requires: names a capability missing here is left out of
+	// the plan (qits-4188).
 	Requires []string
 	// AndroidLibrary is release.yml's android-library: (qits-4185); every
 	// build and publish step of the archetype and the repository gets its
@@ -135,6 +137,11 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		var steps []PlanStep
 		if arch != nil {
 			for _, s := range arch.Steps[phase] {
+				if !in.provides(s.Requires) {
+					// release.yml does not require what the step needs
+					// (qits-4188): the plan is the one without it.
+					continue
+				}
 				steps = append(steps, resolve(phase, s, defaults, OwnerArchetype, arch.Source))
 			}
 		}
@@ -201,6 +208,17 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// provides says whether release.yml's requires: lists every capability
+// of need.
+func (in Inputs) provides(need []string) bool {
+	for _, c := range need {
+		if !slices.Contains(in.Requires, c) {
+			return false
+		}
+	}
+	return true
 }
 
 func (in Inputs) needsCli(archetype string) bool {

@@ -1,0 +1,237 @@
+# plan of archetype "android-app"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: gradle dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: settings.gradle.kts, app/build.gradle.kts, gradle/libs.versions.toml
+script:
+  # Fills the volume's Gradle cache with what :app resolves, so the build
+  # fetches little it did not need before. Whatever this misses, the build
+  # still fetches, through the same mirrors.
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    :app:dependencies
+
+## phase build (5 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  status=0
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    lintDebug testDebugUnitTest assembleDebug || status=$?
+  # The JUnit XML goes where the report step collects JVM results: the
+  # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
+  results=app/build/test-results/testDebugUnitTest
+  mkdir -p target/surefire-reports
+  copied=0
+  for report in "$results"/TEST-*.xml; do
+    [ -f "$report" ] || continue
+    cp "$report" target/surefire-reports/
+    copied=$((copied + 1))
+  done
+  echo "copied $copied JUnit report(s) from $results to target/surefire-reports"
+  exit "$status"
+
+### build 4: emulator tests
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  : "${ANDROID_HOME:?the image sets no ANDROID_HOME}"
+  system_image='system-images;android-37.0;google_apis;x86_64'
+  serial=emulator-5554
+  if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    echo "/dev/kvm is missing or not read- and writable by $(id -un) (release.yml requires kvm, so the target should report it): $(ls -l /dev/kvm 2>&1)" >&2
+    exit 1
+  fi
+  # The AVD and the emulator's and adb's homes go on the volume, never under
+  # the read-only SDK nor in /tmp: the AVD's disk images take gigabytes.
+  # A killed step leaves its directory; the next one removes those older
+  # than a day.
+  emu_parent=${QITS_RELEASE_ROOT:?this step was told no QITS_RELEASE_ROOT}/state/emulator
+  mkdir -p -- "$emu_parent"
+  find "$emu_parent" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
+  emu_root=$(mktemp -d "$emu_parent/run.XXXXXX")
+  emu_log=$emu_root/emulator.log
+  export ANDROID_USER_HOME="$emu_root/home" ANDROID_EMULATOR_HOME="$emu_root/home" ANDROID_AVD_HOME="$emu_root/avd" ANDROID_SERIAL="$serial"
+  mkdir -p -- "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+  adb=$ANDROID_HOME/platform-tools/adb
+  emu_pid=
+  emulator_cleanup() {
+    if [ -n "$emu_pid" ]; then
+      "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$emu_pid" 2>/dev/null || break
+        sleep 1
+      done
+      kill -9 "$emu_pid" 2>/dev/null || true
+    fi
+    "$adb" kill-server >/dev/null 2>&1 || true
+    rm -rf -- "$emu_root"
+    # This trap replaces the prologue's, which removed the step's directory.
+    [ -n "${QITS_STEP_TMP:-}" ] && rm -rf -- "$QITS_STEP_TMP"
+    return 0
+  }
+  trap emulator_cleanup EXIT
+  trap 'exit 143' TERM INT
+  emulator_failed() {
+    echo "$1; the emulator's log ends:" >&2
+    tail -n 60 "$emu_log" >&2 || true
+    exit 1
+  }
+  echo no | JAVA_HOME=/opt/jdk-21 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+    --name qits --package "$system_image" --force
+  "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 \
+    -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
+    > "$emu_log" 2>&1 &
+  emu_pid=$!
+  # Boot within 300 s, or fail with the log's tail. adb wait-for-device is
+  # asked in short turns, so an emulator that died is seen at once.
+  started=$(date +%s)
+  deadline=$((started + 300))
+  until timeout 5 "$adb" wait-for-device; do
+    kill -0 "$emu_pid" 2>/dev/null || emulator_failed "the emulator exited before adb saw it"
+    [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "adb saw no device within 300 s"
+  done
+  until [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+    kill -0 "$emu_pid" 2>/dev/null || emulator_failed "the emulator exited before it booted"
+    [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "the emulator did not boot within 300 s"
+    sleep 5
+  done
+  echo "the emulator booted in $(($(date +%s) - started)) s"
+  status=0
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    connectedDebugAndroidTest || status=$?
+  # The JUnit XML goes where build and test puts the unit tests' and the
+  # report step collects it (target/surefire-reports/TEST-*.xml), also when
+  # Gradle failed. AGP names a file after the device, with spaces, so each
+  # is copied under a name of its own.
+  results=app/build/outputs/androidTest-results/connected
+  mkdir -p target/surefire-reports
+  copied=0
+  if [ -d "$results" ]; then
+    find "$results" -type f -name '*.xml' | sort > "$emu_root/reports"
+    while IFS= read -r report; do
+      copied=$((copied + 1))
+      cp "$report" "target/surefire-reports/TEST-connectedDebugAndroidTest-$copied.xml"
+    done < "$emu_root/reports"
+  fi
+  echo "copied $copied JUnit report(s) from $results to target/surefire-reports"
+  if [ "$status" -ne 0 ]; then
+    echo "connectedDebugAndroidTest failed; the emulator's log ends:" >&2
+    tail -n 30 "$emu_log" >&2 || true
+  fi
+  exit "$status"
+
+### build 5: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (4 steps)
+
+### publish 1: assemble release
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  version_name=${QITS_VERSION:?this step was told no QITS_VERSION}
+  version_code=${QITS_APK_VERSION_CODE:?this step was told no QITS_APK_VERSION_CODE, the versionCode of the release}
+  case "$version_code" in
+    '' | 0* | *[!0-9]*)
+      echo "QITS_APK_VERSION_CODE '$version_code' is no positive whole number" >&2
+      exit 1 ;;
+  esac
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName="$version_name" -Pqits.versionCode="$version_code" \
+    assembleRelease
+  out=app/build/outputs/apk/release
+  if [ -f "$out/app-release-unsigned.apk" ]; then
+    cp "$out/app-release-unsigned.apk" "$out/app-release.apk"
+  elif [ ! -f "$out/app-release.apk" ]; then
+    echo "assembleRelease left no APK in $out" >&2
+    exit 1
+  fi
+  echo "wrote $out/app-release.apk, unsigned: versionName $version_name, versionCode $version_code"
+
+### publish 2: sign apk
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/sign-apk.sh
+
+### publish 3: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 4: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

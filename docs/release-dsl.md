@@ -60,6 +60,7 @@ publish:      [ <step>, … ]
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
+| `requires` | an archetype's steps only | A list of capabilities (`leases.Capabilities`, today only `kvm`). The step is in the plan only when `release.yml`'s `requires:` lists every one; otherwise the plan is exactly the one without it (qits-4188: android-app's `emulator tests`). A value qits-system does not know, one named twice, or anything but a non-empty list of names is refused naming the file and the line. `release-steps.yml` has no such key: a repository that wants a step just declares it. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. A step that replaces the archetype's step of its name keeps that step's place; it may still say `before:`/`after:` when that place already satisfies it (a repository's `build and test` with `before: build daemon` once the daemon archetype has one), and any other anchor is refused. |
 
 Every parse error names the file, the line and what to write instead.
@@ -297,6 +298,10 @@ requires: [kvm]
   `requires:` ask for nothing.
 - It is per request, not per step: one volume pins every step of a request to one target. It is
   read from the plan of the commit a step runs at.
+- It also decides which archetype steps are in the plan: a step that declares `requires:` itself
+  (see "Steps") is there only when `release.yml` requires each of its capabilities, so
+  `archetype: android-app` with `requires: [kvm]` gets the `emulator tests` build step and without
+  it the plan it always had (qits-4188).
 - It goes on every RELEASE lease of the request (`leases.CreateLease.Requires`): each step's lease,
   and with the `pipeline` runner the request's container, where every command of the request runs,
   its own image builds and automations included. qits-system places such a lease only on a target
@@ -947,7 +952,39 @@ step can not take its name.
 - **The fingerprint the store keeps** is not sent by this step: `publish artifacts` reads it from
   the signed APK with `apksigner verify --print-certs` (above), and the apk store's `latest.json`
   serves it as `certificateSha256`.
-- The emulator tests (`requires: [kvm]`) are qits-4188's. `memory-probe:` is off (JVMs).
+- `memory-probe:` is off (JVMs).
+
+#### Emulator tests (`requires: [kvm]`)
+
+qits-4188. With `requires: [kvm]` in `release.yml` (see "Target capabilities"), the archetype adds
+the build step `emulator tests` (memory 6000, timeout 1800) right after `build and test`, before
+`submit reports`; without it the plan has no such step. The request then runs only on a target
+whose runner reports `/dev/kvm`, which the `build` user can read and write. The step:
+
+1. fails at once when `/dev/kvm` is not read- and writable;
+2. makes a directory of its own on the volume, `$QITS_RELEASE_ROOT/state/emulator/run.XXXXXX`
+   (the AVD's disk images take gigabytes, so never `/tmp`, and never under the read-only
+   `/opt/android-sdk`), and points `ANDROID_AVD_HOME`, `ANDROID_USER_HOME` and
+   `ANDROID_EMULATOR_HOME` into it; such directories older than a day (a killed step's) are
+   removed first;
+3. creates the AVD `qits` with `avdmanager create avd --package
+   'system-images;android-37.0;google_apis;x86_64'` (ci-slot's image, on JDK 21);
+4. starts `$ANDROID_HOME/emulator/emulator -avd qits -port 5554 -memory 2048 -no-window -no-audio
+   -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on` in the background, logging to
+   a file in that directory (`ANDROID_SERIAL=emulator-5554`);
+5. waits, 300 s at most, for `adb wait-for-device` and then `getprop sys.boot_completed` = 1, and
+   fails with the emulator log's tail when it does not boot or exits;
+6. runs `connectedDebugAndroidTest` the way `build and test` runs Gradle (JDK 21, no daemon,
+   `-I "$QITS_GRADLE_INIT"`, the three `-Pqits.*` properties at `qa` and `1`), then copies every
+   XML under `app/build/outputs/androidTest-results/connected/` to
+   `target/surefire-reports/TEST-connectedDebugAndroidTest-<n>.xml`, where `submit reports`
+   collects it with the unit tests', also when Gradle failed;
+7. on any exit, in a trap: `adb emu kill`, then the emulator's process (killed after 10 s),
+   `adb kill-server`, and the directory. The trap replaces the prologue's, so it also removes
+   `QITS_STEP_TMP`.
+
+The app brings its instrumented tests (`app/src/androidTest`, a `testInstrumentationRunner`, the
+androidTest dependencies); the archetype brings no test code.
 
 ## Image builds
 

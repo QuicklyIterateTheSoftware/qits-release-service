@@ -519,3 +519,32 @@ func TestTheSourcemapsExportDeclaresAnAppBuildsMemory(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// qits-4188: an archetype step that requires a capability is in the plan
+// only when release.yml requires it too; otherwise the plan is the one
+// without it.
+func TestComposeLeavesOutAStepWhoseCapabilityIsNotRequired(t *testing.T) {
+	bareSrc := strings.Replace(minimal, "archetype: x", "archetype: java-service", 1)
+	arch := mustArchetype(t, bareSrc+"  - name: emulator\n    requires: [kvm]\n    memory: 100\n    script: make e\n")
+	without, err := Compose(arch, nil, Inputs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(stepNames(without, Build), "emulator") {
+		t.Errorf("without requires: the plan has the step: %v", stepNames(without, Build))
+	}
+	bare, err := Compose(mustArchetype(t, bareSrc), nil, Inputs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.Text() != bare.Text() {
+		t.Error("the plan without requires: differs from the archetype without the step")
+	}
+	with, err := Compose(arch, nil, Inputs{Requires: []string{"kvm"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, i := stepNames(with, Build), slices.Index(stepNames(with, Build), "b"); i < 0 || i+1 >= len(got) || got[i+1] != "emulator" {
+		t.Errorf("with requires: [kvm] the build is %v", got)
+	}
+}

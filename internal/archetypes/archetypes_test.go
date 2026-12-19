@@ -1,6 +1,7 @@
 package archetypes
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,10 +63,24 @@ func TestEveryArchetypeParsesAndComposes(t *testing.T) {
 // The golden file of each archetype is its plan as text. A missing or
 // different golden fails and writes the plan beside it as .got; with
 // QITS_GOLDEN_UPDATE=true it writes the golden.
+// goldenReleases are the plans beyond each archetype's bare one that have
+// a golden file: a release.yml that changes which steps an archetype
+// brings (qits-4188: android-app with requires: [kvm]).
+var goldenReleases = map[string]string{
+	"android-app-kvm": "archetype: android-app\nrequires: [kvm]\n",
+}
+
 func TestGoldenPlans(t *testing.T) {
+	releases := map[string]string{}
 	for _, name := range Names() {
+		releases[name] = "archetype: " + name + "\n"
+	}
+	for name, release := range goldenReleases {
+		releases[name] = release
+	}
+	for name, release := range releases {
 		t.Run(name, func(t *testing.T) {
-			plan, err := Plan([]byte("archetype: "+name+"\n"), nil, true)
+			plan, err := Plan([]byte(release), nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,8 +107,13 @@ func TestEveryRenderedStepIsValidShell(t *testing.T) {
 	if err != nil {
 		t.Fatal("bash is needed to check the scripts: ", err)
 	}
+	releases := slices.Collect(maps.Values(goldenReleases))
 	for _, name := range Names() {
-		plan, err := Plan([]byte("archetype: "+name+"\n"), nil, false)
+		releases = append(releases, "archetype: "+name+"\n")
+	}
+	for _, release := range releases {
+		name := strings.TrimSpace(release)
+		plan, err := Plan([]byte(release), nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}

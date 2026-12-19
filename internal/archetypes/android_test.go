@@ -120,6 +120,8 @@ func fakeGradle(t *testing.T) (bin string) {
 	script := "#!/bin/sh\necho \"JAVA_HOME=$JAVA_HOME GRADLE_USER_HOME=$GRADLE_USER_HOME $*\" >> " + filepath.Join(bin, "gradle.calls") + "\n" +
 		"case \" $* \" in *' testDebugUnitTest '*) mkdir -p app/build/test-results/testDebugUnitTest && " +
 		"echo '<testsuite/>' > app/build/test-results/testDebugUnitTest/TEST-a.xml && echo '<testsuite/>' > app/build/test-results/testDebugUnitTest/TEST-b.xml ;; esac\n" +
+		"case \" $* \" in *' connectedDebugAndroidTest '*) d='app/build/outputs/androidTest-results/connected/debug' && mkdir -p \"$d\" && " +
+		"echo '<testsuite/>' > \"$d/TEST-Pixel(AVD) - 16-_app-.xml\" && echo '<testsuite/>' > \"$d/TEST-emulator-5554-_app-.xml\" ;; esac\n" +
 		"case \" $* \" in *' assembleRelease '*) mkdir -p app/build/outputs/apk/release && echo apk > app/build/outputs/apk/release/app-release-unsigned.apk ;; esac\n" +
 		"exit ${FAKE_GRADLE_EXIT:-0}\n"
 	if err := os.WriteFile(filepath.Join(bin, "gradle"), []byte(script), 0o755); err != nil {
@@ -202,5 +204,140 @@ func TestAndroidAppFailuresSaySo(t *testing.T) {
 	}
 	if calls, _ := os.ReadFile(filepath.Join(bin, "gradle.calls")); strings.Contains(string(calls), "assembleRelease") {
 		t.Error("a publish with no good versionCode ran Gradle")
+	}
+}
+
+// fakeAndroidSdk is an ANDROID_HOME whose avdmanager, emulator and adb
+// record their calls in <dir>/calls. The emulator stays up until adb's emu
+// kill, unless FAKE_EMULATOR_EXIT says it dies at once; adb reports the
+// boot completed.
+func fakeAndroidSdk(t *testing.T) (home string) {
+	t.Helper()
+	home = t.TempDir()
+	calls := filepath.Join(home, "calls")
+	tools := map[string]string{
+		"cmdline-tools/latest/bin/avdmanager": "read answer\necho \"avdmanager JAVA_HOME=$JAVA_HOME ANDROID_AVD_HOME=$ANDROID_AVD_HOME answer=$answer $*\" >> " + calls + "\n",
+		"emulator/emulator": "echo \"emulator ANDROID_AVD_HOME=$ANDROID_AVD_HOME $*\" >> " + calls + "\necho booting\n" +
+			"[ -n \"${FAKE_EMULATOR_EXIT:-}\" ] && { echo 'panic: no system image'; exit 1; }\n" +
+			"echo $$ > " + filepath.Join(home, "emulator.pid") + "\nexec sleep 60\n",
+		"platform-tools/adb": "echo \"adb ANDROID_SERIAL=$ANDROID_SERIAL $*\" >> " + calls + "\n" +
+			"case \"$*\" in\n" +
+			"  'wait-for-device') if [ -n \"${FAKE_EMULATOR_EXIT:-}\" ]; then exec sleep 60; fi ;;\n" +
+			"  'shell getprop sys.boot_completed') printf '1\\r\\n' ;;\n" +
+			"  *'emu kill') kill \"$(cat " + filepath.Join(home, "emulator.pid") + ")\" ;;\n" +
+			"esac\n",
+	}
+	for rel, body := range tools {
+		path := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
+// qits-4188: android-app has emulator tests only when release.yml requires
+// kvm; the plan without it is the one it always had.
+func TestAndroidAppEmulatorTestsOnlyWithKvm(t *testing.T) {
+	without, err := Plan([]byte("archetype: android-app\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ph := range without.Phases {
+		for _, s := range ph.Steps {
+			if s.Name == "emulator tests" {
+				t.Fatalf("without requires: [kvm] the plan has %s/%s", s.Phase, s.Name)
+			}
+		}
+	}
+	with, err := Plan([]byte("archetype: android-app\nrequires: [kvm]\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emu, i := planStep(t, with, dsl.Build, "emulator tests")
+	if _, j := planStep(t, with, dsl.Build, "build and test"); i != j+1 {
+		t.Errorf("emulator tests is build step %d, build and test %d", i, j)
+	}
+	if emu.MemoryMB != 6000 || emu.TimeoutSeconds != 1800 || emu.Owner != dsl.OwnerArchetype {
+		t.Errorf("emulator tests = %+v", emu)
+	}
+	if last := with.Phases[2].Steps[len(with.Phases[2].Steps)-1]; last.Name != dsl.ReportsStep || i > len(with.Phases[2].Steps)-2 {
+		t.Errorf("the reports are not collected after the emulator tests: %s last", last.Name)
+	}
+}
+
+// qits-4188: the step makes the AVD on the volume, boots the emulator
+// headless, runs connectedDebugAndroidTest as build and test runs Gradle,
+// copies the JUnit XML where the reports are collected, and leaves no
+// emulator, adb server or AVD behind; an emulator that dies fails with its
+// log.
+func TestAndroidAppEmulatorTestsRunTheConnectedTests(t *testing.T) {
+	plan, err := Plan([]byte("archetype: android-app\nrequires: [kvm]\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emu, _ := planStep(t, plan, dsl.Build, "emulator tests")
+	// The test machine has no /dev/kvm: a file the build user may read and
+	// write stands in.
+	kvm := filepath.Join(t.TempDir(), "kvm")
+	if err := os.WriteFile(kvm, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emu.Script, "/dev/kvm") {
+		t.Fatal("the step does not check /dev/kvm")
+	}
+	emu.Script = strings.ReplaceAll(emu.Script, "/dev/kvm", kvm)
+	sdk := fakeAndroidSdk(t)
+	bin := fakeGradle(t)
+	root, tree, stepTmp := t.TempDir(), t.TempDir(), t.TempDir()
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "ANDROID_HOME=" + sdk, "QITS_RELEASE_ROOT=" + root, "QITS_STEP_TMP=" + stepTmp,
+		"QITS_DOMAIN=example.test", "QITS_GRADLE_INIT=/tmp/qits-step.x/gradle-init.gradle.kts", "GRADLE_USER_HOME=/workspace/cache/gradle"}
+	out := runIn(t, emu, tree, env...)
+	for _, f := range []string{"TEST-connectedDebugAndroidTest-1.xml", "TEST-connectedDebugAndroidTest-2.xml"} {
+		if _, err := os.Stat(filepath.Join(tree, "target/surefire-reports", f)); err != nil {
+			t.Errorf("the step did not copy %s: %s", f, out)
+		}
+	}
+	calls, _ := os.ReadFile(filepath.Join(sdk, "calls"))
+	gradle, _ := os.ReadFile(filepath.Join(bin, "gradle.calls"))
+	avd := root + "/state/emulator/run."
+	for _, want := range []string{
+		"avdmanager JAVA_HOME=/opt/jdk-21 ANDROID_AVD_HOME=" + avd,
+		"answer=no create avd --name qits --package system-images;android-37.0;google_apis;x86_64 --force\n",
+		"emulator ANDROID_AVD_HOME=" + avd,
+		"-avd qits -port 5554 -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on\n",
+		"adb ANDROID_SERIAL=emulator-5554 wait-for-device\n",
+		"adb ANDROID_SERIAL=emulator-5554 shell getprop sys.boot_completed\n",
+		"adb ANDROID_SERIAL=emulator-5554 -s emulator-5554 emu kill\n",
+		"adb ANDROID_SERIAL=emulator-5554 kill-server\n",
+	} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("the tools were not called with %q:\n%s", want, calls)
+		}
+	}
+	if want := "JAVA_HOME=/opt/jdk-21 GRADLE_USER_HOME=/workspace/cache/gradle --no-daemon -I /tmp/qits-step.x/gradle-init.gradle.kts " +
+		"-Pqits.domain=example.test -Pqits.versionName=qa -Pqits.versionCode=1 connectedDebugAndroidTest\n"; string(gradle) != want {
+		t.Errorf("gradle ran %q, want %q", gradle, want)
+	}
+	if left, _ := os.ReadDir(filepath.Join(root, "state/emulator")); len(left) != 0 {
+		t.Errorf("the step left %v on the volume", left)
+	}
+	if _, err := os.Stat(stepTmp); !os.IsNotExist(err) {
+		t.Error("the step's trap no longer removes QITS_STEP_TMP, as the prologue's did")
+	}
+
+	// An emulator that dies fails the step with its log, before Gradle.
+	_ = os.Remove(filepath.Join(bin, "gradle.calls"))
+	cmd := exec.Command("bash", "-c", "set -eu\n"+emu.Script)
+	cmd.Dir, cmd.Env = t.TempDir(), append(os.Environ(), append(env, "QITS_STEP_TMP="+t.TempDir(), "FAKE_EMULATOR_EXIT=1")...)
+	b, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(b), "the emulator exited before adb saw it; the emulator's log ends:") || !strings.Contains(string(b), "panic: no system image") {
+		t.Errorf("a dead emulator: %v\n%s", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "gradle.calls")); err == nil {
+		t.Error("Gradle ran without a booted emulator")
 	}
 }
