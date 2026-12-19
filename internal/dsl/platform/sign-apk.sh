@@ -88,17 +88,24 @@ while IFS= read -r apk || [ -n "$apk" ]; do
   signed=$qits_sign_out/$n-signed.apk
   echo "qits-release: signing $apk"
   "$zipalign" -p -f 4 "$apk" "$aligned" || { echo "qits-release: zipalign failed on $apk" >&2; exit 1; }
+  # No --key-pass: the key's password is the keystore's, which apksigner then reuses. Naming the
+  # same file twice makes apksigner read it once and take one line per option, so the key's
+  # password would be a second line the file does not have.
   "$apksigner" sign --ks "$qits_sign_dir/keystore.p12" --ks-type PKCS12 \
-    --ks-pass "file:$qits_sign_pw" --key-pass "file:$qits_sign_pw" --ks-key-alias qits-release \
+    --ks-pass "file:$qits_sign_pw" --ks-key-alias qits-release \
     --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
     --out "$signed" "$aligned" || { echo "qits-release: apksigner could not sign $apk" >&2; exit 1; }
   certs=$("$apksigner" verify --verbose --print-certs "$signed") ||
     { printf '%s\n' "$certs" >&2; echo "qits-release: apksigner does not verify the signed $apk" >&2; exit 1; }
-  printf '%s\n' "$certs" | grep -q '^Verified using v2 scheme.*: true$' ||
-    { echo "qits-release: the signed $apk carries no APK Signature Scheme v2 signature" >&2; exit 1; }
+  # v3 is what a device of the app's minSdk (29, Android 10; v3 since Android 9) checks, and for
+  # such an APK apksigner verifies only v3: it reports v2 false although the block is there. It
+  # then names the signer "V3.0 Signer:" where a v1/v2 verification says "Signer #1".
   printf '%s\n' "$certs" | grep -q '^Verified using v3 scheme.*: true$' ||
     { echo "qits-release: the signed $apk carries no APK Signature Scheme v3 signature" >&2; exit 1; }
-  got=$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' | tr -d ': ' | tr 'A-F' 'a-f')
+  printf '%s\n' "$certs" | grep -q '^Number of signers: 1$' ||
+    { echo "qits-release: the signed $apk does not carry exactly one signer" >&2; exit 1; }
+  got=$(printf '%s\n' "$certs" | sed -n 's/^\(Signer #1\|V3[.0-9]* Signer:\) certificate SHA-256 digest: *//p' |
+    tr -d ': ' | tr 'A-F' 'a-f' | sort -u)
   if [ "$got" != "$want" ]; then
     echo "qits-release: the signed $apk carries the certificate '${got:-none}', not the stored key's $want; nothing is published" >&2
     exit 1

@@ -269,3 +269,21 @@ func TestCheckApkRefusesNoApk(t *testing.T) {
 		}
 	}
 }
+
+// An APK whose minSdk is 28 or more is verified by its v3 signature only, and
+// apksigner then names the signer "V3.0 Signer:" (build-tools 37, qits-2397).
+func TestParseApksignerCertsOfAV3OnlyVerification(t *testing.T) {
+	out := "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): false\n" +
+		"Verified using v3 scheme (APK Signature Scheme v3): true\nNumber of signers: 1\n" +
+		"V3.0 Signer: certificate DN: CN=test\n" +
+		"V3.0 Signer: certificate SHA-256 digest: " + apkCert + "\n" +
+		"V3.0 Signer: public key SHA-256 digest: c5feee16f4cc0f668ecc122f801c87ba715d36387d7a84f6d1fd4924526d6714\n"
+	got, err := parseApksignerCerts([]byte(out))
+	if err != nil || got != apkCert {
+		t.Fatalf("parseApksignerCerts = %q, %v; want %q", got, err, apkCert)
+	}
+	two := out + "V3.0 Signer #2: certificate SHA-256 digest: " + apkCert + "\n"
+	if _, err := parseApksignerCerts([]byte(two)); err == nil {
+		t.Fatal("a second v3 signer was accepted")
+	}
+}

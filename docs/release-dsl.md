@@ -933,7 +933,7 @@ step can not take its name.
   `$ANDROID_HOME` (else `PATH`): it decodes the keystore beside its secret file (0600, a
   directory of its own on the tmpfs, never the worktree), then for each APK, refusing a path that
   leaves the worktree or is a link: `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
-  PKCS12 --ks-pass file:<file> --key-pass file:<file> --ks-key-alias qits-release
+  PKCS12 --ks-pass file:<file> --ks-key-alias qits-release
   --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false`, then `apksigner
   verify --verbose --print-certs`. The signed APK must verify with schemes v2 and v3 and its
   `Signer #1 certificate SHA-256 digest` must be the stored fingerprint, or the release fails

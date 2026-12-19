@@ -43,10 +43,15 @@ case "$1" in
     echo "Verifies"
     echo "Verified using v1 scheme (JAR signing): false"
     echo "Verified using v2 scheme (APK Signature Scheme v2): ${FAKE_V2:-true}"
-    echo "Verified using v3 scheme (APK Signature Scheme v3): true"
-    echo "Number of signers: 1"
-    echo "Signer #1 certificate DN: CN=qits, O=example.org"
-    echo "Signer #1 certificate SHA-256 digest: $FAKE_DIGEST"
+    echo "Verified using v3 scheme (APK Signature Scheme v3): ${FAKE_V3:-true}"
+    echo "Number of signers: ${FAKE_SIGNERS:-1}"
+    if [ -n "${FAKE_V3_NAMES:-}" ]; then
+      echo "V3.0 Signer: certificate DN: CN=qits, O=example.org"
+      echo "V3.0 Signer: certificate SHA-256 digest: $FAKE_DIGEST"
+    else
+      echo "Signer #1 certificate DN: CN=qits, O=example.org"
+      echo "Signer #1 certificate SHA-256 digest: $FAKE_DIGEST"
+    fi
     ;;
 esac
 `
@@ -151,7 +156,8 @@ func TestTheSignStepSignsWithTheKeyFromItsSecretFiles(t *testing.T) {
 func TestTheSignStepRefusesAnotherCertificate(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"another certificate": {"FAKE_DIGEST": strings.Repeat("0", 64)},
-		"no v2 signature":     {"FAKE_V2": "false"},
+		"no v3 signature":     {"FAKE_V3": "false"},
+		"two signers":         {"FAKE_SIGNERS": "2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newSignRun(t)
@@ -210,5 +216,17 @@ func TestTheSignStepRefusesWhatItDoesNotTake(t *testing.T) {
 				t.Errorf("apksigner signed: %s", r.seenFile("sign"))
 			}
 		})
+	}
+}
+
+// build-tools 37 verifies an APK of minSdk 28 or more by v3 only: it reports
+// v2 false and names the signer "V3.0 Signer:". That APK is signed.
+func TestTheSignStepTakesAV3OnlyVerification(t *testing.T) {
+	r := newSignRun(t)
+	r.env["FAKE_V2"] = "false"
+	r.env["FAKE_V3_NAMES"] = "1"
+	out, code := r.run()
+	if code != 0 || !strings.Contains(out, "qits-release: signed "+apkPath) {
+		t.Fatalf("(%d):\n%s", code, out)
 	}
 }
