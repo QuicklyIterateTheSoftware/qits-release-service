@@ -114,6 +114,39 @@ type Artifact struct {
 	// bytes, since it reads no Maven repository itself. Tag["pom.xml"] is
 	// their digest.
 	Pom []byte `json:"pom,omitempty"`
+	// Packaging is a Maven artifact's packaging when it is no jar:
+	// PackagingAar for an android-library's gomobile .aar (qits-4185). Its
+	// pom is the one AarPom makes, not one of the tag, and its file is
+	// <path>/target/<artifactId>-<version>.aar.
+	Packaging string `json:"packaging,omitempty"`
+}
+
+// PackagingAar is the packaging of an android-library's maven artifact.
+const PackagingAar = "aar"
+
+// MavenFile is the release directory's package file of a Maven artifact:
+// its jar, or its .aar.
+func MavenFile(a Artifact) string {
+	if a.Packaging == PackagingAar {
+		return a.ID + ".aar"
+	}
+	return a.ID + ".jar"
+}
+
+// AarPom is the pom of an android-library's .aar (qits-4185): its
+// coordinates and packaging aar, and no dependencies, since gomobile links
+// the Go side and its bindings into the .aar itself.
+func AarPom(name, version string) []byte {
+	group, artifact, _ := strings.Cut(name, ":")
+	return []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>` + group + `</groupId>
+  <artifactId>` + artifact + `</artifactId>
+  <version>` + version + `</version>
+  <packaging>aar</packaging>
+</project>
+`)
 }
 
 // Blocked is a declared artifact this phase does not publish, and why.
@@ -154,7 +187,7 @@ func FilesOf(a Artifact) []string {
 	var out []string
 	switch a.Type {
 	case TypeMaven:
-		out = []string{a.ID + ".jar", a.ID + ".pom"}
+		out = []string{MavenFile(a), a.ID + ".pom"}
 	case TypeNpm:
 		out = []string{a.ID + ".tgz"}
 	case TypeGo:
@@ -288,6 +321,14 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			blocked = append(blocked, Blocked{a.Type, a.Name, "qits-release does not publish a " + strconvQuote(a.Type) + " artifact yet"})
 			continue
 		}
+		if a.Type == TypeMaven && strings.TrimSpace(file.Archetype) == "android-library" {
+			// The archetype binds the .aar (qits-4185); the platform
+			// makes its pom.
+			a.Packaging = PackagingAar
+			if e["link"] != nil || e["include"] != nil {
+				return m, nil, fmt.Errorf("release.yml's maven artifact %s is an android-library .aar and cannot declare link: or include:", a.Name)
+			}
+		}
 		if rawLink := e["link"]; rawLink != nil {
 			a.Link = stringSlice(rawLink)
 			if len(a.Link) == 0 {
@@ -385,6 +426,12 @@ func Bind(m *Manifest, read func(path string) ([]byte, error), poms PomSource) e
 			paths = a.Files
 		case a.Type == TypeGo:
 			paths = a.Files
+		case a.Type == TypeMaven && a.Packaging == PackagingAar:
+			b := AarPom(a.Name, m.Version)
+			sum := sha256.Sum256(b)
+			a.Tag = map[string]string{"pom.xml": hex.EncodeToString(sum[:])}
+			a.Pom = b
+			continue
 		case a.Type == TypeMaven:
 			b, err := flattenMavenPom(read, a.Path, poms)
 			if err != nil {
@@ -718,6 +765,13 @@ func parseManifestPayload(raw string, maxEncoded int) (Manifest, error) {
 			}
 		case a.Type == TypeMaven:
 			ok = ok && mavenRule.MatchString(a.Name) && digestRule.MatchString(a.Tag["pom.xml"]) && len(a.Tag) == 1
+			switch a.Packaging {
+			case "":
+			case PackagingAar:
+				ok = ok && len(a.Link) == 0 && len(a.Include) == 0 && bytes.Equal(a.Pom, AarPom(a.Name, m.Version))
+			default:
+				ok = false
+			}
 			if len(a.Pom) > 0 {
 				sum := sha256.Sum256(a.Pom)
 				ok = ok && hex.EncodeToString(sum[:]) == a.Tag["pom.xml"]

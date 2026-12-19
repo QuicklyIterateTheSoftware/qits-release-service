@@ -29,6 +29,8 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"daemon":        {requests.VerdictGreen, "", ""},
 	"cli":           {requests.VerdictGreen, "", ""},
 	"oci":           {requests.VerdictGreen, "", ""},
+	// qits-4185: its QA build needs no builder.
+	"android-library": {requests.VerdictGreen, "", ""},
 }
 
 // archetypeFold is a fixture whose repository declares only its

@@ -73,6 +73,6 @@ func Plan(release, overrides []byte, coverageGate bool) (dsl.Plan, error) {
 		GoldenMasters: facts.GoldenMasters, GoldenMastersFrom: facts.GoldenMastersFrom, CoverageGate: coverageGate,
 		RoutesFrom: facts.RoutesFrom, HasSourcemaps: facts.HasSourcemaps, HasDaemon: facts.HasDaemon, HasDaemonSbom: facts.HasDaemonSbom,
 		DaemonSbomDir: facts.DaemonSbomDir, HasOciMaven: facts.HasOciMaven, MemoryProbe: facts.MemoryProbe,
-		Requires: facts.Requires,
+		Requires: facts.Requires, AndroidLibrary: facts.AndroidLibrary,
 	})
 }

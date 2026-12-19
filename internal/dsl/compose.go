@@ -111,6 +111,10 @@ type Inputs struct {
 	MemoryProbe *bool
 	// Requires is release.yml's requires: (qits-4173).
 	Requires []string
+	// AndroidLibrary is release.yml's android-library: (qits-4185); every
+	// build and publish step of the archetype and the repository gets its
+	// values as variables (AndroidLibrary.Exports).
+	AndroidLibrary *AndroidLibrary
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -138,6 +142,11 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 			var err error
 			if steps, err = override(phase, steps, over, defaults); err != nil {
 				return Plan{}, err
+			}
+		}
+		if in.AndroidLibrary != nil && phase.Leased() {
+			for i := range steps {
+				steps[i].Script = in.AndroidLibrary.Exports() + steps[i].Script
 			}
 		}
 		declared[phase] = steps

@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -53,6 +54,10 @@ type ReleaseFacts struct {
 	// leases.Capabilities (e.g. kvm). It is per request, not per step: one
 	// volume pins every step of a request to one target.
 	Requires []string
+	// AndroidLibrary is android-library: (qits-4185), what the
+	// android-library archetype binds with gomobile; nil when the file
+	// says nothing.
+	AndroidLibrary *AndroidLibrary
 	// Slots are the refused top-level keys the file declares, in document
 	// order. ReadRelease returns them together with its refusal.
 	Slots []string
@@ -65,6 +70,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		Artifacts []struct {
 			Type string `yaml:"type"`
 			Name string `yaml:"name"`
+			Path string `yaml:"path"`
 			Sbom string `yaml:"sbom"`
 		} `yaml:"artifacts"`
 		Contracts struct {
@@ -88,6 +94,7 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 	var slots []string
 	var probe *bool
 	var requires []string
+	var android *AndroidLibrary
 	firstLine := 0
 	if len(top.Content) == 1 && top.Content[0].Kind == yaml.MappingNode {
 		m := top.Content[0].Content
@@ -105,6 +112,13 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 					return ReleaseFacts{}, err
 				}
 				requires = r
+			}
+			if m[i].Value == AndroidLibraryKey {
+				a, err := readAndroidLibrary(m[i+1])
+				if err != nil {
+					return ReleaseFacts{}, err
+				}
+				android = a
 			}
 			if slices.Contains(refusedSlots, m[i].Value) {
 				if firstLine == 0 {
@@ -131,6 +145,41 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		}
 	}
 	f := ReleaseFacts{Archetype: doc.Archetype, Provider: doc.Contracts.Provider, FormerProviders: doc.Contracts.FormerProviders, MemoryProbe: probe, Requires: requires}
+	if android != nil {
+		if strings.TrimSpace(doc.Archetype) != AndroidLibraryArchetype {
+			return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf(
+				"declares %s:, which only the %s archetype reads; drop it or write archetype: %s", AndroidLibraryKey, AndroidLibraryArchetype, AndroidLibraryArchetype)}
+		}
+		var mavens []string
+		for _, a := range doc.Artifacts {
+			if strings.TrimSpace(a.Type) != "maven" {
+				continue
+			}
+			name := strings.TrimSpace(a.Name)
+			mavens = append(mavens, name)
+			group, artifact, ok := strings.Cut(name, ":")
+			dir := strings.TrimSpace(a.Path)
+			if dir == "" {
+				dir = "."
+			}
+			sbom := strings.TrimSpace(a.Sbom)
+			switch {
+			case !ok || !mavenPart.MatchString(group) || !mavenPart.MatchString(artifact):
+				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %q is no groupId:artifactId", name)}
+			case !cleanRelPath(dir):
+				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names path: %q, which is no clean path inside the worktree", name, dir)}
+			case sbom != "" && (sbom == "." || !cleanRelPath(sbom) || !strings.HasSuffix(sbom, ".json")):
+				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names sbom: %q, which is no JSON file inside the worktree", name, sbom)}
+			}
+			android.Artifact, android.Dir, android.Sbom = artifact, dir, sbom
+		}
+		if len(mavens) != 1 {
+			return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf(
+				"the %s archetype publishes its .aar as one maven artifact, and artifacts: declares %d (%s); declare exactly one { type: maven, name: <groupId>:<artifactId>, path: <dir> }",
+				AndroidLibraryArchetype, len(mavens), strings.Join(mavens, ", "))}
+		}
+		f.AndroidLibrary = android
+	}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
 	}
@@ -236,4 +285,136 @@ func DaemonSbomDir(sbom string) (string, error) {
 		return "", fmt.Errorf("the export writes %s, so the declared file must be named %s", DaemonSbomFile, DaemonSbomFile)
 	}
 	return path.Dir(sbom), nil
+}
+
+// The android-library archetype (qits-4185) and the release.yml key it
+// reads.
+const (
+	AndroidLibraryArchetype = "android-library"
+	AndroidLibraryKey       = "android-library"
+)
+
+// AndroidLibrary is release.yml's android-library: {package, javapkg,
+// androidapi} (qits-4185), what `gomobile bind` binds, and the one maven
+// artifact the .aar is published as. Every value passed the strict patterns
+// of readAndroidLibrary and ReadRelease, so it reaches a step as a plain
+// variable (Exports).
+type AndroidLibrary struct {
+	// Package is the Go package gomobile binds, relative to the worktree
+	// (./tunnel) or a module import path.
+	Package string
+	// Javapkg is the Java package of the bindings (-javapkg).
+	Javapkg string
+	// AndroidAPI is the minimum Android API level (-androidapi).
+	AndroidAPI int
+	// Artifact is the maven artifact's artifactId, Dir its path: and Sbom
+	// its sbom: ("" for none). The .aar goes to
+	// <Dir>/target/<Artifact>-<version>.aar, where staging reads it.
+	Artifact, Dir, Sbom string
+}
+
+// The variables an android-library step reads its values from.
+const (
+	AndroidPackageEnv  = "QITS_ANDROID_PACKAGE"
+	AndroidJavapkgEnv  = "QITS_ANDROID_JAVAPKG"
+	AndroidAPIEnv      = "QITS_ANDROID_API"
+	AndroidArtifactEnv = "QITS_ANDROID_ARTIFACT"
+	AndroidDirEnv      = "QITS_ANDROID_DIR"
+	AndroidSbomEnv     = "QITS_ANDROID_SBOM"
+)
+
+// Exports is the shell text that hands a's values to a step: one export per
+// variable, each value single-quoted (they hold no quote; the patterns
+// refuse one).
+func (a AndroidLibrary) Exports() string {
+	var b strings.Builder
+	b.WriteString("# qits-release: release.yml's android-library: and its maven artifact (qits-4185).\n")
+	for _, kv := range [][2]string{
+		{AndroidPackageEnv, a.Package}, {AndroidJavapkgEnv, a.Javapkg}, {AndroidAPIEnv, strconv.Itoa(a.AndroidAPI)},
+		{AndroidArtifactEnv, a.Artifact}, {AndroidDirEnv, a.Dir}, {AndroidSbomEnv, a.Sbom},
+	} {
+		b.WriteString("export " + kv[0] + "=" + shellQuote(kv[1]) + "\n")
+	}
+	return b.String()
+}
+
+var (
+	// goPackageRule is a Go package gomobile takes: ./dir/... relative to
+	// the worktree, or an import path. No "..", no flag.
+	goPackageRule = regexp.MustCompile(`^(\./)?[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+	// javaPackageRule is a Java package name, lower-case segments.
+	javaPackageRule = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	// mavenPart is a groupId or artifactId (publish's mavenRule, halved).
+	mavenPart   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	relPathRule = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._/-]*$`)
+)
+
+// The Android API levels android-library: androidapi takes: gomobile's
+// own minimum, and a bound well past today's.
+const (
+	MinAndroidAPI = 21
+	MaxAndroidAPI = 99
+)
+
+// cleanRelPath says whether p is a clean path inside the worktree ("." is
+// the worktree itself), as publish's cleanPath.
+func cleanRelPath(p string) bool {
+	if p == "." {
+		return true
+	}
+	if !relPathRule.MatchString(p) || path.Clean(p) != p {
+		return false
+	}
+	parts := strings.Split(p, "/")
+	return !slices.Contains(parts, "..") && !slices.Contains(parts, ".")
+}
+
+// readAndroidLibrary reads release.yml's android-library: (qits-4185), a
+// mapping of package, javapkg and androidapi, all three required. Anything
+// else, or a value outside its pattern, is refused.
+func readAndroidLibrary(v *yaml.Node) (*AndroidLibrary, error) {
+	example := "for example android-library: { package: ./tunnel, javapkg: eu.wohlben.qits.tunnel, androidapi: 29 }"
+	if v.Kind != yaml.MappingNode {
+		return nil, errAt(ReleasePath, v, "android-library: is a mapping, %s", example)
+	}
+	a := &AndroidLibrary{}
+	err := eachKey(ReleasePath, v, []string{"package", "javapkg", "androidapi"}, func(key string, _, v *yaml.Node) error {
+		switch key {
+		case "package":
+			s, err := str(ReleasePath, v, "android-library: package")
+			if err != nil {
+				return err
+			}
+			if !goPackageRule.MatchString(s) || strings.Contains(s, "..") {
+				return errAt(ReleasePath, v, "android-library: package: %q is no Go package inside the worktree (./dir or an import path)", s)
+			}
+			a.Package = s
+		case "javapkg":
+			s, err := str(ReleasePath, v, "android-library: javapkg")
+			if err != nil {
+				return err
+			}
+			if !javaPackageRule.MatchString(s) {
+				return errAt(ReleasePath, v, "android-library: javapkg: %q is no Java package name (lower-case, dotted)", s)
+			}
+			a.Javapkg = s
+		case "androidapi":
+			n, err := integer(ReleasePath, v, "android-library: androidapi")
+			if err != nil {
+				return err
+			}
+			if n < MinAndroidAPI || n > MaxAndroidAPI {
+				return errAt(ReleasePath, v, "android-library: androidapi: %d is outside %d to %d", n, MinAndroidAPI, MaxAndroidAPI)
+			}
+			a.AndroidAPI = n
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if a.Package == "" || a.Javapkg == "" || a.AndroidAPI == 0 {
+		return nil, errAt(ReleasePath, v, "android-library: names package, javapkg and androidapi, %s", example)
+	}
+	return a, nil
 }

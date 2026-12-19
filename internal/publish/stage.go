@@ -95,6 +95,14 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 			err = stageGo(wt, a, m.GoVersion, now, out)
 		case TypeMaven:
 			_, artifact, _ := strings.Cut(a.Name, ":")
+			if a.Packaging == PackagingAar {
+				// The android-library's .aar (qits-4185), beside the pom
+				// the service made.
+				if out[a.ID+".aar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".aar"), capOf(".aar")); err == nil {
+					out[a.ID+".pom"] = a.Pom
+				}
+				break
+			}
 			if out[a.ID+".jar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".jar"), capOf(".jar")); err == nil {
 				if len(a.Pom) > 0 {
 					out[a.ID+".pom"] = a.Pom
@@ -227,7 +235,7 @@ func ParseStaged(log string) (Staged, bool) {
 	return Staged{}, false
 }
 
-var stagedName = regexp.MustCompile(`^(a[0-9]{1,3}\.(jar|pom|tgz|zip|mod|info|bin|apk|sbom\.json)|cdocs\.tgz)$`)
+var stagedName = regexp.MustCompile(`^(a[0-9]{1,3}\.(jar|aar|pom|tgz|zip|mod|info|bin|apk|sbom\.json)|cdocs\.tgz)$`)
 
 // stagedOf reads and checks a Staged document.
 func stagedOf(raw string) (Staged, error) {

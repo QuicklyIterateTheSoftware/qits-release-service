@@ -1,0 +1,202 @@
+# plan of archetype "android-library"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (2 steps)
+
+### dependencies 1: fetch the qits CLI
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/qits-cli.sh
+
+### dependencies 2: go modules
+owner: archetype (qits-release-service/internal/archetypes/files/android-library.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/go.mod, **/go.sum
+script:
+  # Fills the shared Go module cache on the volume for every module here,
+  # golang.org/x/mobile (gobind's bind package) among them.
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+  for dir in $modules; do
+    echo "go mod download in $dir"
+    (cd "$dir" && go mod download)
+  done
+
+## phase build (6 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/android-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  export CGO_ENABLED=1
+  reports="$PWD/.qits-reports"
+  mkdir -p "$reports/pact-verification"
+  export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+  status=0
+  for dir in $modules; do
+    if [ "$dir" = . ]; then
+      tag=root
+      cover=go-cover.out
+    else
+      tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+      cover=go-cover-$tag.out
+    fi
+    echo "go vet and go test in $dir"
+    (cd "$dir" && go vet ./...) || status=1
+    # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
+    # and still ends inside this step's 1800s.
+    (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+      -timeout 25m -coverprofile="$reports/$cover" ./...) || status=1
+  done
+  exit "$status"
+
+### build 4: smoke bind
+owner: archetype (qits-release-service/internal/archetypes/files/android-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 4000 MB, limit 4000 MB
+script:
+  : "${QITS_ANDROID_PACKAGE:?release.yml declares no android-library: { package, javapkg, androidapi }, so there is nothing to bind}"
+  : "${ANDROID_HOME:?the image sets no ANDROID_HOME; the Android layer of ci-slot is missing}"
+  : "${ANDROID_NDK_HOME:?the image sets no ANDROID_NDK_HOME; the Android layer of ci-slot is missing}"
+  export JAVA_HOME=/opt/jdk-21
+  export PATH="$JAVA_HOME/bin:$PATH"
+  cd "$QITS_ANDROID_DIR"
+  # Into the step's own directory: QA proves the package binds and keeps nothing.
+  gomobile bind -target android -androidapi "$QITS_ANDROID_API" -javapkg "$QITS_ANDROID_JAVAPKG" \
+    -o "$QITS_STEP_TMP/smoke.aar" "$QITS_ANDROID_PACKAGE"
+  echo "gomobile bound $QITS_ANDROID_PACKAGE as $QITS_ANDROID_JAVAPKG (Android API $QITS_ANDROID_API)"
+
+### build 5: check golden-master coverage
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+qits-cli: true
+script:
+  # qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).
+  uncovered=.qits-reports/uncovered-operations.tsv
+  mkdir -p .qits-reports
+  rm -f "$uncovered"
+  if [ ! -f docs/openapi.yml ]; then
+    echo "qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml" >&2
+    exit 0
+  fi
+  echo "qits-release: checking golden-master coverage" >&2
+  coverage_exit=0
+  qits contracts coverage --out "$uncovered" --no-golden-masters || coverage_exit=$?
+  case "$coverage_exit" in
+    0) exit 0 ;;
+    3) why="some operations have no golden master (the uncovered: lines above)" ;;
+    1) why="the exported OpenAPI or the golden-master index is missing or malformed" ;;
+    2) why="the pinned qits CLI lacks 'qits contracts coverage'" ;;
+    *) why="the check could not run (exit $coverage_exit)" ;;
+  esac
+  echo "qits-release: golden-master coverage failed: $why" >&2
+  exit 1
+
+### build 6: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (3 steps)
+
+### publish 1: bind aar
+owner: archetype (qits-release-service/internal/archetypes/files/android-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 4000 MB, limit 4000 MB
+script:
+  : "${QITS_VERSION:?this step was told no QITS_VERSION}"
+  : "${QITS_ANDROID_PACKAGE:?release.yml declares no android-library: { package, javapkg, androidapi }, so there is nothing to bind}"
+  : "${ANDROID_HOME:?the image sets no ANDROID_HOME; the Android layer of ci-slot is missing}"
+  : "${ANDROID_NDK_HOME:?the image sets no ANDROID_NDK_HOME; the Android layer of ci-slot is missing}"
+  export JAVA_HOME=/opt/jdk-21
+  export PATH="$JAVA_HOME/bin:$PATH"
+  tree=$(pwd -P)
+  cd "$QITS_ANDROID_DIR"
+  # Where the stage step reads it: <path>/target/<artifactId>-<version>.aar.
+  aar="target/$QITS_ANDROID_ARTIFACT-$QITS_VERSION.aar"
+  mkdir -p target
+  rm -f "$aar"
+  gomobile bind -target android -androidapi "$QITS_ANDROID_API" -javapkg "$QITS_ANDROID_JAVAPKG" \
+    -o "$aar" "$QITS_ANDROID_PACKAGE"
+  echo "wrote $QITS_ANDROID_DIR/$aar"
+  if [ -n "${QITS_ANDROID_SBOM:-}" ]; then
+    mkdir -p "$(dirname "$tree/$QITS_ANDROID_SBOM")"
+    cyclonedx-gomod mod -json -output "$tree/$QITS_ANDROID_SBOM" .
+    echo "wrote $QITS_ANDROID_SBOM"
+  fi
+
+### publish 2: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 3: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

@@ -475,7 +475,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
 | build | `check pact parity` (second) | builtin in a container, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
-| build | `check golden-master coverage` (java-service, go-service) | script |
+| build | `check golden-master coverage` (java-service, go-service, android-library) | script |
 | build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
 | publish | the archetype's publish steps, then `stage artifacts`, then `publish artifacts` (last) | builtins in a container, qits-3379 |
 
@@ -671,7 +671,7 @@ end with fake step results, and that any one of those steps failing is `RED` nam
 
 | Archetype | Verdict | What holds it |
 |---|---|---|
-| maven-library, go-library, npm-library, spa-frontend | `GREEN` | nothing |
+| maven-library, go-library, npm-library, spa-frontend, android-library | `GREEN` | nothing |
 | app | `GREEN` | nothing (`check screenshot-baselines` runs) |
 | go-service, java-service, oci | `BLOCKED` (`BUILDKIT`) | `build image` (qits-3379) |
 | daemon | `BLOCKED` (`BUILDKIT`) | `build daemon` (qits-3379) |
@@ -716,6 +716,7 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
 
 1. **The archetype's publish steps**, with no token: they build the packages into the worktree
    (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,
+   android-library runs `gomobile bind` into its maven artifact's `target/`,
    npm-library runs `npm pack` into its dist directory; java-service and daemon run `publish
    jars`, which packages each `type: maven` module release.yml declares with the CycloneDX plugin
    and does nothing when none is declared). For an oci repository that declares a `type: maven`
@@ -724,7 +725,8 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
 2. **`stage artifacts`** (internal/publish, no token): for each artifact the manifest names, it
    reads the files from the worktree as an `os.Root` (no link leaves it, a link is refused) and
    writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:
-   `<path>/target/<artifactId>-<version>.jar`, `<path>/pom.xml`), `aN.tgz` (npm:
+   `<path>/target/<artifactId>-<version>.jar`, `<path>/pom.xml`; an android-library's `aN.aar`:
+   `<path>/target/<artifactId>-<version>.aar` and the pom the service made), `aN.tgz` (npm:
    `<path>/<name without @, / as ->-<version>.tgz`), `aN.zip`/`aN.mod`/`aN.info` (Go: the module
    zip it builds from the files the manifest lists), `aN.apk` (apk: the file `path` names), and
    `aN.sbom.json`.
@@ -732,7 +734,7 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
    claim and a lifetime): in this order, so the token is never beside anything read from the volume:
    - it runs the check as a child of its own with a cleared environment (no token). The check
      alone reads the volume, as files: each one a regular file (`Lstat`, then opened with
-     `O_NOFOLLOW` and compared), under its cap (SBOM 64 MiB, archive 512 MiB, pom 4 MiB, `.mod`
+     `O_NOFOLLOW` and compared), under its cap (SBOM 64 MiB, archive and `.aar` 512 MiB, pom 4 MiB, `.mod`
      1 MiB, `.info` 4 KiB), and nothing the manifest does not name. It parses each with real
      parsers: the pom (no DTD) and the jar's `pom.properties` name the declared coordinates at the
      stamped version; the tarball holds only `package/` files and its `package.json` names the
@@ -825,6 +827,46 @@ artifacts:
     checked copy. apksigner (the tools image's build-tools, on the step's `PATH`) runs with
     `PATH`, `JAVA_HOME` and `LANG` only, never the token. A missing apksigner, an APK that does
     not verify (unsigned) or one with more than one signer fails the step; nothing is uploaded.
+
+### Android libraries (`android-library`)
+
+qits-4185, epic qits-2397. A Go package bound for Android with gomobile, published as a Maven
+`.aar` to the platform's Maven repository:
+
+```yaml
+archetype: android-library
+android-library: { package: ./tunnel, javapkg: eu.wohlben.qits.tunnel, androidapi: 29 }
+artifacts:
+  - { type: maven, name: "eu.wohlben.qits:qits-network-access-tunnel", path: . }
+```
+
+- `android-library:` is read by `dsl.ReadRelease` and refused unless it holds exactly `package`
+  (a Go package, `./dir` relative to the maven artifact's `path:` or an import path), `javapkg`
+  (a lower-case dotted Java package) and `androidapi` (a whole number, 21 to 99), and unless
+  `artifacts:` declares exactly one `type: maven` entry. Another archetype declaring it is refused
+  too. The plan hands the values to every build and publish step of the archetype and the
+  repository as exported variables (`QITS_ANDROID_PACKAGE`, `QITS_ANDROID_JAVAPKG`,
+  `QITS_ANDROID_API`, `QITS_ANDROID_ARTIFACT`, `QITS_ANDROID_DIR`, `QITS_ANDROID_SBOM`); the
+  patterns admit no quote, space or `..`.
+- The build is go-library's (`go vet`, gotestsum, coverage), then `smoke bind`: `gomobile bind
+  -target android` into the step's own directory, so QA proves the package binds. gomobile runs in
+  the maven artifact's `path:`, with ci-slot's `ANDROID_HOME`, `ANDROID_NDK_HOME` and
+  `JAVA_HOME=/opt/jdk-21`.
+- The publish step `bind aar` binds `<path>/target/<artifactId>-<version>.aar`, and, when the
+  maven artifact declares `sbom:`, writes it with `cyclonedx-gomod mod`.
+- The pom is the platform's, not the tag's (there is no `pom.xml`): `Bind` makes it
+  (`publish.AarPom`: the coordinates, the release version, `<packaging>aar</packaging>`, no
+  dependencies, since gomobile links the Go side into the `.aar`) and the manifest carries it and
+  its digest. `stage artifacts` writes `aN.aar` and that pom; the check refuses any other pom and an
+  `.aar` that is no zip holding `AndroidManifest.xml` and `classes.jar`; the content hash is a
+  jar's, over the `.aar`'s entries. `publish artifacts` `PUT`s `<artifactId>-<version>.aar` and
+  the `.pom` under the Maven path. The maven artifact takes no `link:` or `include:`.
+- Without `android-library:` the plan still composes; `smoke bind` and `bind aar` then stop,
+  saying what is missing.
+- `memory-probe:` is off: gomobile's peak is not measured yet.
+- `stage artifacts` and `publish artifacts` run the tools image's binary
+  (`QITS_RELEASE_TOOLS_IMAGE`), which lags this service: until it carries qits-4185 an
+  android-library release fails at staging (it looks for a `.jar`), never publishing a wrong file.
 
 ## Image builds
 

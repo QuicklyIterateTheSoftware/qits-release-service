@@ -41,7 +41,7 @@ func capOf(name string) int64 {
 		return 64 << 20
 	}
 	switch path.Ext(name) {
-	case ".jar", ".tgz", ".zip", ".bin":
+	case ".jar", ".aar", ".tgz", ".zip", ".bin":
 		return 512 << 20
 	case ".apk":
 		// The apk store's default QITS_ARTIFACTS_APK_MAX_SIZE.
@@ -200,6 +200,9 @@ func checkArtifact(a Artifact, m Manifest, read map[string][]byte) (string, erro
 	}
 	switch a.Type {
 	case TypeMaven:
+		if a.Packaging == PackagingAar {
+			return checkAar(a, m.Version, read[a.ID+".pom"], read[a.ID+".aar"], sbom)
+		}
 		return checkMaven(a, m.Version, read[a.ID+".pom"], read[a.ID+".jar"], sbom)
 	case TypeNpm:
 		return checkNpm(a, m.Version, read[a.ID+".tgz"], sbom)
@@ -259,6 +262,29 @@ func checkMaven(a Artifact, version string, pom, jar, sbom []byte) (string, erro
 		return "", fmt.Errorf("the jar's pom.properties names %s:%s:%s, and the release is %s:%s", p["groupId"], p["artifactId"], p["version"], a.Name, version)
 	}
 	return MavenHashWithOptions(entries, sbom, a.Include, nil)
+}
+
+// checkAar: the pom is the one the service made for the release
+// (AarPom), and the .aar is an Android library archive: a zip holding
+// AndroidManifest.xml and classes.jar (qits-4185). An .aar holds no
+// pom.properties, so the pom alone says the version.
+func checkAar(a Artifact, version string, pom, aar, sbom []byte) (string, error) {
+	if !bytes.Equal(pom, AarPom(a.Name, version)) {
+		return "", errors.New("the pom is not the one the platform makes for this .aar")
+	}
+	if sum := sha256.Sum256(pom); hex.EncodeToString(sum[:]) != a.Tag["pom.xml"] {
+		return "", errors.New("the pom is not the manifest's")
+	}
+	entries, err := readZip(aar)
+	if err != nil {
+		return "", fmt.Errorf("the .aar: %v", err)
+	}
+	for _, name := range []string{"AndroidManifest.xml", "classes.jar"} {
+		if !slices.ContainsFunc(entries, func(e entry) bool { return e.name == name && !e.dir }) {
+			return "", fmt.Errorf("the .aar holds no %s, so it is no Android library", name)
+		}
+	}
+	return MavenHashWithOptions(entries, sbom, nil, nil)
 }
 
 // pomCoordinates reads a pom's own coordinates with a strict decoder:

@@ -1,0 +1,114 @@
+# android-library — a Go package bound for Android with gomobile, published as a Maven .aar.
+#
+# Epic qits-2397, qits-4185. The build is go-library's (go vet, gotestsum, coverage), then a smoke
+# `gomobile bind` so QA proves the package binds. The publish phase binds the release's .aar into
+# <path>/target/<artifactId>-<version>.aar of the one maven artifact release.yml declares; the
+# platform stages it with a pom it generates (<packaging>aar</packaging>, no dependencies: gomobile
+# links the Go side into the .aar) and publishes both to the platform's Maven repository.
+#
+# release.yml declares what is bound, and the plan hands it to every build and publish step as
+# variables (QITS_ANDROID_*, dsl.AndroidLibrary):
+#
+#   archetype: android-library
+#   android-library: { package: ./tunnel, javapkg: eu.wohlben.qits.tunnel, androidapi: 29 }
+#   artifacts:
+#     - { type: maven, name: "eu.wohlben.qits:qits-network-access-tunnel", path: . }
+#
+# package: is relative to the maven artifact's path: (the Go module gomobile runs in). The SDK, the
+# NDK, gomobile and gobind are ci-slot's (ANDROID_HOME, ANDROID_NDK_HOME); gomobile's javac runs on
+# ci-slot's JDK 21 (/opt/jdk-21), the JDK the Android layer is built for. docs/release-dsl.md
+# describes the format.
+archetype: android-library
+# Off: gomobile bind's peak (gobind, the NDK's clang for four ABIs) is not measured yet, and a probe
+# downward is what learns it the hard way. A repository says memory: { probe: true } to try.
+memory-probe: false
+
+dependencies:
+  - name: go modules
+    key: ["**/go.mod", "**/go.sum"]
+    script: |
+      # Fills the shared Go module cache on the volume for every module here,
+      # golang.org/x/mobile (gobind's bind package) among them.
+      modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+        -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+      : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+      for dir in $modules; do
+        echo "go mod download in $dir"
+        (cd "$dir" && go mod download)
+      done
+
+build:
+  # 6000 MB: go-library's.
+  - name: build and test
+    memory: 6000
+    timeout: 1800
+    script: |
+      export CGO_ENABLED=1
+      reports="$PWD/.qits-reports"
+      mkdir -p "$reports/pact-verification"
+      export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+      modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+        -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+      : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+      status=0
+      for dir in $modules; do
+        if [ "$dir" = . ]; then
+          tag=root
+          cover=go-cover.out
+        else
+          tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+          cover=go-cover-$tag.out
+        fi
+        echo "go vet and go test in $dir"
+        (cd "$dir" && go vet ./...) || status=1
+        # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
+        # and still ends inside this step's 1800s.
+        (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+          -timeout 25m -coverprofile="$reports/$cover" ./...) || status=1
+      done
+      exit "$status"
+
+  # 4000 MB: the epic's estimate for one gomobile bind (qits-2397, "First slice"); not measured yet.
+  - name: smoke bind
+    memory: 4000
+    timeout: 1800
+    script: |
+      : "${QITS_ANDROID_PACKAGE:?release.yml declares no android-library: { package, javapkg, androidapi }, so there is nothing to bind}"
+      : "${ANDROID_HOME:?the image sets no ANDROID_HOME; the Android layer of ci-slot is missing}"
+      : "${ANDROID_NDK_HOME:?the image sets no ANDROID_NDK_HOME; the Android layer of ci-slot is missing}"
+      export JAVA_HOME=/opt/jdk-21
+      export PATH="$JAVA_HOME/bin:$PATH"
+      cd "$QITS_ANDROID_DIR"
+      # Into the step's own directory: QA proves the package binds and keeps nothing.
+      gomobile bind -target android -androidapi "$QITS_ANDROID_API" -javapkg "$QITS_ANDROID_JAVAPKG" \
+        -o "$QITS_STEP_TMP/smoke.aar" "$QITS_ANDROID_PACKAGE"
+      echo "gomobile bound $QITS_ANDROID_PACKAGE as $QITS_ANDROID_JAVAPKG (Android API $QITS_ANDROID_API)"
+
+publish:
+  # 4000 MB: the smoke bind's.
+  - name: bind aar
+    memory: 4000
+    timeout: 1800
+    script: |
+      : "${QITS_VERSION:?this step was told no QITS_VERSION}"
+      : "${QITS_ANDROID_PACKAGE:?release.yml declares no android-library: { package, javapkg, androidapi }, so there is nothing to bind}"
+      : "${ANDROID_HOME:?the image sets no ANDROID_HOME; the Android layer of ci-slot is missing}"
+      : "${ANDROID_NDK_HOME:?the image sets no ANDROID_NDK_HOME; the Android layer of ci-slot is missing}"
+      export JAVA_HOME=/opt/jdk-21
+      export PATH="$JAVA_HOME/bin:$PATH"
+      tree=$(pwd -P)
+      cd "$QITS_ANDROID_DIR"
+      # Where the stage step reads it: <path>/target/<artifactId>-<version>.aar.
+      aar="target/$QITS_ANDROID_ARTIFACT-$QITS_VERSION.aar"
+      mkdir -p target
+      rm -f "$aar"
+      gomobile bind -target android -androidapi "$QITS_ANDROID_API" -javapkg "$QITS_ANDROID_JAVAPKG" \
+        -o "$aar" "$QITS_ANDROID_PACKAGE"
+      echo "wrote $QITS_ANDROID_DIR/$aar"
+      if [ -n "${QITS_ANDROID_SBOM:-}" ]; then
+        mkdir -p "$(dirname "$tree/$QITS_ANDROID_SBOM")"
+        cyclonedx-gomod mod -json -output "$tree/$QITS_ANDROID_SBOM" .
+        echo "wrote $QITS_ANDROID_SBOM"
+      fi

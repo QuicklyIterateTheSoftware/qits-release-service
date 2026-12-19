@@ -605,7 +605,11 @@ func (r registry) upload(a Artifact, m Manifest, files map[string][]byte, hash s
 	case TypeMaven:
 		group, artifact, _ := strings.Cut(a.Name, ":")
 		dir := r.base + "/artifacts/maven/maven/" + strings.ReplaceAll(group, ".", "/") + "/" + artifact + "/" + m.Version + "/" + artifact + "-" + m.Version
-		if err := r.put(dir+".jar", files[a.ID+".jar"], "application/java-archive", nil); err != nil {
+		if a.Packaging == PackagingAar {
+			if err := r.put(dir+".aar", files[a.ID+".aar"], "application/vnd.android.aar", nil); err != nil {
+				return err
+			}
+		} else if err := r.put(dir+".jar", files[a.ID+".jar"], "application/java-archive", nil); err != nil {
 			return err
 		}
 		return r.put(dir+".pom", files[a.ID+".pom"], "application/xml", withHash)

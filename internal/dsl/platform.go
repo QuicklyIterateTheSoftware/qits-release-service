@@ -76,8 +76,10 @@ var PactProviderArchetypes = []string{"java-service", "go-service"}
 const DeployedPactsStep = "fetch deployed pacts"
 
 // CoverageArchetypes are the archetypes whose build ends with the
-// golden-master coverage check (qits-1940).
-var CoverageArchetypes = []string{"java-service", "go-service"}
+// golden-master coverage check (qits-1940). android-library (qits-4185)
+// has no docs/openapi.yml of its own, so its check says it does not apply,
+// until it declares golden masters.
+var CoverageArchetypes = []string{"java-service", "go-service", "android-library"}
 
 const (
 	checkTimeout    = 300
