@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
@@ -112,14 +114,18 @@ type LogPage struct {
 
 // System is what this service asks qits-system.
 type System interface {
-	// HoldVolume holds the request's work volume; holding it again is no error.
-	HoldVolume(ctx context.Context, workKey string) (Volume, error)
+	// HoldVolume holds the request's work volume; holding it again is no
+	// error. requires is release.yml's requires: (qits-4173): a volume held
+	// anew goes only on a target that reports every one, and with none
+	// connected the answer is a *CapabilityError (ErrCapabilityUnavailable).
+	HoldVolume(ctx context.Context, workKey string, requires []string) (Volume, error)
 	// HoldVolumeOn holds it on targetID when it is held anew (qits-3964): a
 	// request moves to a node with room. "" is HoldVolume. A volume held
 	// already is answered where it is. The target takes it only while it
 	// takes one more request (qits-4022); with force (a person's move by
-	// name) whatever its load.
-	HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool) (Volume, error)
+	// name) whatever its load; and only when it reports every one of
+	// requires (a *CapabilityError naming it otherwise).
+	HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (Volume, error)
 	// Room is the release memory each target would grant now, once its
 	// queue is placed (qits-3964): qits-system's placement answer, for a
 	// command (imageBuild false) or an image build on its builder; and how
@@ -202,6 +208,20 @@ type Room struct {
 	// that bound falls below what it holds, the requests over it that run
 	// no step move off.
 	Provisioned, RequestsAtOnce int
+	// Capabilities are the capabilities the target's runner reports true
+	// (qits-4173): a request whose release.yml requires one moves only to a
+	// target that reports it.
+	Capabilities []string
+}
+
+// Reports says whether the target reports every capability of requires.
+func (r Room) Reports(requires []string) bool {
+	for _, c := range requires {
+		if !slices.Contains(r.Capabilities, c) {
+			return false
+		}
+	}
+	return true
 }
 
 // CodeTargetUnavailable is qits-system's 409 to a hold that names a target
@@ -243,42 +263,101 @@ func New(opts leases.Options) (*Client, error) {
 	return &Client{Leases: c, Logs: logs}, nil
 }
 
-// codeReleaseTargetsBusy is qits-system's 409 when every release target
-// already holds as many requests as it runs at once (qits-3950).
-const codeReleaseTargetsBusy = "RELEASE_TARGETS_BUSY"
-
 // ErrTargetsBusy is HoldVolume's answer when every release target already
 // holds as many requests as it runs at once: the request waits
 // unprovisioned and asks again soon (qits-3950).
 var ErrTargetsBusy = errors.New("every release target holds as many requests as it runs at once")
 
+// ErrCapabilityUnavailable is HoldVolume's answer when no connected release
+// target reports a capability the request's release.yml requires, or the
+// target a hold named does not (qits-4173): the request waits
+// unprovisioned for one. A *CapabilityError says which.
+var ErrCapabilityUnavailable = errors.New("no release target reports what the request requires")
+
+// CapabilityError is ErrCapabilityUnavailable with what was required, and
+// the target a hold named ("" for none).
+type CapabilityError struct {
+	Requires []string
+	Target   string
+}
+
+func (e *CapabilityError) Error() string {
+	what := strings.Join(e.Requires, ", ")
+	if e.Target != "" {
+		return "target " + e.Target + " does not report " + what + ", which .config/qits/release.yml requires"
+	}
+	return "no connected release target reports " + what + ", which .config/qits/release.yml requires"
+}
+
+// Is makes errors.Is(err, ErrCapabilityUnavailable) true.
+func (e *CapabilityError) Is(target error) bool { return target == ErrCapabilityUnavailable }
+
 // HoldVolume holds the work volume (PUT /work-volumes/{workKey}).
-func (c *Client) HoldVolume(ctx context.Context, workKey string) (Volume, error) {
-	return c.HoldVolumeOn(ctx, workKey, "", false)
+func (c *Client) HoldVolume(ctx context.Context, workKey string, requires []string) (Volume, error) {
+	return c.HoldVolumeOn(ctx, workKey, "", false, requires)
 }
 
 // HoldVolumeOn holds the work volume on targetID (PUT
-// /work-volumes/{workKey}?targetId=, &force=true with force); "" lets
-// qits-system place it.
-func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool) (Volume, error) {
-	hold := c.Leases.HoldWorkVolumeOn
+// /work-volumes/{workKey}?targetId=, &force=true with force, &requires=
+// for each of requires); "" lets qits-system place it.
+func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (Volume, error) {
+	hold := c.Leases.HoldWorkVolumeOnRequiring
 	if force && targetID != "" {
-		hold = c.Leases.ForceWorkVolumeOn
+		hold = c.Leases.ForceWorkVolumeOnRequiring
 	}
-	v, _, err := hold(ctx, workKey, targetID)
-	if leases.HasCode(err, codeReleaseTargetsBusy) {
+	v, _, err := hold(ctx, workKey, targetID, requires)
+	switch {
+	case leases.HasCode(err, leases.CodeCapabilityUnsupported):
+		return Volume{}, &CapabilityError{Requires: requires, Target: targetID}
+	case leases.HasCode(err, leases.CodeUnknownCapability):
+		return Volume{}, fmt.Errorf("qits-system does not know a capability of %s, which .config/qits/release.yml requires: %w",
+			strings.Join(requires, ", "), err)
+	case leases.HasCode(err, leases.CodeReleaseTargetsBusy):
+		// qits-system answers busy both when every target is full and when
+		// none reports what is required: only the targets tell them apart.
+		if len(requires) > 0 && !c.anyReports(ctx, requires) {
+			return Volume{}, &CapabilityError{Requires: requires}
+		}
 		return Volume{}, ErrTargetsBusy
-	}
-	if err != nil {
+	case err != nil:
 		return Volume{}, err
 	}
 	return Volume{WorkKey: v.WorkKey, TargetID: v.TargetID, VolumeName: v.VolumeName}, nil
 }
 
+// anyReports says whether a connected release target reports every
+// capability of requires. A list that cannot be read says yes: the request
+// then waits as for busy targets, its reason not claimed on a guess.
+func (c *Client) anyReports(ctx context.Context, requires []string) bool {
+	targets, err := c.Leases.ListTargets(ctx)
+	if err != nil {
+		return true
+	}
+	for _, t := range targets {
+		if t.Connected && !t.Quarantined && t.ReleaseMemory != nil && (Room{Capabilities: reported(t.Capabilities)}).Reports(requires) {
+			return true
+		}
+	}
+	return false
+}
+
+// reported is the capabilities a runner's hello reports true, sorted.
+func reported(caps map[string]any) []string {
+	var out []string
+	for k, v := range caps {
+		if b, ok := v.(bool); ok && b {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Room reads what each target would grant now (GET
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
 // is placed, as qits-system's allocator counts it; and how many more
-// requests each takes (GET /targets, releaseMemory.requestsFree).
+// requests each takes (GET /targets, releaseMemory.requestsFree), and
+// what each reports (its capabilities, qits-4173).
 func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	slot := leases.SlotRelease
 	if imageBuild {
@@ -293,16 +372,18 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 		return nil, err
 	}
 	memory := make(map[string]leases.ReleaseMemory, len(targets))
+	caps := make(map[string][]string, len(targets))
 	for _, t := range targets {
 		if t.ReleaseMemory != nil {
 			memory[t.ID] = *t.ReleaseMemory
 		}
+		caps[t.ID] = reported(t.Capabilities)
 	}
 	out := make([]Room, 0, len(got.Targets))
 	for _, t := range got.Targets {
 		m := memory[t.ID]
 		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
-			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce})
+			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.ID]})
 	}
 	return out, nil
 }

@@ -261,13 +261,20 @@ type fakeSystem struct {
 	// first node with a free place, and with none answers ErrTargetsBusy.
 	// A node missing from it, or a nil map, is not bounded. forced are the
 	// keys held by force; mostOn is the most requests each node held at once.
-	places  map[string]int
-	forced  []string
-	mostOn  map[string]int
-	started []system.StepLease
-	leases  map[string]*system.Lease
-	order   []string
-	ended   map[string]string
+	places map[string]int
+	// reports are the capabilities each node reports (qits-4173), nil
+	// none; requires are what each hold asked, by key. A hold that requires
+	// a capability goes only on a node that reports it: one named that
+	// does not is refused, and with none the hold answers a
+	// *system.CapabilityError.
+	reports  map[string][]string
+	requires map[string][]string
+	forced   []string
+	mostOn   map[string]int
+	started  []system.StepLease
+	leases   map[string]*system.Lease
+	order    []string
+	ended    map[string]string
 	// ends counts the calls that ended each lease.
 	ends          map[string]int
 	logs          map[string]string
@@ -347,8 +354,19 @@ func newSystem(t testing.TB) *fakeSystem {
 	return &fakeSystem{t: t, leases: map[string]*system.Lease{}, ended: map[string]string{}, ends: map[string]int{}, logs: map[string]string{}}
 }
 
-func (f *fakeSystem) HoldVolume(ctx context.Context, key string) (system.Volume, error) {
-	return f.HoldVolumeOn(ctx, key, "", false)
+func (f *fakeSystem) HoldVolume(ctx context.Context, key string, requires []string) (system.Volume, error) {
+	return f.HoldVolumeOn(ctx, key, "", false, requires)
+}
+
+// reportsAll says whether target reports every capability of requires.
+// Locked by the caller.
+func (f *fakeSystem) reportsAll(target string, requires []string) bool {
+	for _, c := range requires {
+		if !slices.Contains(f.reports[target], c) {
+			return false
+		}
+	}
+	return true
 }
 
 // unbounded is the requests a node not in places takes.
@@ -397,9 +415,22 @@ func (f *fakeSystem) free(target string) {
 	}
 }
 
-func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force bool) (system.Volume, error) {
+func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force bool, requires []string) (system.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.requires == nil {
+		f.requires = map[string][]string{}
+	}
+	f.requires[key] = requires
+	if len(requires) > 0 && !f.held[key] && !f.lost[key] {
+		if target != "" && !f.reportsAll(target, requires) {
+			f.named = append(f.named, target)
+			return system.Volume{}, &system.CapabilityError{Requires: requires, Target: target}
+		}
+		if target == "" && !slices.ContainsFunc([]string{"target-1", "target-2", "target-3"}, func(n string) bool { return f.reportsAll(n, requires) }) {
+			return system.Volume{}, &system.CapabilityError{Requires: requires}
+		}
+	}
 	if target != "" && !f.held[key] && !f.lost[key] {
 		f.named = append(f.named, target)
 		if target == "gone" {
@@ -422,7 +453,7 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 		if f.places != nil {
 			placed := ""
 			for _, n := range []string{"target-1", "target-2", "target-3"} {
-				if f.placesLeft(n) > 0 {
+				if f.placesLeft(n) > 0 && f.reportsAll(n, requires) {
 					placed = n
 					break
 				}
@@ -434,6 +465,16 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 				f.on = map[string]string{}
 			}
 			f.on[key] = placed
+		} else if len(requires) > 0 {
+			// The first node that reports what it requires.
+			if f.on == nil {
+				f.on = map[string]string{}
+			}
+			for _, n := range []string{"target-3", "target-2", "target-1"} {
+				if f.reportsAll(n, requires) {
+					f.on[key] = n
+				}
+			}
 		}
 	}
 	if f.lost[key] {

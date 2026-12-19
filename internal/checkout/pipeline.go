@@ -334,8 +334,14 @@ func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
 		if err != nil {
 			return err
 		}
-		if best, ok := mostRoomFor(rooms, *v.TargetID, 1, func(id string) bool { return free[id] > 0 }); ok {
-			to = &best.TargetID
+		// qits-4173: only a node that reports what release.yml requires; a
+		// plan not read names none, and qits-system places it by its
+		// requires when it is held again.
+		requires, err := p.s.requiresOf(ctx, v.RequestID)
+		if err == nil {
+			if best, ok := mostRoomFor(rooms, *v.TargetID, 1, requires, func(id string) bool { return free[id] > 0 }); ok {
+				to = &best.TargetID
+			}
 		}
 	}
 	if err := q.AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: v.RequestID, MoveAskedAt: ptr(p.s.now()), MoveTo: to}); err != nil {

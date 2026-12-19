@@ -71,7 +71,13 @@ func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost b
 	if v.State != VolumeHeld {
 		return false, nil
 	}
-	got, err := s.System.HoldVolume(ctx, v.WorkKey)
+	// qits-4173: a volume qits-system holds anew goes only on a target that
+	// reports what the request requires. A plan not read asks nothing now.
+	requires, err := s.requiresOf(ctx, v.RequestID)
+	if err != nil {
+		return false, nil
+	}
+	got, err := s.System.HoldVolume(ctx, v.WorkKey, requires)
 	why := ""
 	switch {
 	case system.Lost(err):

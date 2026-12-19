@@ -132,12 +132,24 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if to == *v.TargetID {
 			return Relocation{}, fmt.Errorf("%w: it is on %s already", ErrNotMovable, nameOf(byID, to))
 		}
-		if !force && s.System != nil {
-			_, free, err := s.roomsAndPlaces(ctx, requestID)
+		// qits-4173: not even force puts it on a node its leases are
+		// refused on.
+		requires, err := s.requiresOf(ctx, requestID)
+		if err != nil {
+			return Relocation{}, err
+		}
+		if s.System != nil && (!force || len(requires) > 0) {
+			rooms, free, err := s.roomsAndPlaces(ctx, requestID)
 			if err != nil {
 				return Relocation{}, err
 			}
-			if free[to] <= 0 {
+			for _, r := range rooms {
+				if r.TargetID == to && !r.Reports(requires) {
+					return Relocation{}, fmt.Errorf("%w: %s does not report %s, which .config/qits/release.yml requires",
+						ErrNotMovable, nameOf(byID, to), strings.Join(requires, ", "))
+				}
+			}
+			if !force && free[to] <= 0 {
 				return Relocation{}, fmt.Errorf("%w: %s", ErrTargetFull, nameOf(byID, to))
 			}
 		}
@@ -149,7 +161,11 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if err != nil {
 			return Relocation{}, err
 		}
-		best, ok := mostRoomFor(rooms, *v.TargetID, 1, func(id string) bool { return free[id] > 0 })
+		requires, err := s.requiresOf(ctx, requestID)
+		if err != nil {
+			return Relocation{}, err
+		}
+		best, ok := mostRoomFor(rooms, *v.TargetID, 1, requires, func(id string) bool { return free[id] > 0 })
 		if !ok {
 			return Relocation{}, ErrNoRoom
 		}
@@ -267,12 +283,14 @@ func (s *Service) placesFree(ctx context.Context, rooms []system.Room, except st
 }
 
 // mostRoomFor is the target other than from with the most room, at least
-// needMB, among the targets fits takes; false when none has that much.
-func mostRoomFor(rooms []system.Room, from string, needMB int, fits func(targetID string) bool) (system.Room, bool) {
+// needMB, among the targets that report every capability of requires
+// (release.yml's requires:, qits-4173) and fits takes; false when none has
+// that much.
+func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string, fits func(targetID string) bool) (system.Room, bool) {
 	var best system.Room
 	found := false
 	for _, r := range rooms {
-		if r.TargetID == from || r.FreeMB < needMB || !fits(r.TargetID) {
+		if r.TargetID == from || r.FreeMB < needMB || !r.Reports(requires) || !fits(r.TargetID) {
 			continue
 		}
 		if !found || r.FreeMB > best.FreeMB || r.FreeMB == best.FreeMB && r.Name < best.Name {
@@ -475,7 +493,12 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				return err
 			}
 		}
-		best, ok := mostRoomFor(r, *v.TargetID, need, func(id string) bool {
+		requires, err := s.requiresOf(ctx, v.RequestID)
+		if err != nil {
+			// Its plan is not read: no move is made on a guess.
+			continue
+		}
+		best, ok := mostRoomFor(r, *v.TargetID, need, requires, func(id string) bool {
 			return free[id] > 0 && (!wait.imageBuild || roomOf(checkout, id) >= cost.needMB)
 		})
 		if !ok {
@@ -689,8 +712,12 @@ func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byR
 			continue
 		}
 		to := ""
-		if best, ok := mostRoomFor(rooms, from, 1, func(id string) bool { return free[id] > 0 }); ok {
-			to = best.TargetID
+		// qits-4173: a plan not read names no node; qits-system places
+		// it by what it requires when it is held again.
+		if requires, err := s.requiresOf(ctx, c.v.RequestID); err == nil {
+			if best, ok := mostRoomFor(rooms, from, 1, requires, func(id string) bool { return free[id] > 0 }); ok {
+				to = best.TargetID
+			}
 		}
 		why := fmt.Sprintf("its node holds %d requests more than it runs at once now, and no step of this one runs", over[from])
 		if to == "" {

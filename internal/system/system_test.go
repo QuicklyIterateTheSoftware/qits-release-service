@@ -75,7 +75,7 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		"GET /system/api/leases/l1/log-page": reply(200, `{"leaseId":"l1","text":"2026-12-08T10:00:00Z hello\n","truncated":true,"next":"2026-12-08T10:00:00Z"}`),
 	}}
 	c := f.serve(t)
-	v, err := c.HoldVolume(ctx, "rel-a-rr-1")
+	v, err := c.HoldVolume(ctx, "rel-a-rr-1", nil)
 	if err != nil || v != (system.Volume{WorkKey: "rel-a-rr-1", TargetID: "t1", VolumeName: "vol-1"}) {
 		t.Fatalf("%v %+v", err, v)
 	}
@@ -151,7 +151,7 @@ func TestRefusals(t *testing.T) {
 		"GET /system/api/leases/l2/log-page":    reply(409, `{"code":"TARGET_UNAVAILABLE"}`),
 	}}
 	c := f.serve(t)
-	if _, err := c.HoldVolume(ctx, "rel-x"); err == nil || system.Permanent(err) || system.Exists(err) {
+	if _, err := c.HoldVolume(ctx, "rel-x", nil); err == nil || system.Permanent(err) || system.Exists(err) {
 		t.Fatalf("%v", err)
 	}
 	if err := c.ReleaseVolume(ctx, "rel-x"); !system.InUse(err) {
@@ -239,5 +239,99 @@ func TestAStepLeaseCarriesRequires(t *testing.T) {
 	if len(f.bodies) != 3 || !strings.Contains(f.bodies[0], `"requires":["kvm"]`) ||
 		strings.Contains(f.bodies[1], "requires") || strings.Contains(f.bodies[2], "requires") {
 		t.Fatalf("sent:\n%s", strings.Join(f.bodies, "\n"))
+	}
+}
+
+// qits-4173: a hold sends the request's requires, and qits-system's
+// refusals of them come back as what the request waits for.
+func TestAHoldCarriesRequires(t *testing.T) {
+	t.Run("sent", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(201, `{"workKey":"rel-a-rr-1","targetId":"t1","volumeName":"vol-1"}`),
+		}}
+		c := f.serve(t)
+		if _, err := c.HoldVolume(ctx, "rel-a-rr-1", []string{"kvm"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.HoldVolumeOn(ctx, "rel-a-rr-1", "t2", true, []string{"kvm"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.HoldVolume(ctx, "rel-a-rr-1", nil); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"PUT /system/api/work-volumes/rel-a-rr-1?requires=kvm",
+			"PUT /system/api/work-volumes/rel-a-rr-1?force=true&requires=kvm&targetId=t2",
+			"PUT /system/api/work-volumes/rel-a-rr-1?",
+		}
+		if strings.Join(f.asked, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("asked:\n%s", strings.Join(f.asked, "\n"))
+		}
+	})
+	t.Run("a named target without it", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(409, `{"code":"CAPABILITY_UNSUPPORTED","message":"t2 does not report kvm"}`),
+		}}
+		_, err := f.serve(t).HoldVolumeOn(ctx, "rel-a-rr-1", "t2", false, []string{"kvm"})
+		var c *system.CapabilityError
+		if !errors.Is(err, system.ErrCapabilityUnavailable) || !errors.As(err, &c) || c.Target != "t2" ||
+			err.Error() != "target t2 does not report kvm, which .config/qits/release.yml requires" {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("no connected target reports it", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(409, `{"code":"RELEASE_TARGETS_BUSY","message":"Waits for a target with kvm"}`),
+			"GET /system/api/targets": reply(200, `[{"id":"t1","connected":true,"releaseMemory":{"total":8000,"free":8000}},`+
+				`{"id":"t2","connected":false,"capabilities":{"kvm":true},"releaseMemory":{"total":8000,"free":8000}},`+
+				`{"id":"t3","connected":true,"capabilities":{"kvm":false},"releaseMemory":{"total":8000,"free":8000}}]`),
+		}}
+		_, err := f.serve(t).HoldVolume(ctx, "rel-a-rr-1", []string{"kvm"})
+		var c *system.CapabilityError
+		if !errors.Is(err, system.ErrCapabilityUnavailable) || errors.Is(err, system.ErrTargetsBusy) || !errors.As(err, &c) ||
+			c.Target != "" || err.Error() != "no connected release target reports kvm, which .config/qits/release.yml requires" {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("one reports it but is full", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(409, `{"code":"RELEASE_TARGETS_BUSY"}`),
+			"GET /system/api/targets":                 reply(200, `[{"id":"t1","connected":true,"capabilities":{"kvm":true},"releaseMemory":{"total":8000,"free":0}}]`),
+		}}
+		if _, err := f.serve(t).HoldVolume(ctx, "rel-a-rr-1", []string{"kvm"}); !errors.Is(err, system.ErrTargetsBusy) {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("none required is busy", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(409, `{"code":"RELEASE_TARGETS_BUSY"}`),
+		}}
+		if _, err := f.serve(t).HoldVolume(ctx, "rel-a-rr-1", nil); !errors.Is(err, system.ErrTargetsBusy) || len(f.asked) != 1 {
+			t.Fatalf("%v %v", err, f.asked)
+		}
+	})
+	t.Run("an unknown capability", func(t *testing.T) {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(400, `{"code":"UNKNOWN_CAPABILITY","message":"unknown"}`),
+		}}
+		_, err := f.serve(t).HoldVolume(ctx, "rel-a-rr-1", []string{"kvm"})
+		if err == nil || errors.Is(err, system.ErrCapabilityUnavailable) || !system.Permanent(err) {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// qits-4173: Room says what each target reports.
+func TestRoomSaysWhatATargetReports(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"id":"t1","name":"one","grantable":4000},{"id":"t2","name":"two","grantable":4000}]}`),
+		"GET /system/api/targets":          reply(200, `[{"id":"t1","connected":true,"capabilities":{"kvm":true}},{"id":"t2","connected":true,"capabilities":{"kvm":false}}]`),
+	}}
+	rooms, err := f.serve(t).Room(ctx, false)
+	if err != nil || len(rooms) != 2 {
+		t.Fatalf("%v %+v", err, rooms)
+	}
+	if !rooms[0].Reports([]string{"kvm"}) || rooms[1].Reports([]string{"kvm"}) || !rooms[1].Reports(nil) {
+		t.Fatalf("%+v", rooms)
 	}
 }

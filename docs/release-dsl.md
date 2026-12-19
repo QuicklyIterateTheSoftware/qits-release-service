@@ -300,9 +300,20 @@ requires: [kvm]
   that reports the capability, and while none is connected the lease waits with the reason.
 - It does not go on an IMAGE_BUILD lease of the node's shared builder: an image build runs no step
   of the repository's that could need the capability.
-- The work volume is held before any lease, and the hold does not carry `requires:` yet, so the
-  volume is placed without it. A request whose volume lands on a target without the capability
-  has its leases refused there until the hold carries it.
+- The request's work volume, which decides where every lease of it runs, is held with it too
+  (`PUT /work-volumes/{workKey}?requires=kvm`, read from the plan of the request's fold commit):
+  qits-system places the volume only on a target that reports every required capability. While
+  no connected target does, the request waits unprovisioned at its place in the queue, its
+  release timer paused, with the reason as its volume's detail ("No connected release target
+  reports kvm, which .config/qits/release.yml requires; this one waits for one."), and is asked
+  again soon; it does not hold up the requests behind it. While the githost does not answer, no
+  volume is held: it is asked again once it does. A plan that cannot be made still places the
+  volume by its `release.yml`'s `requires:` (the request then fails at planning).
+- A move picks only a target that reports every required capability: one chosen by most room
+  (on command, after a wait for room, off a node over its bound, or when it resumes onto a full
+  node) skips a target that does not, and one named on command that does not is refused, with
+  force too. A hold that names such a target anyway is refused by qits-system
+  (`CAPABILITY_UNSUPPORTED`) and the request is placed by qits-system instead.
 
 ## Pipelines, jobs and steps
 

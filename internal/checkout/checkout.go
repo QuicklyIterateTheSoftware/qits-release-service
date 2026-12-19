@@ -507,6 +507,54 @@ func (s *Service) rank(ctx context.Context, requestID string) (int, error) {
 // release target (qits-3950).
 const targetsBusy = "Every release target runs as many requests as it can at once; this one waits for a place."
 
+// capabilityWait is the detail of a volume that waits for a target that
+// reports what the request's release.yml requires (qits-4173).
+func capabilityWait(err error) string {
+	var c *system.CapabilityError
+	if errors.As(err, &c) && c.Target == "" {
+		return "No connected release target reports " + strings.Join(c.Requires, ", ") +
+			", which .config/qits/release.yml requires; this one waits for one."
+	}
+	return "Waits for a release target that reports what .config/qits/release.yml requires: " + err.Error()
+}
+
+// requiresOf is release.yml's requires: of the request's repository at
+// its fold (qits-4173): the capabilities its work volume's target, and so
+// every lease of it, must report. A request not folded yet requires none,
+// and so does every request of a service that reads no repository.
+func (s *Service) requiresOf(ctx context.Context, requestID string) ([]string, error) {
+	if s.Githost == nil {
+		return nil, nil
+	}
+	r, err := s.queries().GetRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if r.MergedSha == nil || *r.MergedSha == "" {
+		return nil, nil
+	}
+	plan, err := s.planOf(ctx, r, *r.MergedSha)
+	if err == nil {
+		return plan.Requires, nil
+	}
+	if errors.Is(err, errUnreachable) {
+		// Not read yet: the volume waits, never placed on a guess.
+		return nil, err
+	}
+	// A plan that cannot be made fails the request at planning; what its
+	// release.yml requires still places it, and one that cannot be read
+	// either requires nothing that could run.
+	content, err := s.file(ctx, r.RepoID, *r.MergedSha, dsl.ReleasePath)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := dsl.ReadRelease(content)
+	if content == nil || err != nil {
+		return nil, nil
+	}
+	return facts.Requires, nil
+}
+
 // hold asks qits-system for the volume. A failure is stored and tried again.
 // busy says every release target is full (qits-3950).
 func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, err error) {
@@ -518,7 +566,36 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
 		return false, err
 	}
-	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo), v.MoveForce)
+	// qits-4173: the volume goes only on a target that reports what the
+	// repository's release.yml requires. A githost that does not answer
+	// places nothing: never a volume on a target its leases are refused on.
+	requires, err := s.requiresOf(ctx, v.RequestID)
+	if err != nil {
+		detail := clip("Waiting to read what .config/qits/release.yml requires; it is read again once the githost answers: " + err.Error())
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
+	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo), v.MoveForce, requires)
+	if v.MoveTo != nil && errors.Is(err, system.ErrCapabilityUnavailable) {
+		// The node it moves to does not report what release.yml requires:
+		// qits-system places it on one that does.
+		detail := clip("The node the request moves to cannot take it; qits-system places it: " + err.Error())
+		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
+			return false, err
+		}
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now())
+	}
+	if errors.Is(err, system.ErrCapabilityUnavailable) {
+		// Not a failure either: no connected target reports what the
+		// request requires (qits-4173). It waits unprovisioned with that
+		// reason, its release timer paused as in the queue, and is asked
+		// again soon. It does not stop the requests behind it: they may
+		// run on the targets it cannot.
+		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
+			return false, qerr
+		}
+		detail := clip(capabilityWait(err))
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now().Add(retryAfter))
+	}
 	if v.MoveTo != nil && system.Unavailable(err) {
 		// qits-3964: the node it moves to went away, or (qits-4022) holds
 		// as many requests as it builds at once: qits-system places it,

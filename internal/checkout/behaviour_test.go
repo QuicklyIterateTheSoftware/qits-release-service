@@ -668,14 +668,16 @@ func TestAGithostThatIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.pass()
-	w := f.worktree(r.ID, checkout.KindFold)
-	if w.State != checkout.Waiting || !strings.Contains(detail(w.Detail), "once the githost answers") {
-		t.Fatalf("%+v", w)
+	// qits-4173: the volume is not placed before what release.yml requires
+	// is read, so no worktree is made yet.
+	if v := f.view(r.ID).Volume; v.State != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "once the githost answers") {
+		t.Fatalf("%+v", v)
 	}
-	if len(f.view(r.ID).Worktrees) != 1 || f.view(r.ID).Volume.SyncedSha != nil {
-		t.Fatalf("a source whose head was not read: %+v", f.view(r.ID))
+	if len(f.view(r.ID).Worktrees) != 0 || f.view(r.ID).Volume.SyncedSha != nil {
+		t.Fatalf("worktrees before the volume is held: %+v", f.view(r.ID))
 	}
 	f.gh.setDown(false)
+	f.clock().add(time.Minute)
 	f.pass()
 	if src := f.worktree(r.ID, checkout.KindSource); src.WantedSha == nil || *src.WantedSha != f.repo.Head("ticket/qits-1") {
 		t.Fatalf("%+v", src)
