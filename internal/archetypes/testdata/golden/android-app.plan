@@ -93,7 +93,7 @@ owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
 
-## phase publish (3 steps)
+## phase publish (4 steps)
 
 ### publish 1: assemble release
 owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
@@ -123,10 +123,19 @@ script:
   fi
   echo "wrote $out/app-release.apk, unsigned: versionName $version_name, versionCode $version_code"
 
-### publish 2: stage artifacts
+### publish 2: sign apk
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/sign-apk.sh
+
+### publish 3: stage artifacts
 owner: platform
 builtin: stage-artifacts, brought by qits-3379
 
-### publish 3: publish artifacts
+### publish 4: publish artifacts
 owner: platform
 builtin: publish-artifacts, brought by qits-3379

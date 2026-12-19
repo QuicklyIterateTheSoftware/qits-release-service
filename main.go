@@ -215,6 +215,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	co.Platform, co.System = platform, sys
+	// The release worktree's sign step is handed the Android key (qits-4187).
+	co.SigningKeys = keys
 	// The project-wide step reads name each step's target (qits-3953).
 	rr.Queue = &queue.Reader{DB: pool, Targets: sys, Leases: sys, Log: log}
 	// Every step image and the standing preparer by digest (qits-3377): a

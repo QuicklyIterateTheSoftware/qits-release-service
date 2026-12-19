@@ -320,6 +320,21 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return false, s.finish(ctx, run, StepSkipped, "Skipped: the stage step was skipped, so there is no record of what it staged to publish.")
 		}
 	}
+	if isSignApk(step) {
+		// qits-4187: an APK is signed only with the platform's key; with
+		// none stored the release fails, saying who makes one.
+		skip, failure, err := s.signHold(ctx, r, *w, run)
+		switch {
+		case errors.Is(err, errUnreachable):
+			return true, s.wait(ctx, run, clip("Waiting for the githost to read the release manifest: "+err.Error()))
+		case err != nil:
+			return false, s.fail(ctx, w, run, FailPlan, err.Error())
+		case skip != "":
+			return false, s.finish(ctx, run, StepSkipped, skip)
+		case failure != "":
+			return false, s.fail(ctx, w, run, FailStep, failure)
+		}
+	}
 	return true, s.ask(ctx, r, v, w, run, step, fmt.Sprintf("step-%d-%d", run.ID, run.Attempt))
 }
 
@@ -373,7 +388,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -514,6 +529,14 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		run.TokenExpiresAt = ptr(s.now().Add(life))
 	} else {
 		run.TokenExpiresAt = nil
+	}
+	if declaresSecrets(step) {
+		// A step's secrets beside a token (qits-4187: the sign step's
+		// keystore and password) reach it only as files: never a variable
+		// of its environment, nor of a process it starts.
+		l.SecretFiles = true
+	} else if slices.ContainsFunc(secretEnv, func(k string) bool { return l.Env[k] != "" }) {
+		return s.fail(ctx, w, run, FailPlan, "a step that declares no secrets was handed one")
 	}
 	run.State, run.OwnerRef, run.GrantedAt = StepStarting, &ownerRef, nil
 	run.TimeoutSeconds = ptr(int32(step.TimeoutSeconds))

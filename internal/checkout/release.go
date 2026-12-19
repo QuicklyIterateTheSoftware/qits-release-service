@@ -770,29 +770,42 @@ func (s *Service) stagedOf(ctx context.Context, w store.ReleaseWorktree, run sto
 // started are the states of a step that holds, or may hold, a lease.
 var started = []string{StepStarting, StepLeased, StepRunning, StepEnding}
 
+// SignWaitNote is the detail of a sign step that waits for the other
+// worktrees' steps to end (qits-4187).
+const SignWaitNote = "Waits for the steps of the other worktrees: the APK is signed with no other step running in the request's container, as the signing key is in it."
+
 // volumeWindow says why run waits, "" when it may start. A release's
 // files are written by its stage step and read by its publish step on the
 // request's volume; between the two no other step of the request runs, so
 // none can change them: the stage step waits until no step of another
 // worktree holds a lease, and every step of another worktree waits from
-// the stage step's start to the publish step's end.
+// the stage step's start to the publish step's end. The sign step
+// (qits-4187) waits likewise, and every step of another worktree waits
+// while it runs: the platform's key is then in the request's container.
 func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
 	all, err := s.queries().ListWorktrees(ctx, r.ID)
 	if err != nil {
 		return "", err
 	}
-	stage := w.Kind == KindRelease && run.Step == dsl.StageArtifactsStep && run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform)
+	platformPublish := w.Kind == KindRelease && run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform)
+	stage := platformPublish && run.Step == dsl.StageArtifactsStep
+	// qits-4187: the sign step holds the platform's key in the request's
+	// container, so it starts only when no other step of the request runs.
+	sign := platformPublish && run.Step == dsl.SignApkStep
 	for _, o := range all {
 		if o.ID == w.ID || o.State == Left {
 			continue
 		}
-		if stage {
+		if stage || sign {
 			live, err := s.queries().ListLiveStepsOfWorktree(ctx, o.ID)
 			if err != nil {
 				return "", err
 			}
 			for _, l := range live {
 				if slices.Contains(started, l.State) {
+					if sign {
+						return SignWaitNote, nil
+					}
 					return "Waits for the steps of the other worktrees: the release's files are staged and published with no other step on the volume.", nil
 				}
 			}
@@ -809,6 +822,9 @@ func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w st
 		for _, st := range runs {
 			if st.Phase != string(dsl.Publish) || st.Owner != string(dsl.OwnerPlatform) {
 				continue
+			}
+			if st.Step == dsl.SignApkStep && slices.Contains(started, st.State) {
+				return "Waits for the release " + o.Name + " to sign its APK: no other step runs while the signing key is in the request's container.", nil
 			}
 			switch st.Step {
 			case dsl.StageArtifactsStep:

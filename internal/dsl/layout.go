@@ -128,19 +128,21 @@ type EnvVar struct {
 // (features qits-3376, qits-3377, qits-3379). The archetype scripts read
 // the same names the qits-ci steps read, so they did not change.
 var StepEnv = []string{
-	RootEnv,                                                                                              // the root of the request's volume, as the step sees it
-	"QITS_WORKTREE",                                                                                      // the worktree the step runs in
-	"QITS_DOMAIN",                                                                                        // the platform's public domain
-	"QITS_TOKEN",                                                                                         // the step's bearer
-	"QITS_TOKEN_SUBJECT",                                                                                 // its subject
-	"QITS_PUBLISH_TOKEN_COMMAND",                                                                         // prints a fresh token
-	"QITS_CI_REPO_NAME",                                                                                  // the repository's name
-	"QITS_CI_PROJECT_ID",                                                                                 // its project's UUID: with the name, where the node git mirror keeps its objects
-	"QITS_CI_REPOSITORY_URL",                                                                             // its git URL on the githost
-	"QITS_CI_BRANCH",                                                                                     // the branch of the worktree: the source, or rel/<request>/fold
-	"QITS_CI_SHA",                                                                                        // the commit it is at
-	"QITS_VERSION",                                                                                       // publish only: the release version, also the tag
-	"QITS_APK_VERSION_CODE",                                                                              // publish only: the release's Android versionCode (apkversion.FromCalver)
+	RootEnv,                                                            // the root of the request's volume, as the step sees it
+	"QITS_WORKTREE",                                                    // the worktree the step runs in
+	"QITS_DOMAIN",                                                      // the platform's public domain
+	"QITS_TOKEN",                                                       // the step's bearer
+	"QITS_TOKEN_SUBJECT",                                               // its subject
+	"QITS_PUBLISH_TOKEN_COMMAND",                                       // prints a fresh token
+	"QITS_CI_REPO_NAME",                                                // the repository's name
+	"QITS_CI_PROJECT_ID",                                               // its project's UUID: with the name, where the node git mirror keeps its objects
+	"QITS_CI_REPOSITORY_URL",                                           // its git URL on the githost
+	"QITS_CI_BRANCH",                                                   // the branch of the worktree: the source, or rel/<request>/fold
+	"QITS_CI_SHA",                                                      // the commit it is at
+	"QITS_VERSION",                                                     // publish only: the release version, also the tag
+	"QITS_APK_VERSION_CODE",                                            // publish only: the release's Android versionCode (apkversion.FromCalver)
+	AndroidKeystoreEnv + "_FILE", AndroidKeystorePasswordEnv + "_FILE", // sign apk only: the platform's keystore (base64) and password, as secret files (qits-4187)
+	AndroidCertificateEnv, SignApkPathsEnv, // sign apk only: the stored certificate SHA-256, the apk artifacts' paths
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",

@@ -480,6 +480,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library) | script |
 | build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
+| publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, qits-4187 |
 | publish | the archetype's publish steps, then `stage artifacts`, then `publish artifacts` (last) | builtins in a container, qits-3379 |
 
 ### The lockfile origin check
@@ -724,7 +725,8 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
    jars`, which packages each `type: maven` module release.yml declares with the CycloneDX plugin
    and does nothing when none is declared). For an oci repository that declares a `type: maven`
    artifact the platform adds its own step, `publish oci jars` (`-DskipTests package` and
-   `makeBom` from the root), after the archetype's steps.
+   `makeBom` from the root), after the archetype's steps. An android-app's release worktree then
+   runs `sign apk` (qits-4187, "Signing the APK" below), the last step before staging.
 2. **`stage artifacts`** (internal/publish, no token): for each artifact the manifest names, it
    reads the files from the worktree as an `os.Root` (no link leaves it, a link is refused) and
    writes them into `/workspace/state/release/<version>`: `aN.jar`/`aN.pom` (Maven:
@@ -901,8 +903,50 @@ artifacts:
 - publish: `assemble release` (memory 6000) runs `assembleRelease`. The app sets no release
   `signingConfig`, so Gradle leaves `app-release-unsigned.apk`; the step copies it to
   `app/build/outputs/apk/release/app-release.apk`, the path the apk artifact names. It is
-  unsigned: the platform's signing step (the "Signing key" page of epic qits-2397) signs it before
-  `publish artifacts`, which refuses an APK `apksigner verify` does not accept.
+  unsigned: the platform's `sign apk` step (below) signs it in place before `stage artifacts`
+  copies it, and `publish artifacts` refuses an APK `apksigner verify` does not accept.
+- QA (the fold and the sources) never signs: its `assembleDebug` APK carries the debug key Gradle
+  makes per container, a throwaway. The publish phase, and with it `sign apk`, runs only in the
+  release worktree (`KindRelease`).
+
+#### Signing the APK (`sign apk`)
+
+qits-4187, epic qits-2397 ("Signing key" page). A platform step of the android-app archetype's
+publish phase, after every step of the archetype and the repository and before `stage artifacts`
+(which reads the APK), so no repository code runs once the key is in the container. A repository
+step can not take its name.
+
+- **What it is handed.** The service unseals the platform's key (`internal/signingkeys`,
+  `Unseal`) only for this step and puts it in the lease as `QITS_ANDROID_KEYSTORE_SECRET` (the
+  PKCS#12 keystore, base64) and `QITS_ANDROID_KEYSTORE_PASSWORD`. The lease asks for secret files
+  (qits-3510): the runner writes both to `/dev/shm/qits-exec.<exec>/<KEY>` (directory 0700, files
+  0400) and exports only `<KEY>_FILE`, so the key is in no process's environment. Generalised from
+  the token: a step that declares secrets (`declaresSecrets`, today only this one) always gets
+  them as files, and any other step handed one fails. It is also told
+  `QITS_ANDROID_CERTIFICATE_SHA256` (the stored fingerprint, as `qits signing-keys show` prints it)
+  and `QITS_SIGN_APK_PATHS` (the paths of release.yml's `type: apk` artifacts, one per line). It
+  gets no token.
+- **When it starts.** Only when no step of another worktree of the request runs (they share the
+  request's container and uid), and no step of another worktree starts while it runs (the volume
+  window, as `stage artifacts`). With no `type: apk` artifact it is skipped.
+- **What it runs** (`internal/dsl/platform/sign-apk.sh`), with the newest build-tools under
+  `$ANDROID_HOME` (else `PATH`): it decodes the keystore beside its secret file (0600, a
+  directory of its own on the tmpfs, never the worktree), then for each APK, refusing a path that
+  leaves the worktree or is a link: `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
+  PKCS12 --ks-pass file:<file> --key-pass file:<file> --ks-key-alias qits-release
+  --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false`, then `apksigner
+  verify --verbose --print-certs`. The signed APK must verify with schemes v2 and v3 and its
+  `Signer #1 certificate SHA-256 digest` must be the stored fingerprint, or the release fails
+  and the unsigned APK stays. Only then does the signed file replace the one at `path`. The
+  decoded keystore and both secret files are removed when the step ends, whatever its outcome,
+  and the runner removes their directory.
+- **No key.** With no key stored the release fails before the step asks for a lease: `no Android
+  signing key: an admin runs qits signing-keys generate (or generates or imports one on the admin
+  page /system/signing-keys), then the release is published again`. Without a sealing key
+  (`QITS_RELEASE_SEALING_KEY`) it fails saying the key cannot be unsealed.
+- **The fingerprint the store keeps** is not sent by this step: `publish artifacts` reads it from
+  the signed APK with `apksigner verify --print-certs` (above), and the apk store's `latest.json`
+  serves it as `certificateSha256`.
 - The emulator tests (`requires: [kvm]`) are qits-4188's. `memory-probe:` is off (JVMs).
 
 ## Image builds

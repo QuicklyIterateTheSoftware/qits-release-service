@@ -189,7 +189,11 @@ type Service struct {
 	// imports, so its published pom names every dependency's version
 	// (qits-3888). Nil: a module whose dependency needs one is refused.
 	Poms Poms
-	Log  *slog.Logger
+	// SigningKeys is the platform's Android signing key, which the release
+	// worktree's sign step is handed (qits-4187). Nil: an APK release fails
+	// as with no key stored.
+	SigningKeys SigningKeys
+	Log         *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// StartTimeout is how long a step's lease may stay granted and not

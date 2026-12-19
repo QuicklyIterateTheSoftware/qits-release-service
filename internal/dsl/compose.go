@@ -183,7 +183,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	reserved := map[string]bool{
 		"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
-		PublishOciMavenStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
+		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {

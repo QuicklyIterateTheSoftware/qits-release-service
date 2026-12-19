@@ -170,7 +170,41 @@ const (
 	PublishOciMavenStep  = "publish oci jars"
 	StageArtifactsStep   = "stage artifacts"
 	PublishArtifactsStep = "publish artifacts"
+	// SignApkStep signs the release's APKs with the platform's Android key
+	// (qits-4187, SignApk).
+	SignApkStep = "sign apk"
 )
+
+// SignApkArchetypes are the archetypes whose release worktree signs its
+// APKs (qits-4187): SignApkStep follows every step that runs the
+// repository's code, and precedes stage artifacts, which reads the APK.
+var SignApkArchetypes = []string{"android-app"}
+
+// The variables of SignApkStep (qits-4187). The two secrets reach the step
+// only as files (the runner's secret files, qits-3510): it is handed
+// <KEY>_FILE, never the value. The fingerprint and the APK paths are plain.
+const (
+	// AndroidKeystoreEnv is the PKCS#12 keystore, base64.
+	AndroidKeystoreEnv = "QITS_ANDROID_KEYSTORE_SECRET"
+	// AndroidKeystorePasswordEnv is its password, also the key's.
+	AndroidKeystorePasswordEnv = "QITS_ANDROID_KEYSTORE_PASSWORD"
+	// AndroidCertificateEnv is the stored key's certificate SHA-256, as
+	// qits signing-keys show prints it: the signed APK must carry it.
+	AndroidCertificateEnv = "QITS_ANDROID_CERTIFICATE_SHA256"
+	// SignApkPathsEnv are the worktree paths of the release.yml's apk
+	// artifacts, one per line.
+	SignApkPathsEnv = "QITS_SIGN_APK_PATHS"
+)
+
+// SignApk is the release worktree's signing step (qits-4187): zipalign,
+// then apksigner with the platform's key (APK Signature Scheme v2 and v3,
+// alias qits-release), then apksigner verify, which must print the stored
+// certificate. It runs no repository code, and only with no other step of
+// the request running (checkout's volume window), since the key is then in
+// the request's container.
+func SignApk() PlanStep {
+	return platformFileStep(Publish, SignApkStep, "sign-apk.sh", checkTimeout)
+}
 
 // ReportsStep is the name of the build's report step.
 const ReportsStep = "submit reports"
@@ -335,6 +369,11 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 			s := platformStep(Publish, PublishOciMavenStep, script, 1800)
 			s.MemoryMB, s.LimitMB = 2000, 2000
 			out = append(out, s)
+		}
+		if slices.Contains(SignApkArchetypes, archetype) {
+			// After every step that runs the repository's code: the key is
+			// in the container only once none of it runs any more.
+			out = append(out, SignApk())
 		}
 		out = append(out,
 			builtin(Publish, StageArtifactsStep, BuiltinStageArtifacts, featureRelease),
