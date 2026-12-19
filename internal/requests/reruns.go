@@ -72,8 +72,8 @@ func rerunTarget(ctx context.Context, q *store.Queries, id, phase string) (store
 	if err != nil {
 		return r, rel, err
 	}
-	if r.State != Released {
-		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s, so its %s phase cannot be run again: only a RELEASED request is still waiting on it.",
+	if r.State != Released && !taggedFailed(r) {
+		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s, so its %s phase cannot be run again: only a RELEASED or failed tagged request is still waiting on it.",
 			r.QualifiedID, r.State, strings.ToLower(phase))}
 	}
 	return r, rel, nil
@@ -96,6 +96,7 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 		return View{}, err
 	}
 	defer unlock()
+	var box outbox
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		r, rel, err := rerunTarget(ctx, q, r.ID, "DEPLOY")
 		if err != nil {
@@ -119,7 +120,15 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 		if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "DEPLOY", At: at}); err != nil {
 			return err
 		}
-		return s.setRequestRelease(ctx, q, r, r.Version, false)
+		if err := s.setRequestRelease(ctx, q, r, r.Version, false); err != nil {
+			return err
+		}
+		if r.State == Failed {
+			after := r
+			after.State, after.Detail, after.Retryable = Released, nil, false
+			return s.moveState(ctx, q, r, after, &box)
+		}
+		return nil
 	})
 	if errors.Is(err, errMoved) {
 		err = &Problem{Status: http.StatusConflict, Message: "The release moved while it was read; ask again."}
@@ -127,6 +136,7 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 	if err != nil {
 		return View{}, err
 	}
+	box.send(ctx)
 	s.Kick()
 	return s.view(ctx, r.ID)
 }
@@ -187,7 +197,15 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 			return err
 		}
 		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr("Runs again."), nil, ptr(at)
-		return s.saveRelease(ctx, q, rel.Stage, rel)
+		if err := s.saveRelease(ctx, q, rel.Stage, rel); err != nil {
+			return err
+		}
+		if r.State == Failed {
+			after := r
+			after.State, after.Detail, after.Retryable = Released, nil, false
+			return s.moveState(ctx, q, r, after, &box)
+		}
+		return nil
 	})
 	if errors.Is(err, errMoved) {
 		err = &Problem{Status: http.StatusConflict, Message: "The release moved while it was read; ask again."}
@@ -253,7 +271,7 @@ func (s *Service) retryRelease(ctx context.Context, q *store.Queries, r store.Re
 // (Java ReleaseRequests.setDeployHold: PENDING, READY, REJECTED,
 // CONFLICTED): an open request that has not released. Java's PENDING is
 // QUEUED, PENDING and FOLDED here.
-func holdable(state string) bool { return open(state) && state != Released }
+func holdable(r store.ReleaseRequest) bool { return isOpen(r) }
 
 // SetDeployHold holds or releases the request's deploy (Java
 // ReleaseRequests.setDeployHold): idempotent, and only before the request
@@ -278,7 +296,7 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 		if err != nil {
 			return err
 		}
-		if !holdable(r.State) {
+		if !holdable(r) {
 			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is already %s: a deploy hold must be set before the request releases.", r.QualifiedID, r.State)}
 		}
 		if r.DeployHold == *hold && (!*hold || text(r.DeployHoldReason) == reason) {

@@ -265,7 +265,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 		if err != nil {
 			return err
 		}
-		if !open(r.State) {
+		if !isOpen(r) {
 			return s.closed(ctx, q, r, "nothing joins it")
 		}
 		if _, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: branch}); err == nil {
@@ -336,7 +336,7 @@ func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPr
 		if err != nil {
 			return err
 		}
-		if !open(r.State) {
+		if !isOpen(r) {
 			return s.closed(ctx, q, r, "its sources do not change any more")
 		}
 		if _, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: branch}); errors.Is(err, pgx.ErrNoRows) {
@@ -386,7 +386,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		if err != nil {
 			return err
 		}
-		if !open(r.State) {
+		if !isOpen(r) {
 			return s.closed(ctx, q, r, "its sources do not move any more")
 		}
 		if r.State == Queued {
@@ -502,8 +502,8 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 			return err
 		}
 		switch {
-		case open(r.State):
-		case r.State == Released && c.person():
+		case isOpen(r):
+		case (r.State == Released || taggedFailed(r)) && c.person():
 			rel, err := currentRelease(ctx, q, r)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -587,7 +587,9 @@ func (s *Service) promote(ctx context.Context, q *store.Queries, repoID string, 
 	}
 	live := map[string]bool{}
 	for _, r := range rows {
-		live[r.ID] = true
+		if isOpen(r) {
+			live[r.ID] = true
+		}
 	}
 	heads := map[string]string{} // concluded predecessor -> the request promoted in its place
 	var promoted []string
@@ -735,7 +737,7 @@ func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.Relea
 // sourcesChanged: a request that folds is pending again until its next
 // fold lands, and owes that fold. A queued one waits.
 func (s *Service) sourcesChanged(ctx context.Context, q *store.Queries, r store.ReleaseRequest, box *outbox) error {
-	if !foldable(r.State) {
+	if !isFoldable(r) {
 		return nil
 	}
 	after := r
@@ -825,7 +827,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 // not queued.
 func activeOf(rows []store.ReleaseRequest) *store.ReleaseRequest {
 	for i := range rows {
-		if rows[i].QueuedBehind == nil && rows[i].State != Queued {
+		if rows[i].QueuedBehind == nil && rows[i].State != Queued && isOpen(rows[i]) {
 			return &rows[i]
 		}
 	}

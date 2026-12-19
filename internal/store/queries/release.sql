@@ -37,10 +37,12 @@ update release_release set stage = $2, version = $3, go_version = $4, tag = $5, 
 where id = $1 and stage = @from_stage;
 
 -- name: ListInFlightReleasesOfRepository :many
--- The other requests of a repository whose release is under way: RELEASED
--- and not finalized (Java inFlightReleasesOf), or cutting its tag.
+-- The other requests of a repository whose release is under way or failed
+-- after cutting its tag (RELEASED, post-tag FAILED, or cutting its tag).
 select r.* from release_request r where r.repo_id = $1 and r.id <> $2
-  and (r.state = 'RELEASED' or exists (select 1 from release_release rr
+  and (r.state = 'RELEASED'
+       or (r.state = 'FAILED' and r.version is not null)
+       or exists (select 1 from release_release rr
        where rr.request_id = r.id and rr.fold_sha = r.merged_sha and rr.stage = 'CUTTING'))
 order by r.created_at;
 
@@ -57,12 +59,13 @@ set state = $2, detail = $3, updated_at = $4, attempt_started_at = $5, attempt_f
 where id = $1 and state = @from_state;
 
 -- name: SupersedeRequest :execrows
--- Ends a red RELEASED request as OBSOLETE naming the successor that superseded it.
+-- Ends a red RELEASED (or post-tag FAILED) request as OBSOLETE naming the
+-- successor that superseded it.
 update release_request
 set state = 'OBSOLETE', superseded_by = $2, detail = $3, retryable = false,
     updated_at = $4, attempt_finished_at = coalesce(attempt_finished_at, $4),
     state_since = $4, stalled_at = null
-where id = $1 and state = 'RELEASED';
+where id = $1 and (state = 'RELEASED' or (state = 'FAILED' and version is not null));
 
 -- name: SetDeployHoldFrom :execrows
 -- The deploy hold route: only while the request stands at the state its

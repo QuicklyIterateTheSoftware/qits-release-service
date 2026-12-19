@@ -8,8 +8,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
-// A repository deleted from its project ends its requests: the RELEASED
-// one whose publish failed and the open one queued behind nothing alike,
+// A repository deleted from its project ends its requests: the tagged
+// request whose publish failed and the open one queued behind nothing alike,
 // withdrawn naming the retirement, their releases superseded. A request
 // of a repository still in the project is untouched.
 func TestARetiredRepositorysRequestsEnd(t *testing.T) {
@@ -22,7 +22,7 @@ func TestARetiredRepositorysRequestsEnd(t *testing.T) {
 	s.Publish = publishing{state: requests.PhaseFailed, detail: "publish/stage artifacts failed"}
 	forceDue(t, s, released.ID)
 	pass(t, s)
-	if got := get(t, s, released.ID); got.State != requests.Released || got.Release.Stage != requests.StagePublishing {
+	if got := get(t, s, released.ID); got.State != requests.Failed || got.Release.Stage != requests.StagePublishing {
 		t.Fatalf("%s %+v", got.State, got.Release)
 	}
 
@@ -37,7 +37,7 @@ func TestARetiredRepositorysRequestsEnd(t *testing.T) {
 	if err := s.RetirePass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := get(t, s, released.ID); got.State != requests.Released {
+	if got := get(t, s, released.ID); got.State != requests.Failed {
 		t.Fatalf("%s %s", got.State, text(got.Detail))
 	}
 

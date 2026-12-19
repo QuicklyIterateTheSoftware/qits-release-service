@@ -108,6 +108,14 @@ func waitOf(v View) queue.Wait {
 		}
 		return w(queue.WaitPush, detail("Rejected: ", "a gate failed."))
 	case Failed:
+		if v.Release != nil {
+			if text(v.Release.PublishState) == PhaseFailed {
+				return w(queue.WaitPush, "Failed: publish failed. Rerun PUBLISH or open a successor to supersede it.")
+			}
+			if text(v.Release.DeployState) == PhaseFailed {
+				return w(queue.WaitDeploy, "Failed: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+			}
+		}
 		if v.Retryable {
 			return w(queue.WaitRetry, detail("The release failed and is tried again: ", "a later pass tries again."))
 		}

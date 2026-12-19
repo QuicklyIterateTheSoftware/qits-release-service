@@ -364,6 +364,24 @@ func open(state string) bool { return slices.Contains(OpenStates, state) }
 
 func foldable(state string) bool { return slices.Contains(FoldStates, state) }
 
+// taggedFailed reports whether r is a request whose tag was cut (version != nil)
+// and whose publish or deploy phase subsequently failed (state == FAILED).
+func taggedFailed(r store.ReleaseRequest) bool {
+	return r.State == Failed && r.Version != nil
+}
+
+// isOpen reports whether r may still gather sources, fold, or take review
+// threads: an OpenStates request whose tag has not been cut yet.
+func isOpen(r store.ReleaseRequest) bool {
+	return open(r.State) && r.Version == nil
+}
+
+// isFoldable reports whether r may still fold: a FoldStates request whose tag
+// has not been cut yet.
+func isFoldable(r store.ReleaseRequest) bool {
+	return foldable(r.State) && r.Version == nil
+}
+
 func ptr[T any](v T) *T { return &v }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }

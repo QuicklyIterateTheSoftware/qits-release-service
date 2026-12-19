@@ -28,8 +28,9 @@ func TestOpenSupersedesRedPublishFailedRelease(t *testing.T) {
 	forceDue(t, s, first.ID)
 	pass(t, s)
 	red := get(t, s, first.ID)
-	if red.State != requests.Released || text(red.Release.PublishState) != requests.PhaseFailed {
-		t.Fatalf("first failed publish: %s %+v", red.State, red.Release)
+	if red.State != requests.Failed || red.Version == nil || red.AttemptFinishedAt == nil ||
+		red.Timing.ActiveStartedAt != nil || text(red.Release.PublishState) != requests.PhaseFailed {
+		t.Fatalf("first failed publish: %s ver=%v fin=%v live=%v %+v", red.State, red.Version, red.AttemptFinishedAt, red.Timing.ActiveStartedAt, red.Release)
 	}
 	if !strings.Contains(text(red.Queue.Reason), "publish failed") {
 		t.Fatalf("queue reason should name publish failure: %q", text(red.Queue.Reason))
@@ -59,7 +60,7 @@ func TestOpenSupersedesRedPublishFailedRelease(t *testing.T) {
 			obsoleteEvents = append(obsoleteEvents, p.PreviousState+">"+p.State)
 		}
 	}
-	if !slices.Equal(obsoleteEvents, []string{requests.Released + ">" + requests.Obsolete}) {
+	if !slices.Equal(obsoleteEvents, []string{requests.Failed + ">" + requests.Obsolete}) {
 		t.Fatalf("obsolete events: %v", obsoleteEvents)
 	}
 
@@ -93,7 +94,9 @@ func TestRedDeployFailedReleaseIsSuperseded(t *testing.T) {
 		deployed(t, s, requests.NameDeploymentFailed, map[string]any{
 			"applicationName": "qits-ci", "version": ver, "status": "FAILED", "detail": "crashloop",
 		})
-		if got := get(t, s, first.ID); got.State != requests.Released || text(got.Release.DeployState) != requests.PhaseFailed ||
+		if got := get(t, s, first.ID); got.State != requests.Failed || got.Version == nil ||
+			got.AttemptFinishedAt == nil || got.Timing.ActiveStartedAt != nil ||
+			text(got.Release.DeployState) != requests.PhaseFailed ||
 			!strings.Contains(text(got.Queue.Reason), "deploy failed") {
 			t.Fatalf("first failed deploy: %s %q %+v", got.State, text(got.Queue.Reason), got.Release)
 		}
@@ -281,5 +284,66 @@ func TestInFlightReleasedTagIsImplicitSource(t *testing.T) {
 		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].RequestID) != second.ID {
 			t.Fatalf("branch %s not LIVE on successor: %+v", b, d.Deliveries)
 		}
+	}
+}
+
+// A post-tag FAILED request (state == FAILED, version != nil) is not open for
+// gathering branches, moving sources, setting deploy holds, or refolding on
+// pushes — but it can be rerun back to RELEASED (and finalize) or withdrawn
+// by a person.
+func TestPostTagFailedRequestDoesNotGatherOrRefold(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	b := branch(gh, "ticket/qits-50")
+	first := open(t, s, b).Request
+	verdict(t, s, first, requests.VerdictGreen, "")
+	evaluate(t, s, first)
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "stage artifacts failed"}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+
+	failed := get(t, s, first.ID)
+	if failed.State != requests.Failed || failed.Version == nil || failed.AttemptFinishedAt == nil || failed.Timing.ActiveStartedAt != nil {
+		t.Fatalf("expected post-tag FAILED: state=%s ver=%v fin=%v live=%v", failed.State, failed.Version, failed.AttemptFinishedAt, failed.Timing.ActiveStartedAt)
+	}
+	foldSha := text(failed.MergedSha)
+
+	// Join, SetSourcePriority, and SetDeployHold are refused on a post-tag FAILED request.
+	other := branch(gh, "ticket/qits-51")
+	if _, err := s.Join(ctx, repo, first.ID, other, "", system); err == nil {
+		t.Fatalf("expected Join on post-tag FAILED request to fail")
+	}
+	if _, err := s.SetPriority(ctx, repo, first.ID, b, "HIGH", system); err == nil {
+		t.Fatalf("expected SetPriority on post-tag FAILED request to fail")
+	}
+	yes := true
+	if _, err := s.SetDeployHold(ctx, repo, first.ID, &yes, "hold", system); err == nil {
+		t.Fatalf("expected SetDeployHold on post-tag FAILED request to fail")
+	}
+
+	// Pushing to the branch must NOT refold the tagged FAILED request.
+	gh.Push(repo, b)
+	if err := s.BranchMoved(ctx, repo, b); err != nil {
+		t.Fatal(err)
+	}
+	s.FoldOwed(ctx)
+	still := get(t, s, first.ID)
+	if still.State != requests.Failed || text(still.MergedSha) != foldSha {
+		t.Fatalf("post-tag FAILED request refolded on push: state=%s sha=%s (want %s)", still.State, text(still.MergedSha), foldSha)
+	}
+
+	// Rerunning PUBLISH moves it back to RELEASED and lets it finalize.
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published"}
+	resumed, err := s.RerunPublish(ctx, repo, first.ID, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.State != requests.Released || resumed.AttemptFinishedAt != nil {
+		t.Fatalf("after RerunPublish: state=%s fin=%v", resumed.State, resumed.AttemptFinishedAt)
+	}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+	if fin := get(t, s, first.ID); fin.State != requests.Finalized {
+		t.Fatalf("expected FINALIZED after publish rerun: %s %q", fin.State, text(fin.Detail))
 	}
 }

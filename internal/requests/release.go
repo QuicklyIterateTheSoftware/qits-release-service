@@ -808,7 +808,7 @@ func (s *Service) liveRedDeployments(ctx context.Context, repoID, exceptID strin
 	}
 	var red map[string]string
 	for _, other := range others {
-		if other.State != Released {
+		if other.State != Released && !taggedFailed(other) {
 			continue
 		}
 		rel, err := currentRelease(ctx, q, other)
@@ -848,13 +848,17 @@ func (s *Service) classifySiblings(ctx context.Context, q *store.Queries, repoID
 	var inFlight []store.ReleaseRequest
 	var red []redSibling
 	for _, other := range others {
-		if other.State != Released {
+		if other.State != Released && !taggedFailed(other) {
 			inFlight = append(inFlight, other)
 			continue
 		}
 		rel, err := currentRelease(ctx, q, other)
 		if errors.Is(err, pgx.ErrNoRows) {
-			inFlight = append(inFlight, other)
+			if taggedFailed(other) {
+				red = append(red, redSibling{req: other, why: "the release failed"})
+			} else {
+				inFlight = append(inFlight, other)
+			}
 			continue
 		}
 		if err != nil {
@@ -863,6 +867,9 @@ func (s *Service) classifySiblings(ctx context.Context, q *store.Queries, repoID
 		why := redReleaseReason(rel)
 		if why == "" && rel.Stage == StageDeploying && text(rel.DeployState) != PhasePassed {
 			why = liveRed[other.ID]
+		}
+		if why == "" && taggedFailed(other) {
+			why = "the release of " + rel.Version + " failed"
 		}
 		if why != "" {
 			rCopy := rel
@@ -1283,6 +1290,11 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))
 	switch out.State {
 	case PhasePassed:
+		if taggedFailed(r) {
+			if err := s.resumePostTag(ctx, r); err != nil {
+				return err
+			}
+		}
 		deployments, deploys, err := s.deploys(ctx, r, rel)
 		if err != nil {
 			rel.Detail, rel.DueAt = ptr(clip("The githost did not answer whether the tag deploys: "+err.Error())), ptr(now().Add(releaseRetry))
@@ -1302,25 +1314,102 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		s.announceSoftware(ctx, r, rel, out.Published)
 		return nil
 	case PhaseFailed:
-		rel.Detail = ptr(clip("The publish phase failed: " + out.Detail))
+		detail := clip("The publish phase failed: " + out.Detail)
+		rel.Detail = ptr(detail)
 		rel.DueAt = ptr(now().Add(releaseRetry))
 		if wasFailed {
 			// Keep UpdatedAt frozen at the original failure instant while
 			// pacing DueAt so the row does not churn every pass.
-			return s.saveReleaseAt(ctx, s.queries(), from, rel, rel.UpdatedAt)
+			if err := s.saveReleaseAt(ctx, s.queries(), from, rel, rel.UpdatedAt); err != nil {
+				return err
+			}
+		} else {
+			if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
+				return err
+			}
 		}
-		if err := s.saveRelease(ctx, s.queries(), from, rel); err != nil {
-			return err
+		if r.State == Released {
+			if err := s.failPostTag(ctx, r, detail, false); err != nil {
+				return err
+			}
+			s.Kick()
 		}
-		s.recordDeliveryGateFailure(ctx, r, rel.Tag, DeliveryFailurePublish)
-		s.Kick()
 		return nil
 	case PhaseBlocked:
+		if taggedFailed(r) {
+			if err := s.resumePostTag(ctx, r); err != nil {
+				return err
+			}
+		}
 		rel.Stage, rel.Detail, rel.DueAt = StagePublishing, ptr(clip("The publish phase is blocked: "+out.Detail)), ptr(now().Add(releaseRetry))
 	default:
+		if taggedFailed(r) {
+			if err := s.resumePostTag(ctx, r); err != nil {
+				return err
+			}
+		}
 		rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
 	}
 	return s.saveRelease(ctx, s.queries(), from, rel)
+}
+
+// failPostTag moves a RELEASED request whose publish or deploy failed to
+// FAILED (keeping its version and release row intact so a rerun or a successor
+// superseding it as OBSOLETE can proceed, while stopping the live timer and
+// marking the request failed in the UI).
+func (s *Service) failPostTag(ctx context.Context, r store.ReleaseRequest, detail string, retryable bool) error {
+	var box outbox
+	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if cur.State != Released {
+			return nil
+		}
+		if retryable && !cur.Retryable {
+			if err := s.setRequestRelease(ctx, q, cur, cur.Version, true); err != nil {
+				return err
+			}
+		}
+		after := cur
+		after.State, after.Detail, after.Retryable = Failed, ptr(clip(detail)), retryable
+		return s.moveState(ctx, q, cur, after, &box)
+	})
+	if err != nil {
+		return err
+	}
+	box.send(ctx)
+	return nil
+}
+
+// resumePostTag moves a post-tag FAILED request back to RELEASED when its
+// publish or deploy phase resumes or passes (e.g. after a step rerun or a
+// subsequent DeploymentActive).
+func (s *Service) resumePostTag(ctx context.Context, r store.ReleaseRequest) error {
+	var box outbox
+	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !taggedFailed(cur) {
+			return nil
+		}
+		if cur.Retryable {
+			if err := s.setRequestRelease(ctx, q, cur, cur.Version, false); err != nil {
+				return err
+			}
+		}
+		after := cur
+		after.State, after.Detail, after.Retryable = Released, nil, false
+		return s.moveState(ctx, q, cur, after, &box)
+	})
+	if err != nil {
+		return err
+	}
+	box.send(ctx)
+	return nil
 }
 
 // announceSoftware publishes SoftwareRelease once per artifact the release
@@ -1362,16 +1451,23 @@ func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store
 }
 
 // deploying moves a release whose deployment verdict came in: LIVE merges
-// it into main; FAILED leaves it RELEASED with the reason, retryable by a
-// DEPLOY rerun (Java).
+// it into main; FAILED moves the request to FAILED (retryable by a DEPLOY
+// rerun or superseded by a successor).
 func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	if rel.DeployState == nil || *rel.DeployState != PhasePassed {
-		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && !r.Retryable && r.State == Released {
-			// The request stays RELEASED with the reason; a DEPLOY rerun
-			// is the way on (Java).
-			return s.setRequestRelease(ctx, s.queries(), r, r.Version, true)
+		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && r.State == Released {
+			why := "The deployment failed"
+			if rel.DeployDetail != nil && *rel.DeployDetail != "" {
+				why += ": " + *rel.DeployDetail
+			}
+			return s.failPostTag(ctx, r, why, true)
 		}
 		return nil
+	}
+	if taggedFailed(r) {
+		if err := s.resumePostTag(ctx, r); err != nil {
+			return err
+		}
 	}
 	from := rel.Stage
 	rel.Stage = StageMerging

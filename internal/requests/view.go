@@ -576,7 +576,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 			// Show unfinalized released tags right after main on open requests,
 			// matching fold order (Java ReleaseRequests.implicitFor).
-			if i == 0 && open(r.State) {
+			if i == 0 && isOpen(r) {
 				for _, t := range tags {
 					if t.RequestID == r.ID || t.Tag == "" {
 						continue
@@ -595,7 +595,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		}
 		v.FeatureFreeze = FreezeView{
 			Features: features, Threshold: f.Threshold, Source: f.Source,
-			Frozen: r.QueuedBehind == nil && open(r.State) && r.State != Queued && f.freezes(features),
+			Frozen: r.QueuedBehind == nil && isOpen(r) && r.State != Queued && f.freezes(features),
 		}
 		for _, m := range moves {
 			if m.FromRequest == r.ID || m.ToRequest == r.ID {

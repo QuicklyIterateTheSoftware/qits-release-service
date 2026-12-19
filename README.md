@@ -365,8 +365,10 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   whose `git_refs` lists a tag; the Java flow tags the same `YYYY.MDD.HMMSS` names in the same
   repositories. So a name may be taken ahead of this service; it then stamps a new version. Once a
   tag is ours, the
-  release only goes forward (Java): a row at `TAGGED` or later is never failed, and a failed
-  publish or deployment keeps the request `RELEASED` for a rerun. The merge into main is safe to
+  release only goes forward (Java): a release row at `TAGGED` or later is never failed, while a
+  failed publish or deployment moves the request itself to `FAILED` (keeping its version and release
+  row, stopping its live timer) until a rerun moves it back to `RELEASED` or a successor supersedes
+  it as `OBSOLETE`. The merge into main is safe to
   ask twice (a commit main holds merges as unchanged).
 - **The publish gate.** A release with artifacts asks the publish phase (`requests.PublishPhase`,
   the standing checkout: [the publish phase](docs/release-dsl.md#the-publish-phase)). It is
@@ -386,7 +388,7 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   conditional on application, tag and a verdict that is not `PASSED`. After a live verdict nothing
   counts; one for another version or with no version changes nothing. The environment is not bound:
   the release names none, and Java's rule stands (any environment counts, the first one wins). Active lets the next release pass merge the
-  tag into main; failed keeps the request `RELEASED`, `retryable`, with `<status>: <first line of
+  tag into main; failed moves the request to `FAILED`, `retryable`, with `<status>: <first line of
   detail>`. A variant's verdict is not read (Java also waits for every declared variant). Any
   environment counts, as in Java. The bus does not bind an event's `publisher` to who sent it
   (qits-events takes `PUT` from `qits:system` and `POST` from admins and desks, and the publisher

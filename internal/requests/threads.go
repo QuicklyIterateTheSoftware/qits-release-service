@@ -183,7 +183,7 @@ func (s *Service) StartThread(ctx context.Context, repoID, ref, body string, anc
 		if err != nil {
 			return err
 		}
-		if !open(cur.State) {
+		if !isOpen(cur) {
 			return s.closed(ctx, q, cur, "only an open request takes a new review thread")
 		}
 		if at != nil && (cur.MergedSha == nil || *cur.MergedSha != sha) {
@@ -230,7 +230,7 @@ func (s *Service) Reply(ctx context.Context, repoID, ref, threadID, body string,
 		if err != nil {
 			return err
 		}
-		if !open(cur.State) {
+		if !isOpen(cur) {
 			return s.closed(ctx, q, cur, "only an open request takes a reply on a review thread")
 		}
 		if t, err = q.GetThread(ctx, t.ID); err != nil {

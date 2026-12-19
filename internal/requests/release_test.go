@@ -130,7 +130,8 @@ func (p publishing) Publish(context.Context, store.ReleaseRequest, store.Release
 
 // A release with artifacts waits in its publish phase; once published, a
 // tag that declares a deployment waits for its verdict, and a failed
-// publish keeps the request RELEASED with the reason.
+// publish moves the request to FAILED (keeping its version and stopping
+// its timer) until publish resumes or a successor supersedes it.
 func TestReleasePublishAndDeployGates(t *testing.T) {
 	env, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
@@ -143,13 +144,15 @@ func TestReleasePublishAndDeployGates(t *testing.T) {
 	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
 	forceDue(t, s, v.ID)
 	pass(t, s)
-	if got = get(t, s, v.ID); got.State != requests.Released || !strings.Contains(text(got.Release.Detail), "the jar's version") {
-		t.Fatalf("%s %+v", got.State, got.Release)
+	if got = get(t, s, v.ID); got.State != requests.Failed || got.Version == nil ||
+		got.AttemptFinishedAt == nil || got.Timing.ActiveStartedAt != nil || got.ReleaseSeconds == nil ||
+		!strings.Contains(text(got.Release.Detail), "the jar's version") {
+		t.Fatalf("%s ver=%v fin=%v live=%v secs=%v %+v", got.State, got.Version, got.AttemptFinishedAt, got.Timing.ActiveStartedAt, got.ReleaseSeconds, got.Release)
 	}
 	s.Publish = publishing{state: requests.PhaseBlocked, detail: "docker qits/x: an image is built by the platform's build lease"}
 	forceDue(t, s, v.ID)
 	pass(t, s)
-	if got = get(t, s, v.ID); got.Release.Stage != requests.StagePublishing || text(got.Release.PublishState) != requests.PhaseBlocked ||
+	if got = get(t, s, v.ID); got.State != requests.Released || got.Release.Stage != requests.StagePublishing || text(got.Release.PublishState) != requests.PhaseBlocked ||
 		!strings.Contains(text(got.Release.Detail), "The publish phase is blocked: docker qits/x") {
 		t.Fatalf("%s %+v", got.State, got.Release)
 	}

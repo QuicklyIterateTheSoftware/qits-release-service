@@ -216,7 +216,9 @@ func (q *Queries) ListEarlierPublishedReleases(ctx context.Context, arg ListEarl
 
 const listInFlightReleasesOfRepository = `-- name: ListInFlightReleasesOfRepository :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by from release_request r where r.repo_id = $1 and r.id <> $2
-  and (r.state = 'RELEASED' or exists (select 1 from release_release rr
+  and (r.state = 'RELEASED'
+       or (r.state = 'FAILED' and r.version is not null)
+       or exists (select 1 from release_release rr
        where rr.request_id = r.id and rr.fold_sha = r.merged_sha and rr.stage = 'CUTTING'))
 order by r.created_at
 `
@@ -226,8 +228,8 @@ type ListInFlightReleasesOfRepositoryParams struct {
 	ID     string
 }
 
-// The other requests of a repository whose release is under way: RELEASED
-// and not finalized (Java inFlightReleasesOf), or cutting its tag.
+// The other requests of a repository whose release is under way or failed
+// after cutting its tag (RELEASED, post-tag FAILED, or cutting its tag).
 func (q *Queries) ListInFlightReleasesOfRepository(ctx context.Context, arg ListInFlightReleasesOfRepositoryParams) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, listInFlightReleasesOfRepository, arg.RepoID, arg.ID)
 	if err != nil {
@@ -855,7 +857,7 @@ update release_request
 set state = 'OBSOLETE', superseded_by = $2, detail = $3, retryable = false,
     updated_at = $4, attempt_finished_at = coalesce(attempt_finished_at, $4),
     state_since = $4, stalled_at = null
-where id = $1 and state = 'RELEASED'
+where id = $1 and (state = 'RELEASED' or (state = 'FAILED' and version is not null))
 `
 
 type SupersedeRequestParams struct {
@@ -865,7 +867,8 @@ type SupersedeRequestParams struct {
 	UpdatedAt    time.Time
 }
 
-// Ends a red RELEASED request as OBSOLETE naming the successor that superseded it.
+// Ends a red RELEASED (or post-tag FAILED) request as OBSOLETE naming the
+// successor that superseded it.
 func (q *Queries) SupersedeRequest(ctx context.Context, arg SupersedeRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, supersedeRequest,
 		arg.ID,

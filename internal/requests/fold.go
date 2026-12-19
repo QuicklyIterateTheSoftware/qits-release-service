@@ -67,7 +67,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if !foldable(r.State) || r.FoldOwedAt == nil {
+	if !isFoldable(r) || r.FoldOwedAt == nil {
 		return false, nil
 	}
 	sources, err := q.ListSources(ctx, id)
@@ -164,7 +164,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if err != nil {
 			return err
 		}
-		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches) || !slices.Equal(implicitTagNames(curRawTags, id), implicitTags)
+		stale := !isFoldable(cur) || !slices.Equal(branchesOf(current, cur.MainBranch), branches) || !slices.Equal(implicitTagNames(curRawTags, id), implicitTags)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
 		heads := headsOf(all, refs, res)
 		after := cur
@@ -316,7 +316,7 @@ func (s *Service) foldUntilSettled(ctx context.Context, id string) {
 			return
 		}
 		r, err := s.queries().GetRequest(ctx, id)
-		if err != nil || r.FoldOwedAt == nil || !foldable(r.State) {
+		if err != nil || r.FoldOwedAt == nil || !isFoldable(r) {
 			return
 		}
 	}

@@ -299,7 +299,7 @@ func attemptStart(attemptStarted time.Time, id string, f timingFacts) time.Time 
 // deploy phase failed, and returns the instant it failed (the failed phase's
 // FinishedAt, else the release row's UpdatedAt).
 func releaseFailedAt(v View) (time.Time, bool) {
-	if v.State != Released || v.Release == nil {
+	if (v.State != Released && v.State != Failed) || v.Release == nil {
 		return time.Time{}, false
 	}
 	var phase string

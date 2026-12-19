@@ -661,7 +661,7 @@ func (q *Queries) ListMovesOf(ctx context.Context, ids []string) ([]ListMovesOfR
 
 const listOwedFolds = `-- name: ListOwedFolds :many
 select id from release_request
-where fold_owed_at is not null and state = any($1::text[])
+where fold_owed_at is not null and state = any($1::text[]) and version is null
 order by fold_owed_at
 limit 100
 `
@@ -868,12 +868,12 @@ func (q *Queries) ListReposWithRequestsInStates(ctx context.Context, states []st
 const listReposWithStrandedQueue = `-- name: ListReposWithStrandedQueue :many
 select distinct w.repo_id from release_request w
 left join release_request b on b.id = w.queued_behind
-where w.state = 'QUEUED' and (b.id is null or not (b.state = any($1::text[])))
+where w.state = 'QUEUED' and (b.id is null or not (b.state = any($1::text[]) and b.version is null))
 order by w.repo_id
 `
 
 // The repositories holding a queued request that waits for nothing: the
-// request it is queued behind is gone or no longer in an open state.
+// request it is queued behind is gone or no longer an unreleased open request.
 func (q *Queries) ListReposWithStrandedQueue(ctx context.Context, openStates []string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listReposWithStrandedQueue, openStates)
 	if err != nil {
@@ -1243,7 +1243,7 @@ func (q *Queries) NextNumber(ctx context.Context, repoID string) (int64, error) 
 const openRequestsOfBranch = `-- name: OpenRequestsOfBranch :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by from release_request r
 join release_request_source s on s.request_id = r.id
-where r.repo_id = $1 and s.branch = $2::text and r.state = any($3::text[])
+where r.repo_id = $1 and s.branch = $2::text and r.state = any($3::text[]) and r.version is null
 order by r.created_at
 `
 
@@ -1253,7 +1253,7 @@ type OpenRequestsOfBranchParams struct {
 	States []string
 }
 
-// The requests in the given states that have the branch as a source.
+// The unreleased requests in the given states that have the branch as a source.
 func (q *Queries) OpenRequestsOfBranch(ctx context.Context, arg OpenRequestsOfBranchParams) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, openRequestsOfBranch, arg.RepoID, arg.Branch, arg.States)
 	if err != nil {
@@ -1342,7 +1342,7 @@ set fold_owed_at = clock_timestamp(),
         then null
         else r.attempt_finished_at
     end
-where r.repo_id = $1 and r.state = any($2::text[])
+where r.repo_id = $1 and r.state = any($2::text[]) and r.version is null
   and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = $3::text)
 returning r.id
 `
@@ -1388,7 +1388,7 @@ set fold_owed_at = clock_timestamp(),
         then null
         else attempt_finished_at
     end
-where repo_id = $1 and id <> $2::text and state = any($3::text[])
+where repo_id = $1 and id <> $2::text and state = any($3::text[]) and version is null
 returning id
 `
 

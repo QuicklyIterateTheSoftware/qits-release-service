@@ -92,7 +92,7 @@ func (s *Service) BranchDeleted(ctx context.Context, repoID, branch string) erro
 		if err != nil {
 			return err
 		}
-		if foldable(r.State) {
+		if isFoldable(r) {
 			if err := q.OweFold(ctx, r.ID); err != nil {
 				return err
 			}

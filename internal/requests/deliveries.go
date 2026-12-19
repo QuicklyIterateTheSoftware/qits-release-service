@@ -241,9 +241,27 @@ func (s *Service) recordDeliveryForState(ctx context.Context, q *store.Queries, 
 			}, box)
 		}
 	case Failed:
+		failure := DeliveryFailureRelease
+		var version *string
+		if r.Version != nil {
+			version = r.Version
+			if strings.Contains(strings.ToLower(text(r.Detail)), "deployment") {
+				failure = DeliveryFailureDeployment
+			} else {
+				failure = DeliveryFailurePublish
+			}
+		}
 		for _, src := range sources {
+			if !trackedBranch(src.Branch, r.MainBranch) {
+				continue
+			}
+			if r.Version != nil {
+				if prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: r.RepoID, Branch: src.Branch}); err == nil && prev.RequestID != nil && *prev.RequestID != r.ID {
+					continue
+				}
+			}
 			s.recordDelivery(ctx, q, r, deliveryUpdate{
-				Branch: src.Branch, Step: DeliveryFailed, FoldSha: r.MergedSha, Failure: ptr(DeliveryFailureRelease), At: at,
+				Branch: src.Branch, Step: DeliveryFailed, FoldSha: r.MergedSha, Failure: ptr(failure), Version: version, At: at,
 			}, box)
 		}
 	case Pending, Folded, Ready:

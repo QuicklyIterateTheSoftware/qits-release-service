@@ -52,8 +52,11 @@ func TestTheDeployRerun(t *testing.T) {
 	_, err = s.RerunPublish(ctx, repo, v.ID, sysCaller)
 	conflict(t, err, "past its publish phase")
 	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "FAILED"})
+	if failed := get(t, s, v.ID); failed.State != requests.Failed || !failed.Retryable || failed.AttemptFinishedAt == nil {
+		t.Fatalf("deploy failed state: %s retryable=%v fin=%v", failed.State, failed.Retryable, failed.AttemptFinishedAt)
+	}
 	got, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller)
-	if err != nil || text(got.Release.DeployState) != requests.PhasePending || got.Retryable {
+	if err != nil || got.State != requests.Released || text(got.Release.DeployState) != requests.PhasePending || got.Retryable {
 		t.Fatalf("%+v %v", got, err)
 	}
 	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
@@ -152,9 +155,12 @@ func TestThePublishRerun(t *testing.T) {
 	p := &republishing{publishing: publishing{state: requests.PhaseFailed, detail: "the store refused"}}
 	s.Publish = p
 	v := toReady(t, s, gh)
+	if failed := get(t, s, v.ID); failed.State != requests.Failed || failed.AttemptFinishedAt == nil {
+		t.Fatalf("publish failed state: %s fin=%v", failed.State, failed.AttemptFinishedAt)
+	}
 	got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
-	if err != nil || len(p.again) != 1 || text(got.Release.PublishState) != requests.PhasePending {
-		t.Fatalf("%+v %v %v", got.Release, err, p.again)
+	if err != nil || got.State != requests.Released || len(p.again) != 1 || text(got.Release.PublishState) != requests.PhasePending {
+		t.Fatalf("%s %+v %v %v", got.State, got.Release, err, p.again)
 	}
 	if _, err := s.RerunPublish(ctx, repo, v.ID, sysCaller); err != nil || len(p.again) != 1 {
 		t.Fatal("a pending phase ran again", err)

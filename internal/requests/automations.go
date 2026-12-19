@@ -261,7 +261,7 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	if _, ok := automations.KindOf(kind); !ok {
 		return "", refuse(http.StatusNotFound, "No automation kind %s.", kind)
 	}
-	if !slices.Contains(OpenStates, r.State) {
+	if !isOpen(r) {
 		return "", refuse(http.StatusConflict, "Release request %s is %s; an automation runs only on an open request.", r.QualifiedID, r.State)
 	}
 	if r.MergedSha == nil {
@@ -302,7 +302,7 @@ func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string
 		return View{}, refuse(http.StatusBadRequest, "A waiver names the fold (foldSha) and the reason.")
 	}
 	switch {
-	case r.State == Ready || !slices.Contains(OpenStates, r.State):
+	case r.State == Ready || !isOpen(r):
 		return View{}, refuse(http.StatusConflict, "Release request %s is %s; there is no automations gate left to waive.", r.QualifiedID, r.State)
 	case r.MergedSha == nil:
 		return View{}, refuse(http.StatusConflict, "Release request %s has no fold yet; there is nothing to waive.", r.QualifiedID)

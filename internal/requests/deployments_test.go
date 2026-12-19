@@ -67,13 +67,13 @@ func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 		t.Fatalf("%+v", got.Release)
 	}
 	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "ROLLED_BACK", "detail": "health check failed\nmore"})
-	if got = get(t, s, v.ID); got.State != requests.Released || !got.Retryable || text(got.Release.DeployDetail) != "ROLLED_BACK: health check failed" {
-		t.Fatalf("%s %v %+v", got.State, got.Retryable, got.Release)
+	if got = get(t, s, v.ID); got.State != requests.Failed || !got.Retryable || got.AttemptFinishedAt == nil || got.Timing.ActiveStartedAt != nil || text(got.Release.DeployDetail) != "ROLLED_BACK: health check failed" {
+		t.Fatalf("%s %v fin=%v live=%v %+v", got.State, got.Retryable, got.AttemptFinishedAt, got.Timing.ActiveStartedAt, got.Release)
 	}
 	// Java's rule (ReleaseFinalization.java:474-481): a failure counts
 	// while nothing went live, so a second one replaces the first.
 	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "FAILED", "detail": "again"})
-	if got = get(t, s, v.ID); got.State != requests.Released || text(got.Release.DeployDetail) != "FAILED: again" {
+	if got = get(t, s, v.ID); got.State != requests.Failed || text(got.Release.DeployDetail) != "FAILED: again" {
 		t.Fatalf("%s %+v", got.State, got.Release)
 	}
 	// Java's rule (ReleaseFinalization.java:378-393, qits-1690): a redeploy
@@ -193,12 +193,12 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 		t.Fatalf("a pass that changed nothing churned: %s -> %s", got.UpdatedAt, again.UpdatedAt)
 	}
 
-	// The holder's publish fails: it is now red, so the waiting READY request
-	// releases past it, clears its hold detail, and marks the red holder OBSOLETE.
+	// The holder's publish fails: it moves to FAILED (red), so the waiting READY
+	// request releases past it, clears its hold detail, and marks the red holder OBSOLETE.
 	s.Publish = publishing{state: requests.PhaseFailed, detail: "the jar's version is not the stamp"}
 	forceDue(t, s, first.ID)
 	pass(t, s)
-	if h := get(t, s, first.ID); h.State != requests.Released || text(h.Release.PublishState) != requests.PhaseFailed {
+	if h := get(t, s, first.ID); h.State != requests.Failed || text(h.Release.PublishState) != requests.PhaseFailed {
 		t.Fatalf("first publish: %s %+v", h.State, h.Release)
 	}
 	s.Publish = nil

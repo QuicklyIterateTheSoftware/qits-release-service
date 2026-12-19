@@ -60,10 +60,10 @@ select * from release_request where queued_behind = $1 and state = any(@states::
 
 -- name: ListReposWithStrandedQueue :many
 -- The repositories holding a queued request that waits for nothing: the
--- request it is queued behind is gone or no longer in an open state.
+-- request it is queued behind is gone or no longer an unreleased open request.
 select distinct w.repo_id from release_request w
 left join release_request b on b.id = w.queued_behind
-where w.state = 'QUEUED' and (b.id is null or not (b.state = any(@open_states::text[])))
+where w.state = 'QUEUED' and (b.id is null or not (b.state = any(@open_states::text[]) and b.version is null))
 order by w.repo_id;
 
 -- name: ListReposWithRequestsInStates :many
@@ -108,7 +108,7 @@ set fold_owed_at = clock_timestamp(),
         then null
         else r.attempt_finished_at
     end
-where r.repo_id = $1 and r.state = any(@states::text[])
+where r.repo_id = $1 and r.state = any(@states::text[]) and r.version is null
   and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = @branch::text)
 returning r.id;
 
@@ -127,7 +127,7 @@ set fold_owed_at = clock_timestamp(),
         then null
         else attempt_finished_at
     end
-where repo_id = $1 and id <> @except_id::text and state = any(@states::text[])
+where repo_id = $1 and id <> @except_id::text and state = any(@states::text[]) and version is null
 returning id;
 
 -- name: RestartAttemptIfFinished :exec
@@ -140,7 +140,7 @@ where id = $1
 
 -- name: ListOwedFolds :many
 select id from release_request
-where fold_owed_at is not null and state = any(@states::text[])
+where fold_owed_at is not null and state = any(@states::text[]) and version is null
 order by fold_owed_at
 limit 100;
 
@@ -175,10 +175,10 @@ update release_request_source set priority = $3 where request_id = $1 and branch
 update release_request_source set head_sha = $3 where request_id = $1 and branch = $2;
 
 -- name: OpenRequestsOfBranch :many
--- The requests in the given states that have the branch as a source.
+-- The unreleased requests in the given states that have the branch as a source.
 select r.* from release_request r
 join release_request_source s on s.request_id = r.id
-where r.repo_id = $1 and s.branch = @branch::text and r.state = any(@states::text[])
+where r.repo_id = $1 and s.branch = @branch::text and r.state = any(@states::text[]) and r.version is null
 order by r.created_at;
 
 -- name: CountFeatures :one
