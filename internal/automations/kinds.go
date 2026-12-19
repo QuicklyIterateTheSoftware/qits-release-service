@@ -51,6 +51,14 @@ type Kind struct {
 	// fold it is owed, so its output is committed before QA checks it
 	// (pacts-go: a library bump's re-recorded pacts, qits-3737).
 	RunsWhenChecked bool
+	// GoldenMasterBumps: a QA-checked kind that is still owed a run at every
+	// fold of a request whose dependency bump moves a golden-masters package
+	// (qits-4211). The pages render the golden masters, so a bump changes
+	// what they show, and QA's check cannot tell: it requires a reference
+	// for every rendered screenshot, never the same pixels (qits-4053).
+	// Deferred, the bump shipped with the old baselines (qlana-rr-73), and
+	// every later request showed the change as its own.
+	GoldenMasterBumps bool
 	// Admits are the approval roles its changed output needs; none: no
 	// approval.
 	Admits []string
@@ -125,7 +133,7 @@ var Kinds = []Kind{
 		Name: "screenshot-baselines", Label: "Screenshot baselines", Stage: StageDerived,
 		Paths: []string{"**/__screenshots__/**", "**/testing/browser/renderer.txt", "**/testing/browser/routes.json",
 			"**/testing/browser/freezes/**"},
-		CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
+		CheckedByQA: true, GoldenMasterBumps: true, Admits: []string{admitAgent, admitPerson},
 		// npm ci and a headless browser rendering every spec.
 		MemoryMB: 6000, TimeoutSeconds: 1800, QitsCli: true, Script: script("screenshot-baselines"),
 	},

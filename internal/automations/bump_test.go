@@ -1486,3 +1486,82 @@ func TestAReaskAtADecidedFoldRestartsTheCount(t *testing.T) {
 		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 }
+
+// screenshotLanding is qits-landing-app with its screenshot specs: the
+// bump, golden-recordings-npm and screenshot-baselines apply.
+func screenshotLanding(release string) map[string]string {
+	files := landing("1.0.0", release)
+	files["package.json"] = fmt.Sprintf(`{"scripts":{"test:browser":"vitest"},"dependencies":{"@qits/release-golden-masters":%q,"@qits/angular":"1.0.0"}}`, release)
+	files["src/testing/browser/renderer.txt"] = "chromium"
+	return files
+}
+
+// qlana-rr-73 (qits-4211): qits-maintenance bumped four golden masters onto
+// the request, golden-recordings-npm re-recorded the pacts, and the
+// screenshot baselines stayed deferred to QA, whose check asks only that
+// every rendered screenshot has a reference. The request shipped main with
+// the old baselines, and every later request showed the pages the golden
+// masters changed as its own change. A bump that moves a golden master owes
+// the baselines a run, in the same request, after the bump's commit.
+func TestAGoldenMasterBumpOwesTheScreenshotBaselines(t *testing.T) {
+	rel := chg(EcoNpm, "package.json", "@qits/release-golden-masters", "1.0.0", "1.1.0", "")
+	w := bumpWorld(t, screenshotLanding("1.0.0"), rel)
+	w.run.checked = []string{"screenshot-baselines"}
+	w.pass()
+	// The bump runs first; the baselines wait for it, not for QA.
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["screenshot-baselines"] != Waiting {
+		t.Fatalf("%v", got)
+	}
+	bumpPaths := []string{"package-lock.json", "package.json"}
+	bumped, baselines := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	w.commits("dependency-bump", sha1Fold, bumped, bumpPaths...)
+	w.foldOutput(sha1Fold, "dependency-bump", bumped, screenshotLanding("1.1.0"), bumpPaths...)
+	a := w.row(bumped, "screenshot-baselines")
+	if a.State != Running || a.Trigger != triggerFold {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	// Its commit rides in the request: the fold that takes it in carries it.
+	ref := ".baselines/src/app/__screenshots__/a.png.ref"
+	w.commits("screenshot-baselines", bumped, baselines, ref)
+	w.foldOutput(bumped, "screenshot-baselines", baselines, screenshotLanding("1.1.0"), ref)
+	if got := w.states(baselines); got["screenshot-baselines"] != Fresh || got["dependency-bump"] != Fresh {
+		t.Fatalf("%v", got)
+	}
+	// A source joins and the fold is made again without the baselines: the
+	// bump still moves the golden masters, so they are rendered again.
+	runs := w.run.runs["screenshot-baselines"]
+	s4 := strings.Repeat("4", 40)
+	w.fold(s4, screenshotLanding("1.1.0"), "src/app.ts", ref)
+	if got := w.states(s4)["screenshot-baselines"]; got != Running || w.run.runs["screenshot-baselines"] != runs+1 {
+		t.Fatalf("%s, %d runs", got, w.run.runs["screenshot-baselines"])
+	}
+}
+
+// A bump that moves no golden master leaves the baselines to QA: deferred,
+// as a request without a bump.
+func TestABumpWithoutGoldenMastersLeavesTheBaselinesDeferred(t *testing.T) {
+	w := bumpWorld(t, screenshotLanding("1.0.0"), chg(EcoNpm, "package.json", "@qits/angular", "1.0.0", "1.1.0", ""))
+	w.run.checked = []string{"screenshot-baselines"}
+	w.pass()
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["screenshot-baselines"] != Deferred {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestGoldenMasters(t *testing.T) {
+	ask, _ := json.Marshal([]Change{
+		chg(EcoNpm, "package.json", "@qits/system-golden-masters", "1", "2", ""),
+		chg(EcoNpm, "package.json", "@angular/core", "1", "2", ""),
+		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-idp-service-golden-masters", "1", "2", ""),
+		chg(EcoNpm, "a/package.json", "@qits/system-golden-masters", "1", "2", ""),
+		chg(EcoNpm, "package.json", "@qits/golden-masters-tools", "1", "2", ""),
+	})
+	got := goldenMasters(ask)
+	want := []string{"@qits/system-golden-masters", "eu.wohlben.qits:qits-idp-service-golden-masters"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%v", got)
+	}
+	if goldenMasters(nil) != nil || goldenMasters([]byte(`{"a":1}`)) != nil {
+		t.Fatal("no list is no golden master")
+	}
+}

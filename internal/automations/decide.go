@@ -459,6 +459,13 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			carried = s.carries(ctx, q, r, prev.Sha, sha, kind, changed, union(kind.Stage == StageDerived), facts.paths(kind), facts.bump)
 		}
 		deferred := ok && kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name)
+		if deferred && kind.GoldenMasterBumps {
+			if names := goldenMasters(facts.bump); len(names) > 0 {
+				deferred = false
+				detail = "owed a run at this fold: the request's dependency bump moves golden masters (" + strings.Join(names, ", ") +
+					"), which its output renders, and QA's check does not see a changed rendering"
+			}
+		}
 		trigger, asked := triggerFold, false
 		if deferred && prev.Sha != "" {
 			if asked, err = askedAt(ctx, q, r, prev.Sha, k); err != nil {
@@ -526,6 +533,28 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		return nil, nil, err
 	}
 	return written, ended, nil
+}
+
+// goldenMasterSuffix ends every golden-masters package's name: npm
+// @qits/<app>-golden-masters, maven eu.wohlben.qits:<repository>-golden-masters
+// (publish.contractCoordinate).
+const goldenMasterSuffix = "-golden-masters"
+
+// goldenMasters are the golden-masters packages a bump ask moves, sorted
+// and once each; none when the ask is no change list.
+func goldenMasters(ask []byte) []string {
+	var changes []Change
+	if len(ask) == 0 || json.Unmarshal(ask, &changes) != nil {
+		return nil
+	}
+	var names []string
+	for _, c := range changes {
+		if strings.HasSuffix(c.Name, goldenMasterSuffix) && !slices.Contains(names, c.Name) {
+			names = append(names, c.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // askedAt says whether kind k, one QA checks, was asked for at the fold
