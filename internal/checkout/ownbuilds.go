@@ -400,7 +400,7 @@ func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) 
 		if cid == "" {
 			return ref, false, nil
 		}
-		e, err := p.t.State(ctx, cid, ref)
+		e, err := p.state(ctx, cid, ref)
 		switch {
 		case errors.Is(err, target.ErrNotFound):
 			return ref, false, nil
@@ -636,7 +636,7 @@ func (p *pipeline) ownRunning(ctx context.Context, containerID, requestID string
 		if known || waits {
 			continue
 		}
-		e, err := p.t.State(ctx, containerID, ref)
+		e, err := p.state(ctx, containerID, ref)
 		if errors.Is(err, target.ErrNotFound) {
 			continue
 		}

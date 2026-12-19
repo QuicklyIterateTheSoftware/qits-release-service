@@ -100,6 +100,10 @@ type pipeline struct {
 	// grow, by owner ref.
 	asks  map[string]map[string]bool
 	asked map[string]string
+
+	// states are the commands' states this pass read (states.go,
+	// qits-4220), by container and command; nil outside a pass.
+	states map[string]stateRead
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
@@ -581,6 +585,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		e.MemoryMB = l.MemoryMB
 	}
 	state, err := p.t.Run(ctx, c.ID, e)
+	p.unread(c.ID, l.OwnerRef)
 	if errors.Is(err, target.ErrBusy) {
 		// The target runs as many commands as it may: this one waits.
 		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
@@ -658,7 +663,7 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string, for
 		if known || waits {
 			continue
 		}
-		e, err := p.t.State(ctx, containerID, ref)
+		e, err := p.state(ctx, containerID, ref)
 		if errors.Is(err, target.ErrNotFound) {
 			continue
 		}
@@ -733,7 +738,7 @@ func (p *pipeline) recoverPreparer(ctx context.Context, c target.Container, forc
 		if known || waits {
 			continue
 		}
-		e, err := p.t.State(ctx, c.ID, ref)
+		e, err := p.state(ctx, c.ID, ref)
 		if errors.Is(err, target.ErrNotFound) {
 			continue
 		}
@@ -885,6 +890,7 @@ func (p *pipeline) done(ctx context.Context, containerID, ref string) {
 	}
 	had, ok := p.need[containerID][ref]
 	delete(p.need[containerID], ref)
+	delete(p.states, stateKey(containerID, ref))
 	left := 0
 	for _, mb := range p.need[containerID] {
 		left += mb
@@ -1123,7 +1129,7 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	if err != nil {
 		return system.Lease{}, false, err
 	}
-	e, err := p.t.State(ctx, cid, ref)
+	e, err := p.state(ctx, cid, ref)
 	if errors.Is(err, target.ErrNotFound) {
 		if m := stepOwnerRef.FindStringSubmatch(ref); m != nil {
 			var id int64
