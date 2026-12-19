@@ -3,7 +3,10 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -13,11 +16,23 @@ import (
 // release_request_report (qits-3721).
 const ReportParity = parity.ReportKind
 
+// Introducer names which commit added each operation of a pact file
+// (the githost's findIntroductions). *githost.Client is one; a Githost
+// that is not stores the parity report unattributed.
+type Introducer interface {
+	Introductions(ctx context.Context, repoID, rev, path string) (githost.Introductions, error)
+}
+
+// attributeBudget bounds the githost reads that attribute one report: the
+// report is stored when a step ends, and never waits longer for them.
+const attributeBudget = 20 * time.Second
+
 // keepParityReport stores the report the pact parity check printed in
-// log, the step's whole log, at the step's fold commit. A step that
-// printed none (it declares no mirror, it could not read the fold, or the
-// release tools predate the report) stores nothing; a report that cannot
-// be stored is logged and lost. Neither changes the step's verdict.
+// log, the step's whole log, at the step's fold commit, each entry with
+// the commit that added it (attributeParity). A step that printed none
+// (it declares no mirror, it could not read the fold, or the release
+// tools predate the report) stores nothing; a report that cannot be
+// stored is logged and lost. Neither changes the step's verdict.
 func (s *Service) keepParityReport(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string) {
 	if log == "" {
 		return
@@ -26,6 +41,7 @@ func (s *Service) keepParityReport(ctx context.Context, r store.ReleaseRequest, 
 	if !ok {
 		return
 	}
+	s.attributeParity(ctx, r, run.Sha, &report)
 	payload, err := json.Marshal(report)
 	if err == nil {
 		err = s.queries().PutReport(ctx, store.PutReportParams{RequestID: run.RequestID, Sha: run.Sha, Kind: ReportParity,
@@ -34,4 +50,68 @@ func (s *Service) keepParityReport(ctx context.Context, r store.ReleaseRequest, 
 	if err != nil {
 		s.log().Warn("a parity report was not stored", "request", r.QualifiedID, "step run", run.ID, "error", err)
 	}
+}
+
+// attributeParity names, for each entry of report, the commit that added
+// its interaction to its pact file, and that commit's tickets: one
+// githost read per pact file, of the side that makes the operation where
+// the check read it. The request's own repository is read at sha, the
+// fold; the counterpart at the release the check read it at
+// (CounterpartAt "release <v>"). A read that fails leaves its entries
+// unattributed and is logged; the report is stored either way.
+func (s *Service) attributeParity(ctx context.Context, r store.ReleaseRequest, sha string, report *parity.Report) {
+	in, ok := s.Githost.(Introducer)
+	if !ok || len(report.Entries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, attributeBudget)
+	defer cancel()
+	var counterpartID string
+	for _, pact := range report.Pacts() {
+		var repoID, rev string
+		switch pact.MadeBy {
+		case report.Repository:
+			repoID, rev = r.RepoID, sha
+		case report.Counterpart:
+			version, released := strings.CutPrefix(report.CounterpartAt, "release ")
+			if !released || version == "" {
+				continue
+			}
+			if counterpartID == "" {
+				counterpartID = s.repositoryNamed(ctx, r, report.Counterpart)
+			}
+			repoID, rev = counterpartID, "refs/tags/"+version
+		}
+		if repoID == "" {
+			continue
+		}
+		got, err := in.Introductions(ctx, repoID, rev, pact.Pact)
+		if err != nil {
+			s.log().Warn("a parity report's entries could not be attributed", "request", r.QualifiedID,
+				"repository", pact.MadeBy, "pact", pact.Pact, "rev", rev, "error", err)
+			continue
+		}
+		byOperation := make(map[string]parity.Introduction, len(got.Introductions))
+		for _, i := range got.Introductions {
+			byOperation[i.OperationID] = parity.Introduction{Sha: i.Hash, ShortSha: i.ShortHash, Subject: i.Subject,
+				Author: i.AuthorName, Date: i.Date, Tickets: i.QualifiedIDs}
+		}
+		report.Attribute(pact, byOperation)
+	}
+}
+
+// repositoryNamed is the githost id of the live repository of r's project
+// named name; "" when there is none or the githost does not answer.
+func (s *Service) repositoryNamed(ctx context.Context, r store.ReleaseRequest, name string) string {
+	rows, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+	if err != nil {
+		s.log().Warn("a parity report's counterpart could not be found", "request", r.QualifiedID, "counterpart", name, "error", err)
+		return ""
+	}
+	for _, row := range rows {
+		if !row.Archived && row.Name != nil && *row.Name == name {
+			return row.ID
+		}
+	}
+	return ""
 }

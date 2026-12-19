@@ -815,6 +815,27 @@ components:
           type: string
         pact:
           type: string
+        introduction:
+          $ref: "#/components/schemas/ParityIntroductionDto"
+    ParityIntroductionDto:
+      type: object
+      description: "The commit of madeBy that added the interaction to its pact file, and the tickets its subject names (the githost's findIntroductions, read when the report is stored). Absent when it could not be traced."
+      required: [sha, shortSha, subject, author, date, tickets]
+      properties:
+        sha:
+          type: string
+        shortSha:
+          type: string
+        subject:
+          type: string
+        author:
+          type: string
+        date:
+          type: string
+        tickets:
+          type: array
+          items:
+            type: string
     ParityClosedEntryDto:
       type: object
       required: [provider, operationId, madeBy, lackedBy, status, pact, now]
@@ -834,6 +855,8 @@ components:
           type: string
         pact:
           type: string
+        introduction:
+          $ref: "#/components/schemas/ParityIntroductionDto"
         now:
           type: string
           enum: [matched, ignored]

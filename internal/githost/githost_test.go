@@ -470,3 +470,36 @@ func TestTheRawRead(t *testing.T) {
 		t.Errorf("at the cap: %d %v", len(got), err)
 	}
 }
+
+// The introductions read (qits-3721): the pact file and the revision go as
+// query parameters, and each operation's commit comes back with its work
+// items.
+func TestIntroductions(t *testing.T) {
+	f := &fake{status: 200, body: `{"repositoryId":"r/1","rev":"refs/tags/2026.101.1","commitSha":"abc","path":"pacts/a_b.json",
+		"introductions":[{"operationId":"getThing","hash":"h1","shortHash":"h1","subject":"feat(qits-3): show one thing",
+		"authorName":"a","authorEmail":"a@x","date":"2026-01-01T00:00:00Z","qualifiedIds":["qits-3"]}],
+		"absent":[],"untraced":["listThings"],"truncated":true}`}
+	c := f.client(t)
+	got, err := c.Introductions(ctx, "r/1", "refs/tags/2026.101.1", "pacts/a_b.json")
+	if err != nil || got.CommitSha != "abc" || len(got.Introductions) != 1 || got.Introductions[0].Subject != "feat(qits-3): show one thing" ||
+		len(got.Introductions[0].QualifiedIDs) != 1 || len(got.Untraced) != 1 || !got.Truncated {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if f.seen.URL.EscapedPath() != "/githost/api/repositories/r%2F1/introductions" || f.seen.Method != http.MethodGet ||
+		f.seen.URL.Query().Get("rev") != "refs/tags/2026.101.1" || f.seen.URL.Query().Get("path") != "pacts/a_b.json" ||
+		f.seen.URL.Query().Has("operationId") {
+		t.Errorf("%s %s", f.seen.Method, f.seen.URL)
+	}
+	f.status, f.body = 404, `{"error":"no-such-rev"}`
+	if _, err := c.Introductions(ctx, "r1", "gone", "pacts/a_b.json"); !errors.Is(err, githost.ErrNoSuchRev) {
+		t.Errorf("no such rev: %v", err)
+	}
+	f.body = `{"error":"no-such-path"}`
+	if _, err := c.Introductions(ctx, "r1", "main", "pacts/gone.json"); !errors.Is(err, githost.ErrNotFound) {
+		t.Errorf("no such path: %v", err)
+	}
+	f.status, f.body = 422, `{"error":"not-a-pact"}`
+	if _, err := c.Introductions(ctx, "r1", "main", "README.md"); err == nil || !strings.Contains(err.Error(), "422") {
+		t.Errorf("not a pact: %v", err)
+	}
+}

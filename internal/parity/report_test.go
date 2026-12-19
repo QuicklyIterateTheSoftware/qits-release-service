@@ -77,3 +77,32 @@ func TestTheReportRoundTripsThroughTheLog(t *testing.T) {
 		t.Fatalf("an empty report: %v %+v", ok, got)
 	}
 }
+
+// Attribution (qits-3721): each pact file a report names once, and each
+// entry of that file given the commit that introduced its operation.
+func TestAttributeNamesTheCommitOfEachEntry(t *testing.T) {
+	landingPact, cliPact := PactPath(landingApp, "qits-ci-service"), PactPath(cliRepo, "qits-ci-service")
+	r := Report{Repository: landingApp, Counterpart: cliRepo, Entries: []Entry{
+		{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: landingApp, LackedBy: cliRepo, Status: Unmatched, Pact: landingPact},
+		{Provider: "qits-ci-service", OperationID: "listRuns", MadeBy: landingApp, LackedBy: cliRepo, Status: Ignored, Reason: "r", Pact: landingPact},
+		{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: cliRepo, LackedBy: landingApp, Status: Unmatched, Pact: cliPact},
+	}}
+	want := []PactOf{{MadeBy: landingApp, Pact: landingPact}, {MadeBy: cliRepo, Pact: cliPact}}
+	if got := r.Pacts(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	r.Attribute(want[0], map[string]Introduction{
+		"getRun":   {Sha: "s1", ShortSha: "s1", Subject: "feat(qits-7): show a run", Tickets: []string{"qits-7"}},
+		"retryRun": {Sha: "wrong"},
+	})
+	r.Attribute(want[1], map[string]Introduction{"retryRun": {Sha: "s2", Subject: "a subject naming nothing"}})
+	if in := r.Entries[0].Introduction; in == nil || in.Sha != "s1" || !reflect.DeepEqual(in.Tickets, []string{"qits-7"}) {
+		t.Errorf("getRun: %+v", in)
+	}
+	if r.Entries[1].Introduction != nil {
+		t.Errorf("listRuns, untraced: %+v", r.Entries[1].Introduction)
+	}
+	if in := r.Entries[2].Introduction; in == nil || in.Sha != "s2" || in.Tickets == nil || len(in.Tickets) != 0 {
+		t.Errorf("retryRun, the other side's file: %+v", in)
+	}
+}

@@ -257,6 +257,11 @@ roles.
   `unmatched`, or `ignored` with the exclusion's reason from the side that lacks it), then a
   `qits-release-parity:` line counting them. The counterpart is read at its newest release. The
   step prints it only once `QITS_RELEASE_TOOLS_IMAGE` carries a qits-release that writes it.
+  This service stores it with the fold and gives each entry its `introduction`: the commit that
+  added the interaction to the pact file of the side that makes it, with the tickets its subject
+  names (the githost's `findIntroductions`, one read per pact file within 20 seconds: the
+  request's own file at the fold, the counterpart's at the release the check read). An entry the
+  githost cannot trace is stored without one.
 - **The report step** (`submit reports`) collects in a step too (`collect-reports`): it writes the
   summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow

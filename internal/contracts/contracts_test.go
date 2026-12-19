@@ -549,6 +549,21 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			// The parity report's attribution (qits-3721): the commit that
+			// added each operation of a pact file, and its tickets.
+			Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: "a repository with a pact file history",
+			OperationID: "findIntroductions", Client: client,
+			Consumes: []string{"introductions[].operationId", "introductions[].hash", "introductions[].shortHash",
+				"introductions[].subject", "introductions[].authorName", "introductions[].date", "introductions[].qualifiedIds"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := on(base).Introductions(ctx, op.Params["repositoryId"], op.Params["rev"], op.Params["path"])
+				if err == nil && (len(got.Introductions) == 0 || got.Introductions[0].Hash == "") {
+					err = errors.New("no introduction")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
 			// The estate pins: each sibling's newest release and its commit.
 			Trigger: contracts.OnSchedule("automations.Service.Pass"), State: "a repository with the release tag", OperationID: "listTags",
 			Client: client, Consumes: []string{"tags[].name", "tags[].commitSha"},

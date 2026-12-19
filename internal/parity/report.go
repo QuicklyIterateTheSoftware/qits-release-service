@@ -62,6 +62,59 @@ type Entry struct {
 	Reason string `json:"reason,omitempty"`
 	// Pact is the pact file of MadeBy that records it.
 	Pact string `json:"pact"`
+	// Introduction is the commit of MadeBy that added the interaction to
+	// Pact, which this service asks the githost for when it stores the
+	// report; null when it could not be traced. The step never prints it.
+	Introduction *Introduction `json:"introduction,omitempty"`
+}
+
+// Introduction is the commit that added an entry's interaction to its pact
+// file, and the work items its subject names (feat(qits-NNNN): ...).
+type Introduction struct {
+	Sha      string `json:"sha"`
+	ShortSha string `json:"shortSha"`
+	Subject  string `json:"subject"`
+	Author   string `json:"author"`
+	Date     string `json:"date"`
+	// Tickets are the qualified ids of the subject, empty for a subject
+	// that names none.
+	Tickets []string `json:"tickets"`
+}
+
+// PactOf is one pact file a report's entries are read from: the file Pact
+// of the repository MadeBy.
+type PactOf struct {
+	MadeBy string
+	Pact   string
+}
+
+// Pacts are the distinct pact files the report's entries name, in the
+// entries' order.
+func (r Report) Pacts() []PactOf {
+	var out []PactOf
+	for _, e := range r.Entries {
+		p := PactOf{MadeBy: e.MadeBy, Pact: e.Pact}
+		if e.Pact != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Attribute sets the introduction of every entry read from pact whose
+// operation byOperation names; the others keep theirs.
+func (r *Report) Attribute(pact PactOf, byOperation map[string]Introduction) {
+	for i, e := range r.Entries {
+		if e.MadeBy != pact.MadeBy || e.Pact != pact.Pact {
+			continue
+		}
+		if in, ok := byOperation[e.OperationID]; ok {
+			if in.Tickets == nil {
+				in.Tickets = []string{}
+			}
+			r.Entries[i].Introduction = &in
+		}
+	}
 }
 
 // Key names an entry across reports: the same operation made by the same

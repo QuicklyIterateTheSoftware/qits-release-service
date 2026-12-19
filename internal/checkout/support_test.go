@@ -68,6 +68,26 @@ type gitGithost struct {
 	// truncated makes every list of changes cut off.
 	truncated bool
 	reads     int
+	// intros are the introductions answered by "<repoID> <path>"
+	// (qits-3721), introReads each read as "<repoID> <rev> <path>".
+	intros     map[string]githost.Introductions
+	introReads []string
+}
+
+// Introductions answers the introductions set for the repository's pact
+// file, ErrNotFound for any other.
+func (g *gitGithost) Introductions(_ context.Context, repoID, rev, path string) (githost.Introductions, error) {
+	if err := g.fail(); err != nil {
+		return githost.Introductions{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.introReads = append(g.introReads, repoID+" "+rev+" "+path)
+	in, ok := g.intros[repoID+" "+path]
+	if !ok {
+		return in, githost.ErrNotFound
+	}
+	return in, nil
 }
 
 func (g *gitGithost) fail() error {

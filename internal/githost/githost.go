@@ -2,7 +2,7 @@
 // row (with its short slug), files at a revision, a branch's head, the
 // merge API that makes a request's fold, and the reads of a commit against
 // a base (its log, its changed files, one file's diff, and a submodule it
-// moves).
+// moves), and which commit added each operation of a pact file.
 package githost
 
 import (
@@ -677,6 +677,41 @@ func (c *Client) SubmoduleDiff(ctx context.Context, repoID, commit, base, path, 
 	var out FileDiff
 	q := url.Values{"parent": {base}, "path": {path}, "file": {file}}
 	return out, c.read(ctx, c.commitPath(repoID, commit, "/submodule/diff", q), &out)
+}
+
+// Introduction is the commit that added one operation's interaction to a
+// pact file (findIntroductions, qits-3721), with the work items its
+// subject names.
+type Introduction struct {
+	OperationID  string   `json:"operationId"`
+	Hash         string   `json:"hash"`
+	ShortHash    string   `json:"shortHash"`
+	Subject      string   `json:"subject"`
+	AuthorName   string   `json:"authorName"`
+	AuthorEmail  string   `json:"authorEmail"`
+	Date         string   `json:"date"`
+	QualifiedIDs []string `json:"qualifiedIds"`
+}
+
+// Introductions is which commit added each operation a pact file records
+// at a revision. Untraced are the operations whose introduction lies past
+// the githost's walk (300 commits); Truncated says the walk was cut.
+type Introductions struct {
+	CommitSha     string         `json:"commitSha"`
+	Introductions []Introduction `json:"introductions"`
+	Absent        []string       `json:"absent"`
+	Untraced      []string       `json:"untraced"`
+	Truncated     bool           `json:"truncated"`
+}
+
+// Introductions reads which commit added each operation the pact file at
+// path records as of rev. ErrNoSuchRev or ErrNotFound when the githost
+// holds neither the revision nor the repository or the file; a file that
+// is no pact (422) is an error that decides nothing.
+func (c *Client) Introductions(ctx context.Context, repoID, rev, path string) (Introductions, error) {
+	var out Introductions
+	q := url.Values{"path": {path}, "rev": {rev}}
+	return out, c.read(ctx, "/githost/api/repositories/"+url.PathEscape(repoID)+"/introductions?"+q.Encode(), &out)
 }
 
 func (c *Client) commitPath(repoID, commit, read string, q url.Values) string {
