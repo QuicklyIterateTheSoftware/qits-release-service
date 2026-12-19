@@ -558,6 +558,52 @@ func (q *Queries) ListReleasesToRetry(ctx context.Context, now time.Time) ([]Rel
 	return items, nil
 }
 
+const listUnfinalizedReleasedTags = `-- name: ListUnfinalizedReleasedTags :many
+select r.id as request_id, r.repo_id, rr.tag, rr.release_sha
+from release_request r
+join release_release rr on rr.request_id = r.id and rr.fold_sha = r.merged_sha
+where r.repo_id = any($1::text[])
+  and r.state = 'RELEASED'
+  and rr.tagged_at is not null
+  and rr.stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED')
+order by r.created_at, r.number
+`
+
+type ListUnfinalizedReleasedTagsRow struct {
+	RequestID  string
+	RepoID     string
+	Tag        string
+	ReleaseSha *string
+}
+
+// The released tags of the given repositories not yet finalized, oldest first:
+// implicit RELEASED_TAG sources folded into following requests until main
+// takes them (Java ReleaseRequests.implicitFor).
+func (q *Queries) ListUnfinalizedReleasedTags(ctx context.Context, repoIds []string) ([]ListUnfinalizedReleasedTagsRow, error) {
+	rows, err := q.db.Query(ctx, listUnfinalizedReleasedTags, repoIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnfinalizedReleasedTagsRow
+	for rows.Next() {
+		var i ListUnfinalizedReleasedTagsRow
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.RepoID,
+			&i.Tag,
+			&i.ReleaseSha,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const rearmReleaseDeploy = `-- name: RearmReleaseDeploy :execrows
 update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
 where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED'

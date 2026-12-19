@@ -417,9 +417,12 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	var heads []string
 	for _, src := range m.Sources {
-		// A source is a branch ref or a commit id, as the githost takes them.
+		// A source is a branch ref, a tag ref, or a commit id, as the githost takes them.
 		name := strings.TrimPrefix(src, "refs/heads/")
 		s, ok := g.branches[repo][name]
+		if !ok && strings.HasPrefix(src, "refs/tags/") {
+			s, ok = g.tags[repo][strings.TrimPrefix(src, "refs/tags/")]
+		}
 		if _, held := g.commits[repo][src]; !ok && held {
 			s, ok = src, true
 		}

@@ -599,7 +599,19 @@ func (s *Service) release(ctx context.Context, q *store.Queries, cur store.Relea
 	if err := s.saveRelease(ctx, q, from, rel); err != nil {
 		return err
 	}
-	return s.obsoleteRed(ctx, q, after, liveRed, box)
+	if err := s.obsoleteRed(ctx, q, after, liveRed, box); err != nil {
+		return err
+	}
+	// The newly cut tag joins the repository's implicit source set, so any
+	// other open foldable request of this repository owes a fresh fold.
+	owed, err := q.OweFoldsOfRepo(ctx, store.OweFoldsOfRepoParams{RepoID: after.RepoID, ExceptID: after.ID, States: FoldStates})
+	if err != nil {
+		return err
+	}
+	if len(owed) > 0 {
+		box.add(func(context.Context) { s.Kick() })
+	}
+	return nil
 }
 
 // tagged adopts the tag this release cut at its stored SHA, found by a
@@ -895,6 +907,9 @@ func (s *Service) obsoleteRed(ctx context.Context, q *store.Queries, successor s
 		if n == 0 {
 			continue
 		}
+		if err := s.carryOverFromSuperseded(ctx, q, rs.req, successor, at, box); err != nil {
+			return err
+		}
 		after := rs.req
 		after.State, after.SupersededBy, after.Detail, after.Retryable, after.UpdatedAt = Obsolete, &successor.ID, &detail, false, at
 		if after.AttemptFinishedAt == nil {
@@ -907,6 +922,66 @@ func (s *Service) obsoleteRed(ctx context.Context, q *store.Queries, successor s
 			return err
 		}
 		s.log().Info("red release request superseded as OBSOLETE", "request", rs.req.QualifiedID, "version", text(rs.req.Version), "supersededBy", successor.QualifiedID, "reason", rs.why)
+	}
+	return nil
+}
+
+// carryOverFromSuperseded moves a superseded red RELEASED request's non-main
+// source branches and participants onto its successor, updating branch_delivery
+// so no unmerged branch is dropped when the red release becomes OBSOLETE.
+func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries, earlier, successor store.ReleaseRequest, at time.Time, box *outbox) error {
+	participants, err := q.ListParticipantsOf(ctx, []string{earlier.ID})
+	if err != nil {
+		return err
+	}
+	for _, p := range participants {
+		if err := s.participate(ctx, q, successor.ID, &p.Principal); err != nil {
+			return err
+		}
+	}
+	sources, err := q.ListSources(ctx, earlier.ID)
+	if err != nil {
+		return err
+	}
+	for _, src := range sources {
+		if src.Branch == "" || src.Branch == successor.MainBranch || src.Branch == earlier.MainBranch {
+			continue
+		}
+		if _, err := q.GetSource(ctx, store.GetSourceParams{RequestID: successor.ID, Branch: src.Branch}); err == nil {
+			continue
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		elsewhere, err := q.OpenRequestsOfBranch(ctx, store.OpenRequestsOfBranchParams{RepoID: successor.RepoID, Branch: src.Branch, States: OpenStates})
+		if err != nil {
+			return err
+		}
+		if len(elsewhere) > 0 {
+			continue
+		}
+		if err := q.InsertSource(ctx, store.InsertSourceParams{
+			RequestID: successor.ID, Branch: src.Branch, Priority: src.Priority,
+			AddedBy: src.AddedBy, AddedAt: at, Feature: src.Feature, ExplicitJoin: false,
+		}); err != nil {
+			return err
+		}
+		if successor.State == Released && src.HeadSha != nil {
+			if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{
+				RequestID: successor.ID, Branch: src.Branch, HeadSha: src.HeadSha,
+			}); err != nil {
+				return err
+			}
+		}
+		step := DeliveryMoved
+		var foldSha, version *string
+		if successor.State == Released {
+			step, foldSha, version = DeliveryReleased, successor.MergedSha, successor.Version
+		}
+		s.recordDelivery(ctx, q, successor, deliveryUpdate{
+			Branch: src.Branch, Step: step, FoldSha: foldSha, Version: version,
+			PreviousRequestID: &earlier.ID, PreviousQualifiedID: &earlier.QualifiedID,
+			AddedBy: src.AddedBy, At: at,
+		}, box)
 	}
 	return nil
 }

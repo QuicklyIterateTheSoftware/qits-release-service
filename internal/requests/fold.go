@@ -75,6 +75,11 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		return false, err
 	}
 	branches := branchesOf(sources, r.MainBranch)
+	rawTags, err := q.ListUnfinalizedReleasedTags(ctx, []string{r.RepoID})
+	if err != nil {
+		return false, err
+	}
+	implicitTags := implicitTagNames(rawTags, id)
 	// The automations' output at the request's fold, each on its own
 	// branch, folds in with the sources in the same round (qits-3378). Its
 	// commit's parent is the fold, so with no source moved the githost
@@ -86,13 +91,25 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		}
 	}
 	// A source folds as its branch: the githost resolves each once, and the
-	// fold's parents record the commit it took (headsOf). An automation folds
+	// fold's parents record the commit it took (headsOf). Any unfinalized
+	// released tags of the repository fold right after main as implicit
+	// RELEASED_TAG sources so every later fold is a superset of releases
+	// still in flight (Java ReleaseRequests.implicitFor). An automation folds
 	// as the commit this service recorded and checked when its publish step
 	// ended (automations.follow), never as its branch: a push to the branch
 	// after that check would fold content no allowlist saw.
-	all := slices.Clone(branches)
-	refs := make([]string, 0, len(branches)+len(autos))
-	for _, b := range branches {
+	all := make([]string, 0, len(branches)+len(implicitTags)+len(autos))
+	refs := make([]string, 0, len(branches)+len(implicitTags)+len(autos))
+	if len(branches) > 0 {
+		all = append(all, branches[0])
+		refs = append(refs, "refs/heads/"+branches[0])
+	}
+	for _, tag := range implicitTags {
+		all = append(all, tag)
+		refs = append(refs, "refs/tags/"+tag)
+	}
+	for _, b := range branches[min(1, len(branches)):] {
+		all = append(all, b)
 		refs = append(refs, "refs/heads/"+b)
 	}
 	for _, a := range autos {
@@ -143,7 +160,11 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if err != nil {
 			return err
 		}
-		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches)
+		curRawTags, err := q.ListUnfinalizedReleasedTags(ctx, []string{cur.RepoID})
+		if err != nil {
+			return err
+		}
+		stale := !foldable(cur.State) || !slices.Equal(branchesOf(current, cur.MainBranch), branches) || !slices.Equal(implicitTagNames(curRawTags, id), implicitTags)
 		fold := store.InsertFoldParams{RequestID: id, StartedAt: started, FinishedAt: finished, Parents: []string{}}
 		heads := headsOf(all, refs, res)
 		after := cur
@@ -186,7 +207,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		}
 		mainRecorded := false
 		for _, h := range heads {
-			if h.SHA != nil {
+			if h.SHA != nil && slices.Contains(branches, h.Branch) {
 				if h.Branch == r.MainBranch {
 					mainRecorded = true
 				}
@@ -238,6 +259,19 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 
 // mergeAttempts bounds the merges mergeAt asks while the target moves.
 const mergeAttempts = 3
+
+// implicitTagNames extracts the unfinalized release tag names of a repository
+// belonging to requests other than exceptID, preserving order and deduplicating.
+func implicitTagNames(rows []store.ListUnfinalizedReleasedTagsRow, exceptID string) []string {
+	var out []string
+	for _, row := range rows {
+		if row.RequestID == exceptID || row.Tag == "" || slices.Contains(out, row.Tag) {
+			continue
+		}
+		out = append(out, row.Tag)
+	}
+	return out
+}
 
 // mergeAt merges m into the branch target as it stands: it reads the
 // branch's head and sends it as m's expected target sha, NoSha when the

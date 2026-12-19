@@ -1375,6 +1375,51 @@ func (q *Queries) OweFoldsOfBranch(ctx context.Context, arg OweFoldsOfBranchPara
 	return items, nil
 }
 
+const oweFoldsOfRepo = `-- name: OweFoldsOfRepo :many
+update release_request
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then clock_timestamp()
+        else attempt_started_at
+    end,
+    attempt_finished_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then null
+        else attempt_finished_at
+    end
+where repo_id = $1 and id <> $2::text and state = any($3::text[])
+returning id
+`
+
+type OweFoldsOfRepoParams struct {
+	RepoID   string
+	ExceptID string
+	States   []string
+}
+
+// Owes a fold to every request of repo_id in the given states other than
+// @except_id (used when an unfinalized released tag joins the implicit set).
+func (q *Queries) OweFoldsOfRepo(ctx context.Context, arg OweFoldsOfRepoParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, oweFoldsOfRepo, arg.RepoID, arg.ExceptID, arg.States)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const qualifiedIDsOf = `-- name: QualifiedIDsOf :many
 select id, qualified_id from release_request where id = any($1::text[])
 `

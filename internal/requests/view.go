@@ -237,8 +237,8 @@ type SatisfiedView struct {
 	MergedSha string `json:"mergedSha"`
 }
 
-// SourceView is one source. Every source is a named branch: the released
-// tags of the Java flow come with qits-3379.
+// SourceView is one source: either a named branch or an implicit
+// RELEASED_TAG for an unfinalized release of the repository.
 type SourceView struct {
 	Kind         string  `json:"kind"`
 	Name         string  `json:"name"`
@@ -480,6 +480,14 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	if err != nil {
 		return nil, err
 	}
+	implicitTags, err := q.ListUnfinalizedReleasedTags(ctx, uniqueRepoIDs)
+	if err != nil {
+		return nil, err
+	}
+	byImplicitTag := map[string][]store.ListUnfinalizedReleasedTagsRow{}
+	for _, t := range implicitTags {
+		byImplicitTag[t.RepoID] = append(byImplicitTag[t.RepoID], t)
+	}
 	freeze := map[string]Freeze{}
 	for _, c := range counters {
 		freeze[c.RepoID] = Freeze{int(c.FreezeThreshold), c.FreezeSource}
@@ -555,15 +563,29 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		srcs := ordered(bySource[r.ID], r.MainBranch)
-		v.Sources = make([]SourceView, 0, len(srcs))
+		tags := byImplicitTag[r.RepoID]
+		v.Sources = make([]SourceView, 0, len(srcs)+len(tags))
 		features := 0
-		for _, src := range srcs {
+		for i, src := range srcs {
 			v.Sources = append(v.Sources, SourceView{
 				Kind: "BRANCH", Name: src.Branch, Ref: "refs/heads/" + src.Branch, Priority: src.Priority,
 				AddedBy: src.AddedBy, Feature: src.Feature, ExplicitJoin: src.ExplicitJoin, HeadSha: src.HeadSha,
 			})
 			if src.Feature {
 				features++
+			}
+			// Show unfinalized released tags right after main on open requests,
+			// matching fold order (Java ReleaseRequests.implicitFor).
+			if i == 0 && open(r.State) {
+				for _, t := range tags {
+					if t.RequestID == r.ID || t.Tag == "" {
+						continue
+					}
+					v.Sources = append(v.Sources, SourceView{
+						Kind: "RELEASED_TAG", Name: t.Tag, Ref: "refs/tags/" + t.Tag,
+						Implicit: true, Priority: DefaultPriority, HeadSha: t.ReleaseSha,
+					})
+				}
 			}
 		}
 		v.Priority = priorityOfSources(srcs)

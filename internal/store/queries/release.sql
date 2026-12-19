@@ -118,3 +118,16 @@ select rr.version from release_release rr join release_request r on r.id = rr.re
 where r.repo_id = @repo_id and rr.publish_state = 'PASSED' and rr.version <> @version
 order by rr.tagged_at desc nulls last, rr.id desc
 limit 1;
+
+-- name: ListUnfinalizedReleasedTags :many
+-- The released tags of the given repositories not yet finalized, oldest first:
+-- implicit RELEASED_TAG sources folded into following requests until main
+-- takes them (Java ReleaseRequests.implicitFor).
+select r.id as request_id, r.repo_id, rr.tag, rr.release_sha
+from release_request r
+join release_release rr on rr.request_id = r.id and rr.fold_sha = r.merged_sha
+where r.repo_id = any(@repo_ids::text[])
+  and r.state = 'RELEASED'
+  and rr.tagged_at is not null
+  and rr.stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED')
+order by r.created_at, r.number;

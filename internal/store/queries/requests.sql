@@ -112,6 +112,24 @@ where r.repo_id = $1 and r.state = any(@states::text[])
   and exists (select 1 from release_request_source s where s.request_id = r.id and s.branch = @branch::text)
 returning r.id;
 
+-- name: OweFoldsOfRepo :many
+-- Owes a fold to every request of repo_id in the given states other than
+-- @except_id (used when an unfinalized released tag joins the implicit set).
+update release_request
+set fold_owed_at = clock_timestamp(),
+    attempt_started_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then clock_timestamp()
+        else attempt_started_at
+    end,
+    attempt_finished_at = case
+        when state in ('REJECTED', 'CONFLICTED', 'SOURCE_MISSING', 'FAILED') or attempt_finished_at is not null
+        then null
+        else attempt_finished_at
+    end
+where repo_id = $1 and id <> @except_id::text and state = any(@states::text[])
+returning id;
+
 -- name: RestartAttemptIfFinished :exec
 -- Moves attempt_started_at to @at and clears attempt_finished_at when a finished attempt is rerun.
 update release_request

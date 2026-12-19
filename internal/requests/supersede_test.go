@@ -137,3 +137,149 @@ func TestRedDeployFailedReleaseIsSuperseded(t *testing.T) {
 		}
 	})
 }
+
+// When a red RELEASED request is superseded at Open by a new request for a
+// different branch, the superseded request's non-main branches and participants
+// are carried onto the successor, their branch_delivery rows move onto the
+// successor, and finalization of the successor ships and deletes both branches.
+func TestSupersededRedReleaseCarriesBranchesAndParticipants(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	alice := requests.Caller{Principal: "alice", Roles: []string{"qits:system"}}
+	bob := requests.Caller{Principal: "bob", Roles: []string{"qits:system"}}
+
+	branchA := branch(gh, "ticket/qits-10")
+	firstAsked, err := s.Open(ctx, repo, branchA, "", alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := firstAsked.Request
+	verdict(t, s, first, requests.VerdictGreen, "")
+	evaluate(t, s, first)
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "publish failed"}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+
+	branchB := branch(gh, "ticket/qits-20")
+	secondAsked, err := s.Open(ctx, repo, branchB, "", bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := secondAsked.Request
+
+	var names []string
+	for _, src := range second.Sources {
+		if src.Kind == "BRANCH" {
+			names = append(names, src.Name)
+		}
+	}
+	if !slices.Contains(names, branchA) || !slices.Contains(names, branchB) {
+		t.Fatalf("successor missing carried branch: sources=%v", names)
+	}
+	if !slices.Contains(second.Participants, "alice") || !slices.Contains(second.Participants, "bob") {
+		t.Fatalf("successor missing carried participant: participants=%v", second.Participants)
+	}
+	delivA, err := s.BranchDeliveries(ctx, branchA, repo, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(delivA.Deliveries) != 1 || text(delivA.Deliveries[0].RequestID) != second.ID || delivA.Deliveries[0].Step != requests.DeliveryMoved {
+		t.Fatalf("carried branch delivery not moved to successor: %+v", delivA.Deliveries)
+	}
+
+	// Finalizing the successor delivers both branches as LIVE and deletes both.
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published"}
+	verdict(t, s, second, requests.VerdictGreen, "")
+	evaluate(t, s, second)
+	if got := get(t, s, second.ID); got.State != requests.Finalized {
+		t.Fatalf("second did not finalize: %s %q", got.State, text(got.Detail))
+	}
+	for _, b := range []string{branchA, branchB} {
+		d, err := s.BranchDeliveries(ctx, b, repo, "p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].RequestID) != second.ID {
+			t.Fatalf("branch %s not LIVE on successor: %+v", b, d.Deliveries)
+		}
+		if gh.Head(repo, b) != "" {
+			t.Fatalf("consumed branch %s was not deleted after successor finalized", b)
+		}
+	}
+}
+
+// An unfinalized in-flight RELEASED request's tag is folded into following open
+// requests as an implicit RELEASED_TAG source and exposed in View.Sources; if
+// that in-flight release later fails publish and the successor releases past it,
+// its branches and participants are carried onto the successor as well.
+func TestInFlightReleasedTagIsImplicitSource(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	alice := requests.Caller{Principal: "alice", Roles: []string{"qits:system"}}
+	bob := requests.Caller{Principal: "bob", Roles: []string{"qits:system"}}
+
+	branchA := branch(gh, "ticket/qits-30")
+	firstAsked, err := s.Open(ctx, repo, branchA, "", alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := firstAsked.Request
+	verdict(t, s, first, requests.VerdictGreen, "")
+	evaluate(t, s, first)
+	held := get(t, s, first.ID)
+	if held.State != requests.Released || held.Version == nil {
+		t.Fatalf("first: %s %+v", held.State, held.Release)
+	}
+	tagRef := "refs/tags/" + *held.Version
+
+	// Open second while first is still publishing: first's tag is an implicit
+	// RELEASED_TAG source in second's fold and View.Sources.
+	branchB := branch(gh, "ticket/qits-40")
+	secondAsked, err := s.Open(ctx, repo, branchB, "", bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := secondAsked.Request
+
+	foundImplicit := false
+	for _, src := range second.Sources {
+		if src.Kind == "RELEASED_TAG" && src.Implicit && src.Name == *held.Version && src.Ref == tagRef {
+			foundImplicit = true
+		}
+	}
+	if !foundImplicit {
+		t.Fatalf("expected implicit RELEASED_TAG %s in second.Sources: %+v", *held.Version, second.Sources)
+	}
+	merges := gh.Merges()
+	lastMerge := merges[len(merges)-1]
+	if !slices.Contains(lastMerge.Sources, tagRef) {
+		t.Fatalf("fold merge did not include implicit tag %s: %v", tagRef, lastMerge.Sources)
+	}
+
+	// First fails publish -> second releases past it and carries branchA + alice.
+	verdict(t, s, second, requests.VerdictGreen, "")
+	evaluate(t, s, second)
+	s.Publish = publishing{state: requests.PhaseFailed, detail: "publish failed"}
+	forceDue(t, s, first.ID)
+	pass(t, s)
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published"}
+	forceDue(t, s, second.ID)
+	pass(t, s)
+
+	got := get(t, s, second.ID)
+	if got.State != requests.Finalized {
+		t.Fatalf("second did not finalize: %s %q", got.State, text(got.Detail))
+	}
+	if !slices.Contains(got.Participants, "alice") || !slices.Contains(got.Participants, "bob") {
+		t.Fatalf("second missing carried participant after release-time supersede: %v", got.Participants)
+	}
+	for _, b := range []string{branchA, branchB} {
+		d, err := s.BranchDeliveries(ctx, b, repo, "p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].RequestID) != second.ID {
+			t.Fatalf("branch %s not LIVE on successor: %+v", b, d.Deliveries)
+		}
+	}
+}
