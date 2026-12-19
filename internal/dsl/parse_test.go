@@ -339,3 +339,35 @@ func TestRequiresIsRead(t *testing.T) {
 		}
 	}
 }
+
+// qits-4188: an archetype step's requires: names the capabilities
+// release.yml must require for the step to be in the plan. A bad value is
+// refused naming the file and the line; a repository's own file has no
+// such key.
+func TestAStepRequiresIsRead(t *testing.T) {
+	src := minimal + "  - name: e\n    requires: [kvm]\n    memory: 100\n    script: make e\n"
+	a, err := ParseArchetype("x.yml", "x", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Steps[Build][1].Requires; !reflect.DeepEqual(got, []string{"kvm"}) || a.Steps[Build][0].Requires != nil {
+		t.Fatalf("requires: %v, %v", got, a.Steps[Build][0].Requires)
+	}
+	for req, want := range map[string]string{
+		"[gpu]":       `x.yml:7: requires: unknown capability "gpu" (known: kvm)`,
+		"[kvm, kvm]":  `x.yml:7: requires: duplicate capability "kvm"`,
+		"kvm":         "x.yml:7: requires: is a non-empty list of capabilities",
+		"[]":          "x.yml:7: requires: is a non-empty list of capabilities",
+		"[true]":      "x.yml:7: requires: holds capability names",
+		"[{kvm: on}]": "x.yml:7: requires: holds capability names",
+	} {
+		src := minimal + "  - name: e\n    requires: " + req + "\n    memory: 100\n    script: make e\n"
+		if _, err := ParseArchetype("x.yml", "x", []byte(src)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("requires: %s: want %q, got %v", req, want, err)
+		}
+	}
+	over := "build:\n  - name: e\n    requires: [kvm]\n    memory: 100\n    script: make e\n"
+	if _, err := ParseOverrides(OverridesPath, []byte(over)); err == nil || !strings.Contains(err.Error(), `release-steps.yml:3: unknown key "requires"`) {
+		t.Errorf("an override's requires: = %v", err)
+	}
+}

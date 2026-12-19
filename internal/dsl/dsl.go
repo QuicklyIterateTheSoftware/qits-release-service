@@ -103,6 +103,11 @@ type Step struct {
 	Script string
 	// Before and After place a new step of an override file. At most one.
 	Before, After string
+	// Requires (requires:, an archetype's steps only, qits-4188) names the
+	// capabilities release.yml's requires: must list for the step to be in
+	// the plan at all (the android-app emulator tests need kvm). Empty: the
+	// step is always in it.
+	Requires []string
 }
 
 // Defaults are a file's step defaults.
