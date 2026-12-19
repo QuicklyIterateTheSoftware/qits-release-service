@@ -35,6 +35,8 @@ artifacts:
 contracts:
   application: qits-release
   provider: qits-release-service
+  # The outbound calls no pact holds and why (qits-3877): TestEveryCallHasAPact keeps it current.
+  excluded: docs/excluded-calls.json
   golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   pacts:
     qits-idp-service: { packages: [maven] }
