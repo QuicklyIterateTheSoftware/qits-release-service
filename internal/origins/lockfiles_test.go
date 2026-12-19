@@ -13,10 +13,10 @@ import (
 const (
 	npmClean = `{"lockfileVersion": 3, "packages": {
   "": {"name": "x", "dependencies": {"a": "^1.0.0"}},
-  "node_modules/a": {"version": "1.0.0", "resolved": "https://mirror.qits.example.org/npm/npmjs/a/-/a-1.0.0.tgz", "funding": {"url": "https://github.com/sponsors/a"}},
+  "node_modules/a": {"version": "1.0.0", "resolved": "https://registry.qits.example.org/artifacts/npm/npmjs/a/-/a-1.0.0.tgz", "funding": {"url": "https://github.com/sponsors/a"}},
   "node_modules/@qits/b": {"version": "1.0.0", "resolved": "https://registry.qits.example.org/artifacts/npm/npm/@qits/b/-/b-1.0.0.tgz"},
   "node_modules/c": {"resolved": "packages/c", "link": true},
-  "node_modules/d": {"version": "npm:e@1.0.0", "resolved": "https://mirror.qits.example.org/npm/npmjs/e/-/e-1.0.0.tgz"},
+  "node_modules/d": {"version": "npm:e@1.0.0", "resolved": "https://registry.qits.example.org/artifacts/npm/npmjs/e/-/e-1.0.0.tgz"},
   "packages/c": {"version": "0.0.1"}
 }}`
 	npmBad = `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}}`
@@ -40,7 +40,7 @@ packages:
     resolution: {integrity: sha512-abc}
     deprecated: 'Use b instead. See https://example.com/why.'
   b@1.0.0:
-    resolution: {integrity: sha512-def, tarball: https://mirror.qits.example.org/npm/npmjs/b/-/b-1.0.0.tgz}
+    resolution: {integrity: sha512-def, tarball: https://registry.qits.example.org/artifacts/npm/npmjs/b/-/b-1.0.0.tgz}
   c@file:c.tgz:
     resolution: {integrity: sha512-ghi, tarball: file:c.tgz}
   d@1.0.0:
@@ -72,14 +72,16 @@ func TestCheck(t *testing.T) {
 	}{
 		{"no lockfiles", map[string]string{"README": "x"}, nil},
 		{"clean npm", map[string]string{"package-lock.json": npmClean}, nil},
-		{"clean npm, lockfileVersion 1", map[string]string{"package-lock.json": `{"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0", "resolved": "https://mirror.qits.example.org/a.tgz", "dependencies": {"b": {"version": "file:../b"}}}}}`}, nil},
+		{"clean npm, lockfileVersion 1", map[string]string{"package-lock.json": `{"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0", "resolved": "https://registry.qits.example.org/artifacts/npm/npmjs/a/-/a-1.0.0.tgz", "dependencies": {"b": {"version": "file:../b"}}}}}`}, nil},
+		{"retired mirror.qits origin rejected", map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": "https://mirror.qits.example.org/npm/npmjs/a/-/a-1.0.0.tgz"}}}`},
+			[]string{"package-lock.json resolves 1 package(s)", "https://mirror.qits.example.org/npm/npmjs/a/-/a-1.0.0.tgz"}},
 		{"bad npm origin", map[string]string{"package-lock.json": npmBad},
 			[]string{"package-lock.json resolves 1 package(s)", "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}},
 		{"escaped slashes", map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": "https:\/\/evil.example.com\/a.tgz"}}}`},
 			[]string{"https://evil.example.com/a.tgz"}},
 		{"unicode escapes and odd spacing", map[string]string{"package-lock.json": "{\"lockfileVersion\":3,\"packages\":{\"node_modules/a\":{\n\"resolved\"\t:\n\"\\u0068ttps://evil.example.com/a.tgz\"}}}"},
 			[]string{"https://evil.example.com/a.tgz"}},
-		{"a duplicate key: the last wins, as in npm", map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": "https://mirror.qits.example.org/a.tgz", "resolved": "https://evil.example.com/a.tgz"}}}`},
+		{"a duplicate key: the last wins, as in npm", map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": "https://registry.qits.example.org/a.tgz", "resolved": "https://evil.example.com/a.tgz"}}}`},
 			[]string{"https://evil.example.com/a.tgz"}},
 		{"an origin that holds the registry as a prefix", map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": "https://registry.qits.example.org.evil.net/a.tgz"}}}`},
 			[]string{"registry.qits.example.org.evil.net"}},

@@ -17,8 +17,8 @@ npm_hosted_path=/artifacts/npm/npm/
 # tarball from the lockfile's `resolved` url, which names the platform hosts, not from the
 # registry. While the runner routed the proxy registry at its node's mirror, npm's
 # `replace-registry-host=always` fetches each from that registry's host instead (the @qits
-# scope's too), keeping the lockfile path the mirror answers by. Unrouted, npm's default:
-# `always` would send @qits tarballs to mirror.qits. The lockfile itself is never rewritten.
+# Unrouted, npm's default; `replace-registry-host=always` sends @qits and npmjs tarballs
+# through the node mirror when present. The lockfile itself is never rewritten.
 case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
   "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
   *) npm_replace_host=always ;;

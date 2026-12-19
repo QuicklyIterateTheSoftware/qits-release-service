@@ -70,7 +70,6 @@ func (p Problem) String() string {
 type Error struct {
 	Problems []Problem
 	Registry string
-	Mirror   string
 }
 
 func (e *Error) Error() string {
@@ -78,10 +77,10 @@ func (e *Error) Error() string {
 	for _, p := range e.Problems {
 		b.WriteString("qits-release: " + p.String() + "\n")
 	}
-	b.WriteString("qits-release: a lockfile here must resolve from " + e.Registry + " and " + e.Mirror +
+	b.WriteString("qits-release: a lockfile here must resolve from " + e.Registry +
 		" only, and be one this check reads (package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml). " +
 		"No lockfile is rewritten on this platform: regenerate it against the public registries (npm_config_registry=" +
-		e.Mirror + "npm/npmjs/, npm_config_@qits:registry=" + e.Registry + "artifacts/npm/npm/) and commit it.")
+		e.Registry + "artifacts/npm/npmjs/, npm_config_@qits:registry=" + e.Registry + "artifacts/npm/npm/) and commit it.")
 	return b.String()
 }
 
@@ -95,21 +94,20 @@ func Check(fsys fs.FS, domain string) (int, error) {
 	c := &checker{
 		fsys:     fsys,
 		registry: "https://registry.qits." + domain + "/",
-		mirror:   "https://mirror.qits." + domain + "/",
 	}
 	c.walk(".", 0)
 	if len(c.problems) == 0 {
 		return c.read, nil
 	}
 	sort.SliceStable(c.problems, func(i, j int) bool { return c.problems[i].Path < c.problems[j].Path })
-	return c.read, &Error{Problems: c.problems, Registry: c.registry, Mirror: c.mirror}
+	return c.read, &Error{Problems: c.problems, Registry: c.registry}
 }
 
 type checker struct {
-	fsys             fs.FS
-	registry, mirror string
-	problems         []Problem
-	read             int
+	fsys     fs.FS
+	registry string
+	problems []Problem
+	read     int
 }
 
 func (c *checker) refuse(p, reason string) {
@@ -201,10 +199,10 @@ func (c *checker) readFile(p string) ([]byte, error) {
 // user@host.name:path.
 var gitShorthand = regexp.MustCompile(`^(@?[^@\s]+@)?(git\+|git:|github:|gitlab:|bitbucket:|gist:|[A-Za-z0-9._-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+:)`)
 
-// foreign says whether v names a place outside the two registries. A plain
+// foreign says whether v names a place outside the platform registry. A plain
 // version, an npm: alias, a link: or file: path names none.
 func (c *checker) foreign(v string) bool {
-	if strings.HasPrefix(v, c.registry) || strings.HasPrefix(v, c.mirror) {
+	if strings.HasPrefix(v, c.registry) {
 		return false
 	}
 	return strings.Contains(v, "://") || gitShorthand.MatchString(strings.TrimSpace(v))
@@ -452,7 +450,7 @@ func (c *checker) resolution(n *yaml.Node) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("line %d: a resolution of type %q, which this check does not know", n.Line, t)
 	}
-	if r, ok := fields["repo"]; ok && !strings.HasPrefix(r, c.registry) && !strings.HasPrefix(r, c.mirror) {
+	if r, ok := fields["repo"]; ok && !strings.HasPrefix(r, c.registry) {
 		foreign = append(foreign, r)
 	}
 	if t, ok := fields["tarball"]; ok && c.foreign(t) {

@@ -238,6 +238,1470 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getDocsFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "automations.Service.Pass"
+          }
+        }
+      },
+      "description": "automations.Service.Pass: getDocsFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with no changelog",
+          "params": {
+            "repository": "contract-repository",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/@changelog/${repository}/-/${version}/CHANGELOG.md",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/@changelog/contract-repository/-/2100.1.0/CHANGELOG.md"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getDocsFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "automations.Service.Pass"
+          }
+        }
+      },
+      "description": "automations.Service.Pass: getDocsFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with published changelogs",
+          "params": {
+            "repository": "contract-repository",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/@changelog/${repository}/-/${version}/CHANGELOG.md",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/@changelog/contract-repository/-/2100.1.0/CHANGELOG.md"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "headImageManifest"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: headImageManifest",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an image pushed under a tag",
+          "params": {
+            "name": "qits/contract-image",
+            "tag": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/v2/${name}/manifests/${tag}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "HEAD",
+        "path": "/v2/qits/contract-image/manifests/2100.1.0"
+      },
+      "response": {
+        "headers": {
+          "Docker-Content-Digest": [
+            "sha256:1b91a3dfff59dad5c1d9c7e557ca94e67e96aabad34050385263cffe926ed7a2"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Docker-Content-Digest": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "headImageManifest"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: headImageManifest",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no image with the given name",
+          "params": {
+            "name": "qits/contract-absent-image",
+            "tag": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/v2/${name}/manifests/${tag}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "HEAD",
+        "path": "/v2/qits/contract-absent-image/manifests/2100.1.0"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listDaemons"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: listDaemons",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "the qits CLI published as a daemon",
+          "params": {
+            "daemon": "qits-platform-access-cli",
+            "repository": "daemons",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/api/repositories/${repository}/daemons",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/api/repositories/daemons/daemons"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "daemons": [
+              {
+                "latestVersion": "2100.1.0",
+                "name": "qits-platform-access-cli"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.daemons": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.daemons[*].latestVersion": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.daemons[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getContentHash"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: getContentHash",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a content hash recorded for the coordinate",
+          "params": {
+            "name": "eu.wohlben.qits:contract-artifact",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/content-hashes/${type}/${name}/-/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/content-hashes/maven/eu.wohlben.qits:contract-artifact/-/2100.1.0"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "contentHash": "v1:sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "version": "2100.1.0"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.contentHash": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getContentHash"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: getContentHash",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no maven artifact published at the version",
+          "params": {
+            "artifact": "contract-absent",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-absent",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/content-hashes/${type}/${name}/-/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/content-hashes/maven/eu.wohlben.qits:contract-absent/-/2100.1.0"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getNewestContentHash"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: getNewestContentHash",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a content hash recorded for the coordinate",
+          "params": {
+            "name": "eu.wohlben.qits:contract-artifact",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/content-hashes/${type}/${name}/-/newest",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/content-hashes/maven/eu.wohlben.qits:contract-artifact/-/newest"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "contentHash": "v1:sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "version": "2100.1.0"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.contentHash": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getNewestContentHash"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: getNewestContentHash",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no maven artifact published at the version",
+          "params": {
+            "artifact": "contract-absent",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-absent",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/content-hashes/${type}/${name}/-/newest",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/content-hashes/maven/eu.wohlben.qits:contract-absent/-/newest"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listDocsVersions"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: listDocsVersions",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a docs site published with a content hash",
+          "params": {
+            "hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "site": "contract-docs-site",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/${site}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/contract-docs-site"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "versions": [
+              {
+                "metadata": {
+                  "content.hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                  "git.branch.name": "main"
+                },
+                "version": "2100.1.0"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.versions": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.versions[*].metadata['content.hash']": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.versions[*].metadata['git.branch.name']": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.versions[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listDocsVersions"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: listDocsVersions",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no docs bundle published for the coordinate",
+          "params": {
+            "path": "index.html",
+            "site": "contract-docs-site",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/${site}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/contract-docs-site"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listReleaseOrigins"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: listReleaseOrigins",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a release origin recorded for a version",
+          "params": {
+            "packageName": "qits/qits-contract-origin",
+            "packageType": "docker",
+            "version": "2026.1206.120000"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/artifacts/api/release-origins",
+        "query": {
+          "packageName": [
+            "qits/qits-contract-origin"
+          ],
+          "packageType": [
+            "docker"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "origins": [
+              {
+                "repositoryName": "qits-contract-origin-service",
+                "version": "2026.1206.120000"
+              },
+              {
+                "repositoryName": "qits-contract-origin-service",
+                "version": "2026.1206.120000"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.origins": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.origins[*].repositoryName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.origins[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putDaemon"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putDaemon",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a daemon nothing has published",
+          "params": {
+            "daemon": "contract-daemon",
+            "repository": "daemons",
+            "version": "2026.3.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "Y29udHJhY3QtZGFlbW9uIDIwMjYuMy4wCg==",
+          "contentType": "application/octet-stream",
+          "encoded": "base64"
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/daemons/${daemon}/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/octet-stream"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/daemons/contract-daemon/2026.3.0"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putDocs"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putDocs",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no docs bundle published for the coordinate",
+          "params": {
+            "path": "index.html",
+            "site": "contract-docs-site",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "H4sIAAAAAAAA/wEACP/3aW5kZXguaHRtbAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDA2NDQgMDAwMDAwMCAwMDAwMDAwIDAwMDAwMDAwMDU0IDAwMDAwMDAwMDAwIDAxMTU0MQAgMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB1c3RhcgAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwMDAwIDAwMDAwMDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8IWRvY3R5cGUgaHRtbD48dGl0bGU+Y29udHJhY3QgZG9jczwvdGl0bGU+CgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC8TqLQAAgAAA==",
+          "contentType": "application/gzip",
+          "encoded": "base64"
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/${site}/-/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/gzip"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/docs/docs/contract-docs-site/-/2100.1.0"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putGoModuleMod"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putGoModuleMod",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no go module with the given path",
+          "params": {
+            "module": "qits.localhost/contract-absent-module",
+            "version": "v0.21000101.10101"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "module qits.localhost/contract-absent-module\n\ngo 1.24\n",
+          "contentType": "text/plain",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/go/go/${module}/@v/${version}.mod",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "text/plain"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/go/go/qits.localhost/contract-absent-module/@v/v0.21000101.10101.mod"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putGoModuleZip"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putGoModuleZip",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a go module version with its go.mod published and no zip yet",
+          "params": {
+            "module": "qits.localhost/contract-zipless-module",
+            "version": "v0.21000101.10101"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "UEsDBBQACAgIAAAAIfAAAAAAAAAAAAAAAAA/AAAAcWl0cy5sb2NhbGhvc3QvY29udHJhY3QtemlwbGVzcy1tb2R1bGVAdjAuMjEwMDAxMDEuMTAxMDEvZ28ubW9ky81PKc1JVSjMLCnWy8lPTszJyC8u0U/OzyspSkwu0a3KLMhJLS7WzQUr4+JKz1cw1DMy4QIAUEsHCMSJxSc2AAAANwAAAFBLAwQUAAgICAAAACHwAAAAAAAAAAAAAAAARAAAAHFpdHMubG9jYWxob3N0L2NvbnRyYWN0LXppcGxlc3MtbW9kdWxlQHYwLjIxMDAwMTAxLjEwMTAxL2NvbnRyYWN0LmdvK0hMzk5MT1VIzs8rKUpMLuECAFBLBwg1cyWNEwAAABEAAABQSwECFAAUAAgICAAAACHwxInFJzYAAAA3AAAAPwAAAAAAAAAAAAAAAAAAAAAAcWl0cy5sb2NhbGhvc3QvY29udHJhY3QtemlwbGVzcy1tb2R1bGVAdjAuMjEwMDAxMDEuMTAxMDEvZ28ubW9kUEsBAhQAFAAICAgAAAAh8DVzJY0TAAAAEQAAAEQAAAAAAAAAAAAAAAAAowAAAHFpdHMubG9jYWxob3N0L2NvbnRyYWN0LXppcGxlc3MtbW9kdWxlQHYwLjIxMDAwMTAxLjEwMTAxL2NvbnRyYWN0LmdvUEsFBgAAAAACAAIA3wAAACgBAAAAAA==",
+          "contentType": "application/zip",
+          "encoded": "base64"
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/go/go/${module}/@v/${version}.zip",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/zip"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/go/go/qits.localhost/contract-zipless-module/@v/v0.21000101.10101.zip"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putMavenFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putMavenFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no maven artifact published at the version",
+          "params": {
+            "artifact": "contract-absent",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-absent",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project>\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>eu.wohlben.qits</groupId>\n  <artifactId>contract-absent</artifactId>\n  <version>2100.1.0</version>\n</project>\n",
+          "contentType": "application/xml",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/maven/maven/${groupPath}/${artifact}/${version}/${artifact}-${version}.pom",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/xml"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/maven/maven/eu/wohlben/qits/contract-absent/2100.1.0/contract-absent-2100.1.0.pom"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putMavenFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putMavenFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no maven jar published at the version",
+          "params": {
+            "artifact": "contract-absent",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-absent",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "Y29udHJhY3QgamFyIDIxMDAuMS4wCg==",
+          "contentType": "application/java-archive",
+          "encoded": "base64"
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/maven/maven/${groupPath}/${artifact}/${version}/${artifact}-${version}.jar",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/java-archive"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/maven/maven/eu/wohlben/qits/contract-absent/2100.1.0/contract-absent-2100.1.0.jar"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putNpmDistTag"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putNpmDistTag",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an npm package published at a version",
+          "params": {
+            "name": "contract-package",
+            "package": "contract-package",
+            "tag": "main",
+            "tarball": "contract-package-2100.1.0.tgz",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "2100.1.0",
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/npm/npm/-/package/${package}/dist-tags/${tag}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/npm/npm/-/package/contract-package/dist-tags/main"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "putSbom"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putSbom",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no sbom published for the coordinate",
+          "params": {
+            "coordinate": "maven/eu.wohlben.qits:contract-artifact",
+            "packageName": "eu.wohlben.qits:contract-artifact",
+            "packageType": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "bomFormat": "CycloneDX",
+            "components": [
+              {
+                "bom-ref": "pkg:maven/eu.wohlben.qits/contract-library@1.0.0",
+                "name": "contract-library",
+                "purl": "pkg:maven/eu.wohlben.qits/contract-library@1.0.0",
+                "type": "library",
+                "version": "1.0.0"
+              },
+              {
+                "bom-ref": "pkg:npm/contract-helper@2.0.0",
+                "name": "contract-helper",
+                "purl": "pkg:npm/contract-helper@2.0.0",
+                "type": "library",
+                "version": "2.0.0"
+              }
+            ],
+            "dependencies": [
+              {
+                "dependsOn": [
+                  "pkg:maven/eu.wohlben.qits/contract-library@1.0.0"
+                ],
+                "ref": "pkg:maven/eu.wohlben.qits/contract-artifact@2100.1.0"
+              },
+              {
+                "dependsOn": [
+                  "pkg:npm/contract-helper@2.0.0"
+                ],
+                "ref": "pkg:maven/eu.wohlben.qits/contract-library@1.0.0"
+              },
+              {
+                "dependsOn": [],
+                "ref": "pkg:npm/contract-helper@2.0.0"
+              }
+            ],
+            "metadata": {
+              "component": {
+                "bom-ref": "pkg:maven/eu.wohlben.qits/contract-artifact@2100.1.0",
+                "name": "contract-artifact",
+                "purl": "pkg:maven/eu.wohlben.qits/contract-artifact@2100.1.0",
+                "type": "library",
+                "version": "2100.1.0"
+              }
+            },
+            "specVersion": "1.6",
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/sboms/${packageType}/${packageName}/-/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/vnd.cyclonedx+json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/sboms/maven/eu.wohlben.qits:contract-artifact/-/2100.1.0"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

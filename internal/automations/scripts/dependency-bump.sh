@@ -8,15 +8,15 @@
 #     and the publish step writes the gitlink (no `git ls-remote` beside repository code);
 #   - the files the commit may take are QITS_BUMP_COMMIT_PATHS and the fold's tracked poms
 #     QITS_BUMP_POMS, both the service's (no `git ls-files` of the volume's git);
-#   - the npm registries are QITS_BUMP_REGISTRY_ORIGIN and QITS_BUMP_MIRROR_ORIGIN, which the
-#     service sets to https://registry.qits.<domain> and https://mirror.qits.<domain>;
+#   - the npm registry is QITS_BUMP_REGISTRY_ORIGIN, which the
+#     service sets to https://registry.qits.<domain>;
 #   - the commit message (the body, the changelogs and the tickets of `qits changelog
 #     bump-message`) is the service's; the publish step commits what this run left.
 #
 # Every awk program and every edit below is Java's, verbatim. The scratch files are in a
 # directory of this run's own, not "$work"/bump-*.
 work=$(mktemp -d)
-for origin in "$QITS_BUMP_REGISTRY_ORIGIN" "$QITS_BUMP_MIRROR_ORIGIN"; do
+for origin in "$QITS_BUMP_REGISTRY_ORIGIN"; do
   case "$origin" in
     http://*|https://*) ;;
     *) echo "refusing an implausible registry origin: $origin" >&2; exit 1 ;;
@@ -407,12 +407,11 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         *) echo "refusing to bump $name: only the platform's own npm scope (@qits/) is bumped" >&2; exit 1 ;;
       esac
       # THE TWO NPM ROOTS ARE CODE (qits-731): the hosted @qits scope and the npmjs cache are
-      # constant paths under registry.qits.<domain> and mirror.qits.<domain>, and the
+      # constant paths under registry.qits.<domain>, and the
       # platform's public domain is the one input. The composed prelude has demanded it.
       # NOT $QITS_NPM_REGISTRY_URL/$QITS_NPM_PROXY_URL (qits-3004): this install WRITES the lock,
       # and a node mirror's address must never land in a committed `resolved`.
       registry_origin="$QITS_BUMP_REGISTRY_ORIGIN"
-      mirror_origin="$QITS_BUMP_MIRROR_ORIGIN"
       dir=$(dirname "$manifest")
       lock="$dir/package-lock.json"
       pnpm_lock="$dir/pnpm-lock.yaml"
@@ -506,13 +505,13 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         # entries named, rather than papered over by a rewrite.
         foreign=$(grep -o '"resolved": *"[^"]*"' "$lock" \
           | sed -e 's/^"resolved": *"//' -e 's/"$//' \
-          | awk -v r="$registry_origin/" -v m="$mirror_origin/" \
-              'index($0, r) != 1 && index($0, m) != 1' \
+          | awk -v r="$registry_origin/" \
+              'index($0, r) != 1' \
           | head -n 5)
         if [ -n "$foreign" ]; then
-          echo "$lock resolves packages outside $registry_origin and $mirror_origin, for example:" >&2
+          echo "$lock resolves packages outside $registry_origin, for example:" >&2
           printf '%s\n' "$foreign" | sed 's/^/  /' >&2
-          echo "regenerate the lockfile against those two registries before this dependency can be bumped" >&2
+          echo "regenerate the lockfile against that registry before this dependency can be bumped" >&2
           exit 1
         fi
         set -- "$@" "$lock"
@@ -547,13 +546,13 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         # `tarball:` for anything fetched from somewhere else.
         foreign=$(grep -o 'tarball: *[^,} ]*' "$pnpm_lock" \
           | sed -e 's/^tarball: *//' -e "s/^['\"]//" -e "s/['\"]$//" \
-          | awk -v r="$registry_origin/" -v m="$mirror_origin/" \
-              'index($0, r) != 1 && index($0, m) != 1' \
+          | awk -v r="$registry_origin/" \
+              'index($0, r) != 1' \
           | head -n 5)
         if [ -n "$foreign" ]; then
-          echo "$pnpm_lock resolves packages outside $registry_origin and $mirror_origin, for example:" >&2
+          echo "$pnpm_lock resolves packages outside $registry_origin, for example:" >&2
           printf '%s\n' "$foreign" | sed 's/^/  /' >&2
-          echo "regenerate the lockfile against those two registries before this dependency can be bumped" >&2
+          echo "regenerate the lockfile against that registry before this dependency can be bumped" >&2
           exit 1
         fi
         set -- "$@" "$pnpm_lock"

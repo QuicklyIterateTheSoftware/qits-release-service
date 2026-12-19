@@ -173,16 +173,18 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		idpTokensPact(t),
 		systemPact(t),
 		projectsPact(t),
-		artifactsBaselinesPact(t),
-		deploymentsHostCheckPact(t),
+		artifactsPact(t),
+		deploymentsPact(t),
+		maintenancePact(t),
 	}
 }
 
-// deploymentsHostCheckPact is the consistency step's host check of a fold's
-// deployments.yml at qits-deployments (qits-4001), refused and passed. The
-// body is the one this service sends: the repository and the file's text,
-// both the provider state's.
-func deploymentsHostCheckPact(t *testing.T) contracts.ConsumerPact {
+// deploymentsPact is this service's calls to qits-deployments: the
+// consistency step's host check of a fold's deployments.yml (qits-4001),
+// refused and passed, whose body is the one this service sends (the
+// repository and the file's text, both the provider state's); and a
+// released version's deployment requests (qits-4217).
+func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
 	const client = "internal/deployments.Client.post"
 	trigger := contracts.OnSchedule("checkout.Service.Pass")
@@ -211,18 +213,32 @@ func deploymentsHostCheckPact(t *testing.T) contracts.ConsumerPact {
 	}
 	return gm.Pact(t, "qits-release-service", nil,
 		row("a host another application claims", "refused", 1),
-		row("a host no application claims", "passed", 0))
+		row("a host no application claims", "passed", 0),
+		deploymentRequestsRow(contracts.OnOperation("getReleaseRequestPipelines"), "pipeline"),
+		deploymentRequestsRow(contracts.OnSchedule("requests.Service.ReleasePass"), "live red"))
 }
 
-// artifactsBaselinesPact is the automation publish step's calls to
+// artifactsPact is this service's calls to qits-artifacts-goservice: the
+// automation publish step's ci-baselines blob store, and the calls of
+// artifacts_pact_test.go (the publish step's registry, the qits CLI's
+// newest release, the changelogs and the image pins, qits-4217).
+func artifactsPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
+	rows := append(artifactsBaselineRows(t), publishRows(t, gm)...)
+	rows = append(rows, cliReleasesRows()...)
+	rows = append(rows, changelogsRows()...)
+	rows = append(rows, imagePinsRows()...)
+	return gm.Pact(t, "qits-release-service", nil, rows...)
+}
+
+// artifactsBaselineRows are the automation publish step's calls to
 // qits-artifacts-goservice's ci-baselines blob store (HEAD before upload, and
 // POST when absent).
-func artifactsBaselinesPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
+func artifactsBaselineRows(t *testing.T) []contracts.GoldenRow {
 	const client = "internal/automations.BaselineStore.do"
 	trigger := contracts.OnSchedule("automations.PublishMain")
-	return gm.Pact(t, "qits-release-service", nil,
-		contracts.GoldenRow{
+	return []contracts.GoldenRow{
+		{
 			Trigger: trigger, State: "a ci-baselines repository holding a blob",
 			OperationID: "headBlob", Variant: "stored", Client: client,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -234,7 +250,7 @@ func artifactsBaselinesPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
-		contracts.GoldenRow{
+		{
 			Trigger: trigger, State: "a ci-baselines repository without the blob",
 			OperationID: "headBlob", Variant: "missing", Client: client,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -246,7 +262,7 @@ func artifactsBaselinesPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
-		contracts.GoldenRow{
+		{
 			Trigger: trigger, State: "a ci-baselines repository without the blob",
 			OperationID: "uploadBlob", Client: client,
 			RequestHeaders: map[string]string{
@@ -269,7 +285,7 @@ func artifactsBaselinesPact(t *testing.T) contracts.ConsumerPact {
 					})
 			},
 		},
-	)
+	}
 }
 
 // projectsClient is the call site of the calls to qits-projects' work API.
@@ -671,37 +687,6 @@ func TestEveryCallHasAPact(t *testing.T) {
 	systemLib.Provider = "qits-system-goservice"
 	contracts.Libraries = append(contracts.Libraries, systemLib)
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Report: contracts.ExcludedCallsFile, Excluded: map[string]string{
-		// qits-artifacts publishes its golden masters for Maven and npm only
-		// (golden-masters: { packages: [maven, npm] }), none for Go, so a Go
-		// pact has nothing to replay against. internal/changelogs' own tests
-		// pin the path, the 404, the size cap and the retry. The request is
-		// built in read, one attempt of Client.Changelog's retry loop.
-		"internal/changelogs.Client.read": "qits-artifacts publishes no Go golden masters for its docs store",
-		// The same provider, the same reason: the publish step's uploads and
-		// content-hash reads (the qits CLI's). internal/publish's own tests
-		// pin each path, header and answer against a fake store.
-		"internal/publish.registry.doContext":     "qits-artifacts publishes no Go golden masters for its publish APIs",
-		"internal/publish.registry.doWithHeaders": "qits-artifacts publishes no Go golden masters for its publish APIs",
-		// The image registry's manifest API (a HEAD on /v2/<name>/manifests/<tag>)
-		// is the OCI distribution protocol, served by qits-artifacts, which
-		// publishes no Go golden masters. internal/imagepins' own tests pin
-		// the path, the digest header and every refusal.
-		"internal/imagepins.Registry.Pin": "qits-artifacts publishes no Go golden masters for its image registry",
-		// The newest qits CLI (listDaemons). qits-artifacts records the
-		// golden master (the-qits-cli-published-as-a-daemon/listDaemons.json)
-		// but packages it for Maven and npm only; internal/clireleases' own
-		// tests pin the path, the bearer and the answer's shape from it.
-		"internal/clireleases.Client.Latest": "qits-artifacts publishes no Go golden masters for its daemon listing",
-		// Downstream dependency closure from qits-maintenance (GET
-		// /maintenance/api/repositories/{repoId}/downstream). qits-maintenance
-		// publishes no Go golden masters; internal/maintenance's own tests pin
-		// the path, response shape, cache TTL and error fallback.
-		"internal/maintenance.Client.do": "qits-maintenance publishes no Go golden masters for its downstream API",
-		// Deployment requests for a released version from qits-deployments (GET
-		// /deployments/api/deployment-requests?repoId=...&version=...). qits-deployments
-		// publishes golden masters for Maven and npm only, not Go; internal/deployments'
-		// own tests pin the path, query, response shape and fail-closed errors.
-		"internal/deployments.Client.do": "qits-deployments publishes no Go golden masters for its deployment-requests API",
 		// Released poms (the BOMs a Maven module imports, qits-3888), read
 		// over the Maven repository layout from qits-artifacts' hosted
 		// repository and qits-mirror's Central cache: a wire protocol whose

@@ -403,7 +403,7 @@ func TestAnOwnBuildFindsItsDockerfileInDockerAsTheSharedBuilderDoes(t *testing.T
 // buildkitd with it. A container without them (an older runner) starts
 // buildkitd without a config, as before.
 func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *testing.T) {
-	registries := "[registry.\"mirror.qits.example.eu\"]\n  mirrors = [\"172.31.0.1:47381/m\"]\n" +
+	registries := "[registry.\"registry.qits.example.eu\"]\n  mirrors = [\"172.31.0.1:47381/r\"]\n" +
 		"[registry.\"172.31.0.1:47381\"]\n  http = true\n"
 	for _, given := range []bool{true, false} {
 		t.Run(strconv.FormatBool(given), func(t *testing.T) {
