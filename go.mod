@@ -9,14 +9,14 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	gopkg.in/yaml.v3 v3.0.1
-	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261218.184927
+	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261219.135313
 	qits.wohlben.eu/qits-deployments-golden-masters v0.20261216.174828
 	qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021
 	qits.wohlben.eu/qits-eventstream-golib v0.20261219.133841
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261217.92235
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261218.200539
 	qits.wohlben.eu/qits-integrations-golib v0.20261219.130420
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261218.131615
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261219.134936
 	qits.wohlben.eu/qits-system-golden-masters v0.20261218.211900
 	qits.wohlben.eu/qits-system-golib v0.20261218.223543
 	software.sslmate.com/src/go-pkcs12 v0.8.0
