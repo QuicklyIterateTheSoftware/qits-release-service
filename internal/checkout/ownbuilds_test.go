@@ -173,7 +173,7 @@ func TestTwoRequestsBuildTheirImagesAtOnceEachInItsOwnContainer(t *testing.T) {
 	// The container's registries reach the build as build args, Google
 	// Maven's among them (qits-4167).
 	google := f.s.Platform.Registries()["QITS_MAVEN_GOOGLE_URL"]
-	if google != "https://mirror.qits."+f.s.Platform.Domain+"/mirror/maven/google" {
+	if google != "https://registry.qits."+f.s.Platform.Domain+"/artifacts/maven/google" {
 		t.Fatalf("QITS_MAVEN_GOOGLE_URL is %q", google)
 	}
 	for _, args := range builds(t, dir, "args") {

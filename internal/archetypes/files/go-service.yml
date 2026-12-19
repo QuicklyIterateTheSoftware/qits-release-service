@@ -26,7 +26,7 @@ dependencies:
       fi
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_origin="https://registry.qits.$qits_domain"
-      npm_proxy_origin="https://mirror.qits.$qits_domain"
+      npm_proxy_origin="https://registry.qits.$qits_domain"
       npm_hosted_path=/artifacts/npm/npm/
       case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
         "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
@@ -35,7 +35,7 @@ dependencies:
       for dir in $webui_dirs; do
         (
           cd "$dir"
-          env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+          env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
               "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
               npm_config_replace_registry_host="$npm_replace_host" \
               npm ci --ignore-scripts --no-audit --no-fund

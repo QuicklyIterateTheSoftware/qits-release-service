@@ -243,7 +243,7 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.Env["QITS_TOKEN_SUBJECT"] != "tok-subject" || spec.Env["QITS_CI_SHA"] != sha ||
 		spec.Env["QITS_WORKTREE"] != "/workspace/fold" || spec.Env["QITS_CI_BRANCH"] != r.FoldBranch || spec.WorkKey != "rel-qx-rr-1" ||
 		spec.Image != "registry.qits.example.org/qits/build-images/ci-slot:latest" || spec.User != "build" ||
-		spec.Env["GOPROXY"] != "https://registry.qits.example.org/artifacts/go/go,https://mirror.qits.example.org/mirror/go/golang,off" ||
+		spec.Env["GOPROXY"] != "https://registry.qits.example.org/artifacts/go/go,https://registry.qits.example.org/artifacts/go/golang,off" ||
 		spec.OwnerRef != "step-"+itoa(s.ID)+"-1" || strings.Contains(spec.Env["QITS_RELEASE_STEP"], gitserver.Token) {
 		t.Fatalf("%+v", spec)
 	}

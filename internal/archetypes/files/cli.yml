@@ -16,7 +16,7 @@ dependencies:
       # build makes them. Whatever this misses, the build still fetches.
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
       settings=""
       if [ -f .qits-maven-settings.xml ]; then
         settings="-s .qits-maven-settings.xml"
@@ -52,7 +52,7 @@ build:
     timeout: 1800
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
       export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
 
       qits_reactor_poms() {

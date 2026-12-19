@@ -11,7 +11,7 @@ fi
 # is not, here, rather than at a host named `registry.qits.`.
 qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
 npm_hosted_origin="https://registry.qits.$qits_domain"
-npm_proxy_origin="https://mirror.qits.$qits_domain"
+npm_proxy_origin="https://registry.qits.$qits_domain"
 npm_hosted_path=/artifacts/npm/npm/
 # A LOCKFILE INSTALL READS THROUGH THE NODE MIRROR TOO (qits-3294): `npm ci` fetches every
 # tarball from the lockfile's `resolved` url, which names the platform hosts, not from the
@@ -23,7 +23,7 @@ case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
   "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
   *) npm_replace_host=always ;;
 esac
-env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
     "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
     npm_config_replace_registry_host="$npm_replace_host" \
     npm ci --ignore-scripts --no-audit --no-fund

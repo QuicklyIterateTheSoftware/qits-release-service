@@ -58,7 +58,7 @@ func TestTheRegistryPrologue(t *testing.T) {
 		t.Errorf("node mirror:\n got %s\nwant %s", got, want)
 	}
 	if got, want := run("QITS_MAVEN_CENTRAL_URL=", "QITS_MAVEN_GOOGLE_URL="),
-		"https://registry.qits.example.org/artifacts/maven/maven|https://mirror.qits.example.org/mirror/maven/google|https://mirror.qits.example.org/mirror/maven/central|https://mirror.qits.example.org/npm/npmjs/|-gs "+file+"|"+init; got != want {
+		"https://registry.qits.example.org/artifacts/maven/maven|https://registry.qits.example.org/artifacts/maven/google|https://registry.qits.example.org/artifacts/maven/central|https://registry.qits.example.org/artifacts/npm/npmjs/|-gs "+file+"|"+init; got != want {
 		t.Errorf("defaults:\n got %s\nwant %s", got, want)
 	}
 	b, err := os.ReadFile(file)

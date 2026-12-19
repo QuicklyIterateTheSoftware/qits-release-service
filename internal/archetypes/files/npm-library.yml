@@ -23,7 +23,7 @@ dependencies:
 
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
-      npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+      npm_proxy_url="https://registry.qits.$qits_domain/artifacts/npm/npmjs/"
       npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
       npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
       write_npmrc() {
@@ -103,7 +103,7 @@ build:
 
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
-      npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+      npm_proxy_url="https://registry.qits.$qits_domain/artifacts/npm/npmjs/"
       npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
       npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
       write_npmrc() {
@@ -153,7 +153,7 @@ publish:
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"
-      npm_proxy_url="https://mirror.qits.$qits_domain/npm/npmjs/"
+      npm_proxy_url="https://registry.qits.$qits_domain/artifacts/npm/npmjs/"
       npm_read_hosted_url=${QITS_NPM_REGISTRY_URL:-$npm_hosted_url}
       npm_read_proxy_url=${QITS_NPM_PROXY_URL:-$npm_proxy_url}
       mint_publish_token() {

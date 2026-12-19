@@ -74,7 +74,7 @@ script:
   fi
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   npm_hosted_origin="https://registry.qits.$qits_domain"
-  npm_proxy_origin="https://mirror.qits.$qits_domain"
+  npm_proxy_origin="https://registry.qits.$qits_domain"
   npm_hosted_path=/artifacts/npm/npm/
   case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
     "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
@@ -85,7 +85,7 @@ script:
       cd "$dir"
       # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
       # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
-      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/npm/npmjs/}" \
+      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm_config_replace_registry_host="$npm_replace_host" \
           npm ci --ignore-scripts --no-audit --no-fund
@@ -106,7 +106,7 @@ script:
   # build makes them. Whatever this misses, the build still fetches.
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
   settings=""
   if [ -f .qits-maven-settings.xml ]; then
     settings="-s .qits-maven-settings.xml"
@@ -181,9 +181,9 @@ script:
     --local context=. --local dockerfile=docker \
     --opt build-arg:QITS_DOMAIN="$qits_domain" \
     --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
-    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}" \
     --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}"
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}"
 
 ### build 5: build and test
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
@@ -196,7 +196,7 @@ qits-cli: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
 
   it_selection=""
   if [ -f .config/qits/userflow-stories ]; then
@@ -452,9 +452,9 @@ script:
     --local context=. --local dockerfile=docker \
     --opt build-arg:QITS_DOMAIN="$qits_domain" \
     --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
-    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}" \
     --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" \
     --secret id=qits-client-id,src=/tmp/qits-client-id \
     --secret id=qits-client-secret,src=/tmp/qits-client-secret \
     --output "type=image,name=$ref,push=true"
@@ -464,9 +464,9 @@ script:
     --opt target=sbom \
     --opt build-arg:QITS_DOMAIN="$qits_domain" \
     --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
-    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
+    --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}" \
     --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://mirror.qits.$qits_domain/npm/npmjs/}" \
+    --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" \
     --secret id=qits-client-id,src=/tmp/qits-client-id \
     --secret id=qits-client-secret,src=/tmp/qits-client-secret \
     --output type=local,dest=.sbom
@@ -512,7 +512,7 @@ script:
 
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+  export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
 
   settings=""
   if [ -f .qits-maven-settings.xml ]; then

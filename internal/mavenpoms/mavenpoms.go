@@ -44,7 +44,7 @@ var coordinate = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 type Client struct {
 	// Repositories are the Maven repositories' bases, without a trailing
 	// slash: https://registry.qits.<domain>/artifacts/maven/maven and
-	// https://mirror.qits.<domain>/mirror/maven/central.
+	// https://registry.qits.<domain>/artifacts/maven/central.
 	Repositories []string
 	HTTP         *http.Client
 	// Sleep waits between attempts; nil waits on the clock.
@@ -59,10 +59,10 @@ type Client struct {
 // New is a client of the platform's two Maven repositories under domain
 // that sends the bearer of tokens.
 func New(domain string, tokens httpx.TokenSource) *Client {
-	registry, mirror := "https://registry.qits."+domain, "https://mirror.qits."+domain
-	t := &httpx.Transport{Tokens: tokens, AllowedHosts: []string{registry, mirror}}
+	registry := "https://registry.qits." + domain
+	t := &httpx.Transport{Tokens: tokens, AllowedHosts: []string{registry}}
 	return &Client{
-		Repositories: []string{registry + "/artifacts/maven/maven", mirror + "/mirror/maven/central"},
+		Repositories: []string{registry + "/artifacts/maven/maven", registry + "/artifacts/maven/central"},
 		HTTP:         &http.Client{Transport: t, Timeout: time.Minute},
 	}
 }

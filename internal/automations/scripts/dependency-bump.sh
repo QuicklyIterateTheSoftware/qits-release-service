@@ -453,7 +453,7 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
       # the packument rewriter put into `resolved` is mapped back to the public origin so a node
       # mirror address never lands in a committed lockfile (qits-3004); pnpm v9 records integrity
       # only for packages from its configured registries.
-      npm_read_proxy="${QITS_NPM_PROXY_URL:-$mirror_origin/npm/npmjs/}"
+      npm_read_proxy="${QITS_NPM_PROXY_URL:-$registry_origin/artifacts/npm/npmjs/}"
       npm_read_registry="${QITS_NPM_REGISTRY_URL:-$registry_origin/artifacts/npm/npm/}"
       if [ "$manager" = npm ]; then
         # Environment rather than a file, because a committed project .npmrc outranks ~/.npmrc and
@@ -464,12 +464,12 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
                  npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
                    "--save-exact=$exact" "--save-prefix=$prefix" "$name@$to" )
         if [ "$npm_read_registry" != "$registry_origin/artifacts/npm/npm/" ] \
-          || [ "$npm_read_proxy" != "$mirror_origin/npm/npmjs/" ]; then
+          || [ "$npm_read_proxy" != "$registry_origin/artifacts/npm/npmjs/" ]; then
           BUMP_LOCK="$lock" \
           BUMP_READ_REGISTRY="$npm_read_registry" \
           BUMP_READ_PROXY="$npm_read_proxy" \
           BUMP_PUBLIC_REGISTRY="$registry_origin/artifacts/npm/npm/" \
-          BUMP_PUBLIC_PROXY="$mirror_origin/npm/npmjs/" \
+          BUMP_PUBLIC_PROXY="$registry_origin/artifacts/npm/npmjs/" \
           node -e '
             const fs = require("fs");
             const file = process.env.BUMP_LOCK;

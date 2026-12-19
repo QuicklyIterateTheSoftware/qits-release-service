@@ -9,7 +9,7 @@ fi
 qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
 # READS take the lease's value: the runner may point it at its node's mirror (qits-3004).
 export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
+export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
 
 # The repository's own settings when it keeps them: the exact-id mirror there is what passes
 # Maven's HTTP blocker, and its servers read the run's credential from the step environment.

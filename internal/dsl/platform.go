@@ -352,7 +352,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		if in.HasOciMaven {
 			script := "qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}\n" +
 				"export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}\"\n" +
-				"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}\"\n" +
+				"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}\"\n" +
 				"settings=\"\"\n" +
 				"if [ -f .qits-maven-settings.xml ]; then\n" +
 				"  settings=\"-s .qits-maven-settings.xml\"\n" +
@@ -672,9 +672,9 @@ const GradleInit = "$" + StepTmpEnv + "/gradle-init.gradle.kts"
 // repository, then Google Maven, then Central) and names it in
 // QITS_GRADLE_INIT for the step's gradle -I.
 var registryPrologue = "export QITS_MAVEN_REPOSITORY_URL=\"${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}\"\n" +
-	"export QITS_MAVEN_GOOGLE_URL=\"${QITS_MAVEN_GOOGLE_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/google}\"\n" +
-	"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/central}\"\n" +
-	"export npm_config_registry=\"${QITS_NPM_PROXY_URL:-https://mirror.qits.$QITS_DOMAIN/npm/npmjs/}\"\n" +
+	"export QITS_MAVEN_GOOGLE_URL=\"${QITS_MAVEN_GOOGLE_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/google}\"\n" +
+	"export QITS_MAVEN_CENTRAL_URL=\"${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/central}\"\n" +
+	"export npm_config_registry=\"${QITS_NPM_PROXY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/npm/npmjs/}\"\n" +
 	"cat > \"" + MavenSettings + "\" <<'QITS_MAVEN_SETTINGS'\n" + platformScript("maven-settings.xml") + "QITS_MAVEN_SETTINGS\n" +
 	"export MAVEN_ARGS=\"-gs " + MavenSettings + "${MAVEN_ARGS:+ $MAVEN_ARGS}\"\n" +
 	"cat > \"" + GradleInit + "\" <<'QITS_GRADLE_INIT_SCRIPT'\n" + platformScript("gradle-init.gradle.kts") + "QITS_GRADLE_INIT_SCRIPT\n" +
