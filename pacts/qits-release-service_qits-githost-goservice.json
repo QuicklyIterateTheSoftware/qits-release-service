@@ -991,13 +991,13 @@
               {
                 "authorName": "qits contract",
                 "date": "2026-01-01T00:00:00Z",
-                "hash": "0000000000000000000000000000000000000002",
-                "operationId": "listThings",
+                "hash": "0000000000000000000000000000000000000001",
+                "operationId": "getThing",
                 "qualifiedIds": [
-                  "contract-2"
+                  "contract-3"
                 ],
-                "shortHash": "f8bc954",
-                "subject": "feat(contract-2): list the things"
+                "shortHash": "ab3cbdf",
+                "subject": "feat(contract-3): show one thing"
               }
             ]
           },
@@ -1026,12 +1026,19 @@
               "matchers": [
                 {
                   "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
             "$.introductions[*].date": {
               "combine": "AND",
               "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                },
                 {
                   "match": "regex",
                   "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
@@ -1043,12 +1050,18 @@
               "matchers": [
                 {
                   "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
             "$.introductions[*].operationId": {
               "combine": "AND",
               "matchers": [
+                {
+                  "match": "type"
+                },
                 {
                   "match": "type"
                 }
@@ -1061,12 +1074,20 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                },
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
                 }
               ]
             },
             "$.introductions[*].qualifiedIds[*]": {
               "combine": "AND",
               "matchers": [
+                {
+                  "match": "type"
+                },
                 {
                   "match": "type"
                 }
@@ -1077,12 +1098,18 @@
               "matchers": [
                 {
                   "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
             "$.introductions[*].subject": {
               "combine": "AND",
               "matchers": [
+                {
+                  "match": "type"
+                },
                 {
                   "match": "type"
                 }
