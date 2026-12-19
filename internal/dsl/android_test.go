@@ -91,3 +91,13 @@ func TestAndroidLibraryReachesTheBuildAndPublishSteps(t *testing.T) {
 		t.Fatalf("%s/%s said %q (%v)", b.Phase, b.Name, out, err)
 	}
 }
+
+// qits-4186: Gradle's user home is the volume's cache, as every other
+// tool's store, so the dependencies phase fills what the build reads.
+func TestGradleUserHomeIsOnTheVolume(t *testing.T) {
+	script := Render(PlanStep{Phase: Build, Name: "b", Owner: OwnerArchetype, Script: "true\n"})
+	if !strings.Contains(script, "export GRADLE_USER_HOME=\"${"+RootEnv+"}/cache/gradle\"\n") ||
+		!strings.Contains(script, " \"${"+RootEnv+"}/cache/gradle\"") {
+		t.Fatalf("the prologue does not put GRADLE_USER_HOME on the volume:\n%s", script)
+	}
+}

@@ -111,6 +111,11 @@ var StoreEnv = []EnvVar{
 	// binaries here, so a request fetches them once, not in every step
 	// (2026-12-09: Go tests hung 10 min, downloading them anew).
 	{"XDG_CACHE_HOME", Shell(CacheDir) + "/xdg"},
+	// Gradle's user home (qits-4186): its dependency cache and wrapper
+	// dists. ci-slot makes /caches/gradle, but nothing mounts a volume there
+	// in a release container, so the dependencies phase would fill a
+	// directory the build never sees.
+	{"GRADLE_USER_HOME", Shell(CacheDir) + "/gradle"},
 }
 
 // EnvVar is one exported variable. Value is shell text inside double
@@ -135,6 +140,7 @@ var StepEnv = []string{
 	"QITS_CI_BRANCH",                                                                                     // the branch of the worktree: the source, or rel/<request>/fold
 	"QITS_CI_SHA",                                                                                        // the commit it is at
 	"QITS_VERSION",                                                                                       // publish only: the release version, also the tag
+	"QITS_APK_VERSION_CODE",                                                                              // publish only: the release's Android versionCode (apkversion.FromCalver)
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",

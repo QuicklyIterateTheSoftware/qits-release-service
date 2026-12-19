@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apkversion"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -665,6 +667,13 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		return nil, fmt.Errorf("the release worktree %s is not the request's release %s at %s", w.Name, rel.Version, short(run.Sha))
 	}
 	env := map[string]string{"QITS_VERSION": rel.Version}
+	// The release's Android versionCode (qits-4186): the android-app
+	// archetype stamps the APK with it and publish-artifacts sends the store
+	// the same number. A version that names no time inside the range has
+	// none, and no step that needs it can run.
+	if code, err := apkversion.FromCalver(rel.Version); err == nil {
+		env[apkversion.Env] = strconv.FormatInt(code, 10)
+	}
 	if step.Builtin == dsl.BuiltinPublishArtifacts {
 		staged, err := s.stagedOf(ctx, w, run)
 		if err != nil {

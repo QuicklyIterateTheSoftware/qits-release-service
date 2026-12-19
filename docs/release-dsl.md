@@ -105,13 +105,16 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
+| `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
 | `/workspace/tools/qits/<version>` | the pinned qits CLI |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
 | `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
 Every step exports `HOME=/tmp/qits-home` (in the container, so a token in `~/.npmrc` ends with the
 step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache`,
-`npm_config_store_dir`, `GOMODCACHE` and `GOCACHE`, so every tool uses the shared stores.
+`npm_config_store_dir`, `GOMODCACHE`, `GOCACHE` and `GRADLE_USER_HOME`, so every tool uses the
+shared stores. (ci-slot makes `/caches/gradle`, but nothing mounts a volume there in a release
+container, so Gradle's home is the volume's like every other store.)
 
 Every step also gets a directory of its own, `QITS_STEP_TMP` (`mktemp -d /tmp/qits-step.XXXXXX`),
 removed when the step ends. The preparer runs several steps at once and they share `/tmp`, so a
@@ -671,7 +674,7 @@ end with fake step results, and that any one of those steps failing is `RED` nam
 
 | Archetype | Verdict | What holds it |
 |---|---|---|
-| maven-library, go-library, npm-library, spa-frontend, android-library | `GREEN` | nothing |
+| maven-library, go-library, npm-library, spa-frontend, android-library, android-app | `GREEN` | nothing |
 | app | `GREEN` | nothing (`check screenshot-baselines` runs) |
 | go-service, java-service, oci | `BLOCKED` (`BUILDKIT`) | `build image` (qits-3379) |
 | daemon | `BLOCKED` (`BUILDKIT`) | `build daemon` (qits-3379) |
@@ -820,8 +823,9 @@ artifacts:
     `QITS_APK_VERSION_CODE` when its environment sets it, and otherwise computes the same value
     the android-app archetype stamps: whole minutes from 2026-01-01T00:00Z to the UTC time the
     release version `YYYY.MMDD.HHMMSS` names (`internal/apkversion`, `FromCalver`;
-    `2026.1218.162526` is 506425). The platform passes no variable from an archetype step to
-    this step, so in practice the archetype must stamp the APK with that same computation.
+    `2026.1218.162526` is 506425). The service puts that value in `QITS_APK_VERSION_CODE` for
+    every step of a release worktree (qits-4186, `releaseEnv`), so the android-app archetype
+    stamps the APK with the number this step sends, computed once, in Go.
   - `X-Artifacts-Apk-Certificate-Sha256`: the signing certificate's SHA-256, from the
     `Signer #1 certificate SHA-256 digest:` line of `apksigner verify --print-certs` on the
     checked copy. apksigner (the tools image's build-tools, on the step's `PATH`) runs with
@@ -867,6 +871,39 @@ artifacts:
 - `stage artifacts` and `publish artifacts` run the tools image's binary
   (`QITS_RELEASE_TOOLS_IMAGE`), which lags this service: until it carries qits-4185 an
   android-library release fails at staging (it looks for a `.jar`), never publishing a wrong file.
+
+### Android apps (`android-app`)
+
+qits-4186, epic qits-2397. One Gradle module `app` (Kotlin DSL, `gradle/libs.versions.toml`),
+released as the `apk` artifact above:
+
+```yaml
+archetype: android-app
+artifacts:
+  - { type: apk, name: qits-landing-kotlinapp, path: app/build/outputs/apk/release/app-release.apk }
+```
+
+- Every Gradle call is `JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT"`: the
+  image's Gradle (never `./gradlew`), ci-slot's JDK 21, the platform's init script, and
+  `GRADLE_USER_HOME` the volume's `cache/gradle` (the prologue's, above).
+- Each call passes three properties, the only platform values the app reads:
+  `-Pqits.domain=$QITS_DOMAIN`, `-Pqits.versionName=…` and `-Pqits.versionCode=…`. In QA they are
+  `qa` and `1`; in the release worktree `$QITS_VERSION` and `$QITS_APK_VERSION_CODE` (whole
+  minutes from 2026-01-01T00:00Z to the version's time, `apkversion.FromCalver`, the number
+  `publish artifacts` sends the store). A release step told no positive versionCode stops before
+  Gradle runs.
+- dependencies: `gradle dependencies` runs `:app:dependencies` (memory 3000), keyed on
+  `settings.gradle.kts`, `app/build.gradle.kts` and `gradle/libs.versions.toml`.
+- build: `build and test` (memory 6000) runs `lintDebug testDebugUnitTest assembleDebug`, then
+  copies `app/build/test-results/testDebugUnitTest/TEST-*.xml` to `target/surefire-reports/`,
+  where `submit reports` collects JVM test results (a Maven build's surefire directory), also when
+  Gradle failed.
+- publish: `assemble release` (memory 6000) runs `assembleRelease`. The app sets no release
+  `signingConfig`, so Gradle leaves `app-release-unsigned.apk`; the step copies it to
+  `app/build/outputs/apk/release/app-release.apk`, the path the apk artifact names. It is
+  unsigned: the platform's signing step (the "Signing key" page of epic qits-2397) signs it before
+  `publish artifacts`, which refuses an APK `apksigner verify` does not accept.
+- The emulator tests (`requires: [kvm]`) are qits-4188's. `memory-probe:` is off (JVMs).
 
 ## Image builds
 

@@ -12,9 +12,9 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 )
 
-// The ten archetypes of qits-ci, each shipped here, and android-library
-// (qits-4185).
-var want = []string{"android-library", "app", "cli", "daemon", "go-library", "go-service", "java-service", "maven-library", "npm-library", "oci", "spa-frontend"}
+// The ten archetypes of qits-ci, each shipped here, android-library
+// (qits-4185) and android-app (qits-4186).
+var want = []string{"android-app", "android-library", "app", "cli", "daemon", "go-library", "go-service", "java-service", "maven-library", "npm-library", "oci", "spa-frontend"}
 
 func TestNames(t *testing.T) {
 	if got := Names(); !slices.Equal(got, want) {

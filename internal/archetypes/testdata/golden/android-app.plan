@@ -1,0 +1,132 @@
+# plan of archetype "android-app"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: gradle dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: settings.gradle.kts, app/build.gradle.kts, gradle/libs.versions.toml
+script:
+  # Fills the volume's Gradle cache with what :app resolves, so the build
+  # fetches little it did not need before. Whatever this misses, the build
+  # still fetches, through the same mirrors.
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    :app:dependencies
+
+## phase build (4 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  status=0
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    lintDebug testDebugUnitTest assembleDebug || status=$?
+  # The JUnit XML goes where the report step collects JVM results: the
+  # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
+  results=app/build/test-results/testDebugUnitTest
+  mkdir -p target/surefire-reports
+  copied=0
+  for report in "$results"/TEST-*.xml; do
+    [ -f "$report" ] || continue
+    cp "$report" target/surefire-reports/
+    copied=$((copied + 1))
+  done
+  echo "copied $copied JUnit report(s) from $results to target/surefire-reports"
+  exit "$status"
+
+### build 4: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (3 steps)
+
+### publish 1: assemble release
+owner: archetype (qits-release-service/internal/archetypes/files/android-app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  version_name=${QITS_VERSION:?this step was told no QITS_VERSION}
+  version_code=${QITS_APK_VERSION_CODE:?this step was told no QITS_APK_VERSION_CODE, the versionCode of the release}
+  case "$version_code" in
+    '' | 0* | *[!0-9]*)
+      echo "QITS_APK_VERSION_CODE '$version_code' is no positive whole number" >&2
+      exit 1 ;;
+  esac
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName="$version_name" -Pqits.versionCode="$version_code" \
+    assembleRelease
+  out=app/build/outputs/apk/release
+  if [ -f "$out/app-release-unsigned.apk" ]; then
+    cp "$out/app-release-unsigned.apk" "$out/app-release.apk"
+  elif [ ! -f "$out/app-release.apk" ]; then
+    echo "assembleRelease left no APK in $out" >&2
+    exit 1
+  fi
+  echo "wrote $out/app-release.apk, unsigned: versionName $version_name, versionCode $version_code"
+
+### publish 2: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 3: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

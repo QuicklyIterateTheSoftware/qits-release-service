@@ -430,7 +430,7 @@ func Render(s PlanStep) string {
 	b.WriteString(platformScript("retry.sh"))
 	b.WriteString(platformScript("token.sh"))
 	b.WriteString("mkdir -p \"$HOME\"")
-	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", StateDir} {
+	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", CacheDir + "/gradle", StateDir} {
 		b.WriteString(" \"" + Shell(dir) + "\"")
 	}
 	b.WriteString("\n")

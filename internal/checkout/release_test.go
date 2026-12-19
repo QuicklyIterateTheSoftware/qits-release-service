@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apkversion"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -709,19 +711,23 @@ func TestSystemImageBuildsBindsManifestWithDockerAndPacts(t *testing.T) {
 	rel := f.released(r, sha, false)
 	gitserver.Git(t, f.repo.Bare(), "tag", relVersion, sha)
 
-	var stageManifest string
+	var stageManifest, apkCode string
 	f.until("stage artifacts lease receives bound manifest", func() bool {
 		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 			t.Fatal(err)
 		}
 		for _, l := range f.sys.leaseList() {
 			if raw := l.Env[publish.EnvManifest]; raw != "" {
-				stageManifest = raw
+				stageManifest, apkCode = raw, l.Env[apkversion.Env]
 				return true
 			}
 		}
 		return false
 	})
+	// qits-4186: a release worktree's step is told the release's versionCode.
+	if want, _ := apkversion.FromCalver(relVersion); apkCode != strconv.FormatInt(want, 10) {
+		t.Fatalf("the release step is told %s=%q, want %d", apkversion.Env, apkCode, want)
+	}
 	m, err := publish.ParseManifest(stageManifest)
 	if err != nil {
 		t.Fatalf("ParseManifest failed on stage manifest: %v\nraw: %s", err, stageManifest)

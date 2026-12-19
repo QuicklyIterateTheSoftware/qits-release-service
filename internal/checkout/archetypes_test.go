@@ -31,6 +31,8 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"oci":           {requests.VerdictGreen, "", ""},
 	// qits-4185: its QA build needs no builder.
 	"android-library": {requests.VerdictGreen, "", ""},
+	// qits-4186: its QA build needs no builder either.
+	"android-app": {requests.VerdictGreen, "", ""},
 }
 
 // archetypeFold is a fixture whose repository declares only its
