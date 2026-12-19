@@ -65,3 +65,36 @@ contracts:
 		}
 	}
 }
+
+func TestReadMirrorRows(t *testing.T) {
+	m, err := ReadMirror([]byte("contracts:\n" +
+		"  pacts:\n    not a provider: {}\n" +
+		"  mirror:\n" +
+		"    repository: qits-landing-app\n" +
+		"    excluded:\n" +
+		"      qits-b-service:\n        zed: \"z\"\n        alpha: \"a\"\n" +
+		"      qits-a-service: \"whole\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Rows()
+	want := []ExclusionRow{
+		{"qits-a-service", WholeProvider, "whole"},
+		{"qits-b-service", "alpha", "a"},
+		{"qits-b-service", "zed", "z"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rows = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if m, err := ReadMirror([]byte("contracts:\n  application: x\n")); m != nil || err != nil {
+		t.Errorf("no mirror: %+v %v", m, err)
+	}
+	if _, err := ReadMirror([]byte("contracts:\n  mirror: { repository: x, colour: red }\n")); err == nil {
+		t.Error("an unknown mirror key was accepted")
+	}
+}

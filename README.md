@@ -888,3 +888,31 @@ from `internal/contracts`:
   `QITS_DEPLOYED_PACTS_DIR`), in the provider states above, as the same person's sign-in.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.
+
+### The `@contracts/<application>` bundle a release publishes
+
+Every repository's release, not only this service's, publishes a docs bundle at
+`@contracts/<contracts.application>` (`internal/publish/contracts.go`), from the release commit:
+
+- `golden-masters/`, from `contracts.golden-masters.from`, beside the golden-masters packages;
+- `entities.json`, from `contracts.entities`, and `database/` with its `index.json`, from the
+  generated diagrams under `contracts.database`;
+- `excluded-calls.json` (qits-3877), from `contracts.excluded`: the repository-relative path of the
+  committed file its contract guard writes (`docs/excluded-calls.json`, `{"formatVersion":1,
+  "repository", "guard":"go|java", "excluded":[{"kind","name","reason","where","count","stale"}]}`).
+  A path outside the tree, one that is no file at the tag, a file that is not that format version 1,
+  or the key without `contracts.application` refuses the release;
+- `contracts.json`: the packages and the versions they stand at, and, when the repository declares
+  `contracts.excluded` or exclusions under `contracts.mirror.excluded`,
+  `"excluded":{"callSites":<entries of excluded-calls.json, or 0>,"mirror":[{"provider","operation","reason"}]}`,
+  the mirror rows read as the pact parity check reads them, sorted, with `"operation":"*"` for a
+  provider excluded whole.
+
+Every file but `contracts.json` and `database/index.json` is held to its digest at the tag, as the
+packages are. A repository with no golden masters still gets the bundle when it declares
+`contracts.excluded` (a consumer-only repository, such as qits-landing-app or the qits CLI): then
+it holds no `golden-masters/` and `contracts.json` lists no packages. Mirror exclusions alone give
+no bundle, since the landing UI and ui-builder still expect golden masters in one; they only ride
+along in `contracts.json` when the bundle exists for golden masters or `contracts.excluded`. A
+bundle that carries an excluded calls file or mirror rows is published on every release, not only
+when a package moved.

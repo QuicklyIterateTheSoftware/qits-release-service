@@ -31,6 +31,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
@@ -395,7 +396,15 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 		m.Artifacts = append(m.Artifacts, a)
 	}
 	if len(file.Contracts) > 0 {
-		if err := declareContracts(&m, file.Contracts, tree, repoName, domain, &nextID, &blocked); err != nil {
+		var mirror *parity.Mirror
+		if v, ok := file.Contracts["mirror"]; ok && v != nil {
+			mr, err := parity.ReadMirror(releaseYML)
+			if err != nil {
+				return m, nil, err
+			}
+			mirror = mr
+		}
+		if err := declareContracts(&m, file.Contracts, tree, repoName, domain, mirror, &nextID, &blocked); err != nil {
 			return m, nil, err
 		}
 	}
@@ -489,6 +498,17 @@ func Bind(m *Manifest, read func(path string) ([]byte, error), poms PomSource) e
 			}
 			sum := sha256.Sum256(b)
 			m.ContractDocs.Tag["entities.json"] = hex.EncodeToString(sum[:])
+		}
+		if m.ContractDocs.Excluded != "" {
+			b, err := read(m.ContractDocs.Excluded)
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				return fmt.Errorf("the tag holds no %s", m.ContractDocs.Excluded)
+			}
+			sum := sha256.Sum256(b)
+			m.ContractDocs.Tag[ExcludedCallsFile] = hex.EncodeToString(sum[:])
 		}
 		for _, f := range m.ContractDocs.DatabaseFiles {
 			full := path.Join(m.ContractDocs.Database, f)
