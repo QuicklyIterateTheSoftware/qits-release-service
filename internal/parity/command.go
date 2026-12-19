@@ -79,7 +79,15 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 			return cannot(err)
 		}
 	}
-	v := Check(Read(repository, "the fold "+sha, c, files), counterpart)
+	gated := Read(repository, "the fold "+sha, c, files)
+	// The report (qits-3721) is printed whatever the verdict: this
+	// service stores it with the request.
+	if r, ok := BuildReport(gated, counterpart); ok {
+		for _, line := range r.Lines(tool.Bound(getenv)) {
+			fmt.Fprintln(stdout, line)
+		}
+	}
+	v := Check(gated, counterpart)
 	if v.Refusal != "" {
 		for i, line := range strings.Split(v.Refusal, "\n") {
 			if i == 0 {

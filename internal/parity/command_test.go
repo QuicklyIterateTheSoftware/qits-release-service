@@ -54,7 +54,11 @@ func TestTheCommand(t *testing.T) {
 		t.Fatalf("in parity: %d %q", code, out)
 	}
 	write(filepath.Join(fold, PactPath(landingApp, "qits-ci-service")), pact("qits-ci-service", "listRuns", "getRun"))
-	code, _, errs := run()
+	code, out, errs := run()
+	// The report is printed beside the refusal (qits-3721).
+	if r, ok := ParseReport(out); !ok || len(r.Entries) != 1 || r.Entries[0].OperationID != "getRun" || r.Entries[0].Status != Unmatched {
+		t.Fatalf("the report: %v %+v in %q", ok, r, out)
+	}
 	if lines := strings.Split(strings.TrimSpace(errs), "\n"); code != 1 || len(lines) != 3 ||
 		lines[0] != "qits-release: this fold is refused: pact parity between qits-landing-app and qits-platform-access-monorepo fails (contracts.mirror):" ||
 		!strings.HasPrefix(lines[1], "qits-ci-service getRun: made by qits-landing-app") {

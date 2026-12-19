@@ -251,7 +251,12 @@ roles.
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. The parity check's
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
-  first of them.
+  first of them. Whatever its verdict, the parity check also prints its **report** (qits-3721,
+  `internal/parity/report.go`): one `qits-release-parity-entry:` line per operation one mirror
+  makes and the other does not (provider, operationId, which side makes it, its pact file, and
+  `unmatched`, or `ignored` with the exclusion's reason from the side that lacks it), then a
+  `qits-release-parity:` line counting them. The counterpart is read at its newest release. The
+  step prints it only once `QITS_RELEASE_TOOLS_IMAGE` carries a qits-release that writes it.
 - **The report step** (`submit reports`) collects in a step too (`collect-reports`): it writes the
   summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
