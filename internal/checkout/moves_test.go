@@ -332,10 +332,12 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
 		"  - name: compile\n    memory: 1500\n    script: 'echo compile-ran; while [ ! -f "+gate+" ]; do sleep 0.05; done'\n"+
 		"  - name: unit tests\n    memory: 100\n    script: 'echo tests-ran'\n"+
-		"  - name: reports\n    memory: 320\n    script: 'echo reports-ran'\n")
+		"  - name: reports\n    memory: 1600\n    script: 'echo reports-ran'\n")
 	r, _ := f.folded()
 	id := r.ID
 	f.until("compile runs", f.stepIs(id, "compile", checkout.StepRunning))
+	// The container keeps compile's 1500 MB for the unit tests (keep,
+	// qits-4219); the report step needs more, and grows it.
 	// The workstation fills up behind it; the other nodes are empty.
 	tgt.Take(3900)
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {

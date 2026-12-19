@@ -210,19 +210,25 @@ func (f *fixture) stepIs(id, name, state string) func() bool {
 // while it is queued for a target or for memory. Memory is asked for
 // before the step that declares it, and given back after.
 func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
-	// The checkout's 1000 MB fit; while fetch runs, something else takes
-	// all but 50 MB of it, so build's 100 MB wait.
-	tgt.Capacity = 1000
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml",
+		strings.Replace(stepsWith("while [ ! -f /workspace/go ]; do sleep 0.05; done"), "memory: 100", "memory: 1500", 1))
+	r, _ := f.folded()
+	id := r.ID
+	// The container keeps the 1000 MB of the steps before fetch (keep,
+	// qits-4219); while fetch runs, something else takes 1100 MB of the
+	// 2500, so build's 1500 MB wait.
+	tgt.Capacity = 2500
 	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
-	tgt.Take(950)
+	tgt.Take(1100)
 	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := f.clock()
 	f.until("the build waits for its memory", func() bool {
 		for _, ct := range tgt.Containers() {
-			if ct.RequestedMB == 100 && ct.GrantedMB == 0 {
+			if ct.RequestedMB == 1500 && ct.GrantedMB < 1500 {
 				return true
 			}
 		}
@@ -245,7 +251,7 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.restart()
 	f.pass()
 	f.pass()
-	tgt.Take(-950)
+	tgt.Take(-1100)
 	// Giving the memory back fails once: the barrier pass gives it back.
 	f.broken.breakNext("Resize", 1)
 	f.until("the request is ready", f.all(id, checkout.Ready))
@@ -477,9 +483,15 @@ func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
 	if _, err := checkout.Pipeline(f.s).StartStep(f.ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	// fetch declares 1 MB; the other command 10.
-	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].RequestedMB != 11 {
+	// fetch declares 1 MB; the other command 10. The container keeps the
+	// 1000 MB of the steps before fetch (keep, qits-4219), which holds both.
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].RequestedMB < 11 || cs[0].GrantedMB < 11 {
 		t.Fatalf("the container was not asked for both commands' memory: %+v", cs)
+	}
+	for _, r := range f.broken.resizes() {
+		if r.mb < 11 && r.mb > 0 {
+			t.Fatalf("the container was resized under both commands: %+v", f.broken.resizes())
+		}
 	}
 	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -494,6 +506,12 @@ func TestARestartKeepsTheMemoryOfARunningContainerStepFromTheBarrierPass(t *test
 	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	f.restart()
+	// The preparer waits for memory, so the container gives back what it
+	// keeps (qits-4219), but never what fetch runs under.
+	tgt.Capacity = 1500
+	if c, err := tgt.Resize(f.ctx, preparerOf(t, tgt).ID, 1000); err != nil || c.GrantedMB != 0 {
+		t.Fatalf("the preparer does not wait: %+v %v", c, err)
+	}
 	if err := checkout.Barriers(f.s, f.ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -1626,6 +1626,49 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 	return items, nil
 }
 
+const listUnheldVolumes = `-- name: ListUnheldVolumes :many
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where state = 'COMMISSIONING' order by request_id limit 500
+`
+
+// The volumes owed a hold (qits-4219): each a request that waits for a
+// node, whose steps ask for release memory once it is placed there.
+func (q *Queries) ListUnheldVolumes(ctx context.Context) ([]ReleaseVolume, error) {
+	rows, err := q.db.Query(ctx, listUnheldVolumes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseVolume
+	for rows.Next() {
+		var i ReleaseVolume
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.WorkKey,
+			&i.State,
+			&i.TargetID,
+			&i.VolumeName,
+			&i.SyncedSha,
+			&i.Attempts,
+			&i.Detail,
+			&i.DueAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.HeldAt,
+			&i.MoveTo,
+			&i.MoveAskedAt,
+			&i.MovedAt,
+			&i.MoveForce,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnplannedWorktrees = `-- name: ListUnplannedWorktrees :many
 select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation from release_worktree w
 join release_volume v on v.request_id = w.request_id
