@@ -1,0 +1,260 @@
+package contracts_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
+	"qits.wohlben.eu/qits-release-service/internal/changelogs"
+	"qits.wohlben.eu/qits-release-service/internal/clireleases"
+	"qits.wohlben.eu/qits-release-service/internal/deployments"
+	"qits.wohlben.eu/qits-release-service/internal/imagepins"
+	"qits.wohlben.eu/qits-release-service/internal/maintenance"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
+)
+
+// The calls whose providers once published no Go golden masters
+// (qits-4217): each row is a recorded (state, operation), made through the
+// real client.
+
+// recordedText is a recorded non-JSON request body, each {param} its example.
+func recordedText(t *testing.T, op contracts.Operation) string {
+	var text string
+	if err := json.Unmarshal(op.Body, &text); err != nil {
+		t.Fatalf("golden master %s/%s: the request body is no text: %v", op.State, op.OperationID, err)
+	}
+	return op.Example(text)
+}
+
+// publishRows are the publish step's calls to qits-artifacts' store
+// (internal/publish, the qits CLI's `artifacts publish`): the content-hash
+// and release-origin reads that decide a publish, the uploads, the SBOM,
+// and the daemon and docs publishes.
+//
+// Not pacted, for want of a recording: the apk upload (qits-artifacts
+// records no putApk); an npm package's PUT (the one recording carries an
+// access field and an integrity this service does not send); and the
+// second request of a 409 (the daemon's HEAD, the docs' GET), which no row
+// of one request can hold.
+func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRow {
+	const do = "internal/publish.registry.doContext"
+	const withHeaders = "internal/publish.registry.doWithHeaders"
+	trigger := contracts.Trigger{Kind: "command", Key: "command", Value: publish.PublishCommand}
+	hashRow := func(state, operationID, which string, found bool) contracts.GoldenRow {
+		r := contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: do,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				at := op.Params["version"]
+				if which == "newest" {
+					at = "newest"
+				}
+				version, hash, ok, err := publish.PactHashOf(base, op.Params["type"], op.Params["name"], at)
+				switch {
+				case err != nil:
+					return err
+				case ok != found:
+					return fmt.Errorf("found %v, want %v", ok, found)
+				case found && (version == "" || hash == ""):
+					return errors.New("no version or content hash")
+				}
+				return nil
+			}}
+		if found {
+			r.Consumes = []string{"version", "contentHash"}
+		}
+		return r
+	}
+	put := func(state, operationID, path string, ctype string) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: do,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				body := op.BinaryBody
+				if body == nil {
+					body = []byte(recordedText(t, op))
+				}
+				return publish.PactPut(base, op.Example(path), body, ctype)
+			}}
+	}
+	// A go.mod goes as text/plain, where the recording sent a charset too.
+	goMod := put("no go module with the given path", "putGoModuleMod", "/artifacts/go/go/{module}/@v/{version}.mod", "text/plain")
+	modOp, err := gm.Operation(goMod.State, goMod.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goMod.Body, goMod.BodyType = []byte(recordedText(t, modOp)), "text/plain"
+	return []contracts.GoldenRow{
+		hashRow("a content hash recorded for the coordinate", "getContentHash", "version", true),
+		hashRow("no maven artifact published at the version", "getContentHash", "version", false),
+		hashRow("a content hash recorded for the coordinate", "getNewestContentHash", "newest", true),
+		hashRow("no maven artifact published at the version", "getNewestContentHash", "newest", false),
+		{Trigger: trigger, State: "a release origin recorded for a version", OperationID: "listReleaseOrigins", Client: do,
+			Consumes: []string{"origins[].version", "origins[].repositoryName"},
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				why, err := publish.PactForeign(base, op.Params["packageType"], op.Params["packageName"], op.Params["version"], "qits-contract-origin-service")
+				if err == nil && why != "" {
+					err = fmt.Errorf("the newest version reads as foreign: %s", why)
+				}
+				return err
+			}},
+		put("no maven jar published at the version", "putMavenFile", "/artifacts/maven/maven/{groupPath}/{artifact}/{version}/{artifact}-{version}.jar", "application/java-archive"),
+		put("no maven artifact published at the version", "putMavenFile", "/artifacts/maven/maven/{groupPath}/{artifact}/{version}/{artifact}-{version}.pom", "application/xml"),
+		goMod,
+		put("a go module version with its go.mod published and no zip yet", "putGoModuleZip", "/artifacts/go/go/{module}/@v/{version}.zip", "application/zip"),
+		put("an npm package published at a version", "putNpmDistTag", "/artifacts/npm/npm/-/package/{package}/dist-tags/{tag}", "application/json"),
+		{Trigger: trigger, State: "no sbom published for the coordinate", OperationID: "putSbom", Client: do,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				return publish.PactSbom(base, op.Params["packageType"], op.Params["packageName"], op.Params["version"], op.Body)
+			}},
+		{Trigger: trigger, State: "a daemon nothing has published", OperationID: "putDaemon", Client: withHeaders,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				outcome, err := publish.PactPublishDaemon(base, op.Params["daemon"], op.Params["version"], []byte(recordedText(t, op)))
+				if err == nil && outcome != publish.OutcomePublished {
+					err = fmt.Errorf("outcome %s", outcome)
+				}
+				return err
+			}},
+		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "putDocs", Client: withHeaders,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				outcome, err := publish.PactPublishDocs(base, op.Params["site"], op.Params["version"], op.BinaryBody)
+				if err == nil && outcome != publish.OutcomePublished {
+					err = fmt.Errorf("outcome %s", outcome)
+				}
+				return err
+			}},
+		{Trigger: trigger, State: "a docs site published with a content hash", OperationID: "listDocsVersions", Client: withHeaders,
+			// The metadata whole: its key content.hash holds a dot, which no
+			// path can name.
+			Consumes: []string{"versions[].version", "versions[].metadata"},
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				version, hash, found, err := publish.PactNewestDocs(base, op.Params["site"])
+				if err == nil && (!found || version == "" || hash == "") {
+					err = fmt.Errorf("the newest docs read %q %q %v", version, hash, found)
+				}
+				return err
+			}},
+		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "listDocsVersions", Client: withHeaders,
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				_, _, found, err := publish.PactNewestDocs(base, op.Params["site"])
+				if err == nil && found {
+					err = errors.New("a docs version where the store holds none")
+				}
+				return err
+			}},
+	}
+}
+
+// cliReleasesRows are the newest qits CLI a fold's plan records (listDaemons).
+func cliReleasesRows() []contracts.GoldenRow {
+	return []contracts.GoldenRow{{
+		Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: "the qits CLI published as a daemon", OperationID: "listDaemons",
+		Client: "internal/clireleases.Client.Latest", Consumes: []string{"daemons[].name", "daemons[].latestVersion"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			v, err := (&clireleases.Client{Origin: base, HTTP: http.DefaultClient}).Latest(ctx, op.Params["daemon"])
+			if err == nil && v != op.Params["version"] {
+				err = fmt.Errorf("latest %q, want %q", v, op.Params["version"])
+			}
+			return err
+		},
+	}}
+}
+
+// imagePinsRows are a step image's tag pinned to the digest the registry
+// names for it now (the OCI manifest HEAD), and a tag it has not.
+func imagePinsRows() []contracts.GoldenRow {
+	trigger := contracts.OnSchedule("checkout.Service.Pass")
+	const client = "internal/imagepins.Registry.Pin"
+	on := func(base string) *imagepins.Registry {
+		return &imagepins.Registry{Origin: base, HTTP: http.DefaultClient}
+	}
+	return []contracts.GoldenRow{
+		{Trigger: trigger, State: "an image pushed under a tag", OperationID: "headImageManifest", Client: client,
+			ReadsHeaders: []string{imagepins.DigestHeader},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				ref, err := on(base).Pin(ctx, op.Params["name"]+":"+op.Params["tag"])
+				if err == nil && !strings.HasPrefix(ref, op.Params["name"]+"@sha256:") {
+					err = fmt.Errorf("pinned to %q", ref)
+				}
+				return err
+			}},
+		{Trigger: trigger, State: "no image with the given name", OperationID: "headImageManifest", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base).Pin(ctx, op.Params["name"]+":"+op.Params["tag"])
+				if !errors.Is(err, imagepins.ErrNoImage) {
+					return fmt.Errorf("got %v, want %v", err, imagepins.ErrNoImage)
+				}
+				return nil
+			}},
+	}
+}
+
+// changelogsRows are a dependency bump's read of a released changelog
+// (getDocsFile under @changelog), published and not. The changelog is
+// markdown, which a row cannot bind: the status only.
+func changelogsRows() []contracts.GoldenRow {
+	trigger := contracts.OnSchedule("automations.Service.Pass")
+	const client = "internal/changelogs.Client.read"
+	on := func(base string) *changelogs.Client {
+		return &changelogs.Client{Origin: base, HTTP: http.DefaultClient}
+	}
+	return []contracts.GoldenRow{
+		{Trigger: trigger, State: "a repository with published changelogs", OperationID: "getDocsFile", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base).Changelog(ctx, op.Params["repository"], op.Params["version"])
+				return err
+			}},
+		{Trigger: trigger, State: "a repository with no changelog", OperationID: "getDocsFile", Client: client,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base).Changelog(ctx, op.Params["repository"], op.Params["version"])
+				if !errors.Is(err, changelogs.ErrNotFound) {
+					return fmt.Errorf("got %v, want %v", err, changelogs.ErrNotFound)
+				}
+				return nil
+			}},
+	}
+}
+
+// deploymentRequestsRow is a released version's deployment requests at
+// qits-deployments: the pipeline's deploy phase and the release's live red
+// deployments read them.
+func deploymentRequestsRow(trigger contracts.Trigger, variant string) contracts.GoldenRow {
+	return contracts.GoldenRow{Trigger: trigger, State: "an application deployed in an environment", OperationID: "listDeploymentRequests",
+		Variant: variant, Client: "internal/deployments.Client.do",
+		// The fields every recorded element fills: the empty and null ones
+		// (variants, gateDetail, declinedBy, declinedAt) the Go kit cannot bind.
+		Consumes: []string{"deploymentRequests[].id", "deploymentRequests[].deploymentStatus", "deploymentRequests[].createdAt",
+			"deploymentRequests[].qualityGate", "deploymentRequests[].gateSettledAt", "deploymentRequests[].deployHold"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			rows, err := (&deployments.Client{BaseURL: base, HTTP: http.DefaultClient}).ForRelease(ctx, op.Params["repoId"], op.Params["version"])
+			if err == nil && len(rows) != 1 {
+				err = fmt.Errorf("want 1 deployment request, got %d", len(rows))
+			}
+			return err
+		}}
+}
+
+// maintenancePact is this service's read of a repository's downstream
+// closure at qits-maintenance (getRepositoryDownstream): the contract
+// review and the upstream gate.
+func maintenancePact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
+	const client = "internal/maintenance.Client.do"
+	row := func(trigger contracts.Trigger, state, param string, want int) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "getRepositoryDownstream", Client: client,
+			Consumes: []string{"downstream[].repository"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				names, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).Of(ctx, op.Params[param])
+				if err == nil && len(names) != want {
+					err = fmt.Errorf("want %d downstream repositories, got %q", want, names)
+				}
+				return err
+			}}
+	}
+	return gm.Pact(t, "qits-release-service", nil,
+		row(contracts.OnCall("requests.Service.readRequirements"), "a repository with downstream components", "repositoryId", 2),
+		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with downstream components", "repositoryId", 2),
+		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with nothing pinned", "repoName", 0))
+}
