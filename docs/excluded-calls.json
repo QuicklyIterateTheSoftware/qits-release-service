@@ -1,0 +1,97 @@
+{
+  "formatVersion": 1,
+  "repository": "qits-release-service",
+  "guard": "go",
+  "excluded": [
+    {
+      "kind": "call-site",
+      "name": "internal/changelogs.Client.read",
+      "reason": "qits-artifacts publishes no Go golden masters for its docs store",
+      "where": [
+        "internal/changelogs/changelogs.go:79"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/clireleases.Client.Latest",
+      "reason": "qits-artifacts publishes no Go golden masters for its daemon listing",
+      "where": [
+        "internal/clireleases/clireleases.go:56"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/deployments.Client.do",
+      "reason": "qits-deployments publishes no Go golden masters for its deployment-requests API",
+      "where": [
+        "internal/deployments/deployments.go:164"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/imagepins.Registry.Pin",
+      "reason": "qits-artifacts publishes no Go golden masters for its image registry",
+      "where": [
+        "internal/imagepins/imagepins.go:83"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/maintenance.Client.do",
+      "reason": "qits-maintenance publishes no Go golden masters for its downstream API",
+      "where": [
+        "internal/maintenance/maintenance.go:114"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/mavenpoms.Client.read",
+      "reason": "the Maven repository layout is a wire protocol with no golden masters",
+      "where": [
+        "internal/mavenpoms/mavenpoms.go:120"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/publish.registry.doContext",
+      "reason": "qits-artifacts publishes no Go golden masters for its publish APIs",
+      "where": [
+        "internal/publish/publish.go:418"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
+      "name": "internal/publish.registry.doWithHeaders",
+      "reason": "qits-artifacts publishes no Go golden masters for its publish APIs",
+      "where": [
+        "internal/publish/daemon_docs.go:261"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "library-exempt",
+      "name": "telemetry.Setup",
+      "reason": "the OTLP export to qits-observability is an exporter's protocol, not a REST API; the Java services exclude it too",
+      "where": [
+        "main.go:133"
+      ],
+      "count": 1,
+      "stale": false
+    }
+  ]
+}

@@ -670,7 +670,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 	systemLib := leasepact.Library(systemCalls...)
 	systemLib.Provider = "qits-system-goservice"
 	contracts.Libraries = append(contracts.Libraries, systemLib)
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Report: contracts.ExcludedCallsFile, Excluded: map[string]string{
 		// qits-artifacts publishes its golden masters for Maven and npm only
 		// (golden-masters: { packages: [maven, npm] }), none for Go, so a Go
 		// pact has nothing to replay against. internal/changelogs' own tests
