@@ -266,6 +266,15 @@ type ReleaseRequestParticipant struct {
 	Principal string
 }
 
+type ReleaseRequestReport struct {
+	RequestID string
+	Sha       string
+	Kind      string
+	RepoID    string
+	Payload   []byte
+	CreatedAt time.Time
+}
+
 type ReleaseRequestSource struct {
 	RequestID    string
 	Branch       string

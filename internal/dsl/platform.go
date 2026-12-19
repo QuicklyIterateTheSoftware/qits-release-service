@@ -209,6 +209,10 @@ func SignApk() PlanStep {
 // ReportsStep is the name of the build's report step.
 const ReportsStep = "submit reports"
 
+// PactParityStep is the name of the build's pact parity check, whose
+// report this service stores (qits-3721).
+const PactParityStep = "check pact parity"
+
 // ToolCommand is the binary's command that runs builtin in a container;
 // ok is false for a builtin this service runs itself.
 func ToolCommand(builtin string) (command string, ok bool) {
@@ -303,7 +307,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	case Build:
 		out = append(out,
 			builtin(Build, "check application consistency", BuiltinConsistency, featureBuild),
-			builtin(Build, "check pact parity", BuiltinPactParity, featureBuild))
+			builtin(Build, PactParityStep, BuiltinPactParity, featureBuild))
 		for _, s := range declared {
 			out = append(out, s)
 			for _, kind := range s.CheckOutputs {

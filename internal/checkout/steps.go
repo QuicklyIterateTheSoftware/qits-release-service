@@ -803,6 +803,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		}
 		whole = extra.Whole
 	}
+	if run.Phase == string(dsl.Build) && run.Step == dsl.PactParityStep && run.Owner == string(dsl.OwnerPlatform) {
+		// The parity report (qits-3721), whatever the verdict; it never
+		// changes it.
+		s.keepParityReport(ctx, r, run, whole)
+	}
 	log := read.Tail
 	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
 		// qits-3958: what the command used, for what the step asks next.
