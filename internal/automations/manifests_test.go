@@ -423,7 +423,7 @@ func TestRepositoryPathsAreNeverOptions(t *testing.T) {
 			f := newFixture(t, "dependency-bump", nil, "pom.xml", "<project/>\n")
 			cmd := exec.Command("bash", "-c", "set -eu\ncd \"$QITS_WORKTREE\"\n"+k.Script)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "QITS_WORKTREE=" + f.wt, "QITS_DOMAIN=" + domain,
-				EnvBumpRegistry + "=https://r", EnvBumpMirror + "=https://m", EnvBumpPoms + "=pom.xml\n" + pom, EnvBumpCommitPaths + "=pom.xml",
+				EnvBumpRegistry + "=https://r", EnvBumpPoms + "=pom.xml\n" + pom, EnvBumpCommitPaths + "=pom.xml",
 				EnvBumpChanges + `=[{"ecosystem":"maven","manifestPath":"pom.xml","name":"eu.wohlben.qits:qits-n-pacts-p","to":"2","location":"pact-adopt:eu.wohlben.qits:qits-n-pacts-p"}]`}
 			out, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "a tracked pom.xml has an implausible path") {

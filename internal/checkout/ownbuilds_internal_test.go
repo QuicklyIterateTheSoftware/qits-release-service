@@ -58,10 +58,9 @@ func TestAnImageBuildLeaseBecomesACommandOfTheSameBuild(t *testing.T) {
 	}
 }
 
-// qits-3959: the build's credential for the platform registry also reads
-// the platform's image mirror, so a FROM mirror.qits.<d>/… the node's cache
-// does not serve is not refused for want of a token.
-func TestAnOwnBuildsRegistryAuthAlsoReadsTheImageMirror(t *testing.T) {
+// The build carries the platform registry's credential (from its own auth
+// or its step token) without synthesising a retired mirror.<d> entry.
+func TestAnOwnBuildsRegistryAuthCarriesTheRegistryEntryOnly(t *testing.T) {
 	for name, l := range map[string]system.StepLease{
 		"image": ownLease(),
 		"step": func() system.StepLease {
@@ -80,18 +79,10 @@ func TestAnOwnBuildsRegistryAuthAlsoReadsTheImageMirror(t *testing.T) {
 		if err := json.Unmarshal([]byte(e.Env[RegistryAuthEnv]), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		reg, mirror := cfg.Auths["registry.qits.example.org"], cfg.Auths["mirror.qits.example.org"]
-		if reg.Auth != "dG9rZW46c2VjcmV0" || mirror.Auth != reg.Auth || len(cfg.Auths) != 2 {
+		reg := cfg.Auths["registry.qits.example.org"]
+		if reg.Auth != "dG9rZW46c2VjcmV0" || len(cfg.Auths) != 1 {
 			t.Fatalf("%s: %s", name, e.Env[RegistryAuthEnv])
 		}
-	}
-	own := `{"auths":{"registry.qits.example.org":{"auth":"YQ=="},"mirror.qits.example.org":{"auth":"Yg=="}}}`
-	if got := withMirrorAuth(own, "registry.qits.example.org"); got != own {
-		t.Fatalf("the mirror's own entry was replaced: %s", got)
-	}
-	other := `{"auths":{"elsewhere.example":{"auth":"YQ=="}}}`
-	if got := withMirrorAuth(other, "registry.qits.example.org"); got != other {
-		t.Fatalf("an auth without the registry changed: %s", got)
 	}
 }
 

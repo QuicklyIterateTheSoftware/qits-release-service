@@ -257,7 +257,6 @@ const (
 	EnvBumpCommitPaths = "QITS_BUMP_COMMIT_PATHS"
 	EnvBumpPoms        = "QITS_BUMP_POMS"
 	EnvBumpRegistry    = "QITS_BUMP_REGISTRY_ORIGIN"
-	EnvBumpMirror      = "QITS_BUMP_MIRROR_ORIGIN"
 )
 
 // maxRunEnv bounds the change list the run step's environment carries.
@@ -278,9 +277,9 @@ type bumpInputs struct {
 	tags func(sibling, tag string) (string, error)
 	// changelog reads one published changelog.
 	changelog func(repository, version string) (string, error)
-	// registry and mirror are the npm origins.
-	registry, mirror string
-	wrapper          bool
+	// registry is the platform's npm origin.
+	registry string
+	wrapper  bool
 	// gitmodules is the fold's .gitmodules: a gitlink bump sets only the
 	// path of the submodule its name is.
 	gitmodules string
@@ -423,7 +422,7 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 	}
 	rules.Message = message
 	rules.Run = map[string]string{EnvBumpChanges: string(raw), EnvBumpCommitPaths: strings.Join(rules.Paths, "\n"),
-		EnvBumpPoms: strings.Join(poms, "\n"), EnvBumpRegistry: in.registry, EnvBumpMirror: in.mirror}
+		EnvBumpPoms: strings.Join(poms, "\n"), EnvBumpRegistry: in.registry}
 	return rules, nil
 }
 
@@ -777,9 +776,9 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 		return Rules{}, refusef("the change list of the bump is unreadable: %v", err)
 	}
 	in := bumpInputs{changes: changes, item: item, tree: f.tree, poms: map[string]string{}, wrapper: f.wrapper, gitmodules: f.files[".gitmodules"],
-		registry: "https://registry.qits." + s.Domain, mirror: "https://mirror.qits." + s.Domain}
+		registry: "https://registry.qits." + s.Domain}
 	if s.Registries != nil {
-		in.registry, in.mirror = s.Registries()
+		in.registry = s.Registries()
 	}
 	if slices.ContainsFunc(changes, func(c Change) bool { return strings.HasPrefix(text(c.Location), "pact-adopt:") }) {
 		for _, p := range f.tree {

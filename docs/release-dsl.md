@@ -240,7 +240,7 @@ The prologue sends every package read through the platform's addresses:
   its path as `QITS_GRADLE_INIT`; a step runs `gradle -I "$QITS_GRADLE_INIT"`. Before
   `settings.gradle.kts` runs, it sets the `pluginManagement` and `dependencyResolutionManagement`
   repositories to `QITS_MAVEN_REPOSITORY_URL`, then `QITS_MAVEN_GOOGLE_URL` (the platform's cache
-  of maven.google.com, default `https://mirror.qits.$QITS_DOMAIN/mirror/maven/google`), then
+  of maven.google.com, default `https://registry.qits.$QITS_DOMAIN/artifacts/maven/google`), then
   `QITS_MAVEN_CENTRAL_URL`, and sets `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, so a project's own
   `repositories {}` fails the build. Repositories the settings script adds itself (`google()`,
   `mavenCentral()`, `gradlePluginPortal()`) are dropped once it has run. A `buildscript {}`
@@ -486,7 +486,7 @@ itself, with no container; it names the feature that brings it.
 ### The lockfile origin check
 
 `check lockfile origins` (qits-731, `internal/origins`) holds every JavaScript lockfile to the
-platform's two registries, `https://registry.qits.<domain>/` and `https://mirror.qits.<domain>/`,
+platform's registry, `https://registry.qits.<domain>/`,
 because a package manager fetches from what the lockfile names, not from the configured registry.
 
 - **It parses, it does not grep.** JSON and YAML are read with real parsers, so an escape

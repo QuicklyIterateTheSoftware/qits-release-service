@@ -245,12 +245,12 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 		if !json.Valid([]byte(auth)) {
 			return system.StepLease{}, errors.New("its registry auth is no JSON")
 		}
-		env[RegistryAuthEnv] = withMirrorAuth(auth, registry)
+		env[RegistryAuthEnv] = auth
 	case l.Env["QITS_TOKEN"] != "":
 		// A step's build: its step token reads the platform's images.
 		b, _ := json.Marshal(map[string]any{"auths": map[string]any{registry: map[string]string{
 			"auth": base64.StdEncoding.EncodeToString([]byte("token:" + l.Env["QITS_TOKEN"]))}}})
-		env[RegistryAuthEnv] = withMirrorAuth(string(b), registry)
+		env[RegistryAuthEnv] = string(b)
 	}
 	timeout := l.TimeoutSeconds
 	if timeout <= 0 {
@@ -261,39 +261,6 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 	out := l
 	out.OwnerRef, out.Env, out.ImageBuild, out.Place = id, env, nil, PlaceContainer
 	return out, nil
-}
-
-// withMirrorAuth is the docker config auth with the registry's credential
-// also for the platform's image mirror, mirror.qits.<d> beside
-// registry.qits.<d> (qits-3959): a FROM mirror.qits.<d>/… that the node's
-// image cache does not serve reaches the mirror, whose edge answers 401
-// without a credential and takes the docker login token:qits_tok_… at its
-// /token realm (qits-mirror-service, "Direct ingress"). An entry of the
-// mirror's own is kept; auth that names no registry entry is as it was.
-func withMirrorAuth(auth, registry string) string {
-	domain, ok := strings.CutPrefix(registry, "registry.")
-	if !ok || domain == "" {
-		return auth
-	}
-	var cfg map[string]any
-	if json.Unmarshal([]byte(auth), &cfg) != nil {
-		return auth
-	}
-	auths, ok := cfg["auths"].(map[string]any)
-	if !ok {
-		return auth
-	}
-	entry, ok := auths[registry]
-	mirror := "mirror." + domain
-	if _, has := auths[mirror]; !ok || has {
-		return auth
-	}
-	auths[mirror] = entry
-	b, err := json.Marshal(cfg)
-	if err != nil {
-		return auth
-	}
-	return string(b)
 }
 
 // ownOwner is the owner ref the shared builder's lease of an own build

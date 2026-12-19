@@ -160,7 +160,7 @@ func TestVersionAndTicketOrder(t *testing.T) {
 
 // inputs is a plan's inputs with the given changes and nothing resolved.
 func inputs(changes ...Change) bumpInputs {
-	return bumpInputs{changes: changes, item: "qits-12", registry: "https://registry.qits.wohlben.eu", mirror: "https://mirror.qits.wohlben.eu",
+	return bumpInputs{changes: changes, item: "qits-12", registry: "https://registry.qits.wohlben.eu",
 		gitmodules: "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n",
 		tags:       func(string, string) (string, error) { return "", errors.New("no tags here") },
 		changelog:  func(string, string) (string, error) { return "", changelogs.ErrNotFound },
@@ -235,7 +235,7 @@ func TestPlanBump(t *testing.T) {
 	if err := json.Unmarshal([]byte(rules.Run[EnvBumpChanges]), &run); err != nil || len(run) != 4 {
 		t.Fatal(rules.Run[EnvBumpChanges], err)
 	}
-	if rules.Run[EnvBumpCommitPaths] != strings.Join(rules.Paths, "\n") || rules.Run[EnvBumpRegistry] != in.registry || rules.Run[EnvBumpMirror] != in.mirror {
+	if rules.Run[EnvBumpCommitPaths] != strings.Join(rules.Paths, "\n") || rules.Run[EnvBumpRegistry] != in.registry {
 		t.Fatal(rules.Run)
 	}
 	env := rules.Env()
@@ -389,7 +389,7 @@ func TestTheServicePlansTheBump(t *testing.T) {
 	if rules.Run[EnvBumpRegistry] != "https://registry.qits.wohlben.eu" || rules.Run[EnvBumpPoms] != "pom.xml" {
 		t.Fatal(rules.Run)
 	}
-	w.s.Registries = func() (string, string) { return "http://r", "http://m" }
+	w.s.Registries = func() string { return "http://r" }
 	if rules, _ := w.s.Rules(ctx, mustRequest(t, w), a); rules.Run[EnvBumpRegistry] != "http://r" {
 		t.Fatal(rules.Run)
 	}
@@ -794,7 +794,7 @@ func TestBumpNpmFixture(t *testing.T) {
 	*shown = 2
 	f := newFixture(t, "dependency-bump", nil, "web/package.json", read("package.json"), "web/package-lock.json", read("package-lock.json"))
 	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
-	in.registry, in.mirror = srv.URL, srv.URL
+	in.registry = srv.URL
 	in.read = files(map[string]string{"web/package.json": read("package.json")})
 	rules, err := planBump(in, domain)
 	if err != nil {
@@ -840,7 +840,7 @@ func TestBumpNpmThroughNodeMirrorFixture(t *testing.T) {
 	*shown = 2
 	f := newFixture(t, "dependency-bump", nil, "web/package.json", string(mustRead(t, filepath.Join(seed, "package.json"))), "web/package-lock.json", seedLock)
 	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
-	in.registry, in.mirror = pub.URL, pub.URL
+	in.registry = pub.URL
 	in.read = files(map[string]string{"web/package.json": string(mustRead(t, filepath.Join(seed, "package.json")))})
 	rules, err := planBump(in, domain)
 	if err != nil {
@@ -917,11 +917,11 @@ func TestBumpRunRefuses(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{map[string]string{EnvBumpRegistry: "file:///etc", EnvBumpMirror: "https://m"}, "implausible registry origin"},
-		{map[string]string{EnvBumpRegistry: "https://r/x?y", EnvBumpMirror: "https://m"}, "implausible registry origin"},
-		{map[string]string{EnvBumpRegistry: "https://r", EnvBumpMirror: "https://m",
+		{map[string]string{EnvBumpRegistry: "file:///etc"}, "implausible registry origin"},
+		{map[string]string{EnvBumpRegistry: "https://r/x?y"}, "implausible registry origin"},
+		{map[string]string{EnvBumpRegistry: "https://r",
 			EnvBumpChanges: `[{"ecosystem":"go","manifestPath":"go.mod","name":"github.com/x/y","to":"v0.20261204.1"}]`}, "only the platform's own Go modules"},
-		{map[string]string{EnvBumpRegistry: "https://r", EnvBumpMirror: "https://m", EnvBumpChanges: `{}`}, "not a non-empty array"},
+		{map[string]string{EnvBumpRegistry: "https://r", EnvBumpChanges: `{}`}, "not a non-empty array"},
 	} {
 		cmd := exec.Command("bash", "-c", "set -eu\ncd \"$QITS_WORKTREE\"\n"+k.Script)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "QITS_WORKTREE=" + f.wt, "QITS_DOMAIN=" + domain, "GOPROXY=off"}

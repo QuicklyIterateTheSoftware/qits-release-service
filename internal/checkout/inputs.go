@@ -45,8 +45,7 @@ func SafeKind(k string) bool { return kindRule.MatchString(k) }
 
 // Platform is what a step's environment derives from.
 type Platform struct {
-	// Domain is QITS_DOMAIN: the registries are registry.qits.<Domain> and
-	// mirror.qits.<Domain>, and Go modules start with qits.<Domain>/.
+	// Domain is QITS_DOMAIN: the registry is registry.qits.<Domain>, and Go modules start with qits.<Domain>/.
 	Domain string
 	// GithostURL is the githost's public origin, as a step reaches it; a
 	// repository is <GithostURL>/git/<project>/<name>. NewPlatform derives
