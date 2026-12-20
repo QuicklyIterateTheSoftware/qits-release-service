@@ -87,8 +87,8 @@ type Fake struct {
 	// qits-system refusing the read, as it withholds the log of a command
 	// that took a secret once its runner restarted (EXEC_LOG_WITHHELD,
 	// qits-4267). It is called with the fake's lock held.
-	LogHook func(execID string, page target.LogPage) (target.LogPage, error)
-	logReads  int
+	LogHook  func(execID string, page target.LogPage) (target.LogPage, error)
+	logReads int
 	// ShrinkKills, when set and it answers true for a request container
 	// whose memory is given back down to mb, ends that container, and its
 	// commands' logs with it: the kernel kills a container whose processes
