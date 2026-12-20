@@ -56,14 +56,47 @@ func (s *Service) facts(ctx context.Context, q *store.Queries, rows []store.Rele
 			ids = append(ids, r.ID)
 		}
 	}
-	return s.queueOf().Facts(ctx, q, ids)
+	out, err := s.queueOf().Facts(ctx, q, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.State != Released {
+			continue
+		}
+		builds, err := q.ListBuildingImageBuilds(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(builds) > 0 {
+			f := out[r.ID]
+			b := builds[0]
+			f.ImageBuild = &b
+			out[r.ID] = f
+		}
+	}
+	return out, nil
+}
+
+// factsForView keeps f.ImageBuild only while the request is actively publishing.
+func factsForView(v View, f queue.Facts) queue.Facts {
+	if f.ImageBuild != nil && (v.State != Released || v.Release == nil || v.Release.Stage != StagePublishing || text(v.Release.PublishState) != PhasePending) {
+		f.ImageBuild = nil
+	}
+	return f
 }
 
 // placeOf is a request's place: from its live steps when it has any, else
 // from its state and gates.
-func placeOf(v View, sum queue.Summary, live bool) queue.Place {
+func placeOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Place {
 	if !slices.Contains(ListedOpenStates, v.State) {
 		return queue.Place{Group: queue.Finished}
+	}
+	if live && sum.Group == queue.Running {
+		return sum.Place
+	}
+	if p, ok := queue.ImageBuildPlace(factsForView(v, f)); ok {
+		return p
 	}
 	if live {
 		return sum.Place
@@ -166,7 +199,7 @@ func placementOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Plac
 	if !slices.Contains(ListedOpenStates, v.State) {
 		return queue.Ended()
 	}
-	return queue.PlacementOf(f, sum, live, waitOf(v))
+	return queue.PlacementOf(factsForView(v, f), sum, live, waitOf(v))
 }
 
 // queueOrder sorts views in execution order.

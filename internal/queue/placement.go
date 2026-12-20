@@ -3,6 +3,7 @@ package queue
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -116,6 +117,9 @@ type Facts struct {
 	Container *system.Use
 	// Builds are its image builds' live leases.
 	Builds []system.Use
+	// ImageBuild is a release image currently BUILDING for this request
+	// (from release_image_build); nil when none is building.
+	ImageBuild *store.ReleaseImageBuild
 }
 
 // Uses lists this service's live leases at qits-system.
@@ -219,16 +223,27 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 		}
 	}
 
+	if live && sum.Step != nil && sum.Group == Running {
+		s := sum.Step.Step
+		p.StepRunID, p.Phase, p.Step = ptr(s.ID), ptr(s.Phase), ptr(s.Step)
+		p.Since = s.StartedAt
+		if p.Since == nil {
+			p.Since = s.GrantedAt
+		}
+		return p
+	}
+	if step, since, imgWait, ok := activeImageBuild(f, p.Node); ok {
+		p.Phase, p.Step = ptr("publish"), ptr(step)
+		if imgWait == nil {
+			p.Since = &since
+			return p
+		}
+		p.Wait, p.WaitNode, p.Detail = ptr(imgWait.Kind), imgWait.Node, ptr(imgWait.Detail)
+		return p
+	}
 	if live && sum.Step != nil {
 		s := sum.Step.Step
 		p.StepRunID, p.Phase, p.Step = ptr(s.ID), ptr(s.Phase), ptr(s.Step)
-		if sum.Group == Running {
-			p.Since = s.StartedAt
-			if p.Since == nil {
-				p.Since = s.GrantedAt
-			}
-			return p
-		}
 		wait = stepWait(f, sum, p.Node)
 	} else if wait.Kind == WaitBuild || wait.Kind == WaitTurn {
 		// No live step: a volume no node holds yet is what a build waits for.
@@ -242,6 +257,68 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 	}
 	p.Wait, p.WaitNode, p.Detail = ptr(wait.Kind), wait.Node, ptr(wait.Detail)
 	return p
+}
+
+// ImageBuildPlace is the queue place of a request with an active BUILDING
+// release image when no pipeline step is already running.
+func ImageBuildPlace(f Facts) (Place, bool) {
+	_, _, imgWait, ok := activeImageBuild(f, nil)
+	if !ok {
+		return Place{}, false
+	}
+	if imgWait == nil {
+		return Place{Group: Running}, true
+	}
+	return Place{Group: Waiting, Reason: ptr(imgWait.Detail)}, true
+}
+
+// activeImageBuild describes a release image currently BUILDING for a request.
+// wait is nil when the build or push is actively running, or non-nil when it is
+// queued on a builder, container, or memory grant.
+func activeImageBuild(f Facts, node *string) (step string, since time.Time, wait *Wait, ok bool) {
+	b := f.ImageBuild
+	if b == nil || b.State != "BUILDING" {
+		return "", time.Time{}, nil, false
+	}
+	ref := ""
+	if b.LeaseID != nil {
+		ref = *b.LeaseID
+	}
+	switch {
+	case strings.HasPrefix(ref, "imgp-"):
+		return "push image " + b.Name, b.UpdatedAt, nil, true
+	case strings.HasPrefix(ref, "imgr-"):
+		step = "build image " + b.Name
+		if c := f.Container; c != nil {
+			switch {
+			case c.State == system.Queued:
+				detail := "An image build waits for a container."
+				if c.Detail != "" {
+					detail = c.Detail
+				}
+				return step, time.Time{}, &Wait{Kind: cmp.Or(kindOf(c.Detail), WaitNode), Detail: detail}, true
+			case c.RequestedMB > c.MemoryMB:
+				detail := fmt.Sprintf("Waiting for %d MB of release memory (holds %d MB).", c.RequestedMB, c.MemoryMB)
+				if c.Detail != "" {
+					detail = c.Detail
+				}
+				return step, time.Time{}, &Wait{Kind: WaitMemory, Node: node, Detail: detail}, true
+			}
+		}
+		return step, b.UpdatedAt, nil, true
+	default:
+		step = "build image " + b.Name
+		for _, u := range f.Builds {
+			if (ref == "" || u.ID == ref) && u.State == system.Queued {
+				detail := "An image build waits for a builder."
+				if u.Detail != "" {
+					detail = "An image build waits for a builder: " + u.Detail
+				}
+				return step, time.Time{}, &Wait{Kind: WaitBuilder, Detail: detail}, true
+			}
+		}
+		return step, b.UpdatedAt, nil, true
+	}
 }
 
 // stepWait is what a request whose first live step does not run waits for.

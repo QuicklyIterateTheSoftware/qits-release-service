@@ -624,9 +624,10 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		v.P95ReleaseSeconds = p95ByRepo[r.RepoID]
 		v.Timing = liveTiming(v, timing, clock)
 		sum, live := places[r.ID]
-		v.Queue, v.created, v.updated = placeOf(v, sum, live), r.CreatedAt, r.UpdatedAt
-		v.rank, v.live = sum.Rank, live && v.Queue.Group != queue.Finished
-		v.Placement = placementOf(v, facts[r.ID], sum, live)
+		rf := facts[r.ID]
+		v.Queue, v.created, v.updated = placeOf(v, rf, sum, live), r.CreatedAt, r.UpdatedAt
+		v.rank, v.live = sum.Rank, live && sum.Group == v.Queue.Group && v.Queue.Group != queue.Finished
+		v.Placement = placementOf(v, rf, sum, live)
 		out = append(out, v)
 	}
 	return out, nil

@@ -139,6 +139,90 @@ func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
 	}
 }
 
+// A request whose release image is actively building or pushing shows as
+// RUNNING (not WAITING on publish artifacts) unless its container or shared
+// builder is still queued.
+func TestPlacementOfActiveImageBuild(t *testing.T) {
+	publishHold := row(9, "a", 30, 1, "publish artifacts", "QUEUED", 90)
+	publishHold.Step.Phase = "publish"
+	p := queue.Compute([]queue.Row{publishHold}, queue.Durations{}, at(100))
+	sum := p.Requests()["a"]
+	started := at(80)
+
+	t.Run("own build running in container", func(t *testing.T) {
+		f := facts("t1")
+		f.Row.ContainerID = ptr("c1")
+		f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 4000}
+		f.ImageBuild = &store.ReleaseImageBuild{Name: "qits/app", State: "BUILDING", LeaseID: ptr("imgr-0123456789abcdef-4000"), UpdatedAt: started}
+		place, ok := queue.ImageBuildPlace(f)
+		if !ok || place.Group != queue.Running || place.Reason != nil {
+			t.Fatalf("place = %+v, ok = %t", place, ok)
+		}
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		if got.Wait != nil || got.Detail != nil || got.StepRunID != nil {
+			t.Fatalf("running image build waits or names a step run: %+v", got)
+		}
+		if got.Phase == nil || *got.Phase != "publish" || got.Step == nil || *got.Step != "build image qits/app" {
+			t.Fatalf("phase/step = %v/%v", got.Phase, got.Step)
+		}
+		if got.Since == nil || !got.Since.Equal(started) {
+			t.Fatalf("since = %v, want %v", got.Since, started)
+		}
+	})
+
+	t.Run("preparer push running", func(t *testing.T) {
+		f := facts("t1")
+		f.ImageBuild = &store.ReleaseImageBuild{Name: "qits/app", State: "BUILDING", LeaseID: ptr("imgp-0123456789abcdef-deadbeef"), UpdatedAt: started}
+		place, ok := queue.ImageBuildPlace(f)
+		if !ok || place.Group != queue.Running {
+			t.Fatalf("place = %+v, ok = %t", place, ok)
+		}
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		if got.Wait != nil || got.Step == nil || *got.Step != "push image qits/app" || got.Since == nil || !got.Since.Equal(started) {
+			t.Fatalf("placement = %+v", got)
+		}
+	})
+
+	t.Run("own build waiting for container memory", func(t *testing.T) {
+		f := facts("t1")
+		f.Row.ContainerID = ptr("c1")
+		f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 1000, RequestedMB: 4000}
+		f.ImageBuild = &store.ReleaseImageBuild{Name: "qits/app", State: "BUILDING", LeaseID: ptr("imgr-0123456789abcdef-4000"), UpdatedAt: started}
+		place, ok := queue.ImageBuildPlace(f)
+		if !ok || place.Group != queue.Waiting || place.Reason == nil {
+			t.Fatalf("place = %+v, ok = %t", place, ok)
+		}
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		if got.Wait == nil || *got.Wait != queue.WaitMemory || got.WaitNode == nil || *got.WaitNode != "laptop" || got.Since != nil {
+			t.Fatalf("placement = %+v", got)
+		}
+	})
+
+	t.Run("shared builder queued vs running", func(t *testing.T) {
+		f := facts("t1")
+		f.ImageBuild = &store.ReleaseImageBuild{Name: "qits/app", State: "BUILDING", LeaseID: ptr("lease-b1"), UpdatedAt: started}
+		f.Builds = []system.Use{{ID: "lease-b1", SlotType: "IMAGE_BUILD", State: system.Queued, Detail: "no builder is free"}}
+		place, ok := queue.ImageBuildPlace(f)
+		if !ok || place.Group != queue.Waiting {
+			t.Fatalf("queued builder place = %+v, ok = %t", place, ok)
+		}
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		if got.Wait == nil || *got.Wait != queue.WaitBuilder || got.Since != nil {
+			t.Fatalf("queued builder placement = %+v", got)
+		}
+
+		f.Builds = []system.Use{{ID: "lease-b1", SlotType: "IMAGE_BUILD", State: system.Running}}
+		place, ok = queue.ImageBuildPlace(f)
+		if !ok || place.Group != queue.Running {
+			t.Fatalf("running builder place = %+v, ok = %t", place, ok)
+		}
+		got = queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		if got.Wait != nil || got.Step == nil || *got.Step != "build image qits/app" || got.Since == nil {
+			t.Fatalf("running builder placement = %+v", got)
+		}
+	})
+}
+
 type uses struct {
 	calls int
 	err   error

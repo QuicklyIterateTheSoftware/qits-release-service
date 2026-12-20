@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/queue"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 var base = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -48,14 +49,25 @@ func TestQueueOrder(t *testing.T) {
 // FINISHED and has no reason.
 func TestPlaceOf(t *testing.T) {
 	sum := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(2), Reason: ptr("build/test: Waiting")}}
-	if p := placeOf(View{State: Folded}, sum, true); p.Group != queue.Next || *p.Position != 2 {
+	if p := placeOf(View{State: Folded}, queue.Facts{}, sum, true); p.Group != queue.Next || *p.Position != 2 {
 		t.Errorf("live: %+v", p)
 	}
-	if p := placeOf(View{State: Finalized}, sum, true); p.Group != queue.Finished || p.Reason != nil {
+	if p := placeOf(View{State: Finalized}, queue.Facts{}, sum, true); p.Group != queue.Finished || p.Reason != nil {
 		t.Errorf("ended: %+v", p)
 	}
-	if p := placeOf(View{State: Released}, queue.Summary{}, false); p.Group != queue.Waiting || *p.Reason == "" {
+	if p := placeOf(View{State: Released}, queue.Facts{}, queue.Summary{}, false); p.Group != queue.Waiting || *p.Reason == "" {
 		t.Errorf("released: %+v", p)
+	}
+	imgFacts := queue.Facts{
+		ImageBuild: &store.ReleaseImageBuild{Name: "qits/app", State: "BUILDING", LeaseID: ptr("imgr-0123456789abcdef-4000"), UpdatedAt: base},
+	}
+	publishing := View{State: Released, Release: &ReleaseView{Stage: StagePublishing, PublishState: ptr(PhasePending)}}
+	if p := placeOf(publishing, imgFacts, queue.Summary{Place: queue.Place{Group: queue.Waiting, Reason: ptr("publish/publish artifacts: Waiting")}}, true); p.Group != queue.Running || p.Reason != nil {
+		t.Errorf("publishing with active image build: %+v", p)
+	}
+	failedPub := View{State: Released, Release: &ReleaseView{Stage: StagePublishing, PublishState: ptr(PhaseFailed)}}
+	if p := placeOf(failedPub, imgFacts, queue.Summary{}, false); p.Group != queue.Waiting {
+		t.Errorf("failed publish must not show RUNNING: %+v", p)
 	}
 }
 
