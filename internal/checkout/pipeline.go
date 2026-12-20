@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -24,7 +25,9 @@ import (
 //     lease is asked for it, and at most Execs commands run in one preparer
 //     at a time;
 //   - in the request's one container, for every step after it. The
-//     container lives from its first step to a real barrier (barriers).
+//     container lives from its first step until an approval not given, a
+//     new fold, a step of another image, the request's end or the idle cap
+//     (barriers, idleEnd, qits-4250); in between it idles at the floor.
 //
 // Both hold release memory only while a command runs in them (qits-3950):
 // before a command starts, its container (the preparer too) is grown to
@@ -367,8 +370,8 @@ var errWaitContainer = errors.New("the request's container runs another image; t
 // for a free place (qits-4037).
 var errWaitMove = errors.New("its node holds as many requests as it builds at once; the request moves to a node with a free place, or waits in the queue for one")
 
-// resumeElsewhere answers a request that resumed (its container ended at a
-// gate, so it counted on no node) onto a node that is full again
+// resumeElsewhere answers a request that resumed (its container ended for
+// an approval or the idle cap, so it counted on no node) onto a node that is full again
 // (qits-4037): qits-system refused its container there. It never runs over
 // the node's bound: it moves to a node with a free place, by the rule
 // every move keeps (qits-4022, the moves on their way counted), and with
@@ -431,11 +434,10 @@ var errWaitPreparer = errors.New("the preparer of the target waits to start; the
 // wave left 22 request containers RUNNING, idle, with 44 GB, the preparer
 // QUEUED for its 6 GB, and every request's next step a checkout waiting
 // for it; nothing moved for hours. So while the preparer waits, no new
-// request container is started (container), and a container that no step
-// of its request holds or waits for is ended at once (barriers); the
-// preparer gets the memory they gave back, and a step that needs a
-// container gets a new one once the preparer runs. Containers in which a
-// step runs or waits keep theirs: those steps end on their own.
+// request container is started (container). One that runs is not ended
+// for it (qits-4250): the preparer's ask waits on its target (survey), so
+// every idle container gives back all but what runs in it, down to the
+// floor, and the preparer gets that memory.
 func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, error) {
 	if targetID == "" {
 		return false, nil
@@ -1340,12 +1342,14 @@ func (p *pipeline) endLive(ctx context.Context, requestID, why string) error {
 	return p.endContainer(ctx, *row.ContainerID, why)
 }
 
-// containerIdle is how long a request's container is kept with nothing of
-// the request to run before it ends: the time between a build and the
-// release worktree's steps after an approval that was given already.
+// containerIdle is how long a request's container idles before it ends
+// for an approval not given yet or a fold that is gone (idleEnd): a
+// passing state, such as an approval gate read again, ends nothing. Every
+// other idle wait is bounded by the idle cap instead (Service.IdleCap).
 const containerIdle = 2 * time.Minute
 
-// gated says nothing of a request can run because a gate holds it: the
+// gated says nothing of a request can run now, so its container idles at
+// the floor (barriers; idleEnd says when it ends): the
 // next step of each worktree waits at a gate (gateWait; the steps after it
 // wait for it), or no step is live (the approval of a release not given
 // yet, the request done), or every queued step is one that cannot start
@@ -1534,10 +1538,11 @@ func (p *pipeline) survey(ctx context.Context, cs []target.Container, unread boo
 	p.mu.Unlock()
 }
 
-// barriers ends the containers that met a real barrier: a gate holds
-// everything of their request, or nothing of it can start (gated), for
-// containerIdle. (A newer fold, or a step of another image, ends the
-// container when its next step asks for one: container.)
+// barriers keeps each request's container while nothing of its request
+// can start (gated) at the memory floor, and ends it only for the reasons
+// idleEnd names (qits-4250): an approval not given yet, a fold that is
+// gone, or the idle cap. (A newer fold, or a step of another image, ends
+// the container when its next step asks for one: container.)
 // A container the target ended is marked ended. Memory no command needs is
 // given back: at once while another ask waits on its target or nothing of
 // its request can start now (gated), else it is kept (keep, qits-4219).
@@ -1576,20 +1581,6 @@ func (p *pipeline) barriers(ctx context.Context) error {
 	}
 	p.survey(ctx, append(all, preps...), unread)
 	p.preparers(ctx, preps)
-	// Whether each target's preparer waits to start, asked once a pass; a
-	// target that does not answer ends nothing this pass.
-	waiting := map[string]bool{}
-	preparerWaits := func(targetID string) bool {
-		w, ok := waiting[targetID]
-		if !ok {
-			var err error
-			if w, err = p.preparerWaits(ctx, targetID); err != nil {
-				p.s.log().Warn("the preparer of a target could not be read", "target", targetID, "error", err)
-			}
-			waiting[targetID] = w
-		}
-		return w
-	}
 	for _, rd := range reads {
 		row, c, err := rd.row, rd.c, rd.err
 		if errors.Is(err, target.ErrNotFound) || err == nil && c.State == target.Ended {
@@ -1627,35 +1618,23 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		for _, mb := range p.need[c.ID] {
 			runs += mb
 		}
-		waits := false
 		peak := runs
 		for _, l := range p.pending {
 			if l.Place != PlacePreparer && l.WorkKey == v.WorkKey {
-				waits = true
 				if w := runs + commandMB(l.MemoryMB); w > peak {
 					peak = w
 				}
 			}
 		}
 		p.mu.Unlock()
-		if runs == 0 && !waits && !holdsContainer(live) {
-			// The preparer comes first (preparerWaits).
-			targetID := c.TargetID
-			if targetID == "" {
-				targetID = text(v.TargetID)
-			}
-			if preparerWaits(targetID) {
-				p.end(ctx, c.ID, "the preparer of its target waits to start, and nothing of its request runs in it")
-				continue
-			}
-		}
 		stuck, err := p.stuck(ctx, row.RequestID, v)
 		if err != nil {
 			return err
 		}
 		held := gated(live, stuck)
-		// A request that stops (a gate, an upstream, an approval, or
-		// nothing left to run) keeps nothing past what runs in it.
+		// A request that idles (a gate, an upstream, an approval, or
+		// nothing left to run) keeps nothing past what runs in it: its
+		// container idles at the floor (qits-4250).
 		give := held || p.othersWait(c.TargetID, c.ID)
 		mb := keptMB(c, peak, give)
 		if give && idleWait(c, runs) {
@@ -1682,9 +1661,62 @@ func (p *pipeline) barriers(ctx context.Context) error {
 			}
 			continue
 		}
-		if p.s.now().Sub(*row.IdleSince) >= containerIdle {
-			p.end(ctx, *row.ContainerID, "nothing of its request can start now")
+		why, after, err := p.idleEnd(ctx, row, v)
+		if err != nil {
+			return err
+		}
+		if p.s.now().Sub(*row.IdleSince) >= after {
+			p.end(ctx, *row.ContainerID, why)
 		}
 	}
 	return nil
+}
+
+// The details of a container that ended idle (idleEnd, qits-4250).
+const (
+	endApproval = "its fold waits for an approval not given yet"
+	endFoldGone = "its fold can no longer be built"
+	endNewFold  = "a newer fold replaced the one it built"
+	endIdleCap  = "it idled at the memory floor for the idle cap"
+)
+
+// idleEnd says why an idle container of the request ends, and after how
+// long idle (qits-4250, owner decision (c) on qits-3601). A container ends
+// only when
+//   - its fold waits for an approval not given yet: a green build, the
+//     approval gate pending (Gates.AwaitsApproval);
+//   - its fold is gone: a newer fold replaced it, or the request is
+//     CONFLICTED or SOURCE_MISSING (qits-3740), or its volume is no
+//     longer held (it is let go or moves);
+//
+// each after containerIdle, or when it idled for the idle cap
+// (QITS_RELEASE_CONTAINER_IDLE_CAP) whatever it waits for: a gate, an
+// upstream, the next automation step, the release after a build that
+// needs no approval, the request's end. Before that it is kept at the
+// memory floor, so its next step runs in it, with no new container. (A
+// step of another image, a new fold that runs, the request's end and the
+// target end it elsewhere: container, endRequest, barriers.)
+func (p *pipeline) idleEnd(ctx context.Context, row store.ReleaseContainer, v store.ReleaseVolume) (string, time.Duration, error) {
+	q := p.s.queries()
+	if fold, err := q.GetFoldWorktree(ctx, row.RequestID); err == nil && fold.Generation > row.FoldGeneration {
+		return endNewFold, containerIdle, nil
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, err
+	}
+	r, err := q.GetRequest(ctx, row.RequestID)
+	if err != nil {
+		return "", 0, err
+	}
+	if r.State == requests.Conflicted || r.State == requests.SourceMissing || v.State != VolumeHeld {
+		return endFoldGone, containerIdle, nil
+	}
+	if r.State == requests.Folded && r.MergedSha != nil && p.s.Gates != nil {
+		waits, err := p.s.Gates.AwaitsApproval(ctx, r.ID, *r.MergedSha)
+		if err != nil {
+			p.s.log().Warn("whether a fold waits for its approval could not be read; its container is kept", "request", r.ID, "error", err)
+		} else if waits {
+			return endApproval, containerIdle, nil
+		}
+	}
+	return endIdleCap, p.s.idleCap(), nil
 }

@@ -220,6 +220,11 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 	tgt.Capacity, tgt.KeepMB = 10000, 4000
 	ownVolumes(t, tgt)
 	c := f.clock()
+	// The fake keeps max(peak, KeepMB) for every live container, where
+	// qits-system keeps only for a run that asks to grow: a container idle
+	// at the floor keeps nothing there. Its request's container ends at a
+	// short idle cap here (qits-4250), as it ended at the old idle end.
+	f.s.IdleCap = 2 * time.Minute
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
 		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.2'\n"+
 		"  - name: test\n    memory: 6000\n    script: 'sleep 0.2'\n")
@@ -258,7 +263,7 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 		if i+1 < len(ids) {
 			f.until("request "+ids[i+1]+" asks for its compile", asks(i+1))
 		}
-		// Its container ends once it idles at the gate: its run keeps
+		// Its container ends once it idled for the cap: its run keeps
 		// nothing more.
 		c.add(3 * time.Minute)
 	}
@@ -351,6 +356,11 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 	tgt.Capacity, tgt.KeepMB = 10000, 4000
 	ownVolumes(t, tgt)
 	c := f.clock()
+	// The fake keeps max(peak, KeepMB) for every live container, where
+	// qits-system keeps only for a run that asks to grow: a container idle
+	// at the floor keeps nothing there. Its request's container ends at a
+	// short idle cap here (qits-4250), as it ended at the old idle end.
+	f.s.IdleCap = 2 * time.Minute
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
 		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.5'\n"+
 		"  - name: test\n    memory: 6000\n    script: 'sleep 0.3'\n")

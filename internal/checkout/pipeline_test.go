@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -576,28 +577,77 @@ func TestThePreparerRunsABoundedNumberOfCommands(t *testing.T) {
 	}
 }
 
-// A container with nothing of its request to run ends after a while; one
-// whose request ends goes before the volume does.
-func TestAContainerEndsAtABarrier(t *testing.T) {
+// containerEnds are the details of the request's containers that ended,
+// oldest first.
+func (f *fixture) containerEnds(id string) []string {
+	f.t.Helper()
+	rows, err := f.s.DB.Query(f.ctx, "select coalesce(detail, '') from release_container where request_id = $1 and state <> 'LIVE' order by id", id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// waitsAt says whether the fold's first container step waits at a gate
+// saying hold; false while there is no fold worktree yet.
+func (f *fixture) waitsAt(id, hold string) func() bool {
+	return func() bool {
+		for _, w := range f.view(id).Worktrees {
+			if w.Kind == checkout.KindFold {
+				return strings.Contains(detail(f.step(id, checkout.KindFold, firstInContainer).Detail), hold)
+			}
+		}
+		return false
+	}
+}
+
+// kept fails unless the request's one container is live at the memory
+// floor: it asks for no release memory.
+func kept(t *testing.T, tgt *targettest.Fake, why string) {
+	t.Helper()
+	cs := requestContainers(tgt)
+	if len(cs) != 1 || cs[0].State == target.Ended || cs[0].RequestedMB != 0 {
+		t.Fatalf("%s: %+v", why, cs)
+	}
+}
+
+// A green fold waiting for an approval not given yet ends its container
+// after its idle time (qits-4250); one whose request ends goes before the
+// volume does.
+func TestAContainerEndsForAnApprovalNotGivenYet(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "true")
 	c := f.clock()
 	f.until("the request is ready", f.all(id, checkout.Ready))
+	g := f.s.Gates.(*gates)
+	g.mu.Lock()
+	g.approval = true
+	g.mu.Unlock()
 	f.pass()
-	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
-		t.Fatalf("%+v", cs)
-	}
+	kept(t, tgt, "ended before its idle time")
 	c.add(3 * time.Minute)
 	f.pass()
 	if cs := requestContainers(tgt); cs[0].State != target.Ended {
-		t.Fatalf("an idle container was kept: %+v", cs)
+		t.Fatalf("a container waiting for an approval was kept: %+v", cs)
+	}
+	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "its fold waits for an approval not given yet" {
+		t.Fatalf("ends: %q", ends)
 	}
 
 	// A request that ends takes its container with it.
-	g, tgt2, id2 := pipelined(t, 2, "sleep 600")
-	g.until("the fetch runs", g.stepIs(id2, "fetch", checkout.StepRunning))
-	g.setState(id2, requests.Withdrawn, nil)
-	g.until("the volume goes", func() bool {
-		v := g.view(id2).Volume
+	g2, tgt2, id2 := pipelined(t, 2, "sleep 600")
+	g2.until("the fetch runs", g2.stepIs(id2, "fetch", checkout.StepRunning))
+	g2.setState(id2, requests.Withdrawn, nil)
+	g2.until("the volume goes", func() bool {
+		v := g2.view(id2).Volume
 		return v != nil && v.State == checkout.VolumeReleased
 	})
 	for _, ct := range requestContainers(tgt2) {
@@ -605,31 +655,132 @@ func TestAContainerEndsAtABarrier(t *testing.T) {
 			t.Fatalf("the withdrawn request's container was left: %+v", ct)
 		}
 	}
+	if ends := g2.containerEnds(id2); len(ends) != 1 || ends[0] != "the request ended" {
+		t.Fatalf("ends: %q", ends)
+	}
 }
 
-// A gate that holds the build (an approval, automations pending) ends the
-// container after its idle time; the build gets a new one once the gate
-// opens.
-func TestAContainerEndsWhileAGateHoldsTheBuild(t *testing.T) {
+// The automations gate and the upstream gate keep the request's container
+// at the memory floor, past the old idle end (qits-4250): the build runs
+// in it once the gate opens, with no new container.
+func TestAGateKeepsTheContainerAtTheFloor(t *testing.T) {
+	for _, hold := range []string{"the automations gate: lint runs", "the upstream-in-flight gate: qits-x-rr-3 releases"} {
+		t.Run(hold, func(t *testing.T) {
+			f := newFixture(t)
+			tgt := f.usePipeline(2)
+			f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+			c := f.clock()
+			g := f.s.Gates.(*gates)
+			g.mu.Lock()
+			g.hold = hold
+			g.mu.Unlock()
+			r, _ := f.folded()
+			id := r.ID
+			f.until("the build waits at the gate", f.waitsAt(id, hold))
+			f.pass()
+			kept(t, tgt, "at the gate")
+			for range 3 {
+				c.add(15 * time.Minute)
+				f.pass()
+				kept(t, tgt, "idle at the gate")
+			}
+			g.mu.Lock()
+			g.hold = ""
+			g.mu.Unlock()
+			f.until("the request is ready", f.all(id, checkout.Ready))
+			if tgt.Starts() != 1 {
+				t.Fatalf("%d containers: %+v", tgt.Starts(), requestContainers(tgt))
+			}
+			if ends := f.containerEnds(id); len(ends) != 0 {
+				t.Fatalf("ends: %q", ends)
+			}
+		})
+	}
+}
+
+// A container that idles longer than the idle cap ends, whatever it waits
+// for; the request gets a new one when it can run (qits-4250). The cap is
+// a setting (QITS_RELEASE_CONTAINER_IDLE_CAP).
+func TestAnIdleContainerEndsAtTheIdleCap(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.s.IdleCap = 20 * time.Minute
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	c := f.clock()
+	g := f.s.Gates.(*gates)
+	g.mu.Lock()
+	g.hold = "the automations gate: lint runs"
+	g.mu.Unlock()
+	r, _ := f.folded()
+	id := r.ID
+	f.until("the build waits at the gate", f.waitsAt(id, "lint runs"))
+	f.pass()
+	c.add(3 * time.Minute)
+	f.pass()
+	kept(t, tgt, "ended before the cap")
+	c.add(18 * time.Minute)
+	f.pass()
+	if cs := requestContainers(tgt); cs[0].State != target.Ended {
+		t.Fatalf("a container idle past the cap was kept: %+v", cs)
+	}
+	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "it idled at the memory floor for the idle cap" {
+		t.Fatalf("ends: %q", ends)
+	}
+	g.mu.Lock()
+	g.hold = ""
+	g.mu.Unlock()
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	if tgt.Starts() != 2 {
+		t.Fatalf("%d containers", tgt.Starts())
+	}
+}
+
+// A request with nothing left to run and no approval pending keeps its
+// container at the floor (qits-4250): it ends with the request, or at the
+// idle cap, never after the old 2 minutes.
+func TestADoneRequestKeepsItsContainerUntilItEnds(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	c := f.clock()
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	f.pass()
+	for range 3 {
+		c.add(15 * time.Minute)
+		f.pass()
+		kept(t, tgt, "a done request's container")
+	}
+	f.setState(id, requests.Withdrawn, nil)
+	f.until("the volume goes", func() bool {
+		v := f.view(id).Volume
+		return v != nil && v.State == checkout.VolumeReleased
+	})
+	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "the request ended" {
+		t.Fatalf("ends: %q", ends)
+	}
+}
+
+// A new fold that waits at a gate ends the old fold's container after its
+// idle time: the new fold gets a new one (qits-4250).
+func TestANewFoldAtAGateEndsTheOldFoldsContainer(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "true")
 	c := f.clock()
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	g := f.s.Gates.(*gates)
 	g.mu.Lock()
-	g.hold = "the approval is missing"
+	g.hold = "the automations gate: lint runs"
 	g.mu.Unlock()
 	f.fold(f.request(id), requests.Folded, nil)
-	f.until("the build waits at the gate", func() bool {
-		return strings.Contains(detail(f.step(id, checkout.KindFold, firstInContainer).Detail), "the approval is missing")
+	f.until("the new build waits at the gate", func() bool {
+		s := f.step(id, checkout.KindFold, firstInContainer)
+		return s.Generation == 2 && strings.Contains(detail(s.Detail), "lint runs")
 	})
 	f.pass()
-	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
-		t.Fatalf("ended before its idle time: %+v", cs)
-	}
 	c.add(3 * time.Minute)
 	f.pass()
-	if cs := requestContainers(tgt); cs[0].State != target.Ended {
-		t.Fatalf("a container a gate holds was kept: %+v", cs)
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State != target.Ended {
+		t.Fatalf("the old fold's container was kept: %+v", cs)
+	}
+	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "a newer fold replaced the one it built" {
+		t.Fatalf("ends: %q", ends)
 	}
 	g.mu.Lock()
 	g.hold = ""
@@ -642,8 +793,8 @@ func TestAContainerEndsWhileAGateHoldsTheBuild(t *testing.T) {
 
 // A request that cannot run (CONFLICTED: its next steps are queued and the
 // step pass starts none of them) gives its container back after its idle
-// time, and keeps its volume; a running step is never cut for it, and the
-// next fold takes a new container (qits-3740).
+// time, and keeps its volume: its fold is gone (qits-4250). A running step
+// is never cut for it, and the next fold takes a new container (qits-3740).
 func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
@@ -686,6 +837,9 @@ func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	f.pass()
 	if cs := requestContainers(tgt); cs[0].State != target.Ended {
 		t.Fatalf("a conflicted request kept its container: %+v", cs)
+	}
+	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "its fold can no longer be built" {
+		t.Fatalf("ends: %q", ends)
 	}
 	if v := f.view(id).Volume; v == nil || v.State != checkout.VolumeHeld {
 		t.Fatalf("the volume went with the container: %+v", v)
@@ -742,14 +896,21 @@ func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
 	if len(cs) < 2 || cs[0].State != target.Ended {
 		t.Fatalf("%+v", cs)
 	}
+	if ends := f.containerEnds(r.ID); len(ends) == 0 || ends[0] != "a step of another image is next" {
+		t.Fatalf("ends: %q", ends)
+	}
 }
 
 // A target that does not answer is asked again: every call of the runner
 // fails once along the way, and the request still gets ready, its
-// container still ends.
+// container still ends (here for an approval not given yet).
 func TestATargetThatDoesNotAnswerIsAskedAgain(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "sleep 0.2")
 	c := f.clock()
+	g := f.s.Gates.(*gates)
+	g.mu.Lock()
+	g.approval = true
+	g.mu.Unlock()
 	for _, m := range []string{"Preparer", "Start", "Get", "Run", "State", "Log", "Resize"} {
 		f.broken.breakNext(m, 1)
 		f.pass()
@@ -1360,15 +1521,18 @@ build:
 }
 
 // Request containers never starve the preparer: a container in which
-// nothing runs or waits to run yields its memory while the preparer of its
+// nothing runs gives back all but the floor while the preparer of its
 // target waits for memory, and no new one starts until the preparer runs
 // (qits-3951: a dependency-bump wave on workstation, 2026-12-15 from
 // 11:06Z, left 22 idle request containers RUNNING with 44 GB, the preparer
 // QUEUED for its 6 GB, and every request's checkout waiting for the
-// preparer, for hours). The wave is made here as it stood when the fix was
-// deployed: every request's container RUNNING, its preparer gone and asked
-// for again on a target with room for the containers and not for it too,
-// every request folded again and its checkout next, and a new process.
+// preparer, for hours). The wave is made here as it stood then: every
+// request's container RUNNING, its preparer gone and asked for again on a
+// target with room for the containers at their start limit and not for it
+// too, every request folded again and its checkout next, and a new
+// process. An idle container holds only the floor (qits-4250), so none is
+// ended for the preparer: each ends when its request's new fold asks for
+// a container.
 func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 	const n, preparerMB = 6, 6144
 	f := newFixture(t)
@@ -1413,6 +1577,7 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 			tgt.Lose(ran.ContainerID)
 		}
 	}
+	tgt.IdleFloorMB = 128
 	tgt.SetMemory(n*dsl.FixedLimitMB+preparerMB-1, preparerMB)
 	for _, id := range ids {
 		f.fold(f.request(id), requests.Folded, nil)
@@ -1427,12 +1592,17 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 		return true
 	}
 	f.until("every request's checkout ran", checkedOut)
-	// The target holds the preparer and all but one container: the last
-	// build waits until an idle container ends.
 	f.until("every request is ready again", func() bool {
 		c.add(30 * time.Second)
 		return ready()
 	})
+	for _, id := range ids {
+		for _, why := range f.containerEnds(id) {
+			if why != "a newer fold replaced the one it built" {
+				t.Fatalf("a container of %s ended: %q", id, why)
+			}
+		}
+	}
 }
 
 // qits-3510: an automation's publish step writes the request's git store
@@ -1687,5 +1857,57 @@ func TestTheRunnerRefusesACredentialInAContainer(t *testing.T) {
 	}
 	if err := p.EndStep(ctx, "step-424242-1", "x"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Without a pending approval the build and the release run in one
+// container (qits-4250): the container idles at the floor between them,
+// past the old idle end, and the release worktree's container steps run in
+// it.
+func TestWithoutAPendingApprovalTheReleaseRunsInTheBuildsContainer(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	c := f.clock()
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", goRelease)
+	f.repo.Commit(r.FoldBranch, "golib/go.mod", "module qits.example.org/qits-x\n\ngo 1.27\n")
+	sha := f.fold(r, requests.Folded, map[string]string{"golib/x.go": "package x\n"})
+	f.until("the fold is built", f.all(r.ID, checkout.Ready))
+	f.pass()
+	for range 2 {
+		c.add(10 * time.Minute)
+		f.pass()
+		kept(t, tgt, "between the build and the release")
+	}
+	f.setState(r.ID, requests.Released, nil)
+	rel := f.released(f.request(r.ID), sha, true)
+	f.until("the release worktree stages its artifacts", func() bool {
+		if _, err := f.s.Publish(f.ctx, f.request(r.ID), rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range f.view(r.ID).Worktrees {
+			if w.Kind != checkout.KindRelease {
+				continue
+			}
+			for _, st := range f.steps(r.ID) {
+				if st.WorktreeID == w.ID && st.Step == dsl.StageArtifactsStep {
+					return st.State == checkout.StepSucceeded
+				}
+			}
+		}
+		return false
+	})
+	inRelease := 0
+	for _, ran := range tgt.Ran() {
+		if !ran.Preparer && strings.Contains(ran.Env["QITS_WORKTREE"], relVersion) {
+			inRelease++
+		}
+	}
+	if inRelease == 0 {
+		t.Fatalf("no release step ran in a request container:\n%s", f.describe())
+	}
+	if tgt.Starts() != 1 {
+		t.Fatalf("%d containers, ends %q", tgt.Starts(), f.containerEnds(r.ID))
 	}
 }

@@ -353,6 +353,15 @@ type gates struct {
 	hold      string
 	err       error
 	evaluated int
+	// approval: every fold passed its build and waits for an approval not
+	// given yet (AwaitsApproval).
+	approval bool
+}
+
+func (g *gates) AwaitsApproval(context.Context, string, string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.approval, nil
 }
 
 func (g *gates) MayBuild(context.Context, string, string) (bool, string, error) {

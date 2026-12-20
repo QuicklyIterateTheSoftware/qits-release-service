@@ -60,6 +60,11 @@ type Fake struct {
 	// FixedPreparer is an older qits-system: the preparer's memory is
 	// fixed and a Resize of it is target.ErrFixed.
 	FixedPreparer bool
+	// IdleFloorMB, with SetMemory, is what a request container holds of
+	// Memory when it holds less, as qits-system holds an idle one at its
+	// floor (release.idle-memory, 128 MB) whatever limit it started at.
+	// 0: it holds its start limit.
+	IdleFloorMB int
 	// Hold keeps new request containers STARTING until Release.
 	Hold bool
 	// Queue keeps new request containers QUEUED until Release.
@@ -319,6 +324,8 @@ func (f *Fake) holds(b *box) int {
 		return 0
 	case b.preparer:
 		return f.preparerMB
+	case f.IdleFloorMB > 0:
+		return max(f.IdleFloorMB, b.GrantedMB)
 	}
 	return max(b.limitMB, b.GrantedMB)
 }

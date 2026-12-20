@@ -129,6 +129,10 @@ type Credentials interface {
 type Gates interface {
 	// MayBuild says whether the gates before the build let it start.
 	MayBuild(ctx context.Context, requestID, sha string) (ok bool, why string, err error)
+	// AwaitsApproval says whether the fold passed its build and waits for
+	// an approval not given yet: the one gate that ends its container
+	// (qits-4250).
+	AwaitsApproval(ctx context.Context, requestID, sha string) (bool, error)
 	// EvaluateAll reads every fold's gates again and moves its request.
 	EvaluateAll(ctx context.Context) error
 }
@@ -199,6 +203,10 @@ type Service struct {
 	// StartTimeout is how long a step's lease may stay granted and not
 	// started (QITS_RELEASE_STEP_START_TIMEOUT): DefaultStartTimeout when 0.
 	StartTimeout time.Duration
+	// IdleCap is how long a request's container may idle at the memory
+	// floor before it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, qits-4250):
+	// DefaultIdleCap when 0.
+	IdleCap time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED
