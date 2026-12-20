@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 )
 
 // pushVolume is a request's volume with the layout of the release image
@@ -286,4 +289,84 @@ func TestOnReleaseProgressFiresWhenPreparerImagePushExits(t *testing.T) {
 	if err != nil || st.State != checkout.ImageBuilt {
 		t.Fatalf("after wake = %+v %v", st, err)
 	}
+}
+
+// withheld makes tgt refuse every log read of a preparer push, as
+// qits-system withholds the log of a command that took a secret once its
+// runner restarted (EXEC_LOG_WITHHELD; qwoeo-rr-30 and qprod-rr-40).
+func withheld(tgt *targettest.Fake) {
+	tgt.LogHook = func(execID string, page target.LogPage) (target.LogPage, error) {
+		if strings.HasPrefix(execID, "imgp-") {
+			return target.LogPage{}, errors.New("EXEC_LOG_WITHHELD: it was started with a secret this runner no longer holds (it restarted)")
+		}
+		return page, nil
+	}
+}
+
+// qits-4267: the runner restarts while the preparer pushes a large image,
+// and qits-system withholds the push's log. The push exited 0, which it
+// does only once it pushed the digest its build made: the image is BUILT
+// with that digest, never FAILED for a digest it did not read.
+func TestAPushWhoseLogIsWithheldRecordsTheBuildsDigest(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	fakeBuilder(t, tgt, false, 0)
+	withheld(tgt)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	builtBy(t, f, ownBuilds(f), ownImage(f, r))
+}
+
+// qits-4267: a push that exits 0 and whose log reads to its end without a
+// digest fails, and says so.
+func TestAPushWhoseLogNamesNoDigestFails(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	fakeBuilder(t, tgt, false, 0)
+	tgt.LogHook = func(execID string, page target.LogPage) (target.LogPage, error) {
+		if strings.HasPrefix(execID, "imgp-") {
+			page.Text = strings.ReplaceAll(page.Text, "QITS_IMAGE_DIGEST=", "")
+		}
+		return page, nil
+	}
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	st := doneBy(t, f, ownBuilds(f), ownImage(f, r))
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "answered no digest: its log names no digest") {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// qits-4267: a push that fails while its log is withheld says why the
+// registry's answer is not there, never only its exit code.
+func TestAFailedPushWhoseLogIsWithheldSaysWhy(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	write(t, filepath.Join(dir, "push-fails"), "")
+	withheld(tgt)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	st := doneBy(t, f, ownBuilds(f), ownImage(f, r))
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "exited with 1") ||
+		!strings.Contains(st.Detail, "its log could not be read") || !strings.Contains(st.Detail, "EXEC_LOG_WITHHELD") {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// doneBy asks sb for b until it is no longer building.
+func doneBy(t *testing.T, f *fixture, sb *checkout.SystemImageBuilds, b checkout.ImageBuild) checkout.ImageState {
+	t.Helper()
+	var st checkout.ImageState
+	f.until("the image is done", func() bool {
+		var err error
+		if st, err = sb.Build(f.ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		return st.State != checkout.ImageBuilding
+	})
+	return st
 }

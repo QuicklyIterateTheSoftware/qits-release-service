@@ -329,7 +329,7 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 			return ImageState{}, err
 		}
 		if found && l.ID != leaseID {
-			if err := sb.storeLease(ctx, b, ownerRef, l.ID, ""); err != nil {
+			if err := sb.storeLease(ctx, b, ownerRef, l.ID, "", ""); err != nil {
 				return ImageState{}, err
 			}
 		}
@@ -384,6 +384,10 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 				if tail := lastLines(logTail(page.Text), 10); tail != "" {
 					detail += ": " + tail
 				}
+			} else if perr != nil {
+				// Why it failed is in the log; say why that is not read
+				// (qits-4267), never only the exit code.
+				detail += "; its log could not be read: " + perr.Error()
 			}
 		}
 		if ok && l.Layout != "" && b.pushes() {
@@ -396,7 +400,11 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 			st = ImageState{State: ImageBuilt, Digest: l.Digest}
 		}
 		if ok && imagePushRefRule.MatchString(l.ID) && !digestRule.MatchString(l.Digest) {
-			st = ImageState{State: ImageFailed, Detail: "the preparer's push " + l.ID + " of the image " + b.Name + " answered no digest"}
+			detail := "the preparer's push " + l.ID + " of the image " + b.Name + " exited 0 and answered no digest"
+			if l.Detail != "" {
+				detail += ": " + l.Detail
+			}
+			st = ImageState{State: ImageFailed, Detail: clip(detail)}
 		}
 		// Stored before the lease ends (qits-3882): an ended lease is no
 		// longer found.
@@ -534,7 +542,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 			return ImageState{}, ferr
 		}
 		if found {
-			if err := sb.storeLease(ctx, b, ownerRef, foundLease.ID, ""); err != nil {
+			if err := sb.storeLease(ctx, b, ownerRef, foundLease.ID, "", ""); err != nil {
 				return ImageState{}, err
 			}
 			return sb.followLease(ctx, b, ownerRef, "", foundLease)
@@ -557,7 +565,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	sb.mu.Lock()
 	sb.runs[ownerRef] = &imageRun{leaseID: got.ID, credentialID: issued.TokenID}
 	sb.mu.Unlock()
-	if err := sb.storeLease(ctx, b, ownerRef, got.ID, issued.TokenID); err != nil {
+	if err := sb.storeLease(ctx, b, ownerRef, got.ID, issued.TokenID, ""); err != nil {
 		return ImageState{}, err
 	}
 	return ImageState{State: ImageBuilding, Detail: "lease " + got.ID + " started"}, nil
@@ -586,8 +594,9 @@ func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credI
 }
 
 // storeLease records the lease of a BUILDING image build, and its push
-// token unless credID is "" (qits-3882).
-func (sb *SystemImageBuilds) storeLease(ctx context.Context, b ImageBuild, ownerRef, leaseID, credID string) error {
+// token unless credID is "" (qits-3882). digest, unless "", is the digest
+// the build made, which the preparer's push of it compares (qits-4267).
+func (sb *SystemImageBuilds) storeLease(ctx context.Context, b ImageBuild, ownerRef, leaseID, credID, digest string) error {
 	if sb.DB == nil {
 		return nil
 	}
@@ -597,6 +606,9 @@ func (sb *SystemImageBuilds) storeLease(ctx context.Context, b ImageBuild, owner
 	}
 	if credID != "" {
 		p.CredentialID = &credID
+	}
+	if digest != "" {
+		p.Digest = &digest
 	}
 	return store.Open(sb.DB).UpsertImageBuildLease(ctx, p)
 }

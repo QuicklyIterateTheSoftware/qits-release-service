@@ -82,6 +82,12 @@ type Fake struct {
 	// PageBytes, when set, pages a command's log by byte offsets, at most
 	// this many bytes a page, as qits-system's runner does (qits-3984).
 	PageBytes int
+	// LogHook, when set, is given each log page read of command execID
+	// before it is answered, and answers it instead: an error stands for
+	// qits-system refusing the read, as it withholds the log of a command
+	// that took a secret once its runner restarted (EXEC_LOG_WITHHELD,
+	// qits-4267). It is called with the fake's lock held.
+	LogHook func(execID string, page target.LogPage) (target.LogPage, error)
 	logReads  int
 	// ShrinkKills, when set and it answers true for a request container
 	// whose memory is given back down to mb, ends that container, and its
@@ -744,15 +750,20 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 	if !ok {
 		return target.LogPage{}, nil
 	}
-	if f.PageBytes > 0 {
+	var page target.LogPage
+	var err error
+	switch {
+	case f.PageBytes > 0:
 		// The page alone is copied: a huge log read page by page would
 		// otherwise be copied whole for every page.
-		return f.page(r.log.Bytes(), after)
+		page, err = f.page(r.log.Bytes(), after)
+	case after == "":
+		page = target.LogPage{Text: r.log.String()}
 	}
-	if after != "" {
-		return target.LogPage{}, nil
+	if err == nil && f.LogHook != nil {
+		return f.LogHook(execID, page)
 	}
-	return target.LogPage{Text: r.log.String()}, nil
+	return page, err
 }
 
 // page is one page of log from the byte offset after, as qits-system's

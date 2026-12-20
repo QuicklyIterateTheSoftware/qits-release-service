@@ -44,6 +44,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   image cache. A release image's build exports an OCI image layout onto the volume, and the
   target's preparer pushes it with the build's push token as a file (qits-4259,
   `internal/checkout/imagepush.go`, skopeo from release-tools), refusing any link in the layout.
+  The push exits 0 only once it pushed the build's digest, which is stored with it, so a push
+  log qits-system withholds after a runner restart never fails a pushed image (qits-4267).
   The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder
   takes a build only when the command exits 75 (the container has no builder of its own) or a
   value cannot be passed safely; keep it that way.

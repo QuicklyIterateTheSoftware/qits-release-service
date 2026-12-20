@@ -1100,7 +1100,14 @@ preparer then pushes that layout with the image's push token, which it takes as 
 for each name (`<name>:<version>`, then `:latest` for a `latest` image), so the layers are the
 ones the build made and the manifest lands as it was built. A push that lands under another digest
 than the build made fails, and only a push that ran to its end makes the image `BUILT`, with that
-digest, as before. The preparer shows every request's directory and holds other requests' secret
+digest, as before. The push prints the digest it pushed (`QITS_IMAGE_DIGEST=`), and exits 0 only
+once every name answered the build's digest, which is stored with the push. So a push that exits
+0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
+of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
+runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
+A push that exits 0 with a readable log that names no digest fails, and says so. A failed push
+fails with the last lines of its log, skopeo's or the registry's error, or, when that log cannot
+be read, with why. The preparer shows every request's directory and holds other requests' secret
 files, so the push refuses a link anywhere from the volume's root to the layout, and pushes a copy
 of its own made without following one (`cp -P`), which must hold nothing but directories and plain
 files: the request's container cannot change it while it is pushed. A preparer without skopeo
