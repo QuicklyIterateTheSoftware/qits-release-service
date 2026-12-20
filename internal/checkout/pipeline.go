@@ -187,27 +187,18 @@ func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Le
 }
 
 // credentialEnv are the variables that carry a platform credential: the
-// step's token and its subject, and the sign step's keystore and password
-// (secretEnv).
-var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT"}, secretEnv...)
-
-// imageBuildEnv are the credentials of a release image's own build
-// (qits-3959, ownBuildLease): its registry push auth and the token that
-// fetches its git context. Only that build may carry them into a request's
-// container, and no other command.
-//
-// This exemption is an open question of qits-4249 (its @desk comment of
-// 2026-12-20): owner decision (a) on qits-3601 keeps request containers
-// secret-free, which this build is not while it runs. Until it is decided
-// (push from the preparer, the shared builder for every pushing build, or
-// a known exception), the build keeps working as it does, so releases do.
-var imageBuildEnv = []string{RegistryAuthEnv, GitTokenEnv}
+// step's token and its subject, the sign step's keystore and password
+// (secretEnv), and an image build's registry auth and git token. No
+// command in a request's container carries one, an image build neither
+// (qits-4259): an own build is given none (ownBuildLease), and the preparer
+// pushes a release image (ImagePushScript).
+var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", RegistryAuthEnv, GitTokenEnv}, secretEnv...)
 
 // credentialInContainer refuses, CREDENTIAL_IN_CONTAINER, a command bound
 // for a request's container (any place but the preparer) that carries a
 // platform credential (qits-4249, owner decision (a) on qits-3601): one of
 // credentialEnv in its environment, or secret files the runner would
-// write. A release image's own build alone may carry imageBuildEnv.
+// write.
 func credentialInContainer(l system.StepLease) error {
 	if l.Place == PlacePreparer {
 		return nil
@@ -216,13 +207,6 @@ func credentialInContainer(l system.StepLease) error {
 	for _, k := range credentialEnv {
 		if _, has := l.Env[k]; has {
 			refused = true
-		}
-	}
-	if l.Env["QITS_RELEASE_STEP"] != OwnBuildScript {
-		for _, k := range imageBuildEnv {
-			if _, has := l.Env[k]; has {
-				refused = true
-			}
 		}
 	}
 	if refused {

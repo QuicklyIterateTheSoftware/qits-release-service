@@ -1818,8 +1818,9 @@ func TestAnEndedCommandAnswersItsLogUntilItsStepEndsIt(t *testing.T) {
 // A request's container holds no platform credential (qits-4249, owner
 // decision (a) on qits-3601): the runner refuses, CREDENTIAL_IN_CONTAINER,
 // a command bound for it whose environment carries the step's token, its
-// subject, or the signing key and its password, or which asks for secret
-// files, and starts nothing for it. The preparer takes such a command.
+// subject, the signing key and its password, or an image build's registry
+// auth or git token (qits-4259), or which asks for secret files, and starts
+// nothing for it. The preparer takes such a command.
 func TestTheRunnerRefusesACredentialInAContainer(t *testing.T) {
 	f, _, _ := pipelined(t, 2, "true")
 	p := checkout.Pipeline(f.s)
@@ -1834,6 +1835,9 @@ func TestTheRunnerRefusesACredentialInAContainer(t *testing.T) {
 		"no place named":      {Place: "-", Env: map[string]string{"QITS_TOKEN": "x"}},
 		"an image build's registry auth on another command": {Env: map[string]string{checkout.RegistryAuthEnv: "{}"}},
 		"an image build's git token on another command":     {Env: map[string]string{checkout.GitTokenEnv: "t"}},
+		// qits-4259: the own image build is no exception any more.
+		"an own image build's registry auth": {Env: map[string]string{"QITS_RELEASE_STEP": checkout.OwnBuildScript, checkout.RegistryAuthEnv: "{}"}},
+		"an own image build's git token":     {Env: map[string]string{"QITS_RELEASE_STEP": checkout.OwnBuildScript, checkout.GitTokenEnv: "t"}},
 	} {
 		l.OwnerRef, l.WorkKey = "step-424242-1", "rel-qx-rr-1"
 		if l.Place == "-" {
