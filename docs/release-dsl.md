@@ -332,7 +332,11 @@ written only by the platform's code, so the place follows who writes it (qits-35
 - **PREPARER**: the target's standing preparer, which runs the platform's code alone and mounts
   the store read-write: checkout, submodules, the platform checks, the CLI and deployed-pacts
   fetch, and each automation's publish step (it fetches the fold into the store, commits there and
-  pushes).
+  pushes). Also the publish phase's platform steps that hold a credential (qits-4249, owner
+  decision (a) on qits-3601): `fetch baselines` and `publish artifacts` (a token) and `sign apk`
+  (the Android key). They read the repository's output on the volume as data and refuse a link
+  out of the request's directory: the preparer shows every request's directory and holds other
+  requests' secret files.
 - **CONTAINER**: the request's own container, which mounts the store read-only
   (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
   or npm install), then build, test, the reports, publish and the automations' runs. A step there
@@ -341,15 +345,20 @@ and so does one that writes the worktree's index, which lives in the store: the 
 scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
 
 So a fold is two jobs, the platform's preparation and then the rest; an automation's worktree
-ends with a third, its publish, in the preparer. A command
+ends with a third, its publish, in the preparer, and a release's publish phase alternates between
+the container and the preparer. A command
 given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
 and exports only `QITS_TOKEN_FILE`, so the token is in no process's environment; the platform's
 scripts read it from there (or from `QITS_TOKEN` on an older runner) and send it to curl as a
 header file, never on a command line. A step that runs this service's binary from the tools
 image (`exec qits-release-service …`: an automation's publish, publish artifacts, the release
-commit) takes its token in its environment instead: that binary is the one
-`QITS_RELEASE_TOOLS_IMAGE` carries, which lags this service, and one older than qits-3510 reads
-`QITS_TOKEN` alone. The same lag freezes what such a binary reads (qits-4158): the `check <kind>`
+commit) reads it from the file too (`tool.Secret`, qits-4249; release-tools pins a binary that
+does). A request's container holds no platform credential: the runner refuses
+(`CREDENTIAL_IN_CONTAINER`) a command bound for it whose environment holds `QITS_TOKEN`,
+`QITS_TOKEN_SUBJECT`, the signing keystore or its password, or that asks for secret files. A
+release image's own build (qits-3959) alone still carries its push auth
+(`QITS_IMAGE_BUILD_REGISTRY_AUTH`) and git token there, an open question of qits-4249. The tools
+image's binary lags this service, which freezes what it reads (qits-4158): the `check <kind>`
 step's `QITS_CHECK_MANIFEST` keeps its `<mode> <blob id> <path>` lines and nothing else, because
 an older binary refuses any other line; new check data travels in a new environment variable,
 which an older binary ignores, as the screenshot check's references set does in
@@ -485,8 +494,8 @@ itself, with no container; it names the feature that brings it.
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library) | script |
 | build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
-| publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, qits-4187 |
-| publish | the archetype's publish steps, then `stage artifacts`, then `publish artifacts` (last) | builtins in a container, qits-3379 |
+| publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
+| publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
 
 ### The lockfile origin check
 
@@ -741,7 +750,8 @@ The worktree runs the plan's checkout and dependency phases (not the deployed pa
    zip it builds from the files the manifest lists), `aN.apk` (apk: the file `path` names), and
    `aN.sbom.json`.
 3. **`publish artifacts`** (internal/publish, a `qits:ci-run` token with the request's repository
-   claim and a lifetime): in this order, so the token is never beside anything read from the volume:
+   claim and a lifetime, in the target's preparer, qits-4249; it opens the volume from the request's
+   directory, so neither a staged file nor the worktree can lead out of it by a link): in this order, so the token is never beside anything read from the volume:
    - it runs the check as a child of its own with a cleared environment (no token). The check
      alone reads the volume, as files: each one a regular file (`Lstat`, then opened with
      `O_NOFOLLOW` and compared), under its cap (SBOM 64 MiB, archive and `.aar` 512 MiB, pom 4 MiB, `.mod`
@@ -918,8 +928,9 @@ artifacts:
 
 qits-4187, epic qits-2397 ("Signing key" page). A platform step of the android-app archetype's
 publish phase, after every step of the archetype and the repository and before `stage artifacts`
-(which reads the APK), so no repository code runs once the key is in the container. A repository
-step can not take its name.
+(which reads the APK). It runs in the target's preparer (qits-4249), never in the request's
+container: the key is in no container that ran repository code. It declares 1000 MB (apksigner's
+JVM), so the preparer grows for it. A repository step can not take its name.
 
 - **What it is handed.** The service unseals the platform's key (`internal/signingkeys`,
   `Unseal`) only for this step and puts it in the lease as `QITS_ANDROID_KEYSTORE_SECRET` (the
@@ -931,13 +942,14 @@ step can not take its name.
   `QITS_ANDROID_CERTIFICATE_SHA256` (the stored fingerprint, as `qits signing-keys show` prints it)
   and `QITS_SIGN_APK_PATHS` (the paths of release.yml's `type: apk` artifacts, one per line). It
   gets no token.
-- **When it starts.** Only when no step of another worktree of the request runs (they share the
-  request's container and uid), and no step of another worktree starts while it runs (the volume
-  window, as `stage artifacts`). With no `type: apk` artifact it is skipped.
+- **When it starts.** Only when no step of another worktree of the request runs, and no step of
+  another worktree starts while it runs (the volume window, as `stage artifacts`), so nothing
+  changes the APK while it is signed. With no `type: apk` artifact it is skipped.
 - **What it runs** (`internal/dsl/platform/sign-apk.sh`), with the newest build-tools under
   `$ANDROID_HOME` (else `PATH`): it decodes the keystore beside its secret file (0600, a
   directory of its own on the tmpfs, never the worktree), then for each APK, refusing a path that
-  leaves the worktree or is a link: `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
+  leaves the worktree, a worktree reached through a link, and a path that is a link or lies in
+  one (checked again right before the signed APK is written back): `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
   PKCS12 --ks-pass file:<file> --ks-key-alias qits-release
   --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false`, then `apksigner
   verify --verbose --print-certs`. The signed APK must verify with schemes v2 and v3 and its
