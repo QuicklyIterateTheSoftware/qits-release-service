@@ -6,16 +6,37 @@
 #    64-hex sha256 digests, download each unique blob into /tmp, and verify its
 #    sha256sum.
 # 2. Drop the token, then copy the verified blobs into $QITS_WORKTREE/<path>
-#    (refusing symlinks on the target path).
+#    (refusing a symlink anywhere on the target path).
+#
+# It runs in the target's preparer (qits-4249), which shows every request's directory: a link the
+# repository's code planted on a path it reads or writes would lead into another request's. So no
+# directory from the volume's root down to what it touches may be a link.
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2
+}
+# qits_no_link BASE REL: whether BASE/REL and every directory between them is no link.
+qits_no_link() {
+  qits_nl_path=$1
+  qits_nl_rest=$2
+  while [ -n "$qits_nl_rest" ]; do
+    qits_nl_seg=${qits_nl_rest%%/*}
+    if [ "$qits_nl_seg" = "$qits_nl_rest" ]; then qits_nl_rest=; else qits_nl_rest=${qits_nl_rest#*/}; fi
+    [ -n "$qits_nl_seg" ] || continue
+    qits_nl_path=$qits_nl_path/$qits_nl_seg
+    [ ! -L "$qits_nl_path" ] || return 1
+  done
+  return 0
 }
 prefix=${QITS_BASELINES_PREFIX:-}
 case "$prefix" in
   '' | /* | */ | *..* | *[!A-Za-z0-9._/-]*) qits_refuse "QITS_BASELINES_PREFIX is not a safe relative path" ;;
 esac
 qits_has_token || qits_refuse "this step was given no token, and baselines are read with one"
+qits_no_link "$QITS_RELEASE_ROOT" "${QITS_WORKTREE#"$QITS_RELEASE_ROOT"/}" ||
+  qits_refuse "the worktree is reached through a link; a step that ran the repository's code may have planted it"
+qits_no_link "$QITS_WORKTREE" ".baselines/$prefix" ||
+  qits_refuse "refusing to read baselines through a link: .baselines/$prefix"
 
 if [ ! -d "$QITS_WORKTREE/.baselines/$prefix" ]; then
   echo "qits-release: no .baselines/$prefix directory; nothing to pull"
@@ -95,10 +116,11 @@ while IFS='	' read -r hex target_rel; do
   [ -n "$hex" ] || continue
   dest="$QITS_WORKTREE/$target_rel"
   dir=$(dirname "$dest")
-  mkdir -p "$dir"
-  if [ -L "$dest" ] || [ -L "$dir" ]; then
+  qits_no_link "$QITS_WORKTREE" "$target_rel" ||
     qits_refuse "refusing to write baseline through symlink: $target_rel"
-  fi
+  mkdir -p "$dir"
+  qits_no_link "$QITS_WORKTREE" "$target_rel" ||
+    qits_refuse "refusing to write baseline through symlink: $target_rel"
   cp "$work/blobs/$hex" "$dest"
 done < "$manifest"
 

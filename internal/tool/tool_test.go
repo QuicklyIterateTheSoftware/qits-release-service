@@ -86,3 +86,36 @@ func TestSecret(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A worktree the repository's code swapped for a link out of the request's
+// volume is not opened (qits-4249): in the preparer, which shows every
+// request's directory, it would read another request's files. A link that
+// stays in the volume is the request's own and opens.
+func TestWorktreeOpensNoLinkOutOfTheVolume(t *testing.T) {
+	base := t.TempDir()
+	volume, other := filepath.Join(base, "rel-a"), filepath.Join(base, "rel-b")
+	for _, d := range []string{filepath.Join(volume, "fold"), filepath.Join(volume, "rel"), filepath.Join(other, "rel", "1.0")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(other, "rel", "1.0", "token"), []byte("t"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(other, "rel", "1.0"), filepath.Join(volume, "rel", "1.0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../fold", filepath.Join(volume, "rel", "2.0")); err != nil {
+		t.Fatal(err)
+	}
+	var errs bytes.Buffer
+	if root, code := Worktree(func(string) string { return filepath.Join(volume, "rel", "1.0") }, &errs); code != 1 || root != nil ||
+		!strings.Contains(errs.String(), "cannot be opened") {
+		t.Fatalf("a link out of the volume: %d %q", code, errs.String())
+	}
+	root, code := Worktree(func(string) string { return filepath.Join(volume, "rel", "2.0") }, &bytes.Buffer{})
+	if code != 0 {
+		t.Fatalf("a link in the volume: %d", code)
+	}
+	root.Close()
+}

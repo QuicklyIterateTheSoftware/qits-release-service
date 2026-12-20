@@ -26,7 +26,7 @@ type Main func(getenv func(string) string, stdout, stderr io.Writer) int
 
 // worktreeRule is a worktree of the request's volume (the volume is
 // /workspace in a step), as the step's prologue checks it too.
-var worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/(fold|(src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
+var worktreeRule = regexp.MustCompile(`^((?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+)/(fold|(?:src|auto|rel)/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$`)
 
 // EnvNonce is the nonce the service gives a platform step; its summary line
 // carries it.
@@ -74,13 +74,26 @@ func IsWorktree(dir string) bool {
 // reaches out of it. code is not 0 when it cannot: 2 when QITS_WORKTREE is
 // not a worktree of the volume, 1 when it cannot be opened. The reason is
 // written to stderr.
+//
+// It is opened from the volume's root, the request's directory, which the
+// runner makes: a worktree the repository's code swapped for a link (rel/<v>
+// to another request's directory, say) cannot lead out of the volume. That
+// matters in the target's preparer (qits-4249), which shows every request's
+// directory and holds other requests' secret files.
 func Worktree(getenv func(string) string, stderr io.Writer) (root *os.Root, code int) {
 	dir := getenv("QITS_WORKTREE")
 	if !IsWorktree(dir) {
 		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
 		return nil, 2
 	}
-	root, err := os.OpenRoot(dir)
+	m := worktreeRule.FindStringSubmatch(dir)
+	vol, err := os.OpenRoot(m[1])
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the volume cannot be opened:", err)
+		return nil, 1
+	}
+	defer vol.Close()
+	root, err = vol.OpenRoot(m[2])
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: the worktree cannot be opened:", err)
 		return nil, 1
