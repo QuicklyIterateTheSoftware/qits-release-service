@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	auto "qits.wohlben.eu/qits-release-service/internal/automations"
 	"slices"
 	"strconv"
 	"strings"
@@ -324,6 +325,33 @@ func TestRegenerate(t *testing.T) {
 	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, "entity-exposure", system)), http.StatusConflict, "WITHDRAWN")
 	if _, err := s.Regenerate(ctx, repo, "nope", "cli-tapes", system); err == nil {
 		t.Fatal("an unknown request")
+	}
+}
+
+// Regenerate is the memory limit's ask (qits-3831): on a fold that deploys
+// it stores the ask and owes the kind a run; a fold that deploys nothing is
+// refused as any kind that does not apply.
+func TestRegenerateAsksForAMemoryLimit(t *testing.T) {
+	s, q, v, _ := stored(t)
+	decided(t, q, v, map[string]string{auto.MemoryLimitKind: "NOT_APPLICABLE"})
+	refusal(t, ignore(s.Regenerate(ctx, repo, v.ID, auto.MemoryLimitKind, agent)), http.StatusConflict, "does not apply")
+	if asks, _ := q.ListAutomationAsks(ctx, v.ID); len(asks) != 0 {
+		t.Fatalf("asked: %v", asks)
+	}
+	row, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: auto.MemoryLimitKind})
+	if _, err := q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: row.ID, State: "NOT_APPLICABLE", Detail: ptr(auto.MemoryLimitUnasked),
+		Paths: []string{}, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Regenerate(ctx, repo, v.ID, auto.MemoryLimitKind, agent); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: auto.MemoryLimitKind})
+	if a.State != "REQUESTED" || a.Trigger != "MANUAL" || !strings.Contains(*a.Detail, "asked for a memory limit") {
+		t.Fatalf("%+v", a)
+	}
+	if asks, _ := q.ListAutomationAsks(ctx, v.ID); len(asks) != 1 || asks[0] != auto.MemoryLimitKind {
+		t.Fatalf("asks: %v", asks)
 	}
 }
 

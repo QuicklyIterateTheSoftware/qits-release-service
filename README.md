@@ -665,6 +665,17 @@ as steps of the request.
   newest release from the githost. Their message has Java's subject and body, but not the
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
+- **The memory limit** (qits-3831) needs no run step either. It applies to a fold that has a
+  `.config/qits/deployments.yml`, of a request asked for it: `qits release-request regenerate --kind
+  memory-limit` is the ask, stored in `release_automation_ask` (`V0048`), so every later fold of
+  the request owes it a run too. At its start the service reads qits-maintenance's decisions
+  (`GET /maintenance/api/memory-limits?repository=<name>`, the service's own client) and plans one
+  edit per application whose proposed limit differs and is not held: the one top-level `memory:`
+  line of the file that declares it, which must still read the limit qits-maintenance decided on
+  (a value a source moved by hand stands). Nothing to edit is FRESH at once. The publish step makes
+  exactly those edits from the fold's blobs, keeping spacing and comment, refuses any other change,
+  and commits `chore(<item>): memory limit <app> <old> -> <new> (<reason>): peak <x> MiB +10% in
+  <from>..<until>, step <step>` with one body entry per application.
 
 ## The signing key (qits-4180)
 

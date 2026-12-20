@@ -666,6 +666,7 @@ only its fold's tree and installed packages (qits-3960):
 | Kind | Memory (MB) | May commit |
 |---|---|---|
 | estate pins | none (no run step: the service reads the gitlinks) | the gitlinks it computed |
+| memory limit | none (no run step: the service reads qits-maintenance's decision) | the one `memory:` line of each `.config/qits/deployments[.<variant>].yml` it planned |
 | dependency bump | 2000 | the manifests it moves, the lockfiles beside them (`package-lock.json`, `pnpm-lock.yaml`, `go.sum`), every pom for a pact adopt, and the gitlinks the service resolved |
 | screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` (or `.baselines/**` when opted in) |
 | CLI tapes | 6000 (its `build cli-tapes`, a native-image build: 10000) | `tapes/golden/**`, `.baselines/tapes/recordings/**` (norm, GIFs in `ci-baselines`; legacy `tapes/recordings/**` without `.baselines/`) |

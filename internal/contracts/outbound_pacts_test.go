@@ -238,7 +238,7 @@ func deploymentRequestsRow(trigger contracts.Trigger, variant string) contracts.
 
 // maintenancePact is this service's read of a repository's downstream
 // closure at qits-maintenance (getRepositoryDownstream): the contract
-// review and the upstream gate.
+// review and the upstream gate; and of its memory-limit decisions.
 func maintenancePact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
 	const client = "internal/maintenance.Client.do"
@@ -253,8 +253,25 @@ func maintenancePact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}}
 	}
+	// The memory-limit automation's read of one repository's decisions
+	// (getMemoryLimits, qits-3831). heldBecause is read too, but null in
+	// every recorded decision, which the Go kit cannot bind.
+	limits := contracts.GoldenRow{Trigger: contracts.OnSchedule("automations.Service.Pass"), State: "the memory-limit decision of one repository",
+		OperationID: "getMemoryLimits", Client: client,
+		Consumes: []string{"decisions[].repository", "decisions[].file", "decisions[].application", "decisions[].current",
+			"decisions[].proposed", "decisions[].step", "decisions[].reason", "decisions[].explanation", "decisions[].peakBytes",
+			"decisions[].workingSetPeakBytes", "decisions[].effectivePeakBytes", "decisions[].oomKills", "decisions[].limitHits",
+			"decisions[].squeezedDays", "decisions[].window.from", "decisions[].window.until", "decisions[].version"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			got, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).MemoryLimits(ctx, op.Params["repository"])
+			if err == nil && (len(got) != 1 || got[0].Proposed == nil || got[0].Current == nil) {
+				err = fmt.Errorf("want 1 decision proposing a limit, got %+v", got)
+			}
+			return err
+		}}
 	return gm.Pact(t, "qits-release-service", nil,
 		row(contracts.OnCall("requests.Service.readRequirements"), "a repository with downstream components", "repositoryId", 2),
 		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with downstream components", "repositoryId", 2),
-		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with nothing pinned", "repoName", 0))
+		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with nothing pinned", "repoName", 0),
+		limits)
 }

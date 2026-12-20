@@ -80,6 +80,13 @@ type ReleaseAutomation struct {
 	UpdatedAt  time.Time
 }
 
+type ReleaseAutomationAsk struct {
+	RequestID string
+	Kind      string
+	AskedBy   string
+	AskedAt   time.Time
+}
+
 type ReleaseAutomationFold struct {
 	RequestID      string
 	Sha            string
