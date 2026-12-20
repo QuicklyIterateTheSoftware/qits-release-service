@@ -17,6 +17,7 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 		{Phase: dsl.Checkout, Name: "check lockfile origins", Builtin: dsl.BuiltinLockfileOrigins},
 		{Phase: dsl.Dependencies, Name: "fetch"},
 		{Phase: dsl.Build, Name: "build"},
+		{Phase: dsl.Build, Name: "check outputs", Builtin: dsl.BuiltinCheckOutputs},
 	}
 	run := func(id int64, phase dsl.Phase, name, state string) store.ReleaseStepRun {
 		return store.ReleaseStepRun{ID: id, Phase: string(phase), Step: name, State: state, Sha: fold}
@@ -27,6 +28,7 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 			run(2, dsl.Checkout, "check lockfile origins", StepSucceeded),
 			run(3, dsl.Dependencies, "fetch", StepSucceeded),
 			run(4, dsl.Build, "build", StepSucceeded),
+			run(5, dsl.Build, "check outputs", StepSucceeded),
 		}
 	}
 	with := func(i int, f func(*store.ReleaseStepRun)) []store.ReleaseStepRun {
@@ -45,6 +47,7 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 	}{
 		{"every step passed", plan, true, Ready, passed(), requests.VerdictGreen},
 		{"a dependency step skipped as unchanged", plan, true, Ready, with(2, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictGreen},
+		{"a check-outputs step skipped as already fresh", plan, true, Ready, with(4, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictGreen},
 		{"a build step skipped", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictWaiting},
 		{"an owed builtin with no failure", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = StepOwed }), requests.VerdictBlocked},
 		{"an owed lockfile origin check", plan, true, Ready, with(1, func(r *store.ReleaseStepRun) { r.State = StepOwed }), requests.VerdictBlocked},

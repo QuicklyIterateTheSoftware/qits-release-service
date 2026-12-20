@@ -38,8 +38,9 @@ const (
 	// BuiltinConsistency refuses a fold whose release.yml and
 	// deployments.yml name another application (qits-1400).
 	BuiltinConsistency = "check-consistency"
-	// BuiltinPactParity refuses a fold whose pacts drift from its mirror's
-	// (qits-2465).
+	// BuiltinPactParity compares a fold's pacts with its mirror's
+	// (qits-2465) and prints the parity report; drift is reported, never
+	// refused (qits-3721).
 	BuiltinPactParity = "check-pact-parity"
 	// BuiltinCheckOutputs runs an output kind's generator and fails when
 	// the committed output is stale (qits-1179). Kind is in the step name.

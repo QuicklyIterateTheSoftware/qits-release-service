@@ -1,0 +1,3 @@
+{
+  "message": "contract-suite-cli already excludes qits-artifacts-goservice listDaemonVersions: the qits CLI has no command for the daemon versions yet"
+}

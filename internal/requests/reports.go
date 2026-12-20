@@ -29,9 +29,11 @@ type ParityView struct {
 	parity.Report
 	Unmatched int `json:"unmatched"`
 	Ignored   int `json:"ignored"`
-	// Main is the report of the repository's newest release, which the
-	// delta is against; null when no release has one yet, and then
-	// Added and Closed are empty.
+	// Main is the report of the release the delta is against: the
+	// repository's newest release for an open request, and for one that
+	// released, the newest release before its own (the one its fold was
+	// built on), so its history stays true. Null when no such release has
+	// one, and then Added and Closed are empty.
 	Main *ParityBaseline `json:"main"`
 	// Added are the entries unmatched here and not unmatched at main.
 	Added []parity.Entry `json:"added"`
@@ -144,39 +146,89 @@ type ProjectParityView struct {
 
 // RepositoryParity is one repository's parity at its newest release: the
 // operations it makes that its counterpart does not (Entries, whose
-// MadeBy is this repository).
+// MadeBy is this repository), each with what was done about it from the
+// parity view (qits-3721 actions).
 type RepositoryParity struct {
-	RepoID        string         `json:"repoId"`
-	RepoName      *string        `json:"repoName"`
-	Version       string         `json:"version"`
-	Sha           string         `json:"sha"`
-	Counterpart   string         `json:"counterpart"`
-	CounterpartAt string         `json:"counterpartAt"`
-	Unmatched     int            `json:"unmatched"`
-	Ignored       int            `json:"ignored"`
-	Entries       []parity.Entry `json:"entries"`
+	RepoID        string            `json:"repoId"`
+	RepoName      *string           `json:"repoName"`
+	Version       string            `json:"version"`
+	Sha           string            `json:"sha"`
+	Counterpart   string            `json:"counterpart"`
+	CounterpartAt string            `json:"counterpartAt"`
+	Unmatched     int               `json:"unmatched"`
+	Ignored       int               `json:"ignored"`
+	Entries       []ParityEntryView `json:"entries"`
 }
 
 // ProjectParity answers each repository's parity at its newest release,
 // by repository name.
+//
+// Whether an entry is ignored is the lacking side's to say: its exclusion
+// is in its own release.yml. So when the repository that lacks the
+// operation has a released report of its own that names the entry, its
+// status and reason are taken from there: an ignore reads ignored as soon
+// as the lacking app releases the exclusion, not only after the app that
+// makes the operation releases again.
 func (s *Service) ProjectParity(ctx context.Context, project string) (ProjectParityView, error) {
-	rows, err := s.queries().ListProjectReleasedReports(ctx, store.ListProjectReleasedReportsParams{Project: project, Kind: parity.ReportKind})
+	v, _, err := s.projectParity(ctx, project)
+	return v, err
+}
+
+// projectParity is ProjectParity, and the project's id ("" when no
+// repository of it has a report).
+func (s *Service) projectParity(ctx context.Context, project string) (ProjectParityView, string, error) {
+	q := s.queries()
+	rows, err := q.ListProjectReleasedReports(ctx, store.ListProjectReleasedReportsParams{Project: project, Kind: parity.ReportKind})
 	if err != nil {
-		return ProjectParityView{}, err
+		return ProjectParityView{}, "", err
 	}
 	out := ProjectParityView{Repositories: []RepositoryParity{}}
-	for _, row := range rows {
-		var report parity.Report
-		if err := json.Unmarshal(row.Payload, &report); err != nil {
-			return out, err
+	reports := make([]parity.Report, len(rows))
+	// lacking holds each entry as the report of the side that lacks it
+	// reads it.
+	lacking := map[string]parity.Entry{}
+	projectID := ""
+	for i, row := range rows {
+		if err := json.Unmarshal(row.Payload, &reports[i]); err != nil {
+			return out, "", err
 		}
+		projectID = row.ProjectID
+		for _, e := range reports[i].Entries {
+			if e.LackedBy == reports[i].Repository {
+				lacking[e.Key()] = e
+			}
+		}
+	}
+	actions := map[string]*ParityActions{}
+	if projectID != "" {
+		done, err := q.ListParityActions(ctx, projectID)
+		if err != nil {
+			return out, "", err
+		}
+		for _, a := range done {
+			k := refKey(a.Provider, a.OperationID, a.MadeBy)
+			if actions[k] == nil {
+				actions[k] = &ParityActions{}
+			}
+			actions[k].set(a)
+		}
+	}
+	for i, row := range rows {
+		report := reports[i]
 		rp := RepositoryParity{RepoID: row.RepoID, RepoName: row.RepoName, Version: row.Version, Sha: row.Sha,
-			Counterpart: report.Counterpart, CounterpartAt: report.CounterpartAt, Entries: []parity.Entry{}}
+			Counterpart: report.Counterpart, CounterpartAt: report.CounterpartAt, Entries: []ParityEntryView{}}
 		for _, e := range report.Entries {
 			if e.MadeBy != report.Repository {
 				continue
 			}
-			rp.Entries = append(rp.Entries, e)
+			if l, ok := lacking[e.Key()]; ok {
+				e.Status, e.Reason = l.Status, l.Reason
+			}
+			ev := ParityEntryView{Entry: e}
+			if a := actions[refKey(e.Provider, e.OperationID, e.MadeBy)]; a != nil {
+				ev.Actions = *a
+			}
+			rp.Entries = append(rp.Entries, ev)
 			if e.Status == parity.Unmatched {
 				rp.Unmatched++
 			} else {
@@ -185,5 +237,5 @@ func (s *Service) ProjectParity(ctx context.Context, project string) (ProjectPar
 		}
 		out.Repositories = append(out.Repositories, rp)
 	}
-	return out, nil
+	return out, projectID, nil
 }

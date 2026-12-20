@@ -25,7 +25,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
-	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -57,8 +57,17 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	// A person's sign-in (the approvals and the review threads are a
 	// person's), who also holds qits:system (a dependency bump's ask).
 	bearer := env.Idp.MintWith(t, map[string]any{"preferred_username": person, "credential_type": "cli"}, "qits:admin", "qits:system")
-	prepare := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
-	st := &states{t: t, env: env, prepare: prepare}
+	st := &states{t: t, env: env}
+	// A state may name another caller for its request (an agent's ignore,
+	// parity_states_test.go); its own set-up still asks as the person.
+	prepare := func(r *http.Request) {
+		if st.caller != "" {
+			r.Header.Set("Authorization", st.caller)
+			return
+		}
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	st.prepare = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
 	// The places and predictions of the request and step reads, at a
 	// fixed clock (qits-3953).
 	st.useQueueClock()
@@ -185,7 +194,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 // repository and the file's text, both the provider state's); and a
 // released version's deployment requests (qits-4217).
 func deploymentsPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	const client = "internal/deployments.Client.post"
 	trigger := contracts.OnSchedule("checkout.Service.Pass")
 	row := func(state, variant string, want int) contracts.GoldenRow {

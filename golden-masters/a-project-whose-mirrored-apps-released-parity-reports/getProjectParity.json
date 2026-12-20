@@ -1,0 +1,160 @@
+{
+  "repositories": [
+    {
+      "repoId": "00000000-0000-4000-8000-000000000002",
+      "repoName": "contract-suite-app",
+      "version": "2026.1209.104500",
+      "sha": "0000000000000000000000000000000000000001",
+      "counterpart": "contract-suite-cli",
+      "counterpartAt": "release 2026.1208.170000",
+      "unmatched": 2,
+      "ignored": 1,
+      "entries": [
+        {
+          "provider": "qits-artifacts-goservice",
+          "operationId": "listDaemonVersions",
+          "madeBy": "contract-suite-app",
+          "lackedBy": "contract-suite-cli",
+          "status": "ignored",
+          "reason": "the qits CLI has no command for the daemon versions yet",
+          "pact": "pacts/contract-suite-app_qits-artifacts-goservice.json",
+          "introduction": {
+            "sha": "0000000000000000000000000000000000000002",
+            "shortSha": "c7310f16d",
+            "subject": "chore(qits-3560): the artifacts page lists the daemon versions",
+            "author": "A Person",
+            "date": "2026-01-01T00:00:00Z",
+            "tickets": [
+              "qits-3560"
+            ]
+          },
+          "actions": {
+            "add": null,
+            "remove": null,
+            "ignore": null
+          }
+        },
+        {
+          "provider": "qits-observability-goservice",
+          "operationId": "getMemoryReport",
+          "madeBy": "contract-suite-app",
+          "lackedBy": "contract-suite-cli",
+          "status": "unmatched",
+          "reason": "",
+          "pact": "pacts/contract-suite-app_qits-observability-goservice.json",
+          "introduction": {
+            "sha": "0000000000000000000000000000000000000003",
+            "shortSha": "4539b547c",
+            "subject": "feat(qits-3830): Observability › Memory: the memory report page",
+            "author": "A Person",
+            "date": "2026-01-01T00:00:00Z",
+            "tickets": [
+              "qits-3830"
+            ]
+          },
+          "actions": {
+            "add": {
+              "kind": "add",
+              "state": "done",
+              "ticket": "qits-900",
+              "repoId": null,
+              "branch": null,
+              "commit": null,
+              "requestId": null,
+              "request": null,
+              "reason": null,
+              "actor": "a-person",
+              "at": "2026-01-01T00:00:00Z"
+            },
+            "remove": null,
+            "ignore": null
+          }
+        },
+        {
+          "provider": "qits-release-service",
+          "operationId": "listReleaseRequestThreads",
+          "madeBy": "contract-suite-app",
+          "lackedBy": "contract-suite-cli",
+          "status": "unmatched",
+          "reason": "",
+          "pact": "pacts/contract-suite-app_qits-release-service.json",
+          "introduction": {
+            "sha": "0000000000000000000000000000000000000004",
+            "shortSha": "f35b1c22d",
+            "subject": "feat(qits-3639): the release request page lists its review threads",
+            "author": "A Person",
+            "date": "2026-01-01T00:00:00Z",
+            "tickets": [
+              "qits-3639"
+            ]
+          },
+          "actions": {
+            "add": null,
+            "remove": null,
+            "ignore": null
+          }
+        }
+      ]
+    },
+    {
+      "repoId": "00000000-0000-4000-8000-000000000005",
+      "repoName": "contract-suite-cli",
+      "version": "2026.1208.170000",
+      "sha": "0000000000000000000000000000000000000005",
+      "counterpart": "contract-suite-app",
+      "counterpartAt": "release 2026.1208.120000",
+      "unmatched": 1,
+      "ignored": 1,
+      "entries": [
+        {
+          "provider": "qits-artifacts-goservice",
+          "operationId": "getApk",
+          "madeBy": "contract-suite-cli",
+          "lackedBy": "contract-suite-app",
+          "status": "ignored",
+          "reason": "the landing offers no APK download",
+          "pact": "pacts/contract-suite-cli_qits-artifacts-goservice.json",
+          "introduction": {
+            "sha": "0000000000000000000000000000000000000006",
+            "shortSha": "d13fe522a",
+            "subject": "feat(qits-2397): qits artifacts apk download",
+            "author": "A Person",
+            "date": "2026-01-01T00:00:00Z",
+            "tickets": [
+              "qits-2397"
+            ]
+          },
+          "actions": {
+            "add": null,
+            "remove": null,
+            "ignore": null
+          }
+        },
+        {
+          "provider": "qits-projects-goservice",
+          "operationId": "getWorkDossierPage",
+          "madeBy": "contract-suite-cli",
+          "lackedBy": "contract-suite-app",
+          "status": "unmatched",
+          "reason": "",
+          "pact": "pacts/contract-suite-cli_qits-projects-goservice.json",
+          "introduction": {
+            "sha": "0000000000000000000000000000000000000007",
+            "shortSha": "e24a0b11c",
+            "subject": "feat(qits-3700): qits work dossier get",
+            "author": "A Person",
+            "date": "2026-01-01T00:00:00Z",
+            "tickets": [
+              "qits-3700"
+            ]
+          },
+          "actions": {
+            "add": null,
+            "remove": null,
+            "ignore": null
+          }
+        }
+      ]
+    }
+  ]
+}

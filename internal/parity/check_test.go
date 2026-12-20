@@ -77,6 +77,9 @@ func landing(t *testing.T, excluded string, made map[string][]string) Side {
 
 // cli is the counterpart at its release, offering what it makes there and
 // in the given open folds.
+// driftHeading starts every drift between the landing app and the CLI.
+const driftHeading = "pact parity between qits-landing-app and qits-platform-access-monorepo does not hold (contracts.mirror; reported, not refused):"
+
 func cli(t *testing.T, mirror string, made map[string][]string, folds ...map[string][]string) Side {
 	s := side(t, cliRepo, "release 2026.1123.1", mirror, made)
 	s.Offered = map[string][]string{}
@@ -95,42 +98,42 @@ func cli(t *testing.T, mirror string, made map[string][]string, folds ...map[str
 func TestIdenticalOperationsPass(t *testing.T) {
 	same := map[string][]string{"qits-ci-service": {"listRuns", "getRun"}}
 	v := Check(landing(t, "", same), cli(t, mirrorOf(landingApp, "pact-jvm", ""), same))
-	if v.Refusal != "" || v.Note != "" {
+	if v != (Verdict{}) {
 		t.Fatalf("%+v", v)
 	}
 }
 
-func TestBothDirectionsFailOneLinePerMissingOperationSorted(t *testing.T) {
+// Drift is told one line per missing operation, sorted, and never refuses
+// (qits-3721).
+func TestBothDirectionsDriftOneLinePerMissingOperationSorted(t *testing.T) {
 	v := Check(
 		landing(t, "", map[string][]string{"qits-ci-service": {"listRuns", "getRun"}, "qits-system-service": {"listTargets"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns", "retryRun"}, "qits-idp-service": {"token"}}))
 	want := strings.Join([]string{
-		"pact parity between qits-landing-app and qits-platform-access-monorepo fails (contracts.mirror):",
+		driftHeading,
 		"qits-ci-service getRun: made by qits-landing-app, not by qits-platform-access-monorepo and not excluded",
 		"qits-ci-service retryRun: made by qits-platform-access-monorepo, not by qits-landing-app and not excluded",
 		"qits-idp-service token: made by qits-platform-access-monorepo, not by qits-landing-app and not excluded",
 		"qits-system-service listTargets: made by qits-landing-app, not by qits-platform-access-monorepo and not excluded",
-		"qits-platform-access-monorepo was read at release 2026.1123.1 and open release requests none; open a release request on " +
-			"qits-platform-access-monorepo that makes the operation and run this request's build again",
 	}, "\n")
-	if v.Refusal != want {
-		t.Fatalf("got\n%s\nwant\n%s", v.Refusal, want)
+	if v.Refusal != "" || v.Drift != want {
+		t.Fatalf("got\n%+v\nwant drift\n%s", v, want)
 	}
 }
 
 func TestTheGatedSidesOperationsAreNotCheckedWhenTheCounterpartDoesNotDeclareIt(t *testing.T) {
 	passing := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns", "getRun"}}),
 		cli(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}))
-	if passing.Refusal != "" || passing.Note != "qits-platform-access-monorepo at release 2026.1123.1 declares no contracts.mirror naming "+
+	if passing.Refusal != "" || passing.Drift != "" || passing.Note != "qits-platform-access-monorepo at release 2026.1123.1 declares no contracts.mirror naming "+
 		"qits-landing-app, so whether qits-platform-access-monorepo makes qits-landing-app's operations is not checked" {
 		t.Fatalf("%+v", passing)
 	}
 	// A counterpart mirroring somebody else is the same skip.
-	failing := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}),
+	drifting := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}),
 		cli(t, mirrorOf("qits-other-app", "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns", "retryRun"}}))
-	lines := strings.Split(failing.Refusal, "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[1], "qits-ci-service retryRun: made by "+cliRepo) || lines[2] != failing.Note {
-		t.Fatalf("%q", lines)
+	lines := strings.Split(drifting.Drift, "\n")
+	if drifting.Refusal != "" || len(lines) != 2 || !strings.HasPrefix(lines[1], "qits-ci-service retryRun: made by "+cliRepo) || drifting.Note == "" {
+		t.Fatalf("%+v", drifting)
 	}
 }
 
@@ -140,8 +143,8 @@ func TestProviderWideAndPerOperationExclusionsPass(t *testing.T) {
 			map[string][]string{"qits-ci-service": {"listRuns"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", "      qits-system-service:\n        listTargets: \"the CLI shows no targets\"\n"),
 			map[string][]string{"qits-ci-service": {"listRuns", "retryRun"}, "qits-idp-service": {"token", "introspect"}}))
-	if v.Refusal != "" {
-		t.Fatal(v.Refusal)
+	if v != (Verdict{}) {
+		t.Fatalf("%+v", v)
 	}
 }
 
@@ -170,21 +173,32 @@ func TestAnInteractionWithoutAnOperationIdFailsNamingItsDescription(t *testing.T
 	}
 }
 
-func TestADeclaredPactTheRevDoesNotCarryFailsNamingTheFile(t *testing.T) {
-	c := contractsOf(t, declaration(mirrorOf(landingApp, "pact-jvm", ""), "qits-ci-service"))
-	v := Check(landing(t, "", nil), Read(cliRepo, "release 2026.1123.1", c, map[string][]byte{}))
-	if !strings.Contains(v.Refusal, "qits-platform-access-monorepo declares pacts/qits-platform-access-monorepo_qits-ci-service.json "+
-		"under contracts.pacts, but release 2026.1123.1 carries no such file") {
+func TestADeclaredPactTheFoldDoesNotCarryFailsNamingTheFile(t *testing.T) {
+	c := contractsOf(t, declaration(mirrorOf(cliRepo, "pact-js", ""), "qits-ci-service"))
+	v := Check(Read(landingApp, "the fold eeee", c, map[string][]byte{}), cli(t, mirrorOf(landingApp, "pact-jvm", ""), nil))
+	if !strings.Contains(v.Refusal, "qits-landing-app declares pacts/qits-landing-app_qits-ci-service.json "+
+		"under contracts.pacts, but the fold eeee carries no such file") {
 		t.Fatal(v.Refusal)
 	}
 }
 
-func TestACounterpartThatCannotBeComparedFails(t *testing.T) {
+// The counterpart's files are another repository's: one it cannot read
+// whole is drift, not a refusal of this fold (qits-3721).
+func TestACounterpartsUnreadablePactDriftsNamingTheFile(t *testing.T) {
+	c := contractsOf(t, declaration(mirrorOf(landingApp, "pact-jvm", ""), "qits-ci-service"))
+	v := Check(landing(t, "", nil), Read(cliRepo, "release 2026.1123.1", c, map[string][]byte{}))
+	if v.Refusal != "" || !strings.Contains(v.Drift, "qits-platform-access-monorepo declares pacts/qits-platform-access-monorepo_qits-ci-service.json "+
+		"under contracts.pacts, but release 2026.1123.1 carries no such file") {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestACounterpartThatCannotBeComparedDrifts(t *testing.T) {
 	v := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}),
 		Side{Repository: cliRepo, Unavailable: cliRepo + " has no release, so its pacts cannot be read"})
-	if v.Refusal != "pact parity between qits-landing-app and qits-platform-access-monorepo fails (contracts.mirror):\n"+
+	if v.Refusal != "" || v.Drift != driftHeading+"\n"+
 		"qits-platform-access-monorepo has no release, so its pacts cannot be read" {
-		t.Fatal(v.Refusal)
+		t.Fatalf("%+v", v)
 	}
 }
 
@@ -197,11 +211,11 @@ func TestWithoutAMirrorNothingIsChecked(t *testing.T) {
 
 // qits-2604: the counterpart offers its open release requests' folds too.
 
-func TestAnOperationAnOpenFoldOfTheCounterpartMakesIsNotRefused(t *testing.T) {
+func TestAnOperationAnOpenFoldOfTheCounterpartMakesIsNoDrift(t *testing.T) {
 	v := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns", "listArtifactVersions"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns"}},
 			map[string][]string{"qits-ci-service": {"listRuns", "listArtifactVersions"}}))
-	if v.Refusal != "" || v.Note != "" {
+	if v != (Verdict{}) {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -210,32 +224,29 @@ func TestAnOpenFoldsOwnNewOperationIsNotDemandedOfTheGatedSide(t *testing.T) {
 	v := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns"}},
 			map[string][]string{"qits-ci-service": {"listRuns", "retryRun"}, "qits-idp-service": {"token"}}))
-	if v.Refusal != "" {
-		t.Fatal(v.Refusal)
+	if v != (Verdict{}) {
+		t.Fatalf("%+v", v)
 	}
 }
 
-func TestAnOperationNeitherMakesIsRefusedNamingWhereTheCounterpartWasRead(t *testing.T) {
+func TestAnOperationNeitherMakesDriftsAndIsNotRefused(t *testing.T) {
 	v := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns", "getRun"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns"}},
 			map[string][]string{"qits-ci-service": {"listRuns"}}, map[string][]string{}))
 	want := strings.Join([]string{
-		"pact parity between qits-landing-app and qits-platform-access-monorepo fails (contracts.mirror):",
+		driftHeading,
 		"qits-ci-service getRun: made by qits-landing-app, not by qits-platform-access-monorepo and not excluded",
-		"qits-platform-access-monorepo was read at release 2026.1123.1 and open release requests qits-platform-access-monorepo-rr-12, " +
-			"qits-platform-access-monorepo-rr-13; open a release request on qits-platform-access-monorepo that makes the operation and " +
-			"run this request's build again",
 	}, "\n")
-	if v.Refusal != want {
-		t.Fatalf("got\n%s\nwant\n%s", v.Refusal, want)
+	if v.Refusal != "" || v.Drift != want {
+		t.Fatalf("got\n%+v\nwant drift\n%s", v, want)
 	}
 }
 
 func TestAMissingOperationOfTheGatedSideNamesNoReleaseRequests(t *testing.T) {
 	v := Check(landing(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}),
 		cli(t, mirrorOf(landingApp, "pact-jvm", ""), map[string][]string{"qits-ci-service": {"listRuns", "retryRun"}}))
-	if n := len(strings.Split(v.Refusal, "\n")); n != 2 {
-		t.Fatal(v.Refusal)
+	if n := len(strings.Split(v.Drift, "\n")); v.Refusal != "" || n != 2 {
+		t.Fatalf("%+v", v)
 	}
 }
 

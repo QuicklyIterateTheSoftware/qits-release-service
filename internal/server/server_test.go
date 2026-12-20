@@ -118,7 +118,8 @@ func TestServerServes(t *testing.T) {
 
 // No write reaches a request of another project for a caller bound to its
 // own: an agent's token and the delivery desk's, each of project p2, on a
-// request of p1. Every implemented write route is walked.
+// request of p1 (or, for a project route, on p1 itself). Every implemented
+// write route is walked.
 func TestNoWriteReachesAnotherProject(t *testing.T) {
 	env := testkit.Start(t)
 	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
@@ -145,7 +146,7 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 		n++
 		// Each phase of the rerun is its own write: QA, PUBLISH, DEPLOY.
 		for _, phase := range []string{"QA", "PUBLISH", "DEPLOY"} {
-			path := strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{phase}", phase, "{kind}", "entity-diagram").Replace(path)
+			path := strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{projectId}", "p1", "{phase}", phase, "{kind}", "entity-diagram").Replace(path)
 			if phase != "QA" && !strings.Contains(pattern, "{phase}") {
 				continue
 			}
@@ -168,8 +169,10 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	// qits-3378 adds two: regenerate a kind, waive the automations;
 	// qits-3379 the deploy hold (and the PUBLISH and DEPLOY reruns above);
 	// qits-3639 four: start a thread, reply, edit, resolve; qits-3953 two:
-	// a step's cancel and rerun; qits-3964 one: relocate.
-	if n != 19 {
-		t.Errorf("%d write routes, want 19", n)
+	// a step's cancel and rerun; qits-3964 one: relocate; qits-3721 two on
+	// the project's parity (p1, the request's project): file a ticket,
+	// ignore an entry.
+	if n != 21 {
+		t.Errorf("%d write routes, want 21", n)
 	}
 }

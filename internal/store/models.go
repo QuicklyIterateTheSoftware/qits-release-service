@@ -80,6 +80,13 @@ type ReleaseAutomation struct {
 	UpdatedAt  time.Time
 }
 
+type ReleaseAutomationAsk struct {
+	RequestID string
+	Kind      string
+	AskedBy   string
+	AskedAt   time.Time
+}
+
 type ReleaseAutomationFold struct {
 	RequestID      string
 	Sha            string
@@ -163,6 +170,25 @@ type ReleaseJob struct {
 	Position   int32
 	Name       string
 	Place      string
+}
+
+type ReleaseParityAction struct {
+	ProjectID          string
+	Provider           string
+	OperationID        string
+	MadeBy             string
+	Kind               string
+	State              string
+	Ticket             *string
+	RepoID             *string
+	Branch             *string
+	CommitSha          *string
+	RequestID          *string
+	RequestQualifiedID *string
+	Reason             *string
+	Actor              string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type ReleasePipeline struct {

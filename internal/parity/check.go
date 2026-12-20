@@ -3,6 +3,12 @@
 // each other in contracts.mirror must record the same operations against
 // every provider, or say why not.
 //
+// Since qits-3721 drift between the two is told, never refused: the step
+// prints it and the parity report (report.go), which this service stores
+// with the request, is where it shows. Only the gated fold's own defects
+// still refuse it: a mirror framework this service cannot read, or a pact
+// file of the fold that cannot be read whole.
+//
 // "X's operations must be made by Y" is checked only when Y declares
 // mirror.repository: X. In the gated repository A's build, with B its
 // mirror.repository:
@@ -58,9 +64,16 @@ type Side struct {
 }
 
 // Verdict is the check's answer. Refusal is a heading line and one line
-// per problem, "" when parity holds; Note says what was not checked.
+// per problem with the gated fold itself, "" when it has none: a mirror
+// framework this service cannot read, or a pact file of the fold that
+// cannot be read whole. Drift is a heading line and one line per operation
+// one side makes and the other neither makes nor excludes, and per
+// counterpart that could not be compared, "" when parity holds. Drift never
+// refuses (qits-3721): the parity report is where it shows. Note says what
+// was not checked.
 type Verdict struct {
 	Refusal string
+	Drift   string
 	Note    string
 }
 
@@ -134,7 +147,9 @@ func ReadPact(path string, content []byte) PactFile {
 }
 
 // Check says whether the gated side and its counterpart are in parity.
-// Nothing is checked unless gated declares contracts.mirror.
+// Nothing is checked unless gated declares contracts.mirror. Only the
+// gated fold's own defects refuse it; drift between the two mirrors is
+// told, never refused (qits-3721).
 func Check(gated, counterpart Side) Verdict {
 	mine := gated.Mirror
 	if mine == nil {
@@ -150,41 +165,28 @@ func Check(gated, counterpart Side) Verdict {
 		return Verdict{Refusal: heading + "\n" + a + "'s contracts.mirror.framework is " + fw + " — this qits-release reads " +
 			strings.Join(frameworks, ", ")}
 	}
-	failures := append([]string{}, gated.Failures...)
-	var missing []string
-	note, lookedFor := "", ""
+	var v Verdict
+	if len(gated.Failures) > 0 {
+		v.Refusal = strings.Join(append([]string{heading}, gated.Failures...), "\n")
+	}
+	var drift, missing []string
 	if counterpart.Unavailable != "" {
-		failures = append(failures, counterpart.Unavailable)
+		drift = append(drift, counterpart.Unavailable)
 	} else {
-		failures = append(failures, counterpart.Failures...)
+		drift = append(drift, counterpart.Failures...)
 		missing = missingOf(counterpart.Made, b, gated.Made, a, *mine)
 		if theirs := counterpart.Mirror; theirs != nil && theirs.Repository == a {
-			notOffered := missingOf(gated.Made, a, counterpart.Offered, b, *theirs)
-			missing = append(missing, notOffered...)
-			if len(notOffered) > 0 {
-				folds := "none"
-				if len(counterpart.Folds) > 0 {
-					folds = strings.Join(counterpart.Folds, ", ")
-				}
-				lookedFor = b + " was read at " + counterpart.At + " and open release requests " + folds +
-					"; open a release request on " + b + " that makes the operation and run this request's build again"
-			}
+			missing = append(missing, missingOf(gated.Made, a, counterpart.Offered, b, *theirs)...)
 		} else {
-			note = b + " at " + counterpart.At + " declares no contracts.mirror naming " + a + ", so whether " + b +
+			v.Note = b + " at " + counterpart.At + " declares no contracts.mirror naming " + a + ", so whether " + b +
 				" makes " + a + "'s operations is not checked"
 		}
 	}
-	if len(failures) == 0 && len(missing) == 0 {
-		return Verdict{Note: note}
+	if len(drift) > 0 || len(missing) > 0 {
+		lines := append([]string{"pact parity between " + a + " and " + b + " does not hold (contracts.mirror; reported, not refused):"}, drift...)
+		v.Drift = strings.Join(append(lines, union(nil, missing)...), "\n")
 	}
-	lines := append([]string{heading}, failures...)
-	lines = append(lines, union(nil, missing)...)
-	for _, l := range []string{lookedFor, note} {
-		if l != "" {
-			lines = append(lines, l)
-		}
-	}
-	return Verdict{Refusal: strings.Join(lines, "\n"), Note: note}
+	return v
 }
 
 // missingOf is every operation x makes that y neither makes nor excludes,

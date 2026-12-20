@@ -251,7 +251,11 @@ roles.
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. The parity check's
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
-  first of them. Whatever its verdict, the parity check also prints its **report** (qits-3721,
+  first of them. The parity check no longer refuses a fold for drift between the two mirrors
+  (qits-3721): it tells the drift and passes, and refuses only the fold's own defects (an unknown
+  mirror framework, a pact of the fold it cannot read whole); the report below is where drift shows,
+  and it is stricter than the old gate, which counted an operation the counterpart's open request
+  makes as offered. Whatever its verdict, the parity check also prints its **report** (qits-3721,
   `internal/parity/report.go`): one `qits-release-parity-entry:` line per operation one mirror
   makes and the other does not (provider, operationId, which side makes it, its pact file, and
   `unmatched`, or `ignored` with the exclusion's reason from the side that lacks it), then a
@@ -262,6 +266,29 @@ roles.
   names (the githost's `findIntroductions`, one read per pact file within 20 seconds: the
   request's own file at the fold, the counterpart's at the release the check read). An entry the
   githost cannot trace is stored without one.
+- **Parity actions** (qits-3721, `internal/requests/parityactions.go`). An entry of the project's
+  parity (provider, operationId, madeBy) can be acted on from the parity view, once per entry and
+  kind (`release_parity_action`): a second call answers the first one's action, and a call while
+  one is pending is refused for two minutes.
+  - `POST …/parity/tickets` with `kind` `add` or `remove` files a TICKET through qits-projects
+    (`createWork`, the service's own bearer). `add` asks for the operation in the app that lacks it,
+    `remove` for it to be dropped from the app that makes it. Its description names the commit and
+    ticket that introduced the interaction. Every person and agent may file one.
+  - `POST …/parity/ignores` is for `qits:admin` only. It writes the exclusion, with its reason,
+    into `contracts.mirror.excluded` of the `.config/qits/release.yml` of the app that **lacks**
+    the operation, which is where the check reads it. The line is inserted as text, sorted among
+    its siblings (`parity.AddExclusion`), and the file is read back, so it must differ by that one
+    exclusion. The commit goes through the githost (`commitFiles`) on the new branch
+    `maintenance/automations/parity-ignore/<provider>/<operationId>`, off that app's main. No push
+    may move that namespace (the githost's push hook admits only a bump run's exact ref there);
+    the commits door, a `qits:system` route, checks no push scope, so only this service writes it. Its
+    subject is `chore(<ticket that introduced it>): …`, or `chore(platform): …` when that commit
+    names no ticket. The branch then goes on the app's release request through `Open`.
+  - Both writes hold a bound caller (an agent, the desk too) to its own project before the body is
+    read: the path's project, by id or slug, must be the token's, or the answer is 403.
+  - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
+    entry's status from that app's own newest released report when the report names the entry. An
+    ignore reads ignored once its request releases.
 - **The report step** (`submit reports`) collects in a step too (`collect-reports`): it writes the
   summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
@@ -638,6 +665,17 @@ as steps of the request.
   newest release from the githost. Their message has Java's subject and body, but not the
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
+- **The memory limit** (qits-3831) needs no run step either. It applies to a fold that has a
+  `.config/qits/deployments.yml`, of a request asked for it: `qits release-request regenerate --kind
+  memory-limit` is the ask, stored in `release_automation_ask` (`V0048`), so every later fold of
+  the request owes it a run too. At its start the service reads qits-maintenance's decisions
+  (`GET /maintenance/api/memory-limits?repository=<name>`, the service's own client) and plans one
+  edit per application whose proposed limit differs and is not held: the one top-level `memory:`
+  line of the file that declares it, which must still read the limit qits-maintenance decided on
+  (a value a source moved by hand stands). Nothing to edit is FRESH at once. The publish step makes
+  exactly those edits from the fold's blobs, keeping spacing and comment, refuses any other change,
+  and commits `chore(<item>): memory limit <app> <old> -> <new> (<reason>): peak <x> MiB +10% in
+  <from>..<until>, step <step>` with one body entry per application.
 
 ## The signing key (qits-4180)
 
@@ -695,7 +733,7 @@ feature that implements it.
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
-| `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only); stored from the parity check's log in `release_request_report`, never a gate | 2 | qits-3721, served |
+| `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 

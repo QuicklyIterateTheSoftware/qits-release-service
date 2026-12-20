@@ -9,8 +9,8 @@ import (
 )
 
 // The command reads the gated side in the worktree and the counterpart in
-// its environment: 0 passes, 1 refuses with the lines or cannot read, 2 is
-// a wrong environment. A link out of the worktree is not followed.
+// its environment: 0 passes or tells the drift (never refused, qits-3721),
+// 1 cannot read the fold, 2 is a wrong environment. A link out of the worktree is not followed.
 func TestTheCommand(t *testing.T) {
 	volume := t.TempDir()
 	fold := filepath.Join(volume, "fold")
@@ -55,15 +55,20 @@ func TestTheCommand(t *testing.T) {
 	}
 	write(filepath.Join(fold, PactPath(landingApp, "qits-ci-service")), pact("qits-ci-service", "listRuns", "getRun"))
 	code, out, errs := run()
-	// The report is printed beside the refusal (qits-3721).
+	// Drift is told and reported, never refused (qits-3721).
 	if r, ok := ParseReport(out); !ok || len(r.Entries) != 1 || r.Entries[0].OperationID != "getRun" || r.Entries[0].Status != Unmatched {
 		t.Fatalf("the report: %v %+v in %q", ok, r, out)
 	}
-	if lines := strings.Split(strings.TrimSpace(errs), "\n"); code != 1 || len(lines) != 3 ||
-		lines[0] != "qits-release: this fold is refused: pact parity between qits-landing-app and qits-platform-access-monorepo fails (contracts.mirror):" ||
-		!strings.HasPrefix(lines[1], "qits-ci-service getRun: made by qits-landing-app") {
-		t.Fatalf("refused: %d %q", code, errs)
+	if code != 0 || errs != "" || strings.Contains(out, "pact parity holds") ||
+		!strings.Contains(out, "\nqits-release: "+driftHeading+"\nqits-ci-service getRun: made by qits-landing-app") {
+		t.Fatalf("drift: %d %q %q", code, out, errs)
 	}
+	// A pact of the fold that cannot be read whole still refuses it.
+	write(filepath.Join(fold, PactPath(landingApp, "qits-ci-service")), []byte(`{"provider":{"name":"qits-ci-service"},"interactions":[{"description":"x"}]}`))
+	if code, _, errs := run(); code != 1 || !strings.HasPrefix(errs, "qits-release: this fold is refused: pact parity between") {
+		t.Fatalf("an unreadable pact: %d %q", code, errs)
+	}
+	write(filepath.Join(fold, PactPath(landingApp, "qits-ci-service")), pact("qits-ci-service", "listRuns", "getRun"))
 	// A counterpart that declares no mirror: the note is said.
 	vars[EnvCounterpart], _ = Encode(cli(t, "", map[string][]string{"qits-ci-service": {"listRuns"}}))
 	if code, out, _ := run(); code != 0 || !strings.Contains(out, "is not checked") {

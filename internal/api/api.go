@@ -112,6 +112,10 @@ var (
 	gateKeepers = []string{Admin, AdminAgent, DeskAdmin, Desk}
 	// The deploy hold: every person and every agent.
 	holders = []string{Admin, AdminAgent, DeskAdmin, Desk, Agent}
+	// Ignoring a parity entry (qits-3721): a person, never an agent; the
+	// exclusions agents wrote to get past the old gate are what the parity
+	// view replaces.
+	ignorers = []string{Admin}
 )
 
 const request = Prefix + "/repositories/{repoId}/release-requests"
@@ -184,6 +188,11 @@ var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController",
 	// Each repository's pact parity at its newest release (new with
 	// qits-3721): the request reads' roles.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/parity", Roles: callers, Task: taskReports},
+	// The parity view's actions (new with qits-3721): an add or remove
+	// ticket, which every person and agent may file; and an ignore, which
+	// commits an exclusion and so is a person's alone.
+	{Method: "POST", Path: Prefix + "/projects/{projectId}/parity/tickets", Roles: holders, Task: taskReports},
+	{Method: "POST", Path: Prefix + "/projects/{projectId}/parity/ignores", Roles: ignorers, Task: taskReports},
 	// The project's step runs in execution order, and one of them (new
 	// with qits-3953): the request reads' roles.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps", Roles: callers, Task: taskQueue},

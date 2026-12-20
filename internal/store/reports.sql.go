@@ -15,6 +15,8 @@ select r.request_id, r.sha, r.kind, r.repo_id, r.payload, r.created_at, l.versio
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 where r.repo_id = $1 and r.kind = $2 and l.mode = 'REAL' and l.tagged_at is not null
   and r.request_id <> $3::text
+  and l.tagged_at < coalesce((select min(o.tagged_at) from release_release o
+      where o.request_id = $3::text and o.mode = 'REAL' and o.tagged_at is not null), 'infinity'::timestamptz)
 order by l.tagged_at desc, l.id desc
 limit 1
 `
@@ -35,9 +37,11 @@ type GetReleasedReportRow struct {
 	Version   string
 }
 
-// A repository's report of one kind at its newest release: the fold commit
-// of the newest real release that was tagged, of another request than
-// not_request (what main holds, as that request sees it).
+// A repository's report of one kind at the release main held for
+// not_request: the fold commit of the newest real release that was tagged,
+// of another request. Once not_request has a tagged real release itself,
+// only releases tagged before its first one count, so a finished request
+// keeps the base its fold was built on rather than a later release.
 func (q *Queries) GetReleasedReport(ctx context.Context, arg GetReleasedReportParams) (GetReleasedReportRow, error) {
 	row := q.db.QueryRow(ctx, getReleasedReport, arg.RepoID, arg.Kind, arg.NotRequest)
 	var i GetReleasedReportRow
@@ -78,7 +82,7 @@ func (q *Queries) GetReport(ctx context.Context, arg GetReportParams) (ReleaseRe
 }
 
 const listProjectReleasedReports = `-- name: ListProjectReleasedReports :many
-select distinct on (r.repo_id) r.request_id, r.sha, r.kind, r.repo_id, r.payload, r.created_at, q.repo_name, l.version from release_request_report r
+select distinct on (r.repo_id) r.request_id, r.sha, r.kind, r.repo_id, r.payload, r.created_at, q.repo_name, q.project_id, l.version from release_request_report r
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 join release_request q on q.id = r.request_id
 where (q.project_id = $1::text or q.project_slug = $1::text) and r.kind = $2
@@ -99,6 +103,7 @@ type ListProjectReleasedReportsRow struct {
 	Payload   []byte
 	CreatedAt time.Time
 	RepoName  *string
+	ProjectID string
 	Version   string
 }
 
@@ -120,6 +125,7 @@ func (q *Queries) ListProjectReleasedReports(ctx context.Context, arg ListProjec
 			&i.Payload,
 			&i.CreatedAt,
 			&i.RepoName,
+			&i.ProjectID,
 			&i.Version,
 		); err != nil {
 			return nil, err

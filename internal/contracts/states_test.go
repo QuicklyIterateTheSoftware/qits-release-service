@@ -89,6 +89,9 @@ type states struct {
 	// prepare adds the recorded caller's bearer: the states of flows_test.go
 	// make their rows through the service's own API, as that caller.
 	prepare func(*http.Request)
+	// caller, when set, is the bearer the state's request is asked with
+	// instead of the recorded person's: an agent's (parity_states_test.go).
+	caller string
 }
 
 func (s *states) handlers() map[string]func() params {
@@ -149,6 +152,9 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.signingKeyStates() {
 		all[name] = setup
 	}
+	for name, setup := range s.parityStates() {
+		all[name] = setup
+	}
 	return all
 }
 
@@ -161,6 +167,11 @@ func (s *states) reset() {
 	// upstream-held state wires a downstream graph.
 	s.env.Deps.Requests.Automations = nil
 	s.env.Deps.Requests.Downstream = nil
+	// Only the parity states file tickets and write commits, and only one
+	// asks as another caller.
+	s.env.Deps.Requests.Work = nil
+	s.env.Deps.Requests.Releases = nil
+	s.caller = ""
 	ctx := context.Background()
 	rows, err := s.env.Deps.DB.Query(ctx, "select tablename from pg_tables where schemaname = current_schema() and tablename <> 'schema_migrations'")
 	if err != nil {
@@ -203,15 +214,23 @@ type request struct {
 
 func ptr[T any](v T) *T { return &v }
 
-// insertRequest stores a request with its two sources (main and the ticket
-// branch) and person as participant.
+// repoRow is a repository of the project, as a request names it.
+type repoRow struct{ id, name, slug string }
+
+// insertRequest stores a request of the repository with its two sources
+// (main and the ticket branch) and person as participant.
 func (s *states) insertRequest(r request) {
+	s.insertRequestOf(repoRow{id: repoID, name: repoName, slug: shortSlug}, r)
+}
+
+// insertRequestOf is insertRequest for a request of repo.
+func (s *states) insertRequestOf(repo repoRow, r request) {
 	s.exec(`insert into repository_counter (repo_id, last_number) values ($1, $2)
-		on conflict (repo_id) do update set last_number = greatest(repository_counter.last_number, excluded.last_number)`, repoID, r.number)
+		on conflict (repo_id) do update set last_number = greatest(repository_counter.last_number, excluded.last_number)`, repo.id, r.number)
 	s.exec(`insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id,
 		fold_branch, main_branch, state, merged_sha, detail, version, created_at, updated_at, attempt_started_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'main', $10, $11, $12, $13, $14, $15, $14)`,
-		r.id, repoID, projectID, projectSlug, repoName, shortSlug, r.number, r.qualifiedID,
+		r.id, repo.id, projectID, projectSlug, repo.name, repo.slug, r.number, r.qualifiedID,
 		"rel/"+r.qualifiedID+"/fold", r.state, r.mergedSHA, r.detail, r.version, r.created, r.updated)
 	var mainHead, sourceHead *string
 	if r.mergedSHA != nil {

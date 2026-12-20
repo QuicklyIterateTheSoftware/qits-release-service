@@ -1021,3 +1021,34 @@ func TestADroppedOutputIsNeverCarried(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A large automation commit spanning multiple githost change pages must be
+// read completely via AllChanges so carry-over stays intact instead of
+// falling back to hasPrev = false and re-running every automation.
+func TestLargeAutomationCommitCarriesAcrossPages(t *testing.T) {
+	rel := chg(EcoNpm, "package.json", "@qits/release-golden-masters", "1.0.0", "1.1.0", "")
+	w := bumpWorld(t, screenshotLanding("1.0.0"), rel)
+	w.gh.page = 2
+	w.run.checked = []string{"screenshot-baselines"}
+	w.pass()
+	bumpPaths := []string{"package-lock.json", "package.json"}
+	bumped, baselines := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	w.commits("dependency-bump", sha1Fold, bumped, bumpPaths...)
+	w.foldOutput(sha1Fold, "dependency-bump", bumped, screenshotLanding("1.1.0"), bumpPaths...)
+	if got := w.states(bumped)["screenshot-baselines"]; got != Running {
+		t.Fatalf("expected screenshot-baselines Running, got %s", got)
+	}
+	refs := []string{
+		".baselines/src/app/__screenshots__/a.png.ref",
+		".baselines/src/app/__screenshots__/b.png.ref",
+		".baselines/src/app/__screenshots__/c.png.ref",
+		".baselines/src/app/__screenshots__/d.png.ref",
+		".baselines/src/app/__screenshots__/e.png.ref",
+	}
+	w.commits("screenshot-baselines", bumped, baselines, refs...)
+	w.foldOutput(bumped, "screenshot-baselines", baselines, screenshotLanding("1.1.0"), refs...)
+	got := w.states(baselines)
+	if got["screenshot-baselines"] != Fresh || got["dependency-bump"] != Fresh {
+		t.Fatalf("expected carried Fresh states across pages, got %v", got)
+	}
+}

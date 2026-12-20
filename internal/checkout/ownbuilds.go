@@ -287,13 +287,13 @@ func ownOwner(ref string) string {
 // IMAGE_BUILD lease's. layout is the image layout a release image's build
 // exported, from its line QITS_IMAGE_LAYOUT=<path> (qits-4259), "" for a
 // build that exported none. The preparer's push prints its digest the same
-// way.
-func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, layout string) {
+// way. err is why the log could not be read to its end, nil when it was.
+func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, layout string, err error) {
 	after := ""
 	for range 256 {
 		page, err := p.t.Log(ctx, cid, ref, after)
 		if err != nil {
-			return digest, layout
+			return digest, layout, err
 		}
 		for _, line := range strings.Split(page.Text, "\n") {
 			line = strings.TrimSpace(line)
@@ -309,7 +309,32 @@ func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, 
 		}
 		after = page.Next
 	}
-	return digest, layout
+	return digest, layout, nil
+}
+
+// pushedDigest answers the digest the preparer's push ref, which exited 0
+// in container cid, pushed: the one its log names. The push exits 0 only
+// once every name it pushed answered the digest its build made, so a log
+// that cannot be read, as qits-system withholds a command's log that took a
+// secret once its runner restarted (EXEC_LOG_WITHHELD, qits-4267), answers
+// the build's digest, stored with the push. Otherwise "" and why.
+func (p *pipeline) pushedDigest(ctx context.Context, cid, ref string) (digest, why string) {
+	digest, _, err := p.digestFromLog(ctx, cid, ref)
+	if digest != "" {
+		return digest, ""
+	}
+	if err == nil {
+		return "", "its log names no digest"
+	}
+	why = "its log could not be read: " + err.Error()
+	owner, _ := imageCommandOwner(ref)
+	b, gerr := p.s.queries().GetImageBuild(ctx, owner)
+	if gerr != nil || b.LeaseID == nil || *b.LeaseID != ref || !digestRule.MatchString(b.Digest) {
+		return "", why + ", and no build's digest is stored with it"
+	}
+	p.s.log().Warn("the preparer's push exited 0 and its log could not be read; it pushed the digest its build made, which it compares before it exits 0",
+		"command", ref, "container", cid, "digest", b.Digest, "error", err)
+	return b.Digest, ""
 }
 
 // unavailableWhy reads why an own build found no builder from its log: the
@@ -502,7 +527,7 @@ func (p *pipeline) sharedStep(ctx context.Context, ref, id string) (system.Lease
 func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Lease) (system.Lease, bool, error) {
 	if imagePushRefRule.MatchString(ref) {
 		if l.State == system.Exited && l.ExitCode != nil && *l.ExitCode == 0 {
-			l.Digest, _ = p.digestFromLog(ctx, cid, ref)
+			l.Digest, l.Detail = p.pushedDigest(ctx, cid, ref)
 		}
 		return l, true, nil
 	}
@@ -539,7 +564,7 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	}
 	if *l.ExitCode == 0 {
 		if image {
-			l.Digest, l.Layout = p.digestFromLog(ctx, cid, ref)
+			l.Digest, l.Layout, _ = p.digestFromLog(ctx, cid, ref)
 		}
 		p.forget(ref)
 		return l, true, nil

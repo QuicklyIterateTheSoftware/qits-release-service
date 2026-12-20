@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
@@ -160,4 +161,27 @@ func (c *Client) do(ctx context.Context, method, path string) (int, []byte, erro
 		return 0, nil, fmt.Errorf("maintenance: %s %s: %w", method, path, err)
 	}
 	return res.StatusCode, raw, nil
+}
+
+// MemoryLimits reads qits-maintenance's memory-limit decisions of one
+// repository (GET /maintenance/api/memory-limits?repository=, qits-3831),
+// never cached: the memory-limit automation commits what it answers now.
+func (c *Client) MemoryLimits(ctx context.Context, repository string) ([]automations.MemoryDecision, error) {
+	if c == nil || c.BaseURL == "" || strings.TrimSpace(repository) == "" {
+		return nil, fmt.Errorf("maintenance: no client, or no repository to read the memory limits of")
+	}
+	status, raw, err := c.do(ctx, http.MethodGet, "/maintenance/api/memory-limits?repository="+url.QueryEscape(repository))
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("maintenance: the memory limits of %s answered %d", repository, status)
+	}
+	var payload struct {
+		Decisions []automations.MemoryDecision `json:"decisions"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Decisions == nil {
+		return nil, fmt.Errorf("maintenance: the memory-limit answer of %s carried no decisions array", repository)
+	}
+	return payload.Decisions, nil
 }

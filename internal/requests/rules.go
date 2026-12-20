@@ -75,6 +75,9 @@ var (
 	// end (ReleaseRequests.java:3078-3113). Here it is refused first, as
 	// the other writes do. Stricter than Java.
 	ruleDecide = rule{}
+	// The parity view's actions (qits-3721, no Java): a bound agent, the
+	// desk too, acts only on its own project's parity.
+	ruleParity = rule{}
 )
 
 // early runs the checks that need no row: the desk refusal, which Java

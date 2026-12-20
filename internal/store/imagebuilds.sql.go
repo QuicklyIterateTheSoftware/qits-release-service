@@ -154,11 +154,12 @@ func (q *Queries) ListBuildingImageBuilds(ctx context.Context, requestID string)
 }
 
 const upsertImageBuildLease = `-- name: UpsertImageBuildLease :exec
-insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, credential_id, state, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, 'BUILDING', clock_timestamp(), clock_timestamp())
+insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, credential_id, digest, state, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, coalesce($8::text, ''), 'BUILDING', clock_timestamp(), clock_timestamp())
 on conflict (owner_ref) do update
 set lease_id = excluded.lease_id,
     credential_id = coalesce(excluded.credential_id, release_image_build.credential_id),
+    digest = coalesce($8::text, release_image_build.digest),
     state = 'BUILDING',
     updated_at = excluded.updated_at
 where release_image_build.state not in ('BUILT', 'FAILED')
@@ -172,10 +173,14 @@ type UpsertImageBuildLeaseParams struct {
 	Name         string
 	LeaseID      *string
 	CredentialID *string
+	Digest       *string
 }
 
 // Records the lease of a BUILDING image build (qits-3882). A null
 // credential_id keeps the stored one; a BUILT or FAILED row stays as it is.
+// digest, while the preparer pushes the image (qits-4267), is the digest its
+// build made, which the push compares before it exits 0; a null one keeps
+// the stored digest.
 func (q *Queries) UpsertImageBuildLease(ctx context.Context, arg UpsertImageBuildLeaseParams) error {
 	_, err := q.db.Exec(ctx, upsertImageBuildLease,
 		arg.OwnerRef,
@@ -185,6 +190,7 @@ func (q *Queries) UpsertImageBuildLease(ctx context.Context, arg UpsertImageBuil
 		arg.Name,
 		arg.LeaseID,
 		arg.CredentialID,
+		arg.Digest,
 	)
 	return err
 }

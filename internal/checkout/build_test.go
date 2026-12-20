@@ -660,6 +660,76 @@ func TestTheOutputCheckSteps(t *testing.T) {
 	}
 }
 
+// When an automation kind is already FRESH at the fold's commit, QA's build
+// step skips regenerating it and the check <kind> step is skipped so the
+// suite does not run twice on the same commit. When the automation row is
+// DEFERRED or FAILED (not FRESH), QA still appends and runs the check.
+func TestFreshAutomationSkipsOutputCheck(t *testing.T) {
+	withCheck := strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    check-outputs: [entity-diagram]\n", 1)
+	const check = "check entity-diagram"
+
+	t.Run("fresh skips regeneration and check", func(t *testing.T) {
+		f := newFixture(t)
+		f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+			return []dsl.PlanStep{{Name: "run entity-diagram", Script: "echo regenerating the diagram\n", MemoryMB: 4000}}, true
+		}
+		f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
+		f.repo.Commit("main", "docs/database/a.md", "a\n")
+		r, sha := f.prepared()
+		if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{
+			ID: "entity-diagram-" + sha[:8], RequestID: r.ID, Sha: sha, Kind: "entity-diagram",
+			State: automations.Fresh, Trigger: "FOLD", CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.through(r.ID, buildChecks...)
+		build := f.started(r.ID, "build")
+		if strings.Contains(build.Env["QITS_RELEASE_STEP"], "regenerating the diagram") || build.MemoryMB == 4000 {
+			t.Fatalf("expected build step to skip fresh output check, got memory=%d script=%s", build.MemoryMB, build.Env["QITS_RELEASE_STEP"])
+		}
+		f.built(r.ID)
+		f.until("check entity-diagram skipped", func() bool {
+			return f.step(r.ID, checkout.KindFold, check).State == checkout.StepSkipped
+		})
+		st := f.step(r.ID, checkout.KindFold, check)
+		if st.LeaseID != nil || !strings.Contains(detail(st.Detail), "already fresh") {
+			t.Fatalf("unexpected skipped check step: %+v", st)
+		}
+		f.through(r.ID, dsl.ReportsStep)
+		if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+			t.Fatalf("expected GREEN verdict, got %+v", v)
+		}
+	})
+
+	for _, state := range []string{automations.Deferred, automations.Failed} {
+		t.Run(strings.ToLower(state)+" still runs check", func(t *testing.T) {
+			f := newFixture(t)
+			f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+				return []dsl.PlanStep{{Name: "run entity-diagram", Script: "echo regenerating the diagram\n", MemoryMB: 4000}}, true
+			}
+			f.repo.Commit("main", ".config/qits/release-steps.yml", withCheck)
+			f.repo.Commit("main", "docs/database/a.md", "a\n")
+			r, sha := f.prepared()
+			if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{
+				ID: "entity-diagram-" + sha[:8], RequestID: r.ID, Sha: sha, Kind: "entity-diagram",
+				State: state, Trigger: "FOLD", CreatedAt: time.Now(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.through(r.ID, buildChecks...)
+			build := f.started(r.ID, "build")
+			if !strings.Contains(build.Env["QITS_RELEASE_STEP"], "regenerating the diagram") || build.MemoryMB != 4000 {
+				t.Fatalf("expected build step to run output check for %s, got memory=%d script=%s", state, build.MemoryMB, build.Env["QITS_RELEASE_STEP"])
+			}
+			f.built(r.ID)
+			lease := f.started(r.ID, check)
+			if lease.Env[automations.EnvCheckKind] != "entity-diagram" {
+				t.Fatalf("expected check entity-diagram lease for %s, got %+v", state, lease)
+			}
+		})
+	}
+}
+
 // The pact parity check of a repository that declares a mirror is told
 // its counterpart, read here at the counterpart's newest release; a
 // githost that cannot be read keeps it waiting. Without a mirror it is

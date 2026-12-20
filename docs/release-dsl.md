@@ -500,7 +500,7 @@ itself, with no container; it names the feature that brings it.
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
-| build | `check pact parity` (second) | builtin in a container, qits-3377 |
+| build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in a container, qits-3377 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library) | script |
 | build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
@@ -588,10 +588,28 @@ The check is split by what reads what:
   fails the step with reason `PLAN`). The pacts themselves never reach the step, only the
   operations they name. A read the githost cannot answer keeps the step waiting.
 
-A refusal is the heading line `qits-release: this fold is refused: pact parity between A and B
-fails (contracts.mirror):`, one line per problem, and exit 1. It differs from qits-ci's only where
-it names the service ("this qits-release reads …") and the way out ("run this request's build
-again" for "retry this run with qits ci retry"); qits-release always lists B's open requests.
+**Drift is reported, never refused** (qits-3721). Since the parity report went live, an operation
+one side makes and the other neither makes nor excludes no longer fails the step. The step tells it
+on its standard output, as the heading line `qits-release: pact parity between A and B does not
+hold (contracts.mirror; reported, not refused):` and one line per operation, exits 0, and prints
+its report whatever happens (one `qits-release-parity-entry:` line per entry, then the
+`qits-release-parity:` line). qits-release stores that report with the request and serves it as
+the request's parity report and as the project's parity view (README.md, qits-3721). A
+counterpart that cannot be compared (no release, no `release.yml` there, a pact of B that cannot be
+read whole) is drift too: it is told, the step passes, and no report is stored when B cannot be
+read at all.
+
+**The report is stricter than the old gate.** The gate counted an operation of A as offered when B's
+newest release *or an open release request of B* made it, so two mirrors could gain an operation
+together. The report looks only at B's newest release: until B releases the operation, the entry
+reads `unmatched` in A's report. So turning the gate off opened no gap: everything the gate would
+have refused is still in the report, and more.
+
+What still refuses the fold, with the heading line `qits-release: this fold is refused: pact parity
+between A and B fails (contracts.mirror):`, one line per problem and exit 1, is the fold's own
+defects, which make the comparison impossible: a `contracts.mirror.framework` this qits-release does
+not read, and a declared pact of the fold that is missing, is not JSON, names no provider or has an
+interaction without an operationId. A `release.yml` that cannot be read fails the step the same way.
 
 ### The report step
 
@@ -648,6 +666,7 @@ only its fold's tree and installed packages (qits-3960):
 | Kind | Memory (MB) | May commit |
 |---|---|---|
 | estate pins | none (no run step: the service reads the gitlinks) | the gitlinks it computed |
+| memory limit | none (no run step: the service reads qits-maintenance's decision) | the one `memory:` line of each `.config/qits/deployments[.<variant>].yml` it planned |
 | dependency bump | 2000 | the manifests it moves, the lockfiles beside them (`package-lock.json`, `pnpm-lock.yaml`, `go.sum`), every pom for a pact adopt, and the gitlinks the service resolved |
 | screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` (or `.baselines/**` when opted in) |
 | CLI tapes | 6000 (its `build cli-tapes`, a native-image build: 10000) | `tapes/golden/**`, `.baselines/tapes/recordings/**` (norm, GIFs in `ci-baselines`; legacy `tapes/recordings/**` without `.baselines/`) |
@@ -1082,7 +1101,14 @@ preparer then pushes that layout with the image's push token, which it takes as 
 for each name (`<name>:<version>`, then `:latest` for a `latest` image), so the layers are the
 ones the build made and the manifest lands as it was built. A push that lands under another digest
 than the build made fails, and only a push that ran to its end makes the image `BUILT`, with that
-digest, as before. The preparer shows every request's directory and holds other requests' secret
+digest, as before. The push prints the digest it pushed (`QITS_IMAGE_DIGEST=`), and exits 0 only
+once every name answered the build's digest, which is stored with the push. So a push that exits
+0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
+of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
+runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
+A push that exits 0 with a readable log that names no digest fails, and says so. A failed push
+fails with the last lines of its log, skopeo's or the registry's error, or, when that log cannot
+be read, with why. The preparer shows every request's directory and holds other requests' secret
 files, so the push refuses a link anywhere from the volume's root to the layout, and pushes a copy
 of its own made without following one (`cp -P`), which must hold nothing but directories and plain
 files: the request's container cannot change it while it is pushed. A preparer without skopeo

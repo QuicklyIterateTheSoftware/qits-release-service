@@ -4,11 +4,15 @@ select * from release_image_build where owner_ref = $1;
 -- name: UpsertImageBuildLease :exec
 -- Records the lease of a BUILDING image build (qits-3882). A null
 -- credential_id keeps the stored one; a BUILT or FAILED row stays as it is.
-insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, credential_id, state, created_at, updated_at)
-values (@owner_ref, @request_id, @version, @generation, @name, @lease_id, @credential_id, 'BUILDING', clock_timestamp(), clock_timestamp())
+-- digest, while the preparer pushes the image (qits-4267), is the digest its
+-- build made, which the push compares before it exits 0; a null one keeps
+-- the stored digest.
+insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, credential_id, digest, state, created_at, updated_at)
+values (@owner_ref, @request_id, @version, @generation, @name, @lease_id, @credential_id, coalesce(sqlc.narg('digest')::text, ''), 'BUILDING', clock_timestamp(), clock_timestamp())
 on conflict (owner_ref) do update
 set lease_id = excluded.lease_id,
     credential_id = coalesce(excluded.credential_id, release_image_build.credential_id),
+    digest = coalesce(sqlc.narg('digest')::text, release_image_build.digest),
     state = 'BUILDING',
     updated_at = excluded.updated_at
 where release_image_build.state not in ('BUILT', 'FAILED');

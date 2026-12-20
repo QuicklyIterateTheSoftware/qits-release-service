@@ -665,6 +665,8 @@ func (g *Githost) commit(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(body.Ref, "refs/heads/")
 	head, ok := g.branches[repo][name]
 	switch {
+	case !ok && body.ExpectedOld == githost.NoSha && body.Parent != "":
+		// 40 zeros create the ref on its parent, as the githost does.
 	case !ok:
 		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-ref"})
 		return

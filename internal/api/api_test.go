@@ -21,7 +21,7 @@ import (
 // table fails here first.
 var wantCounts = map[string]int{
 	"ReleaseRequestController":         38, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads), 1 of qits-3929 (builds), 2 of qits-3953 (a step's cancel and rerun), 1 of qits-3964 (relocate), 1 of qits-3721 (reports)
-	"ProjectReleaseRequestsController": 6,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases), 1 of qits-3721 (parity)
+	"ProjectReleaseRequestsController": 8,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases), 3 of qits-3721 (parity and its two actions)
 	"BranchDeliveriesController":       1,
 	"SigningKeys":                      4, // qits-4180: get, generate, import, export
 }
@@ -47,8 +47,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 49 {
-		t.Errorf("%d tables and %d routes, want %d and 49", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 51 {
+		t.Errorf("%d tables and %d routes, want %d and 51", len(api.Tables), total, len(wantCounts))
 	}
 }
 
@@ -214,6 +214,14 @@ func TestNarrowRoutes(t *testing.T) {
 		{"GET", "/release/api/repositories/r/release-requests/1/commits", api.CIRun, implemented},
 		{"POST", "/release/api/repositories/r/release-requests", api.Desk, http.StatusForbidden},
 		{"GET", "/release/api/repositories/r/release-requests/1", api.CIRun, http.StatusForbidden},
+		// The parity view's actions (qits-3721): a ticket is every person's
+		// and agent's, an ignore a person's alone.
+		{"POST", "/release/api/projects/p/parity/tickets", api.Desk, implemented},
+		{"POST", "/release/api/projects/p/parity/tickets", api.Agent, implemented},
+		{"POST", "/release/api/projects/p/parity/ignores", api.Admin, implemented},
+		{"POST", "/release/api/projects/p/parity/ignores", api.Agent, http.StatusForbidden},
+		{"POST", "/release/api/projects/p/parity/ignores", api.AdminAgent, http.StatusForbidden},
+		{"POST", "/release/api/projects/p/parity/ignores", api.Desk, http.StatusForbidden},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
 		req.Header.Set("Authorization", "Bearer "+idp.Mint(t, c.role))

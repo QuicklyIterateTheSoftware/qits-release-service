@@ -130,6 +130,16 @@ var Kinds = []Kind{
 		MemoryMB: 2000, TimeoutSeconds: 1800, Bump: true, RunEnv: true, Script: script("dependency-bump"),
 	},
 	{
+		// qits-3831: the memory limit qits-maintenance decides, written to the
+		// `memory:` line of the file that declares the application. Like the
+		// estate pins, no step runs repository code: the service reads the
+		// decision at the run's start (memlimit.go) and the publish step edits
+		// the fold's blobs. It applies only to a request asked for it
+		// (regenerate), and runs again at each fold of that request.
+		Name: MemoryLimitKind, Label: "Memory limit", Stage: StageSource,
+		Paths: []string{DeploymentsPath, ".config/qits/deployments.*.yml"},
+	},
+	{
 		Name: "screenshot-baselines", Label: "Screenshot baselines", Stage: StageDerived,
 		Paths: []string{"**/__screenshots__/**", "**/testing/browser/renderer.txt", "**/testing/browser/routes.json",
 			"**/testing/browser/freezes/**"},

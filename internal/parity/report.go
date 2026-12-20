@@ -58,8 +58,10 @@ type Entry struct {
 	LackedBy string `json:"lackedBy"`
 	// Status is Unmatched or Ignored.
 	Status string `json:"status"`
-	// Reason is the exclusion's reason, for an ignored entry.
-	Reason string `json:"reason,omitempty"`
+	// Reason is the exclusion's reason, for an ignored entry; empty, and
+	// still written, for an unmatched one, so every entry of a list has
+	// the same fields (a consumer's contract kit binds each one).
+	Reason string `json:"reason"`
 	// Pact is the pact file of MadeBy that records it.
 	Pact string `json:"pact"`
 	// Introduction is the commit of MadeBy that added the interaction to

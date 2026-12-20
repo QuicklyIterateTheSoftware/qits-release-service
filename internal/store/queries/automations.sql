@@ -150,3 +150,16 @@ update release_automation
 set detail = left(coalesce(detail || '; ', '') || @note::text, 4000), updated_at = @at::timestamptz
 where id = @id::text and position(@note::text in coalesce(detail, '')) = 0
 returning *;
+
+-- name: UpsertAutomationAsk :one
+-- A kind that applies only when asked was asked for on the request
+-- (qits-3831); a newer ask names its asker.
+insert into release_automation_ask (request_id, kind, asked_by, asked_at)
+values ($1, $2, $3, $4)
+on conflict (request_id, kind) do update
+set asked_by = excluded.asked_by, asked_at = excluded.asked_at
+returning *;
+
+-- name: ListAutomationAsks :many
+-- The kinds the request was asked for.
+select kind from release_automation_ask where request_id = $1 order by kind;

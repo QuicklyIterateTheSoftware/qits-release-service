@@ -165,7 +165,7 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 	sb.mu.Unlock()
 	// Stored before the build's command ends: a restart in between follows
 	// the push, never a build that is gone.
-	if err := sb.storeLease(ctx, b, ownerRef, ref, issued.TokenID); err != nil {
+	if err := sb.storeLease(ctx, b, ownerRef, ref, issued.TokenID, digest); err != nil {
 		return ImageState{}, err
 	}
 	sb.cleanup(ctx, buildRef, ReasonExited, buildCred)
