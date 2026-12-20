@@ -31,9 +31,11 @@ var (
 
 // Main runs the check on the fold in the worktree QITS_WORKTREE names, for
 // the repository QITS_CI_REPO_NAME at QITS_CI_SHA, against the counterpart
-// in QITS_PACT_COUNTERPART. It answers 0 when parity holds or nothing is to
-// be checked, 1 when the fold is refused or a file cannot be read, 2 when
-// the environment is wrong.
+// in QITS_PACT_COUNTERPART. It answers 0 when parity holds, when nothing is
+// to be checked, and when the two mirrors drift (told and reported, never
+// refused: qits-3721); 1 when a file of the fold cannot be read or its
+// mirror declaration is one this service cannot check; 2 when the
+// environment is wrong.
 func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	repository, sha := getenv("QITS_CI_REPO_NAME"), getenv("QITS_CI_SHA")
 	if !repositoryRule.MatchString(repository) || !commitRule.MatchString(sha) {
@@ -97,7 +99,18 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintln(stdout, "qits-release: pact parity holds between "+repository+" and "+c.Mirror.Repository)
+	if v.Drift != "" {
+		// Drift is told, never refused (qits-3721): the parity report
+		// above is what the release request shows.
+		for i, line := range strings.Split(v.Drift, "\n") {
+			if i == 0 {
+				line = "qits-release: " + line
+			}
+			fmt.Fprintln(stdout, line)
+		}
+	} else {
+		fmt.Fprintln(stdout, "qits-release: pact parity holds between "+repository+" and "+c.Mirror.Repository)
+	}
 	if v.Note != "" {
 		fmt.Fprintln(stdout, "qits-release: "+v.Note)
 	}

@@ -251,7 +251,11 @@ roles.
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. The parity check's
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
-  first of them. Whatever its verdict, the parity check also prints its **report** (qits-3721,
+  first of them. The parity check no longer refuses a fold for drift between the two mirrors
+  (qits-3721): it tells the drift and passes, and refuses only the fold's own defects (an unknown
+  mirror framework, a pact of the fold it cannot read whole); the report below is where drift shows,
+  and it is stricter than the old gate, which counted an operation the counterpart's open request
+  makes as offered. Whatever its verdict, the parity check also prints its **report** (qits-3721,
   `internal/parity/report.go`): one `qits-release-parity-entry:` line per operation one mirror
   makes and the other does not (provider, operationId, which side makes it, its pact file, and
   `unmatched`, or `ignored` with the exclusion's reason from the side that lacks it), then a
