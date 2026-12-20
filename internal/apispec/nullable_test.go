@@ -57,10 +57,17 @@ func TestGoldenMastersMatchNullability(t *testing.T) {
 	for _, st := range idx.States {
 		for _, op := range st.Operations {
 			name := fmt.Sprintf("%s %d (%s)", op.OperationID, op.Status, op.File)
-			body, err := os.ReadFile(filepath.Join(mastersDir, op.File))
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-				continue
+			// file: null is the recorder's mark for an answer with no JSON
+			// body (a 403 the auth middleware answers in plain text): it has
+			// no nullability to check, but its operation must still exist.
+			var body []byte
+			if op.File != "" {
+				b, err := os.ReadFile(filepath.Join(mastersDir, op.File))
+				if err != nil {
+					t.Errorf("%s: %v", name, err)
+					continue
+				}
+				body = b
 			}
 			o, ok := ops[op.OperationID]
 			if !ok {
