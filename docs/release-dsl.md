@@ -334,9 +334,10 @@ written only by the platform's code, so the place follows who writes it (qits-35
   fetch, and each automation's publish step (it fetches the fold into the store, commits there and
   pushes). Also the publish phase's platform steps that hold a credential (qits-4249, owner
   decision (a) on qits-3601): `fetch baselines` and `publish artifacts` (a token) and `sign apk`
-  (the Android key). They read the repository's output on the volume as data and refuse a link
-  out of the request's directory: the preparer shows every request's directory and holds other
-  requests' secret files.
+  (the Android key), and the push of each release image (qits-4259, its push token; see "Where an
+  image builds and who pushes it" under "Image builds"). They read the repository's output on the
+  volume as data and refuse a link out of the request's directory: the preparer shows every
+  request's directory and holds other requests' secret files.
 - **CONTAINER**: the request's own container, which mounts the store read-only
   (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
   or npm install), then build, test, the reports, publish and the automations' runs. A step there
@@ -355,9 +356,10 @@ image (`exec qits-release-service …`: an automation's publish, publish artifac
 commit) reads it from the file too (`tool.Secret`, qits-4249; release-tools pins a binary that
 does). A request's container holds no platform credential: the runner refuses
 (`CREDENTIAL_IN_CONTAINER`) a command bound for it whose environment holds `QITS_TOKEN`,
-`QITS_TOKEN_SUBJECT`, the signing keystore or its password, or that asks for secret files. A
-release image's own build (qits-3959) alone still carries its push auth
-(`QITS_IMAGE_BUILD_REGISTRY_AUTH`) and git token there, an open question of qits-4249. The tools
+`QITS_TOKEN_SUBJECT`, the signing keystore or its password, an image build's registry auth
+(`QITS_IMAGE_BUILD_REGISTRY_AUTH`) or git token (`QITS_IMAGE_BUILD_GIT_TOKEN`), or that asks for
+secret files. An image build is no exception (qits-4259): one in the request's own BuildKit
+carries no credential, and the preparer pushes a release image. The tools
 image's binary lags this service, which freezes what it reads (qits-4158): the `check <kind>`
 step's `QITS_CHECK_MANIFEST` keeps its `<mode> <blob id> <path>` lines and nothing else, because
 an older binary refuses any other line; new check data travels in a new environment variable,
@@ -1063,8 +1065,36 @@ shows in `publishState` and `publishDetail`. The standing builder is `NoImageBui
 "unavailable", so every image archetype (java-service, go-service, oci, daemon, cli) stays `BLOCKED`
 until qits-system offers the lease and a client for it replaces it.
 
-**The context comes from the git host** (qits-3952). A check and a push build the release commit
-itself: the lease names the repository, and its spec names the address
+**Where an image builds and who pushes it** (qits-3959, qits-4259). Every image build — a step's
+(`build image`, `build daemon`, the exports) and a release image's checks, build and SBOM export —
+runs as a command in the request's own container, in rootless BuildKit started for it, under the
+command's memory. It carries no credential: its docker config is empty, it builds from the
+worktree, and it pulls the platform's images and the cache of the release before through the
+node's image cache, which reads the registry with the node's own credential. No run waits for
+another request's build at a shared gate.
+
+A release image's build does not push. It exports the image as an OCI image layout onto the
+request's volume (`--output type=oci,tar=false` at `.qits-images/<owner ref>`, after clearing the
+layouts of the builds before it, as the request's images are pushed one after another) and prints
+the digest it built (`QITS_IMAGE_DIGEST=`) and the layout (`QITS_IMAGE_LAYOUT=`). The target's
+preparer then pushes that layout with the image's push token, which it takes as a file
+(`secretFiles`): `skopeo copy --preserve-digests` from `release-tools` (ci-slot's skopeo), once
+for each name (`<name>:<version>`, then `:latest` for a `latest` image), so the layers are the
+ones the build made and the manifest lands as it was built. A push that lands under another digest
+than the build made fails, and only a push that ran to its end makes the image `BUILT`, with that
+digest, as before. The preparer shows every request's directory and holds other requests' secret
+files, so the push refuses a link anywhere from the volume's root to the layout, and pushes a copy
+of its own made without following one (`cp -P`), which must hold nothing but directories and plain
+files: the request's container cannot change it while it is pushed. A preparer without skopeo
+fails the push and says so. The push token is commissioned for the push, scoped to the request's
+project and repository, and deleted when it ends.
+
+Where the request's container has no builder of its own (the command exits 75), the build goes to
+the node's shared builder, an `IMAGE_BUILD` lease outside every request's container, with the
+lease's registry auth: it pushes there itself, at the memory it declares, as before qits-3959.
+
+**The context comes from the git host** (qits-3952), on the shared builder. A check and a push
+there build the release commit itself: the lease names the repository, and its spec names the address
 (`QITS_IMAGE_BUILD_GIT_URL`), the commit (`QITS_IMAGE_BUILD_GIT_SHA`) and the lease's own token
 (`QITS_IMAGE_BUILD_GIT_TOKEN`), and no worktree. The runner fetches that one commit into the build
 container's `/tmp` and builds there with the same context, Dockerfile, args and cache. The request's
@@ -1073,7 +1103,9 @@ and release memory, and a burst of builds runs on every target at once. Two buil
 worktree and so run on the volume's target: an export (it writes into the worktree), and every build
 of a commit with a `.gitmodules` (its submodules, and what the steps built in them, are only in the
 worktree). A qits-system that refuses a repository on an image build (one from before qits-3952)
-gets the worktree build instead.
+gets the worktree build instead. In the request's own container the same build uses the worktree
+(`QITS_IMAGE_BUILD_RELEASE_WORKTREE` names it beside the git address): the container holds no
+token to fetch the commit with (qits-4259).
 
 `SystemImageBuilds` keeps each image's outcome in Postgres (`release_image_build`, qits-3882): its
 lease, its push credential, its state and the pushed digest, per request, version, generation and
@@ -1136,9 +1168,11 @@ published release; none at its first. A ref that is not there costs only the cac
 exports import the same cache.
 
 **Leases and keys.** A check, the push and the export are three kinds of `IMAGE_BUILD` lease of the
-same image, each with its own owner ref; the push keeps the key it always had. Every lease gets the
-registry credential for BuildKit's client session, a check and an export too: the platform's images
-and the cache are not pulled anonymously. Nothing reaches a `RUN` step.
+same image, each with its own owner ref; the push keeps the key it always had, and its stored
+build follows first its build's command (`imgr-…`) and then the preparer's push (`imgp-…`), so a
+restart of this service finds either. Every lease carries the registry credential for BuildKit's
+client session, for the shared builder, which the registry does not answer anonymously; a build in
+the request's own container is given none of it (qits-4259). Nothing reaches a `RUN` step.
 
 **Without a `build:` map** the image is built plain: `<dir>/Dockerfile`, no target, no build args,
 the default memory and limit, not also pushed as `:latest`, no checks. No build is keyed on the image
