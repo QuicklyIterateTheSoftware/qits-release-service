@@ -410,8 +410,7 @@ qits-system's API):
     every ask of a request (container growths, image builds) by the request's start, when its
     volume was held, whenever it is asked; and while the request runs it keeps what its next step
     may need, so no request that started later takes that in the gap between two of its steps. A
-    request stops keeping it when its container ends: at a real barrier (an approval not given,
-    after the 2-minute idle), a new fold, a failure or its end.
+    request stops keeping it when its container ends (below), or while it idles at the floor.
   - Priority (qits-3950). Every lease of a request goes at its priority, the highest of its
     sources' (LOWEST 0 to BLOCKING 5), and qits-system orders by priority first, then by start.
     A request of a higher priority does not wait for what a lower one keeps; a step that runs is
@@ -422,16 +421,25 @@ qits-system's API):
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
     with this service's binary), pinned once per request. It starts at 0 MB. A step waits, holding
     nothing, while its memory is not granted. That wait has no limit either.
-  - The container ends at a real barrier:
-    - a new fold;
-    - a step that names an `image:` of its own. It gets a container of its own, which costs a
+  - The container ends only (qits-4250):
+    - for an approval not given yet: the fold's build is green and its approval gate pending, for
+      2 minutes;
+    - when its fold is gone: a new fold (at once when a step of the new fold asks for a container,
+      after 2 minutes idle when the new fold waits at a gate), or the request is `CONFLICTED` or
+      `SOURCE_MISSING`, for 2 minutes;
+    - for a step that names an `image:` of its own. It gets a container of its own, which costs a
       container start;
-    - a gate holds everything of the request for 2 minutes: the next step of each worktree waits at
-      a gate (approval missing, automations or upstream work pending), or no step is left. A step
-      that waits for memory, for its turn or for a preparer command keeps the container;
-    - the request ends, before its volume goes.
-    An approval that was already given, or not needed, is no barrier: the release worktree's steps
-    run in the same container.
+    - when the request ends, before its volume goes, or its target ends it or is lost;
+    - when it idled for the idle cap, `QITS_RELEASE_CONTAINER_IDLE_CAP` (default 60 minutes).
+    Everywhere else it idles at the memory floor (128 MB) and the request's next step runs in it:
+    at the automations and upstream gates, between automation steps, between a build and the
+    release when no approval is pending, and after the request's last step until it ends. An
+    approval that was already given, or not needed, is no barrier: the release worktree's steps
+    run in the same container. A container that idles keeps its node's request place, which is
+    why the idle cap bounds it; the request gets a new container when it can run again. A step
+    that waits for memory, for its turn or for a preparer command keeps the container, and is not
+    idle. While a target's preparer waits for memory, no new request container starts there, and
+    the idle ones give back all but the floor to it; none is ended for it.
   - Limits, from the times in the store:
     - A container granted on a target that does not start within `QITS_RELEASE_STEP_START_TIMEOUT`
       is ended and asked for again, twice at most. Then the step fails with "its lease was granted

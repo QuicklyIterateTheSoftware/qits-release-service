@@ -169,8 +169,8 @@ once on every request change:
    bound too: a hold that names a full node is refused, and the request is held without a node, so
    it waits unprovisioned in the one queue at its place (priority, then when it opened) and the
    next free place anywhere takes it. A request lost with its node is placed the same way. A
-   request whose container ended at a gate counts on no node; when it resumes (a new fold, an
-   approval) and its node is full again, qits-system refuses its container there (409
+   request whose container ended (an approval not given, the idle cap) counts on no node; when it
+   resumes (a new fold, an approval) and its node is full again, qits-system refuses its container there (409
    `RELEASE_TARGET_UNAVAILABLE`, qits-4037). It runs nothing there, not its checkout either: it
    moves to a node with a free place, or with none it gives its volume back and waits in the
    queue at its place. A node's bound can fall after its requests were placed, as the requests'
@@ -798,6 +798,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
+| `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. With a package and no version, each fold's plan reads the newest release from the registry and keeps it for that plan (`docs/release-dsl.md`, "The qits CLI version"). |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
