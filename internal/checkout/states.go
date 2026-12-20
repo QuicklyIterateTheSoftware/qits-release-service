@@ -125,18 +125,41 @@ func (p *pipeline) readStates(ctx context.Context) error {
 			return err
 		}
 		for _, b := range builds {
-			if b.LeaseID != nil && imageRunRefRule.MatchString(*b.LeaseID) {
-				p.mu.Lock()
-				_, waits := p.pending[*b.LeaseID]
-				p.mu.Unlock()
-				if waits {
+			if b.LeaseID == nil {
+				continue
+			}
+			ref := *b.LeaseID
+			isRun := imageRunRefRule.MatchString(ref)
+			isPush := imagePushRefRule.MatchString(ref)
+			if !isRun && !isPush {
+				continue
+			}
+			p.mu.Lock()
+			_, waits := p.pending[ref]
+			p.mu.Unlock()
+			if waits {
+				continue
+			}
+			cid := *row.ContainerID
+			if isPush {
+				cid, err = p.where(ctx, ref)
+				if err != nil || cid == "" {
 					continue
 				}
-				add(*row.ContainerID, *b.LeaseID)
-				imageCmds = append(imageCmds, command{*row.ContainerID, *b.LeaseID})
 			}
+			add(cid, ref)
+			imageCmds = append(imageCmds, command{cid, ref})
 		}
 	}
+	// Also follow any in-flight preparer image pushes whose request has no live container.
+	p.mu.Lock()
+	for ref, cid := range p.started {
+		if imagePushRefRule.MatchString(ref) && cid != "" && !seen[stateKey(cid, ref)] {
+			add(cid, ref)
+			imageCmds = append(imageCmds, command{cid, ref})
+		}
+	}
+	p.mu.Unlock()
 	sem := make(chan struct{}, stateReads)
 	var wg sync.WaitGroup
 	for _, c := range cmds {

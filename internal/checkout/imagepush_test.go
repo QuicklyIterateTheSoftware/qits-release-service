@@ -250,3 +250,40 @@ func TestARestartFollowsThePushInThePreparer(t *testing.T) {
 		t.Fatalf("%d push tokens live, want 0", f.creds.liveCount())
 	}
 }
+
+// When a preparer image push (imgp-*) exits, checkout's readStates notices it
+// on the TargetExecChanged pass and fires OnReleaseProgress so ReleasePass
+// marks the image BUILT and starts the next image or publish step immediately.
+func TestOnReleaseProgressFiresWhenPreparerImagePushExits(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	hold := filepath.Join(dir, "push-hold")
+	write(t, hold, "")
+	t.Cleanup(func() { _ = os.Remove(hold) })
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	b := ownImage(f, r)
+	sb := ownBuilds(f)
+	f.until("the preparer push is running", func() bool {
+		if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
+			t.Fatalf("%+v %v", st, err)
+		}
+		return len(builds(t, dir, "push-started")) == 1
+	})
+	wakes := 0
+	f.s.OnReleaseProgress = func() { wakes++ }
+	f.pass()
+	if wakes != 0 {
+		t.Fatalf("OnReleaseProgress fired %d times while push is still running, want 0", wakes)
+	}
+	_ = os.Remove(hold)
+	f.until("checkout sees the preparer push exit and wakes ReleasePass", func() bool {
+		return wakes > 0
+	})
+	st, err := sb.Build(f.ctx, b)
+	if err != nil || st.State != checkout.ImageBuilt {
+		t.Fatalf("after wake = %+v %v", st, err)
+	}
+}

@@ -673,14 +673,15 @@ func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
 	return err != nil || b.State == ImageBuilding && b.LeaseID != nil && *b.LeaseID == ref
 }
 
-// tryPendingImages tries any release image's own build waiting in pending
-// (for example while its container starts or grows memory), so a container
-// lease wake starts it in checkout's pass without waiting for ReleasePass.
+// tryPendingImages tries any release image's own build or preparer push waiting
+// in pending (for example while its container starts/grows memory or waits for
+// a preparer slot), so a lease/exec wake starts it in checkout's pass without
+// waiting for ReleasePass.
 func (p *pipeline) tryPendingImages(ctx context.Context) error {
 	p.mu.Lock()
 	var waits []system.StepLease
 	for ref, l := range p.pending {
-		if imageRunRefRule.MatchString(ref) {
+		if imageRunRefRule.MatchString(ref) || imagePushRefRule.MatchString(ref) {
 			waits = append(waits, l)
 		}
 	}
