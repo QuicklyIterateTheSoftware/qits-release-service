@@ -43,7 +43,16 @@ const (
 // the call takes the entry over.
 const ParityClaimTTL = 2 * time.Minute
 
-// ParityBranchPrefix starts the branch an ignore commits its exclusion on.
+// ParityBranchPrefix starts the branch an ignore commits its exclusion on,
+// in the maintenance automations' namespace, as the item asked. The
+// githost's push hook refuses refs/heads/maintenance/automations/* to
+// every credential but a bump run's exact git_refs entry, qits:system
+// included (refrules.RejectOutsideScope), so nobody pushes onto it by
+// hand; this service writes it through the commits door (commitFiles),
+// which checks the message and expectedOld but no push scope. A
+// maintenance/ branch counts toward no feature freeze and no branch
+// delivery here, as an automation's should; rel/ cannot carry it, since
+// a release flow's own branch is never a source.
 const ParityBranchPrefix = "maintenance/automations/parity-ignore/"
 
 // parityAuthor is who an ignore's commit names; the person who asked is in
@@ -135,6 +144,23 @@ func (s *Service) parityEntry(ctx context.Context, project string, ref ParityEnt
 		"The parity of project %s has no entry %s %s made by %s.", project, ref.Provider, ref.OperationID, ref.MadeBy)
 }
 
+// AdmitParity holds a bound caller (an agent, the desk too) to its own
+// project, before anything of the body is read (the API runs it before
+// it decodes the body, and each action again): a write to another
+// project's parity is refused by who asks, never by what it asks.
+// project is the path's id or slug; a slug is resolved through the
+// project's requests, and one that names no project admits no bound caller.
+func (s *Service) AdmitParity(ctx context.Context, project string, c Caller) error {
+	if !c.boundAgent() || c.coversProject(project) {
+		return c.admit(ruleParity, project, "")
+	}
+	id, err := s.queries().ProjectIDOf(ctx, project)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return c.admit(ruleParity, id, "")
+}
+
 // claimParity claims an entry's action of one kind. claimed is false when
 // it is done already: row is that action. A pending claim younger than
 // ParityClaimTTL is refused; an older one is taken over.
@@ -186,6 +212,9 @@ func (s *Service) dropParity(p store.ClaimParityActionParams) {
 // it from the app that makes it. A ticket already filed for the entry and
 // kind is answered instead (Created false).
 func (s *Service) FileParityTicket(ctx context.Context, project string, ref ParityEntryRef, kind string, c Caller) (ParityAction, error) {
+	if err := s.AdmitParity(ctx, project, c); err != nil {
+		return ParityAction{}, err
+	}
 	if kind != ParityAdd && kind != ParityRemove {
 		return ParityAction{}, refuse(http.StatusBadRequest, "kind is %s or %s, not %q.", ParityAdd, ParityRemove, kind)
 	}
@@ -251,6 +280,9 @@ func parityTicket(projectID, kind string, e parity.Entry, rp RepositoryParity, a
 // and puts the branch on the repository's release request. An ignore
 // already done for the entry is answered instead (Created false).
 func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref ParityEntryRef, reason string, c Caller) (ParityAction, error) {
+	if err := s.AdmitParity(ctx, project, c); err != nil {
+		return ParityAction{}, err
+	}
 	reason, err := parity.CheckExclusion(ref.Provider, ref.OperationID, reason)
 	if err != nil {
 		return ParityAction{}, refuse(http.StatusBadRequest, "%s.", upperFirst(err.Error()))

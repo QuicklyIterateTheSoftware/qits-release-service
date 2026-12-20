@@ -265,3 +265,10 @@ where stalled_at is null
     or (state = 'READY' and @ready_on::bool and state_since < @ready_before::timestamptz)
     or (state = 'RELEASED' and not deploy_hold and @released_on::bool and state_since < @released_before::timestamptz))
 returning *;
+
+-- name: ProjectIDOf :one
+-- The id of the project its id or slug names, from any request of it
+-- (qits-3721: a bound caller's project check on a project route).
+select project_id from release_request
+where project_id = @project::text or project_slug = @project::text
+limit 1;

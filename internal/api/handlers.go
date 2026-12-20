@@ -596,6 +596,9 @@ func actionAnswer(a requests.ParityAction, err error) (int, any, error) {
 // parityTicket files an add or remove ticket for an entry of the project's
 // parity.
 func (h handlers) parityTicket(r *http.Request) (int, any, error) {
+	if err := h.s.AdmitParity(r.Context(), r.PathValue("projectId"), requests.CallerFrom(r.Context())); err != nil {
+		return 0, nil, err
+	}
 	var b parityTicketBody
 	if err := decode(r, &b, true); err != nil {
 		return 0, nil, err
@@ -605,6 +608,9 @@ func (h handlers) parityTicket(r *http.Request) (int, any, error) {
 
 // parityIgnore commits an entry's exclusion and puts it on a request.
 func (h handlers) parityIgnore(r *http.Request) (int, any, error) {
+	if err := h.s.AdmitParity(r.Context(), r.PathValue("projectId"), requests.CallerFrom(r.Context())); err != nil {
+		return 0, nil, err
+	}
 	var b parityIgnoreBody
 	if err := decode(r, &b, true); err != nil {
 		return 0, nil, err

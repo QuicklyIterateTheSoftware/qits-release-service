@@ -54,9 +54,20 @@ func TestParityActionsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := client{t, env, env.Idp.Mint(t, "qits:agent")}
+	c := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1"}, "qits:agent")}
 	const path = "/release/api/projects/qits/parity/tickets"
 	body := `{"provider":"qits-ci-service","operationId":"getRun","madeBy":"qits-ci-service","kind":"add"}`
+	// An agent of another project is refused by who it is, before its
+	// body is read: the slug qits names p1.
+	other := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p2"}, "qits:agent")}
+	for _, b := range []string{body, `not json`, `{}`} {
+		if code, got := other.do("POST", path, b); code != http.StatusForbidden {
+			t.Fatalf("an agent of p2, %s: %d %v", b, code, got)
+		}
+	}
+	if code, got := other.do("POST", "/release/api/projects/nowhere/parity/tickets", body); code != http.StatusForbidden {
+		t.Fatalf("an agent of p2 on a project nothing names: %d %v", code, got)
+	}
 	code, got := c.do("POST", path, body)
 	if code != http.StatusCreated || got["ticket"] != "qits-900" || got["kind"] != "add" || got["state"] != "done" {
 		t.Fatalf("%d %v", code, got)

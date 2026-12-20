@@ -1420,6 +1420,21 @@ func (q *Queries) OweFoldsOfRepo(ctx context.Context, arg OweFoldsOfRepoParams) 
 	return items, nil
 }
 
+const projectIDOf = `-- name: ProjectIDOf :one
+select project_id from release_request
+where project_id = $1::text or project_slug = $1::text
+limit 1
+`
+
+// The id of the project its id or slug names, from any request of it
+// (qits-3721: a bound caller's project check on a project route).
+func (q *Queries) ProjectIDOf(ctx context.Context, project string) (string, error) {
+	row := q.db.QueryRow(ctx, projectIDOf, project)
+	var project_id string
+	err := row.Scan(&project_id)
+	return project_id, err
+}
+
 const qualifiedIDsOf = `-- name: QualifiedIDsOf :many
 select id, qualified_id from release_request where id = any($1::text[])
 `

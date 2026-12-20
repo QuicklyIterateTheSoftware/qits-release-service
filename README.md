@@ -279,9 +279,13 @@ roles.
     the operation, which is where the check reads it. The line is inserted as text, sorted among
     its siblings (`parity.AddExclusion`), and the file is read back, so it must differ by that one
     exclusion. The commit goes through the githost (`commitFiles`) on the new branch
-    `maintenance/automations/parity-ignore/<provider>/<operationId>`, off that app's main. Its
+    `maintenance/automations/parity-ignore/<provider>/<operationId>`, off that app's main. No push
+    may move that namespace (the githost's push hook admits only a bump run's exact ref there);
+    the commits door, a `qits:system` route, checks no push scope, so only this service writes it. Its
     subject is `chore(<ticket that introduced it>): …`, or `chore(platform): …` when that commit
     names no ticket. The branch then goes on the app's release request through `Open`.
+  - Both writes hold a bound caller (an agent, the desk too) to its own project before the body is
+    read: the path's project, by id or slug, must be the token's, or the answer is 403.
   - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
     entry's status from that app's own newest released report when the report names the entry. An
     ignore reads ignored once its request releases.
