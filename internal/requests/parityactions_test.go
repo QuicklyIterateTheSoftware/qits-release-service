@@ -271,3 +271,92 @@ func TestParityIgnoreRefusals(t *testing.T) {
 	_, err = s.IgnoreParityEntry(ctx, "qits", ref("nothing"), "r", person)
 	refusal(t, err, http.StatusNotFound, "no entry")
 }
+
+// openCLI opens a request of qits-platform-access-monorepo for a branch.
+func openCLI(t *testing.T, s *requests.Service, gh *testkit.Githost, name string) requests.View {
+	t.Helper()
+	gh.Push(cliRepo, name)
+	a, err := s.Open(ctx, cliRepo, name, "", system)
+	if err != nil {
+		t.Fatalf("open %s: %v", name, err)
+	}
+	return a.Request
+}
+
+// cliEntry is an operation the CLI makes and qits-ci-service does not.
+func cliEntry(op string) parity.Entry {
+	return parity.Entry{Provider: "qits-ci-service", OperationID: op, MadeBy: "qits-platform-access-monorepo", LackedBy: "qits-ci-service",
+		Status: parity.Unmatched, Pact: "pacts/qits-platform-access-monorepo_qits-ci-service.json"}
+}
+
+func unmatchedOf(t *testing.T, s *requests.Service, repoID string) []string {
+	t.Helper()
+	v, err := s.ProjectParity(ctx, "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rp := range v.Repositories {
+		if rp.RepoID != repoID {
+			continue
+		}
+		var ops []string
+		for _, e := range rp.Entries {
+			if e.Status == parity.Unmatched {
+				ops = append(ops, e.OperationID)
+			}
+		}
+		if len(ops) != rp.Unmatched || len(rp.Entries) != rp.Unmatched+rp.Ignored {
+			t.Fatalf("counts %+v", rp)
+		}
+		return ops
+	}
+	t.Fatalf("no repository %s in %+v", repoID, v)
+	return nil
+}
+
+// Two apps that release the same new operation minutes apart each report
+// it against the other's previous release; the project's parity matches
+// it from the other's newest report, while a one-sided operation stays
+// unmatched (qits-3721).
+func TestProjectParityMatchesWhatBothNewestReleasesMake(t *testing.T) {
+	env, s, gh, _ := paritySetup(t)
+	ignored := entry("listRuns", parity.Ignored)
+	ignored.Reason = "the CLI lists no runs"
+
+	// The app releases newOp against the CLI's 1.9.0; the CLI releases
+	// newOp against the app's 1.0.0, a minute later.
+	r := open(t, s, branch(gh, "ticket/qits-2")).Request
+	released(t, env, r, "1.1.0", 30*time.Second, parity.Report{Repository: "qits-ci-service", Counterpart: "qits-platform-access-monorepo",
+		CounterpartAt: "release 1.9.0", Entries: []parity.Entry{entry("getRun", parity.Unmatched), ignored, entry("newOp", parity.Unmatched),
+			entry("watchRun", parity.Unmatched)}})
+	c := openCLI(t, s, gh, "ticket/qits-3")
+	released(t, env, c, "2.0.0", 20*time.Second, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service",
+		CounterpartAt: "release 1.0.0", Entries: []parity.Entry{entry("getRun", parity.Unmatched), ignored, cliEntry("newOp"), cliEntry("cliOnly")}})
+
+	if got := unmatchedOf(t, s, repo); strings.Join(got, ",") != "getRun,watchRun" {
+		t.Fatalf("the app's unmatched: %v", got)
+	}
+	if got := unmatchedOf(t, s, cliRepo); strings.Join(got, ",") != "cliOnly" {
+		t.Fatalf("the CLI's unmatched: %v", got)
+	}
+	// An ignored entry stays as it is.
+	if e := entryOf(t, s, "listRuns"); e.Status != parity.Ignored || e.Reason != "the CLI lists no runs" {
+		t.Fatalf("%+v", e)
+	}
+	// A matched entry offers no action.
+	_, err := s.FileParityTicket(ctx, "qits", ref("newOp"), requests.ParityAdd, person)
+	refusal(t, err, http.StatusNotFound, "no entry")
+
+	// The CLI releases watchRun against the app's newest release: its
+	// report finds it matching and no longer names it, so the app's older
+	// report is overruled; getRun, which it still names, stays.
+	c2 := openCLI(t, s, gh, "ticket/qits-4")
+	released(t, env, c2, "2.1.0", 10*time.Second, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service",
+		CounterpartAt: "release 1.1.0", Entries: []parity.Entry{entry("getRun", parity.Unmatched), ignored, cliEntry("cliOnly")}})
+	if got := unmatchedOf(t, s, repo); strings.Join(got, ",") != "getRun" {
+		t.Fatalf("the app's unmatched after the CLI's 2.1.0: %v", got)
+	}
+	if got := unmatchedOf(t, s, cliRepo); strings.Join(got, ",") != "cliOnly" {
+		t.Fatalf("the CLI's unmatched after its 2.1.0: %v", got)
+	}
+}
