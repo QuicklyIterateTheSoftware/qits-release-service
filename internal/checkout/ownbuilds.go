@@ -338,6 +338,9 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
 		return p.toShared(ctx, e.OwnerRef, l)
 	}
+	if err := credentialInContainer(e); err != nil {
+		return system.Lease{}, err
+	}
 	if owner, mb, image := imageRunOf(e.OwnerRef); image {
 		ref, shared, err := p.freshRun(ctx, l.WorkKey, owner, mb)
 		if err != nil {

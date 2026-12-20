@@ -1644,3 +1644,48 @@ func TestAnEndedCommandAnswersItsLogUntilItsStepEndsIt(t *testing.T) {
 		}
 	}
 }
+
+// A request's container holds no platform credential (qits-4249, owner
+// decision (a) on qits-3601): the runner refuses, CREDENTIAL_IN_CONTAINER,
+// a command bound for it whose environment carries the step's token, its
+// subject, or the signing key and its password, or which asks for secret
+// files, and starts nothing for it. The preparer takes such a command.
+func TestTheRunnerRefusesACredentialInAContainer(t *testing.T) {
+	f, _, _ := pipelined(t, 2, "true")
+	p := checkout.Pipeline(f.s)
+	ctx := t.Context()
+	for name, l := range map[string]system.StepLease{
+		"the token":           {Env: map[string]string{"QITS_TOKEN": "x"}},
+		"an empty token":      {Env: map[string]string{"QITS_TOKEN": ""}},
+		"the token's subject": {Env: map[string]string{"QITS_TOKEN_SUBJECT": "x"}},
+		"the keystore":        {Env: map[string]string{dsl.AndroidKeystoreEnv: "a2V5"}},
+		"its password":        {Env: map[string]string{dsl.AndroidKeystorePasswordEnv: "pw"}},
+		"secret files":        {SecretFiles: true},
+		"no place named":      {Place: "-", Env: map[string]string{"QITS_TOKEN": "x"}},
+		"an image build's registry auth on another command": {Env: map[string]string{checkout.RegistryAuthEnv: "{}"}},
+		"an image build's git token on another command":     {Env: map[string]string{checkout.GitTokenEnv: "t"}},
+	} {
+		l.OwnerRef, l.WorkKey = "step-424242-1", "rel-qx-rr-1"
+		if l.Place == "-" {
+			l.Place = ""
+		} else {
+			l.Place = checkout.PlaceContainer
+		}
+		_, err := p.StartStep(ctx, l)
+		if !system.Permanent(err) || !strings.Contains(err.Error(), "CREDENTIAL_IN_CONTAINER") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, found, err := p.FindStep(ctx, "step-424242-1"); found || err != nil {
+		t.Fatalf("%v %v", found, err)
+	}
+	if _, found, err := p.Step(ctx, "no-ref"); found || err != nil {
+		t.Fatalf("%v %v", found, err)
+	}
+	if _, err := p.LogPage(ctx, "step-424242-1", ""); !errors.Is(err, system.ErrNoLog) {
+		t.Fatalf("%v", err)
+	}
+	if err := p.EndStep(ctx, "step-424242-1", "x"); err != nil {
+		t.Fatal(err)
+	}
+}
