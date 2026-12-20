@@ -73,6 +73,10 @@ type Config struct {
 	// (QITS_RELEASE_STEP_START_TIMEOUT, default 900s). A lease that waits in
 	// the queue for memory is not limited.
 	StepStartTimeout time.Duration
+	// ContainerIdleCap is how long a request's container may idle at the
+	// memory floor (at a gate, an upstream wait, between its steps) before
+	// it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, default 60m; qits-4250).
+	ContainerIdleCap time.Duration
 	// CLIPackage and CLIVersion pin the qits CLI the steps may install
 	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
 	CLIPackage, CLIVersion string
@@ -159,6 +163,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.StepStartTimeout, err = duration("QITS_RELEASE_STEP_START_TIMEOUT", 900*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.ContainerIdleCap, err = duration("QITS_RELEASE_CONTAINER_IDLE_CAP", 60*time.Minute); err != nil {
 		return Config{}, err
 	}
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {

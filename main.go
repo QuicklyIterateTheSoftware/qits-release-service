@@ -171,7 +171,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
-		StartTimeout: cfg.StepStartTimeout,
+		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.

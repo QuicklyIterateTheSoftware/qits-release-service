@@ -31,6 +31,21 @@ const (
 	maxSweepEnds = 20
 )
 
+// DefaultIdleCap is how long a request's container may idle at the memory
+// floor (QITS_RELEASE_CONTAINER_IDLE_CAP, qits-4250): at a gate, an
+// upstream wait, between steps, between the build and the release. It
+// then ends, and the request gets a new one when it can run. Measured
+// 2026-12-16 to 12-20, such waits took 4 to 17 minutes at the median and up
+// to 12.3 hours; a kept container holds its node's request place.
+const DefaultIdleCap = 60 * time.Minute
+
+func (s *Service) idleCap() time.Duration {
+	if s.IdleCap > 0 {
+		return s.IdleCap
+	}
+	return DefaultIdleCap
+}
+
 func (s *Service) startTimeout() time.Duration {
 	if s.StartTimeout > 0 {
 		return s.StartTimeout
