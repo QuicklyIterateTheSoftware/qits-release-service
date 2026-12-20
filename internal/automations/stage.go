@@ -130,6 +130,11 @@ func stage(r *repo, rules Rules, wt, base, baselineDir string) (Summary, error) 
 			return summary, err
 		}
 	}
+	if rules.Kind == MemoryLimitKind {
+		if changes, err = memoryEdits(r, rules, tree, changes); err != nil {
+			return summary, err
+		}
+	}
 	if len(changes) > maxFiles {
 		return summary, fmt.Errorf("the run changed %d paths; an automation commits at most %d", len(changes), maxFiles)
 	}

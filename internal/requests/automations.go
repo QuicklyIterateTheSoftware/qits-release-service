@@ -274,13 +274,33 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	if err != nil {
 		return "", err
 	}
-	switch row.State {
-	case automations.Requested, automations.Running, automations.Waiting:
+	// The memory limit applies only to a request asked for it (qits-3831):
+	// on a fold that deploys, regenerate is that ask. It is stored on the
+	// request, so every later fold owes the kind a run too.
+	asking := kind == automations.MemoryLimitKind && row.State == automations.NotApplicable && text(row.Detail) == automations.MemoryLimitUnasked
+	switch {
+	case row.State == automations.Requested || row.State == automations.Running || row.State == automations.Waiting:
 		return "", refuse(http.StatusConflict, "%s of %s already runs (%s); it cannot be asked for again until it ends.", labelOf(kind), r.QualifiedID, row.State)
-	case automations.NotApplicable:
+	case row.State == automations.NotApplicable && !asking:
 		return "", refuse(http.StatusConflict, "%s does not apply to %s: %s.", labelOf(kind), r.QualifiedID, text(row.Detail))
 	}
-	if _, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: "asked again by " + c.name(), At: now()}); err != nil {
+	if kind != automations.MemoryLimitKind {
+		if _, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: "asked again by " + c.name(), At: now()}); err != nil {
+			return "", err
+		}
+		return row.ID, nil
+	}
+	if err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		if _, err := q.UpsertAutomationAsk(ctx, store.UpsertAutomationAskParams{RequestID: r.ID, Kind: kind, AskedBy: c.name(), AskedAt: now()}); err != nil {
+			return err
+		}
+		detail := "asked again by " + c.name()
+		if asking {
+			detail = "owed a run at this fold: " + c.name() + " asked for a memory limit"
+		}
+		_, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: detail, At: now()})
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return row.ID, nil

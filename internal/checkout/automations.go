@@ -184,14 +184,16 @@ func (s *Service) CheckedOutputs(ctx context.Context, r store.ReleaseRequest, sh
 }
 
 // filterAutomationBaseSteps omits the repository's dependencies phase for
-// Bump automations (dependency-bump, estate-pins): they only edit manifests,
-// lockfiles or gitlinks and never run repository builds or tests. Running
+// Bump automations (dependency-bump, estate-pins) and the kinds with no run
+// step (memory-limit, qits-3831): they only edit manifests, lockfiles,
+// gitlinks or a deployment file's memory: line and never run repository
+// builds or tests. Running
 // the repository's dependencies step beforehand tries to resolve the OLD
 // un-bumped pins, deadlocking whenever a pinned version was GC'd from the
 // registry (qits-3833).
 func filterAutomationBaseSteps(kind string, steps []dsl.PlanStep) []dsl.PlanStep {
 	k, ok := automations.KindOf(kind)
-	if !ok || !k.Bump {
+	if !ok || !k.Bump && (k.Script != "" || k.TapesKit) {
 		return steps
 	}
 	out := make([]dsl.PlanStep, 0, len(steps))

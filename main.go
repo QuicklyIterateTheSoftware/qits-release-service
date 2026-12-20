@@ -269,6 +269,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	cl.Log = log
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log,
 		Domain: cfg.Domain, Changelogs: cl}
+	// The memory-limit decisions (qits-3831): qits-maintenance answers each
+	// application's limit, with the service's own client.
+	if cfg.MaintenanceURL != "" {
+		au.MemoryLimits = maintenance.New(cfg.MaintenanceURL, tokens)
+	}
 	co.Automations = au
 	rr.KickAutomations = au.Kick
 	rr.Automations = requests.StoredAutomations{Service: rr}

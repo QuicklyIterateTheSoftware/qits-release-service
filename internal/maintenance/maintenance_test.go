@@ -89,3 +89,33 @@ func TestDirectUnknown(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+// MemoryLimits reads one repository's decisions, by name in the query, and
+// fails on an answer that is no decision list.
+func TestMemoryLimits(t *testing.T) {
+	status, body := http.StatusOK, `{"decisions":[{"repository":"qits-x","file":".config/qits/deployments.yml","application":"qits-x",`+
+		`"current":"256m","proposed":"384m","step":"384m","reason":"RAISE_OOM","heldBecause":null,"effectivePeakBytes":268435456,`+
+		`"oomKills":2,"window":{"from":"2026-12-11","until":"2026-12-20"},"version":"2026.1220.1"}],"unclaimed":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/maintenance/api/memory-limits" || r.URL.Query().Get("repository") != "qits-x" {
+			t.Errorf("unexpected %s", r.URL)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &maintenance.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	got, err := c.MemoryLimits(context.Background(), "qits-x")
+	if err != nil || len(got) != 1 || *got[0].Proposed != "384m" || got[0].HeldBecause != nil || got[0].OOMKills != 2 ||
+		*got[0].EffectivePeakBytes != 268435456 || got[0].Window.Until != "2026-12-20" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	body = `{}`
+	if _, err := c.MemoryLimits(context.Background(), "qits-x"); err == nil {
+		t.Fatal("no decisions read as none")
+	}
+	status = http.StatusServiceUnavailable
+	if _, err := c.MemoryLimits(context.Background(), "qits-x"); err == nil {
+		t.Fatal("a 503 read as an answer")
+	}
+}

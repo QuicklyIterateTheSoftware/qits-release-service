@@ -94,6 +94,24 @@ func (s *Service) start(ctx context.Context, a store.ReleaseAutomation, r store.
 		}
 		changes, _ = json.Marshal(pins)
 	}
+	if a.Kind == MemoryLimitKind {
+		var refused *Refusal
+		plan, err := s.planMemory(ctx, r, a.Sha)
+		if errors.As(err, &refused) {
+			return s.update(ctx, a, Failed, refused.Reason, nil, nil, nil)
+		} else if err != nil {
+			return err
+		}
+		if len(plan.edits) == 0 {
+			why := "qits-maintenance proposes no change"
+			if len(plan.notes) > 0 {
+				why = strings.Join(plan.notes, "; ")
+			}
+			return s.update(ctx, a, Fresh, fmt.Sprintf("unchanged at fold %s: %s", short(a.Sha), why), nil, nil, nil)
+		}
+		changes, _ = json.Marshal(plan.edits)
+		skipped = strings.Join(plan.notes, "; ")
+	}
 	if k, _ := KindOf(a.Kind); k.RunEnv {
 		// What the run is told is planned first: a change list the service
 		// refuses (a third-party coordinate, a tag that is not there) fails
@@ -353,6 +371,9 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{}}
 	if k.Name == "dependency-bump" {
 		return s.bumpRules(ctx, r, a, f, rules.Item)
+	}
+	if k.Name == MemoryLimitKind {
+		return memoryRules(rules, a.Changes)
 	}
 	if k.Name == "estate-pins" {
 		rules.Paths = nil

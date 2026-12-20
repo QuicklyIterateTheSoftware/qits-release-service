@@ -126,6 +126,9 @@ type Service struct {
 	// Registries, when set, is the npm origin a bump's run is told in
 	// place of the domain's (a test's own registry).
 	Registries func() (registry string)
+	// MemoryLimits reads qits-maintenance's memory-limit decisions
+	// (qits-3831); unset, a memory-limit run is refused.
+	MemoryLimits MemoryLimits
 	// Events publishes each row's change (ReleaseRequestAutomationChanged).
 	Events *events.Publisher
 	// OnSettled, when set, is called when an automation settles (FRESH or FAILED)
@@ -209,8 +212,8 @@ func (s *Service) Pass(ctx context.Context) error {
 	driveOrder(live)
 	for _, row := range live {
 		// One automation that cannot be driven holds back no other.
-		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) {
-			s.log().Warn("an automation waits for the githost", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
+		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) || errors.Is(err, ErrMaintenance) {
+			s.log().Warn("an automation waits for the githost or qits-maintenance", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		} else if err != nil {
 			s.log().Error("an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		}
@@ -354,6 +357,11 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		case errors.Is(err, pgx.ErrNoRows):
 			facts.bump = nil
 		default:
+			return err
+		}
+		// The kinds asked for (qits-3831) are read under the same lock: a
+		// regenerate stores its ask there.
+		if facts.asks, err = q.ListAutomationAsks(ctx, r.ID); err != nil {
 			return err
 		}
 		written, ended, err = s.write(ctx, q, r, sha, prev, hasPrev, revisit, changed, facts, checked, empty)
@@ -699,6 +707,8 @@ type facts struct {
 	entities string
 	pacts    bool
 	bump     []byte
+	// asks are the kinds the request was asked for (memory-limit).
+	asks []string
 }
 
 // factsOf reads the fold's tree and the files the kinds decide by.
@@ -802,6 +812,8 @@ func (f facts) applies(k Kind) bool {
 	switch k.Name {
 	case "estate-pins":
 		return f.wrapper
+	case MemoryLimitKind:
+		return slices.Contains(f.tree, DeploymentsPath) && slices.Contains(f.asks, MemoryLimitKind)
 	case "dependency-bump":
 		return f.bump != nil
 	case "screenshot-baselines":
@@ -841,6 +853,12 @@ func (f facts) applies(k Kind) bool {
 
 // why says why a kind is not applicable.
 func (f facts) why(k Kind) string {
+	if k.Name == MemoryLimitKind {
+		if !slices.Contains(f.tree, DeploymentsPath) {
+			return memoryLimitNoDeployments
+		}
+		return MemoryLimitUnasked
+	}
 	return map[string]string{
 		"estate-pins":             "not the project's wrapper repository",
 		"dependency-bump":         "qits-maintenance asked for no bump on this request",

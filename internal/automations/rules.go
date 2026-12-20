@@ -75,7 +75,7 @@ var (
 	itemRule     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_/.-]*\(([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})(, *[A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18})*\)!?: .*`)
 	itemIDRule   = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*-[0-9]{1,18}|platform)$`)
 	worktreeRule = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/auto/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`)
-	subjectRule  = regexp.MustCompile(`^(chore\([A-Za-z0-9-]+\): update [a-z0-9 ]+|` + bumpSubject + `)$`)
+	subjectRule  = regexp.MustCompile(`^(chore\([A-Za-z0-9-]+\): update [a-z0-9 ]+|` + bumpSubject + `|` + memorySubject + `)$`)
 	bumpRule     = regexp.MustCompile(`^` + bumpSubject + `$`)
 )
 
@@ -135,6 +135,10 @@ type Rules struct {
 	// the set of referenced paths instead, compactly, and the check requires
 	// every rendered baseline file to have one (qits-4053, check.go).
 	SkipBaselines bool
+	// Edits are a memory-limit run's edits (qits-3831): the publish step
+	// sets the one memory: line of each file, from the fold's blob, and
+	// commits nothing else.
+	Edits []MemoryEdit
 }
 
 // The environment of the publish step.
@@ -147,6 +151,9 @@ const (
 	EnvRef      = "QITS_AUTOMATION_REF"
 	EnvMessage  = "QITS_AUTOMATION_MESSAGE"
 	EnvChanges  = "QITS_AUTOMATION_CHANGES"
+	// EnvEdits are a memory-limit run's edits, one `<path> <from> <to>`
+	// line each.
+	EnvEdits = "QITS_AUTOMATION_EDITS"
 	// envRepo names the request's object store to the stage.
 	envRepo = "QITS_AUTOMATION_REPOSITORY"
 )
@@ -169,6 +176,13 @@ func (r Rules) Env() map[string]string {
 	if r.Bump {
 		raw, _ := json.Marshal(r.Changes)
 		env[EnvChanges] = string(raw)
+	}
+	if len(r.Edits) > 0 {
+		var lines []string
+		for _, e := range r.Edits {
+			lines = append(lines, e.Path+" "+e.From+" "+e.To)
+		}
+		env[EnvEdits] = strings.Join(lines, "\n")
 	}
 	return env
 }
@@ -209,6 +223,26 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 			!subjectRule.MatchString(subject) || r.Bump != bumpRule.MatchString(subject) {
 			return r, fmt.Errorf("%s is no commit message the publish step writes", EnvMessage)
 		}
+	}
+	if r.Message != "" {
+		subject, _, _ := strings.Cut(r.Message, "\n")
+		if (r.Kind == MemoryLimitKind) != memoryRuleSub.MatchString(subject) {
+			return r, fmt.Errorf("%s is no commit message the publish step writes for %s", EnvMessage, r.Kind)
+		}
+	}
+	for _, line := range strings.Split(getenv(EnvEdits), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, " ")
+		if r.Kind != MemoryLimitKind || len(f) != 3 || !deploymentFile(f[0]) || !memoryRule.MatchString(f[1]) || !memoryRule.MatchString(f[2]) ||
+			slices.ContainsFunc(r.Edits, func(e MemoryEdit) bool { return e.Path == f[0] }) {
+			return r, fmt.Errorf("%s holds %q, which is no `<deployment file> <from> <to>` line of %s", EnvEdits, line, MemoryLimitKind)
+		}
+		r.Edits = append(r.Edits, MemoryEdit{Path: f[0], From: f[1], To: f[2]})
+	}
+	if r.Kind == MemoryLimitKind && (len(r.Edits) == 0 || r.Message == "") {
+		return r, fmt.Errorf("%s names no edit, or %s no message: a memory-limit run commits the service's edits alone", EnvEdits, EnvMessage)
 	}
 	if r.Bump && r.Message == "" {
 		return r, fmt.Errorf("%s is empty, and a bump's message is the service's", EnvMessage)

@@ -235,6 +235,31 @@ func (q *Queries) InsertWaiver(ctx context.Context, arg InsertWaiverParams) erro
 	return err
 }
 
+const listAutomationAsks = `-- name: ListAutomationAsks :many
+select kind from release_automation_ask where request_id = $1 order by kind
+`
+
+// The kinds the request was asked for.
+func (q *Queries) ListAutomationAsks(ctx context.Context, requestID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAutomationAsks, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		items = append(items, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutomationFolds = `-- name: ListAutomationFolds :many
 select request_id, sha, previous_sha, automation_only, decided_at, ask from release_automation_fold where request_id = $1 order by decided_at desc limit $2
 `
@@ -891,6 +916,40 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		&i.Changes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertAutomationAsk = `-- name: UpsertAutomationAsk :one
+insert into release_automation_ask (request_id, kind, asked_by, asked_at)
+values ($1, $2, $3, $4)
+on conflict (request_id, kind) do update
+set asked_by = excluded.asked_by, asked_at = excluded.asked_at
+returning request_id, kind, asked_by, asked_at
+`
+
+type UpsertAutomationAskParams struct {
+	RequestID string
+	Kind      string
+	AskedBy   string
+	AskedAt   time.Time
+}
+
+// A kind that applies only when asked was asked for on the request
+// (qits-3831); a newer ask names its asker.
+func (q *Queries) UpsertAutomationAsk(ctx context.Context, arg UpsertAutomationAskParams) (ReleaseAutomationAsk, error) {
+	row := q.db.QueryRow(ctx, upsertAutomationAsk,
+		arg.RequestID,
+		arg.Kind,
+		arg.AskedBy,
+		arg.AskedAt,
+	)
+	var i ReleaseAutomationAsk
+	err := row.Scan(
+		&i.RequestID,
+		&i.Kind,
+		&i.AskedBy,
+		&i.AskedAt,
 	)
 	return i, err
 }
