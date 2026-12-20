@@ -7,8 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -557,5 +559,76 @@ func TestOnReleaseProgressFiresWhenOwnImageBuildExits(t *testing.T) {
 	st, err = sb.Build(f.ctx, b)
 	if err != nil || st.State != checkout.ImageBuilt {
 		t.Fatalf("after wake = %+v %v", st, err)
+	}
+}
+
+func TestQABuildImageImportsPreviousReleaseCache(t *testing.T) {
+	cases := []struct {
+		name       string
+		releaseYML string
+		prevVer    string
+		wantCache  string
+	}{
+		{
+			name:       "previous published release",
+			releaseYML: "artifacts:\n  - { type: docker, name: qits/app-image }\n",
+			prevVer:    "2026.1220.145110",
+			wantCache:  "registry.qits.example.org/qits/app-image:2026.1220.145110",
+		},
+		{
+			name:       "latest tag",
+			releaseYML: "artifacts:\n  - { type: docker, name: qits/app-image, build: { latest: true } }\n",
+			wantCache:  "registry.qits.example.org/qits/app-image:latest",
+		},
+		{
+			name:       "no previous release",
+			releaseYML: "artifacts:\n  - { type: docker, name: qits/app-image }\n",
+			wantCache:  "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tgt := ownPipeline(t, f)
+			dir := fakeBuilder(t, tgt, false, 0)
+			f.repo.Commit("main", ".config/qits/release.yml", tc.releaseYML)
+			f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
+  - name: build image
+    memory: 4000
+    buildkit: true
+    script: 'echo unused'
+`)
+			f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
+			r, _ := f.folded()
+			if tc.prevVer != "" {
+				gv := "v0." + tc.prevVer
+				prev, err := f.q.InsertRelease(f.ctx, store.InsertReleaseParams{
+					RequestID: r.ID, FoldSha: strings.Repeat("e", 40), Mode: "LIVE",
+					Stage: requests.StageFinalized, Version: tc.prevVer, GoVersion: &gv,
+					Tag: tc.prevVer, Plan: []byte("{}"), CreatedAt: time.Now().UTC(),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.s.DB.Exec(f.ctx, "update release_release set publish_state = 'PASSED', tagged_at = now() - interval '1 hour' where id = $1", prev.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+			args := builds(t, dir, "args")
+			if len(args) != 1 {
+				t.Fatalf("%d builds, want 1", len(args))
+			}
+			if tc.wantCache == "" {
+				if strings.Contains(args[0], "--import-cache") {
+					t.Fatalf("unexpected --import-cache in buildctl args:\n%s", args[0])
+				}
+				return
+			}
+			want := "type=registry,ref=" + tc.wantCache
+			if !strings.Contains(args[0], want) {
+				t.Fatalf("buildctl was not given %q:\n%s", want, args[0])
+			}
+		})
 	}
 }

@@ -386,6 +386,33 @@ func (s *Service) waitChanged(ctx context.Context, run store.ReleaseStepRun, why
 	return true, s.saveStep(ctx, run)
 }
 
+// qaImageCacheFrom returns the registry image ref whose inline layer cache a
+// QA "build image" step should import, or "" when there is no unambiguous ref.
+// It never fails or blocks QA: a missing cache only makes the build slower.
+func (s *Service) qaImageCacheFrom(ctx context.Context, r store.ReleaseRequest, sha string) string {
+	host := "registry.qits." + s.Platform.Domain
+	if r.RepoName != nil && *r.RepoName == "qits-build-images-oci" {
+		return host + "/qits/build-images/release-tools:latest"
+	}
+	decls, err := s.imageDecls(ctx, r.RepoID, sha)
+	if err != nil || len(decls) != 1 {
+		return ""
+	}
+	for name, decl := range decls {
+		if name == "" {
+			return ""
+		}
+		if decl.Build != nil && decl.Build.Latest {
+			return host + "/" + name + ":latest"
+		}
+		prev, err := s.previousVersion(ctx, r.RepoID, "")
+		if err == nil && prev != "" {
+			return host + "/" + name + ":" + prev
+		}
+	}
+	return ""
+}
+
 // ask asks qits-system for run's lease under ownerRef; it is asked again
 // under the same ownerRef until an answer says where it stands, so a lease
 // whose answer was lost is found, not made twice.
@@ -444,6 +471,9 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	l, err := s.lease(r, v, *w, run, step, ownerRef)
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
+	}
+	if l.ImageBuild != nil && step.Name == "build image" && l.ImageBuild.CacheFrom == "" && s.Platform.Domain != "" {
+		l.ImageBuild.CacheFrom = s.qaImageCacheFrom(ctx, r, run.Sha)
 	}
 	if l.Priority, err = s.rank(ctx, r.ID); err != nil {
 		return err
