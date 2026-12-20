@@ -1387,6 +1387,34 @@
       ]
     },
     {
+      "name": "a release request not yet asked for a memory limit",
+      "slug": "a-release-request-not-yet-asked-for-a-memory-limit",
+      "params": {
+        "foldSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "rerunReleaseRequestAutomation",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/memory-limit/runs",
+          "status": 202,
+          "file": "a-release-request-not-yet-asked-for-a-memory-limit/rerunReleaseRequestAutomation.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "no release request with the given id",
       "slug": "no-release-request-with-the-given-id",
       "params": {

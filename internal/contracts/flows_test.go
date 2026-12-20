@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -35,7 +36,12 @@ const (
 	stateBump     = "a release request carrying a dependency bump"
 	// The branch a dependency bump pushed, not asked for yet: the state of
 	// qits-maintenance's ask, with its priority and changes (qits-3875).
-	stateBumpBranch   = "a repository with a dependency bump to release"
+	stateBumpBranch = "a repository with a dependency bump to release"
+	// A folded request nobody has asked for a memory limit yet: the state of
+	// qits-maintenance's ask for the memory-limit kind (qits-3831).
+	stateMemoryLimit = "a release request not yet asked for a memory limit"
+	// memoryLimitID is the memory-limit automation of that request's fold.
+	memoryLimitID     = "00000000-0000-4000-8000-000000000022"
 	bumpBranch        = "maintenance/bump-qits-integrations"
 	stateMissing      = "no release request with the given id"
 	stateNoDelivery   = "a branch with no delivery"
@@ -107,6 +113,14 @@ func (s *states) flows() map[string]func() params {
 			s.exec(`insert into release_automation_fold (request_id, sha, automation_only, decided_at) values ($1, $2, false, $3)`, id, sha, at)
 			s.exec(`insert into release_automation (id, request_id, sha, kind, state, detail, trigger, created_at, updated_at)
 				values ($1, $2, $3, 'cli-tapes', 'FAILED', 'The tapes differ from the recorded ones.', 'FOLD', $4, $4)`, automationID, id, sha, at)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "foldSha": sha}
+		},
+		stateMemoryLimit: func() params {
+			id, sha := s.opened(branchA)
+			s.exec(`insert into release_automation_fold (request_id, sha, automation_only, decided_at) values ($1, $2, false, $3)`, id, sha, at)
+			s.exec(`insert into release_automation (id, request_id, sha, kind, state, detail, trigger, created_at, updated_at)
+				values ($1, $2, $3, $4, $5, $6, 'FOLD', $7, $7)`,
+				memoryLimitID, id, sha, automations.MemoryLimitKind, automations.NotApplicable, automations.MemoryLimitUnasked, at)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "foldSha": sha}
 		},
 		stateBumpBranch: func() params {
