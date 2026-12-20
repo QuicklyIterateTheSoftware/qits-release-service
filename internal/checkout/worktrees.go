@@ -348,8 +348,13 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 		return err
 	}
 	s.worktreeChanged(ctx, w)
-	if s.OnWorktreeSettled != nil && (w.State == Ready || w.State == Failed) {
-		s.OnWorktreeSettled()
+	if w.State == Ready || w.State == Failed {
+		if s.OnWorktreeSettled != nil {
+			s.OnWorktreeSettled()
+		}
+		if w.Kind == KindRelease || w.Kind == KindReleaseCommit {
+			s.releaseProgress()
+		}
 	}
 	return nil
 }
@@ -482,8 +487,13 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 		return err
 	}
 	s.worktreeChanged(ctx, w)
-	if s.OnWorktreeSettled != nil && (w.State == Ready || w.State == Failed) {
-		s.OnWorktreeSettled()
+	if w.State == Ready || w.State == Failed {
+		if s.OnWorktreeSettled != nil {
+			s.OnWorktreeSettled()
+		}
+		if w.Kind == KindRelease || w.Kind == KindReleaseCommit {
+			s.releaseProgress()
+		}
 	}
 	return nil
 }

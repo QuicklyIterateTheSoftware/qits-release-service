@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -434,5 +435,83 @@ func TestAFailedReleaseCommitStep(t *testing.T) {
 				t.Fatalf("%s %s", got.State, text(got.Detail))
 			}
 		})
+	}
+}
+
+type countingPublish struct {
+	state, detail string
+	calls         int
+}
+
+func (p *countingPublish) Publish(context.Context, store.ReleaseRequest, store.ReleaseRelease, release.Plan) (requests.PublishOutcome, error) {
+	p.calls++
+	return requests.PublishOutcome{State: p.state, Detail: p.detail}, nil
+}
+
+// Active release-commit and publish work must not sit behind the 30s
+// releaseRetry due_at backoff: drive stops cleanly after one ask without
+// setting due_at, and the next ReleasePass advances immediately when the
+// underlying step/image completes (no forceDue required), while error/blocked
+// states still retain due_at backoff.
+func TestActivePublishAndCommitHaveNoRetryWait(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: maven, name: eu.wohlben.qits:a }\n")
+	c := &committer{s: s, state: requests.PhasePending, says: "The release commit step is queued."}
+	p := &countingPublish{state: requests.PhasePending, detail: "image building"}
+	s.Committer, s.Publish = c, p
+	v := toReady(t, s, gh)
+
+	var due *time.Time
+	if err := s.DB.QueryRow(ctx, `select due_at from release_release where request_id = $1`, v.ID).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due != nil {
+		t.Fatalf("StageCutting pending set due_at = %v, want nil", *due)
+	}
+	if c.asked != 1 {
+		t.Fatalf("CommitRelease called %d times on first pass, want 1", c.asked)
+	}
+
+	// Commit step finishes: next ReleasePass tags and enters PUBLISHING immediately (no forceDue).
+	c.state, c.write = requests.PhasePassed, true
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if got.State != requests.Released || got.Release.Stage != requests.StagePublishing {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	if p.calls != 1 {
+		t.Fatalf("Publish called %d times on TAGGED->PUBLISHING pass, want 1", p.calls)
+	}
+	if err := s.DB.QueryRow(ctx, `select due_at from release_release where request_id = $1`, v.ID).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due != nil {
+		t.Fatalf("StagePublishing PhasePending set due_at = %v, want nil", *due)
+	}
+
+	// Blocked publish still sets due_at backoff.
+	p.state, p.detail = requests.PhaseBlocked, "blocked"
+	pass(t, s)
+	if err := s.DB.QueryRow(ctx, `select due_at from release_release where request_id = $1`, v.ID).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due == nil {
+		t.Fatal("PhaseBlocked cleared due_at, want retry backoff")
+	}
+
+	// Resuming to PhasePending clears due_at, and passing then finalizes without forceDue.
+	forceDue(t, s, v.ID)
+	p.state, p.detail = requests.PhasePending, "image building again"
+	pass(t, s)
+	if err := s.DB.QueryRow(ctx, `select due_at from release_release where request_id = $1`, v.ID).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due != nil {
+		t.Fatalf("resumed PhasePending kept due_at = %v, want nil", *due)
+	}
+	p.state, p.detail = requests.PhasePassed, "published"
+	pass(t, s)
+	if got = get(t, s, v.ID); got.State != requests.Finalized {
+		t.Fatalf("after PhasePassed without forceDue: %s %+v", got.State, got.Release)
 	}
 }

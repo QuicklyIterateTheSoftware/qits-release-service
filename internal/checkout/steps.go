@@ -297,7 +297,14 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		case state == ImageFailed:
 			return false, s.finish(ctx, run, StepSkipped, "Skipped: nothing of the version is published, as "+why+".")
 		case state != "" && state != ImageBuilt:
-			return true, s.wait(ctx, run, clip(imageWaitNote+why))
+			changed, err := s.waitChanged(ctx, run, clip(imageWaitNote+why))
+			if err == nil && changed {
+				// All steps before publish artifacts have finished and the
+				// step is now held for the release's images: wake ReleasePass
+				// so image builds start at once.
+				s.releaseProgress()
+			}
+			return true, err
 		}
 	}
 	if step.Owner == dsl.OwnerPlatform && (step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts) {
@@ -366,11 +373,17 @@ const imageWaitNote = "Waiting for the release's images before publishing: "
 
 // wait keeps run queued, saying why.
 func (s *Service) wait(ctx context.Context, run store.ReleaseStepRun, why string) error {
+	_, err := s.waitChanged(ctx, run, why)
+	return err
+}
+
+// waitChanged keeps run queued, saying why, and reports whether its detail changed.
+func (s *Service) waitChanged(ctx context.Context, run store.ReleaseStepRun, why string) (bool, error) {
 	if run.Detail != nil && *run.Detail == why {
-		return nil
+		return false, nil
 	}
 	run.Detail = &why
-	return s.saveStep(ctx, run)
+	return true, s.saveStep(ctx, run)
 }
 
 // ask asks qits-system for run's lease under ownerRef; it is asked again

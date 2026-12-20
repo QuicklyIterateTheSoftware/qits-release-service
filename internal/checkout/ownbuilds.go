@@ -635,6 +635,26 @@ func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
 	return err != nil || b.State == ImageBuilding && b.LeaseID != nil && *b.LeaseID == ref
 }
 
+// tryPendingImages tries any release image's own build waiting in pending
+// (for example while its container starts or grows memory), so a container
+// lease wake starts it in checkout's pass without waiting for ReleasePass.
+func (p *pipeline) tryPendingImages(ctx context.Context) error {
+	p.mu.Lock()
+	var waits []system.StepLease
+	for ref, l := range p.pending {
+		if imageRunRefRule.MatchString(ref) {
+			waits = append(waits, l)
+		}
+	}
+	p.mu.Unlock()
+	for _, l := range waits {
+		if _, err := p.try(ctx, l); err != nil && ctx.Err() != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // OwnBuildScript is the command of an own build, run by bash in the
 // request's container with the variables above. It never splices a value
 // into its text. It exits OwnBuildUnavailable, having built nothing, when

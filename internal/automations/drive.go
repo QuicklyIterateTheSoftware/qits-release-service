@@ -50,7 +50,11 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 			}
 			return s.update(ctx, a, Waiting, EmptyFoldDetail, nil, nil, nil)
 		}
-		return s.update(ctx, a, Requested, "the source automations are fresh; owed a run at this fold", nil, nil, nil)
+		if err := s.update(ctx, a, Requested, "the source automations are fresh; owed a run at this fold", nil, nil, nil); err != nil {
+			return err
+		}
+		s.Kick()
+		return nil
 	case Requested:
 		return s.start(ctx, a, r)
 	case Running:
@@ -229,6 +233,9 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	}
 	if row.State != a.State || a.Detail == nil || *a.Detail != detail {
 		s.changed(ctx, row)
+	}
+	if row.State != a.State && (row.State == Fresh || row.State == Failed) {
+		s.settled()
 	}
 	return nil
 }

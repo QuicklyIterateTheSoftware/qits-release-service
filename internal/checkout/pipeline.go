@@ -1114,6 +1114,9 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 		place = job.Place
 	}
 	if place == PlacePreparer {
+		if text(run.TargetID) == "" {
+			return "", nil
+		}
 		c, err := p.t.Preparer(ctx, text(run.TargetID))
 		return c.ID, err
 	}

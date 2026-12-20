@@ -277,8 +277,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	au.Events = co.Events
 	// A request change kicks the standing checkout and automations: a new
 	// request gets its volume, a new fold moves its worktrees and decides its
-	// automations, at once.
+	// automations, at once. Conversely, checkout kicks requests when release
+	// work progresses, and automations kick checkout when a fold's preruns settle.
 	co.OnWorktreeSettled = au.Kick
+	co.OnReleaseProgress = rr.Kick
+	au.OnSettled = co.Kick
 	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log}
 	go bus.Run(ctx)
 	go events.Watch(ctx, events.WatchOptions{
@@ -290,6 +293,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 			co.Kick()
 			au.Kick()
 		},
+		OnReleaseWake: rr.Kick,
 	})
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)

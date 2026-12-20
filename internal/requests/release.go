@@ -210,7 +210,10 @@ func (s *Service) drive(ctx context.Context, requestID, fold string) error {
 		if err != nil {
 			return err
 		}
-		if next.Stage == rel.Stage && next.Attempts == rel.Attempts || next.Stage == StageFailed || next.DueAt != nil && next.DueAt.After(now()) {
+		if next.Stage == rel.Stage && next.Attempts == rel.Attempts || next.Stage == StageFailed ||
+			next.Stage == StageCutting && next.TaggingSha == nil && text(next.Detail) != "" ||
+			next.Stage == StagePublishing && text(next.PublishState) == PhasePending ||
+			next.DueAt != nil && next.DueAt.After(now()) {
 			return nil
 		}
 		rel = next
@@ -470,6 +473,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
 	var stop *halt
 	var wait string
+	var commitWait string
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, why, err := s.checked(ctx, q, &rel, mainHead)
 		if err != nil || why != "" || rel.Stage == StageSuperseded {
@@ -488,7 +492,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 		}
 		commit, why, again, waits := s.commit(ctx, cur, rel, p)
 		if waits != "" {
-			wait = waits
+			commitWait = waits
 			return nil
 		}
 		if why != "" {
@@ -506,6 +510,8 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 		return false, s.failRelease(ctx, rel, *stop)
 	case wait != "":
 		return false, s.waitRelease(ctx, rel, wait)
+	case commitWait != "":
+		return false, s.pendingRelease(ctx, rel, commitWait)
 	}
 	var box outbox
 	released := false
@@ -1287,7 +1293,9 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		}
 	}
 	wasFailed := text(rel.PublishState) == PhaseFailed
-	rel.PublishState, rel.PublishDetail = &out.State, ptr(clip(out.Detail))
+	prevState, prevDetail, prevDueAt := rel.PublishState, rel.PublishDetail, rel.DueAt
+	detail := clip(out.Detail)
+	rel.PublishState, rel.PublishDetail = &out.State, ptr(detail)
 	switch out.State {
 	case PhasePassed:
 		if taggedFailed(r) {
@@ -1348,7 +1356,12 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 				return err
 			}
 		}
-		rel.Stage, rel.DueAt = StagePublishing, ptr(now().Add(releaseRetry))
+		// Active publishing work (release steps and image builds) is woken on
+		// completion, not gated behind an error-retry backoff (due_at).
+		if from == StagePublishing && !wasFailed && prevDueAt == nil && text(prevState) == out.State && text(prevDetail) == detail {
+			return nil
+		}
+		rel.Stage, rel.DueAt = StagePublishing, nil
 	}
 	return s.saveRelease(ctx, s.queries(), from, rel)
 }
@@ -1582,6 +1595,19 @@ func (s *Service) deleteConsumedSources(ctx context.Context, r store.ReleaseRequ
 func (s *Service) waitRelease(ctx context.Context, rel store.ReleaseRelease, why string) error {
 	from := rel.Stage
 	rel.Detail, rel.DueAt = ptr(clip(why)), ptr(now().Add(releaseRetry))
+	return s.saveRelease(ctx, s.queries(), from, rel)
+}
+
+// pendingRelease records why a release is actively in progress (for example its
+// release commit step running) without setting an error-retry due_at backoff,
+// so completion wakes advance it at once.
+func (s *Service) pendingRelease(ctx context.Context, rel store.ReleaseRelease, why string) error {
+	detail := clip(why)
+	if text(rel.Detail) == detail && rel.DueAt == nil {
+		return nil
+	}
+	from := rel.Stage
+	rel.Detail, rel.DueAt = ptr(detail), nil
 	return s.saveRelease(ctx, s.queries(), from, rel)
 }
 

@@ -212,6 +212,11 @@ type Service struct {
 	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED
 	// so the automations loop wakes without waiting for its next tick.
 	OnWorktreeSettled func()
+	// OnReleaseProgress, when set, is called when release-phase work progresses
+	// (a RELEASE or RELEASE_COMMIT worktree settles, publish artifacts enters its
+	// image hold, or an own-container image build exits) so requests.ReleasePass
+	// wakes at once instead of waiting for FoldInterval.
+	OnReleaseProgress func()
 
 	mu    sync.Mutex
 	pipe  *pipeline
@@ -287,7 +292,11 @@ func (s *Service) Pass(ctx context.Context) error {
 		defer s.pipe.endPass()
 		phases = append(phases, s.pipe.prune, s.pipe.syncPreparer, s.pipe.readStates)
 	}
-	phases = append(phases, s.steps, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.steps)
+	if s.pipe != nil {
+		phases = append(phases, s.pipe.tryPendingImages)
+	}
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
@@ -371,6 +380,12 @@ func (s *Service) Kick() {
 func (s *Service) kicks() chan struct{} {
 	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
 	return s.kick
+}
+
+func (s *Service) releaseProgress() {
+	if s.OnReleaseProgress != nil {
+		s.OnReleaseProgress()
+	}
 }
 
 // orphanAge is how old a token of this service's must be before the sweep

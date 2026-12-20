@@ -128,9 +128,19 @@ type Service struct {
 	Registries func() (registry string)
 	// Events publishes each row's change (ReleaseRequestAutomationChanged).
 	Events *events.Publisher
+	// OnSettled, when set, is called when an automation settles (FRESH or FAILED)
+	// or a fold is decided with no owed automations, so checkout unblocks gated
+	// build steps without waiting for StepInterval.
+	OnSettled func()
 
 	kick chan struct{}
 	once sync.Once
+}
+
+func (s *Service) settled() {
+	if s.OnSettled != nil {
+		s.OnSettled()
+	}
 }
 
 // changed publishes a's row as it now stands, its detail redacted.
@@ -351,8 +361,15 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	}); err != nil {
 		return err
 	}
+	owed := false
 	for _, a := range written {
 		s.changed(ctx, a)
+		if a.State == Requested || a.State == Waiting || a.State == Running {
+			owed = true
+		}
+	}
+	if len(written) > 0 && !owed {
+		s.settled()
 	}
 	for _, a := range ended {
 		s.changed(ctx, a)

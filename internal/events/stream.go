@@ -39,7 +39,11 @@ type WatchOptions struct {
 	Names []string
 	// OnWake is called whenever a matching event arrives.
 	OnWake func()
-	Logger *slog.Logger
+	// OnReleaseWake, when set, is called when a lease event can advance
+	// release-phase work directly (a shared-builder IMAGE_BUILD lease change,
+	// or a RELEASE container lease reaching a terminal state).
+	OnReleaseWake func()
+	Logger        *slog.Logger
 	// PingInterval keeps idle streams alive across IPVS/VIP timeouts. Default 30s.
 	PingInterval time.Duration
 	// InitialBackoff and MaxBackoff bound reconnect pauses. Defaults 1s and 30s.
@@ -52,8 +56,10 @@ type streamFrame struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-type ownerPayload struct {
+type wakePayload struct {
 	OwnerApp string `json:"ownerApp"`
+	SlotType string `json:"slotType"`
+	State    string `json:"state"`
 }
 
 // Watch keeps a live WebSocket open to qits-events' /events/stream and invokes
@@ -100,7 +106,7 @@ func Watch(ctx context.Context, opts WatchOptions) {
 	backoff := initialBackoff
 	for ctx.Err() == nil {
 		connectedAt := time.Now()
-		err := watchOnce(ctx, wsURL, names, opts.OwnerApp, opts.Tokens, opts.OnWake, pingEvery)
+		err := watchOnce(ctx, wsURL, names, opts.OwnerApp, opts.Tokens, opts.OnWake, opts.OnReleaseWake, pingEvery)
 		if ctx.Err() != nil {
 			return
 		}
@@ -117,7 +123,7 @@ func Watch(ctx context.Context, opts WatchOptions) {
 	}
 }
 
-func watchOnce(ctx context.Context, wsURL string, names []string, ownerApp string, tokens TokenSource, onWake func(), pingEvery time.Duration) error {
+func watchOnce(ctx context.Context, wsURL string, names []string, ownerApp string, tokens TokenSource, onWake, onReleaseWake func(), pingEvery time.Duration) error {
 	headers := http.Header{}
 	if tokens != nil {
 		tok, err := tokens.Token(ctx)
@@ -178,19 +184,36 @@ func watchOnce(ctx context.Context, wsURL string, names []string, ownerApp strin
 		if err := json.Unmarshal(data, &frame); err != nil {
 			continue
 		}
-		if ownerApp != "" && len(frame.Payload) > 0 {
+		var p wakePayload
+		if len(frame.Payload) > 0 {
 			raw := frame.Payload
 			var asString string
 			if json.Unmarshal(raw, &asString) == nil {
 				raw = []byte(asString)
 			}
-			var p ownerPayload
-			if json.Unmarshal(raw, &p) == nil && p.OwnerApp != "" && p.OwnerApp != ownerApp {
+			_ = json.Unmarshal(raw, &p)
+			if ownerApp != "" && p.OwnerApp != "" && p.OwnerApp != ownerApp {
 				continue
 			}
 		}
 		onWake()
+		if onReleaseWake != nil && frame.Name == NameTargetLeaseChanged && shouldWakeRelease(p) {
+			onReleaseWake()
+		}
 	}
+}
+
+func shouldWakeRelease(p wakePayload) bool {
+	if p.SlotType == "IMAGE_BUILD" {
+		return true
+	}
+	if p.SlotType == "RELEASE" {
+		switch p.State {
+		case "EXITED", "FAILED", "ENDED":
+			return true
+		}
+	}
+	return false
 }
 
 func streamURL(base string) string {

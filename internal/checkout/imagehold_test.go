@@ -279,3 +279,34 @@ func TestAFailedSbomExportDoesNotHoldThePublishStep(t *testing.T) {
 		t.Fatalf("%d image leases, want the push and the export", n)
 	}
 }
+
+// OnReleaseProgress wakes requests.ReleasePass as soon as publish artifacts
+// enters its image hold (all pre-image steps done) and again when the release
+// worktree settles, without waiting for FoldInterval.
+func TestOnReleaseProgressFiresOnImageHoldAndReleaseSettle(t *testing.T) {
+	f := newFixture(t)
+	wakes := 0
+	f.s.OnReleaseProgress = func() { wakes++ }
+	r, rel := imageAndPackageRelease(t, f)
+	id := f.untilImageLease(r, rel, "")
+	f.assertHeld(r)
+	if wakes == 0 {
+		t.Fatal("OnReleaseProgress did not fire when publish artifacts entered image hold")
+	}
+	afterHold := wakes
+	for range 3 {
+		f.pass()
+	}
+	if wakes != afterHold {
+		t.Fatalf("OnReleaseProgress fired %d extra times while hold detail was unchanged", wakes-afterHold)
+	}
+	code0 := 0
+	f.sys.set(id, system.Exited, &code0, false)
+	out := f.publishUntil(r, rel)
+	if out.State != requests.PhasePassed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	if wakes <= afterHold {
+		t.Fatal("OnReleaseProgress did not fire when the release worktree settled")
+	}
+}

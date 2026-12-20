@@ -467,3 +467,32 @@ func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *
 		})
 	}
 }
+
+// When an own-container release image build (imgr-*) exits, checkout's
+// readStates notices it on the TargetExecChanged pass and fires
+// OnReleaseProgress so ReleasePass advances to the next image or publish step
+// immediately instead of waiting for FoldInterval.
+func TestOnReleaseProgressFiresWhenOwnImageBuildExits(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	fakeBuilder(t, tgt, false, 0)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
+	b := ownImage(f, r)
+	b.Target, b.OutputDir = "sbom", "out/sbom"
+	st, err := sb.Build(f.ctx, b)
+	if err != nil || st.State != checkout.ImageBuilding {
+		t.Fatalf("start = %+v %v", st, err)
+	}
+	wakes := 0
+	f.s.OnReleaseProgress = func() { wakes++ }
+	f.until("checkout sees the own image build exit and wakes ReleasePass", func() bool {
+		return wakes > 0
+	})
+	st, err = sb.Build(f.ctx, b)
+	if err != nil || st.State != checkout.ImageBuilt {
+		t.Fatalf("after wake = %+v %v", st, err)
+	}
+}

@@ -85,3 +85,63 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 		t.Fatalf("subscribe = %v", sub.Subscribe)
 	}
 }
+
+func TestWatchReleaseWakeFiltersRelevantLeaseEvents(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			return
+		}
+		// Should wake OnWake only, not OnReleaseWake.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-release","state":"EXITED"}}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-release","slotType":"RELEASE","state":"RUNNING"}}`))
+		// Should wake both OnWake and OnReleaseWake.
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-release","slotType":"IMAGE_BUILD","state":"EXITED"}}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-release","slotType":"RELEASE","state":"FAILED"}}`))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	woke := make(chan struct{}, 8)
+	relWoke := make(chan struct{}, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Watch(ctx, WatchOptions{
+			EventsURL:      srv.URL,
+			Tokens:         staticToken("tok-123"),
+			OwnerApp:       "qits-release",
+			InitialBackoff: 50 * time.Millisecond,
+			OnWake:         func() { woke <- struct{}{} },
+			OnReleaseWake:  func() { relWoke <- struct{}{} },
+		})
+	}()
+
+	for range 4 {
+		select {
+		case <-woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("OnWake did not fire for all 4 events")
+		}
+	}
+	for range 2 {
+		select {
+		case <-relWoke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("OnReleaseWake did not fire for IMAGE_BUILD and terminal RELEASE lease events")
+		}
+	}
+	select {
+	case <-relWoke:
+		t.Fatal("OnReleaseWake fired more than twice")
+	case <-time.After(150 * time.Millisecond):
+	}
+	cancel()
+	<-done
+}

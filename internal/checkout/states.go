@@ -115,6 +115,7 @@ func (p *pipeline) readStates(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var imageCmds []command
 	for _, row := range rows {
 		if row.ContainerID == nil {
 			continue
@@ -125,7 +126,14 @@ func (p *pipeline) readStates(ctx context.Context) error {
 		}
 		for _, b := range builds {
 			if b.LeaseID != nil && imageRunRefRule.MatchString(*b.LeaseID) {
+				p.mu.Lock()
+				_, waits := p.pending[*b.LeaseID]
+				p.mu.Unlock()
+				if waits {
+					continue
+				}
 				add(*row.ContainerID, *b.LeaseID)
+				imageCmds = append(imageCmds, command{*row.ContainerID, *b.LeaseID})
 			}
 		}
 	}
@@ -142,6 +150,20 @@ func (p *pipeline) readStates(ctx context.Context) error {
 		}()
 	}
 	wg.Wait()
+	if len(imageCmds) > 0 {
+		ended := false
+		p.mu.Lock()
+		for _, c := range imageCmds {
+			if r, ok := p.states[stateKey(c.container, c.ref)]; ok && (r.gone || r.e.State != target.ExecRunning) {
+				ended = true
+				break
+			}
+		}
+		p.mu.Unlock()
+		if ended {
+			p.s.releaseProgress()
+		}
+	}
 	return nil
 }
 
