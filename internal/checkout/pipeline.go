@@ -159,13 +159,26 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 // StartStep starts a step's command, or holds it until it can start.
 // An IMAGE_BUILD lease runs in the request's container with BuildKit of its
 // own (qits-3959), and on the node's shared builder, a platform-owned lease
-// on qits-system (qits-3379), only where the container has none.
+// on qits-system (qits-3379), only where the container has none. A
+// preparer command that names no target (a release image's push,
+// qits-4259) runs in the preparer of the target that holds its request's
+// volume.
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	if l.ImageBuild != nil {
 		return p.startOwn(ctx, l)
 	}
 	if err := credentialInContainer(l); err != nil {
 		return system.Lease{}, err
+	}
+	if l.Place == PlacePreparer && l.TargetID == "" && l.WorkKey != "" {
+		v, err := p.s.queries().GetVolumeByWorkKey(ctx, l.WorkKey)
+		if err != nil {
+			return system.Lease{}, err
+		}
+		if v.TargetID == nil {
+			return system.Lease{}, fmt.Errorf("the volume %s is on no target yet", l.WorkKey)
+		}
+		l.TargetID = *v.TargetID
 	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
@@ -174,27 +187,18 @@ func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Le
 }
 
 // credentialEnv are the variables that carry a platform credential: the
-// step's token and its subject, and the sign step's keystore and password
-// (secretEnv).
-var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT"}, secretEnv...)
-
-// imageBuildEnv are the credentials of a release image's own build
-// (qits-3959, ownBuildLease): its registry push auth and the token that
-// fetches its git context. Only that build may carry them into a request's
-// container, and no other command.
-//
-// This exemption is an open question of qits-4249 (its @desk comment of
-// 2026-12-20): owner decision (a) on qits-3601 keeps request containers
-// secret-free, which this build is not while it runs. Until it is decided
-// (push from the preparer, the shared builder for every pushing build, or
-// a known exception), the build keeps working as it does, so releases do.
-var imageBuildEnv = []string{RegistryAuthEnv, GitTokenEnv}
+// step's token and its subject, the sign step's keystore and password
+// (secretEnv), and an image build's registry auth and git token. No
+// command in a request's container carries one, an image build neither
+// (qits-4259): an own build is given none (ownBuildLease), and the preparer
+// pushes a release image (ImagePushScript).
+var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", RegistryAuthEnv, GitTokenEnv}, secretEnv...)
 
 // credentialInContainer refuses, CREDENTIAL_IN_CONTAINER, a command bound
 // for a request's container (any place but the preparer) that carries a
 // platform credential (qits-4249, owner decision (a) on qits-3601): one of
 // credentialEnv in its environment, or secret files the runner would
-// write. A release image's own build alone may carry imageBuildEnv.
+// write.
 func credentialInContainer(l system.StepLease) error {
 	if l.Place == PlacePreparer {
 		return nil
@@ -203,13 +207,6 @@ func credentialInContainer(l system.StepLease) error {
 	for _, k := range credentialEnv {
 		if _, has := l.Env[k]; has {
 			refused = true
-		}
-	}
-	if l.Env["QITS_RELEASE_STEP"] != OwnBuildScript {
-		for _, k := range imageBuildEnv {
-			if _, has := l.Env[k]; has {
-				refused = true
-			}
 		}
 	}
 	if refused {
@@ -846,16 +843,17 @@ func (p *pipeline) prune(ctx context.Context) error {
 	type command struct{ container, ref string }
 	var gone []command
 	seen := map[string]bool{}
-	// A release image's own build is held while its build is (ownHeld).
+	// A release image's own build, and its push, is held while its build
+	// is (ownHeld).
 	p.mu.Lock()
 	var images []string
 	for ref := range p.pending {
-		if imageRunRefRule.MatchString(ref) {
+		if _, image := imageCommandOwner(ref); image {
 			images = append(images, ref)
 		}
 	}
 	for ref := range p.started {
-		if imageRunRefRule.MatchString(ref) {
+		if _, image := imageCommandOwner(ref); image {
 			images = append(images, ref)
 		}
 	}
@@ -1088,7 +1086,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	if ok {
 		return cid, nil
 	}
-	if imageRunRefRule.MatchString(ref) {
+	if _, image := imageCommandOwner(ref); image {
 		return p.ownWhere(ctx, ref)
 	}
 	m := stepOwnerRef.FindStringSubmatch(ref)

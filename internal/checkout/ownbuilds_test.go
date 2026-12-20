@@ -26,7 +26,12 @@ const fakeDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 // config it was given in dir, runs out of heap once while a file oom-once is
 // in dir, moves a file memory-once in dir over its cgroup's memory.current
 // once it built, waits until FAKE_WAIT builds started at once when that is set, or
-// while a file hold is in dir, writes what an export writes and the metadata of a push.
+// while a file hold is in dir, writes what an export writes, an OCI image layout
+// where it is asked for one (qits-4259), and the metadata of the image. Its
+// skopeo records its arguments, its environment, the auth file and the
+// layout it pushes, waits while a file push-hold is in dir, fails while a
+// file push-fails is in dir, and answers
+// the digest in push-digest in dir, else fakeDigest.
 func fakeBuilder(t *testing.T, tgt *targettest.Fake, noBuilder bool, wait int) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -46,11 +51,14 @@ printf '%s\n' "$@" > "$FAKE_BUILDS/args.$id"
 if [ -e "$FAKE_BUILDS/oom-once" ]; then rm "$FAKE_BUILDS/oom-once"; echo 'java.lang.OutOfMemoryError: Java heap space'; exit 1; fi
 env > "$FAKE_BUILDS/env.$id"
 cp "$DOCKER_CONFIG/config.json" "$FAKE_BUILDS/config.$id"
-meta='' dest=''
+meta='' dest='' layout=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --metadata-file) meta=$2; shift ;;
-    --output) case "$2" in type=local,dest=*) dest=${2#type=local,dest=} ;; esac; shift ;;
+    --output) case "$2" in
+        type=local,dest=*) dest=${2#type=local,dest=} ;;
+        type=oci,dest=*) layout=${2#type=oci,dest=}; layout=${layout%%,*} ;;
+      esac; shift ;;
   esac
   shift
 done
@@ -68,8 +76,34 @@ if [ -e "$FAKE_BUILDS/hold" ]; then
 fi
 if [ -e "$FAKE_BUILDS/memory-once" ]; then mv "$FAKE_BUILDS/memory-once" "$QITS_MEMORY_CGROUP/memory.current"; fi
 if [ -n "$dest" ]; then mkdir -p "$dest"; echo '{"sbom":true}' > "$dest/sbom.json"; fi
+if [ -n "$layout" ]; then
+  mkdir -p "$layout/blobs/sha256"
+  echo '{"imageLayoutVersion":"1.0.0"}' > "$layout/oci-layout"
+  echo '{"schemaVersion":2,"manifests":[]}' > "$layout/index.json"
+  echo 'a layer' > "$layout/blobs/sha256/0123"
+fi
 printf '{"containerimage.digest": "%s"}' "` + fakeDigest + `" > "$meta"
 echo "fake: built"`,
+		"skopeo": `id=$$-$RANDOM
+printf '%s\n' "$@" > "$FAKE_BUILDS/skopeo-args.$id"
+env > "$FAKE_BUILDS/skopeo-env.$id"
+auth='' digestfile='' src=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dest-authfile) auth=$2; shift ;;
+    --digestfile) digestfile=$2; shift ;;
+    oci:*) src=${1#oci:} ;;
+  esac
+  shift
+done
+cp "$auth" "$FAKE_BUILDS/skopeo-auth.$id"
+(cd "$src" && find . | sort) > "$FAKE_BUILDS/skopeo-layout.$id"
+if [ -e "$FAKE_BUILDS/push-hold" ]; then
+  touch "$FAKE_BUILDS/push-started.$id"
+  while [ -e "$FAKE_BUILDS/push-hold" ]; do sleep 0.05; done
+fi
+if [ -e "$FAKE_BUILDS/push-fails" ]; then echo "fake: the registry is down"; exit 1; fi
+if [ -e "$FAKE_BUILDS/push-digest" ]; then cp "$FAKE_BUILDS/push-digest" "$digestfile"; else printf '%s' "` + fakeDigest + `" > "$digestfile"; fi`,
 	}
 	for name, body := range tools {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
@@ -232,12 +266,14 @@ func TestAContainerWithoutABuilderSendsItsBuildsToTheSharedBuilder(t *testing.T)
 	}
 }
 
-// qits-3959: a release image's own build pushes as the shared builder did —
-// its names, the inline cache, the cache of the release before — and answers
-// the digest it pushed. Its push token, commissioned for it alone, reaches
-// the command in its environment and nothing else does: not buildctl's
-// environment, only its docker config. It is deleted when the build ends.
-func TestAReleaseImagePushesFromTheRequestsContainerWithItsOwnToken(t *testing.T) {
+// qits-4259, criteria 1 and 2: a release image builds in its request's
+// container with no registry or git token, and exports itself to its
+// layout on the request's volume, with the inline cache and the cache of
+// the release before; the preparer pushes that layout to each of its names
+// with a push token of its own, taken as a file, and the build is BUILT
+// with the digest the build made and the push landed. No command in the
+// request's container carries the token, and none is live afterwards.
+func TestAReleaseImageBuildsWithoutATokenAndThePreparerPushesIt(t *testing.T) {
 	f := newFixture(t)
 	tgt := ownPipeline(t, f)
 	dir := fakeBuilder(t, tgt, false, 0)
@@ -246,8 +282,9 @@ func TestAReleaseImagePushesFromTheRequestsContainerWithItsOwnToken(t *testing.T
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
 	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
 	b := ownImage(f, r)
-	b.Tags = []string{"registry.qits." + f.s.Platform.Domain + "/qits/x:latest"}
-	b.CacheFrom, b.CacheInline = "registry.qits."+f.s.Platform.Domain+"/qits/x:0.9.0", true
+	host := "registry.qits." + f.s.Platform.Domain
+	b.Tags = []string{host + "/qits/x:latest"}
+	b.CacheFrom, b.CacheInline = host+"/qits/x:0.9.0", true
 	var st checkout.ImageState
 	f.until("the image is built", func() bool {
 		var err error
@@ -262,57 +299,83 @@ func TestAReleaseImagePushesFromTheRequestsContainerWithItsOwnToken(t *testing.T
 	if n := len(f.imageLeases()); n != 0 {
 		t.Fatalf("%d IMAGE_BUILD leases, want none", n)
 	}
+	owner := ownerRefOf(t, f)
 	args := builds(t, dir, "args")
 	if len(args) != 1 {
 		t.Fatalf("%d builds, want 1", len(args))
 	}
-	host := "registry.qits." + f.s.Platform.Domain
 	for _, want := range []string{
-		`type=image,"name=` + host + `/qits/x:` + relVersion + `,` + host + `/qits/x:latest",push=true`,
+		"type=oci,dest=", "/" + checkout.ImageLayout(owner) + ",tar=false",
 		"type=registry,ref=" + host + "/qits/x:0.9.0", "type=inline", "filename=Dockerfile", "dockerfile=docker",
 	} {
 		if !strings.Contains(args[0], want) {
 			t.Fatalf("buildctl was not given %q:\n%s", want, args[0])
 		}
 	}
+	if strings.Contains(args[0], "push=true") || strings.Contains(args[0], "type=image") {
+		t.Fatalf("the build in the request's container pushed:\n%s", args[0])
+	}
+	if cfg := builds(t, dir, "config")[0]; strings.TrimSpace(cfg) != "{}" {
+		t.Fatalf("buildctl's docker config is %s, want empty", cfg)
+	}
 	token := gitserver.Token
-	var ran *targettest.Ran
+	carries := func(v string) bool { return strings.Contains(v, token) || strings.Contains(v, b64("token:"+token)) }
+	var pushes []targettest.Ran
 	for _, x := range tgt.Ran() {
-		if strings.Contains(x.Script, checkout.OwnBuildScript) {
-			ran = &x
+		if strings.Contains(x.Script, checkout.ImagePushScript) {
+			pushes = append(pushes, x)
+			continue
 		}
-	}
-	if ran == nil {
-		t.Fatal("no own build ran")
-	}
-	secrets := 0
-	for k, v := range ran.Env {
-		if strings.Contains(v, token) || strings.Contains(v, b64("token:"+token)) {
-			if k != checkout.RegistryAuthEnv {
-				t.Fatalf("the push token is in %s, want only %s", k, checkout.RegistryAuthEnv)
+		if x.Preparer {
+			continue
+		}
+		for k, v := range x.Env {
+			if carries(v) || k == checkout.RegistryAuthEnv || k == checkout.GitTokenEnv || k == "QITS_TOKEN" {
+				t.Fatalf("a command in the request's container carries %s: %+v", k, x)
 			}
-			secrets++
 		}
-		if k == "QITS_TOKEN" || strings.Contains(k, "BEARER") {
-			t.Fatalf("a platform credential %s reached the build", k)
+		if x.SecretFiles {
+			t.Fatalf("a command in the request's container took secret files: %+v", x)
 		}
 	}
-	if secrets != 1 {
-		t.Fatalf("the push token is in %d variables, want 1", secrets)
+	if len(pushes) != 1 {
+		t.Fatalf("%d pushes ran, want 1", len(pushes))
 	}
-	env := builds(t, dir, "env")[0]
-	if strings.Contains(env, token) || strings.Contains(env, b64("token:"+token)) || strings.Contains(env, checkout.RegistryAuthEnv) {
-		t.Fatal("buildctl's environment carries the push token")
+	push := pushes[0]
+	if !push.Preparer || !push.SecretFiles || !carries(push.Env[checkout.RegistryAuthEnv]) {
+		t.Fatalf("the push did not run in the preparer with its token as a file: %+v", push)
 	}
-	if cfg := builds(t, dir, "config")[0]; !strings.Contains(cfg, b64("token:"+token)) || !strings.Contains(cfg, host) {
-		t.Fatalf("buildctl's docker config has no push token for %s: %s", host, cfg)
+	pushed := builds(t, dir, "skopeo-args")
+	if len(pushed) != 2 {
+		t.Fatalf("skopeo ran %d times, want once for each name", len(pushed))
+	}
+	all := strings.Join(pushed, "\n")
+	for _, want := range []string{"--preserve-digests", "docker://" + host + "/qits/x:" + relVersion, "docker://" + host + "/qits/x:latest"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("skopeo was not given %q:\n%s", want, all)
+		}
+	}
+	for _, auth := range builds(t, dir, "skopeo-auth") {
+		if !strings.Contains(auth, b64("token:"+token)) || !strings.Contains(auth, host) {
+			t.Fatalf("skopeo's auth file holds no push token for %s: %s", host, auth)
+		}
+	}
+	for _, env := range builds(t, dir, "skopeo-env") {
+		if carries(env) || strings.Contains(env, checkout.RegistryAuthEnv) {
+			t.Fatal("skopeo's environment carries the push token")
+		}
+	}
+	for _, layout := range builds(t, dir, "skopeo-layout") {
+		if !strings.Contains(layout, "./blobs/sha256/0123") || !strings.Contains(layout, "./index.json") {
+			t.Fatalf("skopeo pushed no copy of the build's layout:\n%s", layout)
+		}
 	}
 	if f.creds.liveCount() != 0 {
 		t.Fatalf("%d push tokens live after the build, want 0", f.creds.liveCount())
 	}
-	row, err := f.q.GetImageBuild(f.ctx, ownerRefOf(t, f))
-	if err == nil && (row.LeaseID == nil || !strings.HasPrefix(*row.LeaseID, "imgr-")) {
-		t.Fatalf("the stored build follows %v, want its own command", row.LeaseID)
+	row, err := f.q.GetImageBuild(f.ctx, owner)
+	if err != nil || row.LeaseID == nil || !strings.HasPrefix(*row.LeaseID, "imgp-") || row.Digest != fakeDigest {
+		t.Fatalf("the stored build is %+v %v, want BUILT by its push", row, err)
 	}
 }
 

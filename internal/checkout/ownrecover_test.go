@@ -137,8 +137,10 @@ func TestAnOwnBuildThatEndedWithoutAResultRunsAgainUnderANewID(t *testing.T) {
 	if len(runs) != 2 || runs[1].ExecID == first.ExecID || runs[1].ExecID != first.ExecID+"-2" {
 		t.Fatalf("%+v, want a second run under %s-2", runs, first.ExecID)
 	}
+	// The second run exported the image, and the preparer pushed it
+	// (qits-4259): the stored build follows the push.
 	row, err := f.q.GetImageBuild(f.ctx, ownerRefOf(t, f))
-	if err != nil || row.LeaseID == nil || *row.LeaseID != runs[1].ExecID {
+	if err != nil || row.LeaseID == nil || !strings.HasPrefix(*row.LeaseID, "imgp-") {
 		t.Fatalf("%+v %v", row, err)
 	}
 }
@@ -165,9 +167,10 @@ func TestForgettingTheImageBuildsAsksThemAgain(t *testing.T) {
 }
 
 // qits-3959 (qbuio-rr-63): a request container with no builder of its own
-// sends a release image built from git to the shared builder. A qits-system
-// that refuses a repository on an image build gets the worktree build, as
-// when the shared builder is asked at once; no pass fails.
+// sends a release image built from git to the shared builder; in the
+// container it built from its worktree (qits-4259). A qits-system that
+// refuses a repository on an image build gets the worktree build, as when
+// the shared builder is asked at once; no pass fails.
 func TestAnOwnBuildWithoutABuilderFromGitFallsBackToTheWorktreeOnTheSharedBuilder(t *testing.T) {
 	f := newFixture(t)
 	tgt := ownPipeline(t, f)
@@ -176,16 +179,6 @@ func TestAnOwnBuildWithoutABuilderFromGitFallsBackToTheWorktreeOnTheSharedBuilde
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	// The fetch from git answers at once: the build then finds no builder.
-	shim := t.TempDir()
-	if err := os.WriteFile(filepath.Join(shim, "git"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for i, kv := range tgt.Env {
-		if strings.HasPrefix(kv, "PATH=") {
-			tgt.Env[i] = "PATH=" + shim + ":" + strings.TrimPrefix(kv, "PATH=")
-		}
-	}
 	b := ownImage(f, r)
 	b.GitURL, b.RepoName, b.Sha = "https://githost.example.org/git/p/x", "x", strings.Repeat("a", 40)
 	sb := ownBuilds(f)

@@ -2,8 +2,6 @@ package checkout
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -33,12 +31,18 @@ import (
 // IMAGE_BUILD lease, as before. That is the one fallback; the container is
 // then known to have no builder, and its later builds go there at once.
 //
-// The push token is the build's own, as on the shared builder
-// (SystemImageBuilds commissions it, scoped to the request's project and
-// repository, and deletes it when the build ends): it reaches the command
-// in its environment alone, is written to a private DOCKER_CONFIG for
-// BuildKit's client session, and is unset before buildkitd and buildctl
-// start, so no Dockerfile RUN step sees it.
+// An own build carries no credential (qits-4259, on qits-4249 and owner
+// decision (a) on qits-3601): a request's container holds none, not even
+// for one command. It builds from the worktree, never from the git host, and
+// pulls the platform's images and the cache of the release before through
+// the node's image cache (RegistryConfigEnv), which reads the registry with
+// the node's own credential. A release image's push is two commands: its
+// build in the request's container exports the image as an OCI image layout
+// onto the request's volume (ImageLayout), and the target's preparer pushes
+// that layout with the build's push token (ImagePushScript), the same image
+// by its digest, from the layers the build made. Neither waits at a shared
+// gate. Only the shared builder, the fallback, is given the token to push
+// itself, outside every request's container.
 
 // ImageBuilderEnv and ImageBuilderRootless are the request container's ask
 // for its own image builder (the runner's SystemRunnerProtocol names).
@@ -67,13 +71,19 @@ const OwnBuildUnavailable = 75
 // own token).
 const RegistryAuthEnv = "QITS_IMAGE_BUILD_REGISTRY_AUTH"
 
+// ReleaseWorktreeEnv names, beside a release image build from git
+// (qits-3952), the worktree it builds from where it is an own build: the
+// request's container fetches nothing from the git host, as it holds no
+// token to fetch with (qits-4259). The shared builder does not read it.
+const ReleaseWorktreeEnv = "QITS_IMAGE_BUILD_RELEASE_WORKTREE"
+
 // The own build's variables. Each value is checked before it is set.
 const (
 	ownWorktree    = "QITS_IMAGE_BUILD_WORKTREE"
 	ownDockerDir   = "QITS_IMAGE_BUILD_DOCKERFILE_DIR"
 	ownDockerfile  = "QITS_IMAGE_BUILD_DOCKERFILE"
 	ownTarget      = "QITS_IMAGE_BUILD_TARGET"
-	ownNames       = "QITS_IMAGE_BUILD_NAMES"
+	ownLayout      = "QITS_IMAGE_BUILD_LAYOUT"
 	ownOutputDir   = "QITS_IMAGE_BUILD_OUTPUT_DIR"
 	ownCacheFrom   = "QITS_IMAGE_BUILD_CACHE_FROM"
 	ownCacheInline = "QITS_IMAGE_BUILD_CACHE_INLINE"
@@ -119,10 +129,19 @@ func imageRunOf(ref string) (ownerRef string, mb int, ok bool) {
 	return "img-" + m[1], mb, true
 }
 
-// execRef says whether ref names a command the pipeline runs in a
-// container: a step's, or a release image's own build.
+// execRef says whether ref names a command the pipeline runs: a step's, a
+// release image's own build, or the preparer's push of its image.
 func execRef(ref string) bool {
-	return stepOwnerRef.MatchString(ref) || imageRunRefRule.MatchString(ref)
+	return stepOwnerRef.MatchString(ref) || imageRunRefRule.MatchString(ref) || imagePushRefRule.MatchString(ref)
+}
+
+// imageCommandOwner answers the owner ref of a release image's command: its
+// own build's or its push's.
+func imageCommandOwner(ref string) (string, bool) {
+	if owner, _, ok := imageRunOf(ref); ok {
+		return owner, true
+	}
+	return imagePushOf(ref)
 }
 
 var (
@@ -130,7 +149,6 @@ var (
 	ownNameRule   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 	ownImageRule  = regexp.MustCompile(`^[a-z0-9.:-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128})?$`)
 	ownArgKeyRule = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	ownGitURLRule = regexp.MustCompile(`^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._-]+)+$`)
 	digestRule    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -144,17 +162,20 @@ func ownPath(what, p string) error {
 }
 
 // ownBuildLease is l, an IMAGE_BUILD lease, as a command in the request's
-// container: the same build, push, digest, cache and output. err says why
-// it cannot be one (a value it cannot be given safely, a lease of no
-// request); such a build takes the shared builder.
-func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error) {
+// container: the same build, digest, cache and output, and no credential
+// (qits-4259). A release image's push exports its image to ImageLayout
+// instead, for the preparer to push. err says why it cannot be one (a value
+// it cannot be given safely, a lease of no request, a push of no release
+// image); such a build takes the shared builder.
+func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	ib := l.ImageBuild
 	if ib == nil || l.WorkKey == "" || l.Place == PlacePreparer {
 		return system.StepLease{}, errors.New("it is no image build of a request")
 	}
 	id := l.OwnerRef
+	image := imageOwnerRefRule.MatchString(l.OwnerRef)
 	switch {
-	case imageOwnerRefRule.MatchString(l.OwnerRef):
+	case image:
 		id = imageRunRef(l.OwnerRef, commandMB(l.MemoryMB), 1)
 	case !stepOwnerRef.MatchString(l.OwnerRef):
 		return system.StepLease{}, fmt.Errorf("its owner ref %q names no step and no release image", l.OwnerRef)
@@ -163,24 +184,22 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 		return system.StepLease{}, fmt.Errorf("its context %q is not its worktree", ib.Context)
 	}
 	env := map[string]string{}
-	if url := l.Env[GitURLEnv]; url != "" {
-		// A build from the commit on the git host (qits-3952): fetched
-		// into the volume, with the build's own token.
-		sha := l.Env[GitShaEnv]
-		if !ownGitURLRule.MatchString(url) || !shaRule.MatchString(sha) || l.Env[GitTokenEnv] == "" {
-			return system.StepLease{}, errors.New("its git context is no plain address and commit")
-		}
-		env[GitURLEnv], env[GitShaEnv], env[GitTokenEnv] = url, sha, l.Env[GitTokenEnv]
-	} else {
-		wt := ib.Worktree
+	// A build from the commit on the git host (qits-3952) builds from its
+	// worktree here: the container holds no token to fetch the commit with.
+	wt := ib.Worktree
+	if l.Env[GitURLEnv] != "" {
+		wt = l.Env[ReleaseWorktreeEnv]
 		if wt == "" {
-			wt = "."
+			return system.StepLease{}, errors.New("it builds from the git host and names no worktree to build from instead")
 		}
-		if err := ownPath("worktree", wt); err != nil {
-			return system.StepLease{}, err
-		}
-		env[ownWorktree] = wt
 	}
+	if wt == "" {
+		wt = "."
+	}
+	if err := ownPath("worktree", wt); err != nil {
+		return system.StepLease{}, err
+	}
+	env[ownWorktree] = wt
 	// A build that names no Dockerfile directory finds it as the shared
 	// builder does (SlotPolicy): the worktree's own when it has one, else
 	// docker/. The script decides, as only the worktree knows.
@@ -206,13 +225,12 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 	}
 	switch {
 	case ib.Push:
-		names := append([]string{ib.Image}, ib.Tags...)
-		for _, n := range names {
-			if !ownImageRule.MatchString(n) {
-				return system.StepLease{}, fmt.Errorf("it pushes %q, which is no plain image reference", n)
-			}
+		// The push itself is the preparer's (ImagePushScript), with the
+		// token this command is never given.
+		if !image {
+			return system.StepLease{}, errors.New("it pushes, and only a release image's build is pushed by the preparer")
 		}
-		env[ownNames] = strings.Join(names, ",")
+		env[ownLayout] = ImageLayout(l.OwnerRef)
 		if ib.CacheInline {
 			env[ownCacheInline] = "1"
 		}
@@ -240,18 +258,10 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 		env[ownArgPrefix+strconv.Itoa(i)] = k + "=" + ib.BuildArgs[k]
 	}
 	env[ownArgCount] = strconv.Itoa(len(keys))
-	switch auth := l.Env[RegistryAuthEnv]; {
-	case auth != "":
-		if !json.Valid([]byte(auth)) {
-			return system.StepLease{}, errors.New("its registry auth is no JSON")
-		}
-		env[RegistryAuthEnv] = auth
-	case l.Env["QITS_TOKEN"] != "":
-		// A step's build: its step token reads the platform's images.
-		b, _ := json.Marshal(map[string]any{"auths": map[string]any{registry: map[string]string{
-			"auth": base64.StdEncoding.EncodeToString([]byte("token:" + l.Env["QITS_TOKEN"]))}}})
-		env[RegistryAuthEnv] = string(b)
-	}
+	// No credential goes with it (qits-4259): not the registry auth or the
+	// git token SystemImageBuilds gives a release image's build for the
+	// shared builder, not a step's token. Its pulls go through the node's
+	// image cache.
 	timeout := l.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = 3600
@@ -259,7 +269,7 @@ func ownBuildLease(l system.StepLease, registry string) (system.StepLease, error
 	env[ownTimeout] = strconv.Itoa(timeout)
 	env["QITS_RELEASE_STEP"] = OwnBuildScript
 	out := l
-	out.OwnerRef, out.Env, out.ImageBuild, out.Place = id, env, nil, PlaceContainer
+	out.OwnerRef, out.Env, out.ImageBuild, out.Place, out.SecretFiles = id, env, nil, PlaceContainer, false
 	return out, nil
 }
 
@@ -274,17 +284,24 @@ func ownOwner(ref string) string {
 
 // digestFromLog reads an own build's digest from its log: the line
 // QITS_IMAGE_DIGEST=<digest> the script prints last, as the runner reads an
-// IMAGE_BUILD lease's.
-func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) string {
-	after, digest := "", ""
+// IMAGE_BUILD lease's. layout is the image layout a release image's build
+// exported, from its line QITS_IMAGE_LAYOUT=<path> (qits-4259), "" for a
+// build that exported none. The preparer's push prints its digest the same
+// way.
+func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, layout string) {
+	after := ""
 	for range 256 {
 		page, err := p.t.Log(ctx, cid, ref, after)
 		if err != nil {
-			return digest
+			return digest, layout
 		}
 		for _, line := range strings.Split(page.Text, "\n") {
-			if d, ok := strings.CutPrefix(strings.TrimSpace(line), "QITS_IMAGE_DIGEST="); ok && digestRule.MatchString(d) {
+			line = strings.TrimSpace(line)
+			if d, ok := strings.CutPrefix(line, "QITS_IMAGE_DIGEST="); ok && digestRule.MatchString(d) {
 				digest = d
+			}
+			if d, ok := strings.CutPrefix(line, "QITS_IMAGE_LAYOUT="); ok && ownPath("layout", d) == nil {
+				layout = d
 			}
 		}
 		if page.Next == "" || page.Next == after {
@@ -292,7 +309,7 @@ func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) string {
 		}
 		after = page.Next
 	}
-	return digest
+	return digest, layout
 }
 
 // unavailableWhy reads why an own build found no builder from its log: the
@@ -329,7 +346,7 @@ func (p *pipeline) warnUnavailable(ctx context.Context, cid, ref string) {
 // startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
 // on the shared builder where it cannot run there.
 func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	e, err := ownBuildLease(l, "registry.qits."+p.s.Platform.Domain)
+	e, err := ownBuildLease(l)
 	if err != nil {
 		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
 		return p.System.StartStep(ctx, atDeclared(l))
@@ -478,9 +495,17 @@ func (p *pipeline) sharedStep(ctx context.Context, ref, id string) (system.Lease
 }
 
 // ownExited handles the exit of the own build ref in container cid: one
-// that found no builder goes to the shared builder, a build that pushed
-// answers its digest. Any other command's exit is l as it is.
+// that found no builder goes to the shared builder, a release image's build
+// answers the digest it built and the layout it exported, and the
+// preparer's push of an image the digest it pushed. Any other command's
+// exit is l as it is.
 func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Lease) (system.Lease, bool, error) {
+	if imagePushRefRule.MatchString(ref) {
+		if l.State == system.Exited && l.ExitCode != nil && *l.ExitCode == 0 {
+			l.Digest, _ = p.digestFromLog(ctx, cid, ref)
+		}
+		return l, true, nil
+	}
 	_, _, image := imageRunOf(ref)
 	if image && (l.State == system.Failed || l.State == system.Exited && l.ExitCode == nil) {
 		// A release image's command that ended with no result: its
@@ -514,7 +539,7 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	}
 	if *l.ExitCode == 0 {
 		if image {
-			l.Digest = p.digestFromLog(ctx, cid, ref)
+			l.Digest, l.Layout = p.digestFromLog(ctx, cid, ref)
 		}
 		p.forget(ref)
 		return l, true, nil
@@ -558,10 +583,11 @@ func (p *pipeline) forget(ref string) {
 	delete(p.builds, ref)
 }
 
-// ownWhere finds the container of a release image's own build after a
-// restart: its request's live container.
+// ownWhere finds where a release image's command runs after a restart:
+// its own build in its request's live container, its push in the preparer
+// of the target that holds the request's volume.
 func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
-	owner, _, ok := imageRunOf(ref)
+	owner, ok := imageCommandOwner(ref)
 	if !ok {
 		return "", nil
 	}
@@ -572,6 +598,17 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if imagePushRefRule.MatchString(ref) {
+		v, err := q.GetVolume(ctx, b.RequestID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && v.TargetID == nil {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		c, err := p.t.Preparer(ctx, *v.TargetID)
+		return c.ID, err
 	}
 	row, err := q.LiveContainer(ctx, b.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
@@ -620,10 +657,11 @@ func (p *pipeline) ownRunning(ctx context.Context, containerID, requestID string
 	return nil
 }
 
-// ownHeld says whether a release image's own build ref is still its
-// build's (prune): its build is not stored yet, or BUILDING under it.
+// ownHeld says whether a release image's command ref (its own build, its
+// push) is still its build's (prune): its build is not stored yet, or
+// BUILDING under it.
 func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
-	owner, _, ok := imageRunOf(ref)
+	owner, ok := imageCommandOwner(ref)
 	if !ok {
 		return false
 	}
@@ -659,10 +697,14 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // request's container with the variables above. It never splices a value
 // into its text. It exits OwnBuildUnavailable, having built nothing, when
 // the container has no builder of its own or rootless BuildKit cannot start
-// in it.
+// in it. It holds no credential and pushes nothing (qits-4259): its docker
+// config is empty, and a release image's build exports the image as an OCI
+// image layout at QITS_IMAGE_BUILD_LAYOUT under the volume's root, after it
+// cleared the layouts of the builds before (.qits-images), and prints
+// QITS_IMAGE_LAYOUT=<path> after its digest. The preparer pushes it.
 //
 // buildkitd's state is in the request's volume (.qits-buildkit), so every
-// build of the request — an image's check, push and export, the request's
+// build of the request — an image's checks, build and export, the request's
 // other images and its next fold's — reuses the layers the one before it
 // made, and the layer cache of the release before (QITS_IMAGE_BUILD_CACHE_FROM)
 // comes in from the registry as on the shared builder. One build of the
@@ -676,9 +718,8 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 const OwnBuildScript = `set -euo pipefail
 exec 2>&1
 unavailable() { echo "qits-release: $1; this image builds on the node's shared builder"; exit 75; }
-secret() { local f="${1}_FILE"; if [ -n "${!f:-}" ]; then cat -- "${!f}"; else printf '%s' "${!1:-}"; fi; }
 [ "${QITS_RELEASE_IMAGE_BUILDER:-}" = rootless-buildkit ] || unavailable "this container has no image builder of its own"
-for c in buildkitd buildctl rootlesskit newuidmap newgidmap flock timeout git; do
+for c in buildkitd buildctl rootlesskit newuidmap newgidmap flock timeout; do
   command -v "$c" >/dev/null 2>&1 || unavailable "$c is not in this image"
 done
 root=${QITS_RELEASE_ROOT:?}
@@ -689,35 +730,15 @@ flock 9
 run=$(mktemp -d /tmp/qits-buildkit.XXXXXX)
 cfg=$(mktemp -d /tmp/qits-docker-cfg.XXXXXX)
 meta=$(mktemp /tmp/qits-build-meta.XXXXXX)
-src=''
 bk=''
 cleanup() {
   if [ -n "$bk" ]; then kill "$bk" 2>/dev/null || true; wait "$bk" 2>/dev/null || true; fi
   rm -rf -- "$run" "$cfg" "$meta"
-  if [ -n "$src" ]; then rm -rf -- "$src"; fi
 }
 trap cleanup EXIT
-auth=$(secret QITS_IMAGE_BUILD_REGISTRY_AUTH)
-gittoken=$(secret QITS_IMAGE_BUILD_GIT_TOKEN)
-unset QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE QITS_IMAGE_BUILD_GIT_TOKEN QITS_IMAGE_BUILD_GIT_TOKEN_FILE
-( umask 077; if [ -n "$auth" ]; then printf '%s' "$auth" > "$cfg/config.json"; else printf '{}' > "$cfg/config.json"; fi )
-auth=''
+printf '{}' > "$cfg/config.json"
 export DOCKER_CONFIG="$cfg"
-if [ -n "${QITS_IMAGE_BUILD_GIT_URL:-}" ]; then
-  # The commit on the git host (qits-3952), fetched into the volume with
-  # the build's token, which git reads from a private file.
-  src=$(mktemp -d "$root/.qits-build-src.XXXXXX")
-  ( umask 077; printf 'username=token\npassword=%s\n' "$gittoken" > "$cfg/git-credential" )
-  git init -q "$src"
-  git -C "$src" -c credential.helper="!f() { cat \"$cfg/git-credential\"; }; f" \
-    fetch -q --depth 1 "$QITS_IMAGE_BUILD_GIT_URL" "$QITS_IMAGE_BUILD_GIT_SHA"
-  git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
-  rm -f -- "$cfg/git-credential"
-  ctx="$src"
-else
-  ctx="$root/$QITS_IMAGE_BUILD_WORKTREE"
-fi
-gittoken=''
+ctx="$root/$QITS_IMAGE_BUILD_WORKTREE"
 export XDG_RUNTIME_DIR="$run"
 bkconfig=()
 if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
@@ -763,8 +784,12 @@ done
 if [ -n "${QITS_NPM_PROXY_URL:-}" ] && [ -z "${explicit[QITS_NPM_REPLACE_REGISTRY_HOST]:-}" ]; then
   args+=(--opt "build-arg:QITS_NPM_REPLACE_REGISTRY_HOST=always")
 fi
-if [ -n "${QITS_IMAGE_BUILD_NAMES:-}" ]; then
-  args+=(--output "type=image,\"name=$QITS_IMAGE_BUILD_NAMES\",push=true")
+if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
+  # The image, for the preparer to push (qits-4259). One layout on the
+  # volume at a time: the request's images are pushed one after another.
+  rm -rf -- "$root/.qits-images"
+  mkdir -p -- "$root/.qits-images"
+  args+=(--output "type=oci,dest=$root/$QITS_IMAGE_BUILD_LAYOUT,tar=false")
 elif [ -n "${QITS_IMAGE_BUILD_OUTPUT_DIR:-}" ]; then
   mkdir -p -- "$QITS_IMAGE_BUILD_OUTPUT_DIR"
   args+=(--output "type=local,dest=$QITS_IMAGE_BUILD_OUTPUT_DIR")
@@ -776,4 +801,5 @@ echo "qits-release: building in this request's own BuildKit"
 timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}"
 digest=$(sed -n 's/.*"containerimage\.digest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
 if [ -n "$digest" ]; then echo "QITS_IMAGE_DIGEST=$digest"; fi
+if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then echo "QITS_IMAGE_LAYOUT=$QITS_IMAGE_BUILD_LAYOUT"; fi
 `

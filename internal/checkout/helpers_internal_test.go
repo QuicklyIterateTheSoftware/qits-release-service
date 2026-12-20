@@ -207,18 +207,21 @@ func TestSummaryTailKeepsTheOutputAndTheSummary(t *testing.T) {
 	}
 }
 
-// A release image's own build (qits-3959) alone may carry its push auth and
-// git token into a request's container: the exemption of qits-4249's open
-// question, so release image builds keep working. The preparer takes a
-// token; a container command with none passes.
-func TestCredentialInContainerExemptsOnlyTheOwnImageBuild(t *testing.T) {
+// No command in a request's container carries an image build's registry
+// auth or git token (qits-4259), an own image build neither: the exemption
+// qits-4249 left for it is gone. The preparer takes a token; a container
+// command with none passes.
+func TestCredentialInContainerRefusesARegistryOrGitToken(t *testing.T) {
 	for _, c := range []struct {
 		l    system.StepLease
 		want bool
 	}{
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, RegistryAuthEnv: "{}", GitTokenEnv: "t"}}, false},
+		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, RegistryAuthEnv: "{}"}}, true},
+		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, GitTokenEnv: "t"}}, true},
 		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, "QITS_TOKEN": "t"}}, true},
 		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", RegistryAuthEnv: "{}"}}, true},
+		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", GitTokenEnv: ""}}, true},
+		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, ownWorktree: "fold"}}, false},
 		{system.StepLease{Place: PlacePreparer, Env: map[string]string{"QITS_TOKEN": "t", "QITS_TOKEN_SUBJECT": "s"}, SecretFiles: true}, false},
 		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", "QITS_WORKTREE": "/workspace/fold"}}, false},
 	} {

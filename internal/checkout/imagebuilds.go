@@ -29,9 +29,12 @@ import (
 // The image builds of a release (feature qits-3379; docs/release-dsl.md,
 // "Image builds"). An image is not built by a repository step: a step runs the
 // repository's code and must hold no push credential. The platform builds it
-// in a platform-owned IMAGE_BUILD lease of qits-system, with BuildKit outside
-// every step container, and passes push auth only to the runner's private
-// DOCKER_CONFIG (never as a --secret to Dockerfile RUN steps).
+// in the request's own container with no credential (qits-3959, qits-4259:
+// ownbuilds.go), and the target's preparer pushes what it exported with the
+// build's push token (imagepush.go). Where the container has no builder, a
+// platform-owned IMAGE_BUILD lease of qits-system builds and pushes it, with
+// BuildKit outside every step container, and push auth only in the runner's
+// private DOCKER_CONFIG (never as a --secret to Dockerfile RUN steps).
 
 // ImageBuild is one image to build: what this service asks of the build
 // lease. A build is one of three kinds: the push of the image (the default),
@@ -383,9 +386,17 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 				}
 			}
 		}
+		if ok && l.Layout != "" && b.pushes() {
+			// Built in the request's container, which pushes nothing
+			// (qits-4259): the preparer pushes the layout it exported.
+			return sb.startPush(ctx, b, ownerRef, l.ID, l.Layout, l.Digest, credID)
+		}
 		st := ImageState{State: ImageFailed, Detail: clip(detail)}
 		if ok {
 			st = ImageState{State: ImageBuilt, Digest: l.Digest}
+		}
+		if ok && imagePushRefRule.MatchString(l.ID) && !digestRule.MatchString(l.Digest) {
+			st = ImageState{State: ImageFailed, Detail: "the preparer's push " + l.ID + " of the image " + b.Name + " answered no digest"}
 		}
 		// Stored before the lease ends (qits-3882): an ended lease is no
 		// longer found.
@@ -413,18 +424,10 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 }
 
 func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b ImageBuild) (ImageState, error) {
-	img := sb.Image
-	if img == "" {
-		img = dsl.DefaultImage
+	img, err := sb.toolsImage(ctx, b.RequestID)
+	if err != nil {
+		return ImageState{}, err
 	}
-	if sb.Pin != nil {
-		pinned, err := sb.Pin(ctx, b.RequestID, img)
-		if err != nil {
-			return ImageState{}, err
-		}
-		img = pinned
-	}
-	img = sb.Platform.Image(img)
 
 	claims := map[string]string{"project": b.ProjectID, "repository": b.Repository}
 	life := min(imageBuildTokenLife, idptokens.MaxExpiresIn)
@@ -460,8 +463,11 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	worktree := b.Worktree
 	if b.fromGit() {
 		// qits-3952: the context is the commit on the git host. The token
-		// reads it there; the runner hands it to git alone.
+		// reads it there; the runner hands it to git alone. Built in the
+		// request's container, it builds from its worktree instead, which
+		// takes no token (qits-4259).
 		env[GitURLEnv], env[GitShaEnv], env[GitTokenEnv] = b.GitURL, b.Sha, issued.Token
+		env[ReleaseWorktreeEnv] = b.Worktree
 		repo, worktree = b.RepoName, ""
 	}
 	ib := &leases.ImageBuild{
@@ -478,10 +484,12 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		ib.Tags = slices.Clone(b.Tags)
 		ib.CacheInline = b.CacheInline
 	} else {
-		// A check or an export pushes nothing (qits-3883); the token below
-		// still reaches BuildKit's client session, for the pulls of the
-		// platform's own images and of the cache, which the registry does not
-		// answer anonymously.
+		// A check or an export pushes nothing (qits-3883). On the shared
+		// builder the token below still reaches BuildKit's client session,
+		// for the pulls of the platform's own images and of the cache,
+		// which the registry does not answer anonymously. In the request's
+		// container it is given none (ownBuildLease) and pulls through the
+		// node's image cache.
 		ib.OutputDir = b.OutputDir
 	}
 	lease := system.StepLease{
@@ -515,6 +523,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		delete(env, GitURLEnv)
 		delete(env, GitShaEnv)
 		delete(env, GitTokenEnv)
+		delete(env, ReleaseWorktreeEnv)
 		ib.Worktree, lease.Repository = b.Worktree, ""
 		got, err = sb.System.StartStep(ctx, lease)
 	}

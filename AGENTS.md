@@ -40,10 +40,13 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   is OWED, never given one.
 - **A run builds its own images** (qits-3959, `internal/checkout/ownbuilds.go`). An IMAGE_BUILD
   lease becomes a command in the request's container, run by rootless BuildKit there, under the
-  command's memory. Its push token (the build's own, as before) reaches it in one secret-named
-  variable and goes to a private DOCKER_CONFIG, never to buildkitd's, buildctl's or a RUN step's
-  environment. The node's shared builder takes a build only when the command exits 75 (the
-  container has no builder of its own) or a value cannot be passed safely; keep it that way.
+  command's memory, with no credential: it builds from the worktree and pulls through the node's
+  image cache. A release image's build exports an OCI image layout onto the volume, and the
+  target's preparer pushes it with the build's push token as a file (qits-4259,
+  `internal/checkout/imagepush.go`, skopeo from release-tools), refusing any link in the layout.
+  The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder
+  takes a build only when the command exits 75 (the container has no builder of its own) or a
+  value cannot be passed safely; keep it that way.
 - **A gate fails closed.** A verdict is green only from steps that passed at that fold commit;
   never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never
