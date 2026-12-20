@@ -278,17 +278,39 @@ func gitRefsOf(r store.ReleaseRequest, step dsl.PlanStep) []string {
 	return []string{}
 }
 
+// freshOutputs reports the automation kinds already FRESH at (requestID, sha).
+// When a check-outputs kind is already FRESH at the fold's commit, its
+// automation has already verified or produced the fold's output, so QA's
+// build step skips regenerating it and the check <kind> step is skipped.
+func (s *Service) freshOutputs(ctx context.Context, requestID, sha string) (map[string]bool, error) {
+	rows, err := s.queries().ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: requestID, Sha: sha})
+	if err != nil {
+		return nil, err
+	}
+	fresh := make(map[string]bool, len(rows))
+	for _, a := range rows {
+		if a.State == automations.Fresh {
+			fresh[a.Kind] = true
+		}
+	}
+	return fresh, nil
+}
+
 // withOutputs is a build step that declares check-outputs: as it runs:
 // after its own script, each kind's script, verbatim (Java qits-1179), in
-// a shell of its own, with the larger of the two memories. The check
-// <kind> step after it compares the output with the fold's.
-func (s *Service) withOutputs(step dsl.PlanStep) dsl.PlanStep {
+// a shell of its own, with the larger of the two memories, skipping kinds
+// already FRESH at the fold's commit. The check <kind> step after it
+// compares the output with the fold's.
+func (s *Service) withOutputs(step dsl.PlanStep, fresh map[string]bool) dsl.PlanStep {
 	if step.Phase != dsl.Build || step.Builtin != "" || len(step.CheckOutputs) == 0 {
 		return step
 	}
 	var b strings.Builder
 	b.WriteString(step.Script)
 	for _, name := range step.CheckOutputs {
+		if fresh[name] {
+			continue
+		}
 		k, ok := s.kindOf(name)
 		if !ok || k.Script == "" {
 			continue

@@ -285,6 +285,16 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		}
 		return false, s.finish(ctx, run, StepSkipped, why)
 	}
+	if step.Builtin == dsl.BuiltinCheckOutputs {
+		fresh, err := s.freshOutputs(ctx, r.ID, run.Sha)
+		if err != nil {
+			return false, err
+		}
+		if fresh[step.Kind] {
+			return false, s.finish(ctx, run, StepSkipped,
+				fmt.Sprintf("Skipped: the %s automation is already fresh at %s.", step.Kind, short(run.Sha)))
+		}
+	}
 	if step.Owner == dsl.OwnerPlatform && step.Builtin == dsl.BuiltinPublishArtifacts {
 		// qits-3884: a release's images are built before anything of it is
 		// published, and a failed one leaves nothing published.
@@ -421,7 +431,15 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	step, err = s.runnable(step)
+	var fresh map[string]bool
+	if step.Phase == dsl.Build && step.Builtin == "" && len(step.CheckOutputs) > 0 {
+		var ferr error
+		fresh, ferr = s.freshOutputs(ctx, r.ID, run.Sha)
+		if ferr != nil {
+			return ferr
+		}
+	}
+	step, err = s.runnable(step, fresh)
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
@@ -1418,9 +1436,9 @@ const automationBuildkitDetail = "Owed: this automation builds through BuildKit 
 // worktree (the lockfile origin check, the consistency check) becomes a
 // 0-MB platform step that runs this service's binary in ToolsImage. It gets
 // no token: getsToken names no builtin.
-func (s *Service) runnable(step dsl.PlanStep) (dsl.PlanStep, error) {
+func (s *Service) runnable(step dsl.PlanStep, fresh map[string]bool) (dsl.PlanStep, error) {
 	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
-		return s.withOutputs(step), nil
+		return s.withOutputs(step, fresh), nil
 	}
 	if s.ToolsImage == "" {
 		return step, fmt.Errorf("the step %q cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), "+

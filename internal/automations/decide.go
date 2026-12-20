@@ -311,7 +311,7 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	}
 	var changed []string
 	if hasPrev && !revisit {
-		c, err := s.Githost.Changes(ctx, r.RepoID, sha, prev.Sha)
+		c, err := githost.AllChanges(ctx, s.Githost, r.RepoID, sha, prev.Sha)
 		if err != nil {
 			return githostErr("the changes since the last fold", err)
 		}
@@ -635,7 +635,11 @@ func (s *Service) carries(ctx context.Context, q *store.Queries, r store.Release
 		return ""
 	}
 	if was.State == Committed && was.FoldedSha != nil && *was.FoldedSha == sha {
-		changed = slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return slices.Contains(was.Paths, p) })
+		ownPaths := make(map[string]struct{}, len(was.Paths))
+		for _, p := range was.Paths {
+			ownPaths[p] = struct{}{}
+		}
+		changed = slices.DeleteFunc(slices.Clone(changed), func(p string) bool { _, ok := ownPaths[p]; return ok })
 	}
 	if touched(changed, own) {
 		return ""
