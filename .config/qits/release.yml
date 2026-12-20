@@ -48,7 +48,7 @@ contracts:
     qits-projects-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
     # The consistency step's host check of a fold's deployments.yml (qits-4001).
-    qits-deployments-service: { packages: [maven] }
+    qits-deployments-goservice: { packages: [maven] }
     # A repository's downstream closure (internal/maintenance, qits-4217); the Go
     # qits-maintenance-goservice verifies under this provider name.
     qits-maintenance-service: { packages: [maven] }

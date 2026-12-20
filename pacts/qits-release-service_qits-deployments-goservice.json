@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "checkHostClaims"
           },
           "qits-trigger": {
@@ -112,7 +112,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "checkHostClaims"
           },
           "qits-trigger": {
@@ -239,7 +239,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "listDeploymentRequests"
           },
           "qits-trigger": {
@@ -413,7 +413,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "listDeploymentRequests"
           },
           "qits-trigger": {
@@ -590,6 +590,6 @@
     }
   },
   "provider": {
-    "name": "qits-deployments-service"
+    "name": "qits-deployments-goservice"
   }
 }

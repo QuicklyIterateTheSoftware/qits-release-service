@@ -25,7 +25,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
-	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -194,7 +194,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 // repository and the file's text, both the provider state's); and a
 // released version's deployment requests (qits-4217).
 func deploymentsPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	const client = "internal/deployments.Client.post"
 	trigger := contracts.OnSchedule("checkout.Service.Pass")
 	row := func(state, variant string, want int) contracts.GoldenRow {
