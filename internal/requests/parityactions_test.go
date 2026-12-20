@@ -1,0 +1,273 @@
+package requests_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/projects"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// fakeWork files tickets as qits-900, qits-901, …; fail makes the next
+// call fail.
+type fakeWork struct {
+	mu      sync.Mutex
+	tickets []projects.Ticket
+	fail    bool
+}
+
+func (w *fakeWork) CreateTicket(_ context.Context, t projects.Ticket) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fail {
+		w.fail = false
+		return "", errors.New("projects: 503")
+	}
+	w.tickets = append(w.tickets, t)
+	return fmt.Sprintf("qits-%d", 899+len(w.tickets)), nil
+}
+
+func (w *fakeWork) Comment(context.Context, string, string) error { return nil }
+
+const (
+	cliRepo      = "r2"
+	cliRelease   = "archetype: cli\ncontracts:\n  mirror:\n    repository: qits-ci-service\n    excluded:\n      qits-x-service:\n        getA: \"a reason\"\n"
+	parityPerson = "the-owner"
+)
+
+var person = requests.Caller{Principal: parityPerson, Roles: []string{"qits:admin"}}
+
+// released stores a report for the request's fold and releases it as
+// version, tagged ago before now.
+func released(t *testing.T, env *testkit.Env, r requests.View, version string, ago time.Duration, report parity.Report) {
+	t.Helper()
+	q := store.Open(env.Deps.DB)
+	b, _ := json.Marshal(report)
+	if err := q.PutReport(ctx, store.PutReportParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: parity.ReportKind, RepoID: r.RepoID, Payload: b, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: r.ID, FoldSha: *r.MergedSha, Mode: requests.ModeReal, Stage: "FINALIZED",
+		Version: version, Tag: version, Plan: []byte(`{}`), CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Deps.DB.Exec(ctx, `update release_release set tagged_at = $2 where id = $1`, rel.ID, time.Now().Add(-ago)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set state = 'FINALIZED', version = $2 where id = $1`, r.ID, version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// paritySetup is the project with qits-ci-service (r1), whose newest
+// release makes getRun and listRuns, which qits-platform-access-monorepo
+// (r2, its mirror) does not make.
+func paritySetup(t *testing.T) (*testkit.Env, *requests.Service, *testkit.Githost, *fakeWork) {
+	env, s, gh := setup(t)
+	gh.AddRepository(testkit.Repo{ID: cliRepo, ProjectID: "p1", ProjectSlug: "qits", Name: "qits-platform-access-monorepo", ShortSlug: "plam", Archetype: "CLI"})
+	gh.SetFile(cliRepo, parity.ReleasePath, cliRelease)
+	work := &fakeWork{}
+	s.Work = work
+	s.Releases = githost.New(gh.URL, testkit.Tokens("service-bearer"))
+	getRun := entry("getRun", parity.Unmatched)
+	getRun.Introduction = &parity.Introduction{Sha: strings.Repeat("a", 40), ShortSha: "aaaaaaa", Subject: "feat(qits-77): runs", Tickets: []string{"qits-77"}}
+	r := open(t, s, branch(gh, "ticket/qits-1")).Request
+	released(t, env, r, "1.0.0", time.Minute, parity.Report{Repository: "qits-ci-service", Counterpart: "qits-platform-access-monorepo",
+		CounterpartAt: "release 9", Entries: []parity.Entry{getRun, entry("listRuns", parity.Unmatched)}})
+	return env, s, gh, work
+}
+
+func ref(op string) requests.ParityEntryRef {
+	return requests.ParityEntryRef{Provider: "qits-ci-service", OperationID: op, MadeBy: "qits-ci-service"}
+}
+
+func entryOf(t *testing.T, s *requests.Service, op string) requests.ParityEntryView {
+	t.Helper()
+	v, err := s.ProjectParity(ctx, "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rp := range v.Repositories {
+		for _, e := range rp.Entries {
+			if e.OperationID == op {
+				return e
+			}
+		}
+	}
+	t.Fatalf("no entry %s in %+v", op, v)
+	return requests.ParityEntryView{}
+}
+
+// Add and remove each file one ticket per entry, linked to the commit and
+// ticket that introduced the operation; asking again answers the ticket
+// filed, and a failed filing leaves nothing behind (qits-3721).
+func TestParityTickets(t *testing.T) {
+	_, s, _, work := paritySetup(t)
+	if e := entryOf(t, s, "getRun"); e.Actions.Add != nil || e.Actions.Remove != nil || e.Actions.Ignore != nil {
+		t.Fatalf("actions before any: %+v", e.Actions)
+	}
+	a, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityAdd, person)
+	if err != nil || !a.Created || a.Ticket == nil || *a.Ticket != "qits-900" || a.State != "done" || a.Actor != parityPerson {
+		t.Fatalf("%+v %v", a, err)
+	}
+	tk := work.tickets[0]
+	if tk.Project != "p1" || tk.TicketType != "IMPROVEMENT" || tk.Archetype != "TICKET" ||
+		tk.Title != "Make qits-ci-service getRun in qits-platform-access-monorepo (feature parity)" ||
+		!strings.Contains(tk.Description, "aaaaaaa") || !strings.Contains(tk.Description, "qits-77") || !strings.Contains(tk.Description, "1.0.0") {
+		t.Fatalf("%+v", tk)
+	}
+	again, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityAdd, person)
+	if err != nil || again.Created || *again.Ticket != "qits-900" || len(work.tickets) != 1 {
+		t.Fatalf("again: %+v %v (%d tickets)", again, err, len(work.tickets))
+	}
+	rm, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityRemove, person)
+	if err != nil || !rm.Created || *rm.Ticket != "qits-901" || work.tickets[1].Title != "Stop making qits-ci-service getRun in qits-ci-service (feature parity)" {
+		t.Fatalf("%+v %v", rm, err)
+	}
+	e := entryOf(t, s, "getRun")
+	if e.Actions.Add == nil || *e.Actions.Add.Ticket != "qits-900" || e.Actions.Remove == nil || *e.Actions.Remove.Ticket != "qits-901" || e.Actions.Ignore != nil {
+		t.Fatalf("%+v", e.Actions)
+	}
+
+	// qits-projects fails: 502, and the entry is free for the next try.
+	work.fail = true
+	_, err = s.FileParityTicket(ctx, "qits", ref("listRuns"), requests.ParityAdd, person)
+	refusal(t, err, http.StatusBadGateway, "did not file")
+	if e := entryOf(t, s, "listRuns"); e.Actions.Add != nil {
+		t.Fatalf("a failed filing left %+v", e.Actions.Add)
+	}
+	if a, err := s.FileParityTicket(ctx, "qits", ref("listRuns"), requests.ParityAdd, person); err != nil || !a.Created || *a.Ticket != "qits-902" {
+		t.Fatalf("%+v %v", a, err)
+	}
+
+	_, err = s.FileParityTicket(ctx, "qits", ref("watchRun"), requests.ParityAdd, person)
+	refusal(t, err, http.StatusNotFound, "no entry")
+	_, err = s.FileParityTicket(ctx, "qits", ref("getRun"), "ignore", person)
+	refusal(t, err, http.StatusBadRequest, "kind")
+	_, err = s.FileParityTicket(ctx, "another", ref("getRun"), requests.ParityAdd, person)
+	refusal(t, err, http.StatusNotFound, "no entry")
+}
+
+// A pending action holds its entry for ParityClaimTTL; a stale one is
+// taken over.
+func TestParityClaims(t *testing.T) {
+	env, s, _, work := paritySetup(t)
+	if _, err := env.Deps.DB.Exec(ctx, `insert into release_parity_action (project_id, provider, operation_id, made_by, kind, state, actor, created_at, updated_at)
+		values ('p1', 'qits-ci-service', 'getRun', 'qits-ci-service', 'add', 'pending', 'someone', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityAdd, person)
+	refusal(t, err, http.StatusConflict, "someone is doing")
+	if _, err := env.Deps.DB.Exec(ctx, `update release_parity_action set created_at = now() - interval '10 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityAdd, person); err != nil || !a.Created || a.Actor != parityPerson || len(work.tickets) != 1 {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+// An ignore commits the exclusion into the release.yml of the app that
+// lacks the operation, on a maintenance branch off its main, and puts the
+// branch on that repository's request; asking again answers the same. The
+// entry reads ignored once the lacking app's release reports it so.
+func TestParityIgnore(t *testing.T) {
+	env, s, gh, _ := paritySetup(t)
+	mainBefore := gh.Head(cliRepo, "main")
+	_, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), " ", person)
+	refusal(t, err, http.StatusBadRequest, "reason")
+
+	a, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "the CLI has no runs view", person)
+	if err != nil || !a.Created || a.State != "done" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	const br = "maintenance/automations/parity-ignore/qits-ci-service/getRun"
+	if *a.Branch != br || *a.RepoID != cliRepo || a.Request == nil || *a.Request != "plam-rr-1" || *a.Reason != "the CLI has no runs view" {
+		t.Fatalf("%+v", a)
+	}
+	if gh.Head(cliRepo, br) != *a.Commit || gh.Head(cliRepo, "main") != mainBefore {
+		t.Fatalf("branch at %s, main at %s", gh.Head(cliRepo, br), gh.Head(cliRepo, "main"))
+	}
+	if p := gh.Parents(cliRepo, *a.Commit); len(p) != 1 || p[0] != mainBefore {
+		t.Fatalf("parents %v", p)
+	}
+	written := gh.Committed(*a.Commit)[parity.ReleasePath]
+	want := strings.Replace(cliRelease, "  mirror:\n    repository: qits-ci-service\n    excluded:\n",
+		"  mirror:\n    repository: qits-ci-service\n    excluded:\n      qits-ci-service:\n        getRun: \"the CLI has no runs view\"\n", 1)
+	if written != want {
+		t.Fatalf("wrote\n%s\nwant\n%s", written, want)
+	}
+	reqs, err := s.List(ctx, cliRepo, "")
+	if err != nil || len(reqs) != 1 || reqs[0].QualifiedID != "plam-rr-1" || !strings.Contains(strings.Join(sources(reqs[0]), ","), br) {
+		t.Fatalf("%+v %v", reqs, err)
+	}
+	again, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "another reason", person)
+	if err != nil || again.Created || *again.Commit != *a.Commit {
+		t.Fatalf("again: %+v %v", again, err)
+	}
+	if e := entryOf(t, s, "getRun"); e.Status != parity.Unmatched || e.Actions.Ignore == nil || *e.Actions.Ignore.Request != "plam-rr-1" {
+		t.Fatalf("before the release: %+v", e)
+	}
+
+	// The CLI releases the exclusion: its own report names the entry
+	// ignored, and the project's parity reads it so.
+	cliReq, err := s.Get(ctx, cliRepo, "plam-rr-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cliReq.MergedSha == nil {
+		if _, err := env.Deps.DB.Exec(ctx, `update release_request set merged_sha = $2 where id = $1`, cliReq.ID, *a.Commit); err != nil {
+			t.Fatal(err)
+		}
+		cliReq.MergedSha = a.Commit
+	}
+	ign := entry("getRun", parity.Ignored)
+	ign.Reason = "the CLI has no runs view"
+	released(t, env, cliReq, "2.0.0", 0, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service", Entries: []parity.Entry{ign}})
+	v, err := s.ProjectParity(ctx, "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rp := range v.Repositories {
+		if rp.RepoID == repo && (rp.Unmatched != 1 || rp.Ignored != 1) {
+			t.Fatalf("%+v", rp)
+		}
+	}
+	if e := entryOf(t, s, "getRun"); e.Status != parity.Ignored || e.Reason != "the CLI has no runs view" {
+		t.Fatalf("after the release: %+v", e)
+	}
+	// An ignored entry answers its ignore.
+	if got, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "x", person); err != nil || got.Created || got.Commit == nil || *got.Commit != *a.Commit {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// An ignore the lacking app's release.yml cannot take writes nothing and
+// leaves the entry free.
+func TestParityIgnoreRefusals(t *testing.T) {
+	_, s, gh, _ := paritySetup(t)
+	gh.SetFile(cliRepo, parity.ReleasePath, "archetype: cli\n")
+	_, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "r", person)
+	refusal(t, err, http.StatusConflict, "no contracts.mirror")
+	gh.SetFile(cliRepo, parity.ReleasePath, cliRelease+"      qits-ci-service:\n        getRun: \"by hand\"\n")
+	_, err = s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "r", person)
+	refusal(t, err, http.StatusConflict, "already excludes")
+	if e := entryOf(t, s, "getRun"); e.Actions.Ignore != nil {
+		t.Fatalf("%+v", e.Actions.Ignore)
+	}
+	if gh.Head(cliRepo, "maintenance/automations/parity-ignore/qits-ci-service/getRun") != "" {
+		t.Fatal("a refused ignore made its branch")
+	}
+	_, err = s.IgnoreParityEntry(ctx, "qits", ref("nothing"), "r", person)
+	refusal(t, err, http.StatusNotFound, "no entry")
+}

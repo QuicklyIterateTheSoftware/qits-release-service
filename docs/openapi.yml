@@ -938,7 +938,88 @@ components:
         entries:
           type: array
           items:
-            $ref: "#/components/schemas/ParityEntryDto"
+            $ref: "#/components/schemas/ParityEntryViewDto"
+    ParityEntryViewDto:
+      description: "An entry of the project's parity, with what was done about it from the parity view (qits-3721)."
+      allOf:
+        - $ref: "#/components/schemas/ParityEntryDto"
+        - type: object
+          required: [actions]
+          properties:
+            actions:
+              $ref: "#/components/schemas/ParityActionsDto"
+    ParityActionsDto:
+      type: object
+      description: "An entry's actions by kind, each null until done."
+      properties:
+        add:
+          oneOf:
+            - $ref: "#/components/schemas/ParityActionDto"
+            - type: "null"
+        remove:
+          oneOf:
+            - $ref: "#/components/schemas/ParityActionDto"
+            - type: "null"
+        ignore:
+          oneOf:
+            - $ref: "#/components/schemas/ParityActionDto"
+            - type: "null"
+    ParityActionDto:
+      type: object
+      description: "What was done about a parity entry. add and remove carry the ticket they filed; ignore carries the repository whose release.yml it changes (the one that lacks the operation), the maintenance branch and commit it wrote, and the release request that carries it, with its reason. state is pending while the outside call runs."
+      required: [kind, state, actor, at]
+      properties:
+        kind:
+          type: string
+          enum: [add, remove, ignore]
+        state:
+          type: string
+          enum: [pending, done]
+        ticket:
+          type: [string, "null"]
+        repoId:
+          type: [string, "null"]
+        branch:
+          type: [string, "null"]
+        commit:
+          type: [string, "null"]
+        requestId:
+          type: [string, "null"]
+        request:
+          type: [string, "null"]
+        reason:
+          type: [string, "null"]
+        actor:
+          type: string
+        at:
+          type: string
+          format: date-time
+    ParityTicketRequest:
+      type: object
+      required: [provider, operationId, madeBy, kind]
+      properties:
+        provider:
+          type: string
+        operationId:
+          type: string
+        madeBy:
+          type: string
+        kind:
+          type: string
+          enum: [add, remove]
+    ParityIgnoreRequest:
+      type: object
+      required: [provider, operationId, madeBy, reason]
+      properties:
+        provider:
+          type: string
+        operationId:
+          type: string
+        madeBy:
+          type: string
+        reason:
+          type: string
+          maxLength: 500
     ProjectParityDto:
       type: object
       properties:
@@ -1960,7 +2041,7 @@ paths:
   /release/api/projects/{projectId}/parity:
     get:
       summary: "The current pact parity of the project's mirrored consumers"
-      description: "One entry per repository whose newest release (tagged, real) carries a parity report (qits-3721): the version and fold commit it was read at, its counterpart and where that was read, and the operations this repository makes that its counterpart does not, unmatched or ignored with the reason. unmatched counts only the unmatched ones. A repository with no such release is left out."
+      description: "One entry per repository whose newest release (tagged, real) carries a parity report (qits-3721): the version and fold commit it was read at, its counterpart and where that was read, and the operations this repository makes that its counterpart does not, unmatched or ignored with the reason. Whether an entry is ignored is read from the released report of the repository that lacks the operation when that report names the entry, since the exclusion is in its release.yml. Each entry carries actions: the add or remove ticket filed and the ignore requested from the parity view. unmatched counts only the unmatched ones. A repository with no such release is left out."
       operationId: getProjectParity
       parameters:
         - name: projectId
@@ -1988,6 +2069,106 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/projects/{projectId}/parity/tickets:
+    post:
+      summary: "File the add or remove ticket of a parity entry"
+      description: "From an entry of the project's parity (named by provider, operationId and madeBy, as GET …/parity answers it; 404 when it has none), files a TICKET (IMPROVEMENT) in the project through qits-projects (qits-3721). add asks for the operation in the app that lacks it, and remove asks for it to be dropped from the app that makes it. The description names the commit and the ticket that introduced the interaction. One ticket per entry and kind: 201 for the ticket this call filed, 200 with the earlier ticket when it was filed before, and 409 while another call is filing it. 502 when qits-projects did not file it. Nothing is then recorded, so asking again files it."
+      operationId: fileParityTicket
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParityTicketRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParityActionDto"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParityActionDto"
+        "400":
+          description: Bad Request
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+        "502":
+          description: Bad Gateway
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:desk
+            - qits:agent
+  /release/api/projects/{projectId}/parity/ignores:
+    post:
+      summary: "Ignore a parity entry: commit its exclusion and ship it through a release request"
+      description: "A person's alone (qits:admin; qits-3721). It writes the exclusion, with its reason, into contracts.mirror.excluded of .config/qits/release.yml in the repository that LACKS the operation, which is where the check reads exclusions. The line is inserted as text among its siblings, so the rest of the file is left as it is. The change is one commit on the new branch maintenance/automations/parity-ignore/<provider>/<operationId>, off that repository's main, and the branch goes on the repository's release request. The entry reads ignored once that request releases. 201 for the ignore this call did, and 200 with the earlier one when it was done before, or when the entry already reads ignored. 404 when the project's parity has no such entry. 409 when the lacking app's main already excludes the operation, declares no contracts.mirror, or writes it in flow style; nothing is written then. 400 for a blank reason, a reason of more than one line, or one over 500 characters."
+      operationId: ignoreParityEntry
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParityIgnoreRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParityActionDto"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParityActionDto"
+        "400":
+          description: Bad Request
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+        "502":
+          description: Bad Gateway
+        "503":
+          description: Service Unavailable
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
   /release/api/projects/{projectId}/release-requests/{ref}:
     get:
       summary: "One of the project's release requests, by its id or qualified id"
