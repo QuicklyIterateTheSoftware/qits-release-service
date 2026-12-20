@@ -61,6 +61,8 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
 		"GET " + Prefix + "/projects/{projectId}/last-releases":                     h.serve(h.projectLastReleases),
 		"GET " + Prefix + "/projects/{projectId}/parity":                            h.serve(h.projectParity),
+		"POST " + Prefix + "/projects/{projectId}/parity/tickets":                   h.serve(h.parityTicket),
+		"POST " + Prefix + "/projects/{projectId}/parity/ignores":                   h.serve(h.parityIgnore),
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
 	}
 	h.stepRoutes(m)
@@ -569,6 +571,45 @@ func (h handlers) reports(r *http.Request) (int, any, error) {
 func (h handlers) projectParity(r *http.Request) (int, any, error) {
 	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"))
 	return http.StatusOK, v, err
+}
+
+// The parity view's actions (qits-3721).
+type (
+	parityTicketBody struct {
+		requests.ParityEntryRef
+		Kind string `json:"kind"`
+	}
+	parityIgnoreBody struct {
+		requests.ParityEntryRef
+		Reason string `json:"reason"`
+	}
+)
+
+// actionAnswer is 201 for an action this call did, 200 for one done before.
+func actionAnswer(a requests.ParityAction, err error) (int, any, error) {
+	if a.Created {
+		return http.StatusCreated, a, err
+	}
+	return http.StatusOK, a, err
+}
+
+// parityTicket files an add or remove ticket for an entry of the project's
+// parity.
+func (h handlers) parityTicket(r *http.Request) (int, any, error) {
+	var b parityTicketBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	return actionAnswer(h.s.FileParityTicket(r.Context(), r.PathValue("projectId"), b.ParityEntryRef, b.Kind, requests.CallerFrom(r.Context())))
+}
+
+// parityIgnore commits an entry's exclusion and puts it on a request.
+func (h handlers) parityIgnore(r *http.Request) (int, any, error) {
+	var b parityIgnoreBody
+	if err := decode(r, &b, true); err != nil {
+		return 0, nil, err
+	}
+	return actionAnswer(h.s.IgnoreParityEntry(r.Context(), r.PathValue("projectId"), b.ParityEntryRef, b.Reason, requests.CallerFrom(r.Context())))
 }
 
 // The review threads (qits-3639): new, no Java controller serves them.

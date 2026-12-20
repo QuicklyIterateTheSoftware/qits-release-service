@@ -28,7 +28,7 @@ limit 1;
 
 -- name: ListProjectReleasedReports :many
 -- Each repository's report of one kind at its newest release, for a project.
-select distinct on (r.repo_id) r.*, q.repo_name, l.version from release_request_report r
+select distinct on (r.repo_id) r.*, q.repo_name, q.project_id, l.version from release_request_report r
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 join release_request q on q.id = r.request_id
 where (q.project_id = @project::text or q.project_slug = @project::text) and r.kind = @kind

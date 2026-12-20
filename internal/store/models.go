@@ -165,6 +165,25 @@ type ReleaseJob struct {
 	Place      string
 }
 
+type ReleaseParityAction struct {
+	ProjectID          string
+	Provider           string
+	OperationID        string
+	MadeBy             string
+	Kind               string
+	State              string
+	Ticket             *string
+	RepoID             *string
+	Branch             *string
+	CommitSha          *string
+	RequestID          *string
+	RequestQualifiedID *string
+	Reason             *string
+	Actor              string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
 type ReleasePipeline struct {
 	ID         int64
 	RequestID  string
