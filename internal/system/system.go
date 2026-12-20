@@ -99,6 +99,10 @@ type Lease struct {
 	Detail    string
 	// Digest is the image digest built/pushed by an IMAGE_BUILD lease (qits-3379).
 	Digest string
+	// Layout is the OCI image layout on the request's volume that a release
+	// image's own build exported for the preparer to push (qits-4259); ""
+	// for a build that pushed, or exported none.
+	Layout string
 }
 
 // LogPage is one page of a step's log: whole lines, each led by docker's

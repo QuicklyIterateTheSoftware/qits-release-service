@@ -159,13 +159,26 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 // StartStep starts a step's command, or holds it until it can start.
 // An IMAGE_BUILD lease runs in the request's container with BuildKit of its
 // own (qits-3959), and on the node's shared builder, a platform-owned lease
-// on qits-system (qits-3379), only where the container has none.
+// on qits-system (qits-3379), only where the container has none. A
+// preparer command that names no target (a release image's push,
+// qits-4259) runs in the preparer of the target that holds its request's
+// volume.
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	if l.ImageBuild != nil {
 		return p.startOwn(ctx, l)
 	}
 	if err := credentialInContainer(l); err != nil {
 		return system.Lease{}, err
+	}
+	if l.Place == PlacePreparer && l.TargetID == "" && l.WorkKey != "" {
+		v, err := p.s.queries().GetVolumeByWorkKey(ctx, l.WorkKey)
+		if err != nil {
+			return system.Lease{}, err
+		}
+		if v.TargetID == nil {
+			return system.Lease{}, fmt.Errorf("the volume %s is on no target yet", l.WorkKey)
+		}
+		l.TargetID = *v.TargetID
 	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
@@ -846,16 +859,17 @@ func (p *pipeline) prune(ctx context.Context) error {
 	type command struct{ container, ref string }
 	var gone []command
 	seen := map[string]bool{}
-	// A release image's own build is held while its build is (ownHeld).
+	// A release image's own build, and its push, is held while its build
+	// is (ownHeld).
 	p.mu.Lock()
 	var images []string
 	for ref := range p.pending {
-		if imageRunRefRule.MatchString(ref) {
+		if _, image := imageCommandOwner(ref); image {
 			images = append(images, ref)
 		}
 	}
 	for ref := range p.started {
-		if imageRunRefRule.MatchString(ref) {
+		if _, image := imageCommandOwner(ref); image {
 			images = append(images, ref)
 		}
 	}
@@ -1088,7 +1102,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	if ok {
 		return cid, nil
 	}
-	if imageRunRefRule.MatchString(ref) {
+	if _, image := imageCommandOwner(ref); image {
 		return p.ownWhere(ctx, ref)
 	}
 	m := stepOwnerRef.FindStringSubmatch(ref)
