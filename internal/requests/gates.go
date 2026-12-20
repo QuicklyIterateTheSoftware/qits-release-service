@@ -85,6 +85,27 @@ func (s *Service) MayBuild(ctx context.Context, requestID, sha string) (ok bool,
 	return true, "", nil
 }
 
+// AwaitsApproval says whether r's fold at sha waits for an approval not
+// given yet (qits-4250): its build gate PASSED and its approval gate
+// PENDING, as the last evaluation stored them. The standing checkout ends
+// the request's container for it; no other gate does.
+func (s *Service) AwaitsApproval(ctx context.Context, requestID, sha string) (bool, error) {
+	q := s.queries()
+	state := func(kind string) (string, error) {
+		g, err := q.GetGate(ctx, store.GetGateParams{RequestID: requestID, Sha: sha, Kind: kind})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return g.State, err
+	}
+	build, err := state(KindBuild)
+	if err != nil || build != GatePassed {
+		return false, err
+	}
+	approval, err := state(KindApproval)
+	return approval == GatePending, err
+}
+
 // EvaluateAll reads the gates of every request whose fold landed, as
 // Evaluate. A request whose gates cannot be read now is read on the next
 // pass; only a database failure ends it.

@@ -159,6 +159,10 @@ func TestAGreenFoldIsReady(t *testing.T) {
 	if v.State != requests.Ready || v.Detail != nil || rel.count() != 1 || rel.ready[0].ID != v.ID {
 		t.Fatalf("%s %s %d", v.State, text(v.Detail), rel.count())
 	}
+	// No approval is required: nothing ends its container (qits-4250).
+	if waits, err := s.AwaitsApproval(ctx, v.ID, *v.MergedSha); waits || err != nil {
+		t.Fatalf("awaits approval: %v %v", waits, err)
+	}
 	if len(v.QualityGates) != 4 || gateOf(v, requests.KindBuild).State != requests.GatePassed ||
 		gateOf(v, requests.KindApproval).State != requests.GatePassed || v.BuildVerdict == nil || v.BuildVerdict.State != requests.VerdictGreen ||
 		v.ApprovalRequired || *v.ApprovalState != requests.ApprovalNotRequired {
@@ -209,6 +213,13 @@ func TestApproval(t *testing.T) {
 	if n := notices(env, sha); !slices.Equal(n, []string{"manual-review=OPEN"}) {
 		t.Fatalf("%v", n)
 	}
+	// A green fold waits for its approval: its container ends (qits-4250).
+	if waits, err := s.AwaitsApproval(ctx, v.ID, sha); !waits || err != nil {
+		t.Fatalf("awaits approval: %v %v", waits, err)
+	}
+	if waits, _ := s.AwaitsApproval(ctx, v.ID, "other"); waits {
+		t.Fatal("another fold awaits approval")
+	}
 	// Eligibility: a person may, an agent may not.
 	e, err := s.EligibilityOf(ctx, repo, v.ID, alice)
 	if err != nil || *e.Viewer != "alice" || !slices.Equal(e.HeldRoles, []string{"person"}) || !slices.Equal(e.EligibleRequirementIDs, []string{"manual-review"}) {
@@ -252,6 +263,9 @@ func TestApproval(t *testing.T) {
 	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, bob)
 	if err != nil || v.State != requests.Ready || rel.count() != 1 || text(v.ApprovedBy) != "bob" || !v.ApprovalRequirements[0].Satisfied {
 		t.Fatalf("%v %s %s", err, v.State, text(v.Detail))
+	}
+	if waits, err := s.AwaitsApproval(ctx, v.ID, sha); waits || err != nil {
+		t.Fatalf("an approved fold awaits approval: %v %v", waits, err)
 	}
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
 	refusal(t, err, http.StatusConflict, "being released")
