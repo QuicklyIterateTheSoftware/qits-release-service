@@ -29,9 +29,11 @@ type ParityView struct {
 	parity.Report
 	Unmatched int `json:"unmatched"`
 	Ignored   int `json:"ignored"`
-	// Main is the report of the repository's newest release, which the
-	// delta is against; null when no release has one yet, and then
-	// Added and Closed are empty.
+	// Main is the report of the release the delta is against: the
+	// repository's newest release for an open request, and for one that
+	// released, the newest release before its own (the one its fold was
+	// built on), so its history stays true. Null when no such release has
+	// one, and then Added and Closed are empty.
 	Main *ParityBaseline `json:"main"`
 	// Added are the entries unmatched here and not unmatched at main.
 	Added []parity.Entry `json:"added"`
