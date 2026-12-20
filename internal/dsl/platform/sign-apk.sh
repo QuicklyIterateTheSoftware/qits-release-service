@@ -1,7 +1,10 @@
 # qits-release: the release's APKs, signed with the platform's Android key (qits-4187, epic
 # qits-2397). Only a release worktree of an android-app runs this step, after every step that ran
-# the repository's code, and qits-release starts it only when no other step of the request runs:
-# the key is in the request's container while it runs, and in no process of the repository's.
+# the repository's code, and qits-release starts it only when no other step of the request runs.
+# It runs in the target's preparer (qits-4249), never in the request's container: the key is in no
+# container that ran the repository's code. The preparer shows every request's directory, so the
+# worktree and every APK path, each of their directories included, must be no link: one the
+# repository's code planted would lead this step to read or write another request's files.
 #
 # The key reaches this step only as two secret files (the runner's, qits-3510, on a tmpfs, mode
 # 0400): QITS_ANDROID_KEYSTORE_SECRET_FILE (the PKCS#12 keystore, base64) and
@@ -16,6 +19,19 @@
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2
+}
+# qits_no_link BASE REL: whether BASE/REL and every directory between them is no link.
+qits_no_link() {
+  qits_nl_path=$1
+  qits_nl_rest=$2
+  while [ -n "$qits_nl_rest" ]; do
+    qits_nl_seg=${qits_nl_rest%%/*}
+    if [ "$qits_nl_seg" = "$qits_nl_rest" ]; then qits_nl_rest=; else qits_nl_rest=${qits_nl_rest#*/}; fi
+    [ -n "$qits_nl_seg" ] || continue
+    qits_nl_path=$qits_nl_path/$qits_nl_seg
+    [ ! -L "$qits_nl_path" ] || return 1
+  done
+  return 0
 }
 qits_sign_ks=${QITS_ANDROID_KEYSTORE_SECRET_FILE:-}
 qits_sign_pw=${QITS_ANDROID_KEYSTORE_PASSWORD_FILE:-}
@@ -48,6 +64,8 @@ want=$(printf '%s' "$want" | tr -d ':' | tr 'A-F' 'a-f')
 [ "${#want}" -eq 64 ] || qits_refuse "QITS_ANDROID_CERTIFICATE_SHA256 is not a SHA-256"
 paths=${QITS_SIGN_APK_PATHS:-}
 [ -n "$paths" ] || qits_refuse "this step was told no APK to sign (QITS_SIGN_APK_PATHS)"
+qits_no_link "$QITS_RELEASE_ROOT" "${QITS_WORKTREE#"$QITS_RELEASE_ROOT"/}" ||
+  qits_refuse "the worktree is reached through a link; a step that ran the repository's code may have planted it"
 
 # The build-tools of the image: the newest under $ANDROID_HOME first, then PATH (ci-slot puts its
 # build-tools directory on it).
@@ -81,7 +99,8 @@ while IFS= read -r apk || [ -n "$apk" ]; do
   case "$apk" in
     /* | .* | */.* | *[!A-Za-z0-9._/-]*) qits_refuse "'$apk' is not a path in the worktree" ;;
   esac
-  [ -L "$apk" ] && qits_refuse "$apk is a link; a step that ran the repository's code may have planted it"
+  qits_no_link "$QITS_WORKTREE" "$apk" ||
+    qits_refuse "$apk is a link, or lies in one; a step that ran the repository's code may have planted it"
   [ -f "$apk" ] || qits_refuse "$apk is not there: the publish steps before this one left no APK at the path release.yml names"
   n=$((n + 1))
   aligned=$qits_sign_out/$n-aligned.apk
@@ -110,7 +129,10 @@ while IFS= read -r apk || [ -n "$apk" ]; do
     echo "qits-release: the signed $apk carries the certificate '${got:-none}', not the stored key's $want; nothing is published" >&2
     exit 1
   fi
-  cp -f -- "$signed" "$apk" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
+  # Again right before the write: the signed APK goes back only to where the unsigned one was.
+  qits_no_link "$QITS_WORKTREE" "$apk" ||
+    qits_refuse "$apk is a link, or lies in one; a step that ran the repository's code may have planted it"
+  cp -f -- "$signed" "$QITS_WORKTREE/$apk" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
   echo "qits-release: signed $apk (certificate SHA-256 $got)"
 done <<EOF
 $paths

@@ -195,13 +195,41 @@ func TestTheSignStepRefusesWhatItDoesNotTake(t *testing.T) {
 		"an absolute path":      {env: map[string]string{SignApkPathsEnv: "/etc/x.apk"}, want: "is not a path in the worktree"},
 		"a missing APK":         {env: map[string]string{SignApkPathsEnv: "app/other.apk"}, want: "app/other.apk is not there"},
 		"a planted link":        {link: true, want: "is a link"},
+		"a planted parent link": {link: true, want: "lies in one"},
+		"a planted worktree":    {link: true, want: "reached through a link"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newSignRun(t)
 			for k, v := range c.env {
 				r.env[k] = v
 			}
-			if c.link {
+			switch {
+			case name == "a planted parent link":
+				// qits-4249: in the preparer, a directory of the APK's path
+				// linked into another request's directory.
+				other := t.TempDir()
+				write(t, other+"/release/app-release.apk", "another request's apk\n", 0o644)
+				p := r.v.root + "/rel/1.0/app/build/outputs/apk"
+				if err := os.RemoveAll(p); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(other, p); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if b, _ := os.ReadFile(other + "/release/app-release.apk"); string(b) != "another request's apk\n" {
+						t.Errorf("the other request's APK was written: %q", b)
+					}
+				}()
+			case name == "a planted worktree":
+				other := t.TempDir()
+				if err := os.Rename(r.v.root+"/rel/1.0", other+"/wt"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(other+"/wt", r.v.root+"/rel/1.0"); err != nil {
+					t.Fatal(err)
+				}
+			case c.link:
 				p := r.v.root + "/rel/1.0/" + apkPath
 				_ = os.Remove(p)
 				if err := os.Symlink(r.shm+"/QITS_ANDROID_KEYSTORE_PASSWORD", p); err != nil {
