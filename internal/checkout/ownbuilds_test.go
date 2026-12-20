@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,6 +85,7 @@ if [ -n "$layout" ]; then
   echo '{"schemaVersion":2,"manifests":[]}' > "$layout/index.json"
   echo 'a layer' > "$layout/blobs/sha256/0123"
 fi
+if [ -e "$FAKE_BUILDS/build-fails" ]; then echo "fake: a RUN step failed"; exit 1; fi
 printf '{"containerimage.digest": "%s"}' "` + fakeDigest + `" > "$meta"
 echo "fake: built"`,
 		"skopeo": `id=$$-$RANDOM
@@ -105,6 +107,7 @@ if [ -e "$FAKE_BUILDS/push-hold" ]; then
   while [ -e "$FAKE_BUILDS/push-hold" ]; do sleep 0.05; done
 fi
 if [ -e "$FAKE_BUILDS/push-fails" ]; then echo "fake: the registry is down"; exit 1; fi
+if [ -e "$FAKE_BUILDS/push-nospace" ]; then echo 'level=fatal msg="writing blob: write /var/tmp/container_images_storage1: no space left on device"'; exit 1; fi
 if [ -e "$FAKE_BUILDS/push-digest" ]; then cp "$FAKE_BUILDS/push-digest" "$digestfile"; else printf '%s' "` + fakeDigest + `" > "$digestfile"; fi`,
 	}
 	for name, body := range tools {
@@ -379,6 +382,60 @@ func TestAReleaseImageBuildsWithoutATokenAndThePreparerPushesIt(t *testing.T) {
 	if err != nil || row.LeaseID == nil || !strings.HasPrefix(*row.LeaseID, "imgp-") || row.Digest != fakeDigest {
 		t.Fatalf("the stored build is %+v %v, want BUILT by its push", row, err)
 	}
+	// qits-4285: recorded BUILT, the image leaves nothing on the volume.
+	noLayoutLeft(t, tgt.Volume(b.WorkKey), owner)
+}
+
+// noLayoutLeft fails unless the release image owner left no layout and no
+// push snapshot on the volume at root (qits-4285).
+func noLayoutLeft(t *testing.T, root, owner string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(root, checkout.ImageLayout(owner))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the image layout of %s is still on the volume: %v", owner, err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(root, "git", ".qits-image-push")); len(left) != 0 {
+		t.Fatalf("push snapshots left on the volume: %v", left)
+	}
+}
+
+// qits-4285 criterion 2: an image whose build failed after it exported
+// part of its layout leaves no layout on the volume.
+func TestAFailedBuildLeavesNoLayout(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	write(t, filepath.Join(dir, "build-fails"), "")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	b := ownImage(f, r)
+	st := doneBy(t, f, ownBuilds(f), b)
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "a RUN step failed") {
+		t.Fatalf("%+v", st)
+	}
+	if n := len(builds(t, dir, "skopeo-args")); n != 0 {
+		t.Fatalf("a failed build was pushed %d times", n)
+	}
+	noLayoutLeft(t, tgt.Volume(b.WorkKey), ownerRefOf(t, f))
+}
+
+// qits-4285 criterion 4: a push that runs out of disk space fails the
+// image naming the disk error, not "no digest".
+func TestAPushThatRunsOutOfDiskFailsNamingTheDiskError(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	write(t, filepath.Join(dir, "push-nospace"), "")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	b := ownImage(f, r)
+	st := doneBy(t, f, ownBuilds(f), b)
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "no space left on device") ||
+		!strings.Contains(st.Detail, "ran out of space") || strings.Contains(st.Detail, "no digest") {
+		t.Fatalf("%+v", st)
+	}
+	noLayoutLeft(t, tgt.Volume(b.WorkKey), ownerRefOf(t, f))
 }
 
 // qits-3959: an image's export (its SBOM target) runs in the request's

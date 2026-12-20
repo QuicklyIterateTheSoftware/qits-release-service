@@ -727,7 +727,10 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // config is empty, and a release image's build exports the image as an OCI
 // image layout at QITS_IMAGE_BUILD_LAYOUT under the volume's root, after it
 // cleared the layouts of the builds before (.qits-images), and prints
-// QITS_IMAGE_LAYOUT=<path> after its digest. The preparer pushes it.
+// QITS_IMAGE_LAYOUT=<path> after its digest. The preparer pushes it, and
+// removes it once the push ended; a build that fails removes what it
+// exported itself (qits-4285). It runs in the request's container, which
+// sees no other request's directory.
 //
 // buildkitd's state is in the request's volume (.qits-buildkit), so every
 // build of the request — an image's checks, build and export, the request's
@@ -758,8 +761,13 @@ cfg=$(mktemp -d /tmp/qits-docker-cfg.XXXXXX)
 meta=$(mktemp /tmp/qits-build-meta.XXXXXX)
 bk=''
 cleanup() {
+  st=$?
   if [ -n "$bk" ]; then kill "$bk" 2>/dev/null || true; wait "$bk" 2>/dev/null || true; fi
   rm -rf -- "$run" "$cfg" "$meta"
+  if [ "$st" -ne 0 ] && [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
+    # A failed build's layout is never pushed (qits-4285).
+    rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT" || true
+  fi
 }
 trap cleanup EXIT
 printf '{}' > "$cfg/config.json"

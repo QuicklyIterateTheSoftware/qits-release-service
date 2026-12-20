@@ -1109,9 +1109,26 @@ runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-
 A push that exits 0 with a readable log that names no digest fails, and says so. A failed push
 fails with the last lines of its log, skopeo's or the registry's error, or, when that log cannot
 be read, with why. The preparer shows every request's directory and holds other requests' secret
-files, so the push refuses a link anywhere from the volume's root to the layout, and pushes a copy
-of its own made without following one (`cp -P`), which must hold nothing but directories and plain
-files: the request's container cannot change it while it is pushed. A preparer without skopeo
+files, so the push reads no layout through a link, and it copies none (qits-4285: qits-4259's push
+copied each multi-GB layout into the preparer's `/tmp`, so a large image took its size two or three
+times on a release machine). It enters the layout by its physical path (`cd -P`) and refuses unless
+that is exactly `<root>/.qits-images/<owner ref>`, then hard-links it into a snapshot in the
+request's git store (`git/.qits-image-push/`), on the same filesystem: no data is copied. The git
+store is mounted read-only in the request's container (qits-3510), so the container cannot rename,
+swap or add an entry of the snapshot between its check and the push. The snapshot must hold nothing
+but directories and plain files, each the same file (device and inode) as at its path in the
+request's own layout: that catches a directory swapped for a link while the snapshot was made,
+which `cp` would have followed. The container can still write into a linked file, as into its
+layout before; that changes what is pushed, never what is read, and the registry and the digest
+comparison refuse what no longer matches. Pushed or not, the layout and the snapshot leave the
+volume when the push ends (a rerun of the publish phase builds the image again, so nothing pushes
+from them twice), removed from inside `.qits-images` entered without a link and by the layout's own
+name, never another request's files. A build that fails removes the layout it exported itself, in
+the request's container, and the next image build clears `.qits-images` as before. A push or
+snapshot that runs out of disk space fails naming the disk error (`no space left on device`), not
+"no digest". Whatever is left, a push lost with its preparer included, goes with the work volume
+when the request ends (WITHDRAWN, OBSOLETE, FINALIZED, or REJECTED with nothing to run): it is
+purged, the git store's volume with it. A preparer without skopeo
 fails the push and says so. The push token is commissioned for the push, scoped to the request's
 project and repository, and deleted when it ends.
 

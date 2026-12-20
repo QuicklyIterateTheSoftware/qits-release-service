@@ -184,17 +184,45 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 //
 // The preparer shows every request's directory and holds other requests'
 // secret files, and the layout was written where the repository's code ran.
-// So it reads no layout through a link (qits-4249): no directory from the
-// volume's root down to the layout may be one, and it pushes a copy of its
-// own made without following any (cp -P), which must hold nothing but
-// directories and plain files. The request's container cannot change that
-// copy while it is pushed.
+// So it reads no layout through a link (qits-4249), and it pushes a
+// snapshot of the layout the request's container cannot change, made
+// without copying a byte of it (qits-4285): a multi-GB image took its size
+// two or three times on a release machine while qits-4259's push copied it.
+//
+//   - It enters the layout by its physical path (cd -P) and refuses unless
+//     it landed exactly at <root>/.qits-images/<owner ref>: no directory on
+//     the way is a link. From there on it works from that directory, which
+//     no rename moves out of the request's volume.
+//   - It hard-links the layout into <root>/git/.qits-image-push, on the
+//     same filesystem: no data is copied. The request's git store is
+//     mounted read-only in the request's container (qits-3510), so nothing
+//     there can rename, swap or add an entry of the snapshot while it is
+//     checked and pushed: the check-then-act gap of a check on the layout
+//     itself is closed.
+//   - It refuses a snapshot that holds anything but directories and plain
+//     files, and one with a file that is not, by device and inode, the file
+//     at the same path in the request's own layout. The second check
+//     catches a directory swapped for a link while the snapshot was made,
+//     which cp would have followed into another request's directory.
+//
+// The container could still write into a linked file, as it could into its
+// layout before; that changes what is pushed, never what is read, and the
+// registry and the digest comparison refuse a blob or manifest that no
+// longer matches.
+//
+// Pushed or not, the layout and the snapshot leave the volume when the push
+// ends (qits-4285): nothing pushes from them again, as a rerun of the
+// publish phase builds the image anew. The layout is removed from inside
+// <root>/.qits-images entered without a link, by its own name, so never
+// another request's files. A push that ran out of disk space fails naming
+// the disk error, never "no digest".
 //
 // It fails, naming why, where release-tools has no skopeo: a release image
 // is then never pushed, and never recorded as pushed.
 const ImagePushScript = `set -euo pipefail
 exec 2>&1
 refuse() { echo "qits-release: $1"; exit 2; }
+nospace() { printf '%s\n' "$1" | grep -i -m 1 -E 'no space left on device|disk quota exceeded' || true; }
 command -v skopeo >/dev/null 2>&1 ||
   refuse "skopeo is not in this preparer's image (release-tools, from ci-slot), and a release image is pushed with it; nothing was pushed"
 root=${QITS_RELEASE_ROOT:?}
@@ -205,13 +233,24 @@ case "$layout" in
   *) refuse "the image layout $layout is not a release image's" ;;
 esac
 case "$layout" in
-  *..* | */ | *//* | *[!A-Za-z0-9._/-]*) refuse "the image layout $layout is no plain relative path" ;;
+  *..* | */ | *//* | .qits-images/*/* | *[!A-Za-z0-9._/-]*) refuse "the image layout $layout is no plain relative path" ;;
 esac
 case "$want" in
   sha256:*) ;;
   *) refuse "the build's digest $want is no sha256 digest" ;;
 esac
-p=$root
+owner=${layout#.qits-images/}
+rootp=$(cd -P -- "$root" && pwd)
+work='' snap=''
+leave() {
+  if [ -n "$snap" ]; then rm -rf -- "$snap" || true; fi
+  if [ -n "$work" ]; then rm -rf -- "$work" || true; fi
+  if cd -P -- "$rootp/.qits-images" 2>/dev/null && [ "$PWD" = "$rootp/.qits-images" ]; then
+    rm -rf -- "./$owner" || echo "qits-release: the image layout $layout could not be removed"
+  fi
+}
+trap leave EXIT
+p=$rootp
 rest=$layout
 while [ -n "$rest" ]; do
   seg=${rest%%/*}
@@ -219,12 +258,32 @@ while [ -n "$rest" ]; do
   p=$p/$seg
   [ ! -L "$p" ] || refuse "the image layout is reached through a link; a step that ran the repository's code may have planted it"
 done
-[ -d "$root/$layout" ] || refuse "the build exported no image layout at $layout"
+[ -d "$rootp/$layout" ] || refuse "the build exported no image layout at $layout"
 work=$(mktemp -d /tmp/qits-image-push.XXXXXX)
-trap 'rm -rf -- "$work"' EXIT
-cp -RP -- "$root/$layout" "$work/layout"
-odd=$(find "$work/layout" ! -type f ! -type d -print -quit)
-[ -z "$odd" ] || refuse "the image layout holds a link or a special file (${odd#"$work/"}); a step that ran the repository's code may have planted it"
+cd -P -- "$rootp/git" 2>/dev/null || refuse "the request's git store is not on its volume, and the push snapshots the layout there; nothing was pushed"
+[ "$PWD" = "$rootp/git" ] || refuse "the request's git store is reached through a link; nothing was pushed"
+mkdir -p -- .qits-image-push
+# One preparer command of a request runs at a time: a snapshot here is
+# left by a push that never ended.
+find .qits-image-push -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+snap=$(mktemp -d "$PWD/.qits-image-push/push.XXXXXX")
+cd -P -- "$rootp/$layout" 2>/dev/null || refuse "the build exported no image layout at $layout"
+[ "$PWD" = "$rootp/$layout" ] || refuse "the image layout is reached through a link; a step that ran the repository's code may have planted it"
+if ! out=$(cp -al -- . "$snap/layout" 2>&1); then
+  printf '%s\n' "$out"
+  full=$(nospace "$out")
+  [ -z "$full" ] || refuse "the image layout could not be snapshot, as the disk ran out of space: $full; nothing was pushed"
+  refuse "the image layout could not be hard-linked into the push's snapshot on the same filesystem; nothing was pushed"
+fi
+odd=$(find "$snap/layout" ! -type f ! -type d -print -quit)
+[ -z "$odd" ] || refuse "the image layout holds a link or a special file (${odd#"$snap/layout/"}); a step that ran the repository's code may have planted it"
+odd=$(find "$snap/layout" -mindepth 1 -name '*[!A-Za-z0-9._-]*' -print -quit)
+[ -z "$odd" ] || refuse "the image layout holds a name that is no plain file name; nothing was pushed"
+(cd -- "$snap/layout" && find . -type f -printf '%D %i %p\n') | LC_ALL=C sort > "$work/snapshot"
+find . -type f -printf '%D %i %p\n' | LC_ALL=C sort > "$work/layout"
+stray=$(LC_ALL=C comm -23 "$work/snapshot" "$work/layout" | head -n 1)
+[ -z "$stray" ] || refuse "the image layout changed while it was snapshot (${stray##* }); a step that ran the repository's code may have swapped a link into it; nothing was pushed"
+cd /
 (
   umask 077
   if [ -n "${QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE:-}" ]; then
@@ -238,8 +297,13 @@ unset QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE
 IFS=, read -r -a names <<< "${QITS_IMAGE_PUSH_NAMES:?}"
 for name in "${names[@]}"; do
   rm -f -- "$work/digest"
-  skopeo --insecure-policy copy --quiet --all --preserve-digests --retry-times 3 \
-    --dest-authfile "$work/auth.json" --digestfile "$work/digest" "oci:$work/layout" "docker://$name"
+  code=0
+  out=$(skopeo --insecure-policy copy --quiet --all --preserve-digests --retry-times 3 \
+    --dest-authfile "$work/auth.json" --digestfile "$work/digest" "oci:$snap/layout" "docker://$name" 2>&1) || code=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  full=$(nospace "$out")
+  [ -z "$full" ] || refuse "$name could not be pushed, as a disk ran out of space: $full"
+  if [ "$code" -ne 0 ]; then echo "qits-release: $name could not be pushed: skopeo exited with $code"; exit "$code"; fi
   got=$(cat -- "$work/digest" 2>/dev/null || true)
   [ "$got" = "$want" ] || refuse "$name was pushed as ${got:-no digest}, and the build made $want"
   echo "qits-release: pushed $name"

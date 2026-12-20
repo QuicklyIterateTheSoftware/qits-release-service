@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,38 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 	}
 	if runs != 2 {
 		t.Fatalf("the build ran %d times, want 2 (once, then on the rerun)", runs)
+	}
+}
+
+// qits-4285 criterion 3: every image layout of a request, and every push
+// snapshot, lies on its own work volume (.qits-images and
+// git/.qits-image-push), so they go when the request ends: WITHDRAWN,
+// OBSOLETE or FINALIZED, its volume is purged, whatever an image left
+// there, and a REJECTED one with nothing to run lets it go too
+// (TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain).
+func TestEveryImageLayoutOfAnEndedRequestGoesWithItsVolume(t *testing.T) {
+	for _, state := range []string{requests.Withdrawn, requests.Obsolete, requests.Finalized} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			tgt := ownPipeline(t, f)
+			c := f.clock()
+			f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+			r, _ := f.folded()
+			f.until("the request is ready", f.all(r.ID, checkout.Ready))
+			key := f.view(r.ID).Volume.WorkKey
+			root := tgt.Volume(key)
+			for _, p := range []string{
+				checkout.ImageLayout("img-0123456789abcdef") + "/index.json",
+				checkout.ImageLayout("img-fedcba9876543210") + "/blobs/sha256/0123",
+				"git/.qits-image-push/push.abc123/layout/index.json",
+			} {
+				write(t, filepath.Join(root, p), "{}")
+			}
+			f.setState(r.ID, state, nil)
+			f.untilReleased(c, r.ID)
+			if !slices.Contains(f.sys.releases, key) {
+				t.Fatalf("the volume %s holding the image layouts was not purged: %v", key, f.sys.releases)
+			}
+		})
 	}
 }
