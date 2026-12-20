@@ -199,12 +199,20 @@ const (
 // SignApk is the release worktree's signing step (qits-4187): zipalign,
 // then apksigner with the platform's key (APK Signature Scheme v2 and v3,
 // alias qits-release), then apksigner verify, which must print the stored
-// certificate. It runs no repository code, and only with no other step of
-// the request running (checkout's volume window), since the key is then in
-// the request's container.
+// certificate. It runs no repository code, in the target's preparer
+// (qits-4249: a request's container holds no platform credential), and
+// only with no other step of the request running (checkout's volume
+// window), so none changes the APK while it is signed. It declares
+// SignApkMB, apksigner's JVM, so the preparer grows for it.
 func SignApk() PlanStep {
-	return platformFileStep(Publish, SignApkStep, "sign-apk.sh", checkTimeout)
+	s := platformFileStep(Publish, SignApkStep, "sign-apk.sh", checkTimeout)
+	s.MemoryMB, s.LimitMB = SignApkMB, SignApkMB
+	return s
 }
+
+// SignApkMB is the memory the sign step declares (zipalign, then two
+// apksigner JVMs one after the other).
+const SignApkMB = 1000
 
 // ReportsStep is the name of the build's report step.
 const ReportsStep = "submit reports"

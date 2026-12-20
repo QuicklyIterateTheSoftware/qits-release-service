@@ -225,7 +225,7 @@ runs on: fold
 image: qits/build-images/ci-slot:latest
 user: build
 timeout: 300s
-lease: 0 MB, limit 1000 MB
+lease: 1000 MB, limit 1000 MB
 script: platform/sign-apk.sh
 
 ### publish 3: stage artifacts

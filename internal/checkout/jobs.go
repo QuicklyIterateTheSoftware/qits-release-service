@@ -45,6 +45,12 @@ func placeOf(step dsl.PlanStep) string {
 //     fold into the store, builds its commit there and keeps the ref it
 //     pushed, so it is the one step after the preparation that writes the
 //     store;
+//   - the publish phase's platform steps that hold a credential run in the
+//     preparer (qits-4249, owner decision (a) on qits-3601: a request's
+//     container holds no platform credential): publish artifacts and fetch
+//     baselines (a token), and sign apk (the platform's Android key). They
+//     read the repository's output on the volume as data, through no link
+//     out of the request's own directory;
 //   - every other step runs in the request's container.
 func placeOfStep(phase, name, owner string) string {
 	switch phase {
@@ -58,8 +64,18 @@ func placeOfStep(phase, name, owner string) string {
 		if _, publish := automations.KindOfStep(name); publish && owner == string(dsl.OwnerPlatform) {
 			return PlacePreparer
 		}
+	case string(dsl.Publish):
+		if owner == string(dsl.OwnerPlatform) && credentialStep(name) {
+			return PlacePreparer
+		}
 	}
 	return PlaceContainer
+}
+
+// credentialStep says whether the publish phase's platform step name holds
+// a platform credential: a token or the signing key (qits-4249).
+func credentialStep(name string) bool {
+	return name == dsl.PublishArtifactsStep || name == dsl.FetchBaselinesStep || name == dsl.SignApkStep
 }
 
 // cliVersion is the qits CLI a plan's steps use when the settings pin no

@@ -828,7 +828,7 @@ var started = []string{StepStarting, StepLeased, StepRunning, StepEnding}
 
 // SignWaitNote is the detail of a sign step that waits for the other
 // worktrees' steps to end (qits-4187).
-const SignWaitNote = "Waits for the steps of the other worktrees: the APK is signed with no other step running in the request's container, as the signing key is in it."
+const SignWaitNote = "Waits for the steps of the other worktrees: the APK is signed with no other step of the request running, so none can change it while it is signed."
 
 // volumeWindow says why run waits, "" when it may start. A release's
 // files are written by its stage step and read by its publish step on the
@@ -837,7 +837,8 @@ const SignWaitNote = "Waits for the steps of the other worktrees: the APK is sig
 // worktree holds a lease, and every step of another worktree waits from
 // the stage step's start to the publish step's end. The sign step
 // (qits-4187) waits likewise, and every step of another worktree waits
-// while it runs: the platform's key is then in the request's container.
+// while it runs: it runs in the preparer (qits-4249), where the key is,
+// and no repository code may change the APK it reads and writes back.
 func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
 	all, err := s.queries().ListWorktrees(ctx, r.ID)
 	if err != nil {
@@ -880,7 +881,7 @@ func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w st
 				continue
 			}
 			if st.Step == dsl.SignApkStep && slices.Contains(started, st.State) {
-				return "Waits for the release " + o.Name + " to sign its APK: no other step runs while the signing key is in the request's container.", nil
+				return "Waits for the release " + o.Name + " to sign its APK: no other step of the request runs while it is signed.", nil
 			}
 			switch st.Step {
 			case dsl.StageArtifactsStep:
