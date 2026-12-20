@@ -798,7 +798,7 @@ components:
           type: string
     ParityEntryDto:
       type: object
-      required: [provider, operationId, madeBy, lackedBy, status, pact]
+      required: [provider, operationId, madeBy, lackedBy, status, reason, pact]
       properties:
         provider:
           type: string
@@ -813,6 +813,7 @@ components:
           enum: [unmatched, ignored]
         reason:
           type: string
+          description: "The exclusion's reason for an ignored entry; empty for an unmatched one."
         pact:
           type: string
         introduction:
@@ -838,7 +839,7 @@ components:
             type: string
     ParityClosedEntryDto:
       type: object
-      required: [provider, operationId, madeBy, lackedBy, status, pact, now]
+      required: [provider, operationId, madeBy, lackedBy, status, reason, pact, now]
       properties:
         provider:
           type: string

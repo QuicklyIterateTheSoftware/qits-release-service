@@ -1,0 +1,155 @@
+{
+  "sha": "0000000000000000000000000000000000000001",
+  "parity": {
+    "repository": "contract-suite-app",
+    "counterpart": "contract-suite-cli",
+    "counterpartAt": "release 2026.1208.170000",
+    "entries": [
+      {
+        "provider": "qits-artifacts-goservice",
+        "operationId": "getApk",
+        "madeBy": "contract-suite-cli",
+        "lackedBy": "contract-suite-app",
+        "status": "ignored",
+        "reason": "the landing offers no APK download",
+        "pact": "pacts/contract-suite-cli_qits-artifacts-goservice.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000002",
+          "shortSha": "d13fe522a",
+          "subject": "feat(qits-2397): qits artifacts apk download",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-2397"
+          ]
+        }
+      },
+      {
+        "provider": "qits-artifacts-goservice",
+        "operationId": "listDaemonVersions",
+        "madeBy": "contract-suite-app",
+        "lackedBy": "contract-suite-cli",
+        "status": "ignored",
+        "reason": "the qits CLI has no command for the daemon versions yet",
+        "pact": "pacts/contract-suite-app_qits-artifacts-goservice.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000003",
+          "shortSha": "c7310f16d",
+          "subject": "chore(qits-3560): the artifacts page lists the daemon versions",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3560"
+          ]
+        }
+      },
+      {
+        "provider": "qits-observability-goservice",
+        "operationId": "getMemoryReport",
+        "madeBy": "contract-suite-app",
+        "lackedBy": "contract-suite-cli",
+        "status": "unmatched",
+        "reason": "",
+        "pact": "pacts/contract-suite-app_qits-observability-goservice.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000004",
+          "shortSha": "4539b547c",
+          "subject": "feat(qits-3830): Observability › Memory: the memory report page",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3830"
+          ]
+        }
+      },
+      {
+        "provider": "qits-projects-goservice",
+        "operationId": "getWorkDossierPage",
+        "madeBy": "contract-suite-cli",
+        "lackedBy": "contract-suite-app",
+        "status": "unmatched",
+        "reason": "",
+        "pact": "pacts/contract-suite-cli_qits-projects-goservice.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000005",
+          "shortSha": "e24a0b11c",
+          "subject": "feat(qits-3700): qits work dossier get",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3700"
+          ]
+        }
+      },
+      {
+        "provider": "qits-release-service",
+        "operationId": "getReleaseRequestReports",
+        "madeBy": "contract-suite-app",
+        "lackedBy": "contract-suite-cli",
+        "status": "unmatched",
+        "reason": "",
+        "pact": "pacts/contract-suite-app_qits-release-service.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000006",
+          "shortSha": "a46c2d33e",
+          "subject": "feat(qits-3721): the release request page shows its parity report",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3721"
+          ]
+        }
+      }
+    ],
+    "unmatched": 3,
+    "ignored": 2,
+    "main": {
+      "version": "2026.1209.104500",
+      "sha": "0000000000000000000000000000000000000007",
+      "unmatched": 3
+    },
+    "added": [
+      {
+        "provider": "qits-release-service",
+        "operationId": "getReleaseRequestReports",
+        "madeBy": "contract-suite-app",
+        "lackedBy": "contract-suite-cli",
+        "status": "unmatched",
+        "reason": "",
+        "pact": "pacts/contract-suite-app_qits-release-service.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000006",
+          "shortSha": "a46c2d33e",
+          "subject": "feat(qits-3721): the release request page shows its parity report",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3721"
+          ]
+        }
+      }
+    ],
+    "closed": [
+      {
+        "provider": "qits-release-service",
+        "operationId": "listReleaseRequestThreads",
+        "madeBy": "contract-suite-app",
+        "lackedBy": "contract-suite-cli",
+        "status": "unmatched",
+        "reason": "",
+        "pact": "pacts/contract-suite-app_qits-release-service.json",
+        "introduction": {
+          "sha": "0000000000000000000000000000000000000008",
+          "shortSha": "f35b1c22d",
+          "subject": "feat(qits-3639): the release request page lists its review threads",
+          "author": "A Person",
+          "date": "2026-01-01T00:00:00Z",
+          "tickets": [
+            "qits-3639"
+          ]
+        },
+        "now": "matched"
+      }
+    ]
+  }
+}

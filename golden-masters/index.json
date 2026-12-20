@@ -2073,6 +2073,222 @@
           }
         }
       ]
+    },
+    {
+      "name": "a project whose mirrored apps released parity reports",
+      "slug": "a-project-whose-mirrored-apps-released-parity-reports",
+      "params": {
+        "cliRepoId": "00000000-0000-4000-8000-000000000005",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000043"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getProjectParity",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/parity",
+          "status": 200,
+          "file": "a-project-whose-mirrored-apps-released-parity-reports/getProjectParity.json",
+          "frozen": {
+            "ids": [
+              "$.repositories[*].repoId"
+            ],
+            "instants": [
+              "$.repositories[*].entries[*].introduction.date",
+              "$.repositories[*].entries[*].actions.add.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestReports",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
+          "status": 200,
+          "file": "a-project-whose-mirrored-apps-released-parity-reports/getReleaseRequestReports.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.parity.entries[*].introduction.date",
+              "$.parity.added[*].introduction.date",
+              "$.parity.closed[*].introduction.date"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "fileParityTicket",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/tickets",
+          "body": {
+            "provider": "qits-projects-goservice",
+            "operationId": "getWorkDossierPage",
+            "madeBy": "contract-suite-cli",
+            "kind": "add"
+          },
+          "status": 201,
+          "file": "a-project-whose-mirrored-apps-released-parity-reports/fileParityTicket.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "ignoreParityEntry",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/ignores",
+          "body": {
+            "provider": "qits-observability-goservice",
+            "operationId": "getMemoryReport",
+            "madeBy": "contract-suite-app",
+            "reason": "the qits CLI shows no memory report yet"
+          },
+          "status": 201,
+          "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.json",
+          "frozen": {
+            "ids": [
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a parity entry whose add ticket is filed",
+      "slug": "a-parity-entry-whose-add-ticket-is-filed",
+      "params": {
+        "cliRepoId": "00000000-0000-4000-8000-000000000005",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000043"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "fileParityTicket",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/tickets",
+          "body": {
+            "provider": "qits-observability-goservice",
+            "operationId": "getMemoryReport",
+            "madeBy": "contract-suite-app",
+            "kind": "add"
+          },
+          "status": 200,
+          "file": "a-parity-entry-whose-add-ticket-is-filed/fileParityTicket.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a parity entry its lacking app already ignores",
+      "slug": "a-parity-entry-its-lacking-app-already-ignores",
+      "params": {
+        "cliRepoId": "00000000-0000-4000-8000-000000000005",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000043"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "ignoreParityEntry",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/ignores",
+          "body": {
+            "provider": "qits-artifacts-goservice",
+            "operationId": "listDaemonVersions",
+            "madeBy": "contract-suite-app",
+            "reason": "the qits CLI has no command for the daemon versions yet"
+          },
+          "status": 409,
+          "file": "a-parity-entry-its-lacking-app-already-ignores/ignoreParityEntry.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a parity entry an agent asks to ignore",
+      "slug": "a-parity-entry-an-agent-asks-to-ignore",
+      "params": {
+        "cliRepoId": "00000000-0000-4000-8000-000000000005",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000043"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "ignoreParityEntry",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/ignores",
+          "body": {
+            "provider": "qits-observability-goservice",
+            "operationId": "getMemoryReport",
+            "madeBy": "contract-suite-app",
+            "reason": "the qits CLI shows no memory report yet"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request whose fold has no parity report",
+      "slug": "a-release-request-whose-fold-has-no-parity-report",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestReports",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
+          "status": 200,
+          "file": "a-release-request-whose-fold-has-no-parity-report/getReleaseRequestReports.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

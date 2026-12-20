@@ -1,0 +1,13 @@
+{
+  "kind": "add",
+  "state": "done",
+  "ticket": "qits-900",
+  "repoId": null,
+  "branch": null,
+  "commit": null,
+  "requestId": null,
+  "request": null,
+  "reason": null,
+  "actor": "a-person",
+  "at": "2026-01-01T00:00:00Z"
+}

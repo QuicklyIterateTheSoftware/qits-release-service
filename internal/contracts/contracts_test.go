@@ -57,8 +57,17 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	// A person's sign-in (the approvals and the review threads are a
 	// person's), who also holds qits:system (a dependency bump's ask).
 	bearer := env.Idp.MintWith(t, map[string]any{"preferred_username": person, "credential_type": "cli"}, "qits:admin", "qits:system")
-	prepare := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
-	st := &states{t: t, env: env, prepare: prepare}
+	st := &states{t: t, env: env}
+	// A state may name another caller for its request (an agent's ignore,
+	// parity_states_test.go); its own set-up still asks as the person.
+	prepare := func(r *http.Request) {
+		if st.caller != "" {
+			r.Header.Set("Authorization", st.caller)
+			return
+		}
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	st.prepare = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
 	// The places and predictions of the request and step reads, at a
 	// fixed clock (qits-3953).
 	st.useQueueClock()

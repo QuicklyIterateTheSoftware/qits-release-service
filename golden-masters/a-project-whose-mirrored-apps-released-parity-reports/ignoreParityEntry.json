@@ -1,0 +1,13 @@
+{
+  "kind": "ignore",
+  "state": "done",
+  "ticket": null,
+  "repoId": "00000000-0000-4000-8000-000000000005",
+  "branch": "maintenance/automations/parity-ignore/qits-observability-goservice/getMemoryReport",
+  "commit": "0000000000000000000000000000000000000001",
+  "requestId": "00000000-0000-4000-8000-000000000044",
+  "request": "csc-rr-2",
+  "reason": "the qits CLI shows no memory report yet",
+  "actor": "a-person",
+  "at": "2026-01-01T00:00:00Z"
+}
