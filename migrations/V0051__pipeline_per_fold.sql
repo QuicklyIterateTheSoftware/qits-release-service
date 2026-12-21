@@ -16,11 +16,21 @@
 -- steps keep their job. The CLI version kept is the earliest FOLD move's,
 -- else the earliest one recorded.
 --
--- Rollout: qits-release deploys start-first, so the previous binary runs
--- for a moment beside this schema. Its writes fail on the new not-null
--- columns rather than write a pipeline of no fold. worktree_id, generation
--- and sha of release_pipeline, and uk_release_pipeline, stay for that one
--- release, null on every row; the next release drops them.
+-- Rollout: this release deploys stop-first (.config/qits/deployments.yml),
+-- so the previous binary has exited before this runs. Should it still be
+-- running, its writes fail on the new not-null columns rather than write a
+-- pipeline of no fold. worktree_id, generation and sha of release_pipeline,
+-- and uk_release_pipeline, stay for that one release, null on every row; the
+-- next release drops them.
+--
+-- The first deploy of this script (qrels-rr-244) hung 69 s and froze every
+-- release write meanwhile: its alter table queued for an exclusive lock
+-- behind a transaction of the previous binary, and every write queued behind
+-- it. A lock is now waited for 5 s at most, and a statement runs 30 s at
+-- most (the whole script took 2 to 4 s on a copy of the live volume, 19,630
+-- pipelines and 98,150 jobs): the start fails and rolls back instead.
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 alter table release_pipeline
     add column fold_sha varchar(40),

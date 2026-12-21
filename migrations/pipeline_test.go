@@ -8,6 +8,7 @@ package migrations_test
 import (
 	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -64,10 +65,11 @@ func before(t *testing.T, version string) *db.Pool {
 	return pool
 }
 
-// shapes stages n requests of qnets-rr-27's shape, r1 to r<n>. Request n's
-// worktrees, pipelines and jobs have the ids n*100+k, n*100+i and
-// (n*100+i)*10+j; each job has one step of the same id.
-func shapes(t *testing.T, pool *db.Pool, n int) {
+// shapes stages n requests of qnets-rr-27's shape, r1 to r<n>, each pipeline
+// with jobs jobs (at most 10). Request n's worktrees, pipelines and jobs have
+// the ids n*100+k, n*100+i and (n*100+i)*10+j; each job has one step of the
+// same id.
+func shapes(t *testing.T, pool *db.Pool, n, jobs int) {
 	t.Helper()
 	exec(t, pool, fmt.Sprintf(`
 create temp table shape_n as select n from generate_series(1, %d) n;
@@ -116,7 +118,7 @@ from shape_n, shape_pipe;
 insert into release_job (id, pipeline_id, position, name, place)
 select (n * 100 + i) * 10 + j, n * 100 + i, j, case j when 0 then 'prepare' else 'build' end,
        case j when 0 then 'PREPARER' else 'CONTAINER' end
-from shape_n, shape_pipe, generate_series(0, 1) j;
+from shape_n, shape_pipe, generate_series(0, %d - 1) j;
 
 insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
     created_at, updated_at, job_id)
@@ -125,7 +127,7 @@ select j.id, p.request_id, p.worktree_id, p.generation, 0, 'build', j.name, 'pla
 from release_job j join release_pipeline p on p.id = j.pipeline_id;
 
 drop table shape_pipe;
-drop table shape_n;`, n))
+drop table shape_n;`, n, jobs))
 }
 
 type mergedJob struct {
@@ -171,7 +173,7 @@ func sha(s string, n int) string { return fmt.Sprintf("%040s", fmt.Sprintf("%sx%
 // moves were made; the fold's move's CLI version is kept.
 func TestTheBackfillMergesAFoldsPipelines(t *testing.T) {
 	pool := before(t, pipelineVersion)
-	shapes(t, pool, 2)
+	shapes(t, pool, 2, 2)
 	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +237,8 @@ from release_pipeline where request_id = 'r1' order by id`)
 	if got := count(t, pool, `select count(*) from release_step_run where job_id is null or job_id <> id`); got != 0 {
 		t.Fatalf("%d steps lost their job", got)
 	}
-	// The old move columns are empty, kept one release for the binary
-	// that runs beside this schema during a start-first deploy.
+	// The old move columns are empty, kept one release for a previous
+	// binary still running beside this schema.
 	if got := count(t, pool, `select count(*) from release_pipeline where worktree_id is not null or generation is not null or sha is not null`); got != 0 {
 		t.Fatalf("%d pipelines keep a move", got)
 	}
@@ -246,28 +248,30 @@ from release_pipeline where request_id = 'r1' order by id`)
 	}
 }
 
-// The backfill is set-based: thousands of requests of that shape (more
-// than the live database holds) merge well inside a deploy's start.
+// The backfill is set-based: the live database's size (about 19,600
+// pipelines on 2026-12-21, five jobs and steps to a pipeline) merges in a few
+// seconds, well inside a deploy's start and its statement_timeout.
 func TestTheBackfillTakesALiveVolume(t *testing.T) {
-	const requests = 3000
+	const requests, jobs = 1510, 5 // 19,630 pipelines, 98,150 jobs and steps
 	pool := before(t, pipelineVersion)
-	shapes(t, pool, requests)
-	if got := count(t, pool, `select count(*) from release_job`); got != requests*26 {
+	shapes(t, pool, requests, jobs)
+	if got := count(t, pool, `select count(*) from release_job`); got != requests*13*jobs {
 		t.Fatalf("%d jobs staged", got)
 	}
+	exec(t, pool, `analyze`)
 	started := time.Now()
 	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	took := time.Since(started)
-	t.Logf("merged %d pipelines into %d in %s", requests*13, requests*2, took)
-	if took > time.Minute {
+	t.Logf("merged %d pipelines and %d jobs into %d pipelines in %s", requests*13, requests*13*jobs, requests*2, took)
+	if took > 15*time.Second {
 		t.Fatalf("the backfill took %s", took)
 	}
 	if got := count(t, pool, `select count(*) from release_pipeline`); got != requests*2 {
 		t.Fatalf("%d pipelines", got)
 	}
-	if got := count(t, pool, `select count(*) from release_job`); got != requests*26 {
+	if got := count(t, pool, `select count(*) from release_job`); got != requests*13*jobs {
 		t.Fatalf("%d jobs", got)
 	}
 	if got := count(t, pool, `
@@ -278,7 +282,49 @@ where lo <> 1 or hi <> c`); got != 0 {
 	if got := count(t, pool, `select count(*) from release_step_run where job_id is null`); got != 0 {
 		t.Fatalf("%d steps lost their job", got)
 	}
-	if fmt.Sprint(jobsOf(t, pool, requests)[25].kind) != "RELEASE" {
+	last := jobsOf(t, pool, requests)
+	if last[len(last)-1].kind != "RELEASE" {
 		t.Fatal("the last request's release job is not its pipeline's last")
+	}
+}
+
+// A transaction of the previous binary that holds release_job does not
+// freeze the platform behind the merge (qrels-rr-244): the merge gives up on
+// the lock after a few seconds, rolls back and leaves the old schema, which
+// that binary keeps writing; once the lock is free it runs.
+func TestTheBackfillGivesUpOnAHeldLock(t *testing.T) {
+	pool := before(t, pipelineVersion)
+	shapes(t, pool, 2, 2)
+	old, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = old.Rollback(ctx) }()
+	if _, err := old.Exec(ctx, `select count(*) from release_job`); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	took := time.Since(started)
+	if err == nil || !strings.Contains(err.Error(), "lock timeout") {
+		t.Fatalf("the merge behind a held lock: %v", err)
+	}
+	if took > 15*time.Second {
+		t.Fatalf("the merge waited %s for the lock", took)
+	}
+	if got := count(t, pool, `select count(*) from information_schema.columns where table_name = 'release_pipeline' and column_name = 'fold_sha' and table_schema = current_schema()`); got != 0 {
+		t.Fatal("the merge left part of its schema")
+	}
+	if _, err := old.Exec(ctx, `insert into release_job (id, pipeline_id, position, name, place) values (99999, 101, 9, 'late', 'CONTAINER')`); err != nil {
+		t.Fatalf("the previous binary's write after the merge gave up: %v", err)
+	}
+	if err := old.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, pool, `select count(*) from release_pipeline`); got != 4 {
+		t.Fatalf("%d pipelines", got)
 	}
 }

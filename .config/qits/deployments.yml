@@ -32,9 +32,15 @@ tls: wildcard
 ingress: direct
 certificate_reload: restart
 
-# START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
-# so two processes during a deploy are safe.
-update_order: start-first
+# STOP-FIRST, FOR ONE RELEASE (qits-4251): V0051 rewrites release_pipeline and release_job under an
+# exclusive lock, and its first deploy (qrels-rr-244) queued that lock behind the previous binary's
+# transactions and froze every release write for a minute. Stopping the previous binary first leaves
+# nothing to wait behind, for the price of a few seconds without the service.
+# REVERT to start-first in the next slice of qits-4251 (the one that drops the retired pipeline
+# columns): the advisory lock keeps two migrators apart, and a migration that takes an exclusive
+# lock sets a lock_timeout, as V0051 does, so a lock wait cannot freeze the old binary; and a
+# stop-first version cannot be rolled back to by qits-deployments' rollback lever.
+update_order: stop-first
 
 # THE MEMORY CEILING. One Go process that serves 501s, as the other Go services started. Raise it from
 # measured use (container.memory.anon) as the features of epic qits-3367 add work.
