@@ -86,6 +86,7 @@ from (
   where r.repo_id = any(@repo_ids::text[])
     and r.state = 'FINALIZED'
     and r.timing_valid
+    and not r.legacy
     and rel.merged_at is not null
 ) t
 where t.rn <= @per_repo::int;

@@ -20,7 +20,10 @@ It deploys as the application `qits-release` at `release.qits.<domain>`, API bas
 Owner rulings of 2026-12-07, in short (the epic has the full text):
 
 - **Built beside the old flow.** Nothing is ported or imported: a fresh database and no request
-  history. The Java release code stays until it is removed as a whole.
+  history. The Java release code stays until it is removed as a whole. One exception, for history
+  (owner decision 2026-12-21, qits-4314): migration `V0049` imports the retired qits-projects'
+  requests of 2026-09-10 to 2026-12-11 as `legacy` rows (`<repo name>-rr-<n>`, `release/` branches),
+  all ended. They show in listings and are never work, a last release or a timing sample.
 - **New names**, so both flows can share a repository: a request is `<short slug>-rr-<n>`, numbered
   from 1 (for example `qrels-rr-1`), and release branches are under `rel/`, never `release/`.
 - **A standing checkout per request.** A volume on one runner node is kept for the whole life of the
