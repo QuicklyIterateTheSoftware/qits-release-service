@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -237,7 +238,7 @@ func TestRunRefusesToStart(t *testing.T) {
 			return map[string]string{"QITS_EVENTSTREAM_ENABLED": "", "QITS_EVENTS_URL": "", "QITS_DOMAIN": ""}
 		}, want: "no qits-events address"},
 		{name: "an eventstream database that is not there", set: func(t *testing.T) map[string]string {
-			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": strings.Replace(pgtest.DSN(t), "/postgres?", "/no_such_db?", 1)}
+			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": otherDatabase(t, pgtest.DSN(t), "no_such_db")}
 		}, want: "no_such_db"},
 		{name: "an eventstream database that will not migrate", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": schema(t, "create table outbox_event (x int)")}
@@ -349,4 +350,17 @@ func TestTheOriginsCommand(t *testing.T) {
 	if code, ok := command([]string{"check-application-consistency"}, getenv); !ok || code != 2 {
 		t.Fatalf("no repository named: %d %v", code, ok)
 	}
+}
+
+// otherDatabase is dsn naming the database name instead. It swaps the URL's
+// path rather than a "/postgres" substring, so it holds whatever database
+// pgtest hands out.
+func otherDatabase(t *testing.T, dsn, name string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	return u.String()
 }
