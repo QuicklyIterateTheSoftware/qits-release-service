@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -117,7 +118,7 @@ func start() int {
 // run serves until ctx ends, configured from the environment. listening,
 // when set, is told the addresses the server listens on: plain, and TLS (nil
 // without a certificate).
-func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
+func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -140,6 +141,14 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	defer shutdown(context.Background())
 	log := telemetry.Logger("qits-release-service")
 	slog.SetDefault(log)
+	// The reason the process stops is logged here, before telemetry shuts
+	// down: start's own log of it comes after, when nothing exports it, so a
+	// failed start left no log at all (qrels-rr-244).
+	defer func() {
+		if err != nil {
+			log.Error("qits-release-service stopped", "error", err)
+		}
+	}()
 
 	pool, err := db.OpenFromEnv(ctx)
 	if err != nil {
@@ -147,7 +156,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	defer pool.Close()
 	pool.Patience = cfg.DBRetryDeadline
-	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
+	if err := migrate(ctx, log, "qits_release", pool, migrations.FS); err != nil {
 		return err
 	}
 
@@ -161,7 +170,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	defer esdb.Close()
 	esdb.Patience = cfg.DBRetryDeadline
-	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
+	if err := migrate(ctx, log, "qits_release_eventstream", esdb, eventstream.Migrations); err != nil {
 		return err
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
@@ -399,3 +408,23 @@ func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *a
 
 // Publisher names this service on every event it publishes.
 const Publisher = "qits-release-service"
+
+// migrate applies database's pending migrations from fsys, logging the start
+// and the end with the newest version and the time taken, so a start that
+// hangs in a migration says so (qrels-rr-244).
+func migrate(ctx context.Context, log *slog.Logger, database string, pool *db.Pool, fsys fs.FS) error {
+	var newest int64
+	if all, err := db.Load(fsys); err == nil && len(all) > 0 {
+		newest = all[len(all)-1].Version
+	}
+	log.Info("migrating", "database", database, "newest_version", newest)
+	started := time.Now()
+	applied, err := db.Migrate(ctx, pool, fsys, db.MigrateOptions{})
+	took := time.Since(started)
+	if err != nil {
+		log.Error("migration failed", "database", database, "newest_version", newest, "duration", took.String(), "error", err)
+		return err
+	}
+	log.Info("migrated", "database", database, "newest_version", newest, "applied", applied, "duration", took.String())
+	return nil
+}
