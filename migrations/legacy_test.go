@@ -35,8 +35,8 @@ const legacyVersion = "V0049__"
 // fails with fewer.
 const wantRequests = 11757
 
-// upTo is the migrations before the import.
-func upTo(t *testing.T) fs.FS {
+// upTo is the migrations before version.
+func upTo(t *testing.T, version string) fs.FS {
 	t.Helper()
 	all, err := fs.ReadDir(migrations.FS, ".")
 	if err != nil {
@@ -44,7 +44,7 @@ func upTo(t *testing.T) fs.FS {
 	}
 	out := fstest.MapFS{}
 	for _, e := range all {
-		if e.Name() >= legacyVersion {
+		if e.Name() >= version {
 			continue
 		}
 		b, err := fs.ReadFile(migrations.FS, e.Name())
@@ -82,7 +82,7 @@ func database(t *testing.T) *db.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := db.Migrate(ctx, pool, upTo(t), db.MigrateOptions{}); err != nil {
+	if _, err := db.Migrate(ctx, pool, upTo(t, legacyVersion), db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return pool

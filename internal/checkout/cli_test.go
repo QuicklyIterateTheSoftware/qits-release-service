@@ -104,6 +104,23 @@ func TestAPlanUsesTheNewestCLIItRead(t *testing.T) {
 		t.Fatalf("the registry was read %d times for one plan", rel.asked)
 	}
 
+	// Nor does a later move of the fold (qits-4251): held anew, it fetches
+	// the CLI its one pipeline recorded, in jobs of that pipeline.
+	if err := checkout.MoveAnew(f.s, f.ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the CLI step runs on the new volume", func() bool {
+		f.exitQueued()
+		return len(f.cliLeases()) == 3
+	})
+	if v := f.cliLeases()[2].Env["QITS_ARTIFACTS_CLI_VERSION"]; v != "2026.1201.1" || rel.asked != 1 {
+		t.Fatalf("the later move got %s, the registry was read %d times", v, rel.asked)
+	}
+	pipes := f.pipelines(r.ID)
+	if len(pipes) != 1 || pipes[0].CliVersion == nil || *pipes[0].CliVersion != "2026.1201.1" || pipes[0].Jobs[len(pipes[0].Jobs)-1].Generation != 2 {
+		t.Fatalf("pipelines: %+v", pipes)
+	}
+
 	// The next fold's plan reads it again; one the registry does not
 	// answer waits.
 	rel.set("", errors.New("registry down"))

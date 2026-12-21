@@ -105,9 +105,6 @@ type EnsurePipelineRow struct {
 	CliVersion *string
 }
 
-// (The queries of release_pipeline name their columns: worktree_id, generation
-// and sha are retired, and a migration may drop them only once no running
-// binary reads them.)
 // The pipeline of a request's fold (qits-4251): every move of a worktree of
 // that fold adds its jobs to it. Asking again answers it, locked until the
 // transaction ends, so the moves of one fold append their jobs one at a time.
@@ -571,6 +568,31 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (ReleaseJo
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const insertJoblessMove = `-- name: InsertJoblessMove :exec
+insert into release_jobless_move (pipeline_id, worktree_id, generation, sha, created_at)
+values ($1, $2, $3, $4, $5)
+`
+
+type InsertJoblessMoveParams struct {
+	PipelineID int64
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	CreatedAt  time.Time
+}
+
+// A worktree's move that planned no step, so no job names it (qits-4251).
+func (q *Queries) InsertJoblessMove(ctx context.Context, arg InsertJoblessMoveParams) error {
+	_, err := q.db.Exec(ctx, insertJoblessMove,
+		arg.PipelineID,
+		arg.WorktreeID,
+		arg.Generation,
+		arg.Sha,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const insertStepRun = `-- name: InsertStepRun :one
@@ -1241,6 +1263,38 @@ func (q *Queries) ListHeldVolumes(ctx context.Context) ([]ReleaseVolume, error) 
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJoblessMovesOfRequest = `-- name: ListJoblessMovesOfRequest :many
+select m.id, m.pipeline_id, m.worktree_id, m.generation, m.sha, m.created_at from release_jobless_move m join release_pipeline p on p.id = m.pipeline_id
+where p.request_id = $1 order by m.pipeline_id desc, m.id limit 2000
+`
+
+func (q *Queries) ListJoblessMovesOfRequest(ctx context.Context, requestID string) ([]ReleaseJoblessMove, error) {
+	rows, err := q.db.Query(ctx, listJoblessMovesOfRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseJoblessMove
+	for rows.Next() {
+		var i ReleaseJoblessMove
+		if err := rows.Scan(
+			&i.ID,
+			&i.PipelineID,
+			&i.WorktreeID,
+			&i.Generation,
+			&i.Sha,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -275,9 +275,6 @@ order by r.id
 limit 50;
 
 -- name: EnsurePipeline :one
--- (The queries of release_pipeline name their columns: worktree_id, generation
--- and sha are retired, and a migration may drop them only once no running
--- binary reads them.)
 -- The pipeline of a request's fold (qits-4251): every move of a worktree of
 -- that fold adds its jobs to it. Asking again answers it, locked until the
 -- transaction ends, so the moves of one fold append their jobs one at a time.
@@ -300,6 +297,15 @@ select coalesce(max(position), 0)::integer from release_job where pipeline_id = 
 insert into release_job (pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 returning *;
+
+-- name: InsertJoblessMove :exec
+-- A worktree's move that planned no step, so no job names it (qits-4251).
+insert into release_jobless_move (pipeline_id, worktree_id, generation, sha, created_at)
+values ($1, $2, $3, $4, $5);
+
+-- name: ListJoblessMovesOfRequest :many
+select m.* from release_jobless_move m join release_pipeline p on p.id = m.pipeline_id
+where p.request_id = $1 order by m.pipeline_id desc, m.id limit 2000;
 
 -- name: SetStepJob :exec
 update release_step_run set job_id = $2 where id = $1;

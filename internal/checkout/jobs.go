@@ -173,11 +173,17 @@ func foldOf(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r st
 // job, named after its first step's phase and its place, and records the
 // move (its worktree, generation, commit and kind). The jobs are appended
 // after the pipeline's last one; a move never makes a pipeline of its own.
-// It answers each step's job id.
+// A move without steps, as one whose plan does not compose, has no job and
+// is recorded by itself, so its attempt is still read (Attempts). It
+// answers each step's job id.
 func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
 	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: w.RequestID, FoldSha: fold, CreatedAt: at, CliVersion: cli})
 	if err != nil {
 		return nil, err
+	}
+	if len(steps) == 0 {
+		return nil, q.InsertJoblessMove(ctx, store.InsertJoblessMoveParams{PipelineID: p.ID, WorktreeID: w.ID,
+			Generation: w.Generation, Sha: *w.WantedSha, CreatedAt: at})
 	}
 	last, err := q.LastJobPosition(ctx, p.ID)
 	if err != nil {

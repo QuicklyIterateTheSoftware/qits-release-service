@@ -32,15 +32,9 @@ tls: wildcard
 ingress: direct
 certificate_reload: restart
 
-# STOP-FIRST, FOR ONE RELEASE (qits-4251): this version lends the fold's worktree to the release
-# (V0052). The previous binary knows no lent worktree: running beside this one it would plan a lent
-# release with the ordinary checkout, which removes nothing when the commit is the same, and build
-# the release over the fold's output. Stopping it first costs a few seconds without the service.
-# REVERT to start-first in the next release: its previous binary then knows lent worktrees, and the
-# advisory lock keeps two migrators apart. A stop-first version cannot be rolled back to by
-# qits-deployments' rollback lever; before a rollback to a version older than this one, run the
-# statements in migrations/V0052__lent_worktree.sql.
-update_order: stop-first
+# START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
+# so two processes during a deploy are safe.
+update_order: start-first
 
 # THE MEMORY CEILING. One Go process that serves 501s, as the other Go services started. Raise it from
 # measured use (container.memory.anon) as the features of epic qits-3367 add work.

@@ -153,6 +153,9 @@ type PipelineView struct {
 	CliVersion *string   `json:"cliVersion"`
 	CreatedAt  time.Time `json:"createdAt"`
 	Jobs       []JobView `json:"jobs"`
+	// jobless are the moves that planned no step, oldest first: read as
+	// attempts alone (Attempts).
+	jobless []AttemptView
 }
 
 // JobView is a run of consecutive steps of one worktree move in one place:
@@ -178,8 +181,10 @@ type JobView struct {
 
 // AttemptView is one build attempt of a fold: the jobs of one move of a
 // worktree, as GET …/builds answered a pipeline before a fold had one
-// (folds[].pipelines). Its id is its first job's. It stays until landing
-// and the CLI read folds[].pipeline (qits-4253).
+// (folds[].pipelines). Its id is its first job's. A move that planned no
+// step (its plan does not compose, its branch is no safe name) has no jobs
+// and an id of its own, which no job shares. It stays until landing and the
+// CLI read folds[].pipeline (qits-4253).
 type AttemptView struct {
 	ID            int64     `json:"id"`
 	WorktreeID    int64     `json:"worktreeId"`
@@ -193,7 +198,8 @@ type AttemptView struct {
 }
 
 // Attempts are p's build attempts, newest first: its jobs by worktree
-// move, each move's jobs in order.
+// move, each move's jobs in order, and the moves without a job where they
+// were planned among them.
 func (p PipelineView) Attempts() []AttemptView {
 	type move struct{ worktree, generation int64 }
 	at := map[move]int{}
@@ -208,6 +214,13 @@ func (p PipelineView) Attempts() []AttemptView {
 				WorktreeLabel: j.WorktreeLabel, Generation: j.Generation, Sha: j.Sha, CreatedAt: j.CreatedAt, Jobs: []JobView{}})
 		}
 		out[i].Jobs = append(out[i].Jobs, j)
+	}
+	for _, m := range p.jobless {
+		i := slices.IndexFunc(out, func(a AttemptView) bool { return a.ID > m.ID })
+		if i < 0 {
+			i = len(out)
+		}
+		out = slices.Insert(out, i, m)
 	}
 	slices.Reverse(out)
 	if out == nil {
@@ -224,6 +237,10 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 		return nil, err
 	}
 	jobs, err := q.ListJobsOfRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	jobless, err := q.ListJoblessMovesOfRequest(ctx, requestID)
 	if err != nil {
 		return nil, err
 	}
@@ -256,13 +273,19 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 			WorktreeID: j.WorktreeID, WorktreeKind: w.Kind, WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w),
 			Generation: j.Generation, Sha: j.Sha, Kind: j.Kind, CreatedAt: j.CreatedAt, Steps: st})
 	}
+	movesOf := map[int64][]AttemptView{}
+	for _, m := range jobless {
+		w := byWorktree[m.WorktreeID]
+		movesOf[m.PipelineID] = append(movesOf[m.PipelineID], AttemptView{ID: m.ID, WorktreeID: m.WorktreeID, WorktreeKind: w.Kind,
+			WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w), Generation: m.Generation, Sha: m.Sha, CreatedAt: m.CreatedAt, Jobs: []JobView{}})
+	}
 	out := make([]PipelineView, 0, len(pipes))
 	for _, p := range pipes {
 		js := byPipe[p.ID]
 		if js == nil {
 			js = []JobView{}
 		}
-		out = append(out, PipelineView{ID: p.ID, FoldSha: p.FoldSha, CliVersion: p.CliVersion, CreatedAt: p.CreatedAt, Jobs: js})
+		out = append(out, PipelineView{ID: p.ID, FoldSha: p.FoldSha, CliVersion: p.CliVersion, CreatedAt: p.CreatedAt, Jobs: js, jobless: movesOf[p.ID]})
 	}
 	return out, nil
 }

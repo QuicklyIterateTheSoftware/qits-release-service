@@ -389,7 +389,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseCheckoutJobDto"
     ReleaseCheckoutPipelineDto:
-      description: "One build attempt: the jobs of one move of a worktree (its generation), in order, as getReleaseRequestBuilds' folds[].pipelines answers them. Its id is its first job's (qits-4251; before, a pipeline's own)."
+      description: "One build attempt: the jobs of one move of a worktree (its generation), in order, as getReleaseRequestBuilds' folds[].pipelines answers them. Its id is its first job's (qits-4251; before, a pipeline's own). A move that planned no step, as one whose plan does not compose, has no jobs and an id of its own."
       type: object
       required: [id, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, createdAt, jobs]
       properties:

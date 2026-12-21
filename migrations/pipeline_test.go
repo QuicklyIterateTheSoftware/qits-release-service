@@ -7,20 +7,20 @@ package migrations_test
 
 import (
 	"fmt"
-	"io/fs"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
-	"qits.wohlben.eu/qits-release-service/migrations"
 )
 
 // pipelineVersion is the merge's migration.
 const pipelineVersion = "V0051__"
+
+// afterPipeline is the version after it: the merge's tests stop before it.
+const afterPipeline = "V0052__"
 
 // before is a fresh schema migrated to just before version.
 func before(t *testing.T, version string) *db.Pool {
@@ -44,22 +44,7 @@ func before(t *testing.T, version string) *db.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	all, err := fs.ReadDir(migrations.FS, ".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	upTo := fstest.MapFS{}
-	for _, e := range all {
-		if e.Name() >= version {
-			continue
-		}
-		b, err := fs.ReadFile(migrations.FS, e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		upTo[e.Name()] = &fstest.MapFile{Data: b}
-	}
-	if _, err := db.Migrate(ctx, pool, upTo, db.MigrateOptions{}); err != nil {
+	if _, err := db.Migrate(ctx, pool, upTo(t, version), db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return pool
@@ -174,7 +159,7 @@ func sha(s string, n int) string { return fmt.Sprintf("%040s", fmt.Sprintf("%sx%
 func TestTheBackfillMergesAFoldsPipelines(t *testing.T) {
 	pool := before(t, pipelineVersion)
 	shapes(t, pool, 2, 2)
-	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
+	if _, err := db.Migrate(ctx, pool, upTo(t, afterPipeline), db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := count(t, pool, `select count(*) from release_pipeline`); got != 4 {
@@ -268,7 +253,7 @@ func TestTheBackfillTakesALiveVolume(t *testing.T) {
 	exec(t, pool, `vacuum release_job`)
 	exec(t, pool, `analyze`)
 	started := time.Now()
-	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
+	if _, err := db.Migrate(ctx, pool, upTo(t, afterPipeline), db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	took := time.Since(started)
@@ -316,7 +301,7 @@ func TestTheBackfillGivesUpOnAHeldLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err = db.Migrate(ctx, pool, upTo(t, afterPipeline), db.MigrateOptions{})
 	took := time.Since(started)
 	if err == nil || !strings.Contains(err.Error(), "lock timeout") {
 		t.Fatalf("the merge behind a held lock: %v", err)
@@ -333,7 +318,7 @@ func TestTheBackfillGivesUpOnAHeldLock(t *testing.T) {
 	if err := old.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
+	if _, err := db.Migrate(ctx, pool, upTo(t, afterPipeline), db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := count(t, pool, `select count(*) from release_pipeline`); got != 4 {

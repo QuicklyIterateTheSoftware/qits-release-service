@@ -177,6 +177,15 @@ type ReleaseJob struct {
 	CreatedAt  time.Time
 }
 
+type ReleaseJoblessMove struct {
+	ID         int64
+	PipelineID int64
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	CreatedAt  time.Time
+}
+
 type ReleaseParityAction struct {
 	ProjectID          string
 	Provider           string
@@ -199,9 +208,6 @@ type ReleaseParityAction struct {
 type ReleasePipeline struct {
 	ID         int64
 	RequestID  string
-	WorktreeID *int64
-	Generation *int64
-	Sha        *string
 	CreatedAt  time.Time
 	CliVersion *string
 	FoldSha    string

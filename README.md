@@ -191,10 +191,14 @@ once on every request change:
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
    (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
-   worktree. A branch name a step does not take folds, but its worktree is not checked out.
+   worktree. A branch name a step does not take folds, but its worktree is not checked out. The
+   fold's worktree is `LENT` while its release runs in its directory (qits-4251): it stays there
+   until a new fold before the tag takes it back.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
    `.config/qits/release.yml` and `release-steps.yml` at that commit; the fold's worktree also
-   gets the build steps (below).
+   gets the build steps (below). A fold has one pipeline (`release_pipeline`, unique on request and
+   fold commit; qits-4251): every move of a worktree of that fold, the release's, a replan's and one
+   on a new volume included, appends its jobs to it.
 4. **Steps.** Each checkout and dependency step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
@@ -308,8 +312,10 @@ roles.
   service and refuses any line it does not know, so new check data goes in a new environment
   variable, which an older binary ignores.
 - **The publish phase** runs in the fold's worktree, lent to the release (qits-4251), and is not in
-  the fold's verdict (see
-  [docs/release-dsl.md](docs/release-dsl.md#the-publish-phase)).
+  the fold's verdict. After the approval nothing the fold prepared is prepared again, unless its
+  volume was held anew or the release commit changes more than versions; only the move
+  to the release commit and the migration check run, as that check compares with main then
+  ([docs/release-dsl.md](docs/release-dsl.md#the-publish-phase)).
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
@@ -509,11 +515,11 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
     order (the turn is the end of the step before it, else when it was planned); `reason` is the
     lease's wait
     (`Waiting: target workstation has 4000 of 10000 MB free`);
-  - `WAITING`: it waits for an earlier step of its pipeline, for the object store, or for its
+  - `WAITING`: it waits for an earlier step of its worktree's move, for the object store, or for its
     request; `reason` says which;
   - `STOPPED` (the step reads only, qits-3973): it has not started, its request does not move by
     itself (`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `FAILED`, or ended), and nothing before it
-    in its pipeline runs or asks for its lease; `reason` is `The request is <state>: <its detail>`.
+    in its move runs or asks for its lease; `reason` is `The request is <state>: <its detail>`.
     Such steps are not ended: a QA rerun or an approval moves the request on and its steps with
     it, and a push folds it again and makes new steps. They answer after `WAITING`;
   - `FINISHED`: it ended.
@@ -540,11 +546,11 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   move is skipped, a fold's build turns red. A step that ended, one whose verdict is being read, and
   a publish step (the publish phase, an automation's publish: it may have pushed part of its output)
   are 409. A lease qits-system does not end is 503, and the step is left as it is.
-- **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the pipeline that holds the step again, at the
-  same commit: a step never runs alone, since the steps before it make what it reads; unchanged
+- **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the worktree's move that holds the step again,
+  at the same commit: a step never runs alone, since the steps before it make what it reads; unchanged
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
   automation, a release's step its publish phase (when it failed), a source's step that source's
-  pipeline (once it ended). A step of an older move, a queued request and an ended one are 409.
+  move (once it ended). A step of an older move, a queued request and an ended one are 409.
 - **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
   pact binds each field in every request: the node (the target that holds its work volume, else
   the one its running step or container runs on, by name), its volume's state, its live container
@@ -884,7 +890,13 @@ it takes).
   `Answer` fixes what one read answers. `internal/store` tests the queries.
 - The queries are `internal/store/queries/*.sql`; run `sqlc generate` and commit the result.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
-  migration.
+  migration. A deploy is start-first, so a migration runs beside the previous binary, which may be
+  rolled back to on the new schema: it drops only what that binary no longer names, and one that
+  takes an exclusive lock sets a `lock_timeout` first (`V0053`).
+- **Rolling back past lent worktrees** (qits-4251): a version before `V0052` knows no `LENT`. Stop
+  this one, run the two statements in the comment of `migrations/V0052__lent_worktree.sql` on
+  `qits_release`, then start the older one; without them no lent release publishes. A version
+  before `V0051` does not run on this schema.
 
 ## Contracts
 

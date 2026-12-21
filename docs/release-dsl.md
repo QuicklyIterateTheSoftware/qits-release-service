@@ -83,7 +83,8 @@ ends well writes a mark, `/workspace/state/deps/<worktree>/<digest>`: every path
 worktree's `node_modules` directories (all the checkout keeps when it moves a worktree). A run
 removes the mark before its script starts, so a run that does not end well leaves none. With
 `QITS_DEPS_KEPT=1`, a mark and every path in it still there, the step ends at once and fetches
-nothing; else it runs its script. A glob is a path in the worktree: `*`, `?` and `[…]`
+nothing; else it runs its script. One exception: a release in its fold's worktree keeps the step
+without that look (qits-4251, "The publish phase"). A glob is a path in the worktree: `*`, `?` and `[…]`
 match within a segment, `**` matches any number of segments. Paths under `.git`, `node_modules`
 and `target` never count. A step whose globs match nothing runs only when its digest changes.
 
@@ -139,8 +140,9 @@ address the checkout clones from.
   checkout, its `submodule <path>` steps, a repository's own checkout steps, and `check migration
   versions`, which fetches main). Dependency, build and publish steps get none: they fetch from
   GOPROXY and the registries, and their only git calls are local (the Go SBOM's `file://` clone).
-  The release's worktree is checked out by the platform's checkout like any other, so no git with a
-  token runs on the volume outside it (the old `checkout the tag` script is gone).
+  The release's worktree is moved by the platform's checkout step too (`move to the release
+  commit`, "The publish phase"), so no git with a token runs on the volume outside it (the old
+  `checkout the tag` script is gone).
 
 ### Whose token, and where git may use it
 
@@ -325,8 +327,11 @@ requires: [kvm]
 
 ## Pipelines, jobs and steps
 
-qits-3601. A fold's move has one **pipeline**. A pipeline has **jobs**. A job has **steps**. A
-job is a run of consecutive steps in one place. The request's git store (`git/` on its volume) is
+qits-3601. A fold has one **pipeline**, its commit's (qits-4251). A pipeline has **jobs**. A job has
+**steps**. A job is a run of consecutive steps of one worktree's move in one place. Every move of a
+worktree of the fold appends its jobs: the fold's, a source's, an automation's, the release
+commit's, the release's, a replan's and one on a volume held anew. None makes a pipeline of its own;
+only a new fold does. The request's git store (`git/` on its volume) is
 written only by the platform's code, so the place follows who writes it (qits-3510):
 
 - **PREPARER**: the target's standing preparer, which runs the platform's code alone and mounts
@@ -345,7 +350,7 @@ written only by the platform's code, so the place follows who writes it (qits-35
 and so does one that writes the worktree's index, which lives in the store: the automations'
 scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
 
-So a fold is two jobs, the platform's preparation and then the rest; an automation's worktree
+So the fold's move is two jobs, the platform's preparation and then the rest; an automation's
 ends with a third, its publish, in the preparer, and a release's publish phase alternates between
 the container and the preparer. A command
 given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
@@ -365,16 +370,18 @@ step's `QITS_CHECK_MANIFEST` keeps its `<mode> <blob id> <path>` lines and nothi
 an older binary refuses any other line; new check data travels in a new environment variable,
 which an older binary ignores, as the screenshot check's references set does in
 `QITS_CHECK_REFERENCES`. `GET …/release-requests/{id}/pipelines`
-shows the pipelines, newest first, with their jobs and steps. `GET …/steps` is unchanged; each step
-now also names its `jobId`.
+shows the pipelines, one per fold, newest first, with their jobs and steps; each job names its
+worktree, generation and commit. `GET …/steps` is unchanged; each step now also names its `jobId`.
 
 The request's own read shows its current fold alone: its `release` and `pipeline` are the
 release and phases of the fold at `mergedSha`, so a fold made after a failed release starts at
 PUBLISH PENDING. `GET …/release-requests/{id}/builds` keeps every fold (qits-3929): the current
 one first, then the earlier ones newest first, each with its build verdict, its release, its phases
-as they ended there and its pipelines.
+as they ended there, its one `pipeline`, and its `pipelines`: the build attempts, one per move of a
+worktree, each with that move's jobs. A move that planned no step (its plan does not compose, its
+branch is no name a step takes) is an attempt with no jobs (`release_jobless_move`).
 
-Jobs are planned with every fold. The steps run as commands (`internal/target/systemtarget`, on
+Jobs are planned with every move. The steps run as commands (`internal/target/systemtarget`, on
 qits-system's API):
 
 - The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
@@ -455,11 +462,12 @@ qits-system's API):
 
 ### The qits CLI version
 
-With `QITS_ARTIFACTS_CLI_PACKAGE` set and no `QITS_ARTIFACTS_CLI_VERSION`, a fold's plan reads the
-newest release of that package from the registry (qits-artifacts' `listDaemons`) once, and records
-it with its pipeline. Every step of that plan, a rerun too, uses that version. The next plan reads
-it again. While the registry does not answer, the plan waits. `QITS_ARTIFACTS_CLI_VERSION` pins a
-version and the registry is not read.
+With `QITS_ARTIFACTS_CLI_PACKAGE` set and no `QITS_ARTIFACTS_CLI_VERSION`, a fold's first plan that
+needs the CLI reads the newest release of that package from the registry (qits-artifacts'
+`listDaemons`), and records it with the fold's pipeline. Every job of that pipeline, a rerun's and
+the release's too, uses that version. The next fold reads it again. While the registry
+does not answer, the plan waits. `QITS_ARTIFACTS_CLI_VERSION` pins a version and the registry is not
+read.
 
 ## The platform's steps
 
@@ -494,9 +502,10 @@ itself, with no container; it names the feature that brings it.
 | Phase | Platform step | Kind |
 |---|---|---|
 | checkout | `checkout`: fetch the branch into `/workspace/git`, make or move the worktree; a move to another commit removes everything the worktree does not track but `node_modules` (qits-3960) | script |
+| checkout | `move to the release commit`: the `checkout` of a release in its fold's worktree (qits-4251, "The publish phase") | script |
 | checkout | `submodule <path>`: one per submodule (see below), right after `checkout` | script with a token, qits-3376 |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
-| checkout | `check migration versions`, `check go module origins` (after the archetype's checkout steps) | scripts |
+| checkout | `check migration versions` (on a release also against main's), `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in a container, qits-3377 |
@@ -767,14 +776,24 @@ repository from a `.git` there: the checkout writes a changed one anew, and take
 from a submodule's. No other step of the release starts, and no image of it is built, before that
 step succeeded in the same move of the worktree; where it is missing the release is planned again.
 
-The submodules, the qits CLI, the keyed dependency steps and the origin checks (not the migration
-check) are kept from the fold, `SKIPPED` with "Kept: prepared at fold …", when the fold passed them
-on this volume and the release commit changes only versions. Where a kept submodule is not as its
-checkout left it, the move removes it and exits 77, and the release is planned with nothing kept. A
-fold whose worktree cannot be lent leaves the release a worktree of its own at
-`/workspace/rel/<version>`, prepared by the plan's checkout and dependency phases (not the deployed
-pacts). To roll back to a version without lent worktrees, first run the statements in
-`migrations/V0052__lent_worktree.sql`.
+So nothing is prepared again after an approval. These steps are kept from the fold, `SKIPPED` with
+"Kept: prepared at fold …": the submodules, the qits CLI, the keyed dependency steps and the origin
+checks. All of this must hold, else they run:
+
+- the fold passed the step, doing what it does now, since the volume was held;
+- the release commit changes only files its plan edits;
+- none of them is a submodule pin, a `go.mod` or a lockfile, but for the version in the root
+  `package-lock.json`.
+
+`check migration versions` always runs: only on a release does it compare the versions with main's.
+A dependency step without a `key:` runs too. Where a kept submodule is not as its checkout left it,
+the move removes it and exits 77, and the release is planned with nothing kept.
+
+Before the tag, a new fold or a QA rerun takes the directory back: the release's worktree is `LEFT`,
+its steps are superseded, and the fold's worktree moves on. After the tag it is the release's. A fold
+whose worktree cannot be lent leaves the release a worktree of its own at `/workspace/rel/<version>`,
+prepared by the plan's checkout and dependency phases (not the deployed pacts). To roll back to a version without lent worktrees, first run the statements in
+`migrations/V0052__lent_worktree.sql` (README, "Building and tests").
 
 The release then runs:
 

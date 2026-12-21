@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
@@ -141,5 +143,52 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 	}
 	if j := pipes[0].Jobs[2]; j.Kind != checkout.KindSource || j.Position != 3 || j.Generation != 2 {
 		t.Fatalf("the source's job under the new fold: %+v", j)
+	}
+}
+
+// A move whose planning failed has no job, and is still one of its fold's
+// attempts, with none (GET builds, qits-4251): a source whose branch no
+// step takes, and a fold whose release.yml does not compose.
+func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	unsafe := "ticket/$(touch x)"
+	head := f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+	r := f.open(requests.Pending, unsafe)
+	good := f.fold(r, requests.Folded, nil)
+	if err := f.q.SetSourceHead(f.ctx, store.SetSourceHeadParams{RequestID: r.ID, Branch: unsafe, HeadSha: &head}); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the fold is built", f.foldIs(r.ID, checkout.Ready))
+	bad := f.fold(r, requests.Folded, map[string]string{".config/qits/release.yml": "archetype: no-such-kind\n"})
+	f.until("the plan fails", f.foldIs(r.ID, checkout.Failed))
+
+	pipes := f.pipelines(r.ID)
+	if len(pipes) != 2 || pipes[0].FoldSha != bad || len(pipes[0].Jobs) != 0 || pipes[1].FoldSha != good {
+		t.Fatalf("pipelines: %+v", pipes)
+	}
+	failed := pipes[0].Attempts()
+	w := f.worktree(r.ID, checkout.KindFold)
+	if len(failed) != 1 {
+		t.Fatalf("attempts: %+v", failed)
+	}
+	if a := failed[0]; a.ID == 0 || a.WorktreeID != w.ID || a.WorktreeKind != checkout.KindFold || a.WorktreeName != w.Name || a.WorktreeLabel != w.Name ||
+		a.Generation != 2 || a.Sha != bad || a.CreatedAt.IsZero() {
+		t.Fatalf("attempt: %+v", a)
+	}
+	if raw, _ := json.Marshal(failed); !strings.Contains(string(raw), `"jobs":[]`) {
+		t.Fatalf("%s", raw)
+	}
+
+	// Among moves with jobs it stands where it was planned: the fold's
+	// worktree is planned first, then the source's.
+	attempts := pipes[1].Attempts()
+	if len(attempts) != 2 || attempts[0].WorktreeKind != checkout.KindSource || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
+		attempts[1].WorktreeKind != checkout.KindFold || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
+		t.Fatalf("attempts: %+v", attempts)
+	}
+	// The pipeline's own answer names jobs alone.
+	if raw, _ := json.Marshal(pipes[1]); strings.Contains(string(raw), "jobless") || strings.Contains(string(raw), "touch") {
+		t.Fatalf("%s", raw)
 	}
 }

@@ -64,6 +64,10 @@ func TestAStalePlanIsPlannedAgain(t *testing.T) {
 	if w.State == checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
+	// The replan's jobs are the fold's pipeline's (qits-4251).
+	if p := f.pipelines(r.ID); len(p) != 1 || p[0].Jobs[len(p[0].Jobs)-1].Generation != 2 || p[0].Jobs[0].Generation != 1 {
+		t.Fatalf("pipelines: %+v", p)
+	}
 }
 
 // A step whose repository files changed under the same commit is still

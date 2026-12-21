@@ -11,6 +11,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -214,6 +215,97 @@ func TestAReleaseFindsItsFoldPreparedInANewContainer(t *testing.T) {
 	f.wantPrepared(r.ID, checkout.StepSkipped)
 	if cs := requestContainers(tgt); len(cs) != 2 || f.fetches() != 1 {
 		t.Fatalf("%d containers, %d fetches", len(cs), f.fetches())
+	}
+}
+
+// A fold's one pipeline through the pipeline runner, end to end (qits-4251):
+// built and waiting for an approval; approved, its release keeps the
+// preparation; the volume lost before the publish, the release prepares
+// again in the same pipeline; a new fold before the tag supersedes the
+// release's steps, takes the directory and has a pipeline of its own. Every
+// step's event names its pipeline and job.
+func TestAFoldsPipelineThroughApprovalLossAndANewFold(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	c := f.clock()
+	r, fold := f.lendable(nil)
+	tgt.Env = f.sys.stepEnv()
+	one := func(when string, kind string) checkout.PipelineView {
+		t.Helper()
+		pipes := f.pipelines(r.ID)
+		if len(pipes) != 1 || pipes[0].FoldSha != fold || pipes[0].Jobs[len(pipes[0].Jobs)-1].Kind != kind {
+			t.Fatalf("%s: %+v", when, pipes)
+		}
+		return pipes[0]
+	}
+
+	f.s.Gates.(*gates).approval = true
+	f.pass()
+	waiting := one("waiting for the approval", checkout.KindFold)
+
+	f.s.Gates.(*gates).approval = false
+	r, rel := f.tagRelease(r, fold, f.repo.Commit(r.FoldBranch, "VERSION", relVersion+"\n"), "VERSION")
+	f.exec("update release_request set state = 'READY', version = null where id = $1", r.ID) // not tagged yet
+	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the release is planned", func() bool {
+		return f.worktree(r.ID, checkout.KindRelease).Generation == 1 && len(f.pipelines(r.ID)[0].Jobs) > len(waiting.Jobs)
+	})
+	approved := one("approved", checkout.KindRelease)
+	f.wantPrepared(r.ID, checkout.StepSkipped)
+
+	f.loseNode(r.ID)
+	c.add(time.Minute)
+	f.until("held on target-2", f.heldOnTarget2(r.ID))
+	f.until("the release prepared again", func() bool {
+		return f.worktree(r.ID, checkout.KindRelease).Generation > 1 && f.step(r.ID, checkout.KindRelease, "fetch").State == checkout.StepSucceeded
+	})
+	f.wantPrepared(r.ID, checkout.StepSucceeded)
+	if lost := one("on the new volume", checkout.KindRelease); len(lost.Jobs) <= len(approved.Jobs) {
+		t.Fatalf("no job added: %+v", lost.Jobs)
+	}
+
+	sha := f.fold(r, requests.Folded, map[string]string{"golib/y.go": "package x\n"})
+	f.until("the new fold is built", func() bool {
+		w := f.worktree(r.ID, checkout.KindFold)
+		return w.State == checkout.Ready && *w.WantedSha == sha
+	})
+	left := f.worktree(r.ID, checkout.KindRelease)
+	pipes := f.pipelines(r.ID)
+	if left.State != checkout.Left || len(pipes) != 2 || pipes[0].FoldSha != sha || pipes[1].FoldSha != fold {
+		t.Fatalf("%+v %+v", left, pipes)
+	}
+	for _, j := range pipes[0].Jobs {
+		if j.Kind != checkout.KindFold {
+			t.Fatalf("the new fold's job: %+v", j)
+		}
+	}
+	jobs := map[int64]int64{}
+	for _, p := range pipes {
+		for _, j := range p.Jobs {
+			jobs[j.ID] = p.ID
+		}
+	}
+	f.bus.mu.Lock()
+	defer f.bus.mu.Unlock()
+	kinds := map[int64]bool{}
+	for _, e := range f.bus.events {
+		if !strings.HasSuffix(e.Name, events.NameStepChanged) {
+			continue
+		}
+		raw, _ := json.Marshal(e.Payload)
+		var p events.StepChanged
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.JobID == nil || p.PipelineID == nil || jobs[*p.JobID] != *p.PipelineID {
+			t.Fatalf("event %s names no pipeline and job of %v", raw, jobs)
+		}
+		kinds[p.WorktreeID] = true
+	}
+	if !kinds[left.ID] || !kinds[f.worktree(r.ID, checkout.KindFold).ID] {
+		t.Fatalf("events of the worktrees %v alone", kinds)
 	}
 }
 
