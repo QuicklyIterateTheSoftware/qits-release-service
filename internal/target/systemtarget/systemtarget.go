@@ -393,22 +393,19 @@ func containerOf(l leases.Lease, root string) target.Container {
 	}
 	c.HeldMB = c.GrantedMB
 	if l.State == leases.StateRunning && c.GrantedMB > 0 {
-		applied := appliedMB(l)
-		if applied > c.GrantedMB {
-			// A limit larger than the grant is one the runner has not
-			// brought down to it yet: a shrink, and maybe a growth after
-			// it, still to come. A command started now could start under
-			// the shrink (qits-3983).
-			applied = 0
-		}
-		c.GrantedMB = min(c.GrantedMB, applied)
+		c.GrantedMB = min(c.GrantedMB, appliedMB(l))
 	}
 	return c
 }
 
-// A limit the runner reports above the grant counts as none (qits-3983).
-// When a command ends, its memory is given back at once: the container
-// goes to what still runs, the 128m idle limit when nothing does. A command
+// A limit above the grant is one the runner keeps, and counts as the grant
+// (qits-4348): while a smaller limit would kill something in the container,
+// the runner leaves the larger one, for as long as that takes. A command
+// that needs no more than its grant starts under it.
+//
+// A limit from before the grant is not told here but by qits-system, which
+// answers none (qits-3983). When a command ends, its memory is given back
+// at once: the container goes to what still runs, the 128m idle limit when nothing does. A command
 // of the same container that waited is granted its memory again at once,
 // while the runner still reports the old, larger limit; it then applies
 // the idle limit and only after that the new one. Counted as applied, the
@@ -416,7 +413,11 @@ func containerOf(l leases.Lease, root string) target.Container {
 // golden-recordings-maven (step 75002, 6000 MB) on workstation at
 // 2026-12-16 09:41Z started one second after entity-exposure ended, and its
 // JVM, which sizes its heap from the limit it starts under, ran out of
-// heap in javac.
+// heap in javac. Since then qits-system numbers each limit it asks for, the
+// runner names the number its limit answers, and MemoryLimitBytes is null
+// until that is the current one: a shrink still to come reads as 0 MB. A
+// limit reported without a number, as by an older runner, is answered as it
+// is, so there a shrink still to come reads as kept.
 //
 // appliedMB is the release memory a running request lease's container is
 // limited to now: the limit its runner last applied and reported, in MB as

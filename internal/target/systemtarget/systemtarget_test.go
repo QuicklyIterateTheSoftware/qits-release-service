@@ -646,10 +646,10 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	}
 	// qits-3983: given back to 0 (the idle limit) and granted 2000 again at
 	// once, while the runner still reports the 3000 before both. It may
-	// apply the idle limit first: nothing is granted until it reports the
-	// 2000.
+	// apply the idle limit first: qits-system answers no limit until the
+	// runner's report is for the 2000, and nothing is granted.
 	two := 2000
-	l.ReleaseMemory = &two
+	l.ReleaseMemory, l.MemoryLimitBytes = &two, nil
 	// qits-4219: it holds the 2000 it asks for, so its ask waits for no
 	// memory, though no command may start yet.
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 0 || got.RequestedMB != 2000 || got.HeldMB != 2000 {
@@ -660,6 +660,20 @@ func TestARequestLeaseAsksForNoMemoryAndCountsTheAppliedLimit(t *testing.T) {
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 128 {
 		t.Fatalf("the idle limit on the way: %+v", got)
 	}
+	// qits-4348: the runner answers the 2000 with the 3000 it keeps, as a
+	// smaller limit would kill something in the container. The grant counts,
+	// never more than it.
+	l.MemoryLimitBytes = &applied
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 2000 || got.RequestedMB != 2000 || got.HeldMB != 2000 {
+		t.Fatalf("a limit its runner keeps above the grant: %+v", got)
+	}
+	// Grown past the kept limit: what the container has, until it grows.
+	four := 4000
+	l.ReleaseMemory = &four
+	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 3000 || got.RequestedMB != 4000 {
+		t.Fatalf("a growth past the kept limit: %+v", got)
+	}
+	l.ReleaseMemory = &two
 	exact := int64(2000) << 20
 	l.MemoryLimitBytes = &exact
 	if got, _ := tg.Get(ctx, c.ID); got.GrantedMB != 2000 {
