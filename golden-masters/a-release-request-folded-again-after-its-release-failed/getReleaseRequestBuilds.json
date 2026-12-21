@@ -33,6 +33,138 @@
           "detail": null
         }
       ],
+      "pipeline": {
+        "id": 1,
+        "foldSha": "0000000000000000000000000000000000000001",
+        "cliVersion": "2026.1201.1",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "jobs": [
+          {
+            "id": 1,
+            "position": 1,
+            "name": "prepare",
+            "place": "PREPARER",
+            "worktreeId": 11,
+            "worktreeKind": "FOLD",
+            "worktreeName": "rel/csa-rr-1/fold",
+            "worktreeLabel": "rel/csa-rr-1/fold",
+            "generation": 2,
+            "sha": "0000000000000000000000000000000000000001",
+            "kind": "FOLD",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "steps": [
+              {
+                "id": 102,
+                "worktreeId": 11,
+                "generation": 2,
+                "position": 0,
+                "phase": "checkout",
+                "step": "checkout",
+                "owner": "platform",
+                "sha": "0000000000000000000000000000000000000001",
+                "state": "SUCCEEDED",
+                "attempt": 1,
+                "leaseId": "00000000-0000-4000-8000-000000000012",
+                "jobId": 1,
+                "memoryMb": 0,
+                "targetId": "00000000-0000-4000-8000-000000000001",
+                "exitCode": 0,
+                "oomKilled": false,
+                "detail": null,
+                "failures": [],
+                "createdAt": "2026-01-01T00:00:00Z",
+                "startedAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:00:00Z"
+              },
+              {
+                "id": 103,
+                "worktreeId": 11,
+                "generation": 2,
+                "position": 1,
+                "phase": "dependencies",
+                "step": "npm ci",
+                "owner": "archetype",
+                "sha": "0000000000000000000000000000000000000001",
+                "state": "SUCCEEDED",
+                "attempt": 1,
+                "leaseId": "00000000-0000-4000-8000-000000000013",
+                "jobId": 1,
+                "memoryMb": 0,
+                "targetId": "00000000-0000-4000-8000-000000000001",
+                "exitCode": 0,
+                "oomKilled": false,
+                "detail": null,
+                "failures": [],
+                "createdAt": "2026-01-01T00:00:00Z",
+                "startedAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:00:00Z"
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "position": 2,
+            "name": "build",
+            "place": "CONTAINER",
+            "worktreeId": 11,
+            "worktreeKind": "FOLD",
+            "worktreeName": "rel/csa-rr-1/fold",
+            "worktreeLabel": "rel/csa-rr-1/fold",
+            "generation": 2,
+            "sha": "0000000000000000000000000000000000000001",
+            "kind": "FOLD",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "steps": [
+              {
+                "id": 104,
+                "worktreeId": 11,
+                "generation": 2,
+                "position": 2,
+                "phase": "build",
+                "step": "npm test",
+                "owner": "archetype",
+                "sha": "0000000000000000000000000000000000000001",
+                "state": "SUCCEEDED",
+                "attempt": 1,
+                "leaseId": "00000000-0000-4000-8000-000000000014",
+                "jobId": 2,
+                "memoryMb": 2048,
+                "targetId": "00000000-0000-4000-8000-000000000001",
+                "exitCode": 0,
+                "oomKilled": false,
+                "detail": null,
+                "failures": [],
+                "createdAt": "2026-01-01T00:00:00Z",
+                "startedAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:00:00Z"
+              },
+              {
+                "id": 105,
+                "worktreeId": 11,
+                "generation": 2,
+                "position": 3,
+                "phase": "build",
+                "step": "submit reports",
+                "owner": "platform",
+                "sha": "0000000000000000000000000000000000000001",
+                "state": "SUCCEEDED",
+                "attempt": 1,
+                "leaseId": "00000000-0000-4000-8000-000000000015",
+                "jobId": 2,
+                "memoryMb": 0,
+                "targetId": "00000000-0000-4000-8000-000000000001",
+                "exitCode": 0,
+                "oomKilled": false,
+                "detail": null,
+                "failures": [],
+                "createdAt": "2026-01-01T00:00:00Z",
+                "startedAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
       "pipelines": [
         {
           "id": 1,
@@ -46,9 +178,17 @@
           "jobs": [
             {
               "id": 1,
-              "position": 0,
+              "position": 1,
               "name": "prepare",
               "place": "PREPARER",
+              "worktreeId": 11,
+              "worktreeKind": "FOLD",
+              "worktreeName": "rel/csa-rr-1/fold",
+              "worktreeLabel": "rel/csa-rr-1/fold",
+              "generation": 2,
+              "sha": "0000000000000000000000000000000000000001",
+              "kind": "FOLD",
+              "createdAt": "2026-01-01T00:00:00Z",
               "steps": [
                 {
                   "id": 102,
@@ -100,9 +240,17 @@
             },
             {
               "id": 2,
-              "position": 1,
+              "position": 2,
               "name": "build",
               "place": "CONTAINER",
+              "worktreeId": 11,
+              "worktreeKind": "FOLD",
+              "worktreeName": "rel/csa-rr-1/fold",
+              "worktreeLabel": "rel/csa-rr-1/fold",
+              "generation": 2,
+              "sha": "0000000000000000000000000000000000000001",
+              "kind": "FOLD",
+              "createdAt": "2026-01-01T00:00:00Z",
               "steps": [
                 {
                   "id": 104,
@@ -208,9 +356,32 @@
           "detail": "Main moved since the fold: the request folds again."
         }
       ],
+      "pipeline": {
+        "id": 2,
+        "foldSha": "0000000000000000000000000000000000000002",
+        "cliVersion": null,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "jobs": [
+          {
+            "id": 3,
+            "position": 1,
+            "name": "checkout in the preparer",
+            "place": "PREPARER",
+            "worktreeId": 11,
+            "worktreeKind": "FOLD",
+            "worktreeName": "rel/csa-rr-1/fold",
+            "worktreeLabel": "rel/csa-rr-1/fold",
+            "generation": 1,
+            "sha": "0000000000000000000000000000000000000002",
+            "kind": "FOLD",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "steps": []
+          }
+        ]
+      },
       "pipelines": [
         {
-          "id": 2,
+          "id": 3,
           "worktreeId": 11,
           "worktreeKind": "FOLD",
           "worktreeName": "rel/csa-rr-1/fold",
@@ -218,7 +389,23 @@
           "generation": 1,
           "sha": "0000000000000000000000000000000000000002",
           "createdAt": "2026-01-01T00:00:00Z",
-          "jobs": []
+          "jobs": [
+            {
+              "id": 3,
+              "position": 1,
+              "name": "checkout in the preparer",
+              "place": "PREPARER",
+              "worktreeId": 11,
+              "worktreeKind": "FOLD",
+              "worktreeName": "rel/csa-rr-1/fold",
+              "worktreeLabel": "rel/csa-rr-1/fold",
+              "generation": 1,
+              "sha": "0000000000000000000000000000000000000002",
+              "kind": "FOLD",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "steps": []
+            }
+          ]
         }
       ]
     }

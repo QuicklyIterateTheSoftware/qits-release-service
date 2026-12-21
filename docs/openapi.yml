@@ -374,9 +374,22 @@ components:
         pipelines:
           type: array
           items:
-            $ref: "#/components/schemas/ReleaseCheckoutPipelineDto"
+            $ref: "#/components/schemas/ReleaseFoldPipelineDto"
+    ReleaseFoldPipelineDto:
+      description: "The pipeline of one fold of the request (qits-4251): every move of every worktree of that fold (the fold, its sources, its automations, its release commit and release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of its own."
+      type: object
+      required: [id, foldSha, cliVersion, createdAt, jobs]
+      properties:
+        id: {type: integer, format: int64}
+        foldSha: {type: string, description: "The fold commit the pipeline is of."}
+        cliVersion: {type: [string, "null"], description: "The qits CLI every job of the pipeline uses, recorded with its first move that needed one; null when none was resolved."}
+        createdAt: {type: string, format: date-time}
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseCheckoutJobDto"
     ReleaseCheckoutPipelineDto:
-      description: "One move of a worktree (its generation): its jobs in order."
+      description: "One build attempt: the jobs of one move of a worktree (its generation), in order, as getReleaseRequestBuilds' folds[].pipelines answers them. Its id is its first job's (qits-4251; before, a pipeline's own)."
       type: object
       required: [id, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, createdAt, jobs]
       properties:
@@ -407,7 +420,7 @@ components:
     ReleaseFoldBuildDto:
       description: "One fold of the request and what ran for it: its build verdict, its release (one per fold; attempts counts its tries), its phases and its build attempts."
       type: object
-      required: [foldSha, current, foldedAt, buildVerdict, release, phases, pipelines]
+      required: [foldSha, current, foldedAt, buildVerdict, release, phases, pipeline, pipelines]
       properties:
         foldSha: {type: string}
         current:
@@ -431,20 +444,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleasePhaseDto"
+        pipeline:
+          description: "The fold's one pipeline, as getReleaseRequestPipelines answers it (qits-4251); null when nothing ran for the fold."
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseFoldPipelineDto"
+            - type: "null"
         pipelines:
-          description: "The fold's build attempts, newest first, as getReleaseRequestPipelines answers them: one per move of a worktree, its release's tag commit included. One at another commit (a source branch's) is the fold's that stood when it was made."
+          description: "The fold's build attempts, newest first: the jobs of its pipeline by move of a worktree, its release's own included. A source's move belongs to the fold that stood when it was planned."
           type: array
           items:
             $ref: "#/components/schemas/ReleaseCheckoutPipelineDto"
     ReleaseCheckoutJobDto:
       description: "A run of consecutive steps in one place: PREPARER, the target's standing preparer (the platform's steps, which may hold a credential), or CONTAINER, the request's own container (every step that runs repository code; no credential)."
       type: object
-      required: [id, position, name, place, steps]
+      required: [id, position, name, place, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, kind, createdAt, steps]
       properties:
         id: {type: integer, format: int64}
-        position: {type: integer, format: int32}
+        position: {type: integer, format: int32, description: "Its place in its pipeline, from 1; a later move's jobs come after."}
         name: {type: string}
         place: {type: string, enum: [PREPARER, CONTAINER]}
+        worktreeId: {type: integer, format: int64, description: "The worktree whose move the job is of (qits-4251)."}
+        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The worktree's kind."}
+        worktreeName: {type: string, description: "The worktree's name: the fold's branch, a source's branch, an automation's kind (cli-tapes), a release's version."}
+        worktreeLabel: {type: string, description: "What a person calls the worktree: an automation's label (CLI tapes), else its name."}
+        generation: {type: integer, format: int64, description: "The worktree's move the job is of."}
+        sha: {type: string, description: "The commit the move runs at: the fold commit, a source's head, the release commit."}
+        kind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The worktree's kind when the move was planned."}
+        createdAt: {type: string, format: date-time, description: "When the move was planned."}
         steps:
           type: array
           items:
@@ -2806,7 +2832,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/pipelines:
     get:
       summary: The pipelines of the request, with their jobs and steps
-      description: "One pipeline per move of a worktree, newest first, at most 200: its jobs in order, each with its steps in order. A job is a run of consecutive steps in one place: PREPARER (the target's standing preparer) or CONTAINER (the request's own container). The steps are those of getReleaseRequestSteps, which stays as it is. New with qits-3601."
+      description: "One pipeline per fold, newest first, at most 200 (qits-4251; one per move of a worktree before): its jobs in order, each with its steps in order. Each move of a worktree of the fold (the fold, a source, an automation, the release commit, the release, a replan) appends its jobs, and each job names its worktree, generation and commit. A job is a run of consecutive steps of one move in one place: PREPARER (the target's standing preparer) or CONTAINER (the request's own container). The steps are those of getReleaseRequestSteps, which stays as it is. New with qits-3601."
       operationId: getReleaseRequestPipelines
       parameters:
         - name: repoId
@@ -2844,7 +2870,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/builds:
     get:
       summary: The request's history by fold, with each fold's release and build attempts
-      description: "Every commit the request folded onto, the current fold first and the earlier ones newest first: each with its build verdict, its release, its phases (QA, PUBLISH, DEPLOY) as they stand or ended at that fold, and its pipelines (getReleaseRequestPipelines' build attempts, at most 200 in all). The request's read shows the current fold only; this is where the earlier folds stay readable. New with qits-3929."
+      description: "Every commit the request folded onto, the current fold first and the earlier ones newest first: each with its build verdict, its release, its phases (QA, PUBLISH, DEPLOY) as they stand or ended at that fold, its pipeline (getReleaseRequestPipelines', at most 200 in all) and that pipeline's build attempts, one per move of a worktree. The request's read shows the current fold only; this is where the earlier folds stay readable. New with qits-3929."
       operationId: getReleaseRequestBuilds
       parameters:
         - name: repoId

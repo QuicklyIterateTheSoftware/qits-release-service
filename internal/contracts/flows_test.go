@@ -170,14 +170,16 @@ func (s *states) thread() params {
 }
 
 // pipeline is the green build of states_test.go as the pipeline runner
-// (qits-3601) records it: the fold's move as one pipeline, its checkout and
-// dependencies a job in the target's preparer, its build a job in the
-// request's container.
+// (qits-3601) records it: the fold's one pipeline (qits-4251), the fold
+// worktree's move adding two jobs to it, its checkout and dependencies a
+// job in the target's preparer, its build a job in the request's container.
 func (s *states) pipeline() {
 	s.green()
-	s.exec(`insert into release_pipeline (id, request_id, worktree_id, generation, sha, created_at) values (1, $1, $2, 2, $3, $4)`,
-		requestID, foldWorktree, foldSHA, instant(60))
-	s.exec(`insert into release_job (id, pipeline_id, position, name, place) values (1, 1, 0, 'prepare', 'PREPARER'), (2, 1, 1, 'build', 'CONTAINER')`)
+	s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at, cli_version) values (1, $1, $2, $3, '2026.1201.1')`,
+		requestID, foldSHA, instant(60))
+	s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+		values (1, 1, 1, 'prepare', 'PREPARER', $1, 2, $2, 'FOLD', $3), (2, 1, 2, 'build', 'CONTAINER', $1, 2, $2, 'FOLD', $3)`,
+		foldWorktree, foldSHA, instant(60))
 	s.exec(`update release_step_run set job_id = case when phase = $1 then 2 else 1 end where request_id = $2 and generation = 2`,
 		string(dsl.Build), requestID)
 }
@@ -185,7 +187,8 @@ func (s *states) pipeline() {
 // refolded is the pipeline's request as it stands after folding again
 // (qits-3929): its earlier fold, earlierSHA, built GREEN in a pipeline of
 // its own and its release FAILED when main moved past it; the request then
-// folded onto foldSHA, whose build ran as the pipeline of pipeline().
+// folded onto foldSHA, whose build ran as the pipeline of pipeline(). The
+// earlier fold's pipeline holds the job of its fold worktree's move.
 func (s *states) refolded() {
 	s.pipeline()
 	s.exec(`insert into release_request_fold (request_id, started_at, finished_at, outcome, sha, parents, heads)
@@ -197,8 +200,11 @@ func (s *states) refolded() {
 		values ($1, $2, $3, $4, '2026.1208.164100', '2026.1208.164100', '{}', 1, $5, $6, $7)`,
 		requestID, earlierSHA, requests.ModeReal, requests.StageFailed,
 		"Main moved since the fold: the request folds again.", instant(-470), instant(-460))
-	s.exec(`insert into release_pipeline (id, request_id, worktree_id, generation, sha, created_at) values (2, $1, $2, 1, $3, $4)`,
-		requestID, foldWorktree, earlierSHA, instant(-590))
+	s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values (2, $1, $2, $3)`,
+		requestID, earlierSHA, instant(-590))
+	s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+		values (3, 2, 1, 'checkout in the preparer', 'PREPARER', $1, 1, $2, 'FOLD', $3)`,
+		foldWorktree, earlierSHA, instant(-590))
 }
 
 // upstreamHeld is a folded request whose upstream request, csl-rr-1 of

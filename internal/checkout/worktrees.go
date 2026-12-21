@@ -246,10 +246,14 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 			steps = append(steps, extra...)
 		}
 	}
+	fold, ferr := foldOf(ctx, q, w, r)
+	if ferr != nil {
+		return ferr
+	}
 	var cli *string
 	if err == nil {
 		var cerr error
-		if cli, cerr = s.cliVersion(ctx, steps); cerr != nil {
+		if cli, cerr = s.foldCliVersion(ctx, w.RequestID, fold, steps); cerr != nil {
 			w.Detail = ptr(clip("The steps are planned once the registry names the newest qits CLI: " + cerr.Error()))
 			if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
 				return err
@@ -270,7 +274,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 			source = &src
 		}
 	}
-	if err := s.planned(ctx, w, steps, source, cli, err); err != nil {
+	if err := s.planned(ctx, w, fold, steps, source, cli, err); err != nil {
 		return err
 	}
 	return nil
@@ -278,7 +282,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 
 // planned stores the steps of w's newest move, or its failure, in one
 // transaction.
-func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []dsl.PlanStep, source, cli *string, failure error) error {
+func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, source, cli *string, failure error) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -290,7 +294,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, steps []
 	// does now: the service changed, not the work.
 	replan := w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1
 	kept := 0
-	jobs, err := planJobs(ctx, q, w, steps, cli, at)
+	jobs, err := planJobs(ctx, q, w, fold, steps, cli, at)
 	if err != nil {
 		return err
 	}

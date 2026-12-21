@@ -170,6 +170,11 @@ type ReleaseJob struct {
 	Position   int32
 	Name       string
 	Place      string
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	Kind       string
+	CreatedAt  time.Time
 }
 
 type ReleaseParityAction struct {
@@ -194,11 +199,12 @@ type ReleaseParityAction struct {
 type ReleasePipeline struct {
 	ID         int64
 	RequestID  string
-	WorktreeID int64
-	Generation int64
-	Sha        string
+	WorktreeID *int64
+	Generation *int64
+	Sha        *string
 	CreatedAt  time.Time
 	CliVersion *string
+	FoldSha    string
 }
 
 type ReleaseQueueWait struct {

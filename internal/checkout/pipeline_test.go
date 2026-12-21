@@ -123,13 +123,15 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		t.Fatalf("container images: %v", imgs)
 	}
 
-	// The read API names the pipeline, its jobs and their steps.
+	// The read API names the pipeline, its jobs and their steps: the
+	// fold's one pipeline (qits-4251), the source's move and the fold's
+	// each adding their jobs to it.
 	p := f.pipelines(r.ID)
-	if len(p) != 2 {
+	if len(p) != 1 || f.request(r.ID).MergedSha == nil || p[0].FoldSha != *f.request(r.ID).MergedSha {
 		t.Fatalf("pipelines: %+v", p)
 	}
 	kinds := []string{}
-	for _, pl := range p {
+	for _, pl := range p[0].Attempts() {
 		// Each names its worktree (qits-4009): a source's or the fold's,
 		// called by its name.
 		if pl.WorktreeName == "" || pl.WorktreeLabel != pl.WorktreeName {
@@ -140,6 +142,9 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		for i, j := range pl.Jobs {
 			if i > 0 && pl.Jobs[i-1].Place == j.Place {
 				t.Fatalf("two jobs in a row in the %s: %+v", j.Place, pl.Jobs)
+			}
+			if j.WorktreeID != pl.WorktreeID || j.Generation != pl.Generation || j.Kind != pl.WorktreeKind || j.Sha != pl.Sha {
+				t.Fatalf("job %+v of move %+v", j, pl)
 			}
 			places = append(places, j.Place+" "+j.Name)
 			if len(j.Steps) == 0 {
@@ -152,6 +157,11 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	}
 	if slices.Sort(kinds); strings.Join(kinds, ",") != checkout.KindFold+","+checkout.KindSource {
 		t.Fatalf("worktree kinds: %v", kinds)
+	}
+	for i, j := range p[0].Jobs {
+		if j.Position != int32(i+1) {
+			t.Fatalf("job positions: %+v", p[0].Jobs)
+		}
 	}
 }
 

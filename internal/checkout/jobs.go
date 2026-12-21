@@ -2,10 +2,12 @@ package checkout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -98,6 +100,21 @@ func (s *Service) cliVersion(ctx context.Context, steps []dsl.PlanStep) (*string
 	return &v, nil
 }
 
+// foldCliVersion is cliVersion for a move of fold: the version the fold's
+// pipeline already recorded, else the registry's newest. Every job of a
+// fold's pipeline uses the one CLI recorded with it (qits-4251), so a
+// later move of the fold asks the registry nothing.
+func (s *Service) foldCliVersion(ctx context.Context, requestID, fold string, steps []dsl.PlanStep) (*string, error) {
+	p, err := s.queries().GetPipelineOfFold(ctx, store.GetPipelineOfFoldParams{RequestID: requestID, FoldSha: fold})
+	if err == nil && p.CliVersion != nil {
+		return p.CliVersion, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	return s.cliVersion(ctx, steps)
+}
+
 // cliOf is the qits CLI version run's pipeline recorded; "" when none.
 func (s *Service) cliOf(ctx context.Context, run store.ReleaseStepRun) (string, error) {
 	if run.JobID == nil {
@@ -115,12 +132,54 @@ func (s *Service) cliOf(ctx context.Context, run store.ReleaseStepRun) (string, 
 	return *p.CliVersion, nil
 }
 
-// planJobs makes the pipeline of w's move and its jobs: each run of
-// consecutive steps in one place is a job, named after its first step's
-// phase and its place. It answers each step's job id.
-func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
-	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: w.RequestID, WorktreeID: w.ID,
-		Generation: w.Generation, Sha: *w.WantedSha, CreatedAt: at, CliVersion: cli})
+// foldOf is the fold commit w's newest move belongs to (qits-4251): the
+// key of the one pipeline every move of that fold adds its jobs to.
+//   - a fold's or an automation's move: its commit, always the fold commit;
+//   - a release commit's or a release's move: the fold of the release the
+//     worktree names (its version), else of the release whose commit it
+//     runs at;
+//   - a source's move: the request's fold when the move is planned.
+//
+// What names no fold falls back to the request's fold, else the move's own
+// commit.
+func foldOf(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r store.ReleaseRequest) (string, error) {
+	switch w.Kind {
+	case KindFold, KindAutomation:
+		return *w.WantedSha, nil
+	case KindReleaseCommit, KindRelease:
+		rels, err := q.ListReleasesOfRequest(ctx, w.RequestID)
+		if err != nil {
+			return "", err
+		}
+		for _, rel := range rels {
+			if rel.Version == w.Name {
+				return rel.FoldSha, nil
+			}
+		}
+		for _, rel := range rels {
+			if rel.FoldSha == *w.WantedSha || text(rel.ReleaseSha) == *w.WantedSha || text(rel.TaggingSha) == *w.WantedSha {
+				return rel.FoldSha, nil
+			}
+		}
+	}
+	if r.MergedSha != nil {
+		return *r.MergedSha, nil
+	}
+	return *w.WantedSha, nil
+}
+
+// planJobs adds the jobs of w's move to the pipeline of its fold, made on
+// the fold's first move: each run of consecutive steps in one place is a
+// job, named after its first step's phase and its place, and records the
+// move (its worktree, generation, commit and kind). The jobs are appended
+// after the pipeline's last one; a move never makes a pipeline of its own.
+// It answers each step's job id.
+func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
+	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: w.RequestID, FoldSha: fold, CreatedAt: at, CliVersion: cli})
+	if err != nil {
+		return nil, err
+	}
+	last, err := q.LastJobPosition(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +189,9 @@ func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, st
 		place := placeOf(step)
 		if i == 0 || place != job.Place {
 			name := fmt.Sprintf("%s in the %s", step.Phase, map[string]string{PlacePreparer: "preparer", PlaceContainer: "container"}[place])
-			if job, err = q.InsertJob(ctx, store.InsertJobParams{PipelineID: p.ID, Position: job.Position + 1, Name: name, Place: place}); err != nil {
+			last++
+			if job, err = q.InsertJob(ctx, store.InsertJobParams{PipelineID: p.ID, Position: last, Name: name, Place: place,
+				WorktreeID: w.ID, Generation: w.Generation, Sha: *w.WantedSha, Kind: w.Kind, CreatedAt: at}); err != nil {
 				return nil, err
 			}
 		}

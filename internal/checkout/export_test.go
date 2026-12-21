@@ -89,3 +89,13 @@ func ForgetManifests(s *Service) {
 func Manifest(s *Service, ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (publish.Manifest, []publish.Blocked, []string, error) {
 	return s.manifest(ctx, r, rel)
 }
+
+// PlanJobs adds the jobs of w's newest move to its fold's pipeline, as
+// planned does (foldOf, planJobs), for the tests.
+func PlanJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r store.ReleaseRequest, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
+	fold, err := foldOf(ctx, q, w, r)
+	if err != nil {
+		return nil, err
+	}
+	return planJobs(ctx, q, w, fold, steps, cli, at)
+}

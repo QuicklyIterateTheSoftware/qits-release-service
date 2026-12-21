@@ -84,29 +84,28 @@ func (q *Queries) EndContainerByID(ctx context.Context, arg EndContainerByIDPara
 }
 
 const ensurePipeline = `-- name: EnsurePipeline :one
-insert into release_pipeline (request_id, worktree_id, generation, sha, created_at, cli_version)
-values ($1, $2, $3, $4, $5, $6)
-on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
-returning id, request_id, worktree_id, generation, sha, created_at, cli_version
+insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
+values ($1, $2, $3, $4)
+on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
+returning id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha
 `
 
 type EnsurePipelineParams struct {
 	RequestID  string
-	WorktreeID int64
-	Generation int64
-	Sha        string
+	FoldSha    string
 	CreatedAt  time.Time
 	CliVersion *string
 }
 
-// The pipeline of a worktree's move; asking again answers it.
-// The CLI version of the first ask stays: a rerun uses the same CLI.
+// The pipeline of a request's fold (qits-4251): every move of a worktree of
+// that fold adds its jobs to it. Asking again answers it, locked until the
+// transaction ends, so the moves of one fold append their jobs one at a time.
+// The first CLI version asked for stays: every job of the fold, a rerun too,
+// uses the same CLI.
 func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (ReleasePipeline, error) {
 	row := q.db.QueryRow(ctx, ensurePipeline,
 		arg.RequestID,
-		arg.WorktreeID,
-		arg.Generation,
-		arg.Sha,
+		arg.FoldSha,
 		arg.CreatedAt,
 		arg.CliVersion,
 	)
@@ -119,6 +118,7 @@ func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) 
 		&i.Sha,
 		&i.CreatedAt,
 		&i.CliVersion,
+		&i.FoldSha,
 	)
 	return i, err
 }
@@ -222,7 +222,7 @@ func (q *Queries) GetFoldWorktree(ctx context.Context, requestID string) (Releas
 }
 
 const getJob = `-- name: GetJob :one
-select id, pipeline_id, position, name, place from release_job where id = $1
+select id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at from release_job where id = $1
 `
 
 func (q *Queries) GetJob(ctx context.Context, id int64) (ReleaseJob, error) {
@@ -234,12 +234,29 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (ReleaseJob, error) {
 		&i.Position,
 		&i.Name,
 		&i.Place,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Sha,
+		&i.Kind,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
+const getJobPipeline = `-- name: GetJobPipeline :one
+select pipeline_id from release_job where id = $1
+`
+
+// The pipeline a job belongs to.
+func (q *Queries) GetJobPipeline(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getJobPipeline, id)
+	var pipeline_id int64
+	err := row.Scan(&pipeline_id)
+	return pipeline_id, err
+}
+
 const getPipeline = `-- name: GetPipeline :one
-select id, request_id, worktree_id, generation, sha, created_at, cli_version from release_pipeline where id = $1
+select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where id = $1
 `
 
 func (q *Queries) GetPipeline(ctx context.Context, id int64) (ReleasePipeline, error) {
@@ -253,6 +270,33 @@ func (q *Queries) GetPipeline(ctx context.Context, id int64) (ReleasePipeline, e
 		&i.Sha,
 		&i.CreatedAt,
 		&i.CliVersion,
+		&i.FoldSha,
+	)
+	return i, err
+}
+
+const getPipelineOfFold = `-- name: GetPipelineOfFold :one
+select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where request_id = $1 and fold_sha = $2
+`
+
+type GetPipelineOfFoldParams struct {
+	RequestID string
+	FoldSha   string
+}
+
+// The pipeline of a request's fold.
+func (q *Queries) GetPipelineOfFold(ctx context.Context, arg GetPipelineOfFoldParams) (ReleasePipeline, error) {
+	row := q.db.QueryRow(ctx, getPipelineOfFold, arg.RequestID, arg.FoldSha)
+	var i ReleasePipeline
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Sha,
+		&i.CreatedAt,
+		&i.CliVersion,
+		&i.FoldSha,
 	)
 	return i, err
 }
@@ -465,10 +509,9 @@ func (q *Queries) InsertContainer(ctx context.Context, arg InsertContainerParams
 }
 
 const insertJob = `-- name: InsertJob :one
-insert into release_job (pipeline_id, position, name, place)
-values ($1, $2, $3, $4)
-on conflict (pipeline_id, position) do update set name = excluded.name, place = excluded.place
-returning id, pipeline_id, position, name, place
+insert into release_job (pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+returning id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at
 `
 
 type InsertJobParams struct {
@@ -476,14 +519,25 @@ type InsertJobParams struct {
 	Position   int32
 	Name       string
 	Place      string
+	WorktreeID int64
+	Generation int64
+	Sha        string
+	Kind       string
+	CreatedAt  time.Time
 }
 
+// A job of a worktree's move, appended to its fold's pipeline.
 func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (ReleaseJob, error) {
 	row := q.db.QueryRow(ctx, insertJob,
 		arg.PipelineID,
 		arg.Position,
 		arg.Name,
 		arg.Place,
+		arg.WorktreeID,
+		arg.Generation,
+		arg.Sha,
+		arg.Kind,
+		arg.CreatedAt,
 	)
 	var i ReleaseJob
 	err := row.Scan(
@@ -492,6 +546,11 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (ReleaseJo
 		&i.Position,
 		&i.Name,
 		&i.Place,
+		&i.WorktreeID,
+		&i.Generation,
+		&i.Sha,
+		&i.Kind,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -628,12 +687,15 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 
 const lastGoodCliStepOfRequest = `-- name: LastGoodCliStepOfRequest :one
 select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id, r.memory_declared_mb, r.memory_retries, r.failures, r.borrow_retries, r.memory_probe from release_step_run r
-join release_pipeline p on p.worktree_id = r.worktree_id and p.generation = r.generation
+join release_job j on j.id = r.job_id
+join release_pipeline p on p.id = j.pipeline_id
 where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
   and ($5::timestamptz is null or coalesce(r.finished_at, r.updated_at) >= $5::timestamptz)
   and p.cli_version is not distinct from (
-      select p2.cli_version from release_pipeline p2
-      where p2.worktree_id = $6 and p2.generation = $7
+      select p2.cli_version from release_job j2
+      join release_pipeline p2 on p2.id = j2.pipeline_id
+      where j2.worktree_id = $6 and j2.generation = $7
+      limit 1
   )
 order by r.id desc
 limit 1
@@ -649,7 +711,8 @@ type LastGoodCliStepOfRequestParams struct {
 	Generation int64
 }
 
-// Any worktree of the request that already fetched the exact same CLI version onto the volume.
+// Any worktree of the request that already fetched the exact same CLI version onto the volume:
+// a step of a pipeline whose CLI version is that of the pipeline of the move @worktree_id/@generation.
 func (q *Queries) LastGoodCliStepOfRequest(ctx context.Context, arg LastGoodCliStepOfRequestParams) (ReleaseStepRun, error) {
 	row := q.db.QueryRow(ctx, lastGoodCliStepOfRequest,
 		arg.RequestID,
@@ -919,6 +982,18 @@ func (q *Queries) LastGoodStepOfRequestAtSha(ctx context.Context, arg LastGoodSt
 	return i, err
 }
 
+const lastJobPosition = `-- name: LastJobPosition :one
+select coalesce(max(position), 0)::integer from release_job where pipeline_id = $1
+`
+
+// The position of a pipeline's last job; 0 when it has none.
+func (q *Queries) LastJobPosition(ctx context.Context, pipelineID int64) (int32, error) {
+	row := q.db.QueryRow(ctx, lastJobPosition, pipelineID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listAutomationStepRuns = `-- name: ListAutomationStepRuns :many
 select id, step from release_step_run
 where request_id = $1 and sha = $2 and phase = 'automation'
@@ -1116,7 +1191,7 @@ func (q *Queries) ListHeldVolumes(ctx context.Context) ([]ReleaseVolume, error) 
 }
 
 const listJobsOfRequest = `-- name: ListJobsOfRequest :many
-select j.id, j.pipeline_id, j.position, j.name, j.place from release_job j join release_pipeline p on p.id = j.pipeline_id
+select j.id, j.pipeline_id, j.position, j.name, j.place, j.worktree_id, j.generation, j.sha, j.kind, j.created_at from release_job j join release_pipeline p on p.id = j.pipeline_id
 where p.request_id = $1 order by j.pipeline_id desc, j.position limit 2000
 `
 
@@ -1135,6 +1210,11 @@ func (q *Queries) ListJobsOfRequest(ctx context.Context, requestID string) ([]Re
 			&i.Position,
 			&i.Name,
 			&i.Place,
+			&i.WorktreeID,
+			&i.Generation,
+			&i.Sha,
+			&i.Kind,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1455,10 +1535,10 @@ func (q *Queries) ListMovingVolumes(ctx context.Context) ([]ReleaseVolume, error
 }
 
 const listPipelines = `-- name: ListPipelines :many
-select id, request_id, worktree_id, generation, sha, created_at, cli_version from release_pipeline where request_id = $1 order by id desc limit 200
+select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where request_id = $1 order by id desc limit 200
 `
 
-// A request's pipelines, newest first.
+// A request's pipelines, one per fold, newest first.
 func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ReleasePipeline, error) {
 	rows, err := q.db.Query(ctx, listPipelines, requestID)
 	if err != nil {
@@ -1476,6 +1556,7 @@ func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]Releas
 			&i.Sha,
 			&i.CreatedAt,
 			&i.CliVersion,
+			&i.FoldSha,
 		); err != nil {
 			return nil, err
 		}

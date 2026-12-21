@@ -2,19 +2,23 @@
   "pipelines": [
     {
       "id": 1,
-      "worktreeId": 11,
-      "worktreeKind": "FOLD",
-      "worktreeName": "rel/csa-rr-1/fold",
-      "worktreeLabel": "rel/csa-rr-1/fold",
-      "generation": 2,
-      "sha": "0000000000000000000000000000000000000001",
+      "foldSha": "0000000000000000000000000000000000000001",
+      "cliVersion": "2026.1201.1",
       "createdAt": "2026-01-01T00:00:00Z",
       "jobs": [
         {
           "id": 1,
-          "position": 0,
+          "position": 1,
           "name": "prepare",
           "place": "PREPARER",
+          "worktreeId": 11,
+          "worktreeKind": "FOLD",
+          "worktreeName": "rel/csa-rr-1/fold",
+          "worktreeLabel": "rel/csa-rr-1/fold",
+          "generation": 2,
+          "sha": "0000000000000000000000000000000000000001",
+          "kind": "FOLD",
+          "createdAt": "2026-01-01T00:00:00Z",
           "steps": [
             {
               "id": 102,
@@ -66,9 +70,17 @@
         },
         {
           "id": 2,
-          "position": 1,
+          "position": 2,
           "name": "build",
           "place": "CONTAINER",
+          "worktreeId": 11,
+          "worktreeKind": "FOLD",
+          "worktreeName": "rel/csa-rr-1/fold",
+          "worktreeLabel": "rel/csa-rr-1/fold",
+          "generation": 2,
+          "sha": "0000000000000000000000000000000000000001",
+          "kind": "FOLD",
+          "createdAt": "2026-01-01T00:00:00Z",
           "steps": [
             {
               "id": 104,

@@ -13,19 +13,19 @@ import (
 // Builds is a request's history by fold (qits-3929): every commit the
 // request folded onto, newest first, each with its build verdict, its
 // release (one per fold; its attempts count the tries), its phases as they
-// ended for that fold, and its build attempts (the checkout's pipelines).
-// The request's own view shows the current fold alone; this is where the
-// earlier ones stay readable. P is the build attempt as the standing
-// checkout answers it.
-type Builds[P any] struct {
+// ended for that fold, its pipeline and its build attempts. The request's
+// own view shows the current fold alone; this is where the earlier ones
+// stay readable. P is a fold's pipeline and A a build attempt as the
+// standing checkout answers them.
+type Builds[P, A any] struct {
 	// CurrentFoldSha is the request's fold now (its mergedSha): the first
 	// fold, marked current. Null before the request first folded.
-	CurrentFoldSha *string        `json:"currentFoldSha"`
-	Folds          []FoldBuild[P] `json:"folds"`
+	CurrentFoldSha *string           `json:"currentFoldSha"`
+	Folds          []FoldBuild[P, A] `json:"folds"`
 }
 
 // FoldBuild is one fold of a request and what ran for it.
-type FoldBuild[P any] struct {
+type FoldBuild[P, A any] struct {
 	FoldSha string `json:"foldSha"`
 	// Current is the request's fold now; the others are history.
 	Current bool `json:"current"`
@@ -40,62 +40,57 @@ type FoldBuild[P any] struct {
 	// earlier fold's phase that never ran is SKIPPED, one cut short
 	// CANCELLED.
 	Phases []PhaseView `json:"phases"`
-	// Pipelines are the fold's build attempts, newest first: one per move
-	// of a worktree, the release's own (its tag commit) included.
-	Pipelines []P `json:"pipelines"`
+	// Pipeline is the fold's one pipeline (qits-4251): every move of a
+	// worktree of the fold added its jobs to it. Null when nothing ran.
+	Pipeline *P `json:"pipeline"`
+	// Pipelines are the fold's build attempts, newest first: the jobs of
+	// one move of a worktree each, the release's own included. They stay
+	// as they were until landing and the CLI read Pipeline (qits-4253).
+	Pipelines []A `json:"pipelines"`
 }
 
-// BuildAttempt is what Builds needs of a build attempt to place it: the
-// commit it ran at and when it was made.
-type BuildAttempt struct {
-	Sha string
-	At  time.Time
-}
-
-// ReadBuilds answers request ref's history by fold. attempts are its
-// build attempts newest first, placed by attemptOf: at the fold of their
-// commit (the fold itself, or its release's tag commit); one at another
-// commit (a source branch's) at the fold that stood when it was made.
-func ReadBuilds[P any](ctx context.Context, s *Service, repoID, ref string, attempts func(ctx context.Context, requestID string) ([]P, error),
-	attemptOf func(P) BuildAttempt) (Builds[P], error) {
+// ReadBuilds answers request ref's history by fold. pipelines are its
+// pipelines, one per fold, placed by foldOf; attemptsOf answers a
+// pipeline's build attempts, newest first.
+func ReadBuilds[P, A any](ctx context.Context, s *Service, repoID, ref string, pipelines func(ctx context.Context, requestID string) ([]P, error),
+	foldOf func(P) string, attemptsOf func(P) []A) (Builds[P, A], error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, false)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 	current := views[0]
 	landed, err := q.ListLandedFolds(ctx, r.ID)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 	releases, err := q.ListReleasesOfRequest(ctx, r.ID)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 	verdicts, err := q.ListVerdictsOfRequest(ctx, r.ID)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
-	pipes, err := attempts(ctx, r.ID)
+	pipes, err := pipelines(ctx, r.ID)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 	runs, err := q.ListStepRuns(ctx, r.ID)
 	if err != nil {
-		return Builds[P]{}, err
+		return Builds[P, A]{}, err
 	}
 
 	type fold struct {
 		sha      string
 		landed   *time.Time // the newest landing
-		since    *time.Time // the first landing: what ran after it is the fold's
 		release  *store.ReleaseRelease
 		verdict  *store.ReleaseBuildVerdict
-		attempts []P
+		pipeline *P
 	}
 	bySha := map[string]*fold{}
 	var folds []*fold
@@ -117,18 +112,10 @@ func ReadBuilds[P any](ctx context.Context, s *Service, repoID, ref string, atte
 		if f.landed == nil {
 			f.landed = &at
 		}
-		f.since = &at
 	}
-	tagged := map[string]*fold{}
 	for i := range releases {
 		rel := &releases[i]
-		f := of(rel.FoldSha)
-		f.release = rel
-		for _, sha := range []*string{rel.ReleaseSha, rel.TaggingSha} {
-			if sha != nil {
-				tagged[*sha] = f
-			}
-		}
+		of(rel.FoldSha).release = rel
 	}
 	for i := range verdicts {
 		if f, ok := bySha[verdicts[i].Sha]; ok {
@@ -157,35 +144,19 @@ func ReadBuilds[P any](ctx context.Context, s *Service, repoID, ref string, atte
 		}
 		return cmp.Or(when(b).Compare(when(a)), cmp.Compare(a.sha, b.sha))
 	})
-	for _, p := range pipes {
-		a := attemptOf(p)
-		f := bySha[a.Sha]
-		if f == nil {
-			f = tagged[a.Sha]
-		}
-		if f == nil {
-			// Another commit's (a source branch's): the fold standing
-			// when it was made, else the oldest.
-			for _, g := range folds {
-				if g.since != nil && !g.since.After(a.At) && (f == nil || g.since.After(*f.since)) {
-					f = g
-				}
-			}
-			if f == nil && len(folds) > 0 {
-				f = folds[len(folds)-1]
-			}
-		}
-		if f == nil {
-			f = of(a.Sha)
-		}
-		f.attempts = append(f.attempts, p)
+	for i := range pipes {
+		// A pipeline names its fold (qits-4251); one of a fold the request
+		// keeps no other record of is a fold of its own, the oldest.
+		of(foldOf(pipes[i])).pipeline = &pipes[i]
 	}
 
-	out := Builds[P]{CurrentFoldSha: r.MergedSha, Folds: make([]FoldBuild[P], 0, len(folds))}
+	out := Builds[P, A]{CurrentFoldSha: r.MergedSha, Folds: make([]FoldBuild[P, A], 0, len(folds))}
 	for _, f := range folds {
-		fb := FoldBuild[P]{FoldSha: f.sha, FoldedAt: instantOf(f.landed), Phases: []PhaseView{}, Pipelines: f.attempts}
-		if fb.Pipelines == nil {
-			fb.Pipelines = []P{}
+		fb := FoldBuild[P, A]{FoldSha: f.sha, FoldedAt: instantOf(f.landed), Phases: []PhaseView{}, Pipeline: f.pipeline, Pipelines: []A{}}
+		if f.pipeline != nil {
+			if a := attemptsOf(*f.pipeline); a != nil {
+				fb.Pipelines = a
+			}
 		}
 		if f.verdict != nil {
 			fb.BuildVerdict = verdictViewOf(*f.verdict)
