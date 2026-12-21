@@ -73,10 +73,17 @@ func TestCancelAStep(t *testing.T) {
 }
 
 // A step's event names its request's project, repository and qualified
-// id, and the step's memory, so a project's views follow it.
+// id, and the step's memory, so a project's views follow it, and its
+// pipeline and job (qits-4251).
 func TestAStepsEventNamesItsProject(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
+	jobs := map[int64]int64{}
+	for _, p := range f.pipelines(r.ID) {
+		for _, j := range p.Jobs {
+			jobs[j.ID] = p.ID
+		}
+	}
 	f.bus.mu.Lock()
 	defer f.bus.mu.Unlock()
 	var seen bool
@@ -95,6 +102,13 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 		seen = true
 		if p.ProjectID != r.ProjectID || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID {
 			t.Fatalf("event %+v of %+v", p, r)
+		}
+		if p.JobID == nil || p.PipelineID == nil || jobs[*p.JobID] != *p.PipelineID {
+			t.Fatalf("event %+v names no pipeline and job of %v", p, jobs)
+		}
+		raw, _ = json.Marshal(e.Payload)
+		if !strings.Contains(string(raw), `"pipelineId":`) || !strings.Contains(string(raw), `"jobId":`) {
+			t.Fatalf("event %s", raw)
 		}
 	}
 	if !seen {

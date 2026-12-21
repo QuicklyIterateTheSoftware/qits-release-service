@@ -31,7 +31,8 @@ func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 	k := s.requestKeys(ctx, run.RequestID)
 	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, events.StepChanged{
 		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID, RepoID: k.RepoID,
-		TargetID: run.TargetID, MemoryMB: run.MemoryMb, StepRunID: run.ID, WorktreeID: run.WorktreeID, Generation: run.Generation,
+		TargetID: run.TargetID, MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
+		WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
 	})
@@ -85,4 +86,34 @@ func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey 
 	k := requestKey{r.QualifiedID, r.ProjectID, r.RepoID}
 	keysOfRequests.Store(keyOf{s.DB, requestID}, k)
 	return k
+}
+
+// pipelinesOfJobs are the jobs' pipelines by database and job id: a job
+// never moves to another pipeline (V0051 merged them before this process
+// started), so each is read once per job and process.
+var pipelinesOfJobs sync.Map
+
+// jobOf is a job's place in pipelinesOfJobs.
+type jobOf struct {
+	db any
+	id int64
+}
+
+// pipelineOfJob answers the pipeline of job; nil for a step of no job, or
+// when it cannot be read (the event goes out without it).
+func (s *Service) pipelineOfJob(ctx context.Context, job *int64) *int64 {
+	if job == nil {
+		return nil
+	}
+	if p, ok := pipelinesOfJobs.Load(jobOf{s.DB, *job}); ok {
+		id := p.(int64)
+		return &id
+	}
+	id, err := s.queries().GetJobPipeline(ctx, *job)
+	if err != nil {
+		s.log().Warn("a step's job could not be read; its event names no pipeline", "job", *job, "error", err)
+		return nil
+	}
+	pipelinesOfJobs.Store(jobOf{s.DB, *job}, id)
+	return &id
 }

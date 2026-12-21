@@ -268,18 +268,23 @@ type StepChanged struct {
 	TargetID                  *string `json:"targetId,omitempty"`
 	MemoryMB                  *int32  `json:"memoryMb,omitempty"`
 	StepRunID                 int64   `json:"stepRunId"`
-	WorktreeID                int64   `json:"worktreeId"`
-	Generation                int64   `json:"generation"`
-	Phase                     string  `json:"phase"`
-	Step                      string  `json:"step"`
-	Sha                       string  `json:"sha"`
-	State                     string  `json:"state"`
-	Attempt                   int32   `json:"attempt"`
-	LeaseID                   *string `json:"leaseId,omitempty"`
-	ExitCode                  *int32  `json:"exitCode,omitempty"`
-	OOMKilled                 *bool   `json:"oomKilled,omitempty"`
-	Detail                    *string `json:"detail,omitempty"`
-	ChangedAt                 string  `json:"changedAt"`
+	// PipelineID is the pipeline of the step's fold and JobID the job of
+	// its worktree's move it runs in (qits-4251). A step stored before
+	// steps had jobs (qits-3601) names neither.
+	PipelineID *int64  `json:"pipelineId,omitempty"`
+	JobID      *int64  `json:"jobId,omitempty"`
+	WorktreeID int64   `json:"worktreeId"`
+	Generation int64   `json:"generation"`
+	Phase      string  `json:"phase"`
+	Step       string  `json:"step"`
+	Sha        string  `json:"sha"`
+	State      string  `json:"state"`
+	Attempt    int32   `json:"attempt"`
+	LeaseID    *string `json:"leaseId,omitempty"`
+	ExitCode   *int32  `json:"exitCode,omitempty"`
+	OOMKilled  *bool   `json:"oomKilled,omitempty"`
+	Detail     *string `json:"detail,omitempty"`
+	ChangedAt  string  `json:"changedAt"`
 }
 
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind

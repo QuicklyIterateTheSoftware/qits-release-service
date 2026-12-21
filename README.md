@@ -564,7 +564,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
-  id, the step's target and memory, so a project's views read again on it (qits-events, no polling).
+  id, the step's target and memory, so a project's views read again on it (qits-events, no polling),
+  and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL
 
