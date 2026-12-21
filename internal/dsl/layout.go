@@ -15,10 +15,10 @@ import (
 // script names the root by that variable, never by a path (Shell):
 //
 //	/workspace/git              the one object store, a bare repository
-//	/workspace/fold             the fold's worktree; build and publish run here
+//	/workspace/fold             the fold's worktree; the build runs here, then the release (qits-4251)
 //	/workspace/src/<branch>     one worktree per source branch
 //	/workspace/auto/<kind>      one worktree per automation
-//	/workspace/rel/<version>    one worktree per release, at its release commit; publish runs here
+//	/workspace/rel/<version>    the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent
 //	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
 //	/workspace/cache/pnpm       pnpm's content store
 //	/workspace/cache/npm        npm's cache
@@ -32,8 +32,8 @@ const (
 	FoldWorktree   = VolumeRoot + "/fold"
 	SourcesDir     = VolumeRoot + "/src"
 	AutomationsDir = VolumeRoot + "/auto"
-	// ReleasesDir holds one worktree per release, at its release commit:
-	// the publish phase runs there.
+	// ReleasesDir holds one name per release (ReleaseWorktree), and the
+	// release commit's worktree.
 	ReleasesDir = VolumeRoot + "/rel"
 	CacheDir    = VolumeRoot + "/cache"
 	ToolsDir    = VolumeRoot + "/tools"
@@ -72,7 +72,8 @@ func SourceWorktree(branch string) string {
 
 // ReleaseWorktree is the worktree of a release, named by its version
 // (digits and dots only: the stamp's rule), which the publish steps hold
-// to the version they are told.
+// to the version they are told. A release runs in its fold's worktree
+// (qits-4251); this path is then a link to it (platform/release-move.sh).
 func ReleaseWorktree(version string) string {
 	return ReleasesDir + "/" + version
 }

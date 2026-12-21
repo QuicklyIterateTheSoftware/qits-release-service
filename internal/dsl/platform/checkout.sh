@@ -20,6 +20,11 @@
 # (internal/checkout, writesStore), so no lock is taken on the volume but the one that makes
 # the store. Only the preparer writes the store: a request's own container mounts it
 # read-only (qits-3510).
+#
+# The worktree itself is written by steps that run the repository's code. So git never learns from it
+# where its repository is (qits-4251): it is given the worktree's own git directory in the store, as
+# the store names it, and a .git that is not the plain file naming that directory is written anew.
+# A .git left there could name a repository whose configuration runs a command.
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -112,7 +117,22 @@ qits_git_helper=
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 qits_git() {
   git -c credential.helper= -c gc.auto=0 -c maintenance.auto=false -c fetch.unpackLimit=1 \
-    -c transfer.unpackLimit=1 -c safe.directory='*' "$@"
+    -c transfer.unpackLimit=1 -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
+# git in the worktree, with its own git directory (qits_admin_dir) and never what $wt/.git names.
+qits_wt_git() {
+  qits_git -C "$wt" --git-dir="$qits_admin" --work-tree="$wt" "$@"
+}
+# The git directory the store keeps for $wt, into $qits_admin; empty when it keeps none.
+qits_admin_dir() {
+  qits_admin=
+  qits_root=$(cd -- "$volume" && pwd -P) || return 1
+  for qits_d in "$git_dir"/worktrees/*; do
+    [ -d "$qits_d" ] && [ ! -L "$qits_d" ] && [ -f "$qits_d/gitdir" ] && [ ! -L "$qits_d/gitdir" ] || continue
+    case "$(head -c 4096 -- "$qits_d/gitdir")" in
+      "$wt/.git" | "$qits_root/$rel/.git") qits_admin=$qits_d ;;
+    esac
+  done
 }
 # The githost's fetches. Where only the mirror's objects are mounted, there is no repository to
 # read its refs from, so git does not ask for them.
@@ -266,15 +286,34 @@ if [ -n "$qits_borrow" ]; then
 fi
 
 # --- The worktree. ---
+# Nothing below asks the githost: the token goes before git looks at the worktree.
+qits_drop_token
 qits_git -C "$git_dir" update-ref "$ref" "$sha"
 cd "$volume"
-if [ -e "$wt/.git" ]; then
-  was=$(qits_git -C "$wt" rev-parse --verify --quiet HEAD 2>/dev/null) || was=
-  qits_git -C "$wt" checkout --quiet --force --detach "$sha" -- || exit 1
+case "$wt" in
+  "$volume"/fold) ;;
+  *) [ ! -L "${wt%/*}" ] || qits_refuse "${wt%/*} is a link; no worktree is checked out through it" ;;
+esac
+if [ -L "$wt" ]; then
+  echo "qits-release: $wt is a link; the link is removed and the worktree made anew"
+  rm -f -- "$wt" || exit 1
+fi
+qits_admin_dir || exit 1
+if [ -n "$qits_admin" ] && [ -d "$wt" ]; then
+  # What the store keeps for the worktree names the store alone, and no configuration of its own.
+  printf '../..\n' > "$qits_admin/commondir" && rm -f -- "$qits_admin/config.worktree" || exit 1
+  if [ -L "$wt/.git" ] || [ ! -f "$wt/.git" ] ||
+    { [ "$(head -c 4096 -- "$wt/.git")" != "gitdir: $qits_admin" ] &&
+      [ "$(head -c 4096 -- "$wt/.git")" != "gitdir: $qits_root/git/worktrees/${qits_admin##*/}" ]; }; then
+    echo "qits-release: $wt/.git was not the file the checkout wrote; it is written anew"
+    rm -rf -- "$wt/.git" && printf 'gitdir: %s\n' "$qits_admin" > "$wt/.git" || exit 1
+  fi
+  was=$(qits_wt_git rev-parse --verify --quiet HEAD 2>/dev/null) || was=
+  qits_wt_git checkout --quiet --force --detach "$sha" -- || exit 1
   if [ "$was" != "$sha" ]; then
     # -x: ignored files too, -ff: repositories of submodules the commit no longer pins. The
     # submodules it pins are tracked paths here; each submodule step cleans its own.
-    qits_git -C "$wt" clean -ffdxq -e node_modules || exit 1
+    qits_wt_git clean -ffdxq -e node_modules || exit 1
     echo "qits-release: $wt moved from ${was:-an unknown commit}; what the old commit built is removed, installed packages stay"
   fi
 else
@@ -284,7 +323,9 @@ else
     rm -rf -- "$wt"
   fi
   qits_git -C "$git_dir" worktree add --quiet --detach -- "$wt" "$sha"
+  qits_admin_dir
+  [ -n "$qits_admin" ] || qits_refuse "the store keeps no worktree at $wt after it was made"
 fi
-head=$(qits_git -C "$wt" rev-parse HEAD)
+head=$(qits_wt_git rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$wt is at $head after the checkout, not at $sha"
 echo "qits-release: $wt is at $sha ($branch)"

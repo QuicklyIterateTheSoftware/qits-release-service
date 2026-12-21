@@ -41,6 +41,8 @@ while IFS='|' read -r d v f; do
 done <<EOF
 $here
 EOF
+# The store, never the worktree's .git: a step that ran the repository's code may have written it.
+export GIT_DIR="$QITS_RELEASE_ROOT/git"
 if [ -n "${QITS_VERSION:-}" ] && git rev-parse --git-dir >/dev/null 2>&1; then
   if ! git rev-parse --verify --quiet refs/qits/migration-check-main >/dev/null 2>&1; then
     qits_retry git fetch -q "${QITS_CI_REPOSITORY_URL:?this step was told no QITS_CI_REPOSITORY_URL}" \

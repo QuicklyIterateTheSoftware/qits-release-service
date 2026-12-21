@@ -81,6 +81,9 @@ const (
 	Failed = "FAILED"
 	// Left: the source left the request; its steps ended.
 	Left = "LEFT"
+	// Lent: the fold's directory is its release's (qits-4251). The worktree
+	// is done and keeps its commit until a new fold takes it back.
+	Lent = "LENT"
 )
 
 // The step run states.

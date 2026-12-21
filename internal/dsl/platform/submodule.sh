@@ -17,6 +17,15 @@
 #    submodule was at another commit, what it does not track is removed but its installed packages
 #    (node_modules), as the platform's checkout does (qits-3960); at the same commit everything
 #    stays. No directory on the way may be a link.
+#
+# With qits_sub_own set (a release's move, qits-4251) the submodule is at its pin already, in the
+# worktree its fold lent to the release: step 1 takes the commit from the submodule's own objects,
+# without the token and hashed and checked alike, and step 2 always removes what the fold's build
+# left (qits_clean_built). Of the submodule's .git only the object files are read, through a
+# repository made here: no configuration, hook, link or alternate the build wrote there. One that
+# does not hold its pin that way is removed and left to its own step; where that step is kept from
+# the fold (QITS_SUBMODULES_KEPT) the move ends with exit 77 (dsl.NotPreparedExit), and qits-release
+# plans the release again with nothing kept.
 volume=$QITS_RELEASE_ROOT # the root of the volume: the driver sets it, the prologue checks it
 qits_refuse() {
   echo "qits-release: $1" >&2
@@ -108,7 +117,40 @@ fetch="${QITS_STEP_TMP:?the prologue makes no step directory}/sub-fetch"
 rm -rf -- "$fetch"
 qits_git init --quiet --bare --template= -- "$fetch" || exit 1
 {
-  if [ -n "$qits_mirror_url" ]; then
+  if [ -n "${qits_sub_own:-}" ]; then
+    qits_drop_token
+    # A link on the way is removed, never followed.
+    at=$wt
+    rest=$path/
+    while [ -n "$rest" ]; do
+      at=$at/${rest%%/*}
+      rest=${rest#*/}
+      [ ! -L "$at" ] || rm -f -- "$at"
+    done
+    own=$QITS_STEP_TMP/sub-own
+    objects=$dir/.git/objects
+    rm -rf -- "$own"
+    if [ -d "$objects" ] && [ ! -L "$dir/.git" ] && [ ! -L "$objects" ]; then
+      find "$objects" -type l -delete
+      rm -rf -- "$objects/info"
+      qits_git init --quiet --bare --template= -- "$own"
+      rm -rf -- "$own/objects"
+      ln -s -- "$objects" "$own/objects"
+      if qits_git -C "$own" update-ref refs/qits/pin "$sha"; then
+        qits_git -C "$fetch" -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head \
+          --upload-pack=git-upload-pack -- "$own" refs/qits/pin:refs/qits/own || true
+      fi
+    fi
+    if ! qits_has; then
+      if [ -e "$dir" ] && [ -n "$(ls -A -- "$dir")" ]; then
+        echo "qits-release: the submodule $path is not as its checkout left it; it is removed and checked out again"
+      fi
+      rm -rf -- "$dir"
+      mkdir -p -- "$dir"
+      [ -z "${QITS_SUBMODULES_KEPT:-}" ] || exit 77
+      exit 0
+    fi
+  elif [ -n "$qits_mirror_url" ]; then
     qits_mirror_timeout=
     command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
     # shellcheck disable=SC2086 # the timeout prefix is two words or none
@@ -137,7 +179,7 @@ qits_git -C "$fetch" fsck --connectivity-only --no-dangling --no-progress refs/q
 qits_drop_token
 
 # --- 2. Without the token: the submodule's repository on the volume, made anew, takes the commit. ---
-stage2=$(declare -f qits_refuse qits_git)'
+stage2=$(declare -f qits_refuse qits_git ${qits_sub_own:+qits_clean_built})'
 # No directory from the worktree down to the submodule may be a link: this step writes there.
 at=$wt
 rest=$path/
@@ -167,11 +209,16 @@ rm -rf -- "$fetch"
 sub checkout --quiet --force --detach "$sha" -- || exit 1
 head=$(sub rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$dir is at $head after the checkout, not at $sha"
-if [ "$was" != "$sha" ]; then
+if [ -n "$own" ]; then
+  subtree() {
+    sub -C "$dir" "$@"
+  }
+  qits_clean_built "$dir" subtree || exit 1
+elif [ "$was" != "$sha" ]; then
   sub clean -ffdxq -e node_modules || exit 1
 fi
 echo "qits-release: $dir is at $sha ($repo)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-  wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" \
+  wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" own="${qits_sub_own:-}" \
   bash -c "$stage2"

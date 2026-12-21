@@ -32,15 +32,14 @@ tls: wildcard
 ingress: direct
 certificate_reload: restart
 
-# STOP-FIRST, FOR ONE RELEASE (qits-4251): V0051 rewrites release_pipeline and release_job under an
-# exclusive lock, and during its first deploy (qrels-rr-244) every release write of the previous
-# binary stood still for a minute: most likely its slow delete held the lock, as in qrels-rr-245 (see
-# V0051). Stopping the previous binary first leaves no writer to block and none to wait behind, for
-# the price of a few seconds without the service.
-# REVERT to start-first in the next slice of qits-4251 (the one that drops the retired pipeline
-# columns): the advisory lock keeps two migrators apart, and a migration that takes an exclusive
-# lock sets a lock_timeout, as V0051 does, so a lock wait cannot freeze the old binary; and a
-# stop-first version cannot be rolled back to by qits-deployments' rollback lever.
+# STOP-FIRST, FOR ONE RELEASE (qits-4251): this version lends the fold's worktree to the release
+# (V0052). The previous binary knows no lent worktree: running beside this one it would plan a lent
+# release with the ordinary checkout, which removes nothing when the commit is the same, and build
+# the release over the fold's output. Stopping it first costs a few seconds without the service.
+# REVERT to start-first in the next release: its previous binary then knows lent worktrees, and the
+# advisory lock keeps two migrators apart. A stop-first version cannot be rolled back to by
+# qits-deployments' rollback lever; before a rollback to a version older than this one, run the
+# statements in migrations/V0052__lent_worktree.sql.
 update_order: stop-first
 
 # THE MEMORY CEILING. One Go process that serves 501s, as the other Go services started. Raise it from

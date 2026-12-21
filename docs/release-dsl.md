@@ -99,10 +99,10 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | Path | Holds |
 |---|---|
 | `/workspace/git` | the one object store (a bare repository) |
-| `/workspace/fold` | the fold's worktree; the build runs here |
+| `/workspace/fold` | the fold's worktree; the build runs here, then the release (qits-4251) |
 | `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
-| `/workspace/rel/<version>` | one worktree per release, at its release commit; the publish phase runs here |
+| `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
@@ -757,9 +757,26 @@ commits API.
 
 ## The publish phase
 
-A tagged release publishes from its own worktree, `/workspace/rel/<version>`, which the platform's
-checkout puts at the release commit (the commit the tag names; the service checks the tag first).
-The worktree runs the plan's checkout and dependency phases (not the deployed pacts), then:
+A tagged release publishes from its fold's worktree, `/workspace/fold` (qits-4251). The fold's row is
+`LENT` meanwhile, and `/workspace/rel/<version>` is a link to the directory. In place of the plan's
+checkout the release runs `move to the release commit`: it puts the directory at the release commit
+(the commit the tag names; the service checks the tag first) and removes what the fold's build left,
+in the submodules too, but the installed packages: a `node_modules` in a directory git tracks,
+without its `.cache` and `.vite`. The build could write the worktree, so git never takes its
+repository from a `.git` there: the checkout writes a changed one anew, and takes only object files
+from a submodule's. No other step of the release starts, and no image of it is built, before that
+step succeeded in the same move of the worktree; where it is missing the release is planned again.
+
+The submodules, the qits CLI, the keyed dependency steps and the origin checks (not the migration
+check) are kept from the fold, `SKIPPED` with "Kept: prepared at fold …", when the fold passed them
+on this volume and the release commit changes only versions. Where a kept submodule is not as its
+checkout left it, the move removes it and exits 77, and the release is planned with nothing kept. A
+fold whose worktree cannot be lent leaves the release a worktree of its own at
+`/workspace/rel/<version>`, prepared by the plan's checkout and dependency phases (not the deployed
+pacts). To roll back to a version without lent worktrees, first run the statements in
+`migrations/V0052__lent_worktree.sql`.
+
+The release then runs:
 
 1. **The archetype's publish steps**, with no token: they build the packages into the worktree
    (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,

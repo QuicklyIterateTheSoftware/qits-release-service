@@ -174,7 +174,14 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if err != nil {
 		return err
 	}
-	if w.State != Ready && w.State != Failed {
+	if w.State == Lent {
+		if r.Version != nil {
+			return fmt.Errorf("%w: its worktree is lent to the release %s, which is tagged; its publish phase can run again", ErrNotRerunnable, *r.Version)
+		}
+		if err := s.takeBack(ctx, w); err != nil {
+			return err
+		}
+	} else if w.State != Ready && w.State != Failed {
 		live, err := q.ListLiveStepsOfRequest(ctx, r.ID)
 		if err != nil {
 			return err

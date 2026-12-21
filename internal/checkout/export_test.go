@@ -99,3 +99,14 @@ func PlanJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r 
 	}
 	return planJobs(ctx, q, w, fold, steps, cli, at)
 }
+
+// SharedHold is s.sharedHold, for the tests.
+func SharedHold(s *Service, ctx context.Context, w store.ReleaseWorktree) (string, error) {
+	return s.sharedHold(ctx, w)
+}
+
+// MoveKept is moveCost's kept, for the tests.
+func MoveKept(s *Service, ctx context.Context, requestID string) (string, error) {
+	c, err := s.moveCost(ctx, requestID)
+	return c.kept, err
+}

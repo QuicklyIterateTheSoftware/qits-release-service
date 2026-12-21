@@ -352,7 +352,7 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 	}
 	var out moveCost
 	for _, w := range worktrees {
-		if w.State == Left || w.State == Ready || w.State == Failed || w.WantedSha == nil {
+		if w.State == Left || w.State == Ready || w.State == Failed || w.State == Lent || w.WantedSha == nil {
 			continue
 		}
 		runs, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
@@ -360,7 +360,9 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 			return moveCost{}, err
 		}
 		for _, run := range runs {
-			passed := run.State == StepSucceeded
+			// A step a release kept from its fold (qits-4251) passed there:
+			// what it left is on this volume, and a move runs it again.
+			passed := run.State == StepSucceeded || keptRun(run)
 			if passed && run.Owner != string(dsl.OwnerPlatform) {
 				out.kept = fmt.Sprintf("%s/%s in %s", run.Phase, run.Step, w.Name)
 				return out, nil

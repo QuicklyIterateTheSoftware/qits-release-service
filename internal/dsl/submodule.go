@@ -99,7 +99,7 @@ func WithSubmodules(p Plan, steps []PlanStep) Plan {
 		}
 		at := 0
 		for j, s := range ph.Steps {
-			if s.Owner == OwnerPlatform && s.Name == "checkout" {
+			if s.Owner == OwnerPlatform && s.Name == CheckoutStepName {
 				at = j + 1
 				break
 			}

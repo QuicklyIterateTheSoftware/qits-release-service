@@ -23,17 +23,22 @@ import (
 )
 
 // The release's side of the standing checkout (feature qits-3379): the
-// publish phase runs in a worktree of its own, rel/<version>, checked out
-// by the platform's checkout at the release commit (the fold branch's
-// head, which the tag names). Its steps are the plan's checkout and
-// dependency phases, then the publish phase: the archetype's steps, with
+// publish phase runs in the fold's worktree, lent to the release
+// (lend.go, qits-4251) and moved in place to the release commit (the fold
+// branch's head, which the tag names). Its steps are the plan's checkout
+// and dependency phases, of which it keeps what the fold prepared
+// (kept.go), then the publish phase: the archetype's steps, with
 // no token, then stage artifacts (no token) and publish artifacts (a token
 // of its own). Where the release builds images from the worktree
 // (SystemImageBuilds), they are built after stage artifacts and before
 // publish artifacts, which stays queued until every one is BUILT and never
 // runs once one FAILED (qits-3884): a failed image leaves nothing of the
-// version published. Nothing of the old fold worktree is reused, and
-// nothing on the volume is read as git data with a token in reach.
+// version published. Of what the fold built nothing is left but the
+// installed packages. The fold's build could write the worktree, its .git
+// and its submodules' too: before git runs there the platform's checkout
+// puts each back to what it wrote (platform/checkout.sh, submodule.sh), and
+// it runs there only once the step dropped its token. The store
+// (/workspace/git) is read-only to the request's container.
 
 // KindRelease is a release's worktree.
 const KindRelease = "RELEASE"
@@ -113,7 +118,10 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 	// artifacts first, then build/push the image(s), and only then publish
 	// artifacts (qits-3884: imageHold keeps it queued until then).
 	if len(images) > 0 && s.imageBuildsNeedWorktree() {
-		w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
+		w, err := s.releaseWorktree(ctx, r, rel)
+		if errors.Is(err, errFoldBusy) {
+			return pending("The release waits for the fold's worktree.")
+		}
 		if err != nil {
 			return requests.PublishOutcome{}, err
 		}
@@ -127,6 +135,11 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		before, err := s.stepsOutcome(ctx, w, m, true)
 		if err != nil || before.State != requests.PhasePassed {
 			return before, err
+		}
+		if ok, err := s.movedInPlace(ctx, &w); err != nil {
+			return requests.PublishOutcome{}, err
+		} else if !ok {
+			return pending("The release's worktree is planned again: its fold's directory was not moved to " + short(sha) + ".")
 		}
 		built, state, why, err := s.images(ctx, r, rel, w.Generation, dockerfileDir, images)
 		if err != nil {
@@ -176,7 +189,10 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 		}
 		return requests.PublishOutcome{State: requests.PhasePassed, Detail: "Nothing to publish: the tag's release.yml declares no artifact."}, nil
 	}
-	w, err := s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
+	w, err := s.releaseWorktree(ctx, r, rel)
+	if errors.Is(err, errFoldBusy) {
+		return pending("The release waits for the fold's worktree.")
+	}
 	if err != nil {
 		return requests.PublishOutcome{}, err
 	}
@@ -723,6 +739,17 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		return nil, fmt.Errorf("the release worktree %s is not the request's release %s at %s", w.Name, rel.Version, short(run.Sha))
 	}
 	env := map[string]string{"QITS_VERSION": rel.Version}
+	if step.Name == dsl.ReleaseMoveStepName && dsl.IsCheckout(string(step.Phase), step.Name, string(step.Owner)) {
+		runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: run.Generation})
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(runs, func(o store.ReleaseStepRun) bool {
+			return strings.HasPrefix(o.Step, dsl.SubmoduleStepPrefix) && o.Phase == run.Phase && keptRun(o)
+		}) {
+			env[dsl.SubmodulesKeptEnv] = "1"
+		}
+	}
 	// The release's Android versionCode (qits-4186): the android-app
 	// archetype stamps the APK with it and publish-artifacts sends the store
 	// the same number. A version that names no time inside the range has
@@ -746,6 +773,12 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		}
 	}
 	if step.Builtin == dsl.BuiltinStageArtifacts || step.Builtin == dsl.BuiltinPublishArtifacts {
+		if lentRelease(w) {
+			// The tools image's binary lags this service and takes no
+			// worktree but rel/<version> (publish.volumeOf): the release's
+			// move made that name a link to the fold's directory.
+			env["QITS_WORKTREE"] = dsl.ReleaseWorktree(rel.Version)
+		}
 		m, dropped, err := s.releaseManifestOf(ctx, r, rel, step.Builtin == dsl.BuiltinPublishArtifacts)
 		if err != nil {
 			return nil, err

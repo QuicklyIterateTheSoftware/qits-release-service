@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -432,6 +434,88 @@ func TestStalePlanFailures(t *testing.T) {
 	}
 	if w, err = q.GetWorktree(ctx, w.ID); err != nil || w.ReplannedFrom == nil || *w.ReplannedFrom != again.Generation-1 {
 		t.Fatalf("%v %+v", err, w)
+	}
+}
+
+// A fold's worktree is lent once it is done at the release's fold, and then
+// shares its path with the release's (V0052, qits-4251); of the worktrees
+// that hold a path there is one, and the lent one is not planned.
+func TestALentWorktreeSharesItsPath(t *testing.T) {
+	q := store.New(testkit.Database(t))
+	put(t, q, row("1", "a", 1, "READY", at(0)))
+	insert := func(kind, name string) (store.ReleaseWorktree, error) {
+		return q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: "1", Kind: kind, Name: name, Path: "/workspace/fold", Branch: "b", UpdatedAt: at(0)})
+	}
+	w, err := insert("FOLD", "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err = q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("s"), UpdatedAt: at(1)}); err != nil {
+		t.Fatal(err)
+	}
+	lend := func(sha string) error {
+		_, err := q.LendFoldWorktree(ctx, store.LendFoldWorktreeParams{RequestID: "1", WantedSha: &sha, Detail: ptr("lent"), UpdatedAt: at(2)})
+		return err
+	}
+	if err := lend("s"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a worktree not done was lent: %v", err)
+	}
+	_ = q.SetWorktreePlanned(ctx, store.SetWorktreePlannedParams{ID: w.ID, Planned: w.Generation})
+	_ = q.SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: "READY", UpdatedAt: at(2)})
+	if err := lend("other"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a worktree at another fold was lent: %v", err)
+	}
+	if _, err := insert("RELEASE", "1.0"); err == nil {
+		t.Fatal("two worktrees hold one path")
+	}
+	if err := lend("s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := lend("s"); err != nil { // again, for a rerun of the release
+		t.Fatal(err)
+	}
+	if _, err := insert("RELEASE", "1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: ptr("t"), UpdatedAt: at(3)}); err == nil {
+		t.Fatal("the fold took its path back while the release holds it")
+	}
+}
+
+// The rollback written in V0052 gives each release a path of its own and its
+// fold's worktree back, as a binary before qits-4251 knows them.
+func TestTheRollbackOfLentWorktrees(t *testing.T) {
+	db := testkit.Database(t)
+	q := store.New(db)
+	b, err := os.ReadFile("../../migrations/V0052__lent_worktree.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, text, ok := strings.Cut(string(b), "-- rollback:begin\n")
+	text, _, end := strings.Cut(text, "-- rollback:end")
+	if !ok || !end {
+		t.Fatal("V0052 names no rollback")
+	}
+	put(t, q, row("1", "a", 1, "RELEASED", at(0)))
+	for _, w := range []struct{ kind, name, state string }{{"RELEASE", "1.0", "LEFT"}, {"FOLD", "f", "LENT"}, {"RELEASE", "1.1", "IN_BUILD"}} {
+		if _, err := db.Exec(ctx, `insert into release_worktree (request_id, kind, name, path, branch, state, updated_at)
+			values ('1', $1, $2, '/workspace/fold', 'b', $3, now())`, w.kind, w.name, w.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(ctx, strings.ReplaceAll(text, "--   ", "")); err != nil {
+		t.Fatal(err)
+	}
+	all, err := q.ListWorktrees(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range all {
+		got = append(got, w.Path+" "+w.State)
+	}
+	if want := "/workspace/fold READY,/workspace/rel/1.0 LEFT,/workspace/rel/1.1 IN_BUILD"; strings.Join(got, ",") != want {
+		t.Fatalf("%q", got)
 	}
 }
 

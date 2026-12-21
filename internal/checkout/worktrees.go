@@ -54,8 +54,18 @@ func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bo
 	if err != nil {
 		return false, err
 	}
-	if err := s.move(ctx, fold, *r.MergedSha); err != nil {
-		return false, err
+	// A lent worktree stays where its release moved it while the request is
+	// at the release's fold (qits-4251): moved back, it would take the
+	// directory from under the release. Another fold takes it back.
+	if fold.State != Lent || text(fold.WantedSha) != *r.MergedSha {
+		if fold.State == Lent {
+			if err := s.takeBack(ctx, fold); err != nil {
+				return false, err
+			}
+		}
+		if err := s.move(ctx, fold, *r.MergedSha); err != nil {
+			return false, err
+		}
 	}
 	sources, err := q.ListSources(ctx, r.ID)
 	if err != nil {
@@ -239,6 +249,9 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 		steps = s.releaseCommitSteps()
 	} else {
 		steps, err = s.stepsOf(ctx, r, *w.WantedSha, w.Kind)
+		if err == nil && lentRelease(w) {
+			steps, err = withReleaseMove(steps)
+		}
 		if err == nil && w.Kind == KindAutomation {
 			steps = filterAutomationBaseSteps(w.Name, steps)
 			var extra []dsl.PlanStep
@@ -274,15 +287,17 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 			source = &src
 		}
 	}
-	if err := s.planned(ctx, w, fold, steps, source, cli, err); err != nil {
-		return err
+	kept, kerr := s.keptFromFold(ctx, r, w, steps)
+	if kerr != nil {
+		return kerr
 	}
-	return nil
+	return s.planned(ctx, w, fold, steps, kept, source, cli, err)
 }
 
 // planned stores the steps of w's newest move, or its failure, in one
-// transaction.
-func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, source, cli *string, failure error) error {
+// transaction. keep says of each step why it is kept from the fold
+// (keptFromFold), "" for one that runs.
+func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, keep []string, source, cli *string, failure error) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -293,6 +308,10 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	// A replan keeps what already succeeded at this commit, doing what it
 	// does now: the service changed, not the work.
 	replan := w.ReplannedFrom != nil && *w.ReplannedFrom == w.Generation-1
+	// A lent release keeps only what the move before this one passed, and
+	// nothing when the `move to the release commit` runs again: it removes
+	// what the steps after it left (qits-4251).
+	lent := lentRelease(w)
 	kept := 0
 	jobs, err := planJobs(ctx, q, w, fold, steps, cli, at)
 	if err != nil {
@@ -310,9 +329,18 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		if err := q.SetStepJob(ctx, store.SetStepJobParams{ID: run.ID, JobID: &jobs[i]}); err != nil {
 			return err
 		}
+		if keep[i] != "" {
+			kept++
+			if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: run.ID, State: StepSkipped, Attempt: run.Attempt,
+				Detail: &keep[i], FinishedAt: &at, UpdatedAt: at}); err != nil {
+				return err
+			}
+			continue
+		}
 		if !replan || keyed(step) {
 			// A keyed dependency step checks the worktree itself
-			// (depsEnv, qits-3976): it is never kept unseen.
+			// (depsEnv, qits-3976): it is never kept unseen, but by a
+			// release in its fold's worktree (keptFromFold, above).
 			continue
 		}
 		since, err := s.heldSince(ctx, w.RequestID)
@@ -320,7 +348,8 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 			return err
 		}
 		last, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Since: since})
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && last.Sha != run.Sha {
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (last.Sha != run.Sha || lent && last.Generation != w.Generation-1) {
+			replan = replan && !(lent && isReleaseMove(run))
 			continue
 		}
 		if err != nil {
@@ -506,7 +535,7 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 // service's own steps changed since it was planned. The new move keeps the
 // steps that succeeded at this commit doing what they do now; the rest run
 // (planned).
-func (s *Service) replan(ctx context.Context, w store.ReleaseWorktree, why string) error {
+func (s *Service) replan(ctx context.Context, w *store.ReleaseWorktree, why string) error {
 	q := s.queries()
 	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
 	if err != nil {
@@ -515,6 +544,7 @@ func (s *Service) replan(ctx context.Context, w store.ReleaseWorktree, why strin
 	if err := q.SetWorktreeReplanned(ctx, store.SetWorktreeReplannedParams{ID: moved.ID, ReplannedFrom: &w.Generation}); err != nil {
 		return err
 	}
+	*w = moved
 	s.log().Info("a worktree is planned again: this service's steps changed since its plan", "request", w.RequestID, "worktree", w.Name, "why", why)
 	s.worktreeChanged(ctx, moved)
 	if err := s.supersede(ctx, moved, false); err != nil {
@@ -577,7 +607,7 @@ func (s *Service) replanOne(ctx context.Context, run store.ReleaseStepRun) error
 	if w.Generation != run.Generation {
 		return nil
 	}
-	if err := s.replan(ctx, w, text(run.Detail)); err != nil {
+	if err := s.replan(ctx, &w, text(run.Detail)); err != nil {
 		return err
 	}
 	return nil

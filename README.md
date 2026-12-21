@@ -307,7 +307,8 @@ roles.
   grammar is frozen (qits-4158): the step runs the release-tools image's binary, which lags this
   service and refuses any line it does not know, so new check data goes in a new environment
   variable, which an older binary ignores.
-- **The publish phase** runs in a release's own worktree, not in the fold's verdict (see
+- **The publish phase** runs in the fold's worktree, lent to the release (qits-4251), and is not in
+  the fold's verdict (see
   [docs/release-dsl.md](docs/release-dsl.md#the-publish-phase)).
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged

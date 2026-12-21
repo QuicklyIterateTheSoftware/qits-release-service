@@ -188,7 +188,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	// platform step: the service reads a platform step's output by its
 	// name (and its owner and nonce), so a name is reserved in every phase.
 	reserved := map[string]bool{
-		"checkout": true, StageArtifactsStep: true, PublishArtifactsStep: true,
+		CheckoutStepName: true, ReleaseMoveStepName: true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
 		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
 	}

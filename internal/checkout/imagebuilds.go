@@ -51,7 +51,7 @@ type ImageBuild struct {
 	// commit.
 	ProjectID, Repository, Sha string
 	// Worktree is the release worktree's path relative to the volume root
-	// (e.g. "rel/2026.1211.1").
+	// ("fold", or "rel/2026.1211.1").
 	Worktree string
 	// GitURL, when set, is the repository's git address: the build takes
 	// its context from the git host at Sha, not from Worktree, so its
@@ -801,7 +801,16 @@ func (s *Service) imagesStored(ctx context.Context, r store.ReleaseRequest, rel 
 // build's key. why says what is wrong when the images cannot be built at
 // all; err is errUnreachable while the githost does not answer.
 func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, generation int64, dockerfileDir string, names []string) (asks []ImageBuild, why string, err error) {
-	relWorktree := strings.TrimPrefix(dsl.ReleaseWorktree(rel.Version), dsl.VolumeRoot+"/")
+	// Where the release's worktree is: its fold's directory (qits-4251), or
+	// one of its own. A builder that needs none has none yet.
+	relWorktree := dsl.ReleaseWorktree(rel.Version)
+	switch w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: KindRelease, Name: rel.Version}); {
+	case err == nil:
+		relWorktree = w.Path
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, "", err
+	}
+	relWorktree = strings.TrimPrefix(relWorktree, dsl.VolumeRoot+"/")
 	sha := text(rel.ReleaseSha)
 	decls, err := s.imageDecls(ctx, r.RepoID, sha)
 	if errors.Is(err, errUnreachable) {

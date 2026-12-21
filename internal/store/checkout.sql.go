@@ -87,7 +87,7 @@ const ensurePipeline = `-- name: EnsurePipeline :one
 insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
 values ($1, $2, $3, $4)
 on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
-returning id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha
+returning id, request_id, fold_sha, created_at, cli_version
 `
 
 type EnsurePipelineParams struct {
@@ -97,28 +97,36 @@ type EnsurePipelineParams struct {
 	CliVersion *string
 }
 
+type EnsurePipelineRow struct {
+	ID         int64
+	RequestID  string
+	FoldSha    string
+	CreatedAt  time.Time
+	CliVersion *string
+}
+
+// (The queries of release_pipeline name their columns: worktree_id, generation
+// and sha are retired, and a migration may drop them only once no running
+// binary reads them.)
 // The pipeline of a request's fold (qits-4251): every move of a worktree of
 // that fold adds its jobs to it. Asking again answers it, locked until the
 // transaction ends, so the moves of one fold append their jobs one at a time.
 // The first CLI version asked for stays: every job of the fold, a rerun too,
 // uses the same CLI.
-func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (ReleasePipeline, error) {
+func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (EnsurePipelineRow, error) {
 	row := q.db.QueryRow(ctx, ensurePipeline,
 		arg.RequestID,
 		arg.FoldSha,
 		arg.CreatedAt,
 		arg.CliVersion,
 	)
-	var i ReleasePipeline
+	var i EnsurePipelineRow
 	err := row.Scan(
 		&i.ID,
 		&i.RequestID,
-		&i.WorktreeID,
-		&i.Generation,
-		&i.Sha,
+		&i.FoldSha,
 		&i.CreatedAt,
 		&i.CliVersion,
-		&i.FoldSha,
 	)
 	return i, err
 }
@@ -256,27 +264,32 @@ func (q *Queries) GetJobPipeline(ctx context.Context, id int64) (int64, error) {
 }
 
 const getPipeline = `-- name: GetPipeline :one
-select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where id = $1
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where id = $1
 `
 
-func (q *Queries) GetPipeline(ctx context.Context, id int64) (ReleasePipeline, error) {
+type GetPipelineRow struct {
+	ID         int64
+	RequestID  string
+	FoldSha    string
+	CreatedAt  time.Time
+	CliVersion *string
+}
+
+func (q *Queries) GetPipeline(ctx context.Context, id int64) (GetPipelineRow, error) {
 	row := q.db.QueryRow(ctx, getPipeline, id)
-	var i ReleasePipeline
+	var i GetPipelineRow
 	err := row.Scan(
 		&i.ID,
 		&i.RequestID,
-		&i.WorktreeID,
-		&i.Generation,
-		&i.Sha,
+		&i.FoldSha,
 		&i.CreatedAt,
 		&i.CliVersion,
-		&i.FoldSha,
 	)
 	return i, err
 }
 
 const getPipelineOfFold = `-- name: GetPipelineOfFold :one
-select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where request_id = $1 and fold_sha = $2
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 and fold_sha = $2
 `
 
 type GetPipelineOfFoldParams struct {
@@ -284,19 +297,24 @@ type GetPipelineOfFoldParams struct {
 	FoldSha   string
 }
 
+type GetPipelineOfFoldRow struct {
+	ID         int64
+	RequestID  string
+	FoldSha    string
+	CreatedAt  time.Time
+	CliVersion *string
+}
+
 // The pipeline of a request's fold.
-func (q *Queries) GetPipelineOfFold(ctx context.Context, arg GetPipelineOfFoldParams) (ReleasePipeline, error) {
+func (q *Queries) GetPipelineOfFold(ctx context.Context, arg GetPipelineOfFoldParams) (GetPipelineOfFoldRow, error) {
 	row := q.db.QueryRow(ctx, getPipelineOfFold, arg.RequestID, arg.FoldSha)
-	var i ReleasePipeline
+	var i GetPipelineOfFoldRow
 	err := row.Scan(
 		&i.ID,
 		&i.RequestID,
-		&i.WorktreeID,
-		&i.Generation,
-		&i.Sha,
+		&i.FoldSha,
 		&i.CreatedAt,
 		&i.CliVersion,
-		&i.FoldSha,
 	)
 	return i, err
 }
@@ -994,6 +1012,50 @@ func (q *Queries) LastJobPosition(ctx context.Context, pipelineID int64) (int32,
 	return column_1, err
 }
 
+const lendFoldWorktree = `-- name: LendFoldWorktree :one
+update release_worktree set state = 'LENT', detail = $3, updated_at = $4
+where request_id = $1 and kind = 'FOLD' and wanted_sha = $2 and planned = generation and state in ('READY', 'LENT')
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation
+`
+
+type LendFoldWorktreeParams struct {
+	RequestID string
+	WantedSha *string
+	Detail    *string
+	UpdatedAt time.Time
+}
+
+// Lends a request's fold worktree to its release (qits-4251), when it is done
+// at the release's fold. No row: it is at another fold, or its steps are not
+// done.
+func (q *Queries) LendFoldWorktree(ctx context.Context, arg LendFoldWorktreeParams) (ReleaseWorktree, error) {
+	row := q.db.QueryRow(ctx, lendFoldWorktree,
+		arg.RequestID,
+		arg.WantedSha,
+		arg.Detail,
+		arg.UpdatedAt,
+	)
+	var i ReleaseWorktree
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Kind,
+		&i.Name,
+		&i.Path,
+		&i.Branch,
+		&i.WantedSha,
+		&i.Generation,
+		&i.Planned,
+		&i.Sha,
+		&i.State,
+		&i.Detail,
+		&i.UpdatedAt,
+		&i.ReplannedFrom,
+		&i.AskedGeneration,
+	)
+	return i, err
+}
+
 const listAutomationStepRuns = `-- name: ListAutomationStepRuns :many
 select id, step from release_step_run
 where request_id = $1 and sha = $2 and phase = 'automation'
@@ -1535,28 +1597,33 @@ func (q *Queries) ListMovingVolumes(ctx context.Context) ([]ReleaseVolume, error
 }
 
 const listPipelines = `-- name: ListPipelines :many
-select id, request_id, worktree_id, generation, sha, created_at, cli_version, fold_sha from release_pipeline where request_id = $1 order by id desc limit 200
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 order by id desc limit 200
 `
 
+type ListPipelinesRow struct {
+	ID         int64
+	RequestID  string
+	FoldSha    string
+	CreatedAt  time.Time
+	CliVersion *string
+}
+
 // A request's pipelines, one per fold, newest first.
-func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ReleasePipeline, error) {
+func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ListPipelinesRow, error) {
 	rows, err := q.db.Query(ctx, listPipelines, requestID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReleasePipeline
+	var items []ListPipelinesRow
 	for rows.Next() {
-		var i ReleasePipeline
+		var i ListPipelinesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RequestID,
-			&i.WorktreeID,
-			&i.Generation,
-			&i.Sha,
+			&i.FoldSha,
 			&i.CreatedAt,
 			&i.CliVersion,
-			&i.FoldSha,
 		); err != nil {
 			return nil, err
 		}
@@ -1753,7 +1820,7 @@ func (q *Queries) ListUnheldVolumes(ctx context.Context) ([]ReleaseVolume, error
 const listUnplannedWorktrees = `-- name: ListUnplannedWorktrees :many
 select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation from release_worktree w
 join release_volume v on v.request_id = w.request_id
-where v.state = 'HELD' and w.generation > w.planned and w.state <> 'LEFT' and w.wanted_sha is not null
+where v.state = 'HELD' and w.generation > w.planned and w.state not in ('LEFT', 'LENT') and w.wanted_sha is not null
 order by w.id
 limit 100
 `
@@ -1804,7 +1871,7 @@ where v.state in ('COMMISSIONING', 'HELD')
        and not exists (select 1 from release_step_run s
                        where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
        and not exists (select 1 from release_worktree w
-                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT'))))
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT', 'LENT'))))
 order by v.request_id
 limit 100
 `
@@ -2049,7 +2116,7 @@ where r.id = v.request_id and v.state = 'RELEASED' and r.state = any($1::text[])
        and not exists (select 1 from release_step_run s
                        where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
        and not exists (select 1 from release_worktree w
-                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT')))
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT', 'LENT')))
 returning v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force
 `
 
@@ -2391,6 +2458,46 @@ func (q *Queries) SkipQueued(ctx context.Context, arg SkipQueuedParams) ([]Relea
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeFoldWorktree = `-- name: TakeFoldWorktree :one
+update release_worktree w set state = 'LENT', detail = $2, updated_at = $3
+where w.request_id = $1 and w.kind = 'FOLD'
+  and not exists (select 1 from release_step_run s
+                  where s.worktree_id = w.id and s.state in ('STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+returning id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation
+`
+
+type TakeFoldWorktreeParams struct {
+	RequestID string
+	Detail    *string
+	UpdatedAt time.Time
+}
+
+// Lends a request's fold worktree to its tagged release whatever its state
+// (qits-4251), unless a step of it runs: no fold comes after the tag, so
+// nothing else would finish it. No row: a step of it runs.
+func (q *Queries) TakeFoldWorktree(ctx context.Context, arg TakeFoldWorktreeParams) (ReleaseWorktree, error) {
+	row := q.db.QueryRow(ctx, takeFoldWorktree, arg.RequestID, arg.Detail, arg.UpdatedAt)
+	var i ReleaseWorktree
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Kind,
+		&i.Name,
+		&i.Path,
+		&i.Branch,
+		&i.WantedSha,
+		&i.Generation,
+		&i.Planned,
+		&i.Sha,
+		&i.State,
+		&i.Detail,
+		&i.UpdatedAt,
+		&i.ReplannedFrom,
+		&i.AskedGeneration,
+	)
+	return i, err
 }
 
 const updateStepRun = `-- name: UpdateStepRun :exec

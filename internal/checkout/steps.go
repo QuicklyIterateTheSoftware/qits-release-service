@@ -120,6 +120,10 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 		}
 		busy = busy || active
 	}
+	hold, err := s.sharedHold(ctx, w)
+	if err != nil {
+		return err
+	}
 	for _, run := range runs {
 		// A request asked to move starts no step until it moved (qits-3964):
 		// the move waits only for the step that ran when it was asked.
@@ -140,6 +144,19 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 				return err
 			}
 			continue
+		}
+		if hold != "" {
+			if err := s.wait(ctx, run, hold); err != nil {
+				return err
+			}
+			break
+		}
+		if !isReleaseMove(run) {
+			if ok, err := s.movedInPlace(ctx, &w); err != nil {
+				return err
+			} else if !ok {
+				break
+			}
 		}
 		if writesStore(run) {
 			holder, err := s.storeHolder(ctx, run)
@@ -170,11 +187,15 @@ func isOriginCheck(phase, step string) bool {
 		return false
 	}
 	switch step {
-	case "check lockfile origins", "check migration versions", "check go module origins":
+	case "check lockfile origins", migrationCheck, "check go module origins":
 		return true
 	}
 	return false
 }
+
+// migrationCheck is the origin check that on a release also compares the
+// migrations' versions with main's.
+const migrationCheck = "check migration versions"
 
 // writesStore says whether a step writes the request's object store on
 // the volume: checkout itself and any declared submodule checkout steps
@@ -227,7 +248,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return true, s.saveStep(ctx, run)
 		}
 		if serr == nil && ours {
-			return true, s.replan(ctx, *w, string(stale))
+			return true, s.replan(ctx, w, string(stale))
 		}
 	}
 	if err != nil {
@@ -1001,14 +1022,23 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
 			return false, err
 		}
-		if run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
+		if dsl.IsCheckout(run.Phase, run.Step, run.Owner) {
 			w.Sha = &run.Sha
 			return false, s.queries().SetWorktreeSha(ctx, store.SetWorktreeShaParams{ID: w.ID, Sha: &run.Sha})
 		}
 		return false, nil
 	}
-	if *l.ExitCode == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && run.Owner == string(dsl.OwnerPlatform) {
+	if *l.ExitCode == storeChanged && dsl.IsCheckout(run.Phase, run.Step, run.Owner) {
 		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
+	}
+	if notPrepared(run) {
+		// The fold's directory lacked a submodule the release kept: the move
+		// removed what was there, and the release is planned with nothing
+		// kept (lastNotPrepared).
+		if err := s.finish(ctx, run, StepFailed, "A submodule in the fold's worktree was not as its checkout left it; the release prepares its worktree again."); err != nil {
+			return false, err
+		}
+		return true, s.replan(ctx, w, "the fold's worktree was not as its checkouts left it")
 	}
 	if missing, ok := dsl.LacksBorrowed(log + "\n" + whole); ok && *l.ExitCode == dsl.LacksBorrowedExit && s.pipe != nil {
 		return s.lacksBorrowed(ctx, w, run, missing)
@@ -1076,7 +1106,7 @@ func unreadLog(err error) string { return LogUnreadNote + err.Error() }
 func needsLog(run store.ReleaseStepRun, exit int) bool {
 	platform := run.Owner == string(dsl.OwnerPlatform)
 	if exit != 0 {
-		return !(exit == storeChanged && run.Phase == string(dsl.Checkout) && run.Step == "checkout" && platform)
+		return !(exit == storeChanged && dsl.IsCheckout(run.Phase, run.Step, run.Owner))
 	}
 	_, publishes := automations.KindOfStep(run.Step)
 	return platform && (run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep ||
@@ -1282,7 +1312,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 // next step, READY when every step is done, unchanged when it failed, left
 // or waits for its plan.
 func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
-	if w.State == Left || w.State == Failed || w.Planned < w.Generation {
+	if w.State == Left || w.State == Lent || w.State == Failed || w.Planned < w.Generation {
 		return nil
 	}
 	live, err := s.queries().ListLiveStepsOfWorktree(ctx, w.ID)
@@ -1315,6 +1345,7 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 //
 // A dependency step with a key is never skipped here: keyUnchanged tells it
 // so through its environment, and it checks the worktree itself (qits-3976).
+// A release in its fold's worktree is the one exception (keptFromFold).
 func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, string, error) {
 	if isOriginCheck(run.Phase, run.Step) && w.Kind != KindRelease {
 		_, err := s.queries().LastGoodStepOfRequestAtSha(ctx, store.LastGoodStepOfRequestAtShaParams{
@@ -1432,6 +1463,10 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 			extra, err = s.automationSteps(w.Name, nil)
 		case KindReleaseCommit:
 			extra = s.releaseCommitSteps()
+		case KindRelease:
+			if move, ok := releaseMove(plan); ok {
+				extra = []dsl.PlanStep{move}
+			}
 		}
 		if err == nil {
 			for _, step := range extra {

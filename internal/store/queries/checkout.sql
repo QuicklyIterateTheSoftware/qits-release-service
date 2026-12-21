@@ -31,7 +31,7 @@ where v.state in ('COMMISSIONING', 'HELD')
        and not exists (select 1 from release_step_run s
                        where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
        and not exists (select 1 from release_worktree w
-                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT'))))
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT', 'LENT'))))
 order by v.request_id
 limit 100;
 
@@ -49,7 +49,7 @@ where r.id = v.request_id and v.state = 'RELEASED' and r.state = any(@states::te
        and not exists (select 1 from release_step_run s
                        where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
        and not exists (select 1 from release_worktree w
-                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT')))
+                       where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT', 'LENT')))
 returning v.*;
 
 -- name: UpdateVolume :exec
@@ -91,6 +91,24 @@ set wanted_sha = $2, generation = generation + 1, state = 'WAITING', detail = nu
 where id = $1
 returning *;
 
+-- name: LendFoldWorktree :one
+-- Lends a request's fold worktree to its release (qits-4251), when it is done
+-- at the release's fold. No row: it is at another fold, or its steps are not
+-- done.
+update release_worktree set state = 'LENT', detail = $3, updated_at = $4
+where request_id = $1 and kind = 'FOLD' and wanted_sha = $2 and planned = generation and state in ('READY', 'LENT')
+returning *;
+
+-- name: TakeFoldWorktree :one
+-- Lends a request's fold worktree to its tagged release whatever its state
+-- (qits-4251), unless a step of it runs: no fold comes after the tag, so
+-- nothing else would finish it. No row: a step of it runs.
+update release_worktree w set state = 'LENT', detail = $2, updated_at = $3
+where w.request_id = $1 and w.kind = 'FOLD'
+  and not exists (select 1 from release_step_run s
+                  where s.worktree_id = w.id and s.state in ('STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+returning *;
+
 -- name: SetWorktreeState :exec
 update release_worktree set state = $2, detail = $3, updated_at = $4 where id = $1;
 
@@ -104,7 +122,7 @@ update release_worktree set planned = $2 where id = $1;
 -- Worktrees whose newest move has no steps yet, on a held volume.
 select w.* from release_worktree w
 join release_volume v on v.request_id = w.request_id
-where v.state = 'HELD' and w.generation > w.planned and w.state <> 'LEFT' and w.wanted_sha is not null
+where v.state = 'HELD' and w.generation > w.planned and w.state not in ('LEFT', 'LENT') and w.wanted_sha is not null
 order by w.id
 limit 100;
 
@@ -257,6 +275,9 @@ order by r.id
 limit 50;
 
 -- name: EnsurePipeline :one
+-- (The queries of release_pipeline name their columns: worktree_id, generation
+-- and sha are retired, and a migration may drop them only once no running
+-- binary reads them.)
 -- The pipeline of a request's fold (qits-4251): every move of a worktree of
 -- that fold adds its jobs to it. Asking again answers it, locked until the
 -- transaction ends, so the moves of one fold append their jobs one at a time.
@@ -265,10 +286,10 @@ limit 50;
 insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
 values ($1, $2, $3, $4)
 on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
-returning *;
+returning id, request_id, fold_sha, created_at, cli_version;
 
 -- name: GetPipeline :one
-select * from release_pipeline where id = $1;
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where id = $1;
 
 -- name: LastJobPosition :one
 -- The position of a pipeline's last job; 0 when it has none.
@@ -285,7 +306,7 @@ update release_step_run set job_id = $2 where id = $1;
 
 -- name: ListPipelines :many
 -- A request's pipelines, one per fold, newest first.
-select * from release_pipeline where request_id = $1 order by id desc limit 200;
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 order by id desc limit 200;
 
 -- name: ListJobsOfRequest :many
 select j.* from release_job j join release_pipeline p on p.id = j.pipeline_id
@@ -358,4 +379,4 @@ select * from release_volume where state in ('COMMISSIONING', 'HELD') and move_t
 
 -- name: GetPipelineOfFold :one
 -- The pipeline of a request's fold.
-select * from release_pipeline where request_id = $1 and fold_sha = $2;
+select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 and fold_sha = $2;

@@ -105,6 +105,55 @@ func builtin(phase Phase, name, kind, feature string) PlanStep {
 	return PlanStep{Phase: phase, Name: name, Owner: OwnerPlatform, Builtin: kind, Feature: feature}
 }
 
+// CheckoutStepName is the name of the platform's checkout step.
+const CheckoutStepName = "checkout"
+
+// ReleaseMoveStepName is the name of ReleaseMoveStep.
+const ReleaseMoveStepName = "move to the release commit"
+
+// SubmodulesKeptEnv tells a release's move that the release keeps a
+// submodule from its fold, so no later step checks it out again; the move
+// then ends with NotPreparedExit when one is not as its checkout left it.
+const (
+	SubmodulesKeptEnv = "QITS_SUBMODULES_KEPT"
+	NotPreparedExit   = 77
+)
+
+// IsCheckout says whether a step, by its phase, name and owner, puts its
+// worktree at its commit: the platform's checkout, or a release's move.
+func IsCheckout(phase, name, owner string) bool {
+	return phase == string(Checkout) && owner == string(OwnerPlatform) && (name == CheckoutStepName || name == ReleaseMoveStepName)
+}
+
+// ReleaseMoveStep is the platform's checkout in the worktree a fold lent to
+// its release (qits-4251): it moves the fold's directory in place to the
+// release commit and leaves nothing the fold's build made but the installed
+// packages, in the submodules of steps (the plan's) too. ok is false when
+// steps hold no checkout.
+func ReleaseMoveStep(steps []PlanStep) (move PlanStep, ok bool) {
+	var subs strings.Builder
+	for _, s := range steps {
+		switch {
+		case s.Phase == Checkout && s.Owner == OwnerPlatform && s.Name == CheckoutStepName:
+			move, ok = s, true
+		case IsSubmoduleStep(s) && s.Repository != "":
+			subs.WriteString(strings.TrimSuffix(s.Script, platformScript("submodule.sh")) + "qits_submodule\n")
+		}
+	}
+	if !ok {
+		return PlanStep{}, false
+	}
+	move.Name, move.ScriptFile = ReleaseMoveStepName, "platform/release-move.sh"
+	move.Script = "[ ! -L \"$QITS_WORKTREE\" ] || { echo \"qits-release: the worktree is a link; the release does not run through it\" >&2; exit 2; }\n" +
+		move.Script + platformScript("release-move.sh")
+	if subs.Len() > 0 {
+		// One function for every submodule, a subshell each: submodule.sh
+		// ends with exec, and the step's text has a size limit.
+		move.Script += "qits_sub_own=1\nqits_submodule() (\n" + platformScript("submodule.sh") + ")\n" + subs.String()
+	}
+	return move, true
+}
+
 // CliStepName is the name of CliStep.
 const CliStepName = "fetch the qits CLI"
 
@@ -302,7 +351,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	var out []PlanStep
 	switch phase {
 	case Checkout:
-		out = append(out, platformFileStep(Checkout, "checkout", "checkout.sh", checkoutTimeout))
+		out = append(out, platformFileStep(Checkout, CheckoutStepName, "checkout.sh", checkoutTimeout))
 		out = append(out, declared...)
 		out = append(out, originChecks(Checkout)...)
 	case Dependencies:

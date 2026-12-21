@@ -138,7 +138,7 @@ components:
               generation: {type: integer, format: int64}
               wantedSha: {type: [string, "null"]}
               sha: {type: [string, "null"]}
-              state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT]}
+              state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, LENT]}
               detail: {type: [string, "null"]}
               updatedAt: {type: string, format: date-time}
     ReleaseAutomationsDto:
@@ -2794,7 +2794,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/checkout:
     get:
       summary: The request's standing checkout
-      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED or LEFT). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
+      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
       operationId: getReleaseRequestCheckout
       parameters:
         - name: repoId

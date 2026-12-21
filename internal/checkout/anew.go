@@ -122,7 +122,7 @@ func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note stri
 		return err
 	}
 	for _, w := range worktrees {
-		if w.State == Left || w.State == Ready || w.State == Failed || w.WantedSha == nil {
+		if w.State == Left || w.State == Ready || w.State == Failed || w.State == Lent || w.WantedSha == nil {
 			continue
 		}
 		moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
@@ -138,7 +138,7 @@ func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note stri
 	// A done worktree's steps still live (none should) end too: nothing of
 	// the request may run while its volume goes.
 	for _, w := range worktrees {
-		if w.State == Ready || w.State == Failed || w.State == Left || w.WantedSha == nil {
+		if w.State == Ready || w.State == Failed || w.State == Left || w.State == Lent || w.WantedSha == nil {
 			if err := s.supersede(ctx, w, true); err != nil {
 				return err
 			}

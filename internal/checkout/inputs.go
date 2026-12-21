@@ -142,7 +142,7 @@ const ReadCredentialMaxLife = 2 * time.Hour
 // repo-read token of its one repository, never a ci-run one.
 func fetchOnly(s dsl.PlanStep) bool {
 	return s.Owner == dsl.OwnerPlatform && s.Builtin == "" &&
-		(s.Phase == dsl.Checkout && s.Name == "checkout" || dsl.IsSubmoduleStep(s) && s.Repository != "")
+		(dsl.IsCheckout(string(s.Phase), s.Name, string(s.Owner)) || dsl.IsSubmoduleStep(s) && s.Repository != "")
 }
 
 // credentialKindOf is the idp context kind of a step's token.
@@ -168,7 +168,7 @@ func getsToken(s dsl.PlanStep) bool {
 		return false
 	}
 	_, publish := automations.KindOfStep(s.Name)
-	return s.Phase == dsl.Checkout && s.Name == "checkout" ||
+	return dsl.IsCheckout(string(s.Phase), s.Name, string(s.Owner)) ||
 		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
 		s.Phase == dsl.Automation && publish ||
 		s.Phase == dsl.Publish && (s.Name == dsl.PublishArtifactsStep || s.Name == dsl.FetchBaselinesStep) ||
