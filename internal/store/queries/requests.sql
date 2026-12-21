@@ -43,9 +43,11 @@ order by updated_at desc, id;
 
 -- name: ListProjectLastReleases :many
 -- Each repository's last release request (qits-4011): its newest request in
--- an open state, else its newest released one that carries a version.
+-- an open state, else its newest released one that carries a version. A
+-- legacy request (qits-4314) is history only: never a repository's card.
 select distinct on (repo_id) * from release_request
 where (project_id = @project::text or project_slug = @project::text)
+  and not legacy
   and (state = any(@open::text[]) or (state = any(@released::text[]) and version is not null))
 order by repo_id, state = any(@open::text[]) desc, created_at desc, id desc;
 
@@ -239,8 +241,9 @@ where queued_behind = any(@ids::text[]) and state = 'QUEUED';
 
 -- name: ListRequestsOwingRefCleanup :many
 -- The ended requests whose refs on the githost are not deleted yet, due now.
+-- A legacy request (qits-4314) never owes any: its refs were the old service's.
 select * from release_request
-where state = any(@ended_states::text[]) and refs_deleted_at is null
+where state = any(@ended_states::text[]) and refs_deleted_at is null and not legacy
   and (refs_due_at is null or refs_due_at <= @now::timestamptz)
 order by updated_at, id
 limit 100;

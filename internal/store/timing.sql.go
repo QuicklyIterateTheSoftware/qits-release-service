@@ -258,6 +258,7 @@ from (
   where r.repo_id = any($1::text[])
     and r.state = 'FINALIZED'
     and r.timing_valid
+    and not r.legacy
     and rel.merged_at is not null
 ) t
 where t.rn <= $2::int

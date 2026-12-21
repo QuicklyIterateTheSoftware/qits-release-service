@@ -271,6 +271,7 @@ type ReleaseRequest struct {
 	StalledAt         *time.Time
 	TimingValid       bool
 	SupersededBy      *string
+	Legacy            bool
 }
 
 type ReleaseRequestFold struct {

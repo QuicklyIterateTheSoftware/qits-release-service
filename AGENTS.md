@@ -15,7 +15,10 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   `ProjectReleaseRequestsController`, `BranchDeliveriesController`): same sub-paths, same roles,
   under `/release/api`. A consumer only swaps the base.
 - **Nothing is ported or imported** from the Java flow (owner ruling 2026-12-07): a fresh database,
-  new names (`<short slug>-rr-<n>`, `rel/` branches).
+  new names (`<short slug>-rr-<n>`, `rel/` branches). One exception, for history (owner decision
+  2026-12-21, qits-4314): `V0049` imports the old requests as `legacy` rows, ended, with their refs
+  marked deleted. A legacy row is history only: a query that finds work, a repository's last
+  release or a timing sample leaves it out (`not legacy`), and its number is not unique.
 - **Roles are the route table's.** A route's roles are in `internal/api`, one table per Java
   controller. Implementing a route replaces its 501 handler; it never changes its roles.
 - **No open mode.** A missing setting stops the start (owner ruling): no bypass flag, not for dev
