@@ -236,14 +236,17 @@ func TestARequestAtAGateKeepsNoMemory(t *testing.T) {
 // pass late, as qits-system's runner does seconds after the grant: a
 // container counts as granted only what its limit is now (qits-3945), and
 // a limit above the grant, a shrink still to come, counts as none
-// (qits-3983). HeldMB is the grant. A shrink is applied only while shrinks
-// is set. Run records the limit each command started under.
+// (qits-3983: qits-system answers no limit then). HeldMB is the grant. A
+// shrink is applied only while shrinks is set. While keeps is set, the
+// runner answers a shrink with the larger limit it keeps, which counts as
+// the grant (qits-4348). Run records the limit each command started under.
 type applyingTarget struct {
 	target.Target
 	fake    *targettest.Fake
 	mu      sync.Mutex
 	applied map[string]int
 	shrinks bool
+	keeps   bool
 	starts  []appliedStart
 }
 
@@ -259,7 +262,7 @@ func (a *applyingTarget) view(c target.Container) target.Container {
 	defer a.mu.Unlock()
 	limit := a.applied[c.ID]
 	c.HeldMB = c.GrantedMB
-	if limit > c.GrantedMB {
+	if limit > c.GrantedMB && !a.keeps {
 		limit = 0
 	}
 	c.GrantedMB = min(c.GrantedMB, limit)
@@ -396,6 +399,56 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	for _, s := range at.starts {
 		if mb, ok := need[s.exec]; ok && (s.limit < mb || s.limit > s.held) {
 			t.Fatalf("%s started under a limit of %d MB, granted %d, needing %d: %+v", s.exec, s.limit, s.held, mb, at.starts)
+		}
+	}
+}
+
+// A step that needs less than the limit its runner keeps starts under it
+// (qits-4348: the shrink may never come, and the step waited for it without
+// a time limit); one that needs more waits until the container has grown.
+func TestAStepStartsUnderALimitItsRunnerKeepsAndABiggerOneWaitsForItsGrowth(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	at := &applyingTarget{Target: tgt, fake: tgt, applied: map[string]int{}, keeps: true}
+	f.broken.Target = at
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "dependencies:\n"+
+		"  - name: fetch\n    key: [deps.txt]\n    memory: 3000\n    script: 'true'\n"+
+		"build:\n  - name: small\n    memory: 1500\n    script: 'true'\n"+
+		"  - name: big\n    memory: 4000\n    script: 'true'\n")
+	g := f.s.Gates.(*gates)
+	g.mu.Lock()
+	g.hold = "the approval is missing"
+	g.mu.Unlock()
+	r, _ := f.folded()
+	f.until("the build waits at the gate", func() bool {
+		s, ok := f.foldStep(r.ID, firstInContainer)
+		return ok && strings.Contains(detail(s.Detail), "the approval is missing")
+	})
+	f.pass()
+	c := requestContainers(tgt)[0]
+	at.mu.Lock()
+	limit := at.applied[c.ID]
+	at.mu.Unlock()
+	if c.GrantedMB != 0 || limit != 3000 {
+		t.Fatalf("no shrink kept: %+v, limited to %d MB", c, limit)
+	}
+	g.mu.Lock()
+	g.hold = ""
+	g.mu.Unlock()
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	started := map[string]appliedStart{}
+	at.mu.Lock()
+	for _, s := range at.starts {
+		started[s.exec] = s
+	}
+	at.mu.Unlock()
+	for name, want := range map[string]int{"small": 3000, "big": 4000} {
+		step, ok := f.foldStep(r.ID, name)
+		if !ok || step.LeaseID == nil {
+			t.Fatalf("no step %s: %+v", name, step)
+		}
+		if s, ok := started[*step.LeaseID]; !ok || s.limit != want {
+			t.Fatalf("%s started under %+v, want a limit of %d MB", name, s, want)
 		}
 	}
 }
