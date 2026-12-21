@@ -1,0 +1,145 @@
+package checkout_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+// A fold has exactly one pipeline (qits-4251): its fold worktree's move,
+// two sources', three automations', a replan, the release commit's and the
+// release's each append their jobs to it, in the order they were planned,
+// each job naming its move, and every job uses the one CLI recorded with
+// the pipeline. A new fold makes a second pipeline; a source moved under
+// it belongs to it.
+func TestAFoldHasOnePipeline(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.Open(pool)
+	at := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	fold1, fold2 := strings.Repeat("f", 40), strings.Repeat("e", 40)
+	if err := q.InsertRequest(ctx, store.InsertRequestParams{ID: "r", RepoID: "repo", ProjectID: "p", ShortSlug: "x", Number: 1,
+		QualifiedID: "x-rr-1", FoldBranch: "rel/x-rr-1/fold", MainBranch: "main", State: "FOLDED", CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	setFold := func(sha string) store.ReleaseRequest {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `update release_request set merged_sha = $2 where id = $1`, "r", sha); err != nil {
+			t.Fatal(err)
+		}
+		r, err := q.GetRequest(ctx, "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	worktrees := map[string]store.ReleaseWorktree{}
+	steps := []dsl.PlanStep{
+		{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform},
+		{Phase: dsl.Dependencies, Name: "fetch", Owner: dsl.OwnerArchetype},
+	}
+	cli1, cli2 := "2026.1201.1", "2026.1202.1"
+	minute := 0
+	// move moves worktree kind/name to sha and plans its jobs.
+	move := func(r store.ReleaseRequest, kind, name, sha string, cli *string) []int64 {
+		t.Helper()
+		w, ok := worktrees[kind+name]
+		if !ok {
+			var err error
+			if w, err = q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: "r", Kind: kind, Name: name,
+				Path: "/workspace/" + kind + "/" + name, Branch: name, UpdatedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: &sha, UpdatedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		worktrees[kind+name] = w
+		minute++
+		ids, err := checkout.PlanJobs(ctx, q, w, r, steps, cli, at.Add(time.Duration(minute)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, id := range ids {
+			run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: "r", WorktreeID: w.ID, Generation: w.Generation,
+				Position: int32(i), Phase: string(steps[i].Phase), Step: steps[i].Name, Owner: string(steps[i].Owner), Sha: sha,
+				Digest: "d", State: checkout.StepQueued, CreatedAt: at})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := q.SetStepJob(ctx, store.SetStepJobParams{ID: run.ID, JobID: &id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return ids
+	}
+
+	r := setFold(fold1)
+	move(r, checkout.KindFold, "fold", fold1, &cli1)
+	move(r, checkout.KindSource, "a", strings.Repeat("a", 40), &cli2) // the fold's CLI stays
+	move(r, checkout.KindSource, "b", strings.Repeat("b", 40), nil)
+	for _, kind := range []string{"cli-tapes", "openapi", "baselines"} {
+		move(r, checkout.KindAutomation, kind, fold1, &cli2)
+	}
+	move(r, checkout.KindFold, "fold", fold1, &cli2) // a replan
+	if _, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: "r", FoldSha: fold1, Mode: "REAL", Stage: "COMMITTING",
+		Version: "2026.1221.100000", Tag: "2026.1221.100000", Plan: []byte(`{}`), CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	move(r, checkout.KindReleaseCommit, "2026.1221.100000", fold1, nil)
+	move(r, checkout.KindRelease, "2026.1221.100000", strings.Repeat("c", 40), nil) // the release commit
+
+	pipes, err := (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pipes) != 1 || pipes[0].FoldSha != fold1 || pipes[0].CliVersion == nil || *pipes[0].CliVersion != cli1 {
+		t.Fatalf("pipelines: %+v", pipes)
+	}
+	var got []string
+	for i, j := range pipes[0].Jobs {
+		if j.Position != int32(i+1) || len(j.Steps) != 1 || *j.Steps[0].JobID != j.ID || j.WorktreeKind != j.Kind ||
+			j.Steps[0].WorktreeID != j.WorktreeID || j.Steps[0].Generation != j.Generation || j.Steps[0].Sha != j.Sha {
+			t.Fatalf("job %d: %+v", i, j)
+		}
+		got = append(got, fmt.Sprintf("%s/%s/%d %s", j.Kind, j.WorktreeName, j.Generation, j.Place))
+	}
+	var want []string
+	for _, m := range []string{"FOLD/fold/1", "SOURCE/a/1", "SOURCE/b/1", "AUTOMATION/cli-tapes/1", "AUTOMATION/openapi/1",
+		"AUTOMATION/baselines/1", "FOLD/fold/2", "RELEASE_COMMIT/2026.1221.100000/1", "RELEASE/2026.1221.100000/1"} {
+		want = append(want, m+" PREPARER", m+" CONTAINER")
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("jobs\n got %v\nwant %v", got, want)
+	}
+	attempts := pipes[0].Attempts()
+	if len(attempts) != 9 || attempts[0].WorktreeKind != checkout.KindRelease || attempts[8].WorktreeKind != checkout.KindFold ||
+		attempts[8].ID != pipes[0].Jobs[0].ID || len(attempts[8].Jobs) != 2 || attempts[0].Sha != strings.Repeat("c", 40) {
+		t.Fatalf("attempts: %+v", attempts)
+	}
+
+	// A new fold: a pipeline of its own, the CLI asked for now; a source
+	// moved under it is its.
+	r = setFold(fold2)
+	move(r, checkout.KindFold, "fold", fold2, &cli2)
+	move(r, checkout.KindSource, "a", strings.Repeat("d", 40), &cli1)
+	pipes, err = (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pipes) != 2 || pipes[0].FoldSha != fold2 || len(pipes[0].Jobs) != 4 || *pipes[0].CliVersion != cli2 ||
+		pipes[1].FoldSha != fold1 || len(pipes[1].Jobs) != 18 {
+		t.Fatalf("pipelines: %+v", pipes)
+	}
+	if j := pipes[0].Jobs[2]; j.Kind != checkout.KindSource || j.Position != 3 || j.Generation != 2 {
+		t.Fatalf("the source's job under the new fold: %+v", j)
+	}
+}

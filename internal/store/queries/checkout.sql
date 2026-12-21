@@ -184,14 +184,18 @@ order by id desc
 limit 1;
 
 -- name: LastGoodCliStepOfRequest :one
--- Any worktree of the request that already fetched the exact same CLI version onto the volume.
+-- Any worktree of the request that already fetched the exact same CLI version onto the volume:
+-- a step of a pipeline whose CLI version is that of the pipeline of the move @worktree_id/@generation.
 select r.* from release_step_run r
-join release_pipeline p on p.worktree_id = r.worktree_id and p.generation = r.generation
+join release_job j on j.id = r.job_id
+join release_pipeline p on p.id = j.pipeline_id
 where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
   and (sqlc.narg(since)::timestamptz is null or coalesce(r.finished_at, r.updated_at) >= sqlc.narg(since)::timestamptz)
   and p.cli_version is not distinct from (
-      select p2.cli_version from release_pipeline p2
-      where p2.worktree_id = @worktree_id and p2.generation = @generation
+      select p2.cli_version from release_job j2
+      join release_pipeline p2 on p2.id = j2.pipeline_id
+      where j2.worktree_id = @worktree_id and j2.generation = @generation
+      limit 1
   )
 order by r.id desc
 limit 1;
@@ -253,32 +257,43 @@ order by r.id
 limit 50;
 
 -- name: EnsurePipeline :one
--- The pipeline of a worktree's move; asking again answers it.
--- The CLI version of the first ask stays: a rerun uses the same CLI.
-insert into release_pipeline (request_id, worktree_id, generation, sha, created_at, cli_version)
-values ($1, $2, $3, $4, $5, $6)
-on conflict (worktree_id, generation) do update set sha = release_pipeline.sha
+-- The pipeline of a request's fold (qits-4251): every move of a worktree of
+-- that fold adds its jobs to it. Asking again answers it, locked until the
+-- transaction ends, so the moves of one fold append their jobs one at a time.
+-- The first CLI version asked for stays: every job of the fold, a rerun too,
+-- uses the same CLI.
+insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
+values ($1, $2, $3, $4)
+on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
 returning *;
 
 -- name: GetPipeline :one
 select * from release_pipeline where id = $1;
 
+-- name: LastJobPosition :one
+-- The position of a pipeline's last job; 0 when it has none.
+select coalesce(max(position), 0)::integer from release_job where pipeline_id = $1;
+
 -- name: InsertJob :one
-insert into release_job (pipeline_id, position, name, place)
-values ($1, $2, $3, $4)
-on conflict (pipeline_id, position) do update set name = excluded.name, place = excluded.place
+-- A job of a worktree's move, appended to its fold's pipeline.
+insert into release_job (pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 returning *;
 
 -- name: SetStepJob :exec
 update release_step_run set job_id = $2 where id = $1;
 
 -- name: ListPipelines :many
--- A request's pipelines, newest first.
+-- A request's pipelines, one per fold, newest first.
 select * from release_pipeline where request_id = $1 order by id desc limit 200;
 
 -- name: ListJobsOfRequest :many
 select j.* from release_job j join release_pipeline p on p.id = j.pipeline_id
 where p.request_id = $1 order by j.pipeline_id desc, j.position limit 2000;
+
+-- name: GetJobPipeline :one
+-- The pipeline a job belongs to.
+select pipeline_id from release_job where id = $1;
 
 -- name: LiveContainer :one
 -- The request's live container.
@@ -340,3 +355,7 @@ update release_volume set move_to = null, move_force = false where request_id = 
 -- on command, or moved and not held there yet. Each takes a place there
 -- before qits-system counts it.
 select * from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id;
+
+-- name: GetPipelineOfFold :one
+-- The pipeline of a request's fold.
+select * from release_pipeline where request_id = $1 and fold_sha = $2;

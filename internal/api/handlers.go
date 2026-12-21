@@ -246,9 +246,7 @@ func (h handlers) pipelines(r *http.Request) (int, any, error) {
 // verdict, release, phases and pipelines (qits-3929).
 func (h handlers) builds(r *http.Request) (int, any, error) {
 	b, err := requests.ReadBuilds(r.Context(), h.s, r.PathValue("repoId"), r.PathValue("requestId"), h.c.Pipelines,
-		func(p checkout.PipelineView) requests.BuildAttempt {
-			return requests.BuildAttempt{Sha: p.Sha, At: p.CreatedAt}
-		})
+		func(p checkout.PipelineView) string { return p.FoldSha }, checkout.PipelineView.Attempts)
 	return http.StatusOK, b, err
 }
 

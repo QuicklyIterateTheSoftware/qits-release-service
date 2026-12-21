@@ -1676,6 +1676,7 @@
             ],
             "instants": [
               "$.pipelines[*].createdAt",
+              "$.pipelines[*].jobs[*].createdAt",
               "$.pipelines[*].jobs[*].steps[*].createdAt",
               "$.pipelines[*].jobs[*].steps[*].startedAt",
               "$.pipelines[*].jobs[*].steps[*].finishedAt"
@@ -1704,6 +1705,8 @@
           "file": "a-release-request-folded-again-after-its-release-failed/getReleaseRequestBuilds.json",
           "frozen": {
             "ids": [
+              "$.folds[*].pipeline.jobs[*].steps[*].leaseId",
+              "$.folds[*].pipeline.jobs[*].steps[*].targetId",
               "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId",
               "$.folds[*].pipelines[*].jobs[*].steps[*].targetId"
             ],
@@ -1714,7 +1717,13 @@
               "$.folds[*].release.updatedAt",
               "$.folds[*].phases[*].startedAt",
               "$.folds[*].phases[*].finishedAt",
+              "$.folds[*].pipeline.createdAt",
+              "$.folds[*].pipeline.jobs[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].startedAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].finishedAt",
               "$.folds[*].pipelines[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].createdAt",
               "$.folds[*].pipelines[*].jobs[*].steps[*].createdAt",
               "$.folds[*].pipelines[*].jobs[*].steps[*].startedAt",
               "$.folds[*].pipelines[*].jobs[*].steps[*].finishedAt"

@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -140,11 +141,46 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 	return Watch{View: view, Steps: steps}, nil
 }
 
-// PipelineView is one pipeline of a request: one move of a worktree, its
-// jobs in order, each with its steps in order (qits-3601). It names its
-// worktree (qits-4009): its kind, its name, and its label, an automation's
-// label (CLI tapes) or else the name.
+// PipelineView is the pipeline of one fold of a request (qits-4251): every
+// move of every worktree of that fold (the fold, its sources, automations,
+// release commit and release, a replan, a volume held anew) appended its
+// jobs to it, in order. Every job uses the one qits CLI recorded with it.
 type PipelineView struct {
+	ID      int64  `json:"id"`
+	FoldSha string `json:"foldSha"`
+	// CliVersion is the qits CLI every job of the pipeline uses; null when
+	// none was resolved (no step needs it, or the settings pin it).
+	CliVersion *string   `json:"cliVersion"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Jobs       []JobView `json:"jobs"`
+}
+
+// JobView is a run of consecutive steps of one worktree move in one place:
+// PREPARER, the target's standing preparer, or CONTAINER, the request's own
+// container. It names its move (qits-4251): the worktree, its kind, name
+// and label (qits-4009), the generation, the commit it runs at, and the
+// worktree's kind when it was planned.
+type JobView struct {
+	ID            int64      `json:"id"`
+	Position      int32      `json:"position"`
+	Name          string     `json:"name"`
+	Place         string     `json:"place"`
+	WorktreeID    int64      `json:"worktreeId"`
+	WorktreeKind  string     `json:"worktreeKind"`
+	WorktreeName  string     `json:"worktreeName"`
+	WorktreeLabel string     `json:"worktreeLabel"`
+	Generation    int64      `json:"generation"`
+	Sha           string     `json:"sha"`
+	Kind          string     `json:"kind"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	Steps         []StepView `json:"steps"`
+}
+
+// AttemptView is one build attempt of a fold: the jobs of one move of a
+// worktree, as GET …/builds answered a pipeline before a fold had one
+// (folds[].pipelines). Its id is its first job's. It stays until landing
+// and the CLI read folds[].pipeline (qits-4253).
+type AttemptView struct {
 	ID            int64     `json:"id"`
 	WorktreeID    int64     `json:"worktreeId"`
 	WorktreeKind  string    `json:"worktreeKind"`
@@ -156,17 +192,31 @@ type PipelineView struct {
 	Jobs          []JobView `json:"jobs"`
 }
 
-// JobView is a run of consecutive steps in one place: PREPARER, the
-// target's standing preparer, or CONTAINER, the request's own container.
-type JobView struct {
-	ID       int64      `json:"id"`
-	Position int32      `json:"position"`
-	Name     string     `json:"name"`
-	Place    string     `json:"place"`
-	Steps    []StepView `json:"steps"`
+// Attempts are p's build attempts, newest first: its jobs by worktree
+// move, each move's jobs in order.
+func (p PipelineView) Attempts() []AttemptView {
+	type move struct{ worktree, generation int64 }
+	at := map[move]int{}
+	var out []AttemptView
+	for _, j := range p.Jobs {
+		m := move{j.WorktreeID, j.Generation}
+		i, ok := at[m]
+		if !ok {
+			i = len(out)
+			at[m] = i
+			out = append(out, AttemptView{ID: j.ID, WorktreeID: j.WorktreeID, WorktreeKind: j.WorktreeKind, WorktreeName: j.WorktreeName,
+				WorktreeLabel: j.WorktreeLabel, Generation: j.Generation, Sha: j.Sha, CreatedAt: j.CreatedAt, Jobs: []JobView{}})
+		}
+		out[i].Jobs = append(out[i].Jobs, j)
+	}
+	slices.Reverse(out)
+	if out == nil {
+		out = []AttemptView{}
+	}
+	return out
 }
 
-// Pipelines answers a request's pipelines, newest first.
+// Pipelines answers a request's pipelines, one per fold, newest first.
 func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineView, error) {
 	q := s.queries()
 	pipes, err := q.ListPipelines(ctx, requestID)
@@ -201,7 +251,10 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 		if st == nil {
 			st = []StepView{}
 		}
-		byPipe[j.PipelineID] = append(byPipe[j.PipelineID], JobView{ID: j.ID, Position: j.Position, Name: j.Name, Place: j.Place, Steps: st})
+		w := byWorktree[j.WorktreeID]
+		byPipe[j.PipelineID] = append(byPipe[j.PipelineID], JobView{ID: j.ID, Position: j.Position, Name: j.Name, Place: j.Place,
+			WorktreeID: j.WorktreeID, WorktreeKind: w.Kind, WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w),
+			Generation: j.Generation, Sha: j.Sha, Kind: j.Kind, CreatedAt: j.CreatedAt, Steps: st})
 	}
 	out := make([]PipelineView, 0, len(pipes))
 	for _, p := range pipes {
@@ -209,9 +262,7 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 		if js == nil {
 			js = []JobView{}
 		}
-		w := byWorktree[p.WorktreeID]
-		out = append(out, PipelineView{ID: p.ID, WorktreeID: p.WorktreeID, WorktreeKind: w.Kind, WorktreeName: w.Name,
-			WorktreeLabel: worktreeLabel(w), Generation: p.Generation, Sha: p.Sha, CreatedAt: p.CreatedAt, Jobs: js})
+		out = append(out, PipelineView{ID: p.ID, FoldSha: p.FoldSha, CliVersion: p.CliVersion, CreatedAt: p.CreatedAt, Jobs: js})
 	}
 	return out, nil
 }

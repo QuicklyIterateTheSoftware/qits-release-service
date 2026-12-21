@@ -93,32 +93,42 @@ func TestARefoldedRequestShowsItsCurrentFold(t *testing.T) {
 	}
 
 	// The history: the current fold first, then the failed one, each with
-	// its build attempts; one at another commit goes to the fold that
-	// stood when it was made.
-	attempts := []requests.BuildAttempt{
-		{Sha: newSha, At: t0.Add(10 * time.Minute)},
-		{Sha: "feedfacefeedfacefeedfacefeedfacefeedface", At: time.Now().Add(time.Hour)},
-		{Sha: oldSha, At: t0.Add(-time.Hour)},
+	// its pipeline (qits-4251) and the pipeline's build attempts. A
+	// pipeline of a fold the request keeps no record of is a fold of its
+	// own, the last.
+	type attempt struct{ sha string }
+	type pipeline struct {
+		fold     string
+		attempts []attempt
+	}
+	stray := "feedfacefeedfacefeedfacefeedfacefeedface"
+	pipes := []pipeline{
+		{fold: stray, attempts: []attempt{{stray}}},
+		{fold: newSha, attempts: []attempt{{newSha}, {"cafecafe"}}},
+		{fold: oldSha, attempts: []attempt{{oldSha}}},
 	}
 	b, err := requests.ReadBuilds(ctx, s, repo, v.QualifiedID,
-		func(_ context.Context, id string) ([]requests.BuildAttempt, error) { return attempts, nil },
-		func(a requests.BuildAttempt) requests.BuildAttempt { return a })
+		func(_ context.Context, id string) ([]pipeline, error) { return pipes, nil },
+		func(p pipeline) string { return p.fold }, func(p pipeline) []attempt { return p.attempts })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.CurrentFoldSha == nil || *b.CurrentFoldSha != newSha || len(b.Folds) != 2 {
+	if b.CurrentFoldSha == nil || *b.CurrentFoldSha != newSha || len(b.Folds) != 3 {
 		t.Fatalf("%v %+v", b.CurrentFoldSha, b.Folds)
 	}
 	cur, old := b.Folds[0], b.Folds[1]
-	if cur.FoldSha != newSha || !cur.Current || cur.Release != nil || cur.FoldedAt == nil ||
-		len(cur.Pipelines) != 2 || cur.Pipelines[0].Sha != newSha || cur.Pipelines[1].Sha[:8] != "feedface" {
+	if cur.FoldSha != newSha || !cur.Current || cur.Release != nil || cur.FoldedAt == nil || cur.Pipeline == nil || cur.Pipeline.fold != newSha ||
+		len(cur.Pipelines) != 2 || cur.Pipelines[0].sha != newSha || cur.Pipelines[1].sha != "cafecafe" {
 		t.Fatalf("the current fold: %+v", cur)
+	}
+	if f := b.Folds[2]; f.FoldSha != stray || f.Current || f.Pipeline == nil || len(f.Pipelines) != 1 || f.FoldedAt != nil {
+		t.Fatalf("the stray fold: %+v", f)
 	}
 	if len(cur.Phases) != 2 || cur.Phases[0].State != requests.PipelineRunning || cur.Phases[1].State != requests.PipelinePending {
 		t.Fatalf("the current fold's phases: %+v", cur.Phases)
 	}
 	if old.FoldSha != oldSha || old.Current || old.Release == nil || old.Release.Stage != requests.StageFailed || old.FoldedAt == nil ||
-		old.BuildVerdict == nil || old.BuildVerdict.State != requests.VerdictGreen || len(old.Pipelines) != 1 || old.Pipelines[0].Sha != oldSha {
+		old.BuildVerdict == nil || old.BuildVerdict.State != requests.VerdictGreen || old.Pipeline == nil || len(old.Pipelines) != 1 || old.Pipelines[0].sha != oldSha {
 		t.Fatalf("the earlier fold: %+v", old)
 	}
 	if len(old.Phases) != 2 || old.Phases[0].State != requests.PipelineSuccess || old.Phases[1].State != requests.PipelineFailed {
