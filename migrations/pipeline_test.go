@@ -252,26 +252,34 @@ from release_pipeline where request_id = 'r1' order by id`)
 // pipelines on 2026-12-21, five jobs and steps to a pipeline) merges in a few
 // seconds, well inside a deploy's start and its statement_timeout.
 func TestTheBackfillTakesALiveVolume(t *testing.T) {
+	const deleted = 75             // the requests whose jobs leave pages with free space
 	const requests, jobs = 1510, 5 // 19,630 pipelines, 98,150 jobs and steps
 	pool := before(t, pipelineVersion)
 	shapes(t, pool, requests, jobs)
 	if got := count(t, pool, `select count(*) from release_job`); got != requests*13*jobs {
 		t.Fatalf("%d jobs staged", got)
 	}
+	// Pages of release_job with free space, as aborted moves leave: some job
+	// then moves within its page, and Postgres does not use an index this
+	// migration builds on release_job. qrels-rr-245 most likely failed on that.
+	exec(t, pool, `create index tmp_step_job on release_step_run (job_id)`)
+	exec(t, pool, `delete from release_request where substr(id, 2)::int % 20 = 0 and id <> 'r1510'`)
+	exec(t, pool, `drop index tmp_step_job`)
+	exec(t, pool, `vacuum release_job`)
 	exec(t, pool, `analyze`)
 	started := time.Now()
 	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	took := time.Since(started)
-	t.Logf("merged %d pipelines and %d jobs into %d pipelines in %s", requests*13, requests*13*jobs, requests*2, took)
+	t.Logf("merged %d pipelines and %d jobs into %d pipelines in %s", (requests-deleted)*13, (requests-deleted)*13*jobs, (requests-deleted)*2, took)
 	if took > 15*time.Second {
 		t.Fatalf("the backfill took %s", took)
 	}
-	if got := count(t, pool, `select count(*) from release_pipeline`); got != requests*2 {
+	if got := count(t, pool, `select count(*) from release_pipeline`); got != (requests-deleted)*2 {
 		t.Fatalf("%d pipelines", got)
 	}
-	if got := count(t, pool, `select count(*) from release_job`); got != requests*13*jobs {
+	if got := count(t, pool, `select count(*) from release_job`); got != (requests-deleted)*13*jobs {
 		t.Fatalf("%d jobs", got)
 	}
 	if got := count(t, pool, `
@@ -282,6 +290,10 @@ where lo <> 1 or hi <> c`); got != 0 {
 	if got := count(t, pool, `select count(*) from release_step_run where job_id is null`); got != 0 {
 		t.Fatalf("%d steps lost their job", got)
 	}
+	// Every foreign key is back.
+	if got := count(t, pool, `select count(*) from pg_constraint where conrelid = 'release_job'::regclass and contype = 'f' and convalidated and confdeltype = 'c'`); got != 2 {
+		t.Fatalf("%d foreign keys on release_job", got)
+	}
 	last := jobsOf(t, pool, requests)
 	if last[len(last)-1].kind != "RELEASE" {
 		t.Fatal("the last request's release job is not its pipeline's last")
@@ -289,7 +301,7 @@ where lo <> 1 or hi <> c`); got != 0 {
 }
 
 // A transaction of the previous binary that holds release_job does not
-// freeze the platform behind the merge (qrels-rr-244): the merge gives up on
+// freeze the platform behind the merge: the merge gives up on
 // the lock after a few seconds, rolls back and leaves the old schema, which
 // that binary keeps writing; once the lock is free it runs.
 func TestTheBackfillGivesUpOnAHeldLock(t *testing.T) {

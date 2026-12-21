@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -150,7 +151,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		}
 	}()
 
-	pool, err := db.OpenFromEnv(ctx)
+	poolCfg, err := db.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	poolCfg.ConnConfig.OnNotice = logPhases(log)
+	pool, err := db.Open(ctx, poolCfg)
 	if err != nil {
 		return err
 	}
@@ -411,7 +417,9 @@ const Publisher = "qits-release-service"
 
 // migrate applies database's pending migrations from fsys, logging the start
 // and the end with the newest version and the time taken, so a start that
-// hangs in a migration says so (qrels-rr-244).
+// hangs in a migration says so (qrels-rr-244). A failure also logs where
+// Postgres was: the statement a foreign key or a function ran, which the
+// error alone does not name (qrels-rr-245).
 func migrate(ctx context.Context, log *slog.Logger, database string, pool *db.Pool, fsys fs.FS) error {
 	var newest int64
 	if all, err := db.Load(fsys); err == nil && len(all) > 0 {
@@ -422,9 +430,32 @@ func migrate(ctx context.Context, log *slog.Logger, database string, pool *db.Po
 	applied, err := db.Migrate(ctx, pool, fsys, db.MigrateOptions{})
 	took := time.Since(started)
 	if err != nil {
-		log.Error("migration failed", "database", database, "newest_version", newest, "duration", took.String(), "error", err)
+		log.Error("migration failed", "database", database, "newest_version", newest, "duration", took.String(), "error", err, "where", where(err))
 		return err
 	}
 	log.Info("migrated", "database", database, "newest_version", newest, "applied", applied, "duration", took.String())
 	return nil
+}
+
+// where is the context Postgres gave with err, empty when it gave none.
+func where(err error) string {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pe.Where
+	}
+	return ""
+}
+
+// raisedNotice is the SQLSTATE of a script's own raise notice; Postgres's
+// own notices ("relation exists, skipping") have others.
+const raisedNotice = "00000"
+
+// logPhases logs the notices a migration raises as it goes (V0051 announces
+// each phase), as they arrive: the last one before a failure names what
+// failed.
+func logPhases(log *slog.Logger) pgconn.NoticeHandler {
+	return func(_ *pgconn.PgConn, n *pgconn.Notice) {
+		if n.Code == raisedNotice {
+			log.Info("migration phase", "phase", n.Message)
+		}
+	}
 }

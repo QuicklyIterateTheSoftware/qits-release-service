@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,10 +17,12 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -194,6 +198,35 @@ func TestRunWithoutTelemetry(t *testing.T) {
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A migration's phases are logged as it raises them, and its failure names the
+// statement Postgres was in, also one a function ran (qrels-rr-245).
+func TestAFailedMigrationNamesItsStatement(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(strings.Replace(schema(t), "currentSchema", "search_path", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	cfg.ConnConfig.OnNotice = logPhases(log)
+	pool, err := db.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	err = migrate(t.Context(), log, "qits_release", pool, fstest.MapFS{"V0001__slow.sql": {Data: []byte(`
+set local statement_timeout = '200ms';
+do $$ begin raise notice 'the slow phase'; end $$;
+do $$ begin perform pg_sleep(20); end $$;`)}})
+	if err == nil {
+		t.Fatal("the slow migration passed")
+	}
+	for _, want := range []string{`msg="migration phase" phase="the slow phase"`, `msg="migration failed"`, "pg_sleep(20)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %s in\n%s", want, out.String())
+		}
 	}
 }
 
