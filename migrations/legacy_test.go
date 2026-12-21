@@ -88,7 +88,7 @@ func database(t *testing.T) *db.Pool {
 	return pool
 }
 
-// migrate applies the rest: the import.
+// migrate applies the rest: the import, then the drop of the staging.
 func migrate(pool *db.Pool) error {
 	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
 	return err
@@ -439,6 +439,29 @@ func TestTheImportBringsTheOldHistory(t *testing.T) {
 	var slug string
 	if err := pool.QueryRow(ctx, `select step, project_slug from branch_delivery where repo_id = 'repo-a' and branch = 'ticket/qits-7'`).Scan(&step, &slug); err != nil || step != "LIVE" || slug != "qits" {
 		t.Fatalf("%s %s %v", step, slug, err)
+	}
+}
+
+// After every migration the staging schema is gone and the imported rows
+// stay.
+func TestTheStagingIsDroppedAfterTheImport(t *testing.T) {
+	pool := database(t)
+	existing(t, pool)
+	fixture(t, pool)
+	if err := migrate(pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from pg_namespace where nspname = 'legacy_projects'`); n != 0 {
+		t.Fatal("legacy_projects stayed")
+	}
+	if n := count(t, pool, `select count(*) from release_request where legacy`); n != wantRequests {
+		t.Fatalf("%d legacy requests, want %d", n, wantRequests)
+	}
+	if n := count(t, pool, `select count(*) from release_request_source`); n != 3 {
+		t.Fatalf("%d sources", n)
+	}
+	if n := count(t, pool, `select count(*) from schema_migrations where version = 50`); n != 1 {
+		t.Fatal("not applied")
 	}
 }
 
