@@ -120,8 +120,6 @@ func fakeGradle(t *testing.T) (bin string) {
 	script := "#!/bin/sh\necho \"JAVA_HOME=$JAVA_HOME GRADLE_USER_HOME=$GRADLE_USER_HOME $*\" >> " + filepath.Join(bin, "gradle.calls") + "\n" +
 		"case \" $* \" in *' testDebugUnitTest '*) mkdir -p app/build/test-results/testDebugUnitTest && " +
 		"echo '<testsuite/>' > app/build/test-results/testDebugUnitTest/TEST-a.xml && echo '<testsuite/>' > app/build/test-results/testDebugUnitTest/TEST-b.xml ;; esac\n" +
-		"case \" $* \" in *' connectedDebugAndroidTest '*) d='app/build/outputs/androidTest-results/connected/debug' && mkdir -p \"$d\" && " +
-		"echo '<testsuite/>' > \"$d/TEST-Pixel(AVD) - 16-_app-.xml\" && echo '<testsuite/>' > \"$d/TEST-emulator-5554-_app-.xml\" ;; esac\n" +
 		"case \" $* \" in *' assembleRelease '*) mkdir -p app/build/outputs/apk/release && echo apk > app/build/outputs/apk/release/app-release-unsigned.apk ;; esac\n" +
 		"exit ${FAKE_GRADLE_EXIT:-0}\n"
 	if err := os.WriteFile(filepath.Join(bin, "gradle"), []byte(script), 0o755); err != nil {
@@ -207,38 +205,6 @@ func TestAndroidAppFailuresSaySo(t *testing.T) {
 	}
 }
 
-// fakeAndroidSdk is an ANDROID_HOME whose avdmanager, emulator and adb
-// record their calls in <dir>/calls. The emulator stays up until adb's emu
-// kill, unless FAKE_EMULATOR_EXIT says it dies at once; adb reports the
-// boot completed.
-func fakeAndroidSdk(t *testing.T) (home string) {
-	t.Helper()
-	home = t.TempDir()
-	calls := filepath.Join(home, "calls")
-	tools := map[string]string{
-		"cmdline-tools/latest/bin/avdmanager": "read answer\necho \"avdmanager JAVA_HOME=$JAVA_HOME ANDROID_AVD_HOME=$ANDROID_AVD_HOME answer=$answer $*\" >> " + calls + "\n",
-		"emulator/emulator": "echo \"emulator ANDROID_AVD_HOME=$ANDROID_AVD_HOME $*\" >> " + calls + "\necho booting\n" +
-			"[ -n \"${FAKE_EMULATOR_EXIT:-}\" ] && { echo 'panic: no system image'; exit 1; }\n" +
-			"echo $$ > " + filepath.Join(home, "emulator.pid") + "\nexec sleep 60\n",
-		"platform-tools/adb": "echo \"adb ANDROID_SERIAL=$ANDROID_SERIAL $*\" >> " + calls + "\n" +
-			"case \"$*\" in\n" +
-			"  'wait-for-device') if [ -n \"${FAKE_EMULATOR_EXIT:-}\" ]; then exec sleep 60; fi ;;\n" +
-			"  'shell getprop sys.boot_completed') printf '1\\r\\n' ;;\n" +
-			"  *'emu kill') kill \"$(cat " + filepath.Join(home, "emulator.pid") + ")\" ;;\n" +
-			"esac\n",
-	}
-	for rel, body := range tools {
-		path := filepath.Join(home, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return home
-}
-
 // qits-4188: android-app has emulator tests only when release.yml requires
 // kvm; the plan without it is the one it always had.
 func TestAndroidAppEmulatorTestsOnlyWithKvm(t *testing.T) {
@@ -269,75 +235,184 @@ func TestAndroidAppEmulatorTestsOnlyWithKvm(t *testing.T) {
 	}
 }
 
-// qits-4188: the step makes the AVD on the volume, boots the emulator
-// headless, runs connectedDebugAndroidTest as build and test runs Gradle,
-// copies the JUnit XML where the reports are collected, and leaves no
-// emulator, adb server or AVD behind; an emulator that dies fails with its
-// log.
-func TestAndroidAppEmulatorTestsRunTheConnectedTests(t *testing.T) {
+// emulatorTools puts stand-ins for avdmanager, the emulator, adb (under
+// <dir>/sdk) and Gradle (<dir>/bin) in dir. Each records its call in
+// $FAKE/calls; FAKE_CASE says what goes wrong. The emulator stays up until
+// adb's emu kill.
+func emulatorTools(t *testing.T, dir string) {
+	t.Helper()
+	for rel, body := range map[string]string{
+		"sdk/cmdline-tools/latest/bin/avdmanager": `read answer
+echo "avdmanager JAVA_HOME=$JAVA_HOME ANDROID_AVD_HOME=$ANDROID_AVD_HOME answer=$answer $*" >> "$FAKE/calls"
+`,
+		"sdk/emulator/emulator": `echo "emulator ANDROID_AVD_HOME=$ANDROID_AVD_HOME $*" >> "$FAKE/calls"
+[ "$FAKE_CASE" != no-boot ] || { echo 'panic: no system image'; exit 1; }
+echo $$ > "$FAKE/emulator.pid"
+exec sleep 60
+`,
+		"sdk/platform-tools/adb": `echo "adb ANDROID_SERIAL=$ANDROID_SERIAL $*" >> "$FAKE/calls"
+case "$*" in
+  wait-for-device) [ "$FAKE_CASE" != no-boot ] && [ -s "$FAKE/emulator.pid" ] || { sleep 0.1; exit 1; } ;;
+  'shell getprop sys.boot_completed') printf '1\r\n' ;;
+  'shell cat /proc/meminfo') printf 'MemTotal: 2000000 kB\r\n' ;;
+  *'emu kill') kill "$(cat "$FAKE/emulator.pid")" ;;
+esac
+`,
+		"bin/gradle": `echo "gradle JAVA_HOME=$JAVA_HOME $*" >> "$FAKE/calls"
+[ -f "$3" ] || { echo "no init script $3"; exit 9; }
+case "$*" in *connectedDebugAndroidTest) ;; *) exit 0 ;; esac
+out=app/build/outputs/androidTest-results/connected/debug
+[ ! -e "$out" ] || { echo 'stale results were left'; exit 9; }
+case "$FAKE_CASE" in
+  no-tests) exit 0 ;;
+  died) kill -9 "$(cat "$FAKE/emulator.pid")" ;;
+esac
+mkdir -p "$out"
+{
+  echo '<testsuite name="x">'
+  case "$FAKE_CASE" in
+    empty) ;;
+    skipped) echo '<testcase name="a" classname="A"><skipped/></testcase>' ;;
+    failed) echo '<testcase name="a" classname="A"><failure>no</failure></testcase>' ;;
+    *) printf '%s' '<testcase name="a" classname="A"/><testcase name="b" classname="A"><skipped /></testcase>' ;;
+  esac
+  echo '</testsuite>'
+} > "$out/TEST-qits(AVD) - 17-_app-.xml"
+[ "$FAKE_CASE" != failed ]
+`,
+	} {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// qits-4188, qits-4376: the step builds both APKs, boots the emulator
+// headless with its AVD on the volume, runs connectedDebugAndroidTest,
+// copies this run's JUnit XML where the reports are collected, and leaves
+// no emulator, AVD or step directory behind. It fails when no instrumented
+// test ran and when the emulator died. The text is the rendered step's, run
+// as the platform runs one (checkout.Measured): bash on a file.
+func TestAndroidAppEmulatorTests(t *testing.T) {
 	plan, err := Plan([]byte("archetype: android-app\nrequires: [kvm]\n"), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	emu, _ := planStep(t, plan, dsl.Build, "emulator tests")
+	tools := t.TempDir()
+	emulatorTools(t, tools)
 	// The test machine has no /dev/kvm: a file the build user may read and
 	// write stands in.
-	kvm := filepath.Join(t.TempDir(), "kvm")
+	kvm := filepath.Join(tools, "kvm")
 	if err := os.WriteFile(kvm, nil, 0o660); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(emu.Script, "/dev/kvm") {
 		t.Fatal("the step does not check /dev/kvm")
 	}
-	emu.Script = strings.ReplaceAll(emu.Script, "/dev/kvm", kvm)
-	sdk := fakeAndroidSdk(t)
-	bin := fakeGradle(t)
-	root, tree, stepTmp := t.TempDir(), t.TempDir(), t.TempDir()
-	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "ANDROID_HOME=" + sdk, "QITS_RELEASE_ROOT=" + root, "QITS_STEP_TMP=" + stepTmp,
-		"QITS_DOMAIN=example.test", "QITS_GRADLE_INIT=/tmp/qits-step.x/gradle-init.gradle.kts", "GRADLE_USER_HOME=/workspace/cache/gradle"}
-	out := runIn(t, emu, tree, env...)
-	for _, f := range []string{"TEST-connectedDebugAndroidTest-1.xml", "TEST-connectedDebugAndroidTest-2.xml"} {
-		if _, err := os.Stat(filepath.Join(tree, "target/surefire-reports", f)); err != nil {
-			t.Errorf("the step did not copy %s: %s", f, out)
-		}
-	}
-	calls, _ := os.ReadFile(filepath.Join(sdk, "calls"))
-	gradle, _ := os.ReadFile(filepath.Join(bin, "gradle.calls"))
-	avd := root + "/state/emulator/run."
-	for _, want := range []string{
-		"avdmanager JAVA_HOME=/opt/jdk-21 ANDROID_AVD_HOME=" + avd,
-		"answer=no create avd --name qits --package system-images;android-37.0;google_apis;x86_64 --force\n",
-		"emulator ANDROID_AVD_HOME=" + avd,
-		"-avd qits -port 5554 -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on\n",
-		"adb ANDROID_SERIAL=emulator-5554 wait-for-device\n",
-		"adb ANDROID_SERIAL=emulator-5554 shell getprop sys.boot_completed\n",
-		"adb ANDROID_SERIAL=emulator-5554 -s emulator-5554 emu kill\n",
-		"adb ANDROID_SERIAL=emulator-5554 kill-server\n",
+	for _, c := range []struct {
+		name string
+		exit int
+		says string
+	}{
+		{"ok", 0, "2 instrumented test(s), 1 skipped"},
+		{"no-tests", 1, "no instrumented test ran"},
+		{"empty", 1, "no instrumented test ran"},
+		{"skipped", 1, "no instrumented test ran"},
+		{"failed", 1, "connectedDebugAndroidTest failed; the emulator's log ends:"},
+		{"died", 1, "the emulator died before the tests ended; the emulator's log ends:"},
+		{"no-boot", 1, "panic: no system image"},
 	} {
-		if !strings.Contains(string(calls), want) {
-			t.Errorf("the tools were not called with %q:\n%s", want, calls)
-		}
-	}
-	if want := "JAVA_HOME=/opt/jdk-21 GRADLE_USER_HOME=/workspace/cache/gradle --no-daemon -I /tmp/qits-step.x/gradle-init.gradle.kts " +
-		"-Pqits.domain=example.test -Pqits.versionName=qa -Pqits.versionCode=1 connectedDebugAndroidTest\n"; string(gradle) != want {
-		t.Errorf("gradle ran %q, want %q", gradle, want)
-	}
-	if left, _ := os.ReadDir(filepath.Join(root, "state/emulator")); len(left) != 0 {
-		t.Errorf("the step left %v on the volume", left)
-	}
-	if _, err := os.Stat(stepTmp); !os.IsNotExist(err) {
-		t.Error("the step's trap no longer removes QITS_STEP_TMP, as the prologue's did")
-	}
-
-	// An emulator that dies fails the step with its log, before Gradle.
-	_ = os.Remove(filepath.Join(bin, "gradle.calls"))
-	cmd := exec.Command("bash", "-c", "set -eu\n"+emu.Script)
-	cmd.Dir, cmd.Env = t.TempDir(), append(os.Environ(), append(env, "QITS_STEP_TMP="+t.TempDir(), "FAKE_EMULATOR_EXIT=1")...)
-	b, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(b), "the emulator exited before adb saw it; the emulator's log ends:") || !strings.Contains(string(b), "panic: no system image") {
-		t.Errorf("a dead emulator: %v\n%s", err, b)
-	}
-	if _, err := os.Stat(filepath.Join(bin, "gradle.calls")); err == nil {
-		t.Error("Gradle ran without a booted emulator")
+		t.Run(c.name, func(t *testing.T) {
+			root, fake, tmp := t.TempDir(), t.TempDir(), t.TempDir()
+			tree := filepath.Join(root, "fold")
+			reports := filepath.Join(tree, "target/surefire-reports")
+			// An earlier run's results, which must not count, and a unit test's
+			// report, which must stay.
+			for _, f := range []string{"app/build/outputs/androidTest-results/connected/debug/TEST-old.xml",
+				"target/surefire-reports/TEST-connectedDebugAndroidTest-7.xml", "target/surefire-reports/TEST-a.xml"} {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(tree, f)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(tree, f), []byte("<testsuite><testcase name=\"old\"/></testsuite>\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := strings.NewReplacer("/dev/kvm", kvm, "/tmp/qits-", filepath.Join(tmp, "qits-")).Replace(dsl.Render(emu))
+			step := filepath.Join(fake, "step")
+			if err := os.WriteFile(step, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", step)
+			cmd.Dir = root
+			cmd.Env = []string{"PATH=" + filepath.Join(tools, "bin") + ":" + os.Getenv("PATH"), "ANDROID_HOME=" + filepath.Join(tools, "sdk"),
+				"HOME=" + filepath.Join(tmp, "home"), dsl.RootEnv + "=" + root, "QITS_WORKTREE=" + tree, "QITS_DOMAIN=example.test", "FAKE=" + fake, "FAKE_CASE=" + c.name}
+			b, _ := cmd.CombinedOutput()
+			out := string(b)
+			if code := cmd.ProcessState.ExitCode(); code != c.exit || !strings.Contains(out, c.says) {
+				t.Fatalf("exit %d, want %d and %q:\n%s", code, c.exit, c.says, out)
+			}
+			if left, err := os.ReadDir(filepath.Join(root, "state/emulator")); err != nil || len(left) != 0 {
+				t.Errorf("the step left %v on the volume (%v)", left, err)
+			}
+			if left, _ := filepath.Glob(filepath.Join(tmp, "qits-step.*")); len(left) != 0 {
+				t.Errorf("the step's trap no longer removes QITS_STEP_TMP, as the prologue's did: %v", left)
+			}
+			if pid, err := os.ReadFile(filepath.Join(fake, "emulator.pid")); err == nil &&
+				exec.Command("kill", "-0", strings.TrimSpace(string(pid))).Run() == nil {
+				t.Error("the step left the emulator running")
+			}
+			want := []string{"TEST-a.xml", "TEST-connectedDebugAndroidTest-1.xml"}
+			switch c.name {
+			case "no-tests":
+				want = want[:1]
+			case "no-boot":
+				want = []string{"TEST-a.xml", "TEST-connectedDebugAndroidTest-7.xml"}
+			}
+			var got []string
+			entries, _ := os.ReadDir(reports)
+			for _, e := range entries {
+				got = append(got, e.Name())
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("the reports are %v, want %v", got, want)
+			}
+			calls, _ := os.ReadFile(filepath.Join(fake, "calls"))
+			if c.name == "no-boot" && strings.Contains(string(calls), "connectedDebugAndroidTest") {
+				t.Error("the tests ran without a booted emulator")
+			}
+			if c.name != "ok" {
+				return
+			}
+			if !strings.Contains(out, "the emulator stopped\n") || !strings.Contains(out, "the guest's MemTotal: 2000000 kB\n") {
+				t.Errorf("the log misses the stop or the guest's memory:\n%s", out)
+			}
+			// In this order: the build, the emulator, the tests, the stop.
+			gradle := "/gradle-init.gradle.kts -Pqits.domain=example.test -Pqits.versionName=qa -Pqits.versionCode=1 -Pkotlin.compiler.execution.strategy=in-process "
+			avd := " ANDROID_AVD_HOME=" + root + "/state/emulator/run."
+			rest := string(calls)
+			for _, want := range []string{
+				"gradle JAVA_HOME=/opt/jdk-21 --no-daemon -I " + tmp + "/qits-step.",
+				gradle + "assembleDebug assembleDebugAndroidTest\n",
+				"avdmanager JAVA_HOME=/opt/jdk-21" + avd,
+				" answer=no create avd --name qits --package system-images;android-37.0;google_apis;x86_64 --force\n",
+				"emulator" + avd,
+				" -avd qits -port 5554 -memory 2048 -lowram -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on\n",
+				"adb ANDROID_SERIAL=emulator-5554 shell getprop sys.boot_completed\n",
+				gradle + "-Dorg.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8 connectedDebugAndroidTest\n",
+				"adb ANDROID_SERIAL=emulator-5554 -s emulator-5554 emu kill\n",
+				"adb ANDROID_SERIAL=emulator-5554 kill-server\n",
+			} {
+				_, after, ok := strings.Cut(rest, want)
+				if !ok {
+					t.Fatalf("no call %q, or not in its order:\n%s", want, calls)
+				}
+				rest = after
+			}
+		})
 	}
 }
