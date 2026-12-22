@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/coverage"
 )
 
 // The platform's steps. qits-ci wrapped every step in a prelude and a
@@ -318,25 +320,26 @@ func ToolStep(builtin PlanStep, image string) PlanStep {
 // coverageStep is the golden-master coverage check (qits-1940): every
 // operation of docs/openapi.yml has a golden master. It writes the
 // uncovered operations to .qits-reports/, where the reports find them.
+// It runs this service's binary (internal/coverage) from the tools image,
+// which may lag this service (RunsTool): a binary without the command exits
+// 1, and the script only reports that. So it is no ToolStep, whose exit code
+// is the verdict.
 func coverageStep(in Inputs) PlanStep {
 	var b strings.Builder
 	b.WriteString("# qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).\n")
-	b.WriteString("uncovered=.qits-reports/uncovered-operations.tsv\n")
-	b.WriteString("mkdir -p .qits-reports\n")
-	b.WriteString("rm -f \"$uncovered\"\n")
-	args := ""
+	b.WriteString("rm -f .qits-reports/uncovered-operations.tsv || :\n")
+	masters := ""
 	if !in.GoldenMasters {
-		args = " --no-golden-masters"
 		b.WriteString("if [ ! -f docs/openapi.yml ]; then\n")
 		b.WriteString("  echo \"qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml\" >&2\n")
 		b.WriteString("  exit 0\n")
 		b.WriteString("fi\n")
-	} else if from := strings.TrimRight(in.GoldenMastersFrom, "/"); from != "" && from != "golden-masters" {
-		args = " --index " + shellQuote(from+"/index.json")
+	} else if masters = strings.TrimRight(in.GoldenMastersFrom, "/"); masters == "" {
+		masters = "golden-masters"
 	}
 	b.WriteString("echo \"qits-release: checking golden-master coverage\" >&2\n")
 	b.WriteString("coverage_exit=0\n")
-	b.WriteString("qits contracts coverage --out \"$uncovered\"" + args + " || coverage_exit=$?\n")
+	b.WriteString(coverage.EnvGoldenMasters + "=" + shellQuote(masters) + " qits-release-service " + coverage.Command + " || coverage_exit=$?\n")
 	if !in.CoverageGate {
 		b.WriteString("if [ \"$coverage_exit\" -ne 0 ]; then\n")
 		b.WriteString("  echo \"qits-release: golden-master coverage is report-only (exit $coverage_exit); the verdict is unchanged\" >&2\n")
@@ -346,16 +349,14 @@ func coverageStep(in Inputs) PlanStep {
 		b.WriteString("case \"$coverage_exit\" in\n")
 		b.WriteString("  0) exit 0 ;;\n")
 		b.WriteString("  3) why=\"some operations have no golden master (the uncovered: lines above)\" ;;\n")
-		b.WriteString("  1) why=\"the exported OpenAPI or the golden-master index is missing or malformed\" ;;\n")
-		b.WriteString("  2) why=\"the pinned qits CLI lacks 'qits contracts coverage'\" ;;\n")
+		b.WriteString("  1) why=\"the exported OpenAPI or the golden-master index is missing or malformed, or the tools image's qits-release lacks this check\" ;;\n")
+		b.WriteString("  2) why=\"the check was told a wrong environment\" ;;\n")
 		b.WriteString("  *) why=\"the check could not run (exit $coverage_exit)\" ;;\n")
 		b.WriteString("esac\n")
 		b.WriteString("echo \"qits-release: golden-master coverage failed: $why\" >&2\n")
 		b.WriteString("exit 1\n")
 	}
-	s := platformStep(Build, "check golden-master coverage", b.String(), checkTimeout)
-	s.QitsCli = true
-	return s
+	return platformStep(Build, "check golden-master coverage", b.String(), checkTimeout)
 }
 
 // wrap adds the platform's steps around the declared steps of a phase.

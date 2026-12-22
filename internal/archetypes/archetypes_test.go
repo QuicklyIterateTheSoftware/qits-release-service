@@ -194,7 +194,7 @@ func TestPlanWithOverrides(t *testing.T) {
 	if memory != 8000 {
 		t.Errorf("build and test memory = %d, want 8000", memory)
 	}
-	if !strings.Contains(coverage, "--index 'contracts/gm/index.json'") {
+	if !strings.Contains(coverage, "QITS_COVERAGE_GOLDEN_MASTERS='contracts/gm' ") {
 		t.Errorf("the coverage check does not read the declared index:\n%s", coverage)
 	}
 }

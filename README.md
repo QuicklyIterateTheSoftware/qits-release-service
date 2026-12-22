@@ -276,8 +276,9 @@ roles.
   (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) and the pact parity check
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. These two run in the
   target's preparer (qits-4252), where no process the repository's dependency steps left running can
-  write their log or exit code; `submit reports` and the `check <kind>` steps run in the request's
-  container. The parity check's
+  write their log or exit code; `submit reports`, `check golden-master coverage`
+  (`check-golden-master-coverage`, a report and never a gate) and the `check <kind>` steps run in the
+  request's container. The parity check's
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
   first of them. The parity check no longer refuses a fold for drift between the two mirrors
