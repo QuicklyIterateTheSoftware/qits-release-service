@@ -65,6 +65,15 @@ func EndRequest(s *Service, ctx context.Context, requestID string) error {
 // VolumePatience is volumePatience, for the tests.
 const VolumePatience = volumePatience
 
+// RefusedQuick, RefusedPause and VolumeRefusal are refusedQuick, refusedPause
+// and volumeRefusal, for the tests.
+const (
+	RefusedQuick = refusedQuick
+	RefusedPause = refusedPause
+)
+
+func VolumeRefusal(words string) bool { return volumeRefusal(words) }
+
 // MoveAnew holds request id's volume anew, as a move to another node does
 // (s.moveAnew), for the tests.
 func MoveAnew(s *Service, ctx context.Context, id string) error {

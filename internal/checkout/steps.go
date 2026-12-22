@@ -647,12 +647,16 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		switch got.State {
 		case system.Queued:
 			if got.Detail != "" {
-				run.Detail = ptr(clip("Waiting: " + got.Detail))
+				waits := ptr(clip("Waiting: " + got.Detail))
+				run.VolumeRefusedAt, run.Detail = s.volumeRefusedSince(run, waits), waits
 			}
 		case system.Granted:
 			run.GrantedAt = ptr(s.now())
 		case system.Running:
 			run.State, run.StartedAt = StepRunning, ptr(s.now())
+		}
+		if commandRan(got) {
+			run.VolumeRefusedAt = nil
 		}
 		if err := s.saveStep(ctx, run); err != nil {
 			return err
@@ -700,6 +704,11 @@ func waitOn(l system.Lease) *string {
 	return nil
 }
 
+// commandRan says whether l's command started: it runs, or it ended.
+func commandRan(l system.Lease) bool {
+	return l.State == system.Running || l.State == system.Exited || l.State == system.Failed
+}
+
 // placed records the target qits-system placed run's lease on, once it
 // names one.
 func (s *Service) placed(ctx context.Context, run *store.ReleaseStepRun, target string) error {
@@ -744,6 +753,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 			// ran: it is asked again under the same owner ref, and costs no
 			// attempt. Only a command that started counts (the store's
 			// started_at).
+			run.VolumeRefusedAt = s.volumeRefusedSince(run, run.Detail)
 			run.State, run.LeaseID = StepStarting, nil
 			run.Detail = ptr("The service restarted before the step's command started; it is asked again.")
 			return true, s.saveStep(ctx, run)
@@ -752,6 +762,10 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	}
 	if err := s.placed(ctx, &run, l.TargetID); err != nil {
 		return true, err
+	}
+	if commandRan(l) {
+		// Its node has the request's volume (qits-4724).
+		run.VolumeRefusedAt = nil
 	}
 	switch l.State {
 	case system.Queued:
@@ -766,7 +780,9 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if l.Detail != "" {
 			waits, on = ptr(clip("Waiting: "+l.Detail)), waitOn(l)
 		}
-		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) {
+		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) ||
+			run.VolumeRefusedAt == nil && volumeRefusal(text(waits)) {
+			run.VolumeRefusedAt = s.volumeRefusedSince(run, waits)
 			run.State, run.GrantedAt, run.Detail, run.WaitOn = StepLeased, nil, waits, on
 			if err := s.queueWait(ctx, run, inQueue(l.Detail)); err != nil {
 				return true, err
@@ -1291,7 +1307,7 @@ func (s *Service) stageSkipped(ctx context.Context, w store.ReleaseWorktree, run
 
 // finish ends a step in a final state.
 func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, detail string) error {
-	run.State, run.FinishedAt = state, ptr(s.now())
+	run.State, run.FinishedAt, run.VolumeRefusedAt = state, ptr(s.now()), nil
 	run.Detail = nil
 	if detail != "" {
 		run.Detail = ptr(clip(detail))
@@ -1315,7 +1331,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
 		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
-		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn,
+		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn, VolumeRefusedAt: run.VolumeRefusedAt,
 	}); err != nil {
 		return err
 	}

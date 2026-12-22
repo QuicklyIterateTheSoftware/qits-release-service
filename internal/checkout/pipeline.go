@@ -104,6 +104,9 @@ type pipeline struct {
 	// grow, by owner ref.
 	asks  map[string]map[string]bool
 	asked map[string]string
+	// refused are the commands their preparer refused for their request's
+	// volume (refusedLately, qits-4724), by owner ref.
+	refused map[string]refusal
 
 	// states are the commands' states this pass read (states.go,
 	// qits-4220), by container and command; nil outside a pass.
@@ -115,7 +118,7 @@ func newPipeline(s *Service, base system.System, t target.Target, execs int) *pi
 		started: map[string]string{}, exited: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
 		recovered: map[string]bool{}, ranks: map[string]int{},
 		builds: map[string]system.StepLease{}, shared: map[string]string{}, unbuilt: map[string]bool{},
-		asks: map[string]map[string]bool{}, asked: map[string]string{}}
+		asks: map[string]map[string]bool{}, asked: map[string]string{}, refused: map[string]refusal{}}
 }
 
 // commandMB is the release memory a command holds while it runs: its
@@ -625,6 +628,10 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, err
 	}
 	p.mu.Lock()
+	if again, wait := p.refusedLately(l.OwnerRef, c.ID); wait {
+		p.mu.Unlock()
+		return again, nil
+	}
 	if l.Place == PlacePreparer && p.preparing(c.ID) >= p.execs {
 		p.mu.Unlock()
 		out.Detail = fmt.Sprintf("the preparer runs %d commands; this one waits for its turn", p.execs)
@@ -753,6 +760,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// The runner has not made the request's directory yet: this one
 		// waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
+		if l.Place == PlacePreparer && volumeRefusal(out.Detail) {
+			p.refuse(c.ID, out)
+		}
 		return out, nil
 	}
 	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
@@ -773,6 +783,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	p.mu.Lock()
 	delete(p.pending, l.OwnerRef)
 	delete(p.asked, l.OwnerRef)
+	delete(p.refused, l.OwnerRef)
 	p.started[l.OwnerRef] = c.ID
 	if l.Place == PlacePreparer {
 		p.prepping[l.WorkKey] = l.OwnerRef
@@ -1004,6 +1015,11 @@ func (p *pipeline) prune(ctx context.Context) error {
 	for ref := range p.asked {
 		if _, waits := p.pending[ref]; !waits {
 			delete(p.asked, ref)
+		}
+	}
+	for ref := range p.refused {
+		if _, waits := p.pending[ref]; !waits {
+			delete(p.refused, ref)
 		}
 	}
 	for ref, container := range p.started {

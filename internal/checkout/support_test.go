@@ -1099,6 +1099,9 @@ type brokenTarget struct {
 	// mirrorWaits, when set and true, refuses every command as a runner
 	// does while its node mirror is on but not routed (qits-3986).
 	mirrorWaits func() bool
+	// starved, when set and true, has every preparer hold none of the
+	// release memory it asked for (qits-4724).
+	starved func() bool
 	// refuses, when set and it answers an error, fails the start of a
 	// command with it (qits-4386).
 	refuses func(e target.Exec) error
@@ -1140,7 +1143,14 @@ func (b *brokenTarget) Preparer(ctx context.Context, id string) (target.Containe
 	if err := b.err("Preparer"); err != nil {
 		return target.Container{}, err
 	}
-	return b.Target.Preparer(ctx, id)
+	c, err := b.Target.Preparer(ctx, id)
+	b.mu.Lock()
+	starved := b.starved
+	b.mu.Unlock()
+	if starved != nil && starved() {
+		c.GrantedMB, c.HeldMB = 0, 0
+	}
+	return c, err
 }
 
 func (b *brokenTarget) Start(ctx context.Context, s target.Spec) (target.Container, error) {
