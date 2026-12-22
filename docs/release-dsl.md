@@ -137,6 +137,24 @@ worktree itself. `fetch baselines`, `sign apk`, `fetch the qits CLI` and `fetch 
 write to the volume the same way, and replace a file's name that became a link rather than write
 through it.
 
+The checkout, the submodules' steps and a release's move write and delete in a worktree that a
+process left by a build may still change, so they check no path and then use it (qits-4252,
+`platform/within.sh`). They stand in the directory they work on and name only what is in it.
+
+- git gets its git directory and the store from the step, never from the worktree. A new
+  worktree's part of the store is made for an empty directory of the step and then named after the
+  worktree. A submodule's repository is made in the request's store, which the request's container
+  cannot write, and moved to `<path>/.git` once the commit is checked out.
+- git lists what to remove (`clean --dry-run`, `ls-files`), and `qits_clean` removes it from
+  inside the directory that holds it.
+- git writes a commit's files by their paths. The kernel holds it to the worktree and its git
+  directory (Landlock, `qits_confined`, through `perl`). On a node whose kernel has none, git runs
+  as it is and the step says so: "this node's kernel does not confine git to the worktree".
+
+The request's container is not ended for these steps. An automation's checkout runs beside other
+steps of the request, and a request whose container ended counts on no node, so a tagged release
+could lose its place, and its volume with it.
+
 ## The git credential
 
 git authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes

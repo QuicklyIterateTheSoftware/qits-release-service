@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,6 +31,9 @@ type volume struct {
 	// does (qits-3510): QITS_TOKEN and QITS_TOKEN_SUBJECT in 0400 files,
 	// only their <KEY>_FILE in the environment.
 	secretFiles bool
+	// shell runs the steps, bash when it is not set; env goes to each, last.
+	shell string
+	env   []string
 }
 
 func newVolume(t *testing.T, srv *gitserver.Server) *volume {
@@ -56,12 +60,13 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 		}
 		text = strings.ReplaceAll(text, from, to)
 	}
-	cmd := exec.Command("bash", "-c", text)
+	cmd := exec.Command(cmp.Or(v.shell, "bash"), "-c", text)
 	cmd.Env = append(gitserver.Env(v.t), "GIT_SSL_CAINFO="+v.srv.CAFile, "QITS_DOMAIN=example.org", "QITS_TOKEN="+gitserver.Token,
 		"QITS_RETRY_DELAYS=0 0 0", RootEnv+"="+v.root)
 	for k, val := range env {
 		cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(val, "/workspace", v.root))
 	}
+	cmd.Env = append(cmd.Env, v.env...)
 	if v.secretFiles {
 		cmd.Env = asSecretFiles(v.t, cmd.Env, filepath.Join(tmp, "shm"))
 	}

@@ -11,6 +11,8 @@ qits_into() {
   cd -P -- "$1" || return 1
   qits_into_at=$PWD # BASE is the runner's: no step can rename it
   qits_into_rest=$2
+  qits_into_nl='
+' # the look below keeps a newline that ends a name
   while [ -n "$qits_into_rest" ]; do
     qits_into_dir=${qits_into_rest%%/*}
     case "$qits_into_rest" in
@@ -25,14 +27,14 @@ qits_into() {
     esac
     [ ! -L "./$qits_into_dir" ] || qits_into_link "/$qits_into_dir" || return 2
     if [ -n "${3:-}" ] && [ ! -d "./$qits_into_dir" ]; then
-      [ "$(/bin/pwd -P)" = "$qits_into_at" ] || qits_into_link || return 2
+      [ "$(/bin/pwd -P && echo x)" = "$qits_into_at${qits_into_nl}x" ] || qits_into_link || return 2
       # Another step of the request may make it at the same time.
       mkdir -- "./$qits_into_dir" 2> /dev/null || [ -d "./$qits_into_dir" ] || mkdir -- "./$qits_into_dir" || return 1
     fi
     cd -P -- "./$qits_into_dir" || return 1
     qits_into_at=${qits_into_at%/}/$qits_into_dir
   done
-  [ "${3:-}" = store ] || [ "$(/bin/pwd -P)" = "$qits_into_at" ] || qits_into_link || return 2
+  [ "${3:-}" = store ] || [ "$(/bin/pwd -P && echo x)" = "$qits_into_at${qits_into_nl}x" ] || qits_into_link || return 2
 }
 qits_into_link() {
   echo "qits-release: $qits_into_at${1:-} is a link; a step that ran the repository's code may have planted it" >&2

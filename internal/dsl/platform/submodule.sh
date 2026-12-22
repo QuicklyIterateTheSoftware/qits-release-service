@@ -11,17 +11,20 @@
 #    from the githost. Every object received is hashed and checked (fsck), and the pinned
 #    commit must be a commit with all its objects there: a commit's id is the hash of its
 #    content, so it is the commit the gitlink pins, wherever it came from.
-# 2. Without the token (a new process with a clean environment), the submodule's repository at
-#    <worktree>/<path>/.git is made anew, whatever was there: repository code may have changed
-#    it. It takes the objects from the /tmp repository and checks the commit out. Where the
+# 2. Without the token (a new process with a clean environment), the submodule's repository is
+#    made anew inside the request's store, which only the preparer writes. It takes the objects
+#    from the /tmp repository and checks the commit out into <worktree>/<path>. Only then it moves
+#    to <path>/.git, in place of whatever was there: repository code may have changed that, and
+#    may change it still (qits-4252). Where the
 #    submodule was at another commit, what it does not track is removed but its installed packages
 #    (node_modules), as the platform's checkout does (qits-3960); at the same commit everything
-#    stays. No directory on the way may be a link.
+#    stays. No directory on the way may be a link: the step enters one at a time and works from
+#    inside, and git writes nothing outside (within.sh).
 #
 # With qits_sub_own set (a release's move, qits-4251) the submodule is at its pin already, in the
 # worktree its fold lent to the release: step 1 takes the commit from the submodule's own objects,
 # without the token and hashed and checked alike, and step 2 always removes what the fold's build
-# left (qits_clean_built). Of the submodule's .git only the object files are read, through a
+# left (qits_clean). Of the submodule's .git only the object files are read, through a
 # repository made here: no configuration, hook, link or alternate the build wrote there. One that
 # does not hold its pin that way is removed and left to its own step; where that step is kept from
 # the fold (QITS_SUBMODULES_KEPT) the move ends with exit 77 (dsl.NotPreparedExit), and qits-release
@@ -70,6 +73,7 @@ esac
 
 sub_url=${url%/*}/$repo
 dir=$wt/$path
+rel=${wt#"$volume"/}
 
 # The node's git mirror, only as the runner sets it (see the checkout): the same
 # <project>/<name> under its /git/ as under the githost's.
@@ -101,8 +105,9 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_ASKPASS SSH_ASKPASS GIT_SSH GIT_SSH_COMMAND GIT_PROXY_COMMAND GIT_EXEC_PATH GIT_DIR GIT_WORK_TREE \
   GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG \
   GIT_EXTERNAL_DIFF GIT_PAGER GIT_EDITOR
+qits_git_by= # what runs git: nothing, or qits_within with its directories
 qits_git() {
-  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false \
+  $qits_git_by git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false \
     -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow=never -c protocol.ext.allow=never \
     -c core.alternateRefsCommand=true -c credential.helper= -c gc.auto=0 -c maintenance.auto=false \
     -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c core.symlinks=true \
@@ -119,34 +124,34 @@ qits_git init --quiet --bare --template= -- "$fetch" || exit 1
 {
   if [ -n "${qits_sub_own:-}" ]; then
     qits_drop_token
-    # A link on the way is removed, never followed.
-    at=$wt
+    # A link on the way is removed, never followed. Then this stands in the directory that holds
+    # the submodule, $name.
+    at=$rel
     rest=$path/
     while [ -n "$rest" ]; do
-      at=$at/${rest%%/*}
+      qits_into "$volume" "$at" make || exit
+      name=./${rest%%/*}
       rest=${rest#*/}
-      [ ! -L "$at" ] || rm -f -- "$at"
+      [ ! -L "$name" ] || rm -f -- "$name" || exit 1
+      at=$at/${name#./}
     done
     own=$QITS_STEP_TMP/sub-own
-    objects=$dir/.git/objects
     rm -rf -- "$own"
-    if [ -d "$objects" ] && [ ! -L "$dir/.git" ] && [ ! -L "$objects" ]; then
-      find "$objects" -type l -delete
-      rm -rf -- "$objects/info"
+    if [ -d "$name/.git/objects" ] && [ ! -L "$name/.git" ] && [ ! -L "$name/.git/objects" ] &&
+      (qits_into "$volume" "$rel/$path/.git/objects" && find . -type l -delete && rm -rf -- ./info); then
       qits_git init --quiet --bare --template= -- "$own"
       rm -rf -- "$own/objects"
-      ln -s -- "$objects" "$own/objects"
+      ln -s -- "$dir/.git/objects" "$own/objects" # git only reads there
       if qits_git -C "$own" update-ref refs/qits/pin "$sha"; then
         qits_git -C "$fetch" -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head \
           --upload-pack=git-upload-pack -- "$own" refs/qits/pin:refs/qits/own || true
       fi
     fi
     if ! qits_has; then
-      if [ -e "$dir" ] && [ -n "$(ls -A -- "$dir")" ]; then
+      if [ -e "$name" ] && [ -n "$(ls -A -- "$name")" ]; then
         echo "qits-release: the submodule $path is not as its checkout left it; it is removed and checked out again"
       fi
-      rm -rf -- "$dir"
-      mkdir -p -- "$dir"
+      rm -rf -- "$name" && mkdir -- "$name" || exit 1
       [ -z "${QITS_SUBMODULES_KEPT:-}" ] || exit 77
       exit 0
     fi
@@ -179,46 +184,41 @@ qits_git -C "$fetch" fsck --connectivity-only --no-dangling --no-progress refs/q
 qits_drop_token
 
 # --- 2. Without the token: the submodule's repository on the volume, made anew, takes the commit. ---
-stage2=$(declare -f qits_refuse qits_git ${qits_sub_own:+qits_clean_built})'
-# No directory from the worktree down to the submodule may be a link: this step writes there.
-at=$wt
-rest=$path/
-while :; do
-  [ -L "$at" ] && qits_refuse "$at is a link; the submodule is not checked out through it"
-  [ -n "$rest" ] || break
-  at=$at/${rest%%/*}
-  rest=${rest#*/}
-done
-[ -d "$wt" ] || qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"
-mkdir -p -- "$dir" || exit 1
+stage2=$(declare -f qits_refuse qits_git qits_into qits_into_link qits_clean qits_confined qits_confine_on qits_within)'
+qits_git_by=
+qits_into "$QITS_RELEASE_ROOT" "$rel" ||
+  { [ "$?" -ne 2 ] || exit 2; qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"; }
+# This step writes in the submodule: it goes there through no link, and stays there.
+qits_into "$QITS_RELEASE_ROOT" "$rel/$path" make || exit
+qits_confine_on
 # The commit the old repository was at, read as text: a detached HEAD is its commit id alone.
 was=
-if [ -f "$dir/.git/HEAD" ] && [ ! -L "$dir/.git" ] && [ ! -L "$dir/.git/HEAD" ]; then
-  was=$(head -c 64 -- "$dir/.git/HEAD" 2>/dev/null | tr -d "\n")
+if [ -f ./.git/HEAD ] && [ ! -L ./.git ] && [ ! -L ./.git/HEAD ]; then
+  was=$(head -c 64 -- ./.git/HEAD 2>/dev/null | tr -d "\n")
 fi
-if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
-  rm -rf -- "$dir/.git" || exit 1
-fi
-qits_git init --quiet --template= -- "$dir" || exit 1
-sub() {
-  qits_git --git-dir="$dir/.git" --work-tree="$dir" "$@"
-}
-sub -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head --upload-pack=git-upload-pack \
-  -- "$fetch" refs/qits/pin:refs/qits/pin || exit 1
+rm -rf -- ./.git || exit 1
+new=$(mktemp -d "$QITS_RELEASE_ROOT/git/.qits-submodule.XXXXXX") || exit 1
+trap '"'"'rm -rf -- "$new"'"'"' EXIT
+qits_git init --quiet --template= -- "$new" || exit 1
+qits_git --git-dir="$new/.git" -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head \
+  --upload-pack=git-upload-pack -- "$fetch" refs/qits/pin:refs/qits/pin || exit 1
 rm -rf -- "$fetch"
+sub() (
+  qits_git_by="qits_within . $new/.git --" # no space: the prologue checks the root
+  qits_git --git-dir="$new/.git" --work-tree=. "$@"
+)
 sub checkout --quiet --force --detach "$sha" -- || exit 1
 head=$(sub rev-parse HEAD)
 [ "$head" = "$sha" ] || qits_refuse "$dir is at $head after the checkout, not at $sha"
 if [ -n "$own" ]; then
-  subtree() {
-    sub -C "$dir" "$@"
-  }
-  qits_clean_built "$dir" subtree || exit 1
+  qits_clean "$rel/$path" built sub || exit
 elif [ "$was" != "$sha" ]; then
-  sub clean -ffdxq -e node_modules || exit 1
+  qits_clean "$rel/$path" moved sub || exit
 fi
+# On one filesystem this is a rename: nothing is written by a path into the worktree.
+rm -rf -- ./.git && mv -T -- "$new/.git" ./.git || exit 1
 echo "qits-release: $dir is at $sha ($repo)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-  wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" own="${qits_sub_own:-}" \
+  QITS_RELEASE_ROOT="$volume" rel="$rel" wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" own="${qits_sub_own:-}" \
   bash -c "$stage2"

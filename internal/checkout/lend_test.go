@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -528,6 +529,91 @@ func TestALentReleaseWithoutItsMoveIsPlannedAgain(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	f.wantPrepared(r.ID, checkout.StepSkipped)
+}
+
+// A deploy that changes what the checkout, the submodules' steps and the
+// release's move do (qits-4252) meets a tagged release in its fold's
+// directory at any point. What waits is planned again once and does what
+// it does now; what the older version ended counts, and a release that
+// published is left alone.
+func TestATaggedReleaseOutlivesADeployThatChangesTheCheckout(t *testing.T) {
+	const checkouts = "(step in ('checkout', 'move to the release commit') or step like 'submodule %')"
+	for _, at := range []string{"before the release is planned", "before its move", "after its move", "after it published"} {
+		t.Run(strings.ReplaceAll(at, " ", "-"), func(t *testing.T) {
+			f := newFixture(t)
+			webui := f.sibling("repo-webui", "webui")
+			pin := webui.Commit("main", "package.json", "{}\n")
+			f.repo.Commit("main", ".gitmodules", gitmodules("service/webui", "webui"))
+			f.repo.Gitlink("main", "service/webui", pin)
+			r, fold := f.lendable(nil)
+			r, rel := f.tagRelease(r, fold, fold)
+			state := func(step string) string {
+				for _, w := range f.view(r.ID).Worktrees {
+					for _, s := range f.steps(r.ID) {
+						if w.Kind == checkout.KindRelease && s.WorktreeID == w.ID && s.Generation == w.Generation && s.Step == step {
+							return s.State
+						}
+					}
+				}
+				return ""
+			}
+			reach := func(step string, states ...string) {
+				t.Helper()
+				for range 500 {
+					if slices.Contains(states, state(step)) {
+						return
+					}
+					if out, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+						t.Fatalf("%+v %v", out, err)
+					}
+					if !slices.Contains(states, state(step)) {
+						f.pass()
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
+				t.Fatalf("%s never reached %v\n%s", step, states, f.describe())
+			}
+			generation, submodule := int64(1), checkout.StepSkipped
+			switch at {
+			case "before the release is planned":
+				submodule = checkout.StepSucceeded // the fold's did something else
+			case "before its move":
+				// As a pass that ended right after the plan leaves it.
+				f.passes(r, rel)
+				w := f.worktree(r.ID, checkout.KindRelease)
+				f.exec("update release_step_run set state = 'QUEUED', started_at = null, finished_at = null, exit_code = null, lease_id = null where worktree_id = $1 and state = 'SUCCEEDED'", w.ID)
+				f.exec("update release_worktree set state = $1 where id = $2", checkout.InCheckout, w.ID)
+				generation, submodule = 2, checkout.StepSucceeded
+			case "after its move":
+				reach(dsl.ReleaseMoveStepName, checkout.StepSucceeded)
+			case "after it published":
+				f.passes(r, rel)
+			}
+			f.exec("update release_step_run set digest = 'older' where " + checkouts)
+			releases := f.s.Releases
+			f.restart()
+			f.s.Releases = releases
+			f.passes(r, rel)
+			if w := f.worktree(r.ID, checkout.KindRelease); w.Generation != generation || w.State != checkout.Ready {
+				t.Fatalf("%+v\n%s", w, f.describe())
+			}
+			if got := state("submodule service/webui"); got != submodule {
+				t.Errorf("the submodule's step is %s, not %s\n%s", got, submodule, f.describe())
+			}
+			if got := state(dsl.ReleaseMoveStepName); got != checkout.StepSucceeded {
+				t.Errorf("the move is %s", got)
+			}
+			published := 0
+			for _, s := range f.steps(r.ID) {
+				if s.Step == dsl.PublishArtifactsStep && s.State == checkout.StepSucceeded {
+					published++
+				}
+			}
+			if published != 1 {
+				t.Errorf("published %d times\n%s", published, f.describe())
+			}
+		})
+	}
 }
 
 // Nor is an image of it built.

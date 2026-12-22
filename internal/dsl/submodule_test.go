@@ -25,6 +25,12 @@ type project struct {
 
 func newProject(t *testing.T) *project {
 	t.Helper()
+	return newProjectIn(t, t.TempDir())
+}
+
+// newProjectIn is newProject with its volume at root.
+func newProjectIn(t *testing.T, root string) *project {
+	t.Helper()
 	srv := gitserver.New(t)
 	p := &project{srv: srv, super: srv.Repo(t, "qits", "qits-x"), webui: srv.Repo(t, "qits", "webui")}
 	srv.Bind(webuiToken, "qits", "webui")
@@ -32,6 +38,8 @@ func newProject(t *testing.T) *project {
 	p.super.Commit(fold, ".gitmodules", "[submodule \"webui\"]\n\tpath = service/webui\n\turl = ../webui.git\n")
 	p.sha = p.super.Gitlink(fold, "service/webui", p.pin)
 	p.v = newVolume(t, srv)
+	p.v.root = root
+	mustDo(t, os.MkdirAll(root, 0o755))
 	if out, code := p.v.checkout(p.super.URL, fold, p.sha, "/workspace/fold"); code != 0 {
 		t.Fatalf("checkout (%d):\n%s", code, out)
 	}

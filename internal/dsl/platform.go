@@ -566,6 +566,9 @@ func Render(s PlanStep) string {
 	b.WriteString(platformScript("retry.sh"))
 	b.WriteString(platformScript("token.sh"))
 	b.WriteString(platformScript("into.sh"))
+	if s.Phase == Checkout && s.Owner == OwnerPlatform {
+		b.WriteString(platformScript("within.sh"))
+	}
 	b.WriteString("mkdir -p \"$HOME\"\n")
 	b.WriteString(storesPrologue)
 	if GitCredential(s) {
