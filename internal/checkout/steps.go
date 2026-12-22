@@ -567,11 +567,15 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return err
 	}
 	if getsToken(step) {
-		// A token of the step's own, never the service's bearer. One from an
-		// earlier ask is deleted first; the sweep deletes it if that fails.
-		if run.CredentialID != nil {
-			s.Credentials.Delete(ctx, *run.CredentialID)
+		if run.State == StepStarting && run.CredentialID != nil {
+			// An earlier ask was cut off, or its answer never came: the
+			// command it started is taken over with the token it has
+			// (qits-4732). While that cannot be read, the token stays.
+			if got, found, err := s.System.FindStep(ctx, ownerRef); err != nil || found {
+				return s.asked(ctx, w, run, got, err)
+			}
 		}
+		// A token of the step's own, never the service's bearer.
 		// Bound to the request's project and repository, and living as
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
@@ -593,10 +597,19 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
 		}
+		replaced := run.CredentialID
 		run.CredentialID = &issued.TokenID
 		if err := s.queries().SetStepCredential(ctx, store.SetStepCredentialParams{ID: run.ID, CredentialID: run.CredentialID}); err != nil {
 			return err
 		}
+		// The token of an earlier ask, which no command took, goes only now:
+		// another process that still holds that ask reads the step's token
+		// before it starts it (pipeline.try). The sweep deletes it if this
+		// fails.
+		if replaced != nil {
+			s.Credentials.Delete(ctx, *replaced)
+		}
+		l.CredentialID = issued.TokenID
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 		// The token reaches the step only as files (qits-3510): a 0400 file
 		// the runner writes, named by QITS_TOKEN_FILE, never a variable of its
@@ -628,7 +641,17 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			err = errors.New("qits-system holds a lease for " + ownerRef + " and lists none")
 		}
 	}
+	return s.asked(ctx, w, run, got, err)
+}
+
+// asked stores what qits-system answered to the ask of run's lease: got, or
+// err.
+func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, got system.Lease, err error) error {
 	switch {
+	case errors.Is(err, errReplaced):
+		// Another process asked for the step meanwhile: what it stored
+		// stands, and the next pass follows that.
+		return nil
 	case err == nil:
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
@@ -839,6 +862,10 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 		}
 		if !found {
 			return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+		}
+		// Where it runs goes with it: its end is sent there.
+		if err := s.placed(ctx, &run, l.TargetID); err != nil {
+			return true, err
 		}
 		run.LeaseID = &l.ID
 		if err := s.saveStep(ctx, run); err != nil {

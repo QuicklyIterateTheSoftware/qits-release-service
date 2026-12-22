@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -749,6 +750,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if l.Place == PlacePreparer {
 		e.MemoryMB = l.MemoryMB
 	}
+	if err := p.holdsToken(ctx, l); err != nil {
+		return out, err
+	}
 	state, err := p.t.Run(ctx, c.ID, e)
 	p.unread(c.ID, l.OwnerRef)
 	if errors.Is(err, target.ErrBusy) {
@@ -794,6 +798,51 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	p.need[c.ID][l.OwnerRef] = commandMB(l.MemoryMB)
 	p.mu.Unlock()
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
+}
+
+// errReplaced: the step was asked for anew, with another token, since this
+// process held its command.
+var errReplaced = errors.New("the step was asked for anew with another token; this ask of it is dropped")
+
+// holdsToken is nil while l's step still holds the token l was given; else
+// it forgets the command and answers errReplaced (qits-4732). During a
+// rolling deploy two processes pass in turns, and each holds what it asked
+// for in its own memory: the new one does not see a command the old one
+// holds, asks for its step anew under the same ref and deletes the first
+// token. The old one then started its command with the deleted token, and the
+// release failed at its first fetch (qworo-rr-85, 2026-12-22 13:53:27Z).
+func (p *pipeline) holdsToken(ctx context.Context, l system.StepLease) error {
+	if l.CredentialID == "" {
+		return nil
+	}
+	id, ok := stepRunID(l.OwnerRef)
+	if !ok {
+		return nil
+	}
+	run, err := p.s.queries().GetStepRun(ctx, id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && text(run.CredentialID) == l.CredentialID {
+		return nil
+	}
+	p.s.log().Info("a command this process held was asked for anew with another token; it is not started", "command", l.OwnerRef)
+	p.mu.Lock()
+	delete(p.pending, l.OwnerRef)
+	delete(p.asked, l.OwnerRef)
+	delete(p.refused, l.OwnerRef)
+	p.mu.Unlock()
+	return errReplaced
+}
+
+// stepRunID is the step run a step command's ref names.
+func stepRunID(ref string) (int64, bool) {
+	m := stepOwnerRef.FindStringSubmatch(ref)
+	if m == nil {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	return id, err == nil
 }
 
 // recover reads back, once per request container and process, the memory
@@ -1248,10 +1297,20 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 		return "", err
 	}
 	if at.of(run) == PlacePreparer {
-		if text(run.TargetID) == "" {
+		on := text(run.TargetID)
+		if on == "" && run.LeaseID == nil {
+			// Its ask was cut off before the answer was stored: the command
+			// can only run where the request's volume is (qits-4732).
+			v, err := q.GetVolume(ctx, run.RequestID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return "", err
+			}
+			on = text(v.TargetID)
+		}
+		if on == "" {
 			return "", nil
 		}
-		c, err := p.t.Preparer(ctx, text(run.TargetID))
+		c, err := p.t.Preparer(ctx, on)
 		return c.ID, err
 	}
 	row, err := q.LiveContainer(ctx, run.RequestID)
@@ -1265,8 +1324,17 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 }
 
 // FindStep finds a held command by its owner ref, or a live IMAGE_BUILD lease.
+// A step's command that neither started nor waits in this process is not
+// found: Step answers one that may have been held before a restart as
+// waiting while its container is not up.
 func (p *pipeline) FindStep(ctx context.Context, ownerRef string) (system.Lease, bool, error) {
 	l, found, err := p.Step(ctx, ownerRef)
+	if found && err == nil && !commandRan(l) && stepOwnerRef.MatchString(ownerRef) {
+		p.mu.Lock()
+		_, found = p.pending[ownerRef]
+		p.mu.Unlock()
+		return l, found, nil
+	}
 	if found || err != nil {
 		return l, found, err
 	}
@@ -1303,7 +1371,11 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	p.mu.Unlock()
 	if held {
 		out, err := p.try(ctx, l)
-		return out, true, err
+		if !errors.Is(err, errReplaced) {
+			return out, true, err
+		}
+		// Its step's newer ask may have started it: it is looked for as
+		// any command this process does not hold.
 	}
 	cid, err := p.where(ctx, ref)
 	if err != nil || cid == "" {

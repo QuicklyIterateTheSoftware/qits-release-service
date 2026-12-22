@@ -60,6 +60,13 @@ func (s *Server) Bind(token, project, name string) {
 	s.bound[token] = project + "/" + name
 }
 
+// Unbind admits a bound token no more, as the githost refuses a deleted one.
+func (s *Server) Unbind(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.bound, token)
+}
+
 // Unavailable makes the next n requests answer 503, as a githost does while
 // it is redeployed.
 func (s *Server) Unavailable(n int) {
