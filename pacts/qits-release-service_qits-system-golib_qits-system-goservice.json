@@ -2445,7 +2445,9 @@
         "body": {
           "content": [
             {
+              "connected": true,
               "id": "00000000-0000-4000-8000-000000000001",
+              "quarantined": false,
               "releaseMemory": {
                 "requestsFree": 1
               }
@@ -2471,12 +2473,28 @@
                 }
               ]
             },
+            "$[*].connected": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$[*].id": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].quarantined": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
