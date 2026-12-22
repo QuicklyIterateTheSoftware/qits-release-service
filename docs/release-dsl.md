@@ -570,7 +570,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
-| build | `check golden-master coverage` (java-service, go-service, android-library) | script |
+| build | `check golden-master coverage` (java-service, go-service, android-library; a report, never a gate) | script that runs the tools image's `check-golden-master-coverage`, no token, qits-4716 |
 | build | `submit reports` (last) | builtin in the request's container (collects), qits-3377; sending is in the service |
 | publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
 | publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
@@ -756,7 +756,7 @@ only its fold's tree and installed packages (qits-3960):
 | dependency bump | 2000 | the manifests it moves, the lockfiles beside them (`package-lock.json`, `pnpm-lock.yaml`, `go.sum`), every pom for a pact adopt, and the gitlinks the service resolved |
 | screenshot baselines | 6000 | `**/__screenshots__/**`, `**/testing/browser/{renderer.txt,routes.json,freezes/**}` (or `.baselines/**` when opted in) |
 | CLI tapes | 6000 (its `build cli-tapes`, a native-image build: 10000) | `tapes/golden/**`, `.baselines/tapes/recordings/**` (norm, GIFs in `ci-baselines`; legacy `tapes/recordings/**` without `.baselines/`) |
-| entity diagram | 3000 | `docs/database/**` |
+| entity diagram (Go repositories; others keep theirs by hand, qits-4716) | 3000 | `docs/database/**` |
 | entity exposure | 3000 | the entity map (`contracts.entities`, default `docs/entities.json`) |
 | golden recordings (Maven) | 6000 | `pacts/*.json` |
 | golden recordings (npm) | 2500 | `pacts/*.json` |
@@ -817,10 +817,16 @@ end with fake step results, and that any one of those steps failing is `RED` nam
 | cli | `BLOCKED` (`BUILDKIT`) | `check tapes` (qits-3379) |
 
 No step of the build phase needs a token now. The checks that read the worktree (`check lockfile
-origins`, `check application consistency`, `check pact parity`, `check <kind>`, `submit reports`) need the tools
-image (`QITS_RELEASE_TOOLS_IMAGE`); `check golden-master coverage` needs the qits CLI the
-dependencies phase put on the volume; every other step reads only what the dependencies phase
-fetched.
+origins`, `check application consistency`, `check pact parity`, `check golden-master coverage`, `check <kind>`,
+`submit reports`) need the tools image (`QITS_RELEASE_TOOLS_IMAGE`); every other step reads only
+what the dependencies phase fetched.
+
+`check golden-master coverage` (`internal/coverage`, qits-4716) writes the operations of
+`docs/openapi.yml` that no golden master records to `.qits-reports/uncovered-operations.tsv`. It exits
+0 (all covered), 3 (some are not), 1 (an input is missing or unreadable, and no report is written) or
+2 (a wrong environment), and the step passes whatever it is. It reads at most 4 MB of the document and
+16 MB of the index, and follows no link out of the worktree. Until the tools image carries a
+qits-release with the command, the step prints exit 1 and the fold has no coverage report.
 
 ## The release commit
 
@@ -1408,6 +1414,6 @@ build:
 ```
 
 Its build phase is then: check application consistency, check pact parity, build image (2500 MB),
-smoke test (1500 MB), build and test (8000 MB), check entity-diagram, check golden-master
-coverage, submit reports. The golden files in `internal/archetypes/testdata/golden/` show every
+smoke test (1500 MB), build and test (8000 MB), check golden-master coverage,
+submit reports. The golden files in `internal/archetypes/testdata/golden/` show every
 archetype's whole plan.

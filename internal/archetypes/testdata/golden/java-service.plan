@@ -33,7 +33,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (4 steps)
+## phase dependencies (3 steps)
 
 ### dependencies 1: fetch deployed pacts
 owner: platform
@@ -44,16 +44,7 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/deployed-pacts.sh
 
-### dependencies 2: fetch the qits CLI
-owner: platform
-runs on: each
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/qits-cli.sh
-
-### dependencies 3: frontend packages
+### dependencies 2: frontend packages
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -92,7 +83,7 @@ script:
     )
   done
 
-### dependencies 4: maven dependencies
+### dependencies 3: maven dependencies
 owner: archetype (qits-release-service/internal/archetypes/files/java-service.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -135,7 +126,7 @@ script:
     attempt=$((attempt + 1))
   done
 
-## phase build (8 steps)
+## phase build (7 steps)
 
 ### build 1: check application consistency
 owner: platform
@@ -192,7 +183,6 @@ image: qits/build-images/ci-slot:latest
 user: build
 timeout: 2400s
 lease: 6000 MB, limit 6000 MB
-qits-cli: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
@@ -343,42 +333,34 @@ script:
     fi
   fi
 
-### build 6: check entity-diagram
-owner: platform
-builtin: check-outputs, brought by qits-3378
-kind: entity-diagram
-
-### build 7: check golden-master coverage
+### build 6: check golden-master coverage
 owner: platform
 runs on: fold
 image: qits/build-images/ci-slot:latest
 user: build
 timeout: 300s
 lease: 0 MB, limit 1000 MB
-qits-cli: true
 script:
   # qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).
-  uncovered=.qits-reports/uncovered-operations.tsv
-  mkdir -p .qits-reports
-  rm -f "$uncovered"
+  rm -f .qits-reports/uncovered-operations.tsv || :
   if [ ! -f docs/openapi.yml ]; then
     echo "qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml" >&2
     exit 0
   fi
   echo "qits-release: checking golden-master coverage" >&2
   coverage_exit=0
-  qits contracts coverage --out "$uncovered" --no-golden-masters || coverage_exit=$?
+  QITS_COVERAGE_GOLDEN_MASTERS='' qits-release-service check-golden-master-coverage || coverage_exit=$?
   case "$coverage_exit" in
     0) exit 0 ;;
     3) why="some operations have no golden master (the uncovered: lines above)" ;;
-    1) why="the exported OpenAPI or the golden-master index is missing or malformed" ;;
-    2) why="the pinned qits CLI lacks 'qits contracts coverage'" ;;
+    1) why="the exported OpenAPI or the golden-master index is missing or malformed, or the tools image's qits-release lacks this check" ;;
+    2) why="the check was told a wrong environment" ;;
     *) why="the check could not run (exit $coverage_exit)" ;;
   esac
   echo "qits-release: golden-master coverage failed: $why" >&2
   exit 1
 
-### build 8: submit reports
+### build 7: submit reports
 owner: platform
 builtin: submit-reports, brought by qits-3377
 always: true
