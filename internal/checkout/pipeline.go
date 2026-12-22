@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -131,9 +132,9 @@ func commandMB(mb int) int {
 // the checkout runs (qits-3950). A failure is only logged: the first
 // container step makes it again.
 //
-// It answers errWaitMove while the request moves (qits-4037): a request
-// that resumes onto a node that is full again runs nothing there, not its
-// checkout either.
+// It answers errWaitMove while the request moves, and errWaitPlace while it
+// waits for a place (qits-4037, qits-4373): a request that resumes onto a
+// node that is full again runs nothing there, not its checkout either.
 func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 	if l.WorkKey == "" {
 		return nil
@@ -148,7 +149,7 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 	}
 	_, err = p.container(ctx, l)
 	switch {
-	case errors.Is(err, errWaitMove):
+	case errors.Is(err, errWaitMove), errors.Is(err, errWaitPlace):
 		return err
 	case err != nil && !errors.Is(err, errWaitContainer):
 		p.s.log().Warn("a request's container could not be made ahead of its steps", "work key", l.WorkKey, "error", err)
@@ -218,6 +219,12 @@ func credentialInContainer(l system.StepLease) error {
 // container answers the request's live container for l, made when there
 // is none. One with another image waits for that one to end.
 func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Container, error) {
+	return p.containerFor(ctx, l, false)
+}
+
+// containerFor is container. replaces says that the request's container was
+// ended just now for this one: the request keeps its place.
+func (p *pipeline) containerFor(ctx context.Context, l system.StepLease, replaces bool) (target.Container, error) {
 	q := p.s.queries()
 	v, err := q.GetVolumeByWorkKey(ctx, l.WorkKey)
 	if err != nil {
@@ -233,12 +240,21 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		// It moves: no new container on the node it leaves (qits-4037).
 		return target.Container{}, errWaitMove
 	case errors.Is(err, pgx.ErrNoRows):
-		n, err := q.CountContainers(ctx, v.RequestID)
-		if err != nil {
-			return target.Container{}, err
+		insert := func() (store.ReleaseContainer, error) {
+			n, err := q.CountContainers(ctx, v.RequestID)
+			if err != nil {
+				return store.ReleaseContainer{}, err
+			}
+			return q.InsertContainer(ctx, store.InsertContainerParams{RequestID: v.RequestID,
+				OwnerRef: fmt.Sprintf("%s-c%d", l.WorkKey, n+1), Image: l.Image, FoldGeneration: gen, CreatedAt: p.s.now()})
 		}
-		if row, err = q.InsertContainer(ctx, store.InsertContainerParams{RequestID: v.RequestID,
-			OwnerRef: fmt.Sprintf("%s-c%d", l.WorkKey, n+1), Image: l.Image, FoldGeneration: gen, CreatedAt: p.s.now()}); err != nil {
+		if !replaces {
+			// It asks for one only when a place is free for it (qits-4373).
+			if err := p.placeAgain(ctx, v, insert); err != nil {
+				return target.Container{}, err
+			}
+		}
+		if row, err = insert(); err != nil {
 			return target.Container{}, err
 		}
 	case err != nil:
@@ -279,7 +295,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 		if err != nil {
 			return target.Container{}, err
 		}
-		return p.container(ctx, l)
+		return p.containerFor(ctx, l, true)
 	}
 	if row.ContainerID == nil {
 		// A new container waits while the preparer of its target waits to
@@ -367,24 +383,106 @@ var errWaitContainer = errors.New("the request's container runs another image; t
 // for a free place (qits-4037).
 var errWaitMove = errors.New("its node holds as many requests as it builds at once; the request moves to a node with a free place, or waits in the queue for one")
 
+// errWaitPlace: no node has a free place for the request that resumed on a
+// full one (qits-4373). It keeps its volume, and what is prepared there, and
+// waits in the queue at its place (placeLeft) until its own node or another
+// one has a place.
+var errWaitPlace = errors.New("its node holds as many requests as it builds at once, and no other node has a free place; the request keeps its volume and waits in the queue for the first place")
+
+// nodeFull is the detail of a container qits-system refused because its
+// node is full.
+const nodeFull = "its node holds as many requests as it builds at once"
+
 // resumeElsewhere answers a request that resumed (its container ended for
 // an approval or the idle cap, so it counted on no node) onto a node that is full again
 // (qits-4037): qits-system refused its container there. It never runs over
 // the node's bound: it moves to a node with a free place, by the rule
-// every move keeps (qits-4022, the moves on their way counted), and with
-// none it is moved to no node named, so its volume is purged and held
-// again without one: it waits unprovisioned in the queue at its place
-// (priority, then when it was first held) until the next free place.
+// every move keeps (qits-4022, the moves on their way counted). With none it
+// does not begin to move (qits-4373): it counts on no node, so it keeps its
+// volume and waits for the first place, its own node's too (errWaitPlace).
+// Before, its volume was purged with nowhere to go, and the request came
+// back to the same node to prepare everything again (qrels-rr-250,
+// 2026-12-21 23:59Z; 15 of 35 such moves in the five days before).
 func (p *pipeline) resumeElsewhere(ctx context.Context, v store.ReleaseVolume, row store.ReleaseContainer) error {
 	q := p.s.queries()
-	why := "its node holds as many requests as it builds at once"
-	if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: &why, UpdatedAt: p.s.now()}); err != nil {
+	if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr(nodeFull), UpdatedAt: p.s.now()}); err != nil {
 		return err
 	}
-	if err := p.moveOff(ctx, v); err != nil {
+	ahead, err := p.s.waitAhead(ctx, v)
+	if err != nil {
+		return err
+	}
+	rooms, free, err := p.s.placesFor(ctx, v, ahead)
+	if err != nil {
+		return err
+	}
+	return p.moveOrWait(ctx, v, rooms, free)
+}
+
+// moveOrWait asks the request to move to a node with a free place, and
+// answers errWaitMove; with none it answers errWaitPlace.
+func (p *pipeline) moveOrWait(ctx context.Context, v store.ReleaseVolume, rooms []system.Room, free map[string]int) error {
+	to := p.freePlace(ctx, v, rooms, free)
+	if to == nil {
+		return errWaitPlace
+	}
+	if err := p.askMove(ctx, v, to); err != nil {
 		return err
 	}
 	return errWaitMove
+}
+
+// placeAgain is nil when the request may ask for a container on its node:
+// it counts there still, or a place there is free for it (placesFor); else
+// it moves or waits (moveOrWait). qits-system keeps the node's bound itself,
+// and may count a container that still ends, so one never refused asks it
+// when the node is full. What qits-system cannot know is that a free place is
+// kept for another: then the request is refused here, with a container that
+// ends at once (insert), as it is when qits-system refuses it, so the store
+// says that it waits (ListPlaceWaiters).
+func (p *pipeline) placeAgain(ctx context.Context, v store.ReleaseVolume, insert func() (store.ReleaseContainer, error)) error {
+	if p.s.System == nil || v.TargetID == nil {
+		return nil
+	}
+	if counts, err := p.s.countsOnNode(ctx, v, false); err != nil || counts {
+		return err
+	}
+	refused, err := p.s.refusedFull(ctx, v)
+	if err != nil {
+		return err
+	}
+	ahead, err := p.s.waitAhead(ctx, v)
+	if err != nil {
+		return err
+	}
+	rooms, free, err := p.s.placesFor(ctx, v, ahead)
+	if err != nil {
+		return err
+	}
+	own := *v.TargetID
+	open := slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == own && r.RequestsFree > 0 })
+	switch {
+	case free[own] > 0, !refused && !open:
+		return nil
+	case !refused:
+		row, err := insert()
+		if err != nil {
+			return err
+		}
+		return p.resumeElsewhere(ctx, v, row)
+	}
+	return p.moveOrWait(ctx, v, rooms, free)
+}
+
+// refusedFull says whether the request's newest container was refused
+// because the node that holds v is full. One refused before v was held was
+// refused on another node: the request moved since.
+func (s *Service) refusedFull(ctx context.Context, v store.ReleaseVolume) (bool, error) {
+	cs, err := s.queries().ListContainersOfRequest(ctx, v.RequestID)
+	if err != nil || len(cs) == 0 {
+		return false, err
+	}
+	return text(cs[0].Detail) == nodeFull && (v.HeldAt == nil || cs[0].CreatedAt.After(*v.HeldAt)), nil
 }
 
 // moveOff asks the request to move off its node: to a node with a
@@ -392,24 +490,37 @@ func (p *pipeline) resumeElsewhere(ctx context.Context, v store.ReleaseVolume, r
 // way counted), or with none to no node named, so its volume is purged
 // and held again without one and it waits in the queue at its place.
 func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
-	q := p.s.queries()
-	var to *string
-	if p.s.System != nil && v.TargetID != nil {
-		rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
-		if err != nil {
-			return err
-		}
-		// qits-4173: only a node that reports what release.yml requires; a
-		// plan not read names none, and qits-system places it by its
-		// requires when it is held again.
-		requires, err := p.s.requiresOf(ctx, v.RequestID)
-		if err == nil {
-			if best, ok := mostRoomFor(rooms, *v.TargetID, 1, requires, func(id string) bool { return free[id] > 0 }); ok {
-				to = &best.TargetID
-			}
-		}
+	if p.s.System == nil || v.TargetID == nil {
+		return p.askMove(ctx, v, nil)
 	}
-	if err := q.AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: v.RequestID, MoveAskedAt: ptr(p.s.now()), MoveTo: to}); err != nil {
+	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
+	if err != nil {
+		return err
+	}
+	return p.askMove(ctx, v, p.freePlace(ctx, v, rooms, free))
+}
+
+// freePlace is the node other than v's own with a free place and the most
+// room; nil when none has one.
+func (p *pipeline) freePlace(ctx context.Context, v store.ReleaseVolume, rooms []system.Room, free map[string]int) *string {
+	// qits-4173: only a node that reports what release.yml requires; a
+	// plan not read names none, and qits-system places it by its
+	// requires when it is held again.
+	requires, err := p.s.requiresOf(ctx, v.RequestID)
+	if err != nil {
+		return nil
+	}
+	best, ok := mostRoomFor(rooms, *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
+	if !ok {
+		return nil
+	}
+	return &best.TargetID
+}
+
+// askMove stores that the request is asked to move to to; volumesMove
+// makes the move.
+func (p *pipeline) askMove(ctx context.Context, v store.ReleaseVolume, to *string) error {
+	if err := p.s.queries().AskVolumeMove(ctx, store.AskVolumeMoveParams{RequestID: v.RequestID, MoveAskedAt: ptr(p.s.now()), MoveTo: to}); err != nil {
 		return err
 	}
 	p.s.log().Info("a request moves off its node", "workKey", v.WorkKey, "from", text(v.TargetID), "to", text(to))
@@ -482,7 +593,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	} else {
 		c, err = p.container(ctx, l)
 	}
-	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) || errors.Is(err, errWaitMove) {
+	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) || errors.Is(err, errWaitMove) || errors.Is(err, errWaitPlace) {
 		out.Detail = err.Error()
 		return out, nil
 	}

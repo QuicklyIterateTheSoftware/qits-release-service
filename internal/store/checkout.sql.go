@@ -1719,6 +1719,59 @@ func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ListPi
 	return items, nil
 }
 
+const listPlaceWaiters = `-- name: ListPlaceWaiters :many
+select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force from release_volume v
+join release_container c on c.request_id = v.request_id
+where v.state = 'HELD' and v.target_id is not null and v.move_asked_at is null
+  and c.state = 'ENDED' and c.detail = $1::text and (v.held_at is null or c.created_at > v.held_at)
+  and not exists (select 1 from release_container l where l.request_id = c.request_id and l.id > c.id)
+  and (exists (select 1 from release_step_run s where s.request_id = v.request_id
+         and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+    or exists (select 1 from release_image_build b where b.request_id = v.request_id and b.state = 'BUILDING'))
+order by v.created_at, v.request_id
+`
+
+// The requests that wait for a place on a node while they keep their volume
+// (qits-4373), the one that opened first first: their newest container was
+// refused since the volume was held, because its node was full (full_detail,
+// what it ended with), and a step or an image build is left to run.
+func (q *Queries) ListPlaceWaiters(ctx context.Context, fullDetail string) ([]ReleaseVolume, error) {
+	rows, err := q.db.Query(ctx, listPlaceWaiters, fullDetail)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseVolume
+	for rows.Next() {
+		var i ReleaseVolume
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.WorkKey,
+			&i.State,
+			&i.TargetID,
+			&i.VolumeName,
+			&i.SyncedSha,
+			&i.Attempts,
+			&i.Detail,
+			&i.DueAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.HeldAt,
+			&i.MoveTo,
+			&i.MoveAskedAt,
+			&i.MovedAt,
+			&i.MoveForce,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStalePlanFailures = `-- name: ListStalePlanFailures :many
 select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id, r.memory_declared_mb, r.memory_retries, r.failures, r.borrow_retries, r.memory_probe from release_step_run r
 join release_worktree w on w.id = r.worktree_id and w.generation = r.generation

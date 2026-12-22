@@ -36,7 +36,9 @@ import (
 //     where it is. The platform's steps (the checkout, its checks and
 //     fetches) are the move's own cost;
 //   - its waiting step waited MoveWait, timed from when that step began to
-//     wait, plus what the platform's steps the move runs again took;
+//     wait, plus what the preparation the move runs again took: the
+//     platform's steps, and what a done worktree checked out and fetched
+//     on the volume, which the next one would find there (qits-4373);
 //   - the node has room, by qits-system's own count (GET /targets/capacity,
 //     which counts keeps and waiting growths since qits-3977), for the
 //     waiting step and for the largest command the move runs again first;
@@ -47,6 +49,29 @@ import (
 //   - it moved no sooner than MoveEvery before, so it never goes back and
 //     forth.
 //
+// Who may take a node's free place, in this order (qits-4373). qits-system
+// counts a request on its node only once its volume is held there, or while
+// its container is alive, so this service, which asks for every volume and
+// container, keeps the places of the first two:
+//
+//  1. a request on its way there (placesFree): its old volume is being
+//     purged, or will be in the next pass. For at most placeHold after the
+//     move began. A move that still waits for its step to end keeps none, nor
+//     does one with force before it began: it goes past the bound;
+//  2. a request that waits for a place on its own volume (errWaitPlace,
+//     ListPlaceWaiters), by the queue's order: priority, then when it
+//     opened. It is kept one place it can use: on its own node, else on one
+//     that reports what its release.yml requires. For at most placeHold after
+//     such a place was free and it did not take it (placeOffers);
+//  3. a request that resumes on its node and counts there no longer
+//     (placeAgain), and one that holds no volume yet (placeLeft), each
+//     behind the requests of 2 that come before it in the queue.
+//
+// A request that has a place and moves for memory, or on command, goes only
+// behind 1: it gives a place back for the one it takes. So a place is kept
+// from a request that could use it for at most placeHold by a move, and
+// placeHold more by those that wait.
+//
 // Every move goes only to a node with a free place, a move on command too.
 // qits-system holds to that bound as well: a hold that names a node at its
 // bound is refused, and the request is held without a node, so it waits
@@ -56,8 +81,24 @@ import (
 
 // MoveWait is how long a request's step waits for memory or a builder on
 // its node, with no step running, before the request moves by itself; the
-// time its checkout took is added (moveCost.redo).
+// time its preparation took is added (moveCost.redo).
+//
+// It is what a move itself costs, so a request waits as long as the move
+// would take before it moves: from 2026-12-17 to 22, 40 moves of a request
+// by itself that kept their node took a median of 61 s from the decision to
+// the first step there (qits-4373).
 const MoveWait = time.Minute
+
+// placeHold is how long a place is kept for a request that does not take
+// it: a move takes a minute (MoveWait), and past five something is stuck
+// that must not hold up others (qits-4373).
+const placeHold = 5 * time.Minute
+
+// movePatience is how long a move asks a node that is full, or whose CPUs
+// are busy, before qits-system places the request instead (qits-4373). A
+// node's CPUs are busy for moments at a time, and the move already gave up
+// its old volume for this node.
+const movePatience = 90 * time.Second
 
 // MoveEvery is the least time between two moves of a request by itself.
 const MoveEvery = 5 * time.Minute
@@ -144,6 +185,9 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 				return Relocation{}, err
 			}
 			for _, r := range rooms {
+				if r.TargetID == to && r.Away != "" && !force {
+					return Relocation{}, fmt.Errorf("%w: %s takes no request now: %s", ErrNotMovable, nameOf(byID, to), r.Away)
+				}
 				if r.TargetID == to && !r.Reports(requires) {
 					return Relocation{}, fmt.Errorf("%w: %s does not report %s, which .config/qits/release.yml requires",
 						ErrNotMovable, nameOf(byID, to), strings.Join(requires, ", "))
@@ -165,7 +209,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if err != nil {
 			return Relocation{}, err
 		}
-		best, ok := mostRoomFor(rooms, *v.TargetID, 1, requires, func(id string) bool { return free[id] > 0 })
+		best, ok := mostRoomFor(rooms, *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
 		if !ok {
 			return Relocation{}, ErrNoRoom
 		}
@@ -275,17 +319,215 @@ func (s *Service) placesFree(ctx context.Context, rooms []system.Room, except st
 		return nil, err
 	}
 	for _, v := range moving {
-		if v.MoveTo != nil && v.RequestID != except {
+		if v.MoveTo == nil || v.RequestID == except {
+			continue
+		}
+		keeps, err := s.keepsPlace(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if keeps {
 			free[*v.MoveTo]--
 		}
 	}
 	return free, nil
 }
 
+// keepsPlace says whether the place v moves to is kept for it: while its old
+// volume goes, for placeHold; and before that only when the next pass
+// begins the move.
+func (s *Service) keepsPlace(ctx context.Context, v store.ReleaseVolume) (bool, error) {
+	if v.State != VolumeHeld {
+		began := moveBegan(v)
+		return began != nil && s.now().Sub(*began) < placeHold, nil
+	}
+	if v.MoveForce {
+		return false, nil
+	}
+	live, err := s.queries().ListLiveStepsOfRequest(ctx, v.RequestID)
+	return runningStep(live) == nil, err
+}
+
+// moveBegan is when the move v is on began, nil when it is on none: held
+// since its last move, its volume goes for another reason (holdAnew, lost).
+func moveBegan(v store.ReleaseVolume) *time.Time {
+	if v.State != VolumeCommissioning || v.MovedAt == nil || v.HeldAt != nil && v.MovedAt.Before(*v.HeldAt) {
+		return nil
+	}
+	return v.MovedAt
+}
+
+// placesFor is what each node has free for v (qits-4373): placesFree, less
+// one place for each request that waits ahead of v (waitAhead).
+func (s *Service) placesFor(ctx context.Context, v store.ReleaseVolume, ahead []store.ReleaseVolume) ([]system.Room, map[string]int, error) {
+	rooms, free, err := s.roomsAndPlaces(ctx, v.RequestID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, w := range ahead {
+		if on := s.placeOf(ctx, w, rooms, free); on != "" {
+			free[on]--
+		}
+	}
+	return rooms, free, nil
+}
+
+// placeOf is the node whose free place the waiting request w takes: its own,
+// else the one it would move to; "" when it can use none. While what it
+// requires cannot be read, only its own node is sure to do.
+func (s *Service) placeOf(ctx context.Context, w store.ReleaseVolume, rooms []system.Room, free map[string]int) string {
+	own := text(w.TargetID)
+	requires, err := s.requiresOf(ctx, w.RequestID)
+	if free[own] > 0 && (err != nil || slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == own && r.Reports(requires) })) {
+		return own
+	}
+	if err != nil {
+		return ""
+	}
+	best, _ := mostRoomFor(rooms, own, 0, requires, func(id string) bool { return free[id] > 0 })
+	return best.TargetID
+}
+
+// placeLeft says where v, which names no node, may be held (qits-4373), so
+// that it takes no place kept for another request. to is "" when
+// qits-system's own choice cannot take one; full says no other place is left.
+func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires []string) (to string, full bool, err error) {
+	moving, err := s.queries().ListMovingVolumes(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	ahead, err := s.waitAhead(ctx, v)
+	if err != nil {
+		return "", false, err
+	}
+	if len(moving) == 0 && len(ahead) == 0 {
+		return "", false, nil
+	}
+	rooms, free, err := s.placesFor(ctx, v, ahead)
+	if err != nil {
+		// qits-system does not answer; it will not answer the hold either.
+		s.log().Warn("the nodes' room could not be read before a hold", "workKey", v.WorkKey, "error", err)
+		return "", false, nil
+	}
+	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.RequestsFree > 0 && free[r.TargetID] <= 0 }) {
+		return "", false, nil
+	}
+	if best, ok := mostRoomFor(rooms, "", 0, requires, func(id string) bool { return free[id] > 0 }); ok {
+		return best.TargetID, false, nil
+	}
+	// With no node that reports what it requires, qits-system says so.
+	return "", slices.ContainsFunc(rooms, func(r system.Room) bool { return r.Reports(requires) }), nil
+}
+
+// waitAhead is the held volumes of the requests that wait for a place
+// (ListPlaceWaiters) and come before v in the queue: a higher priority, or
+// the same and opened earlier, as volumes orders them. One that passed up a
+// free place for placeHold is left out.
+func (s *Service) waitAhead(ctx context.Context, v store.ReleaseVolume) ([]store.ReleaseVolume, error) {
+	waiters, err := s.queries().ListPlaceWaiters(ctx, nodeFull)
+	if err != nil || len(waiters) == 0 {
+		return nil, err
+	}
+	mine, err := s.rank(ctx, v.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	type waiter struct {
+		v    store.ReleaseVolume
+		rank int
+	}
+	var ahead []waiter
+	for _, w := range waiters {
+		if w.RequestID == v.RequestID || s.passedUp(w) {
+			continue
+		}
+		its, err := s.rank(ctx, w.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		if its > mine || its == mine && w.CreatedAt.Before(v.CreatedAt) {
+			ahead = append(ahead, waiter{w, its})
+		}
+	}
+	// The query's order, when they opened, is kept within a priority.
+	slices.SortStableFunc(ahead, func(a, b waiter) int { return b.rank - a.rank })
+	out := make([]store.ReleaseVolume, len(ahead))
+	for i, w := range ahead {
+		out[i] = w.v
+	}
+	return out, nil
+}
+
+// placeOffer is since when a waiting request could take a free place, and
+// whether it was logged that it did not.
+type placeOffer struct {
+	since time.Time
+	late  bool
+}
+
+// passedUp says whether the waiting request w could take a free place for
+// placeHold and did not. The first time it is logged.
+func (s *Service) passedUp(w store.ReleaseVolume) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, ok := s.offers[w.RequestID]
+	if !ok || s.now().Sub(o.since) < placeHold {
+		return false
+	}
+	if !o.late {
+		o.late = true
+		s.offers[w.RequestID] = o
+		s.log().Warn("a request does not take the place kept for it; others may take it now", "workKey", w.WorkKey, "since", o.since)
+	}
+	return true
+}
+
+// placeOffers records, after a pass's steps asked for their containers,
+// which waiting requests have a free place they could take, whoever else
+// waits: one that keeps passing it up (its step waits for something else,
+// or qits-system refuses it all the same) loses its turn after placeHold.
+// It lives in this process only: a new one gives it placeHold again.
+func (s *Service) placeOffers(ctx context.Context, rooms func() ([]system.Room, error)) error {
+	waiters, err := s.queries().ListPlaceWaiters(ctx, nodeFull)
+	if err != nil {
+		return err
+	}
+	offers := map[string]placeOffer{}
+	if len(waiters) > 0 {
+		r, err := rooms()
+		if err != nil {
+			// qits-system does not answer: nothing is known to be free.
+			return nil
+		}
+		free, err := s.placesFree(ctx, r, "")
+		if err != nil {
+			return err
+		}
+		for _, w := range waiters {
+			if s.placeOf(ctx, w, r, free) == "" {
+				continue
+			}
+			s.mu.Lock()
+			o, ok := s.offers[w.RequestID]
+			s.mu.Unlock()
+			if !ok {
+				o.since = s.now()
+			}
+			offers[w.RequestID] = o
+		}
+	}
+	s.mu.Lock()
+	s.offers = offers
+	s.mu.Unlock()
+	return nil
+}
+
 // mostRoomFor is the target other than from with the most room, at least
 // needMB, among the targets that report every capability of requires
 // (release.yml's requires:, qits-4173) and fits takes; false when none has
-// that much.
+// that much. With needMB 0 a node that grants no memory just now does too,
+// after every one that does: a request waits there for memory, as
+// qits-system would place it (qits-4373).
 func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string, fits func(targetID string) bool) (system.Room, bool) {
 	var best system.Room
 	found := false
@@ -326,8 +568,9 @@ type moveCost struct {
 	// is on the volume the move purges, so the move would run it again.
 	// "" when there is none.
 	kept string
-	// redo is what the platform's steps the move runs again took: the
-	// checkout and the platform's checks and fetches.
+	// redo is what the preparation the move runs again took: the checkout
+	// and the platform's checks and fetches, and the checkout and the
+	// dependencies of the done worktree that took longest on this volume.
 	redo time.Duration
 	// needMB is the most release memory one of those commands, or a
 	// checkout command still to run, holds while it runs: what the new
@@ -337,8 +580,9 @@ type moveCost struct {
 
 // moveCost reads what a move by itself would throw away and run again:
 // the steps of the current move of every worktree that is not done, the
-// worktrees moveAnew checks out again. A done worktree keeps its verdict
-// and loses nothing. A step skipped did no work here; one that failed or
+// worktrees moveAnew checks out again. A done worktree keeps its verdict;
+// what it fetched on the volume (the git store, the packages) goes, and the
+// worktree that waits fetches it again (qits-4373). A step skipped did no work here; one that failed or
 // was superseded left nothing that counts.
 //
 // The platform's steps (the checkout, the platform's checks and fetches)
@@ -350,14 +594,31 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 	if err != nil {
 		return moveCost{}, err
 	}
+	heldAt, err := s.heldSince(ctx, requestID)
+	if err != nil {
+		return moveCost{}, err
+	}
 	var out moveCost
+	var prepared time.Duration
 	for _, w := range worktrees {
-		if w.State == Left || w.State == Ready || w.State == Failed || w.State == Lent || w.WantedSha == nil {
+		if w.State == Left || w.State == Lent || w.WantedSha == nil {
 			continue
 		}
 		runs, err := q.ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
 		if err != nil {
 			return moveCost{}, err
+		}
+		if w.State == Ready || w.State == Failed {
+			var took time.Duration
+			for _, run := range runs {
+				if prepares := run.Phase == string(dsl.Checkout) || run.Phase == string(dsl.Dependencies); !prepares || run.State != StepSucceeded ||
+					run.StartedAt == nil || run.FinishedAt == nil || heldAt != nil && run.StartedAt.Before(*heldAt) {
+					continue
+				}
+				took += max(0, run.FinishedAt.Sub(*run.StartedAt))
+			}
+			prepared = max(prepared, took)
+			continue
 		}
 		for _, run := range runs {
 			// A step a release kept from its fold (qits-4251) passed there:
@@ -375,6 +636,7 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 			}
 		}
 	}
+	out.redo += prepared
 	return out, nil
 }
 
@@ -417,6 +679,9 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.placeOffers(ctx, func() ([]system.Room, error) { return room(false) }); err != nil {
+		return err
+	}
 	// free is how many more requests each node takes, read with the first
 	// room read and counted off as requests move there in this pass.
 	var free map[string]int
@@ -432,7 +697,11 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				// Asked with force: it moves once its step ended.
 				continue
 			}
-			if err := s.moveTo(ctx, v, text(v.MoveTo), v.MoveForce, "moved on command"); err != nil {
+			why := "moved on command"
+			if refused, err := s.refusedFull(ctx, v); err == nil && refused {
+				why = nodeFull
+			}
+			if err := s.moveTo(ctx, v, text(v.MoveTo), v.MoveForce, why); err != nil {
 				if err := failed.add(ctx, "the move of request "+v.RequestID, err); err != nil {
 					return err
 				}
@@ -602,6 +871,7 @@ func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target stri
 	}
 	v.MoveTo, v.MoveForce = to, force
 	s.waited(v.RequestID, 0)
+	s.refusedSince(v.RequestID, false)
 	s.log().Info("a request moves to a node with room", "workKey", v.WorkKey, "from", text(v.TargetID), "to", target, "why", why)
 	return s.moveAnew(ctx, v, moveNote+why)
 }
@@ -717,7 +987,7 @@ func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byR
 		// qits-4173: a plan not read names no node; qits-system places
 		// it by what it requires when it is held again.
 		if requires, err := s.requiresOf(ctx, c.v.RequestID); err == nil {
-			if best, ok := mostRoomFor(rooms, from, 1, requires, func(id string) bool { return free[id] > 0 }); ok {
+			if best, ok := mostRoomFor(rooms, from, 0, requires, func(id string) bool { return free[id] > 0 }); ok {
 				to = best.TargetID
 			}
 		}

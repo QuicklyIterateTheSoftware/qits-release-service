@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // notReadyWait starts the detail of a command the target refuses for now
@@ -25,6 +26,21 @@ const volumePatience = 5 * time.Minute
 
 // anewNote is the volume's detail while it is held anew.
 const anewNote = "The preparer could not reach the request's volume; the old volume is purged and a new one is held."
+
+// purgeRetry is how soon a volume that qits-system still ends or purges is
+// asked after again (qits-4373). A container ends and a runner purges within
+// seconds to a minute. Backed off as a failure is (10 s, doubled each time),
+// the ask found the volume gone minutes late, and meanwhile the node the
+// request moves to filled up: qlana-rr-101 on 2026-12-22 waited 70 s, then
+// 80 s more.
+const purgeRetry = 5 * time.Second
+
+// purgeRetryLate is how soon it is asked after once the move is late
+// (placeHold).
+const purgeRetryLate = 30 * time.Second
+
+// purgedNote is the volume's detail once the old volume's purge is asked for.
+const purgedNote = "The old volume is purged; a new one is held once it is gone."
 
 // volumesAnew holds anew the volume of every request whose preparer commands
 // the target refused for volumePatience (qits-3956).
@@ -188,10 +204,45 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 		detail := "Waiting to end the request's leases before its volume is held anew; they are ended again."
 		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
-	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
+	err = s.System.ReleaseVolume(ctx, v.WorkKey)
+	if system.InUse(err) {
+		// Its container still ends.
+		return false, s.waitPurge(ctx, *v, fmt.Sprintf("The old volume %s is still in use; its purge is asked again: %v", *v.VolumeName, err))
+	}
+	if err != nil {
 		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
 		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
-	v.TargetID, v.VolumeName = nil, nil
-	return true, s.setVolume(ctx, *v, VolumeCommissioning, ptr(anewNote), 0, s.now())
+	v.TargetID, v.VolumeName, v.Attempts = nil, nil, 0
+	detail := purgedNote
+	if v.MoveTo != nil {
+		detail += " It is held on " + *v.MoveTo + "."
+	}
+	return true, s.setVolume(ctx, *v, VolumeCommissioning, &detail, 0, s.now())
+}
+
+// waitPurge stores that v waits for its old volume to go, and asks again
+// soon: after purgeRetry while its move is young, else backed off up to
+// purgeRetryLate.
+func (s *Service) waitPurge(ctx context.Context, v store.ReleaseVolume, detail string) error {
+	detail = clip(detail)
+	if began := moveBegan(v); began != nil {
+		again := purgeRetry
+		if s.now().Sub(*began) >= placeHold {
+			again = purgeRetryLate
+		}
+		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(again))
+	}
+	return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(min(backoff(v.Attempts+1), purgeRetryLate)))
+}
+
+// lateMove warns, once, that v's move to a node takes longer than placeHold,
+// so its place is no longer kept (keepsPlace): the first time v is due past
+// it. Every ask stores the volume, so updated_at is when it was asked last.
+func (s *Service) lateMove(v store.ReleaseVolume) {
+	began := moveBegan(v)
+	if v.MoveTo == nil || began == nil || s.now().Sub(*began) < placeHold || v.UpdatedAt.Sub(*began) >= placeHold {
+		return
+	}
+	s.log().Warn("a move is not done after "+placeHold.String()+"; it gives up its place, and goes on", "workKey", v.WorkKey, "to", *v.MoveTo, "waits", text(v.Detail))
 }

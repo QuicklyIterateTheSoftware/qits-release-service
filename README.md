@@ -167,20 +167,32 @@ once on every request change:
    (`PUT /work-volumes/{key}?targetId=`). A move by itself throws no work away (qits-3997): a
    request with a step of the repository's that passed at its commit (its build, its tests) stays
    and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
-   move's cost: the step must have waited a minute plus what they took, and the node must have
-   room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
+   move's cost: the step must have waited a minute (what a move itself takes) plus what they took,
+   and plus the longest preparation of a done worktree on this volume, which goes with it
+   (qits-4373); and the node must have room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
    a burst of waiting requests spreads over the nodes with room. A move goes only to a node that
    takes one more request (qits-4022): qits-system's `releaseMemory.requestsFree` (`GET /targets`),
    the check a new request is placed by, less the moves on their way there; a node gets no more
    requests than it builds at once, however much memory it has free. qits-system holds to that
    bound too: a hold that names a full node is refused, and the request is held without a node, so
    it waits unprovisioned in the one queue at its place (priority, then when it opened) and the
-   next free place anywhere takes it. A request lost with its node is placed the same way. A
+   next free place anywhere takes it. A move keeps its node until its volume is held there
+   (qits-4373): the old volume must be purged first, so while it ends and is purged (asked again
+   every 5 seconds) no request that names no node is given the place, and the move does not wait
+   behind the queue. The place is kept for 5 minutes from the move's start; a purge that takes longer
+   is logged once and asked after every 30 seconds. A node that is full, or whose CPUs are busy, when
+   the volume can be held is asked for a minute and a half before the request is held without a
+   node; one that is offline, quarantined, in maintenance or gone is dropped at once. A move that still
+   waits for its step to end keeps no place. A request lost with its node is placed the same way. A
    request whose container ended (an approval not given, the idle cap) counts on no node; when it
    resumes (a new fold, an approval) and its node is full again, qits-system refuses its container there (409
    `RELEASE_TARGET_UNAVAILABLE`, qits-4037). It runs nothing there, not its checkout either: it
-   moves to a node with a free place, or with none it gives its volume back and waits in the
-   queue at its place. A node's bound can fall after its requests were placed, as the requests'
+   moves to a node with a free place. With none it does not begin to move (qits-4373): it keeps its
+   volume, and what is prepared there, and waits at its place in the queue for the first place, on
+   its own node or another that reports what it requires; requests behind it in the queue do not
+   take that place, unless it passed one up for 5 minutes. A resuming request takes no place kept for
+   a move or for one that waits ahead of it either. `moves.go` lists who may take a place, in which
+   order. A node's bound can fall after its requests were placed, as the requests'
    estimate rises (qits-4049): while qits-system counts more requests on a node
    (`releaseMemory.provisioned`) than it runs at once (`requestsAtOnce`), the requests over the
    bound that run no step leave it, the ones the queue ranks last first, the same way, even with

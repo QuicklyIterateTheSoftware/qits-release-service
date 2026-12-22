@@ -105,8 +105,17 @@ func SharedHold(s *Service, ctx context.Context, w store.ReleaseWorktree) (strin
 	return s.sharedHold(ctx, w)
 }
 
+// MoveRedo is moveCost's redo, for the tests.
+func (s *Service) MoveRedo(ctx context.Context, requestID string) (time.Duration, error) {
+	c, err := s.moveCost(ctx, requestID)
+	return c.redo, err
+}
+
 // MoveKept is moveCost's kept, for the tests.
 func MoveKept(s *Service, ctx context.Context, requestID string) (string, error) {
 	c, err := s.moveCost(ctx, requestID)
 	return c.kept, err
 }
+
+// NodeFull is nodeFull, for the tests.
+const NodeFull = nodeFull
