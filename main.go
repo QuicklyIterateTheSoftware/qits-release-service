@@ -39,6 +39,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
+	"qits.wohlben.eu/qits-release-service/internal/coverage"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -78,6 +79,7 @@ var tools = map[string]tool.Main{
 	origins.Command:                  origins.Main,
 	consistency.Command:              consistency.Main,
 	parity.Command:                   parity.Main,
+	coverage.Command:                 coverage.Main,
 	reports.Command:                  reports.Main,
 	automations.PublishCommand:       automations.PublishMain,
 	automations.StageCommand:         automations.StageMain,
