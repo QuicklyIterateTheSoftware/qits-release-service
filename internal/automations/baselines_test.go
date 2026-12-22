@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -340,5 +341,36 @@ func TestCliTapesCheckOutputsIncludesBaselineRefs(t *testing.T) {
 	}
 	if !strings.Contains(got, ".baselines/tapes/recordings/a.gif.ref") || !strings.Contains(got, "tapes/golden/a.txt") || strings.Contains(got, ".baselines/README.md") {
 		t.Fatalf("unexpected cli-tapes check manifest:\n%s", got)
+	}
+}
+
+// The update run only lists what the app's check finds (qits-4746), so the
+// app's screenshots:check runs after it, outside update mode, and fails the run.
+func TestScreenshotBaselinesFailsOnTheAppsCheck(t *testing.T) {
+	k, _ := KindOf("screenshot-baselines")
+	bin, wt := t.TempDir(), t.TempDir()
+	npm := `#!/bin/bash
+set -eu
+case "$*" in
+  "run --if-present screenshots:check")
+    [ -z "${UPDATE_SNAPSHOT:-}" ] || exit 0
+    echo "1 state(s) no screenshot shows" >&2
+    exit 7 ;;
+esac
+`
+	for p, content := range map[string]string{
+		filepath.Join(bin, "npm"):         npm,
+		filepath.Join(wt, "package.json"): `{"scripts":{"test:browser":"vitest"}}`,
+	} {
+		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "-c", "set -eu\n"+k.Script)
+	cmd.Dir = wt
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "QITS_DOMAIN=" + domain}
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState.ExitCode() != 7 || !strings.Contains(string(out), "no screenshot shows") {
+		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
