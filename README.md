@@ -300,6 +300,12 @@ roles.
   names (the githost's `findIntroductions`, one read per pact file within 20 seconds: the
   request's own file at the fold, the counterpart's at the release the check read). An entry the
   githost cannot trace is stored without one.
+  Before it stores the report it counts what the qits CLI makes without a pact (qits-4477,
+  `internal/parity/commands.go`): an entry the CLI lacks is dropped when the operation has a valid
+  `x-qits-action` in `docs/openapi.yml` at its service's newest release, or when a hand-written
+  command of the CLI's `docs/commands.md` calls it. `x-qits-no-action: <reason>` on the operation
+  makes the entry `ignored` with that reason, and needs no exclusion in the CLI's `release.yml`. A
+  spec that cannot be read leaves its entries as they are. The step's own log compares pacts alone.
 - **Parity actions** (qits-3721, `internal/requests/parityactions.go`). An entry of the project's
   parity (provider, operationId, madeBy) can be acted on from the parity view, once per entry and
   kind (`release_parity_action`): a second call answers the first one's action, and a call while

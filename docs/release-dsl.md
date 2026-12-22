@@ -679,6 +679,10 @@ counterpart that cannot be compared (no release, no `release.yml` there, a pact 
 read whole) is drift too: it is told, the step passes, and no report is stored when B cannot be
 read at all.
 
+**A command of the qits CLI needs no pact** (qits-4477). The step cannot know that: it compares pacts
+alone, in its log too. qits-release takes the operations with `x-qits-action`, `x-qits-no-action` or a
+hand-written command out of the report, or marks them ignored, when it stores it (README.md).
+
 **The report is stricter than the old gate.** The gate counted an operation of A as offered when B's
 newest release *or an open release request of B* made it, so two mirrors could gain an operation
 together. The report looks only at B's newest release: until B releases the operation, the entry

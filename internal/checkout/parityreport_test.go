@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -105,8 +106,8 @@ func TestTheParityReportNamesTheCommitOfEachEntry(t *testing.T) {
 
 	f := newFixture(t)
 	r, sha := f.prepared()
+	f.sibling("repo-cli", parity.CLI)
 	f.gh.mu.Lock()
-	f.gh.siblings = map[string]sibling{"repo-cli": {name: "qits-platform-access-monorepo"}}
 	f.gh.intros = map[string]githost.Introductions{
 		r.RepoID + " " + landingPact: {Introductions: []githost.Introduction{{OperationID: "getRun", Hash: "a1", ShortHash: "a1",
 			Subject: "feat(qits-7): show a run", AuthorName: "dev", Date: "2026-01-01T00:00:00Z", QualifiedIDs: []string{"qits-7"}}}},
@@ -151,4 +152,127 @@ func TestTheParityReportNamesTheCommitOfEachEntry(t *testing.T) {
 			t.Errorf("attributed with the githost down: %+v", e)
 		}
 	}
+}
+
+const jobsSpec = `openapi: 3.1.0
+paths:
+  /jobs/api/jobs:
+    get:
+      operationId: listJobs
+      x-qits-action: { version: 1, command: jobs list, summary: Every job }
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { type: object } } } } } }
+  /jobs/api/jobs/{jobId}:
+    get: { operationId: getJob }
+    delete: { operationId: deleteJob, x-qits-no-action: Only a page deletes a job. }
+    patch: { operationId: renameJob }
+`
+
+const jobsCommand = "| `jobs show` | `GET /jobs/api/jobs/{id}` | hand-written |\n"
+
+// What the CLI makes from a service's spec, or by hand without a pact, is not
+// lacking in the stored report (qits-4477), and the spec's own reason ignores
+// an operation. The spec is the one of the service's newest release; the CLI's
+// list is read where the check read its pacts. A step that fails or passes
+// keeps its verdict.
+func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
+	const app = "qits-landing-app"
+	log := func(gated, counterpart string) string {
+		r := parity.Report{Repository: gated, Counterpart: counterpart, CounterpartAt: "release 2026.101.1"}
+		for _, e := range []struct{ provider, op string }{
+			{"qits-jobs-service", "listJobs"}, {"qits-jobs-service", "getJob"}, {"qits-jobs-service", "deleteJob"},
+			{"qits-jobs-service", "renameJob"},
+			{"qits-gone-service", "listJobs"}, {"qits-other-service", "listJobs"}, {"qits-odd-service", "listJobs"},
+			{"qits-new-service", "listJobs"}, {"qits-bare-service", "listJobs"},
+		} {
+			r.Entries = append(r.Entries, parity.Entry{Provider: e.provider, OperationID: e.op, MadeBy: app, LackedBy: parity.CLI,
+				Status: parity.Unmatched, Pact: parity.PactPath(app, e.provider)})
+		}
+		return strings.Join(r.Lines(""), "\n") + "\n"
+	}
+	services := func(f *fixture) {
+		jobs := f.sibling("repo-jobs", "qits-jobs-goservice")
+		jobs.Commit("main", dsl.ReleasePath, "archetype: go-service\ncontracts: { provider: qits-jobs-service }\n")
+		jobs.Commit("main", parity.SpecPath, jobsSpec)
+		jobs.Tag("2026.101.2")
+		jobs.Commit("main", parity.SpecPath, "paths: {}\n") // not released
+		// It never answered under the Java service's name.
+		other := f.sibling("repo-other", "qits-other-goservice")
+		other.Commit("main", dsl.ReleasePath, "archetype: go-service\ncontracts: { provider: qits-other-goservice }\n")
+		other.Commit("main", parity.SpecPath, jobsSpec)
+		other.Tag("2026.101.2")
+		odd := f.sibling("repo-odd", "qits-odd-service")
+		odd.Commit("main", parity.SpecPath, "paths: [\n")
+		odd.Tag("2026.101.2")
+		f.sibling("repo-new", "qits-new-service").Commit("main", parity.SpecPath, jobsSpec) // no release
+		bare := f.sibling("repo-bare", "qits-bare-service")
+		bare.Commit("main", "README.md", "no spec\n")
+		bare.Tag("2026.101.2")
+	}
+	stored := func(f *fixture, id, sha string) []string {
+		t.Helper()
+		row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: id, Sha: sha, Kind: checkout.ReportParity})
+		var got parity.Report
+		if err == nil {
+			err = json.Unmarshal(row.Payload, &got)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range got.Entries {
+			out = append(out, strings.TrimSpace(e.Provider+" "+e.OperationID+" "+e.Status+" "+e.Reason))
+		}
+		return out
+	}
+	unread := []string{"qits-gone-service listJobs unmatched", "qits-other-service listJobs unmatched", "qits-odd-service listJobs unmatched",
+		"qits-new-service listJobs unmatched", "qits-bare-service listJobs unmatched"}
+	want := append([]string{"qits-jobs-service deleteJob ignored Only a page deletes a job.", "qits-jobs-service renameJob unmatched"}, unread...)
+
+	t.Run("the CLI is the counterpart", func(t *testing.T) {
+		f := newFixture(t)
+		services(f)
+		cli := f.sibling("repo-cli", parity.CLI)
+		cli.Commit("main", parity.CommandsPath, jobsCommand)
+		cli.Tag("2026.101.1")
+		r, sha := f.prepared()
+		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		f.paritied(r.ID, log(app, parity.CLI), 0)
+		if got := stored(f, r.ID, sha); !slices.Equal(got, want) {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State != checkout.StepSucceeded {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("the CLI is the fold", func(t *testing.T) {
+		f := newFixture(t)
+		services(f)
+		r := f.open(requests.Pending)
+		f.repo.Commit(r.FoldBranch, parity.CommandsPath, jobsCommand)
+		f.fold(r, requests.Folded, nil)
+		f.pass()
+		f.pass()
+		f.through(r.ID, beforeBuild...)
+		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		f.paritied(r.ID, log(parity.CLI, app), 1)
+		if got := stored(f, r.ID, f.repo.Head(r.FoldBranch)); !slices.Equal(got, want) {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	})
+	t.Run("the githost is down", func(t *testing.T) {
+		f := newFixture(t)
+		services(f)
+		r, sha := f.prepared()
+		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		lease := f.leaseOf(f.step(r.ID, checkout.KindFold, dsl.PactParityStep))
+		f.sys.mu.Lock()
+		f.sys.logs[lease] = f.sys.bind(lease, log(app, parity.CLI))
+		f.sys.mu.Unlock()
+		f.gh.setDown(true)
+		f.exit(r.ID, checkout.KindFold, dsl.PactParityStep, 0, false)
+		f.gh.setDown(false)
+		if got := stored(f, r.ID, sha); len(got) != 9 || got[0] != "qits-jobs-service listJobs unmatched" {
+			t.Errorf("%q", got)
+		}
+	})
 }
