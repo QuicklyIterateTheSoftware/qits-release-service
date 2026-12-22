@@ -97,6 +97,9 @@ type Tests struct {
 	Skipped int `json:"skipped"`
 	// FailedTests names the first failing tests.
 	FailedTests []string `json:"failedTests,omitempty"`
+	// Passed names every test that passed. It is printed on lines of its
+	// own (PassedPrefix), not in the summary.
+	Passed []string `json:"-"`
 }
 
 // Coverage is line coverage over every profile read.
@@ -225,6 +228,11 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	for _, l := range s.Lines() {
 		fmt.Fprintln(stdout, l)
 	}
+	if s.TestResults != nil {
+		for _, l := range PassedLines(s.TestResults.Passed) {
+			fmt.Fprintln(stdout, tool.Bound(getenv)+l)
+		}
+	}
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
 }
@@ -254,6 +262,7 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 		tests.Tests += got.Tests
 		tests.Failed += got.Failed
 		tests.Skipped += got.Skipped
+		tests.Passed = append(tests.Passed, got.Passed[:min(len(got.Passed), maxPassed-len(tests.Passed))]...)
 		for _, n := range got.FailedTests {
 			if len(tests.FailedTests) < maxNames {
 				tests.FailedTests = append(tests.FailedTests, n)

@@ -23,8 +23,9 @@ func TestAFailedBuildSaysWhichTestsFailed(t *testing.T) {
 	f := newFixture(t)
 	r, sha := f.building()
 	s := f.step(r.ID, checkout.KindFold, "build")
-	f.sys.logs[*s.LeaseID] = log
-	f.exit(r.ID, checkout.KindFold, "build", 1, false)
+	// The same tests fail in the run after it too (qits-4741): a real failure.
+	f.red(r.ID, log)
+	f.red(r.ID, log)
 	run := f.run(s)
 	d := text(run.Detail)
 	for _, want := range []string{

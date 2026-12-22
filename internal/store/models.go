@@ -139,6 +139,13 @@ type ReleaseDependencyBump struct {
 	Restarts  int32
 }
 
+type ReleaseFlakyTicket struct {
+	RepoID  string
+	Name    string
+	Ticket  string
+	FiledAt time.Time
+}
+
 type ReleaseGate struct {
 	RequestID string
 	Sha       string
@@ -408,6 +415,34 @@ type ReleaseStepRun struct {
 	MemoryProbe      bool
 	WaitOn           *string
 	VolumeRefusedAt  *time.Time
+	TestRetries      int32
+}
+
+type ReleaseTestFailure struct {
+	ID          int64
+	ProjectID   string
+	ProjectSlug *string
+	RepoID      string
+	RepoName    *string
+	RequestID   string
+	QualifiedID string
+	StepRunID   int64
+	Step        string
+	Attempt     int32
+	Sha         string
+	Name        string
+	Lines       []byte
+	FailedAt    time.Time
+	PassedAt    *time.Time
+	Flaky       bool
+	ReportedAt  *time.Time
+}
+
+type ReleaseTestPass struct {
+	RepoID   string
+	Name     string
+	FirstSha string
+	FirstAt  time.Time
 }
 
 type ReleaseThread struct {

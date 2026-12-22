@@ -2320,6 +2320,35 @@
       ]
     },
     {
+      "name": "a project with a flaky test",
+      "slug": "a-project-with-a-flaky-test",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectFlakyTests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/flaky-tests",
+          "status": 200,
+          "file": "a-project-with-a-flaky-test/listProjectFlakyTests.json",
+          "frozen": {
+            "ids": [
+              "$.tests[*].repoId",
+              "$.tests[*].requestId"
+            ],
+            "instants": [
+              "$.tests[*].firstFailedAt",
+              "$.tests[*].lastFailedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a parity entry whose add ticket is filed",
       "slug": "a-parity-entry-whose-add-ticket-is-filed",
       "params": {

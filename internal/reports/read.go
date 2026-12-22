@@ -301,6 +301,8 @@ func readJUnit(src *source, p string) (Tests, error) {
 					}
 				} else if skipped {
 					t.Skipped++
+				} else if len(t.Passed) < maxPassed {
+					t.Passed = append(t.Passed, clip(strings.TrimPrefix(class+"."+name, ".")))
 				}
 			}
 			if open = open[:len(open)-1]; len(open) == 0 {

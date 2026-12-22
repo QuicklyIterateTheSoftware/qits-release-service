@@ -394,6 +394,13 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				return on(base).Comment(ctx, op.Params["qualifiedId"], comment)
 			}},
+		// Whether the ticket of a flaky test is still open (qits-4741).
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("checkout.Service.FlakyPass"), State: "an implementing ticket", OperationID: "getWork", Client: projectsClient,
+			Consumes: []string{"status"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base).Status(ctx, op.Params["qualifiedId"])
+				return err
+			}},
 	)
 }
 

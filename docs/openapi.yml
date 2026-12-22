@@ -1097,6 +1097,43 @@ components:
         reason:
           type: string
           maxLength: 500
+    ProjectFlakyTestsDto:
+      type: object
+      properties:
+        tests:
+          type: array
+          items:
+            $ref: "#/components/schemas/FlakyTestDto"
+    FlakyTestDto:
+      type: object
+      properties:
+        repoId:
+          type: string
+        repoName:
+          type: [string, "null"]
+        name:
+          type: string
+        failures:
+          type: integer
+          format: int32
+        firstFailedAt:
+          $ref: "#/components/schemas/Instant"
+        lastFailedAt:
+          $ref: "#/components/schemas/Instant"
+        sha:
+          type: string
+        requestId:
+          type: string
+        requestQualifiedId:
+          type: string
+        step:
+          type: string
+        lines:
+          type: array
+          items:
+            type: string
+        ticket:
+          type: [string, "null"]
     ProjectParityDto:
       type: object
       properties:
@@ -2129,6 +2166,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response12"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/projects/{projectId}/flaky-tests:
+    get:
+      summary: "The project's flaky tests"
+      description: "One entry per test that passed before, failed, and passed again on the commit it failed at (qits-4741), the newest failure first: how often it failed so, its newest failure (commit, request, step, error lines), and its newest bug ticket, null until it is filed. A flaky test does not reject its request."
+      operationId: listProjectFlakyTests
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFlakyTestsDto"
         "401":
           description: Not Authorized
         "403":

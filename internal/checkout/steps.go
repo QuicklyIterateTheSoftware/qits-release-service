@@ -1027,6 +1027,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 					return false, s.fail(ctx, w, run, FailStep, failed)
 				}
 				detail = d
+				if err := s.keepPasses(ctx, r, run, whole); err != nil {
+					return false, err
+				}
 				sum, _ := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
 				b, _ := json.Marshal(sum)
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, reports.SummaryPrefix, string(b), read.Cut))}); err != nil {
@@ -1078,6 +1081,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 				}
 			}
 		}
+		if note, err := s.testsPassed(ctx, r, run); err != nil {
+			return false, err
+		} else if note != "" {
+			detail = note
+		}
 		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
 			return false, err
 		}
@@ -1120,6 +1128,13 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		why += note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
 			return false, err
+		}
+		again, err := s.testsFailed(ctx, r, run, sum)
+		if err != nil {
+			return false, err
+		}
+		if again && failure == FailStep && run.Generation == w.Generation && w.State != Left {
+			return true, s.testAgain(ctx, run, sum)
 		}
 	}
 	// A failed step keeps its log whole up to a bound, and past it its
@@ -1188,7 +1203,7 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries - run.TestRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))

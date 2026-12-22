@@ -43,3 +43,18 @@ func (s *Service) sendReports(ctx context.Context, run store.ReleaseStepRun, log
 	}
 	return summary.Text() + "; " + note, "", nil
 }
+
+// keepPasses keeps which tests passed at run's commit, for the rule that a
+// flaky test passed before it failed (qits-4741). A list that does not read
+// is lost, never the step's verdict.
+func (s *Service) keepPasses(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string) error {
+	names, err := reports.ParsePassed(tool.BoundLines(log, text(run.Nonce)))
+	if err != nil {
+		s.log().Warn("the tests that passed could not be read", "step run", run.ID, "error", err)
+		return nil
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return s.queries().AddTestPasses(ctx, store.AddTestPassesParams{RepoID: r.RepoID, Sha: run.Sha, At: s.now(), Names: names})
+}

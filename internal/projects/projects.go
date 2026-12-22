@@ -1,6 +1,7 @@
 // Package projects is this service's client of qits-projects' work API:
 // the MAINTENANCE ticket filed for a review thread nobody could be told
-// about, and the comments later ones add to it (qits-3639). Every call
+// about, and the comments later ones add to it (qits-3639), and
+// the BUG ticket of a flaky test (qits-4741). Every call
 // carries the service's own bearer (qits:system).
 package projects
 
@@ -81,13 +82,36 @@ func (c *Client) Comment(ctx context.Context, qualifiedID, body string) error {
 	return nil
 }
 
+// Status is a work item's status, such as IMPLEMENTING or DONE; ErrNotFound
+// when it is not there.
+func (c *Client) Status(ctx context.Context, qualifiedID string) (string, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, "/projects/api/work/"+url.PathEscape(qualifiedID), nil)
+	switch {
+	case err != nil:
+		return "", err
+	case status == http.StatusNotFound:
+		return "", ErrNotFound
+	case status != http.StatusOK:
+		return "", answered(status, raw)
+	}
+	var out struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Status == "" {
+		return "", fmt.Errorf("projects: a work item without its status: %s", clip(raw))
+	}
+	return out.Status, nil
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("projects: %s %s: %w", method, path, err)

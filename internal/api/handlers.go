@@ -61,6 +61,7 @@ func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[st
 		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
 		"GET " + Prefix + "/projects/{projectId}/last-releases":                     h.serve(h.projectLastReleases),
 		"GET " + Prefix + "/projects/{projectId}/parity":                            h.serve(h.projectParity),
+		"GET " + Prefix + "/projects/{projectId}/flaky-tests":                       h.serve(h.projectFlakyTests),
 		"POST " + Prefix + "/projects/{projectId}/parity/tickets":                   h.serve(h.parityTicket),
 		"POST " + Prefix + "/projects/{projectId}/parity/ignores":                   h.serve(h.parityIgnore),
 		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
@@ -566,6 +567,11 @@ func (h handlers) reports(r *http.Request) (int, any, error) {
 
 // projectParity answers each repository's pact parity at its newest
 // release (qits-3721).
+func (h handlers) projectFlakyTests(r *http.Request) (int, any, error) {
+	v, err := h.s.ProjectFlakyTests(r.Context(), r.PathValue("projectId"))
+	return http.StatusOK, v, err
+}
+
 func (h handlers) projectParity(r *http.Request) (int, any, error) {
 	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"))
 	return http.StatusOK, v, err

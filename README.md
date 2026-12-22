@@ -326,6 +326,20 @@ roles.
   summary and writes nothing; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
   run" while the event prefix is set.
+  It also prints the names of the tests that passed (`qits-release-passed:` lines, gzipped), and
+  this service keeps when each first passed: the history for flaky tests.
+- **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
+  runs again on the same commit, in the same container. When it passes, the request goes on, and the
+  step's detail names the tests that failed. When a test fails a second time, the request is
+  rejected. The step runs a third time only when the second run failed on other tests than the first.
+  - **A test is flaky when it was green, red, green**: it passed before, failed, and passed again on
+    the commit it failed at. Red then green alone is not enough, since a new test does that too. A
+    failure that a new commit fixes is never flaky.
+  - Each flaky test gets one BUG ticket in qits-projects, filed within a minute and tried again until
+    it is filed; the release never waits for it. A later failure is a comment on that ticket, or a
+    new ticket that names the old one once the old one is DONE or DROPPED.
+  - A repository's history starts with its first green build after this was released. Until then no
+    test of it is called flaky.
 - **The output checks** (`check <kind>`, Java qits-1179). A build step that declares
   `check-outputs: [<kind>]` runs the kind's script, verbatim, after its own, with the larger of the
   two memories. Then `check <kind>` (`check-outputs`) compares the worktree's files under the kind's
@@ -782,6 +796,7 @@ feature that implements it.
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
+| `GET …/projects/{projectId}/flaky-tests` (new: the project's flaky tests, each with how often it failed, its newest failure and its ticket) | 1 | qits-4741, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 

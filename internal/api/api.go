@@ -86,6 +86,7 @@ const (
 	taskMoves      = "qits-3964" // a request moves to a node with room
 	taskReports    = "qits-3721" // a fold's reports: pact parity
 	taskPreparers  = "qits-4253" // the targets' release preparers
+	taskFlaky      = "qits-4741" // the project's flaky tests
 )
 
 // Prefix is where the REST API is served.
@@ -190,6 +191,8 @@ var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController",
 	// Each repository's pact parity at its newest release (new with
 	// qits-3721): the request reads' roles.
 	{Method: "GET", Path: Prefix + "/projects/{projectId}/parity", Roles: callers, Task: taskReports},
+	// The project's flaky tests (new with qits-4741): the request reads' roles.
+	{Method: "GET", Path: Prefix + "/projects/{projectId}/flaky-tests", Roles: callers, Task: taskFlaky},
 	// The parity view's actions (new with qits-3721): an add or remove
 	// ticket, which every person and agent may file; and an ignore, which
 	// commits an exclusion and so is a person's alone.

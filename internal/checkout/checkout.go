@@ -191,7 +191,9 @@ type Service struct {
 	// worktree's sign step is handed (qits-4187). Nil: an APK release fails
 	// as with no key stored.
 	SigningKeys SigningKeys
-	Log         *slog.Logger
+	// Tickets files the tickets of flaky tests (qits-4741). Nil: none are.
+	Tickets Tickets
+	Log     *slog.Logger
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// StartTimeout is how long a step's lease may stay granted and not

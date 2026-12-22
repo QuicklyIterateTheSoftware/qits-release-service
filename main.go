@@ -193,7 +193,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
-	rr.Work = projects.New(cfg.ProjectsURL, tokens)
+	work := projects.New(cfg.ProjectsURL, tokens)
+	rr.Work, co.Tickets = work, work
 	// Downstream closure (qits-3381): qits-maintenance answers which
 	// repositories pin a repository, cached 5 minutes per repository.
 	if cfg.MaintenanceURL != "" {
@@ -317,6 +318,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	})
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
+	go co.RunFlaky(ctx)
 	go au.Run(ctx, cfg.StepInterval)
 
 	validator := auth.NewValidator()

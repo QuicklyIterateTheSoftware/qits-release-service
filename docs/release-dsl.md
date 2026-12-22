@@ -256,6 +256,9 @@ request moves to a node with a free place, or with none it waits in the queue at
 count is kept on the step's runs (`borrow_retries`) and adds up over the move: the third time the
 step fails, naming the missing mount.
 
+A build step in which only tests failed also runs again, on the same commit, to find out whether they
+are flaky (`test_retries`, at most two; qits-4741). See "Flaky tests" in the README.
+
 The mirror prunes what its refs no longer reach (`fetch --prune` and git's gc). That is a matter of
 correctness, so each checkout copies into the store's own packs what its commit needs that no tip
 of the mirror reaches and that the store does not hold (`pack-objects --revs --honor-pack-keep`,
