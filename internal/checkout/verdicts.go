@@ -343,14 +343,25 @@ var ErrNoLogYet = errors.New("the step has no log yet")
 // instant. Each page's Next is its source's own cursor (qits-3990).
 var ErrBadCursor = errors.New("after is not a cursor of the step's log")
 
+// ErrLogWithheld says a step that has not ended has a log qits-system
+// withholds for good (system.LogWithheld, qits-4763).
+var ErrLogWithheld = errors.New("the step's log is withheld")
+
+// ErrLogLost says a step ended, its log is withheld for good and none was
+// kept of it.
+var ErrLogLost = errors.New("the step's log is withheld and none was kept")
+
 // StepLog reads one page of a step run's log after the cursor after, the
 // Next of the page before ("" from the start): from qits-system while its
 // lease has a container, else the log stored when it ended (qits-4008; a
 // step from before keeps only a failure's tail), paged by storedCursor and
 // read from its start for any other cursor: a lease's cursor is no
 // position in the stored log, and a reader that paged the lease until it
-// ended must still be answered how it ended (qits-4003). Every page is
-// redacted here as well.
+// ended must still be answered how it ended (qits-4003). A log qits-system
+// withholds is answered from the store as well once the step ended, though
+// its container lives (a preparer's does for hours); before that it is
+// ErrLogWithheld, and ErrLogLost when none was stored (qits-4763). Every page
+// is redacted here as well.
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -359,19 +370,24 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	if err != nil {
 		return LogPage{}, err
 	}
-	stored := func() (LogPage, error) {
+	// kept answers the stored log's page; found is false when none is stored.
+	kept := func() (page LogPage, found bool, err error) {
 		from, _ := StoredCursor(after)
 		whole, err := s.queries().GetStepLog(ctx, run.ID)
 		switch {
 		case err == nil:
-			return storedPage(run.ID, whole.Text, whole.Cut, from), nil
+			return storedPage(run.ID, whole.Text, whole.Cut, from), true, nil
 		case !errors.Is(err, pgx.ErrNoRows):
-			return LogPage{}, err
+			return LogPage{}, false, err
 		case run.LogTail == nil:
-			return LogPage{StepRunID: run.ID, Source: "STORED"}, nil
+			return LogPage{StepRunID: run.ID, Source: "STORED"}, false, nil
 		}
 		// A step that ended before qits-4008: the tail kept when it failed.
-		return storedPage(run.ID, *run.LogTail, logCut(*run.LogTail), from), nil
+		return storedPage(run.ID, *run.LogTail, logCut(*run.LogTail), from), true, nil
+	}
+	stored := func() (LogPage, error) {
+		page, _, err := kept()
+		return page, err
 	}
 	if _, ok := StoredCursor(after); ok {
 		// A reader paging the stored log: the container is gone.
@@ -383,7 +399,26 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		}
 		return stored()
 	}
-	p, err := s.System.LogPage(ctx, *run.LeaseID, after)
+	lease := *run.LeaseID
+	p, err := s.System.LogPage(ctx, lease, after)
+	if system.LogWithheld(err) {
+		// The step may have ended, or run again, since it was read.
+		if run, err = s.queries().GetStepRun(ctx, stepRunID); err != nil {
+			return LogPage{}, err
+		}
+		if slices.Contains(liveStates, run.State) {
+			if run.LeaseID == nil || *run.LeaseID != lease {
+				return LogPage{}, ErrNoLogYet
+			}
+			// What is stored now, if anything, is an earlier attempt's.
+			return LogPage{}, ErrLogWithheld
+		}
+		page, found, err := kept()
+		if err == nil && !found {
+			err = ErrLogLost
+		}
+		return page, err
+	}
 	switch {
 	case errors.Is(err, system.ErrNoLog) && (run.State == StepLeased || run.State == StepStarting):
 		// Queued or granted at qits-system: no container yet. Not an error.
@@ -395,7 +430,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	case err != nil:
 		return LogPage{}, err
 	}
-	if !p.Truncated && p.Next == "" && s.seekable(*run.LeaseID) {
+	if !p.Truncated && p.Next == "" && s.seekable(lease) {
 		// The end of a command's log so far: its runner names no next
 		// page, but a reader that follows the log asks from here
 		// (qits-4008). The offset counts the bytes the runner wrote,

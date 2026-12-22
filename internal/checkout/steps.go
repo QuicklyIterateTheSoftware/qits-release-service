@@ -997,10 +997,8 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		run.StartedAt = ptr(s.now())
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
-	if whole != "" {
-		if err := s.queries().SetStepLog(ctx, store.SetStepLogParams{StepRunID: run.ID, Text: whole, Cut: logCut(whole), StoredAt: s.now()}); err != nil {
-			return false, err
-		}
+	if err := s.keepLog(ctx, run.ID, l.ID, whole, errors.Join(logErr, extraErr)); err != nil {
+		return false, err
 	}
 	if logErr != nil && read.Kept == "" {
 		// A log that cannot be read is stored as a step log that says
@@ -1169,6 +1167,22 @@ const UnreadLogPrefix = "qits-release: the log of this step could not be read be
 // not be read: which command, and the answer the read got.
 func unreadLogTail(ref string, err error) string {
 	return logTail(fmt.Sprintf("%s.\nqits-release: command %s; the read answered: %v\n", UnreadLogPrefix, ref, err))
+}
+
+// keepLog stores what a step that ends keeps of its log (qits-4008): whole,
+// as the read of command ref's log gave it, with the error it ended with. A
+// log read to its end is stored though it is empty: the step wrote nothing.
+// One withheld (qits-4763) is stored as a log that says so, in the place of an
+// earlier attempt's: nothing can read it any more. With any other error and
+// nothing read, nothing is stored.
+func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, readErr error) error {
+	if whole == "" && readErr != nil {
+		if !system.LogWithheld(readErr) {
+			return nil
+		}
+		whole = unreadLogTail(ref, readErr)
+	}
+	return s.queries().SetStepLog(ctx, store.SetStepLogParams{StepRunID: runID, Text: whole, Cut: logCut(whole), StoredAt: s.now()})
 }
 
 // unreadLog is the note on a step that exited 0 with its log unread.

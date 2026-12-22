@@ -153,6 +153,7 @@ func TestRefusals(t *testing.T) {
 		"GET /system/api/leases/l1":             reply(500, ``),
 		"DELETE /system/api/leases/l1":          reply(403, `{"code":"NOT_YOUR_LEASE"}`),
 		"GET /system/api/leases/l2/log-page":    reply(409, `{"code":"TARGET_UNAVAILABLE"}`),
+		"GET /system/api/leases/l3/log-page":    reply(409, `{"code":"EXEC_LOG_WITHHELD"}`),
 	}}
 	c := f.serve(t)
 	if _, err := c.HoldVolume(ctx, "rel-x", nil); err == nil || system.Permanent(err) || system.Exists(err) {
@@ -182,6 +183,12 @@ func TestRefusals(t *testing.T) {
 	}
 	if _, err := c.LogPage(ctx, "l2", ""); err == nil || errors.Is(err, system.ErrNoLog) {
 		t.Fatalf("%v", err)
+	}
+	// A log withheld for good is told by its code alone (qits-4763).
+	_, err := c.LogPage(ctx, "l3", "")
+	_, other := c.LogPage(ctx, "l2", "")
+	if !system.LogWithheld(err) || errors.Is(err, system.ErrNoLog) || system.LogWithheld(other) || system.LogWithheld(errors.New("EXEC_LOG_WITHHELD")) {
+		t.Fatalf("%v; %v", err, other)
 	}
 	if system.Permanent(errors.New("plain")) || system.Exists(nil) {
 		t.Fatal("only qits-system's refusals are classified")

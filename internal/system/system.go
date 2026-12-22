@@ -191,6 +191,12 @@ const CodeVolumeLost = "WORK_VOLUME_LOST"
 // Lost says whether err is qits-system's refusal of a lost work volume.
 func Lost(err error) bool { return leases.HasCode(err, CodeVolumeLost) }
 
+// LogWithheld says whether err is qits-system's refusal of a log it holds and
+// does not show: the command took a secret and its runner restarted since, so
+// the log can no longer be masked (qits-4763). It is for good: asking again
+// never helps, not after the command ended either.
+func LogWithheld(err error) bool { return leases.HasCode(err, leases.CodeExecLogWithheld) }
+
 // Permanent says whether asking again will not help: qits-system refused
 // the call as asked (a 4xx other than 409).
 func Permanent(err error) bool {

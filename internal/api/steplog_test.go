@@ -119,3 +119,56 @@ func TestAStepLogIsFollowedAndPaged(t *testing.T) {
 		}
 	}
 }
+
+// qits-4763: qits-system withholds a step's log for good. Ended, the step
+// answers its stored log; running, a 503 that says why and never to ask again
+// shortly; ended with none stored, a 410. A wait holds none of them.
+func TestAWithheldStepLog(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+	code, body := sys.do("POST", base, `{"branch":"ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	l := &heldLogs{}
+	env.Deps.Checkout.System = l
+	run := stepRun(t, env, field(body, "request", "id").(string), "RUNNING", "lease-1")
+	path := base + "/ci-rr-1/steps/" + itoa(run) + "/log"
+	refused := func(name string, status int, problem, says string) {
+		t.Helper()
+		for _, query := range []string{"", "?wait=20", "?after=104&wait=20"} {
+			l.mu.Lock()
+			l.asks = 0
+			l.mu.Unlock()
+			code, body := sys.do("GET", path+query, "")
+			msg, _ := body["message"].(string)
+			if code != status || body["code"] != problem || !strings.Contains(msg, says) || strings.Contains(msg, "ask again") || l.asks != 1 {
+				t.Fatalf("%s%s: %d %v, %d reads", name, query, code, body, l.asks)
+			}
+		}
+	}
+
+	l.set(system.LogPage{}, system.Refusal("read", http.StatusConflict, "EXEC_LOG_WITHHELD"))
+	refused("running", http.StatusServiceUnavailable, "LOG_UNAVAILABLE", "is withheld")
+
+	if _, err := env.Deps.DB.Exec(context.Background(), `update release_step_run set state = 'FAILED' where id = $1`, run); err != nil {
+		t.Fatal(err)
+	}
+	refused("never stored", http.StatusGone, "LOG_GONE", "cannot be read any more")
+
+	if err := store.New(env.Deps.DB).SetStepLog(context.Background(), store.SetStepLogParams{StepRunID: run, Text: "kept\n", StoredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body = sys.do("GET", path+"?after=104&wait=20", ""); code != http.StatusOK || body["source"] != "STORED" || body["text"] != "kept\n" {
+		t.Fatalf("ended: %d %v", code, body)
+	}
+
+	// Any other refusal: the 503 that says to ask again, though it ended.
+	l.set(system.LogPage{}, system.Refusal("read", http.StatusConflict, "TARGET_UNAVAILABLE"))
+	if code, body = sys.do("GET", path, ""); code != http.StatusServiceUnavailable || body["code"] != "LOG_UNAVAILABLE" ||
+		!strings.Contains(body["message"].(string), "ask again shortly") {
+		t.Fatalf("another refusal: %d %v", code, body)
+	}
+}

@@ -244,14 +244,17 @@ once on every request change:
    A release image's build and push get one too: each starts only while its build still holds that
    token, and an ask made again finds the running one and keeps its token (qits-4733).
 
-Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, and every
-step a person cancels, keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
+Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, runs
+past its time limit or is cancelled by a person keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
 before its lease or command ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
-follows the log by asking again.
+follows the log by asking again. A step that took a secret has its log withheld by qits-system for
+good once its node's runner restarted (`EXEC_LOG_WITHHELD`, qits-4763): once it ended, the kept log
+is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
+the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
 
 Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
 prefix. Each change of an automation's row (qits-3378) goes out as

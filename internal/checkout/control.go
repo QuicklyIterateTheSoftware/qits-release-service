@@ -71,7 +71,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	if reason = strings.TrimRight(strings.TrimSpace(reason), "."); reason != "" {
 		why += ": " + reason
 	}
-	whole := ""
+	keep := func() error { return nil }
 	if ref := run.LeaseID; ref != nil || run.OwnerRef != nil {
 		if ref == nil {
 			ref = run.OwnerRef
@@ -83,7 +83,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		if err != nil && !errors.Is(err, system.ErrNoLog) {
 			s.log().Warn("a cancelled step's log could not be read whole", "step run", run.ID, "error", err)
 		}
-		whole = read.Whole
+		keep = func() error { return s.keepLog(ctx, run.ID, *ref, read.Whole, err) }
 		if err := s.System.EndStep(ctx, *ref, "cancelled by "+by); err != nil {
 			// The command may still run: the step is not marked, so the
 			// pass keeps following it.
@@ -94,13 +94,13 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	if err != nil {
 		return run, err
 	}
-	if err := s.fail(ctx, &w, run, FailCancelled, why+"."); err != nil {
+	// Stored before the step reads as ended: a reader of an ended step finds
+	// its log (StepLog).
+	if err := keep(); err != nil {
 		return run, err
 	}
-	if whole != "" {
-		if err := q.SetStepLog(ctx, store.SetStepLogParams{StepRunID: run.ID, Text: whole, Cut: logCut(whole), StoredAt: s.now()}); err != nil {
-			return run, err
-		}
+	if err := s.fail(ctx, &w, run, FailCancelled, why+"."); err != nil {
+		return run, err
 	}
 	s.log().Info("a step was cancelled", "request", run.RequestID, "step", run.ID, "name", run.Phase+"/"+run.Step, "by", by)
 	s.Kick()

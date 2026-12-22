@@ -393,6 +393,11 @@ func TestRefusals(t *testing.T) {
 	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) || !strings.Contains(err.Error(), "no exec e") {
 		t.Fatal(err)
 	}
+	// qits-4763: a withheld log keeps its code; the command is not gone.
+	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: leases.CodeExecLogWithheld}
+	if _, err := tg.Log(ctx, c.ID, "e", ""); !leases.HasCode(err, leases.CodeExecLogWithheld) || errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
 	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: leases.CodeTargetUnavailable}
 	if _, err := tg.Log(ctx, c.ID, "e", ""); err == nil || errors.Is(err, target.ErrNotFound) {
 		t.Fatal(err)
