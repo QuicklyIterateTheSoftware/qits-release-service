@@ -70,8 +70,16 @@ build:
 
   # qits-4188: the instrumented tests on an emulator, only for a repository whose release.yml says
   # requires: [kvm] (the step's requires: below; without it the plan has no such step). Every step
-  # of such a request runs on a target that reports /dev/kvm (qits-4173). 6000 MB: Gradle (as in
-  # build and test) and the emulator, whose guest RAM -memory caps at 2048 MB; not measured yet.
+  # of such a request runs on a target that reports /dev/kvm (qits-4173). It fails when no
+  # instrumented test ran, or when the emulator died before they ended (qits-4376): the device must
+  # answer once more after Gradle ended. One that died before that fails the step also when Gradle
+  # reports success, for nothing then says the results are whole; one that dies later does not count.
+  #
+  # Memory: it once peaked at its 6000 MB and the kernel killed the emulator. So both APKs are built
+  # before the emulator starts, Gradle runs in 1 GB beside it, and -lowram keeps the guest at the
+  # 2048 MB of -memory (without it the emulator raises that to its own minimum for the API level).
+  # Measured 3834 MB with qits-landing-kotlinapp; 6000 stays the first limit of an app that has
+  # none learned yet.
   - name: emulator tests
     requires: [kvm]
     memory: 6000
@@ -81,6 +89,8 @@ build:
       : "${ANDROID_HOME:?the image sets no ANDROID_HOME}"
       system_image='system-images;android-37.0;google_apis;x86_64'
       serial=emulator-5554
+      results=app/build/outputs/androidTest-results/connected
+      reports=target/surefire-reports
       if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
         echo "/dev/kvm is missing or not read- and writable by $(id -un) (release.yml requires kvm, so the target should report it): $(ls -l /dev/kvm 2>&1)" >&2
         exit 1
@@ -98,16 +108,34 @@ build:
       mkdir -p -- "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
       adb=$ANDROID_HOME/platform-tools/adb
       emu_pid=
-      emulator_cleanup() {
-        if [ -n "$emu_pid" ]; then
-          "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            kill -0 "$emu_pid" 2>/dev/null || break
+      emulator_runs() {
+        [ -n "$emu_pid" ] && kill -0 "$emu_pid" 2>/dev/null
+      }
+      # A round trip through the guest: only a living emulator answers. That its
+      # process exists proves less: a killed one stays visible to kill -0 while
+      # the kernel frees its memory and until bash reaps it.
+      emulator_answers() {
+        [ "$(timeout 10 "$adb" shell echo alive 2>/dev/null | tr -d '\r')" = alive ]
+      }
+      stop_emulator() {
+        if emulator_runs; then
+          timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+          for _ in $(seq 20); do
+            emulator_runs || break
             sleep 1
           done
-          kill -9 "$emu_pid" 2>/dev/null || true
+          if emulator_runs; then
+            echo "the emulator did not stop within 20 s: killing it"
+            kill -9 "$emu_pid" 2>/dev/null || true
+          else
+            echo "the emulator stopped"
+          fi
         fi
-        "$adb" kill-server >/dev/null 2>&1 || true
+        emu_pid=
+        timeout 10 "$adb" kill-server >/dev/null 2>&1 || true
+      }
+      emulator_cleanup() {
+        stop_emulator
         rm -rf -- "$emu_root"
         # This trap replaces the prologue's, which removed the step's directory.
         [ -n "${QITS_STEP_TMP:-}" ] && rm -rf -- "$QITS_STEP_TMP"
@@ -120,9 +148,23 @@ build:
         tail -n 60 "$emu_log" >&2 || true
         exit 1
       }
+      # The processes that hold 50 MB or more, largest first.
+      memory_report() {
+        for proc in /proc/[0-9]*/status; do
+          awk '/^Name:/ { name = $2 } /^VmRSS:/ { mb = int($2 / 1024) } END { if (mb >= 50) print mb, "MB", name }' "$proc" 2>/dev/null || true
+        done | sort -rn | sed "s/^/memory $1: /"
+      }
+      # Kotlin compiles in Gradle's process: its daemon would stay beside the
+      # emulator.
+      run_gradle() {
+        JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+          -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+          -Pkotlin.compiler.execution.strategy=in-process "$@"
+      }
+      run_gradle assembleDebug assembleDebugAndroidTest
       echo no | JAVA_HOME=/opt/jdk-21 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
         --name qits --package "$system_image" --force
-      "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 \
+      "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 -lowram \
         -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
         > "$emu_log" 2>&1 &
       emu_pid=$!
@@ -131,39 +173,66 @@ build:
       started=$(date +%s)
       deadline=$((started + 300))
       until timeout 5 "$adb" wait-for-device; do
-        kill -0 "$emu_pid" 2>/dev/null || emulator_failed "the emulator exited before adb saw it"
+        emulator_runs || emulator_failed "the emulator exited before adb saw it"
         [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "adb saw no device within 300 s"
       done
-      until [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
-        kill -0 "$emu_pid" 2>/dev/null || emulator_failed "the emulator exited before it booted"
+      until [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+        emulator_runs || emulator_failed "the emulator exited before it booted"
         [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "the emulator did not boot within 300 s"
         sleep 5
       done
       echo "the emulator booted in $(($(date +%s) - started)) s"
+      echo "the guest's $(timeout 10 "$adb" shell cat /proc/meminfo 2>/dev/null | tr -d '\r' | grep MemTotal || echo 'MemTotal is unknown')"
+      memory_report "after the boot"
+      # The worktree outlives a step: an earlier run's results must not count
+      # as this one's.
+      rm -rf -- "$results"
+      rm -f -- "$reports"/TEST-connectedDebugAndroidTest-*.xml
       status=0
-      JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
-        -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
-        connectedDebugAndroidTest || status=$?
+      run_gradle -Dorg.gradle.jvmargs='-Xmx1g -Dfile.encoding=UTF-8' connectedDebugAndroidTest || status=$?
+      # Asked only now, so an answer proves the emulator outlived the tests.
+      # Without one, ask again until its process is gone or 60 s passed: adb may
+      # have to reconnect to an emulator that lives.
+      lost=
+      deadline=$(($(date +%s) + 60))
+      until emulator_answers; do
+        if ! emulator_runs; then
+          lost="the emulator died before the tests ended"
+          break
+        fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          lost="the emulator did not answer within 60 s after the tests"
+          break
+        fi
+        sleep 1
+      done
+      memory_report "after the tests"
       # The JUnit XML goes where build and test puts the unit tests' and the
       # report step collects it (target/surefire-reports/TEST-*.xml), also when
       # Gradle failed. AGP names a file after the device, with spaces, so each
       # is copied under a name of its own.
-      results=app/build/outputs/androidTest-results/connected
-      mkdir -p target/surefire-reports
-      copied=0
+      mkdir -p "$reports"
+      copied=0 tests=0 skipped=0
       if [ -d "$results" ]; then
-        find "$results" -type f -name '*.xml' | sort > "$emu_root/reports"
+        find "$results" -type f -name 'TEST-*.xml' | sort > "$emu_root/reports"
         while IFS= read -r report; do
           copied=$((copied + 1))
-          cp "$report" "target/surefire-reports/TEST-connectedDebugAndroidTest-$copied.xml"
+          cp -- "$report" "$reports/TEST-connectedDebugAndroidTest-$copied.xml"
+          tests=$((tests + $(grep -o '<testcase[ >]' "$report" | wc -l)))
+          skipped=$((skipped + $(grep -oE '<skipped[ />]' "$report" | wc -l)))
         done < "$emu_root/reports"
       fi
-      echo "copied $copied JUnit report(s) from $results to target/surefire-reports"
+      echo "copied $copied JUnit report(s) from $results to $reports: $tests instrumented test(s), $skipped skipped"
+      [ -z "$lost" ] || emulator_failed "$lost"
       if [ "$status" -ne 0 ]; then
         echo "connectedDebugAndroidTest failed; the emulator's log ends:" >&2
         tail -n 30 "$emu_log" >&2 || true
+        exit "$status"
       fi
-      exit "$status"
+      if [ "$((tests - skipped))" -lt 1 ]; then
+        echo "no instrumented test ran: app/src/androidTest holds none, or all were filtered or skipped (an app without any leaves kvm out of release.yml's requires:)" >&2
+        exit 1
+      fi
 
 publish:
   # 6000 MB: the build's.
