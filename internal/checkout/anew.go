@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +29,15 @@ const startFailedWait = "its node did not start the command: "
 // The runner makes the directory within seconds of the hold; a refusal that
 // lasts is one that never ends by waiting.
 const volumePatience = 5 * time.Minute
+
+// refusedQuick is how long a command refused for its request's volume is
+// tried again on every pass: its node makes the directory within seconds of
+// the hold. Past it, it is tried only every refusedPause (qits-4724): each
+// try asks for the release memory the preparer gave back since.
+const (
+	refusedQuick = 30 * time.Second
+	refusedPause = 30 * time.Second
+)
 
 // anewNote is the volume's detail while it is held anew.
 const anewNote = "The preparer could not reach the request's volume; the old volume is purged and a new one is held."
@@ -62,8 +71,8 @@ const purgedNote = "The old volume is purged; a new one is held once it is gone.
 // qits-release 2026.1215.180054 replaced the preparers. Waiting never ends
 // that; a new volume, made while the preparer runs, does.
 //
-// It is read from the store alone (the step's state, detail and the time it
-// was stored), so any replica, and a process that just started, finds it.
+// It is read from the store alone (the step's state, its detail and when it
+// was first refused, volume_refused_at), so any replica, and a process that just started, finds it.
 func (s *Service) volumesAnew(ctx context.Context) error {
 	if s.pipe == nil {
 		return nil
@@ -95,24 +104,79 @@ func (s *Service) volumesAnew(ctx context.Context) error {
 	return failed.err()
 }
 
-// refusedLong says whether run is a preparer command the target has
-// refused for its directory for volumePatience. follow stores the detail
-// once, when it changes, so the time the step was stored is when the
-// refusal began. A command the runner holds back while its node mirror is
-// not routed (nodeMirrorWait) waits for the mirror, which a new volume
-// does not bring sooner.
+// refusedLong says whether run is a preparer command the target refuses for
+// its request's volume now, and did volumePatience ago (volume_refused_at).
+//
+// When it was first refused is kept apart from the detail (qits-4724): the
+// detail alternates with the wait for release memory, and each change stores
+// the step, so four requests on workstation were refused for good on
+// 2026-12-22 and their volumes never held anew. That it is refused now is
+// read from the detail: a step refused once that has waited for memory since
+// may well have its volume by now.
 func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
 	return run.State == StepLeased && run.StartedAt == nil && at.of(run) == PlacePreparer &&
-		run.Detail != nil && strings.HasPrefix(*run.Detail, "Waiting: "+notReadyWait) &&
-		!strings.Contains(*run.Detail, nodeMirrorWait) &&
-		s.now().Sub(run.UpdatedAt) >= volumePatience
+		run.VolumeRefusedAt != nil && volumeRefusal(text(run.Detail)) &&
+		s.now().Sub(*run.VolumeRefusedAt) >= volumePatience
 }
 
-// nodeMirrorWait is in the refusal of a command qits-system's runner holds
-// back while its node mirror is on but not routed yet (qits-3986,
-// NodeMirrorPlane.releaseWaits): it never starts a release command with
-// the platform's addresses then. The wait ends when the mirror serves.
-const nodeMirrorWait = "the node mirror"
+// volumeRefused is how qits-system's runner refuses a preparer command of a
+// request whose volume it does not hold bound (LeaseExecs). EXEC_REFUSED is
+// its code for every refusal, so only the words tell them apart.
+var volumeRefused = regexp.MustCompile(`the work volume of \S+ is not held on this target`)
+
+// volumeRefusal says whether words, a refusal's or the detail that carries
+// it, are the node's refusal for the request's volume: the only one a new
+// volume ends. The runner also holds a command back while its node mirror is
+// not routed yet (qits-3986), which a new volume does not bring sooner.
+func volumeRefusal(words string) bool { return volumeRefused.MatchString(words) }
+
+// volumeRefusedSince is run's volume_refused_at once its lease waits with detail:
+// kept when it is set, however the detail changes, else now when detail is
+// the volume's refusal. One whose stored detail says so already was refused
+// before the column was (qits-4724): since that detail was stored.
+func (s *Service) volumeRefusedSince(run store.ReleaseStepRun, detail *string) *time.Time {
+	switch {
+	case run.VolumeRefusedAt != nil || !volumeRefusal(text(detail)):
+		return run.VolumeRefusedAt
+	case volumeRefusal(text(run.Detail)):
+		return &run.UpdatedAt
+	}
+	return ptr(s.now())
+}
+
+// refusal is what the pipeline remembers of a command its preparer refused
+// for the request's volume.
+type refusal struct {
+	container string
+	// first and last are when it was refused first and last.
+	first, last time.Time
+	answer      system.Lease
+}
+
+// refusedLately answers a command that container refused for its volume a
+// moment ago as it was answered then, so it asks for no memory and no start:
+// for refusedPause after each try, once it was refused for refusedQuick. The
+// caller holds p.mu.
+func (p *pipeline) refusedLately(ref, container string) (system.Lease, bool) {
+	r, ok := p.refused[ref]
+	now := p.s.now()
+	if !ok || r.container != container || now.Sub(r.first) < refusedQuick || now.Sub(r.last) >= refusedPause {
+		return system.Lease{}, false
+	}
+	return r.answer, true
+}
+
+// refuse remembers that container refused a command for its volume.
+func (p *pipeline) refuse(container string, answer system.Lease) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok := p.refused[answer.OwnerRef]
+	if !ok || r.container != container {
+		r = refusal{container: container, first: p.s.now()}
+	}
+	r.last, r.answer = p.s.now(), answer
+	p.refused[answer.OwnerRef] = r
+}
 
 // holdAnew starts holding the request's volume anew: every worktree that is not
 // done moves again at its commit, so its steps run again in the new volume,

@@ -407,6 +407,7 @@ type ReleaseStepRun struct {
 	BorrowRetries    int32
 	MemoryProbe      bool
 	WaitOn           *string
+	VolumeRefusedAt  *time.Time
 }
 
 type ReleaseThread struct {

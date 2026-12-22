@@ -520,7 +520,7 @@ func neverStarted(x leases.Exec) bool { return x.State == leases.ExecFailed && x
 
 // stateOf maps a command onto an exec state, under the caller's id.
 func stateOf(id string, x leases.Exec) target.ExecState {
-	s := target.ExecState{ID: id, ExitCode: x.ExitCode, StartedAt: x.StartedAt, EndedAt: x.EndedAt}
+	s := target.ExecState{ID: id, ExitCode: x.ExitCode, Detail: x.Detail, StartedAt: x.StartedAt, EndedAt: x.EndedAt}
 	s.OOMKilled = x.OOMKilled != nil && *x.OOMKilled
 	switch x.State {
 	case leases.ExecRunning:
