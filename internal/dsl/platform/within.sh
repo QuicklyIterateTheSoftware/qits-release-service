@@ -10,7 +10,7 @@
 qits_clean() {
   qits_rm_tree=$1 qits_rm_how=$2
   shift 2
-  qits_rm_list=$(mktemp) || return 1
+  qits_rm_list=$(mktemp "$QITS_STEP_TMP/clean.XXXXXX") || return 1
   # A path of its own on each line: a directory that goes whole is one, and git quotes one that
   # holds a newline, another control character, a quote or a backslash.
   if [ "$qits_rm_how" = built ]; then
@@ -61,9 +61,10 @@ qits_clean() {
   qits_into "$QITS_RELEASE_ROOT" "$qits_rm_tree"
 }
 
-# git writes many directories by their paths and looks at each only before. So the kernel holds it: qits_confined DIR... -- COMMAND runs COMMAND so that it writes, makes and removes nothing
-# outside the directories DIR as they are when it starts (Landlock), whatever a path leads to by
-# then. It may read everything. A DIR that cannot be opened stops it before COMMAND.
+# git writes many directories by their paths and looks at each only before. So the kernel holds it:
+# qits_confined DIR... -- COMMAND runs COMMAND so that it writes, makes and removes nothing outside
+# the directories DIR as they are when it starts (Landlock), whatever a path leads to by then. It
+# may read everything. A DIR that cannot be opened stops it before COMMAND.
 qits_confined() {
   PERL_BADLANG=0 perl -e '
     use strict;
@@ -94,20 +95,69 @@ qits_confined() {
     exec { $ARGV[0] } @ARGV or die "qits-release: $ARGV[0]: $!\n";
   ' -- "$@"
 }
-# qits_confine_on finds out whether this node confines, and says so when it does not: git then runs
-# as it is, from inside the worktree.
+# qits_confine_on finds out whether git works confined here, once for the step: qits_confine is then
+# "on" or "off", in this process and in those it starts, never in a file. Where it does not, or where
+# the service's setting QITS_RELEASE_CONFINE_GIT is false, the step says why and git runs as it is,
+# from inside the worktree. The caller has qits_git.
+qits_confine=
 qits_confine_on() {
-  qits_confine=
-  if qits_confined -- true 2> /dev/null; then
-    qits_confine=1
+  [ -z "$qits_confine" ] || return 0
+  # What a killed step left: one step at a time writes the request's store.
+  rm -rf -- "$QITS_RELEASE_ROOT"/git/.qits-probe.* || :
+  qits_confine=off
+  if [ "${QITS_RELEASE_CONFINE_GIT:-true}" = false ]; then
+    qits_confine_why="the setting QITS_RELEASE_CONFINE_GIT is false"
+  elif qits_confine_why=$(qits_confine_probe 2>&1); then
+    qits_confine=on
+    return 0
   else
-    echo "qits-release: this node's kernel does not confine git to the worktree; git alone minds its paths" >&2
+    qits_confine_status=$?
+    qits_confine_why=$(printf '%s\n' "$qits_confine_why" | grep '[^[:space:]]' | tail -n 1 | cut -c1-300) || :
+    # The shell's own word on a signal quotes the program; git's exits are 128 and 129.
+    if [ "$qits_confine_status" -gt 129 ] && [ "$qits_confine_status" -le 192 ]; then
+      qits_confine_why="the trial was killed by signal $((qits_confine_status - 128))"
+    elif [ -z "$qits_confine_why" ]; then
+      qits_confine_why="the trial ended with exit $qits_confine_status"
+    fi
   fi
+  echo "qits-release: this step does not confine git to the worktree: $qits_confine_why; git alone minds its paths" >&2
 }
-# qits_within DIR... -- COMMAND is qits_confined where the node can, and COMMAND alone elsewhere.
+# The trial does what the steps do, in directories of the store: git makes a repository and commits
+# with its directory and the worktree to write in, as a submodule's step does, then checks a file out
+# with a git directory of the worktree's own and a store it only reads, as the checkout does.
+qits_confine_probe() (
+  probe=$(mktemp -d "$QITS_RELEASE_ROOT/git/.qits-probe.XXXXXX") || exit
+  status=0
+  (
+    mkdir -- "$probe/store" "$probe/admin" "$probe/tree" && cd -- "$probe/tree" || exit
+    qits_git_by="qits_confined . ../store --"
+    qits_git init --quiet --bare --template= -- ../store || exit
+    echo probe > f || exit
+    qits_git --git-dir=../store --work-tree=. add -- f || exit
+    qits_git --git-dir=../store --work-tree=. -c user.name=qits-release -c user.email=qits-release@localhost \
+      commit --quiet --message=probe || exit
+    rm -- f && cp -- ../store/HEAD ../admin/HEAD && printf '../store\n' > ../admin/commondir || exit
+    export GIT_COMMON_DIR=../store
+    qits_git_by="qits_confined . ../admin --"
+    qits_git --git-dir=../admin --work-tree=. checkout --quiet --force --detach HEAD -- || exit
+    [ -f f ] || {
+      echo "git checked no file out"
+      exit 1
+    }
+  ) || status=$?
+  rm -rf -- "$probe" || :
+  exit "$status"
+)
+# qits_within DIR... -- COMMAND is qits_confined where git works confined, and COMMAND alone
+# elsewhere. A confined COMMAND that fails never runs again alone, since the repository's code may
+# have made it fail; it always says so.
 qits_within() {
-  if [ -n "$qits_confine" ]; then
-    qits_confined "$@"
+  if [ "$qits_confine" = on ]; then
+    qits_confined "$@" || {
+      qits_within_status=$?
+      echo "qits-release: git, confined to the worktree, ended with exit $qits_within_status; it does not run again unconfined" >&2
+      return "$qits_within_status"
+    }
   else
     while [ "$1" != -- ]; do shift; done
     shift

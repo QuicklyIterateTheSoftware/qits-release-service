@@ -119,6 +119,11 @@ const (
 	NotPreparedExit   = 77
 )
 
+// ConfineGitEnv is the service's setting that, when "false", has the
+// checkout steps run git without the kernel's confinement (within.sh), and
+// the variable that tells them so (qits-4252).
+const ConfineGitEnv = "QITS_RELEASE_CONFINE_GIT"
+
 // IsCheckout says whether a step, by its phase, name and owner, puts its
 // worktree at its commit: the platform's checkout, or a release's move.
 func IsCheckout(phase, name, owner string) bool {

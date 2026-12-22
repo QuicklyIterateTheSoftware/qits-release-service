@@ -210,6 +210,9 @@ type Service struct {
 	// floor before it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, qits-4250):
 	// DefaultIdleCap when 0.
 	IdleCap time.Duration
+	// GitUnconfined has the checkout steps run git without the kernel's
+	// confinement (QITS_RELEASE_CONFINE_GIT=false, qits-4252).
+	GitUnconfined bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED

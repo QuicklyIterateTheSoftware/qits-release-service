@@ -153,6 +153,7 @@ var StepEnv = []string{
 	"QITS_NODE_GIT_OBJECTS",                                    // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
 	"QITS_NODE_GIT_MIRROR",                                     // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
 	"QITS_ARTIFACTS_CLI_PACKAGE", "QITS_ARTIFACTS_CLI_VERSION", // the pinned qits CLI
+	ConfineGitEnv, // the platform's checkout steps only, and only "false": git runs without the kernel's confinement (within.sh)
 	// Never BUILDKIT_HOST: qits-system and the runner refuse a release lease
 	// that carries it, so a buildkit step stays OWED (docs/release-dsl.md,
 	// "Image builds").

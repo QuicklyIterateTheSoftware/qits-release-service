@@ -321,9 +321,14 @@ func TestTheCleaningRemovesWhatGitCleanDoes(t *testing.T) {
 			write(t, wt+"/gone/sub/node_modules/i.js", "x", 0o644)
 			mustDo(t, exec.Command("cp", "-a", wt, ref).Run())
 
-			next := repo.Commit(fold, "VERSION", "2\n")
+			next := commitFiles(t, repo, fold, map[string]string{"VERSION": "2\n"})
 			if out, code := v.checkout(repo.URL, fold, next, "/workspace/fold"); code != 0 {
 				t.Fatalf("(%d):\n%s", code, out)
+			}
+			for _, n := range odd {
+				if _, err := os.Stat(wt + "/src/" + n + "/tracked"); err != nil {
+					t.Error("the next commit lost a tracked file: ", err)
+				}
 			}
 			// The same by git clean itself, in the copy.
 			mustDo(t, os.Remove(ref+"/.git"))
@@ -454,5 +459,231 @@ func TestACheckoutInEachShellAndWithoutConfinement(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// ruleEdit and execEdit are the parts of qits_confined a test breaks.
+const (
+	ruleEdit = "syscall(445, $rules, 1, $rule, 0) == 0"
+	execEdit = "exec { $ARGV[0] } @ARGV"
+)
+
+// onlyPath is a PATH of the usual programs with perl as given: none when
+// it is "".
+func onlyPath(t *testing.T, perl string) string {
+	t.Helper()
+	bin := t.TempDir()
+	if perl != "" {
+		write(t, bin+"/perl", perl, 0o755)
+	}
+	for _, dir := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.Name() != "perl" {
+				_ = os.Symlink(dir+"/"+e.Name(), bin+"/"+e.Name()) // the first of a name wins
+			}
+		}
+	}
+	return "PATH=" + bin
+}
+
+// left are the steps' directories in the store.
+func left(t *testing.T, v *volume) []string {
+	t.Helper()
+	found, err := filepath.Glob(v.root + "/git/.qits-*")
+	mustDo(t, err)
+	return found
+}
+
+// Whatever keeps git from working confined, also where only the rules for
+// directories or git itself fail, the step finds out before it relies on it,
+// says why, and ends in a good checkout.
+func TestAStepWithoutConfinementSaysWhyAndChecksOut(t *testing.T) {
+	const note = "does not confine git to the worktree: "
+	for _, c := range []struct {
+		name, perl string // the perl on the PATH; "real" is the node's own
+		edits      map[string]string
+		env, why   string
+		kernel     bool // the case needs a kernel that confines
+	}{
+		{name: "no perl", why: "not found"},
+		{name: "perl exits 1", perl: "#!/bin/sh\nexit 1\n", why: "the trial ended with exit 1"},
+		{name: "perl says why", perl: "#!/bin/sh\necho first >&2\necho 'the real error' >&2\necho >&2\nexit 1\n", why: "the real error"},
+		{name: "killed", perl: "#!/bin/sh\nkill -SYS $$\n", why: "the trial was killed by signal 31"},
+		{name: "no kernel support", perl: "real", edits: map[string]string{"$abi < 2": "$abi < 99"}, why: "no confinement by this kernel"},
+		{name: "rule refused", perl: "real", kernel: true, why: "no confinement to .: Operation not permitted",
+			edits: map[string]string{ruleEdit: `($dir eq "/dev/null" ? ` + ruleEdit + ` : (($! = 1) && 0))`}},
+		{name: "git refused", perl: "real", kernel: true, why: "fatal: git was refused",
+			edits: map[string]string{execEdit: `$ARGV[0] eq "git" and do { print STDERR "fatal: git was refused\n"; exit 128 }; ` + execEdit}},
+		{name: "checkout refused", perl: "real", kernel: true, why: "fatal: no checkout",
+			edits: map[string]string{execEdit: `grep { $_ eq "checkout" } @ARGV and do { print STDERR "fatal: no checkout\n"; exit 128 }; ` + execEdit}},
+		{name: "setting", perl: "#!/bin/sh\necho perl ran\nexit 1\n", env: ConfineGitEnv + "=false", why: "the setting QITS_RELEASE_CONFINE_GIT is false"},
+	} {
+		for _, shell := range shells {
+			t.Run(shell+"/"+strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
+				if c.kernel {
+					needsConfinement(t)
+				}
+				p := newProject(t)
+				p.v.shell, p.v.edits = shell, c.edits
+				if c.perl != "real" {
+					p.v.env = append(p.v.env, onlyPath(t, c.perl))
+				}
+				if c.env != "" {
+					p.v.env = append(p.v.env, c.env)
+				}
+				check := func(what, out string, code int, wt, sha string) {
+					t.Helper()
+					if code != 0 || p.v.git(wt, "rev-parse", "HEAD") != sha {
+						t.Fatalf("%s (%d):\n%s", what, code, out)
+					}
+					if got := p.v.git(wt, "status", "--porcelain", "--ignored"); got != "" {
+						t.Errorf("%s: not clean: %s", what, got)
+					}
+					if strings.Count(out, note) != 1 || strings.Contains(out, "perl ran") {
+						t.Errorf("%s: not one note:\n%s", what, out)
+					}
+					for _, line := range strings.Split(out, "\n") {
+						if strings.Contains(line, note) && !strings.Contains(line, c.why) {
+							t.Errorf("%s: %q does not say %q", what, line, c.why)
+						}
+					}
+					if l := left(t, p.v); len(l) > 0 {
+						t.Errorf("%s left %q", what, l)
+					}
+				}
+				sha := p.super.Commit(fold, "f", "1\n")
+				for _, wt := range []string{"/workspace/fold", "/workspace/src/new"} {
+					out, code := p.v.checkout(p.super.URL, fold, sha, wt)
+					check("checkout "+wt, out, code, wt, sha)
+				}
+				if shell == "dash" {
+					return // a submodule's step is bash's own: declare -f
+				}
+				sub := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
+				out, code := p.sub(sub, nil)
+				check("submodule", out, code, "/workspace/fold/service/webui", p.pin)
+				sha = p.super.Commit(fold, "f", "2\n")
+				out, code = p.moved(moveStep(t, sub), sha, map[string]string{SubmodulesKeptEnv: "1"})
+				check("move", out, code, "/workspace/fold", sha)
+			})
+		}
+	}
+}
+
+// Once a step's trial went well, a confined git that fails ends the step,
+// says so whatever git or perl said, and never runs again unconfined.
+func TestAConfinedGitThatFailsNeverRunsUnconfined(t *testing.T) {
+	needsConfinement(t)
+	for name, fail := range map[string]string{"silent": "exit 1", "killed": `kill "KILL", $$`} {
+		for _, shell := range shells {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				p := newProject(t)
+				p.v.shell = shell
+				// The trial has ../store beside its worktree; the step's own work has not.
+				p.v.edits = map[string]string{execEdit: `-e "../store" or do { ` + fail + ` }; ` + execEdit}
+				failed := func(what, out string, code int, file string) {
+					t.Helper()
+					if code == 0 || !strings.Contains(out, "it does not run again unconfined") || strings.Contains(out, "does not confine") {
+						t.Errorf("%s (%d):\n%s", what, code, out)
+					}
+					if _, err := os.Lstat(p.v.root + "/" + file); !os.IsNotExist(err) {
+						t.Errorf("%s: git ran unconfined and wrote %s: %v", what, file, err)
+					}
+				}
+				sha := p.super.Commit(fold, "f", "1\n")
+				out, code := p.v.checkout(p.super.URL, fold, sha, "/workspace/fold")
+				failed("the move", out, code, "fold/f")
+				out, code = p.v.checkout(p.super.URL, fold, sha, "/workspace/src/new")
+				failed("a new worktree", out, code, "src/new/f")
+				if shell == "bash" {
+					out, code = p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil)
+					failed("a submodule", out, code, "fold/service/webui/package.json")
+				}
+			})
+		}
+	}
+}
+
+// One trial serves the whole step, a release's move with its submodules
+// too, and no variable of the container stands in for it.
+func TestAStepTriesTheConfinementOnce(t *testing.T) {
+	needsConfinement(t)
+	p := newProject(t)
+	sub := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
+	if out, code := p.sub(sub, nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	bin := t.TempDir()
+	real, err := exec.LookPath("mktemp")
+	mustDo(t, err)
+	write(t, bin+"/mktemp", "#!/bin/sh\necho \"$*\" >> '"+bin+"/calls'\nexec "+real+" \"$@\"\n", 0o755)
+	p.v.env = append(p.v.env, "PATH="+bin+":/usr/local/bin:/usr/bin:/bin", "qits_confine=off")
+	out, code := p.moved(moveStep(t, sub), p.super.Commit(fold, "f", "1\n"), map[string]string{SubmodulesKeptEnv: "1"})
+	if code != 0 || strings.Contains(out, "does not confine") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	calls, err := os.ReadFile(bin + "/calls")
+	mustDo(t, err)
+	if n := strings.Count(string(calls), ".qits-probe."); n != 1 {
+		t.Errorf("%d trials:\n%s", n, calls)
+	}
+}
+
+// What a killed step left in the store goes with the next step, with the
+// confinement on or off.
+func TestTheNextStepRemovesWhatAKilledOneLeft(t *testing.T) {
+	for _, setting := range []string{"true", "false"} {
+		for _, shell := range shells {
+			t.Run(shell+"/"+setting, func(t *testing.T) {
+				p := newProject(t)
+				p.v.shell = shell
+				p.v.env = append(p.v.env, ConfineGitEnv+"="+setting)
+				write(t, p.v.root+"/git/.qits-probe.killed/tree/f", "x", 0o644)
+				if out, code := p.v.checkout(p.super.URL, fold, p.sha, "/workspace/fold"); code != 0 || len(left(t, p.v)) > 0 {
+					t.Fatalf("(%d) %q:\n%s", code, left(t, p.v), out)
+				}
+				if shell == "dash" {
+					return
+				}
+				write(t, p.v.root+"/git/.qits-probe.killed/tree/f", "x", 0o644)
+				write(t, p.v.root+"/git/.qits-submodule.killed/.git/HEAD", "x", 0o644)
+				if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil); code != 0 || len(left(t, p.v)) > 0 {
+					t.Fatalf("(%d) %q:\n%s", code, left(t, p.v), out)
+				}
+			})
+		}
+	}
+}
+
+// A cleaning that ends early leaves no list outside the step's own
+// directory.
+func TestACleaningThatFailsLeavesNoListBehind(t *testing.T) {
+	for _, shell := range shells {
+		t.Run(shell, func(t *testing.T) {
+			p := newProject(t)
+			p.v.shell = shell
+			bin, tmp := t.TempDir(), t.TempDir()
+			real, err := exec.LookPath("git")
+			mustDo(t, err)
+			write(t, bin+"/git", "#!/bin/sh\ncase \" $* \" in\n*' clean '* | *' ls-files '*) exit 1 ;;\nesac\nexec "+real+" \"$@\"\n", 0o755)
+			sub := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
+			p.v.env = append(p.v.env, "PATH="+bin+":/usr/local/bin:/usr/bin:/bin", "TMPDIR="+tmp)
+			next := p.super.Commit(fold, "f", "1\n")
+			if out, code := p.v.checkout(p.super.URL, fold, next, "/workspace/fold"); code == 0 {
+				t.Fatalf("the cleaning did not fail:\n%s", out)
+			}
+			if out, code := p.moved(moveStep(t), next, nil); code == 0 {
+				t.Fatalf("the cleaning did not fail:\n%s", out)
+			}
+			if shell == "bash" {
+				if out, code := p.sub(sub, nil); code == 0 {
+					t.Fatalf("the cleaning did not fail:\n%s", out)
+				}
+			}
+			if lists, _ := os.ReadDir(tmp); len(lists) > 0 {
+				t.Errorf("left %v", lists)
+			}
+		})
 	}
 }

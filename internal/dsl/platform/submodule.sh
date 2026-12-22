@@ -184,7 +184,7 @@ qits_git -C "$fetch" fsck --connectivity-only --no-dangling --no-progress refs/q
 qits_drop_token
 
 # --- 2. Without the token: the submodule's repository on the volume, made anew, takes the commit. ---
-stage2=$(declare -f qits_refuse qits_git qits_into qits_into_link qits_clean qits_confined qits_confine_on qits_within)'
+stage2=$(declare -f qits_refuse qits_git qits_into qits_into_link qits_clean qits_confined qits_confine_on qits_confine_probe qits_within)'
 qits_git_by=
 qits_into "$QITS_RELEASE_ROOT" "$rel" ||
   { [ "$?" -ne 2 ] || exit 2; qits_refuse "$wt is not checked out; the platform'"'"'s checkout runs first"; }
@@ -197,6 +197,8 @@ if [ -f ./.git/HEAD ] && [ ! -L ./.git ] && [ ! -L ./.git/HEAD ]; then
   was=$(head -c 64 -- ./.git/HEAD 2>/dev/null | tr -d "\n")
 fi
 rm -rf -- ./.git || exit 1
+# What a killed step left goes: one step at a time writes the request'"'"'s store.
+rm -rf -- "$QITS_RELEASE_ROOT"/git/.qits-submodule.* || exit 1
 new=$(mktemp -d "$QITS_RELEASE_ROOT/git/.qits-submodule.XXXXXX") || exit 1
 trap '"'"'rm -rf -- "$new"'"'"' EXIT
 qits_git init --quiet --template= -- "$new" || exit 1
@@ -220,5 +222,6 @@ rm -rf -- ./.git && mv -T -- "$new/.git" ./.git || exit 1
 echo "qits-release: $dir is at $sha ($repo)"
 '
 exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+  QITS_STEP_TMP="$QITS_STEP_TMP" QITS_RELEASE_CONFINE_GIT="${QITS_RELEASE_CONFINE_GIT:-true}" qits_confine="$qits_confine" \
   QITS_RELEASE_ROOT="$volume" rel="$rel" wt="$wt" path="$path" dir="$dir" sha="$sha" repo="$repo" fetch="$fetch" own="${qits_sub_own:-}" \
   bash -c "$stage2"

@@ -27,6 +27,7 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_PROJECTS_URL", "")
 	t.Setenv("QITS_RELEASE_SEALING_KEY", "")
 	t.Setenv("QITS_RELEASE_CONTAINER_IDLE_CAP", "")
+	t.Setenv("QITS_RELEASE_CONFINE_GIT", "")
 	t.Setenv("QITS_DOMAIN", "example.test")
 }
 
@@ -37,7 +38,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
-		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.PreparerExecs != 4 || c.ContainerIdleCap != time.Hour || c.Domain != "example.test" || c.CLIPackage != "" ||
+		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.PreparerExecs != 4 || c.ContainerIdleCap != time.Hour || !c.ConfineGit || c.Domain != "example.test" || c.CLIPackage != "" ||
 		c.GithostURL != "https://githost.qits.example.test" || c.ProjectsURL != "https://projects.qits.example.test" {
 		t.Fatalf("defaults: %+v", c)
 	}
@@ -52,6 +53,7 @@ func TestLoadReadsTheGithostAndIntervals(t *testing.T) {
 	t.Setenv("QITS_RELEASE_STEP_START_TIMEOUT", "10m")
 	t.Setenv("QITS_RELEASE_PREPARER_EXECS", "8")
 	t.Setenv("QITS_RELEASE_CONTAINER_IDLE_CAP", "90m")
+	t.Setenv("QITS_RELEASE_CONFINE_GIT", "false")
 	t.Setenv("QITS_ARTIFACTS_CLI_PACKAGE", "qits-cli")
 	t.Setenv("QITS_ARTIFACTS_CLI_VERSION", "2026.1208.1")
 	c, err := Load()
@@ -60,7 +62,7 @@ func TestLoadReadsTheGithostAndIntervals(t *testing.T) {
 	}
 	if c.GithostURL != "http://dev-qits-githost:8080" || c.ProjectsURL != "http://dev-qits-projects:8080" || c.FoldInterval != 5*time.Second ||
 		c.StepInterval != 2*time.Second || c.StepStartTimeout != 10*time.Minute || c.CLIPackage != "qits-cli" || c.CLIVersion != "2026.1208.1" ||
-		c.PreparerExecs != 8 || c.ContainerIdleCap != 90*time.Minute {
+		c.PreparerExecs != 8 || c.ContainerIdleCap != 90*time.Minute || c.ConfineGit {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -78,6 +80,7 @@ func TestLoadRefusesABadGithostOrInterval(t *testing.T) {
 		{"QITS_RELEASE_STALL_RELEASED", "-1h", "QITS_RELEASE_STALL_RELEASED"},
 		{"QITS_RELEASE_STEP_START_TIMEOUT", "-5s", "QITS_RELEASE_STEP_START_TIMEOUT"},
 		{"QITS_RELEASE_CONTAINER_IDLE_CAP", "0", "QITS_RELEASE_CONTAINER_IDLE_CAP"},
+		{"QITS_RELEASE_CONFINE_GIT", "maybe", "QITS_RELEASE_CONFINE_GIT"},
 		{"QITS_RELEASE_PREPARER_EXECS", "0", "QITS_RELEASE_PREPARER_EXECS"},
 		{"QITS_RELEASE_PREPARER_EXECS", "many", "QITS_RELEASE_PREPARER_EXECS"},
 	} {

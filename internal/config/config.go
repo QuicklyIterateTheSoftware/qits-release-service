@@ -89,6 +89,10 @@ type Config struct {
 	// PreparerExecs bounds the commands one preparer runs at a time
 	// (QITS_RELEASE_PREPARER_EXECS, default 4).
 	PreparerExecs int
+	// ConfineGit: the checkout steps have the kernel hold git to the
+	// worktree where the node can (QITS_RELEASE_CONFINE_GIT, default true;
+	// qits-4252).
+	ConfineGit bool
 	// SealingKey seals the signing key at rest (QITS_RELEASE_SEALING_KEY,
 	// 32 bytes in base64; qits-4180), a secret setting of qits-release.
 	// Without it the service starts and the signing-key doors answer 503
@@ -169,6 +173,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
+		return Config{}, err
+	}
+	if c.ConfineGit, err = boolean("QITS_RELEASE_CONFINE_GIT", true); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")

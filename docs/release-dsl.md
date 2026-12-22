@@ -148,8 +148,20 @@ process left by a build may still change, so they check no path and then use it 
 - git lists what to remove (`clean --dry-run`, `ls-files`), and `qits_clean` removes it from
   inside the directory that holds it.
 - git writes a commit's files by their paths. The kernel holds it to the worktree and its git
-  directory (Landlock, `qits_confined`, through `perl`). On a node whose kernel has none, git runs
-  as it is and the step says so: "this node's kernel does not confine git to the worktree".
+  directory (Landlock, `qits_confined`, through `perl`).
+
+Before a step relies on that, it tries it once with real work (`qits_confine_on`): in a directory
+of its own in the store, `git/.qits-probe.*`, a confined git makes a repository, commits and checks
+the commit out. If any of it fails, git runs as it is for the whole step, and the step's log says why:
+"this step does not confine git to the worktree: `<the last error>`". The result stays in the
+step's own processes, so nothing on the volume can claim it. After a good trial, a confined git
+that fails fails the step, with a line that says so; it never runs again unconfined, since the
+repository's code could provoke that.
+
+The service's setting `QITS_RELEASE_CONFINE_GIT=false` (default `true`) turns the confinement off
+without a release, for every step that starts after the redeploy:
+
+    echo false | qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev
 
 The request's container is not ended for these steps. An automation's checkout runs beside other
 steps of the request, and a request whose container ended counts on no node, so a tagged release

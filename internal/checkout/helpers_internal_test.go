@@ -91,6 +91,36 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	}
 }
 
+// QITS_RELEASE_CONFINE_GIT=false reaches the platform's checkout steps, a
+// submodule's too, and no other step; without it no step is told anything.
+func TestTheConfinementSettingReachesTheCheckoutSteps(t *testing.T) {
+	slug, name := "qits", "qits-release-service"
+	r := store.ReleaseRequest{ProjectID: "p-1", ProjectSlug: &slug, RepoName: &name}
+	v := store.ReleaseVolume{WorkKey: "rel-qrels-rr-1"}
+	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
+	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
+	for _, c := range []struct {
+		off  bool
+		step dsl.PlanStep
+		want string
+	}{
+		{true, dsl.PlanStep{Phase: dsl.Checkout, Owner: dsl.OwnerPlatform, Name: dsl.CheckoutStepName}, "false"},
+		{true, dsl.SubmoduleStep("webui", "webui", "id", run.Sha), "false"},
+		{true, dsl.PlanStep{Phase: dsl.Build, Owner: dsl.OwnerRepository, Name: "x"}, ""},
+		{false, dsl.PlanStep{Phase: dsl.Checkout, Owner: dsl.OwnerPlatform, Name: dsl.CheckoutStepName}, ""},
+	} {
+		c.step.Image = dsl.ImagePrefix + "go"
+		s := &Service{Platform: NewPlatform("example.test", "", ""), GitUnconfined: c.off}
+		l, err := s.lease(r, v, w, run, c.step, "o", PlacePreparer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := l.Env[dsl.ConfineGitEnv]; got != c.want {
+			t.Errorf("%v %s: %q, not %q", c.off, c.step.Name, got, c.want)
+		}
+	}
+}
+
 type countingPinner struct{ n int }
 
 func (c *countingPinner) Pin(_ context.Context, ref string) (string, error) {
