@@ -520,7 +520,8 @@ func TestDaemonMavenOnlyRunsMavenAlone(t *testing.T) {
 		t.Errorf("go modules said %q", out)
 	}
 	dir = repoDir(t, "archetype: daemon\n", true)
-	out, calls, err := tryStep(t, test, dir, bin)
+	// Empty: a release step has the address of its node's mirror here.
+	out, calls, err := tryStep(t, test, dir, bin, "QITS_MAVEN_REPOSITORY_URL=")
 	if want := "-B -ntp -s .qits-maven-settings.xml verify -Dqits.maven.repository.url=https://registry.qits.example.test/artifacts/maven/maven\n"; err != nil || calls != want || out != "" {
 		t.Errorf("build and test: %v, ran %q, said %q", err, calls, out)
 	}
