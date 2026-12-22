@@ -218,7 +218,8 @@
       "wait": "BUILD",
       "waitNode": null,
       "detail": "Waits for Build: The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet."
-    }
+    },
+    "now": "BUILD: Waits for Build: The build of a1b2c3d4e5 is blocked: build/build image: Building images needs BuildKit and a credential, which a build step does not get yet."
   },
   "checkout": {
     "volume": {

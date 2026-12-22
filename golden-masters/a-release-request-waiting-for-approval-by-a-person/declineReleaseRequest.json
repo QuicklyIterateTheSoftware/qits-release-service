@@ -205,6 +205,7 @@
       "wait": "PUSH",
       "waitNode": null,
       "detail": "Rejected: Declined by a-person: The migration drops a column still read."
-    }
+    },
+    "now": "PUSH: Rejected: Declined by a-person: The migration drops a column still read."
   }
 }

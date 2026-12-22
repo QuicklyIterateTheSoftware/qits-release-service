@@ -139,7 +139,8 @@
         "wait": null,
         "waitNode": null,
         "detail": null
-      }
+      },
+      "now": "build/npm test"
     },
     {
       "id": "00000000-0000-4000-8000-000000000023",
@@ -272,7 +273,8 @@
         "wait": "MEMORY",
         "waitNode": "workstation",
         "detail": "build/npm test: Waiting: target workstation has 4000 of 10000 MB free"
-      }
+      },
+      "now": "MEMORY on workstation: build/npm test: Waiting: target workstation has 4000 of 10000 MB free"
     },
     {
       "id": "00000000-0000-4000-8000-000000000025",
@@ -376,7 +378,8 @@
         "wait": "REQUEST",
         "waitNode": null,
         "detail": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
-      }
+      },
+      "now": "REQUEST: Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
     },
     {
       "id": "00000000-0000-4000-8000-000000000026",
@@ -500,7 +503,8 @@
         "wait": null,
         "waitNode": null,
         "detail": null
-      }
+      },
+      "now": null
     }
   ]
 }

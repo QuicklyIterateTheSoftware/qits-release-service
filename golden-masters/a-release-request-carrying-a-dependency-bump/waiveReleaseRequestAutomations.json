@@ -185,6 +185,7 @@
       "wait": "BUILD",
       "waitNode": null,
       "detail": "Waits for Build: Waiting for the build of baf04cab5e to start."
-    }
+    },
+    "now": "BUILD: Waits for Build: Waiting for the build of baf04cab5e to start."
   }
 }

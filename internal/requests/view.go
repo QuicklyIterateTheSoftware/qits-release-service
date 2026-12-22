@@ -101,6 +101,8 @@ type View struct {
 	// node, its container and the step it runs now or what it waits for
 	// (qits-3961); every field null once it ended.
 	Placement queue.Placement `json:"placement"`
+	// Now is Placement in one line, else the queue's reason; null once it ended.
+	Now *string `json:"now"`
 
 	// created and updated order the lists.
 	created, updated time.Time
@@ -669,6 +671,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		v.Queue, v.created, v.updated = placeOf(v, rf, sum, live), r.CreatedAt, r.UpdatedAt
 		v.rank, v.live = sum.Rank, live && sum.Group == v.Queue.Group && v.Queue.Group != queue.Finished
 		v.Placement = placementOf(v, rf, sum, live)
+		if v.Now = v.Placement.Now(); v.Now == nil {
+			v.Now = v.Queue.Reason
+		}
 		out = append(out, v)
 	}
 	return out, nil

@@ -218,7 +218,8 @@
       "wait": "MEMORY",
       "waitNode": "workstation",
       "detail": "build/npm test: Waiting for a target with room for it."
-    }
+    },
+    "now": "MEMORY on workstation: build/npm test: Waiting for a target with room for it."
   },
   "checkout": {
     "volume": {

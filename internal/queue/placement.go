@@ -60,6 +60,32 @@ type Placement struct {
 	Detail *string `json:"detail"`
 }
 
+// Now is Placement in one line for a table: "build/build image" while a step
+// runs, else "MEMORY on ws-proof: ..." for what it waits for; nil when it does
+// neither.
+func (p Placement) Now() *string {
+	line := ""
+	switch {
+	case p.Wait != nil:
+		line = *p.Wait
+		if p.WaitNode != nil {
+			line += " on " + *p.WaitNode
+		}
+		if p.Detail != nil && *p.Detail != "" {
+			line += ": " + *p.Detail
+		}
+	case p.Step != nil:
+		line = *p.Step
+		if p.Phase != nil {
+			line = *p.Phase + "/" + line
+		}
+	}
+	if line = strings.Join(strings.Fields(line), " "); line == "" {
+		return nil
+	}
+	return &line
+}
+
 // Wait is what a request waits for.
 type Wait struct {
 	Kind string

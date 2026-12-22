@@ -1596,6 +1596,9 @@ components:
           $ref: "#/components/schemas/ReleaseQueueDto"
         placement:
           $ref: "#/components/schemas/ReleasePlacementDto"
+        now:
+          type: [string, "null"]
+          description: "What it does or waits for now, in one line: `build/build image`, or `MEMORY on ws-proof: ...`. Null once it ended."
     ReleaseTimingDto:
       description: >-
         Live timing of an in-progress release attempt for client-side duration calculation without
@@ -2112,7 +2115,7 @@ paths:
           limit: {}
         output:
           rows: steps
-          columns: [id, queue.group, queue.position, requestQualifiedId, repository, phase, step, state, attempt, exitCode, targetName, memoryHeldMb, memoryMb, startedAt, finishedAt, detail, jobId, place]
+          columns: [id, requestQualifiedId, repository, phase, step, state, attempt, exitCode, targetName, memoryMb, startedAt, finishedAt, detail]
       parameters:
         - name: projectId
           in: path
@@ -2235,7 +2238,7 @@ paths:
           last: {}
         output:
           rows: requests
-          columns: [qualifiedId, repoName, queue.group, queue.position, placement.node, placement.wait, queue.predictedFinishAt, state, approvalState, priority, items, version, updatedAt]
+          columns: [qualifiedId, repoName, state, now, placement.node, queue.position, queue.predictedFinishAt, approvalState, priority, version]
       parameters:
         - name: repository
           in: query

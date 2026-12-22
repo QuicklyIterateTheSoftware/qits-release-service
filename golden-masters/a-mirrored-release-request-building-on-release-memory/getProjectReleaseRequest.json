@@ -226,7 +226,8 @@
       "wait": null,
       "waitNode": null,
       "detail": null
-    }
+    },
+    "now": "build/npm test"
   },
   "checkout": {
     "volume": {

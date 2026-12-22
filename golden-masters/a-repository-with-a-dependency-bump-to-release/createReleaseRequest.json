@@ -121,7 +121,8 @@
       "wait": "TURN",
       "waitNode": null,
       "detail": "Waits for its next step."
-    }
+    },
+    "now": "TURN: Waits for its next step."
   },
   "placement": {
     "outcome": "CREATED",

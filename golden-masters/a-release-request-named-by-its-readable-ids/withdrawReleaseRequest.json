@@ -132,6 +132,7 @@
       "wait": null,
       "waitNode": null,
       "detail": null
-    }
+    },
+    "now": null
   }
 }

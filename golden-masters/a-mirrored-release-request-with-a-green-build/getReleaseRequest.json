@@ -234,7 +234,8 @@
       "wait": "RELEASE",
       "waitNode": null,
       "detail": "Ready: waits for its release, behind an earlier ready request of its repository if there is one."
-    }
+    },
+    "now": "RELEASE: Ready: waits for its release, behind an earlier ready request of its repository if there is one."
   },
   "checkout": {
     "volume": {

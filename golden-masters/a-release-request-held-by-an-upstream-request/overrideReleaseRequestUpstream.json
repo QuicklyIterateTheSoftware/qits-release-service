@@ -187,6 +187,7 @@
       "wait": "BUILD",
       "waitNode": null,
       "detail": "Waits for Build: Waiting for the build of fdc11df77b to start."
-    }
+    },
+    "now": "BUILD: Waits for Build: Waiting for the build of fdc11df77b to start."
   }
 }
