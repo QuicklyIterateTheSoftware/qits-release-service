@@ -280,8 +280,7 @@ func TestOutcomeFollowsReplan(t *testing.T) {
 	}
 }
 
-// The catalogue's steps of a kind: its run and its publish step, after the
-// qits CLI when the kind needs it; with no tools image the plan fails.
+// The catalogue's steps of a kind: its run and its publish step; with no tools image the plan fails.
 func TestTheCataloguesAutomationSteps(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
@@ -297,7 +296,7 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 			names = append(names, s.Phase+"/"+s.Step)
 		}
 	}
-	for _, want := range []string{"dependencies/" + dsl.CliStep().Name, "automation/run screenshot-baselines", "automation/publish screenshot-baselines"} {
+	for _, want := range []string{"automation/run screenshot-baselines", "automation/publish screenshot-baselines"} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("%s not in %v", want, names)
 		}
@@ -359,61 +358,6 @@ func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 	}
 	if names := stepsOf("entity-diagram"); !slices.Contains(names, "dependencies/fetch") {
 		t.Fatalf("derived automation entity-diagram lost dependencies/fetch: %v", names)
-	}
-}
-
-// The step that fetches the qits CLI gets a token of its own, as the
-// registry reads it only with a bearer; the kind's own step after it gets
-// none.
-func TestTheQitsCliStepHasAToken(t *testing.T) {
-	f := newFixture(t)
-	r := f.open(requests.Pending)
-	f.fold(r, requests.Folded, nil)
-	if _, err := f.s.RunAutomation(f.ctx, r.ID, "screenshot-baselines", f.mergedSha(r.ID)); err != nil {
-		t.Fatal(err)
-	}
-	f.pass()
-	f.pass()
-	w := f.worktree(r.ID, checkout.KindAutomation)
-	cli := dsl.CliStep().Name
-	for range 40 {
-		if s := f.step(r.ID, checkout.KindAutomation, cli); s.LeaseID != nil {
-			break
-		}
-		for _, s := range f.steps(r.ID) {
-			if s.WorktreeID == w.ID && s.State == checkout.StepLeased && s.LeaseID != nil {
-				f.sys.set(*s.LeaseID, system.Exited, code(0), false)
-			}
-		}
-		f.foldCheckedOut(r.ID)
-		f.pass()
-	}
-	s := f.step(r.ID, checkout.KindAutomation, cli)
-	if s.LeaseID == nil {
-		t.Fatalf("%+v%s", s, f.describe())
-	}
-	var spec, next system.StepLease
-	for i, l := range f.sys.leaseList() {
-		if l.OwnerRef == "step-"+itoa(s.ID)+"-1" {
-			spec = f.sys.leaseList()[i]
-		}
-	}
-	if spec.Env["QITS_TOKEN"] != gitserver.Token || spec.MemoryMB != 0 {
-		t.Fatalf("the CLI step has no token: %v", spec.Env["QITS_TOKEN"] != "")
-	}
-	f.sys.set(*s.LeaseID, system.Exited, code(0), false)
-	f.pass()
-	run := f.step(r.ID, checkout.KindAutomation, "run screenshot-baselines")
-	for _, l := range f.sys.leaseList() {
-		if l.OwnerRef == "step-"+itoa(run.ID)+"-1" {
-			next = l
-		}
-	}
-	if next.OwnerRef == "" {
-		t.Fatalf("%+v%s", run, f.describe())
-	}
-	if _, ok := next.Env["QITS_TOKEN"]; ok {
-		t.Fatal("the kind's own step got a token")
 	}
 }
 

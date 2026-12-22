@@ -27,7 +27,6 @@ build:
     script: buildctl build
   - name: build and test
     memory: 6000
-    qits-cli: true
     check-outputs: [entity-diagram]
     script: mvn verify
 publish:
@@ -88,7 +87,7 @@ func TestComposeArchetype(t *testing.T) {
 	}
 	want := map[Phase][]string{
 		Checkout:     {"checkout", "submodules", "check lockfile origins", "check migration versions", "check go module origins"},
-		Dependencies: {"fetch deployed pacts", "fetch the qits CLI", "packages"},
+		Dependencies: {"fetch deployed pacts", "packages"},
 		Build:        {"check application consistency", "check pact parity", "build image", "build and test", "check entity-diagram", "check golden-master coverage", "submit reports"},
 		Publish:      {"publish image", "stage artifacts", "publish artifacts"},
 	}
@@ -119,15 +118,12 @@ func TestComposeArchetype(t *testing.T) {
 	}
 }
 
-func TestComposeNoCliWithoutNeed(t *testing.T) {
-	a := mustArchetype(t, strings.Replace(strings.Replace(base, "archetype: java-service", "archetype: java-service", 1), "    qits-cli: true\n", "", 1))
+func TestComposeOciHasNoCoverageCheck(t *testing.T) {
+	a := mustArchetype(t, base)
 	a.Name = "oci"
 	p, err := Compose(a, nil, Inputs{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if slices.Contains(stepNames(p, Dependencies), "fetch the qits CLI") {
-		t.Error("the CLI is fetched although no step needs it")
 	}
 	if slices.Contains(stepNames(p, Build), "check golden-master coverage") {
 		t.Error("an oci plan has the coverage check")
@@ -167,7 +163,7 @@ publish:
 		t.Fatalf("build = %v, want %v", got, want)
 	}
 	bt := step(t, p, Build, "build and test")
-	if bt.MemoryMB != 6000 || bt.TimeoutSeconds != 3000 || bt.Owner != OwnerRepository || bt.Source != OverridesPath || bt.QitsCli {
+	if bt.MemoryMB != 6000 || bt.TimeoutSeconds != 3000 || bt.Owner != OwnerRepository || bt.Source != OverridesPath {
 		t.Errorf("replaced build and test = %+v (memory kept, the rest replaced)", bt)
 	}
 	if bi := step(t, p, Build, "build image"); bi.MemoryMB != 3000 || bi.LimitMB != 3000 {
@@ -346,8 +342,8 @@ func TestRender(t *testing.T) {
 			t.Errorf("build image render lacks %q", want)
 		}
 	}
-	if strings.Contains(bi, "qits-release: stores") || strings.Contains(bi, "/tools/qits") {
-		t.Error("a build step prints the stores or puts the CLI on PATH")
+	if strings.Contains(bi, "qits-release: stores") {
+		t.Error("a build step prints the stores")
 	}
 	if strings.Contains(bi, GitCredentialHelper) {
 		t.Error("a build step gets the git credential helper")
@@ -356,8 +352,8 @@ func TestRender(t *testing.T) {
 		t.Error("a checkout step lacks the githost's git credential helper")
 	}
 	bt := Render(step(t, p, Build, "build and test"))
-	if !strings.Contains(bt, "export PATH=\"${QITS_RELEASE_ROOT}/tools/qits/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"") || strings.Contains(bt, "BUILDKIT_HOST") {
-		t.Error("build and test render: wrong CLI or buildkit lines")
+	if strings.Contains(bt, "BUILDKIT_HOST") {
+		t.Error("build and test render: it has buildkit lines")
 	}
 	if !strings.Contains(Render(step(t, p, Dependencies, "packages")), "qits-release: stores") {
 		t.Error("a dependency step does not print the stores")

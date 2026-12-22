@@ -432,7 +432,7 @@ components:
       properties:
         id: {type: integer, format: int64}
         foldSha: {type: string, description: "The fold commit the pipeline is of."}
-        cliVersion: {type: [string, "null"], description: "The qits CLI every job of the pipeline uses, recorded with its first move that needed one; null when none was resolved."}
+        cliVersion: {type: [string, "null"], description: "The qits CLI the steps of an older pipeline used. Null on every new one: no step uses it (qits-4717)."}
         createdAt: {type: string, format: date-time}
         jobs:
           type: array

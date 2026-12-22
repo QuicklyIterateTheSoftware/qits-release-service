@@ -77,7 +77,7 @@ func TestPactsGoKind(t *testing.T) {
 		t.Fatal("no pacts-go kind")
 	}
 	if k.Stage != StageDerived || len(k.Paths) != 1 || k.Paths[0] != "pacts/*.json" || !k.CheckedByQA || !k.RunsWhenChecked || len(k.Admits) != 0 ||
-		k.User != dsl.DefaultUser || k.MemoryMB < 3000 || k.Bump || k.RunEnv || k.QitsCli {
+		k.User != dsl.DefaultUser || k.MemoryMB < 3000 || k.Bump || k.RunEnv {
 		t.Fatalf("%+v", k)
 	}
 	for _, p := range []string{"go.mod", "go.sum", "tools/go.sum", "internal/x/y.go", dsl.ReleasePath} {

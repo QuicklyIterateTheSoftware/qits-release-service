@@ -45,7 +45,6 @@ build:
     user: other
     memory: 4000
     buildkit: true
-    qits-cli: true
     check-outputs: [entity-diagram, cli-tapes]
     script: |
       make
@@ -64,7 +63,7 @@ publish:
 	if a.Defaults.Image != "qits/build-images/maven-base:latest" || a.Defaults.User != "builder" || a.Defaults.TimeoutSeconds != 600 {
 		t.Errorf("defaults = %+v", a.Defaults)
 	}
-	if !b.Buildkit || !b.QitsCli || len(b.CheckOutputs) != 2 || b.User != "other" || b.Script != "make\nmake test\n" {
+	if !b.Buildkit || len(b.CheckOutputs) != 2 || b.User != "other" || b.Script != "make\nmake test\n" {
 		t.Errorf("build step = %+v", b)
 	}
 	if d := a.Steps[Dependencies][0]; len(d.Key) != 3 || d.TimeoutSeconds != 300 {
@@ -194,6 +193,7 @@ func TestParseOverridesErrors(t *testing.T) {
 		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "a key twice in one mapping"},
 		"both anchors":      {"build:\n  - name: b\n    before: x\n    after: y\n    script: s\n", "names both before: and after:"},
 		"bad step":          {"build:\n  - name: b\n", "needs a script"},
+		"the qits CLI":      {"build:\n  - name: b\n    memory: 1\n    qits-cli: true\n    script: s\n", `unknown key "qits-cli"`}, // qits-4717
 		"preparer":          {"dependencies:\n  - name: d\n    key: [a]\n    preparer: true\n    script: s\n", `unknown key "preparer"`},
 	}
 	for name, c := range cases {

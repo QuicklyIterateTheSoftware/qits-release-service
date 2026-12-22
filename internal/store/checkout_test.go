@@ -529,30 +529,16 @@ func TestPipelinesJobsAndContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli := "2026.1201.1"
-	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "s", CreatedAt: at(1), CliVersion: &cli})
+	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "s", CreatedAt: at(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Asked again, for any move of the fold, the pipeline keeps its CLI
-	// version (qits-4251).
-	if got, err := q.GetPipeline(ctx, p.ID); err != nil || got.CliVersion == nil || *got.CliVersion != cli {
-		t.Fatal(got, err)
-	}
-	other := "2026.1202.1"
-	if again, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "s", CreatedAt: at(2), CliVersion: &other}); err != nil || again.ID != p.ID || !again.CreatedAt.Equal(at(1)) || again.CliVersion == nil || *again.CliVersion != cli {
+	// Asked again, for any move of the fold, it is the same pipeline (qits-4251).
+	if again, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "s", CreatedAt: at(2)}); err != nil || again.ID != p.ID || !again.CreatedAt.Equal(at(1)) {
 		t.Fatalf("%v %+v", err, again)
 	}
-	if got, err := q.GetPipelineOfFold(ctx, store.GetPipelineOfFoldParams{RequestID: "1", FoldSha: "s"}); err != nil || got.ID != p.ID {
-		t.Fatalf("%v %+v", err, got)
-	}
-	// A pipeline that recorded no CLI takes the first one asked for later.
-	bare, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "t", CreatedAt: at(1)})
-	if err != nil || bare.ID == p.ID || bare.CliVersion != nil {
-		t.Fatalf("%v %+v", err, bare)
-	}
-	if bare, err = q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "t", CreatedAt: at(2), CliVersion: &other}); err != nil || bare.CliVersion == nil || *bare.CliVersion != other {
-		t.Fatalf("%v %+v", err, bare)
+	if other, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: "1", FoldSha: "t", CreatedAt: at(1)}); err != nil || other.ID == p.ID {
+		t.Fatalf("%v %+v", err, other)
 	}
 	if last, err := q.LastJobPosition(ctx, p.ID); err != nil || last != 0 {
 		t.Fatalf("%v %d", err, last)

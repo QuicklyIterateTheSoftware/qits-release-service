@@ -13,7 +13,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
-	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
@@ -175,21 +174,6 @@ func deployedPactsRows() []contracts.GoldenRow {
 			}}
 	}
 	return []contracts.GoldenRow{row("a maven jar published at a version", true), row("no maven jar published at the version", false)}
-}
-
-// cliReleasesRows are the newest qits CLI a fold's plan records (listDaemons).
-func cliReleasesRows() []contracts.GoldenRow {
-	return []contracts.GoldenRow{{
-		Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: "the qits CLI published as a daemon", OperationID: "listDaemons",
-		Client: "internal/clireleases.Client.Latest", Consumes: []string{"daemons[].name", "daemons[].latestVersion"},
-		Call: func(ctx context.Context, base string, op contracts.Operation) error {
-			v, err := (&clireleases.Client{Origin: base, HTTP: http.DefaultClient}).Latest(ctx, op.Params["daemon"])
-			if err == nil && v != op.Params["version"] {
-				err = fmt.Errorf("latest %q, want %q", v, op.Params["version"])
-			}
-			return err
-		},
-	}}
 }
 
 // imagePinsRows are a step image's tag pinned to the digest the registry

@@ -111,12 +111,6 @@ const (
 	maxRetryAfter = 10 * time.Minute
 )
 
-// CLIReleases reads the newest released version of a daemon package.
-// *clireleases.Client is one.
-type CLIReleases interface {
-	Latest(ctx context.Context, pkg string) (string, error)
-}
-
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
 	Commission(ctx context.Context, kind, contextID string, claims map[string]string, gitRefs []string, expiresIn time.Duration) (idptokens.Issued, error)
@@ -184,10 +178,6 @@ type Service struct {
 	// node pulled first, for good. Nil starts a step with its image as
 	// named (tests).
 	Images imagepins.Pinner
-	// CLIReleases names the newest released qits CLI when the settings pin
-	// no version (QITS_ARTIFACTS_CLI_VERSION): a fold's plan reads it once
-	// and records it with its pipeline (clireleases). Nil: only the pin.
-	CLIReleases CLIReleases
 	// HostClaims asks qits-deployments whether the fold's deployments.yml
 	// would be refused at deploy for its host (qits-4001); the build's
 	// `check application consistency` fails on a refusal. Nil: not asked.
@@ -213,9 +203,6 @@ type Service struct {
 	// GitUnconfined has the checkout steps run git without the kernel's
 	// confinement (QITS_RELEASE_CONFINE_GIT=false, qits-4252).
 	GitUnconfined bool
-	// DeployedPactsCLI has the qits CLI fetch the deployed pacts
-	// (QITS_RELEASE_DEPLOYED_PACTS_CLI=true, qits-4715).
-	DeployedPactsCLI bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED

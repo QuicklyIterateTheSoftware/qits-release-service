@@ -74,9 +74,9 @@ type StepView struct {
 	// failing tests or the compiler errors (qits-4026). Empty otherwise,
 	// and where the log names none: the detail then ends with its last lines.
 	Failures   failures.List `json:"failures"`
-	CreatedAt  time.Time          `json:"createdAt"`
-	StartedAt  *time.Time         `json:"startedAt"`
-	FinishedAt *time.Time         `json:"finishedAt"`
+	CreatedAt  time.Time     `json:"createdAt"`
+	StartedAt  *time.Time    `json:"startedAt"`
+	FinishedAt *time.Time    `json:"finishedAt"`
 }
 
 // Read answers the standing checkout of a request.
@@ -144,12 +144,12 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 // PipelineView is the pipeline of one fold of a request (qits-4251): every
 // move of every worktree of that fold (the fold, its sources, automations,
 // release commit and release, a replan, a volume held anew) appended its
-// jobs to it, in order. Every job uses the one qits CLI recorded with it.
+// jobs to it, in order.
 type PipelineView struct {
 	ID      int64  `json:"id"`
 	FoldSha string `json:"foldSha"`
-	// CliVersion is the qits CLI every job of the pipeline uses; null when
-	// none was resolved (no step needs it, or the settings pin it).
+	// CliVersion is the qits CLI the steps of an older pipeline used; null
+	// on every new one, as no step uses it (qits-4717).
 	CliVersion *string   `json:"cliVersion"`
 	CreatedAt  time.Time `json:"createdAt"`
 	Jobs       []JobView `json:"jobs"`

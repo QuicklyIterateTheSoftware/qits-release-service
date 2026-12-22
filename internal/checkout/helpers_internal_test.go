@@ -29,18 +29,11 @@ func TestHelpers(t *testing.T) {
 	if short("abc") != "abc" || short(strings.Repeat("f", 40)) != strings.Repeat("f", 12) {
 		t.Fatal("short")
 	}
-	env := NewPlatform("example.test", "qits-cli", "1.0").registries()
-	if env["QITS_ARTIFACTS_CLI_PACKAGE"] != "qits-cli" || env["QITS_ARTIFACTS_CLI_VERSION"] != "1.0" {
-		t.Fatalf("%v", env)
-	}
-	if _, ok := NewPlatform("example.test", "", "").registries()["QITS_ARTIFACTS_CLI_PACKAGE"]; ok {
-		t.Fatal("a CLI without a version")
-	}
 }
 
 // lease refuses every value its patterns do not take.
 func TestLeaseRefusesHostileValues(t *testing.T) {
-	s := &Service{Platform: NewPlatform("example.test", "", "")}
+	s := &Service{Platform: NewPlatform("example.test")}
 	slug, name := "qits", "qits-release-service"
 	r := store.ReleaseRequest{ProjectID: "p-1", ProjectSlug: &slug, RepoName: &name}
 	v := store.ReleaseVolume{WorkKey: "rel-qrels-rr-1"}
@@ -110,7 +103,7 @@ func TestTheConfinementSettingReachesTheCheckoutSteps(t *testing.T) {
 		{false, dsl.PlanStep{Phase: dsl.Checkout, Owner: dsl.OwnerPlatform, Name: dsl.CheckoutStepName}, ""},
 	} {
 		c.step.Image = dsl.ImagePrefix + "go"
-		s := &Service{Platform: NewPlatform("example.test", "", ""), GitUnconfined: c.off}
+		s := &Service{Platform: NewPlatform("example.test"), GitUnconfined: c.off}
 		l, err := s.lease(r, v, w, run, c.step, "o", PlacePreparer)
 		if err != nil {
 			t.Fatal(err)
@@ -120,42 +113,6 @@ func TestTheConfinementSettingReachesTheCheckoutSteps(t *testing.T) {
 		}
 	}
 }
-
-// QITS_RELEASE_DEPLOYED_PACTS_CLI=true reaches the step that fetches the
-// deployed pacts and no other. That step alone makes a plan record the qits
-// CLI it falls back on (qits-4715).
-func TestTheDeployedPactsSettingReachesItsStep(t *testing.T) {
-	slug, name := "qits", "qits-release-service"
-	r := store.ReleaseRequest{ProjectID: "p-1", ProjectSlug: &slug, RepoName: &name}
-	v := store.ReleaseVolume{WorkKey: "rel-qrels-rr-1"}
-	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
-	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
-	pacts := dsl.PlanStep{Phase: dsl.Dependencies, Owner: dsl.OwnerPlatform, Name: dsl.DeployedPactsStep, Image: dsl.ImagePrefix + "go"}
-	own := pacts
-	own.Owner = dsl.OwnerRepository
-	for _, c := range []struct {
-		cli  bool
-		step dsl.PlanStep
-		want string
-	}{{true, pacts, "true"}, {true, own, ""}, {false, pacts, ""}} {
-		s := &Service{Platform: NewPlatform("example.test", "", ""), DeployedPactsCLI: c.cli}
-		l, err := s.lease(r, v, w, run, c.step, "o", PlacePreparer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := l.Env[dsl.DeployedPactsCLIEnv]; got != c.want {
-			t.Errorf("%v %s: %q, not %q", c.cli, c.step.Owner, got, c.want)
-		}
-	}
-	s := &Service{Platform: NewPlatform("example.test", "qits-cli", ""), CLIReleases: newestCLI("2026.1201.1")}
-	if got, err := s.cliVersion(context.Background(), []dsl.PlanStep{pacts}); err != nil || got == nil || *got != "2026.1201.1" {
-		t.Fatalf("%v %v", got, err)
-	}
-}
-
-type newestCLI string
-
-func (n newestCLI) Latest(context.Context, string) (string, error) { return string(n), nil }
 
 type countingPinner struct{ n int }
 
@@ -204,7 +161,6 @@ func TestPlaceOf(t *testing.T) {
 		{dsl.PlanStep{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.CliStepName, Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.DeployedPactsStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Automation, Name: "run openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, PlaceContainer},
@@ -267,7 +223,6 @@ func TestAStoredStepRunsWhereItsJobSays(t *testing.T) {
 		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, nil, PlacePreparer},
 		{dsl.Checkout, dsl.SubmoduleStepPrefix + "web", dsl.OwnerPlatform, out, PlacePreparer},
 		{dsl.Checkout, automations.ReleaseCommitStepName, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Dependencies, dsl.CliStepName, dsl.OwnerPlatform, out, PlacePreparer},
 		{dsl.Dependencies, dsl.DeployedPactsStep, dsl.OwnerPlatform, out, PlacePreparer},
 		{dsl.Automation, "publish openapi", dsl.OwnerPlatform, out, PlacePreparer},
 		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerPlatform, out, PlacePreparer},

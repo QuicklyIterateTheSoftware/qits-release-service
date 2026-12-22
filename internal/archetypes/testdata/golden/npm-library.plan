@@ -33,18 +33,9 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (2 steps)
+## phase dependencies (1 steps)
 
-### dependencies 1: fetch the qits CLI
-owner: platform
-runs on: each
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/qits-cli.sh
-
-### dependencies 2: pnpm packages
+### dependencies 1: pnpm packages
 owner: archetype (qits-release-service/internal/archetypes/files/npm-library.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -209,7 +200,6 @@ image: qits/build-images/ci-slot:latest
 user: build
 timeout: 1800s
 lease: 6000 MB, limit 6000 MB
-qits-cli: true
 script:
   qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
   npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"

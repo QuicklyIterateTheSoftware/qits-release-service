@@ -78,10 +78,6 @@ var PactProviderArchetypes = []string{"java-service", "go-service"}
 // DeployedPactsStep is the name of that step.
 const DeployedPactsStep = "fetch deployed pacts"
 
-// DeployedPactsCLIEnv is the service's setting that, when "true", has that
-// step fetch with the qits CLI, and the variable that tells it so (qits-4715).
-const DeployedPactsCLIEnv = "QITS_RELEASE_DEPLOYED_PACTS_CLI"
-
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940). android-library (qits-4185)
 // has no docs/openapi.yml of its own, so its check says it does not apply,
@@ -163,16 +159,6 @@ func ReleaseMoveStep(steps []PlanStep) (move PlanStep, ok bool) {
 		move.Script += "qits_sub_own=1\nqits_submodule() (\n" + platformScript("submodule.sh") + ")\n" + subs.String()
 	}
 	return move, true
-}
-
-// CliStepName is the name of CliStep.
-const CliStepName = "fetch the qits CLI"
-
-// CliStep is the platform's dependency step that fetches the pinned qits
-// CLI onto the volume. The registry reads it only with a bearer, so the
-// step has a token of its own, used only in the container's /tmp.
-func CliStep() PlanStep {
-	return platformFileStep(Dependencies, CliStepName, "qits-cli.sh", checkTimeout)
 }
 
 // originChecks are qits-ci's prelude checks, as steps: npm and pnpm lockfiles name
@@ -360,7 +346,7 @@ func coverageStep(in Inputs) PlanStep {
 }
 
 // wrap adds the platform's steps around the declared steps of a phase.
-func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli bool) []PlanStep {
+func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanStep {
 	var out []PlanStep
 	switch phase {
 	case Checkout:
@@ -370,9 +356,6 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 	case Dependencies:
 		if slices.Contains(PactProviderArchetypes, archetype) {
 			out = append(out, platformFileStep(Dependencies, DeployedPactsStep, "deployed-pacts.sh", checkTimeout))
-		}
-		if needCli {
-			out = append(out, CliStep())
 		}
 		out = append(out, declared...)
 	case Build:
@@ -596,11 +579,6 @@ func Render(s PlanStep) string {
 		b.WriteString("echo \"qits-release: stores$stores\" >&2 || true\n")
 	}
 	b.WriteString(worktreePrologue(s))
-	if s.QitsCli {
-		b.WriteString(": \"${QITS_ARTIFACTS_CLI_VERSION:?this step needs the qits CLI, and no version is pinned}\"\n")
-		b.WriteString("export PATH=\"" + Shell(CliDir) + "/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"\n")
-		b.WriteString("[ -x \"" + Shell(CliDir) + "/$QITS_ARTIFACTS_CLI_VERSION/qits\" ] || { echo \"qits-release: the qits CLI is not on the volume; the dependencies phase fetches it\" >&2; exit 1; }\n")
-	}
 	if s.Buildkit {
 		b.WriteString(": \"${BUILDKIT_HOST:?the platform builder is off or not injected; this step builds only through it}\"\n")
 		b.WriteString("(\n  umask 077\n  if qits_has_token; then\n")

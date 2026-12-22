@@ -1306,7 +1306,7 @@ func serialFixtureOf(t *testing.T, name string) *fixture {
 	b := &bus{}
 	cr := newCreds()
 	gh := &gitGithost{repo: repo, t: t}
-	platform := checkout.NewPlatform("example.org", "", "")
+	platform := checkout.NewPlatform("example.org")
 	platform.GithostURL = strings.TrimSuffix(repo.URL, "/git/qits/"+name)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {

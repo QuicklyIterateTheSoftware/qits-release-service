@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // storeChanged is the exit of the platform's checkout when it found the
@@ -531,11 +531,6 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	l.Requires = plan.Requires
 	if l.ImageBuild == nil {
 		maps.Copy(l.Env, extra)
-		if cli, err := s.cliOf(ctx, run); err != nil {
-			return err
-		} else if cli != "" {
-			l.Env["QITS_ARTIFACTS_CLI_PACKAGE"], l.Env["QITS_ARTIFACTS_CLI_VERSION"] = s.Platform.CLIPackage, cli
-		}
 	}
 	if step.Owner == dsl.OwnerPlatform {
 		// A nonce of the run's own: only a summary line carrying it is
@@ -1370,9 +1365,7 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 // unchanged says whether a step can be skipped:
 //   - a read-only checkout origin check that already succeeded on any worktree
 //     of this request at the exact same commit (never skipped on a release
-//     worktree, where migration-versions also compares against main);
-//   - the volume-shared qits CLI fetch when another worktree of this request
-//     already fetched the same CLI version onto the volume.
+//     worktree, where migration-versions also compares against main).
 //
 // A dependency step with a key is never skipped here: keyUnchanged tells it
 // so through its environment, and it checks the worktree itself (qits-3976).
@@ -1384,24 +1377,6 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 		})
 		if err == nil {
 			return true, "Skipped: already verified on this commit in another worktree.", nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return false, "", err
-		}
-	}
-	// qits-3962: what fills the volume counts only since it was held: a
-	// volume held anew starts empty.
-	since, err := s.heldSince(ctx, run.RequestID)
-	if err != nil {
-		return false, "", err
-	}
-	if step.Phase == dsl.Dependencies && run.Step == dsl.CliStepName {
-		_, err := s.queries().LastGoodCliStepOfRequest(ctx, store.LastGoodCliStepOfRequestParams{
-			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest,
-			WorktreeID: w.ID, Generation: w.Generation, Since: since,
-		})
-		if err == nil {
-			return true, "Skipped: the qits CLI is already fetched on this request's volume.", nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return false, "", err
@@ -1491,7 +1466,7 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 		var extra []dsl.PlanStep
 		switch w.Kind {
 		case KindAutomation:
-			extra, err = s.automationSteps(w.Name, nil)
+			extra, err = s.automationSteps(w.Name)
 		case KindReleaseCommit:
 			extra = s.releaseCommitSteps()
 		case KindRelease:

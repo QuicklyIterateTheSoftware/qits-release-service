@@ -64,7 +64,6 @@ type PlanStep struct {
 	// Key: the lockfile globs of a dependency step.
 	Key          []string
 	Buildkit     bool
-	QitsCli      bool
 	CheckOutputs []string
 	Script       string
 	// ScriptFile names the embedded file of a platform script.
@@ -175,14 +174,8 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		}
 		return Plan{}, &Error{Source: source, Msg: "the plan has no build step; name an archetype in release.yml or declare build: steps here"}
 	}
-	needCli := false
 	for _, phase := range Phases {
-		for _, s := range declared[phase] {
-			needCli = needCli || s.QitsCli
-		}
-	}
-	for _, phase := range Phases {
-		plan.Phases = append(plan.Phases, PlanPhase{phase, wrap(phase, declared[phase], plan.Archetype, in, needCli)})
+		plan.Phases = append(plan.Phases, PlanPhase{phase, wrap(phase, declared[phase], plan.Archetype, in)})
 	}
 	// A step of the archetype or the repository never takes the name of a
 	// platform step: the service reads a platform step's output by its
@@ -190,7 +183,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	reserved := map[string]bool{
 		CheckoutStepName: true, ReleaseMoveStepName: true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
-		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, CliStepName: true, ReportsStep: true,
+		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {
 		for _, s := range ph.Steps {
@@ -226,7 +219,7 @@ func resolve(phase Phase, s Step, d Defaults, owner Owner, source string) PlanSt
 		Phase: phase, Name: s.Name, Owner: owner, Source: source,
 		Image: first(s.Image, d.Image, DefaultImage), User: first(s.User, d.User, DefaultUser),
 		TimeoutSeconds: firstInt(s.TimeoutSeconds, d.TimeoutSeconds, DefaultTimeoutSeconds),
-		Key:            s.Key, Buildkit: s.Buildkit, QitsCli: s.QitsCli, CheckOutputs: s.CheckOutputs, Script: s.Script,
+		Key:            s.Key, Buildkit: s.Buildkit, CheckOutputs: s.CheckOutputs, Script: s.Script,
 	}
 	if phase.Leased() || phase == Dependencies && s.MemoryMB > 0 {
 		// A dependency step may ask for memory (a large pnpm install);
@@ -365,9 +358,6 @@ func (p Plan) Text() string {
 			}
 			if s.OutputDir != "" {
 				fmt.Fprintf(&b, "output: %s\n", s.OutputDir)
-			}
-			if s.QitsCli {
-				b.WriteString("qits-cli: true\n")
 			}
 			if s.ScriptFile != "" {
 				fmt.Fprintf(&b, "script: %s\n", s.ScriptFile)

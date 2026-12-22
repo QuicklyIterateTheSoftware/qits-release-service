@@ -33,18 +33,9 @@ timeout: 300s
 lease: 0 MB, limit 1000 MB
 script: platform/go-origins.sh
 
-## phase dependencies (2 steps)
+## phase dependencies (1 steps)
 
-### dependencies 1: fetch the qits CLI
-owner: platform
-runs on: each
-image: qits/build-images/ci-slot:latest
-user: build
-timeout: 300s
-lease: 0 MB, limit 1000 MB
-script: platform/qits-cli.sh
-
-### dependencies 2: maven dependencies
+### dependencies 1: maven dependencies
 owner: archetype (qits-release-service/internal/archetypes/files/oci.yml)
 runs on: each
 image: qits/build-images/ci-slot:latest
@@ -158,7 +149,6 @@ user: build
 timeout: 3600s
 lease: 2000 MB, limit 2000 MB
 buildkit: true
-qits-cli: true
 script:
   declared=$(sed -n \
     's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
@@ -187,11 +177,6 @@ script:
   buildctl build --frontend dockerfile.v0 \
     --local context=. --local dockerfile="$dockerfile_dir" \
     --output "type=image,name=$ref,push=true"
-
-  qits-publish sbom from-dockerfile \
-    --root-name "$declared" --root-version "$QITS_VERSION" \
-    --dockerfile "$dockerfile_dir/Dockerfile" \
-    -o .sbom/sbom.json
 
 ### publish 2: stage artifacts
 owner: platform

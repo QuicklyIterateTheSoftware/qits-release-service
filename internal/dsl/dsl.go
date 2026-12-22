@@ -93,8 +93,6 @@ type Step struct {
 	// BUILDKIT_HOST and the run's credential as files. Build and publish
 	// steps only.
 	Buildkit bool
-	// QitsCli: the pinned qits CLI is on PATH.
-	QitsCli bool
 	// CheckOutputs names outputs checked after the step (OutputKinds).
 	// Build steps only.
 	CheckOutputs []string

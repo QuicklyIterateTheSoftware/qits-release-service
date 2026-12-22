@@ -32,7 +32,7 @@ func TestOnlyAnAndroidAppSignsAfterItsOwnPublishSteps(t *testing.T) {
 					t.Fatalf("android-app plans no %s: %v", dsl.SignApkStep, names(ph.Steps))
 				}
 				sign := ph.Steps[i]
-				if sign.Owner != dsl.OwnerPlatform || sign.Builtin != "" || sign.ScriptFile != "platform/sign-apk.sh" || sign.QitsCli || sign.Buildkit {
+				if sign.Owner != dsl.OwnerPlatform || sign.Builtin != "" || sign.ScriptFile != "platform/sign-apk.sh" || sign.Buildkit {
 					t.Fatalf("the sign step is %+v", sign)
 				}
 				for _, s := range ph.Steps[:i] {

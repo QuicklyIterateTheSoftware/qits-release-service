@@ -183,7 +183,6 @@ publish:
     memory: 10000
     timeout: 3600
     buildkit: true
-    qits-cli: true
     script: |
       declared=$(sed -n \
         's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*daemon[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
@@ -257,9 +256,6 @@ publish:
         exit 1
       fi
       chmod +x "$binary"
-
-      qits-publish daemon submit \
-        --name "$declared" --version "$QITS_VERSION" --file "$binary"
 
   # 6000 MB: package-only Maven build for daemon pin/protocol jars (e.g. platform-access-cli-binary).
   - name: publish jars

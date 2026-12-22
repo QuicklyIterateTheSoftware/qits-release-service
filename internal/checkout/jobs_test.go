@@ -18,9 +18,8 @@ import (
 // A fold has exactly one pipeline (qits-4251): its fold worktree's move,
 // two sources', three automations', a replan, the release commit's and the
 // release's each append their jobs to it, in the order they were planned,
-// each job naming its move, and every job uses the one CLI recorded with
-// the pipeline. A new fold makes a second pipeline; a source moved under
-// it belongs to it.
+// each job naming its move. A new fold makes a second pipeline; a
+// source moved under it belongs to it.
 func TestAFoldHasOnePipeline(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)
@@ -47,10 +46,9 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform},
 		{Phase: dsl.Dependencies, Name: "fetch", Owner: dsl.OwnerArchetype},
 	}
-	cli1, cli2 := "2026.1201.1", "2026.1202.1"
 	minute := 0
 	// move moves worktree kind/name to sha and plans its jobs.
-	move := func(r store.ReleaseRequest, kind, name, sha string, cli *string) []int64 {
+	move := func(r store.ReleaseRequest, kind, name, sha string) []int64 {
 		t.Helper()
 		w, ok := worktrees[kind+name]
 		if !ok {
@@ -66,7 +64,7 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		}
 		worktrees[kind+name] = w
 		minute++
-		ids, err := checkout.PlanJobs(ctx, q, w, r, steps, cli, at.Add(time.Duration(minute)*time.Minute))
+		ids, err := checkout.PlanJobs(ctx, q, w, r, steps, at.Add(time.Duration(minute)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,25 +83,25 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 	}
 
 	r := setFold(fold1)
-	move(r, checkout.KindFold, "fold", fold1, &cli1)
-	move(r, checkout.KindSource, "a", strings.Repeat("a", 40), &cli2) // the fold's CLI stays
-	move(r, checkout.KindSource, "b", strings.Repeat("b", 40), nil)
+	move(r, checkout.KindFold, "fold", fold1)
+	move(r, checkout.KindSource, "a", strings.Repeat("a", 40))
+	move(r, checkout.KindSource, "b", strings.Repeat("b", 40))
 	for _, kind := range []string{"cli-tapes", "openapi", "baselines"} {
-		move(r, checkout.KindAutomation, kind, fold1, &cli2)
+		move(r, checkout.KindAutomation, kind, fold1)
 	}
-	move(r, checkout.KindFold, "fold", fold1, &cli2) // a replan
+	move(r, checkout.KindFold, "fold", fold1) // a replan
 	if _, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: "r", FoldSha: fold1, Mode: "REAL", Stage: "COMMITTING",
 		Version: "2026.1221.100000", Tag: "2026.1221.100000", Plan: []byte(`{}`), CreatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
-	move(r, checkout.KindReleaseCommit, "2026.1221.100000", fold1, nil)
-	move(r, checkout.KindRelease, "2026.1221.100000", strings.Repeat("c", 40), nil) // the release commit
+	move(r, checkout.KindReleaseCommit, "2026.1221.100000", fold1)
+	move(r, checkout.KindRelease, "2026.1221.100000", strings.Repeat("c", 40)) // the release commit
 
 	pipes, err := (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pipes) != 1 || pipes[0].FoldSha != fold1 || pipes[0].CliVersion == nil || *pipes[0].CliVersion != cli1 {
+	if len(pipes) != 1 || pipes[0].FoldSha != fold1 {
 		t.Fatalf("pipelines: %+v", pipes)
 	}
 	var got []string
@@ -128,16 +126,15 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		t.Fatalf("attempts: %+v", attempts)
 	}
 
-	// A new fold: a pipeline of its own, the CLI asked for now; a source
-	// moved under it is its.
+	// A new fold: a pipeline of its own; a source moved under it is its.
 	r = setFold(fold2)
-	move(r, checkout.KindFold, "fold", fold2, &cli2)
-	move(r, checkout.KindSource, "a", strings.Repeat("d", 40), &cli1)
+	move(r, checkout.KindFold, "fold", fold2)
+	move(r, checkout.KindSource, "a", strings.Repeat("d", 40))
 	pipes, err = (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pipes) != 2 || pipes[0].FoldSha != fold2 || len(pipes[0].Jobs) != 4 || *pipes[0].CliVersion != cli2 ||
+	if len(pipes) != 2 || pipes[0].FoldSha != fold2 || len(pipes[0].Jobs) != 4 ||
 		pipes[1].FoldSha != fold1 || len(pipes[1].Jobs) != 18 {
 		t.Fatalf("pipelines: %+v", pipes)
 	}

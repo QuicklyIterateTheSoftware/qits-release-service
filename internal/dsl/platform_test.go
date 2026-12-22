@@ -173,7 +173,7 @@ func TestTheRootComesFromItsVariable(t *testing.T) {
 	if strings.Contains(text, "/workspace") {
 		t.Fatalf("a rendered step names a root:\n%s", text)
 	}
-	for _, name := range []string{"checkout.sh", "submodule.sh", "qits-cli.sh", "deployed-pacts.sh"} {
+	for _, name := range []string{"checkout.sh", "submodule.sh", "deployed-pacts.sh"} {
 		if strings.Contains(strings.ReplaceAll(platformScript(name), "QITS_RELEASE_ROOT", ""), "/workspace") {
 			t.Errorf("%s names a root of its own", name)
 		}
