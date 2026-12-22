@@ -304,11 +304,9 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 			st := ImageState{State: row.State, Detail: row.Detail, Digest: row.Digest}
 			sb.recordTerminal(ownerRef, st)
 			return st, nil
-		case row.LeaseID != nil:
-			leaseID, credID = *row.LeaseID, ""
-			if row.CredentialID != nil {
-				credID = *row.CredentialID
-			}
+		default:
+			// No lease with a token is an ask that was cut off (hold).
+			leaseID, credID = text(row.LeaseID), text(row.CredentialID)
 		}
 	}
 
@@ -337,11 +335,7 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 	if found {
 		return sb.followLease(ctx, b, ownerRef, credID, l)
 	}
-	if credID != "" {
-		// The lease that held it is gone.
-		sb.Credentials.Delete(ctx, credID)
-	}
-	return sb.startLease(ctx, ownerRef, b)
+	return sb.startLease(ctx, ownerRef, b, credID)
 }
 
 func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, ownerRef, credID string, l system.Lease) (ImageState, error) {
@@ -367,7 +361,7 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 			sb.cleanup(ctx, l.ID, ReasonExited, credID)
 			again := b
 			again.MemoryMB = b.DeclaredMB
-			return sb.startLease(ctx, ownerRef, again)
+			return sb.startLease(ctx, ownerRef, again, "")
 		}
 		var detail string
 		ok := l.ExitCode != nil && *l.ExitCode == 0
@@ -431,7 +425,10 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 	}
 }
 
-func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b ImageBuild) (ImageState, error) {
+// startLease starts b with a token of its own. replaced, unless "", is the
+// token of an earlier ask whose build was not found; it goes once this one
+// started.
+func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b ImageBuild, replaced string) (ImageState, error) {
 	img, err := sb.toolsImage(ctx, b.RequestID)
 	if err != nil {
 		return ImageState{}, err
@@ -440,7 +437,8 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	claims := map[string]string{"project": b.ProjectID, "repository": b.Repository}
 	life := min(imageBuildTokenLife, idptokens.MaxExpiresIn)
 	// ContextID uses "img-" (not "rel-") so Service.revoke's step-token sweep
-	// does not revoke an active image-build push token while it is building.
+	// does not revoke an active image-build push token while it is building
+	// (it deletes one whose build ended: revokeImages).
 	issued, err := sb.Credentials.Commission(ctx, CredentialKind, ownerRef, claims, nil, life)
 	if err != nil {
 		return ImageState{}, err
@@ -520,6 +518,14 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 			return ImageState{}, err
 		}
 		lease.Priority = requests.Rank(sources)
+		lease.CredentialID = issued.TokenID
+	}
+	// Stored before the start (qits-4733): the next ask of a build whose
+	// start was cut off, by this process or another, finds the running build
+	// with its token.
+	if err := sb.hold(ctx, b, ownerRef, "", issued.TokenID, ""); err != nil {
+		sb.Credentials.Delete(ctx, issued.TokenID)
+		return ImageState{}, err
 	}
 	got, err := sb.System.StartStep(ctx, lease)
 	if b.fromGit() && system.Permanent(err) {
@@ -535,22 +541,29 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		ib.Worktree, lease.Repository = b.Worktree, ""
 		got, err = sb.System.StartStep(ctx, lease)
 	}
+	if errors.Is(err, errReplaced) {
+		return sb.askedAnew(ctx, issued.TokenID), nil
+	}
 	if system.Exists(err) {
+		// An earlier ask's build runs, with that ask's token.
 		sb.Credentials.Delete(ctx, issued.TokenID)
 		foundLease, found, ferr := sb.System.FindStep(ctx, ownerRef)
 		if ferr != nil {
 			return ImageState{}, ferr
 		}
 		if found {
-			if err := sb.storeLease(ctx, b, ownerRef, foundLease.ID, "", ""); err != nil {
+			if err := sb.hold(ctx, b, ownerRef, foundLease.ID, replaced, ""); err != nil {
 				return ImageState{}, err
 			}
-			return sb.followLease(ctx, b, ownerRef, "", foundLease)
+			return sb.followLease(ctx, b, ownerRef, replaced, foundLease)
 		}
 		return ImageState{}, err
 	}
 	if system.Permanent(err) {
 		sb.Credentials.Delete(ctx, issued.TokenID)
+		if replaced != "" {
+			sb.Credentials.Delete(ctx, replaced)
+		}
 		st := ImageState{State: ImageFailed, Detail: clip("qits-system refused the image build lease: " + err.Error())}
 		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
 			return ImageState{}, err
@@ -558,14 +571,21 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	}
-	if err != nil {
+	if system.Refused(err) {
+		// Not now, such as no room: nothing started with this ask's token,
+		// and the next ask has one of its own.
 		sb.Credentials.Delete(ctx, issued.TokenID)
 		return ImageState{}, err
 	}
-	sb.mu.Lock()
-	sb.runs[ownerRef] = &imageRun{leaseID: got.ID, credentialID: issued.TokenID}
-	sb.mu.Unlock()
-	if err := sb.storeLease(ctx, b, ownerRef, got.ID, issued.TokenID, ""); err != nil {
+	if err != nil {
+		// It may run all the same: its token, and the one before it, stay
+		// until the next ask found it, or its build ended (revokeImages).
+		return ImageState{}, err
+	}
+	if replaced != "" {
+		sb.Credentials.Delete(ctx, replaced)
+	}
+	if err := sb.hold(ctx, b, ownerRef, got.ID, issued.TokenID, ""); err != nil {
 		return ImageState{}, err
 	}
 	return ImageState{State: ImageBuilding, Detail: "lease " + got.ID + " started"}, nil
@@ -593,16 +613,35 @@ func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credI
 	}
 }
 
-// storeLease records the lease of a BUILDING image build, and its push
-// token unless credID is "" (qits-3882). digest, unless "", is the digest
-// the build made, which the preparer's push of it compares (qits-4267).
+// askedAnew answers a build another process asked for meanwhile, with a token
+// of its own (errReplaced): what that one stored stands, and the next pass
+// follows it. credID, the token of this ask, goes.
+func (sb *SystemImageBuilds) askedAnew(ctx context.Context, credID string) ImageState {
+	sb.Credentials.Delete(ctx, credID)
+	return ImageState{State: ImageBuilding, Detail: errReplaced.Error()}
+}
+
+// hold records what b holds, in memory and as storeLease stores it.
+func (sb *SystemImageBuilds) hold(ctx context.Context, b ImageBuild, ownerRef, leaseID, credID, digest string) error {
+	sb.mu.Lock()
+	sb.runs[ownerRef] = &imageRun{leaseID: leaseID, credentialID: credID}
+	sb.mu.Unlock()
+	return sb.storeLease(ctx, b, ownerRef, leaseID, credID, digest)
+}
+
+// storeLease records the lease of a BUILDING image build ("" while it is
+// asked for: qits-4733), and its push token unless credID is "" (qits-3882).
+// digest, unless "", is the digest the build made, which the preparer's push
+// of it compares (qits-4267).
 func (sb *SystemImageBuilds) storeLease(ctx context.Context, b ImageBuild, ownerRef, leaseID, credID, digest string) error {
 	if sb.DB == nil {
 		return nil
 	}
 	p := store.UpsertImageBuildLeaseParams{
 		OwnerRef: ownerRef, RequestID: b.RequestID, Version: b.Version, Generation: b.Generation, Name: b.Name,
-		LeaseID: &leaseID,
+	}
+	if leaseID != "" {
+		p.LeaseID = &leaseID
 	}
 	if credID != "" {
 		p.CredentialID = &credID

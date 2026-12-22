@@ -67,8 +67,9 @@ type StepLease struct {
 	// environment (qits-3510).
 	SecretFiles bool
 	// CredentialID is the id of the token in Env, for the pipeline runner:
-	// it starts a step's command only while the step still holds that token
-	// (qits-4732). qits-system's lease API does not read it.
+	// it starts a step's command, or an image's build or push, only while
+	// the step or the build still holds that token (qits-4732, qits-4733).
+	// qits-system's lease API does not read it.
 	CredentialID string
 	// TimeoutSeconds is the step's run limit.
 	TimeoutSeconds int
@@ -195,6 +196,13 @@ func Lost(err error) bool { return leases.HasCode(err, CodeVolumeLost) }
 func Permanent(err error) bool {
 	r, ok := leases.AsRefused(err)
 	return ok && r.Permanent()
+}
+
+// Refused says whether qits-system answered that it did not do as asked, now
+// or ever: a 4xx. After any other error the call may have been done.
+func Refused(err error) bool {
+	r, ok := leases.AsRefused(err)
+	return ok && r.Status >= 400 && r.Status < 500
 }
 
 // Refusal is a refusal as qits-system sends it, for fakes: status and code.

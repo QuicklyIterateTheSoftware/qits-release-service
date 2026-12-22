@@ -820,12 +820,13 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
 }
 
-// errReplaced: the step was asked for anew, with another token, since this
-// process held its command.
-var errReplaced = errors.New("the step was asked for anew with another token; this ask of it is dropped")
+// errReplaced: the step, or the image build, was asked for anew, with another
+// token, since this process held its command.
+var errReplaced = errors.New("it was asked for anew with another token; this ask of it is dropped")
 
-// holdsToken is nil while l's step still holds the token l was given; else
-// it forgets the command and answers errReplaced (qits-4732). During a
+// holdsToken is nil while l's step, or its image build (qits-4733), still
+// holds the token l was given; else it forgets the command and answers
+// errReplaced (qits-4732). During a
 // rolling deploy two processes pass in turns, and each holds what it asked
 // for in its own memory: the new one does not see a command the old one
 // holds, asks for its step anew under the same ref and deletes the first
@@ -835,22 +836,39 @@ func (p *pipeline) holdsToken(ctx context.Context, l system.StepLease) error {
 	if l.CredentialID == "" {
 		return nil
 	}
-	id, ok := stepRunID(l.OwnerRef)
-	if !ok {
-		return nil
+	holds := ""
+	var err error
+	if owner, image := imageCommandOwner(l.OwnerRef); image || imageOwnerRefRule.MatchString(l.OwnerRef) {
+		if !image {
+			owner = l.OwnerRef // the shared builder's lease of it
+		}
+		var b store.ReleaseImageBuild
+		if b, err = p.s.queries().GetImageBuild(ctx, owner); b.State == ImageBuilding {
+			holds = text(b.CredentialID)
+		}
+	} else {
+		id, ok := stepRunID(l.OwnerRef)
+		if !ok {
+			return nil
+		}
+		var run store.ReleaseStepRun
+		run, err = p.s.queries().GetStepRun(ctx, id)
+		holds = text(run.CredentialID)
 	}
-	run, err := p.s.queries().GetStepRun(ctx, id)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err == nil && text(run.CredentialID) == l.CredentialID {
+	if holds == l.CredentialID {
 		return nil
 	}
 	p.s.log().Info("a command this process held was asked for anew with another token; it is not started", "command", l.OwnerRef)
 	p.mu.Lock()
-	delete(p.pending, l.OwnerRef)
-	delete(p.asked, l.OwnerRef)
-	delete(p.refused, l.OwnerRef)
+	// A newer ask of this process may wait under the same ref.
+	if p.pending[l.OwnerRef].CredentialID == l.CredentialID {
+		delete(p.pending, l.OwnerRef)
+		delete(p.asked, l.OwnerRef)
+		delete(p.refused, l.OwnerRef)
+	}
 	p.mu.Unlock()
 	return errReplaced
 }

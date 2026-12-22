@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -103,12 +104,13 @@ func (sb *SystemImageBuilds) toolsImage(ctx context.Context, requestID string) (
 // is deleted with the build's command (buildCred). The stored build follows
 // the push from then on, and is BUILT once it pushed.
 func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerRef, buildRef, layout, digest, buildCred string) (ImageState, error) {
+	held, cred := buildRef, buildCred
 	fail := func(detail string) (ImageState, error) {
 		st := ImageState{State: ImageFailed, Detail: clip(detail)}
-		if err := sb.finish(ctx, b, ownerRef, buildRef, st); err != nil {
+		if err := sb.finish(ctx, b, ownerRef, held, st); err != nil {
 			return ImageState{}, err
 		}
-		sb.cleanup(ctx, buildRef, ReasonExited, buildCred)
+		sb.cleanup(ctx, held, ReasonExited, cred)
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	}
@@ -152,23 +154,27 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 			return ImageState{}, err
 		}
 		lease.Priority = requests.Rank(sources)
+		lease.CredentialID = issued.TokenID
 	}
-	if _, err := sb.System.StartStep(ctx, lease); err != nil {
+	// Stored before its start (qits-4733), and before the build's command
+	// ends: a restart in between follows the push with its token, never a
+	// build that is gone, and never pushes beside a push that runs.
+	if err := sb.hold(ctx, b, ownerRef, ref, issued.TokenID, digest); err != nil {
 		sb.Credentials.Delete(ctx, issued.TokenID)
-		if system.Permanent(err) {
-			return fail("the push of the image " + b.Name + " was refused: " + err.Error())
-		}
-		return ImageState{}, err
-	}
-	sb.mu.Lock()
-	sb.runs[ownerRef] = &imageRun{leaseID: ref, credentialID: issued.TokenID}
-	sb.mu.Unlock()
-	// Stored before the build's command ends: a restart in between follows
-	// the push, never a build that is gone.
-	if err := sb.storeLease(ctx, b, ownerRef, ref, issued.TokenID, digest); err != nil {
 		return ImageState{}, err
 	}
 	sb.cleanup(ctx, buildRef, ReasonExited, buildCred)
+	held, cred = ref, issued.TokenID
+	if _, err := sb.System.StartStep(ctx, lease); err != nil {
+		if errors.Is(err, errReplaced) {
+			return sb.askedAnew(ctx, issued.TokenID), nil
+		}
+		if system.Permanent(err) {
+			return fail("the push of the image " + b.Name + " was refused: " + err.Error())
+		}
+		// The next ask starts it, or finds it running, with its token.
+		return ImageState{}, err
+	}
 	if sb.Log != nil {
 		sb.Log.Info("a release image was built in its request's container; the preparer pushes it",
 			"image", b.Name, "version", b.Version, "build", buildRef, "push", ref, "digest", digest)

@@ -374,7 +374,7 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	e, err := ownBuildLease(l)
 	if err != nil {
 		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
-		return p.System.StartStep(ctx, atDeclared(l))
+		return p.startShared(ctx, atDeclared(l))
 	}
 	if p.noBuilder(ctx, l.WorkKey) {
 		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
@@ -459,11 +459,20 @@ func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
 	return p.unbuilt[cid]
 }
 
+// startShared starts l on the shared builder, while its build still holds
+// the token l carries (holdsToken).
+func (p *pipeline) startShared(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	if err := p.holdsToken(ctx, l); err != nil {
+		return system.Lease{}, err
+	}
+	return p.System.StartStep(ctx, l)
+}
+
 // toShared starts the shared builder's lease of the own build ref, l. Its
 // answer carries ref: the caller follows the build by it (sharedStep).
 func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease) (system.Lease, error) {
 	l = atDeclared(l)
-	got, err := p.System.StartStep(ctx, l)
+	got, err := p.startShared(ctx, l)
 	if system.Exists(err) {
 		var found bool
 		if got, found, err = p.System.FindStep(ctx, l.OwnerRef); err == nil && !found {
@@ -692,10 +701,12 @@ func (p *pipeline) ownHeld(ctx context.Context, ref string) bool {
 	}
 	b, err := p.s.queries().GetImageBuild(ctx, owner)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// SystemImageBuilds stores the build once its start answers.
+		// SystemImageBuilds without a database stores no build.
 		return true
 	}
-	return err != nil || b.State == ImageBuilding && b.LeaseID != nil && *b.LeaseID == ref
+	// It stores a build's lease once its start answers: until then any
+	// command of the build may be the one it asks for.
+	return err != nil || b.State == ImageBuilding && (b.LeaseID == nil || *b.LeaseID == ref)
 }
 
 // tryPendingImages tries any release image's own build or preparer push waiting

@@ -1253,7 +1253,9 @@ snapshot that runs out of disk space fails naming the disk error (`no space left
 when the request ends (WITHDRAWN, OBSOLETE, FINALIZED, or REJECTED with nothing to run): it is
 purged, the git store's volume with it. A preparer without skopeo
 fails the push and says so. The push token is commissioned for the push, scoped to the request's
-project and repository, and deleted when it ends.
+project and repository, and deleted when it ends. A build's or push's token is stored before its start:
+a process starts it only while the build still holds that token, and the next ask after one that was cut
+off finds the running build or push and keeps its token (qits-4733).
 
 Where the request's container has no builder of its own (the command exits 75), the build goes to
 the node's shared builder, an `IMAGE_BUILD` lease outside every request's container, with the
