@@ -395,10 +395,19 @@ func TestANewerFoldSupersedes(t *testing.T) {
 }
 
 // foldOutput moves the request to sha as a fold that took in the kind's
-// output committed at the fold before it, prev.
+// output committed at the fold before it, prev. A row no run committed gets
+// the commit's result, as every row a fold takes in has one, and keeps its
+// state, so the kind does not carry over.
 func (w *world) foldOutput(prev, kind, sha string, files map[string]string, changed ...string) {
 	w.t.Helper()
-	if err := w.q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: w.row(prev, kind).ID, FoldedSha: &sha, UpdatedAt: time.Now()}); err != nil {
+	row := w.row(prev, kind)
+	if row.ResultSha == nil {
+		if _, err := w.q.UpdateAutomation(ctx, store.UpdateAutomationParams{ID: row.ID, State: row.State, Detail: row.Detail, Generation: row.Generation,
+			ResultSha: &sha, Paths: append([]string{}, changed...), Failure: row.Failure, Changes: row.Changes, UpdatedAt: time.Now()}); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	if err := w.q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: row.ID, FoldedSha: &sha, UpdatedAt: time.Now()}); err != nil {
 		w.t.Fatal(err)
 	}
 	w.fold(sha, files, changed...)
@@ -420,6 +429,10 @@ func TestTheBreaker(t *testing.T) {
 		if got := w.states(sha)["cli-tapes"]; got != want {
 			t.Fatalf("fold %d: %s", i+2, got)
 		}
+	}
+	// The message names what changed, not only the kind that is owed a run.
+	if d := *w.row(prev, "cli-tapes").Detail; d != "not converging after 3 commits from the same inputs: CLI tapes changed tapes/golden/a.txt (3 times)" {
+		t.Fatal(d)
 	}
 }
 

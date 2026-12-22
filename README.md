@@ -647,9 +647,18 @@ as steps of the request.
   it in: a kind whose own output a fold changed otherwise never carries (qits-4155). A deferred
   kind runs only when asked (`regenerate`). The ask holds for the request until a run fails: at
   each later fold the kind carries while the fold holds its output, else it runs again.
-  The derived kinds wait for the source kinds. Three automation-only folds in a row under one bump
-  list fail the kinds that keep changing (Java's breaker). Each fold keeps the list it was decided
-  under (`release_automation_fold.ask`): a newer ask rewrites the bump row, never that record.
+  The derived kinds wait for the source kinds.
+- **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
+  same inputs fail the kinds that are still owed a run. A fold that took in a bump to a new upstream
+  release (a dependency not moved before in the row, or moved past every version it had) is the
+  first of a new three; a downgrade or a flip back to an earlier version is not (qits-4721). That is
+  read from the list the folded commit was made with (`release_automation.changes` of the row whose
+  `folded_sha` is the fold), not from the ask the fold was decided under
+  (`release_automation_fold.ask`): an ask that lands while the bump runs is newer than its commit. A
+  fold whose ask names a release no earlier fold was decided under lets its bump run first. Fifteen
+  automation-only folds in a row stop the kinds whatever moved them, so upstreams that keep
+  releasing cannot keep a request folding. A fold that a source moved starts both counts again. The
+  detail names each kind whose output changed, how often, and its paths.
 - **Publish only if changed** (qits-3995). A fold that adds nothing to main (against main as the
   fold read it) runs no derived kind. Once its source kinds end fresh or not applicable and it
   still adds nothing, the gates withdraw the request with that reason, before any build and

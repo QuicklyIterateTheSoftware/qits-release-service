@@ -127,6 +127,18 @@ func TestAutomationFolds(t *testing.T) {
 	if f, err := q.NewestDecidedFold(ctx, store.NewestDecidedFoldParams{RequestID: "1", Sha: "s2"}); err != nil || f.Sha != "s1" {
 		t.Fatalf("%v %+v", err, f)
 	}
+	// The rows a fold took in, and no other fold's or request's.
+	if err := q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: "as1", FoldedSha: ptr("s2"), UpdatedAt: at(3)}); err != nil {
+		t.Fatal(err)
+	}
+	for want, p := range map[int]store.ListAutomationsFoldedAtParams{
+		1: {RequestID: "1", FoldedShas: []string{"s1", "s2"}},
+		0: {RequestID: "2", FoldedShas: []string{"s2"}},
+	} {
+		if got, err := q.ListAutomationsFoldedAt(ctx, p); err != nil || len(got) != want || want == 1 && got[0].ID != "as1" {
+			t.Fatalf("%+v: %v %+v", p, err, got)
+		}
+	}
 	if h, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: "1", Limit: 5}); err != nil || len(h) != 2 || h[0].Sha != "s2" {
 		t.Fatalf("%v %+v", err, h)
 	}

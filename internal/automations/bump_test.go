@@ -1208,11 +1208,13 @@ func TestUnsettledOutputUnderOneAskTripsTheBreaker(t *testing.T) {
 	}
 }
 
-// A newer ask after two unsettled folds starts the count again: the fold
-// that runs it is the first of a new streak, which stops at its third.
+// A newer ask after two unsettled folds starts the count again at the fold
+// that takes in its first commit, and stops at its third. The fold the ask
+// came at took in the older list's commit, so it is none of the three
+// (qits-4721).
 func TestAReaskResetsTheStreak(t *testing.T) {
-	got := bumpFolds(t, "", "", "2026.1214.110000", "", "")
-	if !slices.Equal(got, []string{Running, Running, Running, Running, Failed}) {
+	got := bumpFolds(t, "", "", "2026.1214.110000", "", "", "")
+	if !slices.Equal(got, []string{Running, Running, Running, Running, Running, Failed}) {
 		t.Fatal(got)
 	}
 }

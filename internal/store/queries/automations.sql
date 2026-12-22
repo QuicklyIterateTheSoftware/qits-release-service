@@ -60,6 +60,13 @@ update release_automation set folded_sha = $2, updated_at = $3 where id = $1;
 -- by its sources alone.
 select exists (select 1 from release_automation where request_id = $1 and folded_sha = $2);
 
+-- name: ListAutomationsFoldedAt :many
+-- The output rows that any of a request's folds took in, oldest first
+-- (qits-4721).
+select * from release_automation
+where request_id = $1 and folded_sha = any(@folded_shas::text[])
+order by created_at, kind;
+
 -- name: SupersedeAutomations :many
 -- Ends the rows of a request's older folds that are still under way.
 update release_automation set state = 'SUPERSEDED', detail = @detail::text, updated_at = @at::timestamptz

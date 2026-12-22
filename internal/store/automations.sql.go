@@ -344,6 +344,56 @@ func (q *Queries) ListAutomationsAt(ctx context.Context, arg ListAutomationsAtPa
 	return items, nil
 }
 
+const listAutomationsFoldedAt = `-- name: ListAutomationsFoldedAt :many
+select id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at from release_automation
+where request_id = $1 and folded_sha = any($2::text[])
+order by created_at, kind
+`
+
+type ListAutomationsFoldedAtParams struct {
+	RequestID  string
+	FoldedShas []string
+}
+
+// The output rows that any of a request's folds took in, oldest first
+// (qits-4721).
+func (q *Queries) ListAutomationsFoldedAt(ctx context.Context, arg ListAutomationsFoldedAtParams) ([]ReleaseAutomation, error) {
+	rows, err := q.db.Query(ctx, listAutomationsFoldedAt, arg.RequestID, arg.FoldedShas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseAutomation
+	for rows.Next() {
+		var i ReleaseAutomation
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Sha,
+			&i.Kind,
+			&i.State,
+			&i.Detail,
+			&i.Trigger,
+			&i.Attempt,
+			&i.Generation,
+			&i.ResultSha,
+			&i.Paths,
+			&i.Failure,
+			&i.FoldedSha,
+			&i.Changes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutomationsToFold = `-- name: ListAutomationsToFold :many
 select id, request_id, sha, kind, state, detail, trigger, attempt, generation, result_sha, paths, failure, folded_sha, changes, created_at, updated_at from release_automation
 where request_id = $1 and sha = $2 and state = 'COMMITTED' and result_sha is not null and folded_sha is null

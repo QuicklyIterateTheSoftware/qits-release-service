@@ -49,10 +49,6 @@ const (
 	triggerManual = "MANUAL"
 )
 
-// breaker is how many automation-only folds in a row stop the kinds:
-// they do not converge (Java's breaker).
-const breaker = 3
-
 // Githost is what the automations read of the githost. *githost.Client is
 // one.
 type Githost interface {
@@ -446,24 +442,10 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			return nil, nil, err
 		}
 	}
-	folds, err := q.ListAutomationFolds(ctx, store.ListAutomationFoldsParams{RequestID: r.ID, Limit: breaker - 1})
-	if err != nil {
-		return nil, nil, err
-	}
-	// The streak counts automation-only folds under one ask: a fold decided
-	// under another list than this fold's moved because qits-maintenance
-	// asked again, not because the output does not settle, and ends it
-	// (qits-3938). The list is the one the fold kept at its decision, not its
-	// bump row's: a newer ask rewrites that row (qits-3933), and the fold
-	// then read as decided under the newer list (qits-4154).
-	streak := 0
+	var converging convergence
 	if automationOnly {
-		streak = 1
-		for _, f := range folds {
-			if !f.AutomationOnly || !sameAsk(f.Ask, facts.bump) {
-				break
-			}
-			streak++
+		if converging, err = convergenceAt(ctx, q, r.ID, sha, facts.bump); err != nil {
+			return nil, nil, err
 		}
 	}
 	at := s.now()
@@ -499,6 +481,7 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		if asked {
 			trigger, detail = triggerManual, "asked at an earlier fold (regenerate); its output does not carry over to this fold: owed a run again"
 		}
+		stopped := converging.stops(k)
 		switch {
 		case !ok:
 			state, detail = NotApplicable, facts.why(k)
@@ -506,8 +489,8 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			state, detail = Deferred, "QA checks it at this fold (check-outputs); it runs only when asked"
 		case carried != "":
 			state, detail = Fresh, carried
-		case streak >= breaker:
-			state, detail = Failed, fmt.Sprintf("not converging after %d commits: the automations' own output keeps changing at every fold", breaker)
+		case stopped != "":
+			state, detail = Failed, stopped
 		case kind.Stage == StageDerived && sourcesOwed:
 			state, detail = Waiting, "waits until the source automations are fresh"
 		case kind.Stage == StageDerived && empty:
@@ -670,15 +653,6 @@ func SameChanges(a, b []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(x, y)
-}
-
-// sameAsk says whether two bump lists are one ask; no list is one ask with
-// no list only.
-func sameAsk(a, b []byte) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return len(a) == len(b)
-	}
-	return SameChanges(a, b)
 }
 
 // touched says whether a path matches a glob.
