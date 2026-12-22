@@ -638,7 +638,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
 		}
-		run.State, run.LeaseID, run.Detail = StepLeased, &got.ID, nil
+		run.State, run.LeaseID, run.Detail, run.WaitOn = StepLeased, &got.ID, nil, waitOn(got)
 		// The answer is stored as follow stores it (qits-4219): a command
 		// that started at once is RUNNING, and a wait says what it waits
 		// for. Stored as LEASED with no detail, both read "Waiting for a
@@ -688,6 +688,15 @@ func (s *Service) asks(ctx context.Context, run *store.ReleaseStepRun, mb int) e
 		return err
 	}
 	run.MemoryMb = &n
+	return nil
+}
+
+// waitOn is what a step whose lease is l waits on, as its row says it
+// (wait_on, qits-4386): its node, or nil for any other wait.
+func waitOn(l system.Lease) *string {
+	if l.State == system.Queued && l.OnNode {
+		return ptr(store.WaitOnNode)
+	}
 	return nil
 }
 
@@ -753,12 +762,12 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		// What it waits for is said on the step: a wait no one can read
 		// held three requests for four hours unseen (qits-3876).
-		waits := run.Detail
+		waits, on := run.Detail, run.WaitOn
 		if l.Detail != "" {
-			waits = ptr(clip("Waiting: " + l.Detail))
+			waits, on = ptr(clip("Waiting: "+l.Detail)), waitOn(l)
 		}
-		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) {
-			run.State, run.GrantedAt, run.Detail = StepLeased, nil, waits
+		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) {
+			run.State, run.GrantedAt, run.Detail, run.WaitOn = StepLeased, nil, waits, on
 			if err := s.queueWait(ctx, run, inQueue(l.Detail)); err != nil {
 				return true, err
 			}
@@ -1294,6 +1303,8 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {
+		// It waits on its node no more (qits-4386).
+		run.WaitOn = nil
 		// No longer in the queue (qits-3996).
 		if err := s.queueWait(ctx, run, false); err != nil {
 			return err
@@ -1304,7 +1315,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
 		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
-		ExitedAt: run.ExitedAt,
+		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn,
 	}); err != nil {
 		return err
 	}

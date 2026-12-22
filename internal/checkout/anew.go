@@ -18,6 +18,12 @@ import (
 // the preparer). follow stores it after "Waiting: ".
 const notReadyWait = "the target cannot start the command yet; it waits: "
 
+// startFailedWait starts the detail of a command whose start failed in any
+// other way (qits-4386): the target did not answer, or answered that it
+// could not start it. It is not a refusal, so no volume is held anew for it
+// (refusedLong).
+const startFailedWait = "its node did not start the command: "
+
 // volumePatience is how long a preparer command may be refused for its
 // request's directory before the request's volume is held anew (holdAnew).
 // The runner makes the directory within seconds of the hold; a refusal that

@@ -20,7 +20,9 @@
 //   - EXEC_BUSY and EXEC_LIMIT are target.ErrBusy: the command waits.
 //   - EXEC_REFUSED is target.ErrNotReady: the command waits. The runner
 //     refuses a preparer command until it has made the request's
-//     directory; qits-release's own values never draw any other refusal.
+//     directory, and every release command while its node mirror is not
+//     routed. A qits-system before qits-4386 answers a refusal 502
+//     EXEC_FAILED, which is any other error of Run: the command waits too.
 //   - A command qits-system marked FAILED that never reached its runner
 //     (a refused start: no start time) is no command: qits-system gives
 //     its key to the next start, and it is run again.

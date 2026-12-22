@@ -406,6 +406,7 @@ type ReleaseStepRun struct {
 	Failures         []byte
 	BorrowRetries    int32
 	MemoryProbe      bool
+	WaitOn           *string
 }
 
 type ReleaseThread struct {
