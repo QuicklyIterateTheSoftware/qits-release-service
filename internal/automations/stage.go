@@ -587,7 +587,7 @@ func readWorktree(root *os.Root, p string) ([]byte, error) {
 // os.Root follows a link that stays inside the root, O_NOFOLLOW or not, so
 // the opened file must be the very file Lstat finds at p, and no link.
 func openFile(root *os.Root, p string) (*os.File, fs.FileInfo, error) {
-	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|tool.NoBlock, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s cannot be read: %v", p, err)
 	}

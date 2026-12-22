@@ -2,79 +2,294 @@ package reports
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"strconv"
 	"strings"
 )
 
-// junit is a JUnit XML file: one <testsuite>, or <testsuites> holding them.
-type junit struct {
-	XMLName xml.Name
-	Suites  []junit `xml:"testsuite"`
-	Cases   []struct {
-		Name    string    `xml:"name,attr"`
-		Class   string    `xml:"classname,attr"`
-		Failure *struct{} `xml:"failure"`
-		Error   *struct{} `xml:"error"`
-		Skipped *struct{} `xml:"skipped"`
-	} `xml:"testcase"`
+// The report files are written by the repository's code, so each reader
+// here takes a file of any content (qits-4252): it reads it as a stream
+// where the file may be large, and what it keeps is bounded by the limits
+// of reports.go, not by what the file says.
+
+// source is the tree's files with what may still be read of them.
+type source struct {
+	fsys fs.FS
+	// left is how many bytes of report files may still be read (maxTotal).
+	left int64
+}
+
+// open opens the report file p, when what is left of the total holds it.
+// The reader it answers ends with an error past maxFile, and past the size
+// the file had when it was opened: a file that still grows is no report.
+func (s *source) open(p string) (io.ReadCloser, int64, error) {
+	f, err := s.fsys.Open(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		switch size := info.Size(); {
+		case !info.Mode().IsRegular():
+			err = errors.New("it is not a file")
+		case size > maxFile:
+			err = fmt.Errorf("it is larger than %d MB", maxFile>>20)
+		case size > s.left:
+			err = fmt.Errorf("the reports are larger than %d MB together", maxTotal>>20)
+		default:
+			s.left -= size
+			return &bounded{f: f, left: size}, size, nil
+		}
+	}
+	_ = f.Close()
+	return nil, 0, err
+}
+
+type bounded struct {
+	f    fs.File
+	left int64
+}
+
+func (b *bounded) Read(p []byte) (int, error) {
+	if b.left == 0 {
+		var one [1]byte
+		if n, _ := b.f.Read(one[:]); n > 0 {
+			return 0, errors.New("it grew while it was read")
+		}
+		return 0, io.EOF
+	}
+	n, err := b.f.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	return n, err
+}
+
+func (b *bounded) Close() error { return b.f.Close() }
+
+// xmlBytes hands encoding/xml a file byte by byte, so it keeps no buffer
+// of its own, and bounds one tag: the decoder keeps every attribute of the
+// tag it reads, which takes far more memory than their text.
+type xmlBytes struct {
+	r *bufio.Reader
+	// tag counts the bytes since the last '<'; -1 outside a tag, and in a
+	// comment, a directive or a CDATA section, which is one piece of text.
+	tag int
+}
+
+func (x *xmlBytes) ReadByte() (byte, error) {
+	b, err := x.r.ReadByte()
+	switch {
+	case err != nil:
+		return b, err
+	case b == '>':
+		x.tag = -1
+	case b == '<':
+		x.tag = 0
+	case x.tag == 0 && b == '!':
+		x.tag = -1
+	case x.tag >= 0:
+		if x.tag++; x.tag > maxTag {
+			return 0, fmt.Errorf("a tag is larger than %d MB", maxTag>>20)
+		}
+	}
+	return b, nil
+}
+
+func (x *xmlBytes) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	b, err := x.ReadByte()
+	if err != nil {
+		return 0, err
+	}
+	p[0] = b
+	return 1, nil
 }
 
 // readJUnit counts a JUnit file's test cases, as the CLI does: a case
-// with a failure or an error failed, one marked skipped was skipped.
-func readJUnit(fsys fs.FS, p string) (Tests, error) {
-	b, err := read(fsys, p)
+// with a failure or an error failed, one marked skipped was skipped. The
+// file is one <testsuite>, or <testsuites> holding them; a suite may hold
+// more. It is read as a stream: only the counts and the first failing
+// names are kept.
+func readJUnit(src *source, p string) (Tests, error) {
+	f, _, err := src.open(p)
 	if err != nil {
 		return Tests{}, err
 	}
-	var doc junit
-	if err := xml.Unmarshal(b, &doc); err != nil {
+	defer f.Close()
+	dec := xml.NewDecoder(&xmlBytes{r: bufio.NewReaderSize(f, 64<<10), tag: -1})
+	notJUnit := func(err error) (Tests, error) {
 		return Tests{}, fmt.Errorf("it is not JUnit XML: %w", err)
 	}
-	if doc.XMLName.Local != "testsuite" && doc.XMLName.Local != "testsuites" {
-		return Tests{}, fmt.Errorf("it is not JUnit XML: the root is <%s>", doc.XMLName.Local)
-	}
 	var t Tests
-	var walk func(junit)
-	walk = func(j junit) {
-		for _, c := range j.Cases {
-			t.Tests++
+	// open are the elements around the one read; of a test case what its
+	// direct children said.
+	var open []string
+	var name, class string
+	var failed, skipped bool
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return notJUnit(err)
+		}
+		switch e := token.(type) {
+		case xml.StartElement:
+			in, local := "", e.Name.Local
+			if len(open) > 0 {
+				in = open[len(open)-1]
+			}
 			switch {
-			case c.Failure != nil || c.Error != nil:
-				t.Failed++
-				if len(t.FailedTests) < maxNames {
-					t.FailedTests = append(t.FailedTests, strings.TrimPrefix(c.Class+"."+c.Name, "."))
+			case len(open) >= maxNesting:
+				return notJUnit(fmt.Errorf("it nests more than %d elements", maxNesting))
+			case len(open) == 0:
+				if local != "testsuite" && local != "testsuites" {
+					return Tests{}, fmt.Errorf("it is not JUnit XML: the root is <%s>", clip(local))
 				}
-			case c.Skipped != nil:
-				t.Skipped++
+				local = "suite"
+			case in == "suite" && local == "testsuite":
+				local = "suite"
+			case in == "suite" && local == "testcase":
+				local, name, class, failed, skipped = "case", "", "", false, false
+				for _, a := range e.Attr {
+					switch a.Name.Local {
+					case "name":
+						name = a.Value
+					case "classname":
+						class = a.Value
+					}
+				}
+			case in == "case":
+				failed = failed || local == "failure" || local == "error"
+				skipped = skipped || local == "skipped"
+				local = ""
+			default:
+				local = ""
+			}
+			open = append(open, local)
+		case xml.EndElement:
+			if open[len(open)-1] == "case" {
+				t.Tests++
+				if failed {
+					t.Failed++
+					if len(t.FailedTests) < maxNames {
+						t.FailedTests = append(t.FailedTests, clip(strings.TrimPrefix(class+"."+name, ".")))
+					}
+				} else if skipped {
+					t.Skipped++
+				}
+			}
+			if open = open[:len(open)-1]; len(open) == 0 {
+				return t, nil
 			}
 		}
-		for _, s := range j.Suites {
-			walk(s)
+	}
+}
+
+// clip bounds a name a report gives, in the summary.
+func clip(name string) string {
+	if len(name) > maxName {
+		return strings.ToValidUTF8(name[:maxName], "") + "…"
+	}
+	return name
+}
+
+// lineSet is every line the profiles name, by file, and whether one hit
+// it. It bounds how many it keeps (maxLines) and how often it is asked
+// (maxVisits): a short file can name each of many lines, again and again.
+type lineSet struct {
+	files  map[string]map[int32]bool
+	lines  int
+	visits int
+	// base is what is kept already of the files read before this one.
+	base *lineSet
+}
+
+// errLines is a profile that names more lines than are read.
+var errLines = fmt.Errorf("the coverage files name more than %d lines together", maxLines)
+
+// next is the set of one more file: what it names counts for l, and is
+// kept only once it was read whole (merge).
+func (l *lineSet) next() *lineSet { return &lineSet{base: l} }
+
+func (l *lineSet) add(file string, from, to int, hit bool) error {
+	if from > 1<<31-1 {
+		return errors.New("it names a line past 2147483647")
+	}
+	to = min(to, from+maxBlock-1, 1<<31-1)
+	if l.visits += to - from + 1; l.visits+l.base.visits > maxVisits {
+		return fmt.Errorf("the coverage files name lines more than %d times", maxVisits)
+	}
+	if l.files == nil {
+		l.files = map[string]map[int32]bool{}
+	}
+	in := l.files[file]
+	known := l.base.files[file]
+	if in == nil {
+		if known == nil && len(l.files)+len(l.base.files) >= maxSources {
+			return fmt.Errorf("the coverage files name more than %d source files together", maxSources)
+		}
+		in = map[int32]bool{}
+		l.files[strings.Clone(file)] = in
+	}
+	for n := from; n <= to; n++ {
+		if _, seen := in[int32(n)]; !seen {
+			if _, seen := known[int32(n)]; !seen {
+				if l.lines++; l.lines+l.base.lines > maxLines {
+					return errLines
+				}
+			}
+		}
+		in[int32(n)] = in[int32(n)] || hit
+	}
+	return nil
+}
+
+// done counts what the file asked for, and keeps what it named when it was
+// read whole.
+func (l *lineSet) done(got *lineSet, whole bool) {
+	l.visits += got.visits
+	if !whole {
+		return
+	}
+	l.lines += got.lines
+	if l.files == nil {
+		l.files = map[string]map[int32]bool{}
+	}
+	for file, lines := range got.files {
+		in := l.files[file]
+		if in == nil {
+			l.files[file] = lines
+			continue
+		}
+		for n, hit := range lines {
+			in[n] = in[n] || hit
 		}
 	}
-	walk(doc)
-	return t, nil
 }
 
 // readGoCover adds a Go cover profile's lines: "mode: x", then
 // "file:l.c,l.c statements count".
-func readGoCover(fsys fs.FS, p string, lines lineSet) error {
-	b, err := read(fsys, p)
+func readGoCover(src *source, p string, lines *lineSet) (err error) {
+	f, _, err := src.open(p)
 	if err != nil {
 		return err
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
+	defer f.Close()
+	got := lines.next()
+	defer func() { lines.done(got, err == nil) }()
+	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	if !sc.Scan() || !strings.HasPrefix(sc.Text(), "mode: ") {
 		return errors.New("it is not a Go cover profile: it does not start with mode:")
 	}
-	got := lineSet{}
 	for n := 2; sc.Scan(); n++ {
 		l := strings.TrimSpace(sc.Text())
 		if l == "" {
@@ -84,15 +299,11 @@ func readGoCover(fsys fs.FS, p string, lines lineSet) error {
 		if !ok {
 			return fmt.Errorf("line %d is not a Go cover block", n)
 		}
-		got.add(file, from, to, count > 0)
+		if err := got.add(file, from, to, count > 0); err != nil {
+			return err
+		}
 	}
-	if err := sc.Err(); err != nil {
-		return err
-	}
-	for k, v := range got {
-		lines[k] = lines[k] || v
-	}
-	return nil
+	return sc.Err()
 }
 
 // goBlock reads "file:l.c,l.c statements count".
@@ -120,42 +331,155 @@ func goBlock(l string) (file string, from, to, count int, ok bool) {
 }
 
 // readIstanbul adds an istanbul coverage-final.json's lines: each file's
-// statementMap and their hit counts in s.
-func readIstanbul(fsys fs.FS, p string, lines lineSet) error {
-	b, err := read(fsys, p)
+// statementMap and their hit counts in s. It is read as a stream, a source
+// file at a time, and of each only the lines and counts of its statements.
+func readIstanbul(src *source, p string, lines *lineSet) (err error) {
+	f, _, err := src.open(p)
 	if err != nil {
 		return err
 	}
-	var doc map[string]struct {
-		Path         string `json:"path"`
-		StatementMap map[string]struct {
-			Start struct {
-				Line int `json:"line"`
-			} `json:"start"`
-			End struct {
-				Line int `json:"line"`
-			} `json:"end"`
-		} `json:"statementMap"`
-		S map[string]int `json:"s"`
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
+	defer f.Close()
+	got := lines.next()
+	defer func() { lines.done(got, err == nil) }()
+	notIstanbul := func(err error) error {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return fmt.Errorf("it is not istanbul coverage: %w", err)
 	}
-	got := lineSet{}
-	for key, f := range doc {
-		file := f.Path
-		if file == "" {
-			file = key
-		}
-		for id, st := range f.StatementMap {
-			if st.Start.Line < 1 || st.End.Line < st.Start.Line {
-				return fmt.Errorf("it is not istanbul coverage: statement %s of %s has no lines", id, file)
+	dec := json.NewDecoder(f)
+	limits := error(nil) // a limit is not the file's syntax
+	err = members(dec, func(key string) error {
+		file, statements, hits := key, map[string]int{}, map[string]int{}
+		if err := members(dec, func(field string) error {
+			switch field {
+			case "path":
+				var path string
+				if err := dec.Decode(&path); err != nil {
+					return err
+				}
+				if path != "" {
+					file = path
+				}
+				return nil
+			case "statementMap":
+				return members(dec, func(id string) error {
+					var st struct {
+						Start struct {
+							Line int `json:"line"`
+						} `json:"start"`
+						End struct {
+							Line int `json:"line"`
+						} `json:"end"`
+					}
+					if err := dec.Decode(&st); err != nil {
+						return err
+					}
+					if st.Start.Line < 1 || st.End.Line < st.Start.Line {
+						return fmt.Errorf("statement %s of %s has no lines", clip(id), clip(file))
+					}
+					statements[id] = st.Start.Line
+					return tooMany(len(statements), file)
+				})
+			case "s":
+				return members(dec, func(id string) error {
+					var n int
+					if err := dec.Decode(&n); err != nil {
+						return err
+					}
+					hits[id] = n
+					return tooMany(len(hits), file)
+				})
 			}
-			got.add(file, st.Start.Line, st.Start.Line, f.S[id] > 0)
+			return skip(dec)
+		}); err != nil {
+			return err
+		}
+		for id, line := range statements {
+			if limits = got.add(file, line, line, hits[id] > 0); limits != nil {
+				return limits
+			}
+		}
+		return nil
+	})
+	if limits != nil {
+		return limits
+	}
+	if err != nil {
+		return notIstanbul(err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return notIstanbul(errors.New("it holds more after its object"))
+	}
+	return nil
+}
+
+// tooMany refuses a source file of more statements than are read.
+func tooMany(n int, file string) error {
+	if n > maxStatements {
+		return fmt.Errorf("it names more than %d statements of %s", maxStatements, clip(file))
+	}
+	return nil
+}
+
+// members reads the JSON object dec stands before and calls each with
+// every key, once dec stands before the key's value, which each reads. A
+// null is an object with no member.
+func members(dec *json.Decoder, each func(key string) error) error {
+	t, err := dec.Token()
+	if err != nil || t == nil {
+		return err
+	}
+	if t != json.Delim('{') {
+		return fmt.Errorf("it holds %T where an object belongs", t)
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if err := each(key.(string)); err != nil {
+			return err
 		}
 	}
-	for k, v := range got {
-		lines[k] = lines[k] || v
+	_, err = dec.Token()
+	return err
+}
+
+// skip reads over the JSON value dec stands before and keeps none of it.
+func skip(dec *json.Decoder) error {
+	for depth := 0; ; {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t {
+		case json.Delim('{'), json.Delim('['):
+			if depth++; depth > maxNesting {
+				return fmt.Errorf("it nests more than %d values", maxNesting)
+			}
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
+}
+
+// readJSON says whether a file is JSON.
+func readJSON(src *source, p string) error {
+	f, size, err := src.open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	b := make([]byte, size)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return err
+	}
+	if !json.Valid(b) {
+		return errors.New("it is not JSON")
 	}
 	return nil
 }
@@ -163,25 +487,29 @@ func readIstanbul(fsys fs.FS, p string, lines lineSet) error {
 // readUncovered reads the golden-master coverage check's output, one
 // "<name>\t<METHOD>\t<path>" line per uncovered operation; a line of
 // another shape is skipped with a warning.
-func readUncovered(fsys fs.FS, p string, warn func(string)) (Uncovered, error) {
-	b, err := read(fsys, p)
+func readUncovered(src *source, p string, warn func(string)) (Uncovered, error) {
+	f, _, err := src.open(p)
 	if err != nil {
 		return Uncovered{}, err
 	}
+	defer f.Close()
 	var u Uncovered
-	for n, l := range strings.Split(string(b), "\n") {
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		l := sc.Text()
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
 		f := strings.Split(l, "\t")
 		if len(f) != 3 || f[0] == "" || f[1] == "" || !strings.HasPrefix(f[2], "/") {
-			warn(fmt.Sprintf("%s line %d is skipped: not <name>\\t<METHOD>\\t<path>", p, n+1))
+			warn(fmt.Sprintf("%s line %d is skipped: not <name>\\t<METHOD>\\t<path>", p, n))
 			continue
 		}
 		u.Operations++
 		if len(u.First) < maxNames {
-			u.First = append(u.First, f[0])
+			u.First = append(u.First, clip(f[0]))
 		}
 	}
-	return u, nil
+	return u, sc.Err()
 }

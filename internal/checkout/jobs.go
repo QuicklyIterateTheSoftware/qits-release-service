@@ -28,9 +28,13 @@ const (
 	PlaceContainer = "CONTAINER"
 )
 
-// placeOf says where a step runs (owner ruling 2026-12-09: preparation
-// belongs to the preparer; qits-3510: the preparer runs platform code
-// alone, and the request's container never writes the git store).
+// placeOf says where a step is planned to run (owner ruling 2026-12-09:
+// preparation belongs to the preparer; qits-3510: the preparer runs
+// platform code alone, and the request's container never writes the git
+// store). planJobs stores the answer with the step's job, and from then on
+// only the stored place counts (places, qits-4252): a step planned by one
+// binary starts and is looked for in the same place by the next one,
+// whatever its own rule says.
 func placeOf(step dsl.PlanStep) string {
 	return placeOfStep(string(step.Phase), step.Name, string(step.Owner))
 }
@@ -78,6 +82,67 @@ func placeOfStep(phase, name, owner string) string {
 // a platform credential: a token or the signing key (qits-4249).
 func credentialStep(name string) bool {
 	return name == dsl.PublishArtifactsStep || name == dsl.FetchBaselinesStep || name == dsl.SignApkStep
+}
+
+// credentialed says whether a step is handed a platform credential: a token
+// of its own (getsToken) or the signing key (declaresSecrets).
+func credentialed(step dsl.PlanStep) bool { return getsToken(step) || declaresSecrets(step) }
+
+// storedStep is a stored step run as the plan's step of its phase, name and
+// owner, all that says which credential it is handed.
+func storedStep(run store.ReleaseStepRun) dsl.PlanStep {
+	s := dsl.PlanStep{Phase: dsl.Phase(run.Phase), Name: run.Step, Owner: dsl.Owner(run.Owner)}
+	if dsl.IsSubmoduleStep(s) {
+		s.Repository = run.Step // it names one, which the store does not keep
+	}
+	return s
+}
+
+// places are the stored places of jobs, by job id (placesOf).
+type places map[int64]string
+
+// placesOf reads where the jobs of runs run.
+func placesOf(ctx context.Context, q *store.Queries, runs ...store.ReleaseStepRun) (places, error) {
+	var ids []int64
+	for _, run := range runs {
+		if run.JobID != nil && !slices.Contains(ids, *run.JobID) {
+			ids = append(ids, *run.JobID)
+		}
+	}
+	out := places{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.ListJobPlaces(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.ID] = r.Place
+	}
+	if len(out) != len(ids) {
+		return nil, fmt.Errorf("%d of the %d jobs %v are not stored, so where their steps run is unknown", len(ids)-len(out), len(ids), ids)
+	}
+	return out, nil
+}
+
+// of is where run's command starts, and where it is looked for: the place
+// its job was planned in, whatever placeOf says today (qits-4252). So the
+// rule may change while requests are in flight: a step keeps its place
+// through a deploy, and both replicas of a rolling one agree on it.
+//
+// Two exceptions. A step that is handed a platform credential runs in the
+// preparer whatever its job says: a request's container holds none
+// (qits-4249). A step of no job, older than the pipelines, runs in the
+// request's container.
+func (p places) of(run store.ReleaseStepRun) string {
+	switch {
+	case credentialed(storedStep(run)):
+		return PlacePreparer
+	case run.JobID == nil:
+		return PlaceContainer
+	}
+	return p[*run.JobID]
 }
 
 // cliVersion is the qits CLI a plan's steps use when the settings pin no

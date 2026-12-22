@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/strict"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The check of the release's files (CheckMain): with no token, it reads
@@ -32,8 +33,9 @@ import (
 //   - an archive entry that leaves its root, a link inside a tarball, a Go
 //     zip entry outside module@version/ or a file the tag does not hold.
 
-// noFollow opens a file only when it is no link.
-const noFollow = syscall.O_NOFOLLOW
+// noFollow opens a file only when it is no link, and never waits for the
+// other end of a named pipe (tool.NoBlock).
+const noFollow = syscall.O_NOFOLLOW | tool.NoBlock
 
 // capOf is the most a release file may hold, by its suffix.
 func capOf(name string) int64 {

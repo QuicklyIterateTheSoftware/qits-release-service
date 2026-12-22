@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // deterministicTarTime matches the Java CLI's Archives.TAR_EPOCH
@@ -106,7 +108,7 @@ func stageDaemon(wt *os.Root, a Artifact) ([]byte, error) {
 	if a.Path != "" && a.Path != "." {
 		dirName = path.Join(a.Path, "out")
 	}
-	d, err := wt.Open(dirName)
+	d, err := tool.OpenDir(wt, dirName)
 	if err != nil {
 		return nil, fmt.Errorf("daemon output directory %s cannot be opened: %v", dirName, err)
 	}
@@ -171,7 +173,7 @@ func walkRegularFiles(wt *os.Root, dir string) ([]entry, error) {
 		if rel != "" {
 			full = path.Join(dir, rel)
 		}
-		f, err := wt.Open(full)
+		f, err := tool.OpenDir(wt, full)
 		if err != nil {
 			return fmt.Errorf("%s cannot be opened: %v", full, err)
 		}

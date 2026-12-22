@@ -361,6 +361,12 @@ written only by the platform's code, so the place follows who writes it (qits-35
 and so does one that writes the worktree's index, which lives in the store: the automations'
 scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
 
+The rule (`placeOf`) only plans: it cuts a move into jobs and stores each job's place. From then on
+the stored place decides, where a step starts, where it is looked for and whose memory it holds
+(`places`, qits-4252), so both replicas of a rolling deploy, and a restarted one, agree on a step in
+flight also when their rules differ. One exception: a step that is handed a platform credential, a
+token or the Android key, runs in the preparer whatever its job says.
+
 So the fold's move is two jobs, the platform's preparation and then the rest; an automation's
 ends with a third, its publish, in the preparer, and a release's publish phase alternates between
 the container and the preparer. A command
@@ -608,6 +614,9 @@ The check is split by what reads what:
   fails the step with reason `PLAN`). The pacts themselves never reach the step, only the
   operations they name. A read the githost cannot answer keeps the step waiting.
 
+The step reads pacts of at most 8 MB each and 32 MB together (qits-4252; the largest today: 0.9 MB,
+and 3.4 MB together). Past that it warns, checks nothing, prints no report and passes.
+
 **Drift is reported, never refused** (qits-3721). Since the parity report went live, an operation
 one side makes and the other neither makes nor excludes no longer fails the step. The step tells it
 on its standard output, as the heading line `qits-release: pact parity between A and B does not
@@ -637,7 +646,7 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
 
 - **Collecting** runs in a step: `qits-release-service collect-reports`, 0 MB, no token,
   `internal/reports`. It reads the worktree through an `os.Root`, follows no link, enters no
-  `node_modules` or `.git`, goes at most 8 directories deep and reads at most 64 MB per file. It
+  `node_modules` or `.git` and goes at most 8 directories deep. It
   reads the CLI's paths: JUnit XML (`target/surefire-reports/TEST-*.xml`, failsafe,
   `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), coverage (`.qits-reports/go-cover*.out`,
   istanbul `coverage-final.json`), contracts (`pacts/*.json`, `.qits-reports/pact-verification/*.json`,
@@ -645,10 +654,18 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   `.qits-reports/uncovered-operations.tsv`. As in the CLI, a kind with no inputs is "not reported",
   and a file that does not parse is skipped with a warning; reports never change the verdict.
   JaCoCo's `jacoco.exec` needs the class files and is named "not measured"; entity changes and
-  screenshots need the baseline's tree and are not compared yet. The step writes the summary to
-  `/workspace/state/reports/<sha>.json` (inside `state/` as an `os.Root`: a planted link there is
-  refused) and prints it, one line per kind (`coverage: collected (10031 lines, 80.9% covered)`)
-  and last a `qits-release-reports: {json}` line.
+  screenshots need the baseline's tree and are not compared yet. The step writes no file. It prints
+  the summary, one line per kind (`coverage: collected (10031 lines, 80.9% covered)`) and last a
+  `qits-release-reports: {json}` line.
+- **What it reads is bounded** (qits-4252, `internal/reports/reports.go`), as the build wrote it: 64 MB
+  a file, 256 MB and 10000 report files in all, 2000000 coverage lines of 100000 source files. The
+  largest real reports are about a tenth of that or less; qits-landing-app's istanbul file, 20 to 40
+  MB by estimate, is the nearest to its limit. XML and coverage are read as streams, and the
+  largest input allowed takes less than 512 MB. What is past a limit is left out with a warning in
+  the step's log, counted in the summary, and never fails the fold.
+- **It runs in the request's container**, not in the preparer (qits-4252, qits-4365): it
+  parses the large files the build wrote, it is the last step before the verdict, so a wait for the
+  preparer would delay every green fold, and no service takes its result yet.
 - **Sending** runs in qits-release, after the step exited 0: it reads that last line, records the
   summary in the step's detail and hands it to `checkout.Reports`. The stand-in `UnsentReports`
   sends nothing and says `not sent: no service takes reports from qits-release yet`. A step that printed no

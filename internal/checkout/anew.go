@@ -50,17 +50,21 @@ func (s *Service) volumesAnew(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	at, err := placesOf(ctx, s.queries(), live...)
+	if err != nil {
+		return err
+	}
 	byRequest := map[string][]store.ReleaseStepRun{}
 	var refused []string
 	for _, run := range live {
 		byRequest[run.RequestID] = append(byRequest[run.RequestID], run)
-		if s.refusedLong(run) && !slices.Contains(refused, run.RequestID) {
+		if s.refusedLong(run, at) && !slices.Contains(refused, run.RequestID) {
 			refused = append(refused, run.RequestID)
 		}
 	}
 	var failed items
 	for _, id := range refused {
-		if err := s.holdAnew(ctx, id, byRequest[id]); err != nil {
+		if err := s.holdAnew(ctx, id, byRequest[id], at); err != nil {
 			if err := failed.add(ctx, "the volume of request "+id, err); err != nil {
 				return err
 			}
@@ -75,8 +79,8 @@ func (s *Service) volumesAnew(ctx context.Context) error {
 // refusal began. A command the runner holds back while its node mirror is
 // not routed (nodeMirrorWait) waits for the mirror, which a new volume
 // does not bring sooner.
-func (s *Service) refusedLong(run store.ReleaseStepRun) bool {
-	return run.State == StepLeased && run.StartedAt == nil && placeOfRun(run) == PlacePreparer &&
+func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
+	return run.State == StepLeased && run.StartedAt == nil && at.of(run) == PlacePreparer &&
 		run.Detail != nil && strings.HasPrefix(*run.Detail, "Waiting: "+notReadyWait) &&
 		!strings.Contains(*run.Detail, nodeMirrorWait) &&
 		s.now().Sub(run.UpdatedAt) >= volumePatience
@@ -92,7 +96,7 @@ const nodeMirrorWait = "the node mirror"
 // done moves again at its commit, so its steps run again in the new volume,
 // and the volume is owed again (hold purges the old one first). A request
 // with a step that holds its container keeps its volume: that step uses it.
-func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.ReleaseStepRun) error {
+func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.ReleaseStepRun, at places) error {
 	q := s.queries()
 	v, err := q.GetVolume(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -101,7 +105,7 @@ func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.R
 	if err != nil {
 		return err
 	}
-	if v.State != VolumeHeld || holdsContainer(live) {
+	if v.State != VolumeHeld || holdsContainer(live, at) {
 		return nil
 	}
 	s.log().Warn("the preparer cannot reach a request's volume; it is held anew", "workKey", v.WorkKey, "target", text(v.TargetID))

@@ -1384,6 +1384,74 @@ func TestAReplicaGivesBackThePreparerTurnAnotherReplicaSawEnd(t *testing.T) {
 	}
 }
 
+// ranIn says where the newest command of a step of the fold ran, and that it
+// took one attempt.
+func (f *fixture) ranIn(id, name string) string {
+	f.t.Helper()
+	s := f.step(id, checkout.KindFold, name)
+	if s.State != checkout.StepSucceeded || s.Attempt != 1 {
+		f.t.Errorf("%s: %s after %d attempts: %s", name, s.State, s.Attempt, detail(s.Detail))
+	}
+	place := "nowhere"
+	for _, r := range f.tgt.Ran() {
+		if strings.HasPrefix(r.ExecID, fmt.Sprintf("step-%d-", s.ID)) {
+			if place != "nowhere" {
+				f.t.Errorf("%s ran twice", name)
+			}
+			place = map[bool]string{true: checkout.PlacePreparer, false: checkout.PlaceContainer}[r.Preparer]
+		}
+	}
+	return place
+}
+
+// qits-4252: a step starts, and is looked for, in the place its job was
+// planned in, whatever the rule of the binary that reads it says. Here the
+// jobs are stored in the other place than this binary plans them in, as a
+// binary with another rule leaves them: a rolling deploy with the step in
+// flight, and a restart, each finish it in one attempt. What is handed a
+// token still runs in the preparer.
+func TestAStepInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
+	for name, deploy := range map[string]func(f *fixture, id string){
+		"two replicas": func(f *fixture, id string) { f.overlap(id) },
+		"a restart": func(f *fixture, id string) {
+			f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+			f.restart()
+			f.pass()
+			f.pass()
+			if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+	} {
+		for planned, stored := range map[string]string{checkout.PlaceContainer: checkout.PlacePreparer, checkout.PlacePreparer: checkout.PlaceContainer} {
+			t.Run(name+"/planned in the "+planned, func(t *testing.T) {
+				f := newFixture(t)
+				f.usePipeline(4)
+				f.repo.Commit("main", ".config/qits/release-steps.yml", waitingSteps)
+				r, _ := f.folded()
+				f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
+				f.sqlExec("update release_job set place = $1 where place = $2", stored, planned)
+				deploy(f, r.ID)
+				f.until("the request is ready", f.all(r.ID, checkout.Ready))
+				want := map[string]string{ // as the rule plans them, but for the changed jobs
+					dsl.CheckoutStepName: checkout.PlacePreparer,
+					"fetch":              checkout.PlaceContainer, "fetch more": checkout.PlaceContainer, "build": checkout.PlaceContainer,
+				}
+				if stored == checkout.PlacePreparer {
+					want["fetch"], want["fetch more"], want["build"] = stored, stored, stored
+				} else {
+					want["check migration versions"] = stored
+				}
+				for step, place := range want {
+					if got := f.ranIn(r.ID, step); got != place {
+						t.Errorf("%s ran in the %s, want the %s", step, got, place)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A READY request whose release commit is asked for after a rolling deploy
 // is committed: its step is not held behind a preparer turn the replica
 // kept for a command another one saw end (qits-3876: qorcs-rr-15, READY

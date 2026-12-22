@@ -507,7 +507,11 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		run.Detail = ptr(clip("Waiting for the registry to name the digest of the step's image: " + err.Error()))
 		return s.saveStep(ctx, run)
 	}
-	l, err := s.lease(r, v, *w, run, step, ownerRef)
+	at, err := placesOf(ctx, s.queries(), run)
+	if err != nil {
+		return err
+	}
+	l, err := s.lease(r, v, *w, run, step, ownerRef, at.of(run))
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}

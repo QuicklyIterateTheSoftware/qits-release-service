@@ -318,6 +318,10 @@ select id, request_id, fold_sha, created_at, cli_version from release_pipeline w
 select j.* from release_job j join release_pipeline p on p.id = j.pipeline_id
 where p.request_id = $1 order by j.pipeline_id desc, j.position limit 2000;
 
+-- name: ListJobPlaces :many
+-- Where the jobs named run (qits-4252): a job keeps the place it was planned in.
+select id, place from release_job where id = any(@ids::bigint[]);
+
 -- name: GetJobPipeline :one
 -- The pipeline a job belongs to.
 select pipeline_id from release_job where id = $1;

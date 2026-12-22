@@ -31,7 +31,7 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 
 // run checks the worktree root holds.
 func run(root *os.Root, domain string, stdout, stderr io.Writer) int {
-	n, err := Check(root.FS(), domain)
+	n, err := Check(tool.FS(root), domain)
 	if err != nil {
 		fmt.Fprint(stderr, err.Error())
 		fmt.Fprintln(stderr)

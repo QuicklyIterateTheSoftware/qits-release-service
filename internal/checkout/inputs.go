@@ -284,9 +284,10 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 }
 
 // lease builds the lease of one step run: the rendered script and its
-// environment, each value checked. ownerRef names the attempt.
+// environment, each value checked. ownerRef names the attempt, place where
+// it runs (places.of).
 func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.ReleaseWorktree,
-	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef string) (system.StepLease, error) {
+	run store.ReleaseStepRun, step dsl.PlanStep, ownerRef, place string) (system.StepLease, error) {
 	project := r.ProjectID
 	if r.ProjectSlug != nil && *r.ProjectSlug != "" {
 		project = *r.ProjectSlug
@@ -315,7 +316,7 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 		return system.StepLease{
 			OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
 			User: step.User, Env: map[string]string{}, MemoryMB: step.MemoryMB,
-			Place: placeOf(step), TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
+			Place: place, TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
 			ImageBuild: ib,
 		}, nil
 	}
@@ -342,6 +343,6 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 		// Checkout and dependency steps declare none: a lease of 0 MB runs
 		// at once, with qits-system's fixed limit.
 		User: step.User, Env: env, MemoryMB: step.MemoryMB,
-		Place: placeOf(step), TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
+		Place: place, TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
 	}, nil
 }
