@@ -286,6 +286,10 @@ type fakeSystem struct {
 	// A node missing from it, or a nil map, is not bounded. forced are the
 	// keys held by force; mostOn is the most requests each node held at once.
 	places map[string]int
+	// refusals counts the holds that found no place, and roomReads the
+	// reads of Room; refused, when set, runs after each refusal, locked.
+	refusals, roomReads int
+	refused             func()
 	// reports are the capabilities each node reports (qits-4173), nil
 	// none; requires are what each hold asked, by key. A hold that requires
 	// a capability goes only on a node that reports it: one named that
@@ -496,6 +500,10 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 				}
 			}
 			if placed == "" {
+				f.refusals++
+				if f.refused != nil {
+					f.refused()
+				}
 				return system.Volume{}, system.ErrTargetsBusy
 			}
 			if f.on == nil {
@@ -582,6 +590,7 @@ func (f *fakeSystem) lose(key string) {
 // node has no MB free.
 func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, error) {
 	f.mu.Lock()
+	f.roomReads++
 	rooms := f.rooms
 	f.mu.Unlock()
 	var out []system.Room

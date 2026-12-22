@@ -177,3 +177,118 @@ func TestARequestThatRequiresKvmMovesOnlyToANodeThatReportsIt(t *testing.T) {
 		t.Fatal("the move's hold asked no requires")
 	}
 }
+
+// kvmAndPlain opens a request that requires kvm and, behind it, n that
+// require nothing.
+func (f *fixture) kvmAndPlain(n int) (kvm string, plain []string) {
+	f.t.Helper()
+	f.repo.Commit("main", ".config/qits/release.yml", "requires: [kvm]\n"+releaseYML)
+	r, _ := f.folded()
+	f.repo.Commit("main", ".config/qits/release.yml", releaseYML)
+	for range n {
+		p, _ := f.folded()
+		plain = append(plain, p.ID)
+	}
+	return r.ID, plain
+}
+
+// qits-4378: only the laptop (target-2) reports kvm, and it is full. The
+// request that requires kvm waits for it, saying so, and holds up no request
+// behind it that ws-proof has a place for. The laptop's next place is its own.
+func TestARequestWaitingForAFullKvmNodeHoldsOnlyThatNodeUp(t *testing.T) {
+	f := newFixture(t)
+	onNodes(t, f, 2)
+	f.clock()
+	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
+	f.sys.bound(on(0, 0, 1))
+	kvm, plain := f.kvmAndPlain(2)
+	f.pass()
+	if at := f.heldOn(plain[0]); at != "target-3" {
+		t.Fatalf("the request behind is on %q: %+v", at, f.view(plain[0]).Volume)
+	}
+	want := "Every release target that reports kvm runs as many requests as it can at once; this one waits for a place."
+	if v := f.view(kvm).Volume; v.State != checkout.VolumeCommissioning || detail(v.Detail) != want {
+		t.Fatalf("%+v %s", v, detail(v.Detail))
+	}
+	if at := f.heldOn(plain[1]); at != "" {
+		t.Fatalf("held on the full %s", at)
+	}
+	waits, err := f.q.QueueWaitsOf(f.ctx, []string{kvm, plain[1]})
+	if err != nil || len(waits) != 2 || waits[0].EndedAt != nil || waits[1].EndedAt != nil {
+		t.Fatalf("%v %+v", err, waits)
+	}
+	f.sys.bound(on(0, 1, 1))
+	f.pass()
+	if at := f.heldOn(kvm); at != "target-2" {
+		t.Fatalf("the first request is not on its node: %+v", f.view(kvm).Volume)
+	}
+	if at := f.heldOn(plain[1]); at != "" {
+		t.Fatalf("a request behind is on %s", at)
+	}
+}
+
+// qits-4378: a place that frees on the laptop within the pass, after the
+// request that waits for it was refused, goes to no request behind it: not to
+// one that could run anywhere, nor to one that requires kvm too.
+func TestNoRequestBehindTakesThePlaceTheKvmRequestWaitsFor(t *testing.T) {
+	f := newFixture(t)
+	onNodes(t, f, 2)
+	f.clock()
+	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
+	f.sys.bound(on(0, 0, 0))
+	kvm, plain := f.kvmAndPlain(1)
+	f.repo.Commit("main", ".config/qits/release.yml", "requires: [kvm]\n"+releaseYML)
+	later, _ := f.folded()
+	f.sys.mu.Lock()
+	f.sys.refused = func() { f.sys.places = on(0, 1, 0) }
+	f.sys.mu.Unlock()
+	f.pass()
+	for _, id := range []string{plain[0], later.ID} {
+		if at := f.heldOn(id); at != "" {
+			t.Fatalf("request %s, behind the one that waits, took the place on %s", id, at)
+		}
+	}
+	f.pass()
+	if at := f.heldOn(kvm); at != "target-2" {
+		t.Fatalf("%+v", f.view(kvm).Volume)
+	}
+}
+
+// qits-4378: while every node is full, a pass asks qits-system for one hold,
+// and reads the room once more when a request that requires kvm is ahead of
+// one that does not, however many wait.
+func TestAFullPlatformIsNotAskedForEachWaitingRequest(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		kvm, plain   int
+		holds, rooms int
+	}{{"none requires", 0, 5, 1, 0}, {"the first two require kvm", 2, 4, 1, 1}, {"all require kvm", 5, 0, 1, 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			onNodes(t, f, 2)
+			f.clock()
+			f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
+			f.sys.bound(on(0, 0, 0))
+			f.repo.Commit("main", ".config/qits/release.yml", "requires: [kvm]\n"+releaseYML)
+			for range c.kvm {
+				f.folded()
+			}
+			f.repo.Commit("main", ".config/qits/release.yml", releaseYML)
+			for range c.plain {
+				f.folded()
+			}
+			f.pass()
+			f.sys.mu.Lock()
+			f.sys.refusals, f.sys.roomReads = 0, 0
+			f.sys.mu.Unlock()
+			if err := checkout.Volumes(f.s, f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.sys.mu.Lock()
+			defer f.sys.mu.Unlock()
+			if f.sys.refusals != c.holds || f.sys.roomReads != c.rooms {
+				t.Fatalf("%d holds and %d reads of the room, not %d and %d", f.sys.refusals, f.sys.roomReads, c.holds, c.rooms)
+			}
+		})
+	}
+}
