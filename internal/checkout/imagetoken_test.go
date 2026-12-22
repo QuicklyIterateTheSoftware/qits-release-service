@@ -296,3 +296,27 @@ func TestAnImagePushCutOffAfterItsStartIsTakenOver(t *testing.T) {
 	}
 	f.noneLeft()
 }
+
+// Each ask of a build that the shared builder refuses for now, such as for
+// want of room, takes its token back: a long wait piles none up.
+func TestARefusedImageBuildPilesUpNoTokens(t *testing.T) {
+	f := newImageTokenFixture(t, true)
+	sb := ownBuilds(f.fixture)
+	f.sys.startErr = system.Refusal("createLease", 409, "NO_CAPACITY")
+	f.until("the shared builder refuses the build", func() bool {
+		_, err := sb.Build(f.ctx, f.b)
+		return system.Refused(err)
+	})
+	for range 5 {
+		if _, err := sb.Build(f.ctx, f.b); !system.Refused(err) {
+			t.Fatal(err)
+		}
+	}
+	// The build's first ask, for its own container, keeps its token until the
+	// build ended.
+	if n := f.creds.liveCount(); n > 1 {
+		t.Fatalf("%d tokens live after refused starts, want 1 at most", n)
+	}
+	f.sys.startErr = nil
+	f.shared(sb)
+}

@@ -571,6 +571,12 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	}
+	if system.Refused(err) {
+		// Not now, such as no room: nothing started with this ask's token,
+		// and the next ask has one of its own.
+		sb.Credentials.Delete(ctx, issued.TokenID)
+		return ImageState{}, err
+	}
 	if err != nil {
 		// It may run all the same: its token, and the one before it, stay
 		// until the next ask found it, or its build ended (revokeImages).
