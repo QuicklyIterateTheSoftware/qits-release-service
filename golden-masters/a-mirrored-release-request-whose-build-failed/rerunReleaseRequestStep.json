@@ -10,6 +10,8 @@
     "worktreeId": 11,
     "worktreeKind": "FOLD",
     "worktree": "rel/csa-rr-1/fold",
+    "jobId": null,
+    "place": null,
     "generation": 2,
     "position": 2,
     "phase": "build",

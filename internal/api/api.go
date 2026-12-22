@@ -85,6 +85,7 @@ const (
 	taskQueue      = "qits-3953" // the project's steps in execution order
 	taskMoves      = "qits-3964" // a request moves to a node with room
 	taskReports    = "qits-3721" // a fold's reports: pact parity
+	taskPreparers  = "qits-4253" // the targets' release preparers
 )
 
 // Prefix is where the REST API is served.
@@ -95,6 +96,7 @@ var Tables = []Table{
 	releaseRequestController,
 	projectReleaseRequestsController,
 	branchDeliveriesController,
+	preparersTable,
 	signingKeysTable,
 }
 
@@ -203,4 +205,9 @@ var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController",
 var branchDeliveriesController = Table{"BranchDeliveriesController", []Route{
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	{Method: "GET", Path: Prefix + "/branch-deliveries", Roles: callers, Task: taskRelease},
+}}
+
+// The release preparers (qits-4253), of every project: the step reads' roles.
+var preparersTable = Table{"Preparers", []Route{
+	{Method: "GET", Path: Prefix + "/preparers", Roles: callers, Task: taskPreparers},
 }}

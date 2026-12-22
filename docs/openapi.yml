@@ -265,7 +265,7 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath]
+      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath, jobId, place]
       properties:
         id: {type: integer, format: int64}
         requestId: {type: string}
@@ -306,6 +306,56 @@ components:
         durationSeconds: {type: [integer, "null"], format: int64}
         expectedSeconds: {type: [integer, "null"], format: int64}
         logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
+        jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-4253), as getReleaseRequestBuilds' jobs[].id; null for a step planned before jobs were."}
+        place: {type: [string, "null"], enum: [PREPARER, CONTAINER, null], description: "Where the step's job was planned to run, as stored with it: PREPARER, the target's standing preparer, or CONTAINER, the request's own container; null for a step planned before jobs were."}
+    ReleasePreparersDto:
+      type: object
+      required: [preparers]
+      properties:
+        preparers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleasePreparerDto"
+    ReleasePreparerDto:
+      description: "One target's standing release preparer (qits-4253): the container that checks out code and runs the platform's own steps for every request there. An idle one is RUNNING, holds 0 MB and has no commands."
+      type: object
+      required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb, memoryLimitMb, startedAt, commands, lastCommand]
+      properties:
+        targetId: {type: string, description: "The target it runs on, or is pinned to while it waits."}
+        targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when the target is gone or not known."}
+        leaseId: {type: string}
+        state: {type: string, description: "The lease's state at qits-system: QUEUED, GRANTED, RUNNING, ENDING, …"}
+        detail: {type: [string, "null"], description: "Why it is in that state, as qits-system says it."}
+        memoryHeldMb: {type: integer, format: int32, description: "The release memory it holds now; 0 while idle or queued."}
+        memoryAskedMb: {type: integer, format: int32, description: "The release memory it waits for; 0 when none."}
+        memoryLimitMb: {type: [integer, "null"], format: int32, description: "Its container's memory limit as last applied; null until its runner reported one."}
+        startedAt: {type: [string, "null"], format: date-time}
+        commands:
+          description: "The steps that run there, oldest start first, then those that wait for their turn or for memory there, oldest first. The push of a release image, which also runs there, is no step and is not listed."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleasePreparerCommandDto"
+        lastCommand:
+          description: "The last step that finished there; null when none is among the platform's newest 2000 step runs."
+          anyOf:
+            - $ref: "#/components/schemas/ReleasePreparerCommandDto"
+            - type: "null"
+    ReleasePreparerCommandDto:
+      description: "One step of a release request in a preparer (qits-4253). It never carries the step's environment or command line."
+      type: object
+      required: [stepId, requestQualifiedId, projectId, repository, phase, step, state, detail, startedAt, finishedAt, memoryMb]
+      properties:
+        stepId: {type: integer, format: int64, description: "The step run's id (getProjectReleaseStep)."}
+        requestQualifiedId: {type: string}
+        projectId: {type: string}
+        repository: {type: string}
+        phase: {type: string}
+        step: {type: string}
+        state: {type: string, enum: [RUNNING, WAITING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED], description: "In commands RUNNING or WAITING; in lastCommand the state the step ended in."}
+        detail: {type: [string, "null"], description: "Why it waits, or how it ended."}
+        startedAt: {type: [string, "null"], format: date-time, description: "null while it waits."}
+        finishedAt: {type: [string, "null"], format: date-time, description: "null in commands."}
+        memoryMb: {type: [integer, "null"], format: int32, description: "The release memory the step asks for; 0 when it names none and the platform's fixed limit holds."}
     ReleaseStepLogPageDto:
       type: object
       required: [stepRunId, text, truncated, next, source, cut]
@@ -1903,6 +1953,33 @@ paths:
           description: Not Implemented
       tags:
         - Branch Deliveries Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/preparers:
+    get:
+      summary: "The release preparers and what each of them runs"
+      description: "Each target's standing release preparer (qits-4253), by target name, those whose target has none last: its lease's state and memory at qits-system, read at most every 5 seconds, with the steps that run and wait there now, across every project, and the last one that finished. The lease's spec, environment and command lines are left out. 503 when qits-system cannot be read, never an empty list: an empty list says that no target has a preparer."
+      operationId: getReleasePreparers
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleasePreparersDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "503":
+          description: "PREPARERS_UNAVAILABLE: qits-system could not be read"
+      tags:
+        - Release Preparers
       security:
         - SecurityScheme:
             - qits:admin

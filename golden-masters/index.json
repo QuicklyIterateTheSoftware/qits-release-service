@@ -1735,6 +1735,53 @@
       ]
     },
     {
+      "name": "a finalized release request that kept the preparation of its fold",
+      "slug": "a-finalized-release-request-that-kept-the-preparation-of-its-fold",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestBuilds",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/builds",
+          "status": 200,
+          "file": "a-finalized-release-request-that-kept-the-preparation-of-its-fold/getReleaseRequestBuilds.json",
+          "frozen": {
+            "ids": [
+              "$.folds[*].pipeline.jobs[*].steps[*].leaseId",
+              "$.folds[*].pipeline.jobs[*].steps[*].targetId",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].targetId"
+            ],
+            "instants": [
+              "$.folds[*].foldedAt",
+              "$.folds[*].buildVerdict.updatedAt",
+              "$.folds[*].release.createdAt",
+              "$.folds[*].release.updatedAt",
+              "$.folds[*].phases[*].startedAt",
+              "$.folds[*].phases[*].finishedAt",
+              "$.folds[*].pipeline.createdAt",
+              "$.folds[*].pipeline.jobs[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].startedAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].finishedAt",
+              "$.folds[*].pipelines[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].startedAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a branch with no delivery",
       "slug": "a-branch-with-no-delivery",
       "params": {
@@ -1997,6 +2044,74 @@
               "$.steps[*].finishedAt",
               "$.steps[*].queue.predictedStartAt",
               "$.steps[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release preparer with a command running and one waiting",
+      "slug": "a-release-preparer-with-a-command-running-and-one-waiting",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "targetId": "00000000-0000-4000-8000-000000000001",
+        "leaseId": "00000000-0000-4000-8000-000000000041"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleasePreparers",
+          "method": "GET",
+          "path": "/release/api/preparers",
+          "status": 200,
+          "file": "a-release-preparer-with-a-command-running-and-one-waiting/getReleasePreparers.json",
+          "frozen": {
+            "ids": [
+              "$.preparers[*].targetId",
+              "$.preparers[*].leaseId",
+              "$.preparers[*].commands[*].projectId",
+              "$.preparers[*].lastCommand.projectId"
+            ],
+            "instants": [
+              "$.preparers[*].startedAt",
+              "$.preparers[*].commands[*].startedAt",
+              "$.preparers[*].lastCommand.startedAt",
+              "$.preparers[*].lastCommand.finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an idle release preparer and one whose target is gone",
+      "slug": "an-idle-release-preparer-and-one-whose-target-is-gone",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "targetId": "00000000-0000-4000-8000-000000000001",
+        "leaseId": "00000000-0000-4000-8000-000000000041"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleasePreparers",
+          "method": "GET",
+          "path": "/release/api/preparers",
+          "status": 200,
+          "file": "an-idle-release-preparer-and-one-whose-target-is-gone/getReleasePreparers.json",
+          "frozen": {
+            "ids": [
+              "$.preparers[*].targetId",
+              "$.preparers[*].leaseId",
+              "$.preparers[*].lastCommand.projectId"
+            ],
+            "instants": [
+              "$.preparers[*].startedAt",
+              "$.preparers[*].lastCommand.startedAt",
+              "$.preparers[*].lastCommand.finishedAt"
             ],
             "strings": [],
             "listFilteredTo": null

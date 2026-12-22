@@ -3,12 +3,14 @@ package contracts_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -53,6 +55,9 @@ const (
 	// The pipeline's request folded again after its release failed
 	// (qits-3929): its builds by fold.
 	stateRefolded = "a release request folded again after its release failed"
+	// A release that worked in its fold's worktree and prepared nothing
+	// again (qits-4251): its builds hold steps kept from the fold (qits-4253).
+	stateKept = "a finalized release request that kept the preparation of its fold"
 	// earlierSHA is stateRefolded's earlier fold.
 	earlierSHA        = "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1"
 	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
@@ -154,6 +159,10 @@ func (s *states) flows() map[string]func() params {
 			s.refolded()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
+		stateKept: func() params {
+			s.kept()
+			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
+		},
 	}
 }
 
@@ -205,6 +214,55 @@ func (s *states) refolded() {
 	s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
 		values (3, 2, 1, 'checkout in the preparer', 'PREPARER', $1, 1, $2, 'FOLD', $3)`,
 		foldWorktree, earlierSHA, instant(-590))
+}
+
+// kept is the pipeline's request once released and finalized as
+// 2026.1208.170000 (qits-4253): the release was tagged on the fold itself
+// and lent the fold's worktree (qits-4251), so its move ran the move to the
+// release commit and the publish step alone, each dependency step SKIPPED
+// with the note checkout.keptFromFold writes. Its jobs follow the fold's in
+// the fold's one pipeline.
+func (s *states) kept() {
+	const version, worktree = "2026.1208.170000", 13
+	s.pipeline()
+	s.exec(`update release_request set state = $2, version = $3, updated_at = $4 where id = $1`, requestID, requests.Finalized, version, instant(600))
+	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, release_sha, tagged_at,
+		publish_state, deploy_state, merged_sha, merged_at, application, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $5, '{}', 1, $2, $6, $7, $7, $2, $8, $9, $10, $8)`,
+		requestID, foldSHA, requests.ModeReal, requests.StageFinalized, version, instant(400), requests.PhasePassed, instant(600), repoName, instant(390))
+	s.exec(`update release_worktree set state = $2, detail = $3 where id = $1`, foldWorktree, checkout.Lent, "Lent to the release "+version+".")
+	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+		updated_at) values ($1, $2, $3, $4, $5, $6, $7, 1, 1, $7, $8, $9)`,
+		worktree, requestID, checkout.KindRelease, version, dsl.FoldWorktree, "rel/"+qualifiedID+"/fold", foldSHA, checkout.Ready, instant(500))
+	s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+		values (4, 1, 3, 'checkout in the preparer', $4, $1, 1, $2, $6, $3), (5, 1, 4, 'dependencies in the container', $5, $1, 1, $2, $6, $3),
+		       (6, 1, 5, 'publish in the preparer', $4, $1, 1, $2, $6, $3)`,
+		worktree, foldSHA, instant(400), checkout.PlacePreparer, checkout.PlaceContainer, checkout.KindRelease)
+	note := checkout.KeptNote + foldSHA[:12] + " in job 1 of this pipeline; the release is tagged on the fold itself."
+	for _, st := range []struct {
+		id, job, position int
+		phase, name       string
+		owner             dsl.Owner
+		started, finished int
+		kept              bool
+	}{
+		{id: 106, job: 4, position: 0, phase: string(dsl.Checkout), name: dsl.ReleaseMoveStepName, owner: dsl.OwnerPlatform, started: 410, finished: 412},
+		{id: 107, job: 5, position: 1, phase: string(dsl.Dependencies), name: "npm ci", owner: dsl.OwnerArchetype, kept: true},
+		{id: 108, job: 6, position: 2, phase: string(dsl.Publish), name: dsl.PublishArtifactsStep, owner: dsl.OwnerPlatform, started: 420, finished: 450},
+	} {
+		if st.kept {
+			s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+				state, attempt, detail, created_at, finished_at, updated_at, job_id)
+				values ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12, $12, $12, $13)`,
+				st.id, requestID, worktree, st.position, st.phase, st.name, string(st.owner), foldSHA, digest, checkout.StepSkipped, note, instant(400), st.job)
+			continue
+		}
+		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+			state, lease_id, attempt, exit_code, oom_killed, created_at, granted_at, started_at, finished_at, updated_at, memory_mb, target_id, job_id)
+			values ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10, $11, 1, 0, false, $12, $13, $13, $14, $14, 320, $15, $16)`,
+			st.id, requestID, worktree, st.position, st.phase, st.name, string(st.owner), foldSHA, digest, checkout.StepSucceeded,
+			fmt.Sprintf("00000000-0000-4000-8000-%012d", 100+st.id), instant(400), instant(st.started), instant(st.finished), targetID, st.job)
+	}
 }
 
 // upstreamHeld is a folded request whose upstream request, csl-rr-1 of

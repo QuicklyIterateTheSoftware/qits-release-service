@@ -9,9 +9,11 @@
 -- sources, as its index in the priorities (requests.Priorities), the default's
 -- when none names a known one; qits-system grants by it, then by
 -- attempt_started_at (qits-3950, qits-3961). request_detail says why a
--- request that does not move by itself stopped (qits-3973).
+-- request that does not move by itself stopped (qits-3973). job_place is
+-- where the step's job was planned to run, as stored (qits-4253); null for a
+-- step older than jobs.
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
                 s.created_at)::timestamptz as turn_at,
@@ -21,6 +23,7 @@ select sqlc.embed(s), r.qualified_id, r.state as request_state, r.detail as requ
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
+left join release_job j on j.id = s.job_id
 where (r.project_id = @project::text or r.project_slug = @project::text)
   and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.id
@@ -42,9 +45,13 @@ order by s.id
 limit 5000;
 
 -- name: ListQueueEndedSteps :many
--- The ended step runs of a project's requests, newest first.
+-- The ended step runs of a project's requests, newest first. job_place is ''
+-- without a job, and a subquery, not a join: Postgres then reads the jobs of
+-- the rows it answers alone, not of every ended step before it sorts them
+-- (qits-4253: 330 ms against 190 on 98,000 steps).
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
+       coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
@@ -58,10 +65,11 @@ limit @max_rows::int;
 -- name: GetQueueStep :one
 -- One step run of a project's requests.
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
+left join release_job j on j.id = s.job_id
 where (r.project_id = @project::text or r.project_slug = @project::text) and s.id = @id::bigint;
 
 -- name: ListStepDurations :many
@@ -89,3 +97,36 @@ from release_request r
 left join release_volume v on v.request_id = r.id
 left join release_container c on c.request_id = r.id and c.state = 'LIVE'
 where r.id = any(@request_ids::text[]);
+
+-- name: ListPreparerLiveCommands :many
+-- The steps of every project that run in a target's preparer now, or asked
+-- for their turn there (qits-4253). A QUEUED step waits for the step before
+-- it, not for the preparer. One that waits may name no target yet: it runs on
+-- the one that holds its request's work volume.
+select s.id, s.phase, s.step, s.state, s.detail, s.created_at, s.granted_at, s.started_at, s.memory_mb,
+       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+from release_step_run s
+join release_job j on j.id = s.job_id
+join release_request r on r.id = s.request_id
+left join release_volume v on v.request_id = s.request_id
+where s.state in ('STARTING', 'LEASED', 'RUNNING', 'ENDING')
+  and j.place = 'PREPARER'
+order by s.id
+limit 5000;
+
+-- name: ListPreparerLastCommands :many
+-- The last finished command of each target's preparer (qits-4253), among the
+-- newest @newest step runs: no index serves a target and its end, and an
+-- older one says little about a preparer. A step that never started (skipped,
+-- kept, cancelled while it waited) was no command.
+select distinct on (s.target_id) s.id, s.phase, s.step, s.state, s.detail, s.started_at, s.finished_at, s.memory_mb,
+       s.target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+from (select n.id, n.request_id, n.job_id, n.phase, n.step, n.state, n.detail, n.started_at, n.finished_at, n.memory_mb, n.target_id
+      from release_step_run n
+      order by n.id desc
+      limit @newest::int) s
+join release_job j on j.id = s.job_id
+join release_request r on r.id = s.request_id
+where j.place = 'PREPARER' and s.target_id is not null and s.started_at is not null and s.finished_at is not null
+  and s.state not in ('STARTING', 'LEASED', 'RUNNING', 'ENDING')
+order by s.target_id, s.finished_at desc, s.id desc;

@@ -36,6 +36,22 @@ const (
 // request's detail, and counted apart from WAITING.
 const stateStopped = "a project with the steps of a rejected request"
 
+// The provider states of the release preparers (qits-4253). In
+// statePreparers the target's preparer runs one checkout while another waits
+// for its memory. In stateIdlePreparers one is idle, with its last command,
+// and one waits for a target that is gone, which has no name.
+const (
+	statePreparers     = "a release preparer with a command running and one waiting"
+	stateIdlePreparers = "an idle release preparer and one whose target is gone"
+)
+
+// The preparers' leases, and the target that is gone.
+const (
+	preparerLease     = "00000000-0000-4000-8000-000000000041"
+	gonePreparerLease = "00000000-0000-4000-8000-000000000042"
+	goneTargetID      = "00000000-0000-4000-8000-000000000098"
+)
+
 // The request of stateStopped and its rejection.
 const (
 	stoppedRequest = "00000000-0000-4000-8000-000000000031"
@@ -89,9 +105,16 @@ func (endedLeases) Room(context.Context, bool) ([]system.Room, error) {
 	}, nil
 }
 
-// useQueueClock makes the places and predictions of every read fixed.
-func (s *states) useQueueClock() {
-	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Leases: namedTargets{}, Now: func() time.Time { return queueNow }}
+// recordedPreparers are a state's release preparers at qits-system.
+type recordedPreparers []system.Preparer
+
+func (p recordedPreparers) Preparers(context.Context) ([]system.Preparer, error) { return p, nil }
+
+// useQueueClock makes the places and predictions of every read fixed, by a
+// reader that has read nothing yet, with the given release preparers.
+func (s *states) useQueueClock(preparers ...system.Preparer) {
+	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Leases: namedTargets{},
+		Preparers: recordedPreparers(preparers), Now: func() time.Time { return queueNow }}
 }
 
 func (s *states) queueStates() map[string]func() params {
@@ -104,6 +127,49 @@ func (s *states) queueStates() map[string]func() params {
 			s.stopped()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": stoppedRequest}
 		},
+		statePreparers: func() params {
+			s.queue()
+			s.preparing()
+			s.useQueueClock(system.Preparer{LeaseID: preparerLease, TargetID: targetID, State: system.Running,
+				Detail: "waits for 2000 MB: target " + targetName + " has 500 of 10000 MB free",
+				HeldMB: 1000, AskedMB: 2000, LimitMB: ptr(1000), StartedAt: ptr(instant(-86400))})
+			return params{"projectId": projectID, "targetId": targetID, "leaseId": preparerLease}
+		},
+		stateIdlePreparers: func() params {
+			s.queue()
+			s.useQueueClock(
+				system.Preparer{LeaseID: gonePreparerLease, TargetID: goneTargetID, State: system.Queued, Detail: "the target it is pinned to is gone"},
+				system.Preparer{LeaseID: preparerLease, TargetID: targetID, State: system.Running, LimitMB: ptr(128), StartedAt: ptr(instant(-86400))})
+			return params{"projectId": projectID, "targetId": targetID, "leaseId": preparerLease}
+		},
+	}
+}
+
+// preparing adds to stateQueue a source of csa-rr-2, whose checkout runs in
+// the target's preparer, and one of csa-rr-3, whose checkout waits for the
+// preparer's memory.
+func (s *states) preparing() {
+	for _, c := range []struct {
+		request                                string
+		worktree, pipeline, position, job, run int
+		state                                  string
+		started                                any
+		detail                                 *string
+	}{
+		{queueRunning, 34, 32, 3, 341, 331, checkout.StepRunning, instant(95), nil},
+		{queueNext, 35, 33, 3, 351, 341, checkout.StepLeased, nil, ptr("Waiting: its container waits for 2000 MB of release memory")},
+	} {
+		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state,
+			updated_at) values ($1, $2, $3, $4, $5, $4, $6, 1, 1, $7, $8)`,
+			c.worktree, c.request, checkout.KindSource, sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.InBuild, at)
+		s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+			values ($1, $2, $3, 'checkout in the preparer', $4, $5, 1, $6, $7, $8)`,
+			c.job, c.pipeline, c.position, checkout.PlacePreparer, c.worktree, sourceSHA, checkout.KindSource, at)
+		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+			state, lease_id, attempt, detail, created_at, started_at, updated_at, memory_mb, target_id, granted_at, job_id)
+			values ($1, $2, $3, 1, 0, $4, 'checkout', $5, $6, $7, $8, $9, 1, $10, $11, $12, $11, 320, $13, $12, $14)`,
+			c.run, c.request, c.worktree, string(dsl.Checkout), string(dsl.OwnerPlatform), sourceSHA, digest, c.state,
+			fmt.Sprintf("00000000-0000-4000-8000-%012d", c.run), c.detail, at, c.started, targetID, c.job)
 	}
 }
 
@@ -131,13 +197,13 @@ func (s *states) stopped() {
 // queue writes stateQueue.
 func (s *states) queue() {
 	type run struct {
-		id, worktree, generation, position int
-		phase, name, state                 string
-		memoryMB                           int
-		started, finished                  *int
-		exitCode                           *int
-		failure, detail                    *string
-		placed                             bool
+		id, job, worktree, generation, position int
+		phase, name, state                      string
+		memoryMB                                int
+		started, finished                       *int
+		exitCode                                *int
+		failure, detail                         *string
+		placed                                  bool
 	}
 	requestOf := map[int]string{}
 	fold := func(id string, worktree, number int, state string, generation int, wtState string) {
@@ -148,6 +214,14 @@ func (s *states) queue() {
 			updated_at) values ($1, $2, $3, $4, $5, $4, $6, $7, $7, $6, $8, $9)`,
 			worktree, id, checkout.KindFold, "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, generation, wtState, at)
 		requestOf[worktree] = id
+		s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values ($1, $2, $3, $4)`, worktree, id, foldSHA, at)
+	}
+	// Every step has its job (qits-4253): each run of a move's steps in one
+	// place, as planJobs makes them. A consumer's pact binds a field only
+	// where every recorded step fills it.
+	job := func(id, worktree, generation, position int, name, place string) {
+		s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+			values ($1, $2, $3, $4, $5, $2, $6, $7, $8, $9)`, id, worktree, position, name, place, generation, foldSHA, checkout.KindFold, at)
 	}
 	fold(queueDone, 31, 1, requests.Finalized, 2, checkout.Ready)
 	fold(queueRunning, 32, 2, requests.Folded, 1, checkout.InBuild)
@@ -161,6 +235,11 @@ func (s *states) queue() {
 		s.exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
 			values ($1, $2, $3, $4, 1, 'LIVE', $5, $5)`, c.request, fmt.Sprintf("%s-c%d", key, i+1), c.container, "registry.example/qits/ci-slot@sha256:"+digest, at)
 	}
+	job(310, 31, 1, 1, "build in the container", checkout.PlaceContainer)
+	for _, j := range []struct{ id, worktree, generation, position int }{{311, 31, 2, 2}, {321, 32, 1, 1}, {331, 33, 1, 1}} {
+		job(j.id, j.worktree, j.generation, j.position, "checkout in the preparer", checkout.PlacePreparer)
+		job(j.id+1, j.worktree, j.generation, j.position+1, "build in the container", checkout.PlaceContainer)
+	}
 	s.insertRequest(request{id: queueQueued, qualifiedID: shortSlug + "-rr-4", number: 4, state: requests.Queued,
 		created: instant(-60), updated: instant(-60)})
 	s.exec(`update release_request set queued_behind = $1 where id = $2`, queueNext, queueQueued)
@@ -168,23 +247,23 @@ func (s *states) queue() {
 	runs := []run{
 		// csa-rr-1: its test failed once, then passed in 300 s: the time
 		// the others' tests are expected to take.
-		{id: 300, worktree: 31, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepFailed,
+		{id: 300, job: 310, worktree: 31, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepFailed,
 			memoryMB: 6000, started: ptr(-4000), finished: ptr(-3900), exitCode: ptr(1), failure: ptr(checkout.FailStep),
 			detail: ptr("It exited with 1."), placed: true},
-		{id: 301, worktree: 31, generation: 2, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 301, job: 311, worktree: 31, generation: 2, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
 			started: ptr(-3500), finished: ptr(-3440), exitCode: ptr(0), placed: true},
-		{id: 302, worktree: 31, generation: 2, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepSucceeded,
+		{id: 302, job: 312, worktree: 31, generation: 2, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepSucceeded,
 			memoryMB: 6000, started: ptr(-3400), finished: ptr(-3100), exitCode: ptr(0), placed: true},
 		// csa-rr-2: its test runs; its report waits for it.
-		{id: 311, worktree: 32, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 311, job: 321, worktree: 32, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
 			started: ptr(0), finished: ptr(30), exitCode: ptr(0), placed: true},
-		{id: runningStep, worktree: 32, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepRunning,
+		{id: runningStep, job: 322, worktree: 32, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepRunning,
 			memoryMB: 6000, started: ptr(40), placed: true},
-		{id: 313, worktree: 32, generation: 1, position: 2, phase: string(dsl.Build), name: "submit reports", state: checkout.StepQueued},
+		{id: 313, job: 322, worktree: 32, generation: 1, position: 2, phase: string(dsl.Build), name: "submit reports", state: checkout.StepQueued},
 		// csa-rr-3: its test waits for release memory on the same target.
-		{id: 321, worktree: 33, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 321, job: 331, worktree: 33, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
 			started: ptr(10), finished: ptr(50), exitCode: ptr(0), placed: true},
-		{id: nextStep, worktree: 33, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepLeased,
+		{id: nextStep, job: 332, worktree: 33, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepLeased,
 			memoryMB: 6000, detail: ptr(waiting), placed: true},
 	}
 	for _, r := range runs {
@@ -207,9 +286,9 @@ func (s *states) queue() {
 		}
 		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
 			state, lease_id, attempt, exit_code, detail, created_at, started_at, finished_at, updated_at, failure, memory_mb,
-			target_id, granted_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16, $17, $15, $18,
-			$19, $20, $16)`,
+			target_id, granted_at, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16, $17, $15, $18,
+			$19, $20, $16, $21)`,
 			r.id, requestOf[r.worktree], r.worktree, r.generation, r.position, r.phase, r.name, string(dsl.OwnerArchetype), foldSHA,
-			digest, r.state, lease, r.exitCode, r.detail, created, started, finished, r.failure, r.memoryMB, target)
+			digest, r.state, lease, r.exitCode, r.detail, created, started, finished, r.failure, r.memoryMB, target, r.job)
 	}
 }

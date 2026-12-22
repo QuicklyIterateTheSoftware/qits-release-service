@@ -1,0 +1,42 @@
+{
+  "preparers": [
+    {
+      "targetId": "00000000-0000-4000-8000-000000000001",
+      "targetName": "workstation",
+      "leaseId": "00000000-0000-4000-8000-000000000041",
+      "state": "RUNNING",
+      "detail": null,
+      "memoryHeldMb": 0,
+      "memoryAskedMb": 0,
+      "memoryLimitMb": 128,
+      "startedAt": "2026-01-01T00:00:00Z",
+      "commands": [],
+      "lastCommand": {
+        "stepId": 321,
+        "requestQualifiedId": "csa-rr-3",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repository": "contract-suite-app",
+        "phase": "checkout",
+        "step": "checkout",
+        "state": "SUCCEEDED",
+        "detail": null,
+        "startedAt": "2026-01-01T00:00:00Z",
+        "finishedAt": "2026-01-01T00:00:00Z",
+        "memoryMb": 0
+      }
+    },
+    {
+      "targetId": "00000000-0000-4000-8000-000000000042",
+      "targetName": null,
+      "leaseId": "00000000-0000-4000-8000-000000000043",
+      "state": "QUEUED",
+      "detail": "the target it is pinned to is gone",
+      "memoryHeldMb": 0,
+      "memoryAskedMb": 0,
+      "memoryLimitMb": null,
+      "startedAt": null,
+      "commands": [],
+      "lastCommand": null
+    }
+  ]
+}

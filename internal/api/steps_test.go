@@ -2,12 +2,15 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/queue"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -103,5 +106,41 @@ func TestStepAPIs(t *testing.T) {
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p2"}, "qits:agent")}
 	if code, body = agent.do("POST", fmt.Sprintf(path, 2)+"cancel", ""); code != http.StatusForbidden {
 		t.Fatalf("another project's agent: %d %v", code, body)
+	}
+}
+
+type preparersFunc func() ([]system.Preparer, error)
+
+func (f preparersFunc) Preparers(context.Context) ([]system.Preparer, error) { return f() }
+
+// The release preparers (qits-4253): the step reads' roles, 503 while
+// qits-system cannot be read, and an empty list only when there is none.
+func TestPreparersAPI(t *testing.T) {
+	env := testkit.Start(t)
+	const path = "/release/api/preparers"
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1"}, "qits:agent")}
+	read := func(got []system.Preparer, err error) (int, map[string]any) {
+		env.Deps.Requests.Queue = &queue.Reader{DB: env.Deps.DB, Preparers: preparersFunc(func() ([]system.Preparer, error) { return got, err })}
+		return agent.do("GET", path, "")
+	}
+	if code, body := read(nil, errors.New("qits-system: 503")); code != http.StatusServiceUnavailable || body["code"] != "PREPARERS_UNAVAILABLE" {
+		t.Errorf("qits-system is down: %d %v", code, body)
+	}
+	code, body := read(nil, nil)
+	if list, ok := body["preparers"].([]any); code != http.StatusOK || !ok || len(list) != 0 {
+		t.Errorf("no preparer: %d %v", code, body)
+	}
+	code, body = read([]system.Preparer{{LeaseID: "l1", TargetID: "t1", State: system.Running}}, nil)
+	list, _ := body["preparers"].([]any)
+	if code != http.StatusOK || len(list) != 1 {
+		t.Fatalf("one preparer: %d %v", code, body)
+	}
+	p := list[0].(map[string]any)
+	if commands, ok := p["commands"].([]any); !ok || len(commands) != 0 || p["lastCommand"] != nil || p["targetName"] != nil || p["leaseId"] != "l1" {
+		t.Errorf("an idle preparer %v", p)
+	}
+	desk := client{t, env, env.Idp.MintWith(t, nil, "qits:desk")}
+	if code, body := desk.do("GET", path, ""); code != http.StatusForbidden {
+		t.Errorf("the desk: %d %v", code, body)
 	}
 }

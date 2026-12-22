@@ -19,6 +19,7 @@ import (
 func (h handlers) stepRoutes(m map[string]http.Handler) {
 	m["GET "+Prefix+"/projects/{projectId}/steps"] = h.serve(h.projectSteps)
 	m["GET "+Prefix+"/projects/{projectId}/steps/{stepRunId}"] = h.serve(h.projectStep)
+	m["GET "+Prefix+"/preparers"] = h.serve(h.preparers)
 	m["POST "+request+"/{requestId}/steps/{stepRunId}/cancel"] = h.serve(h.cancelStep)
 	m["POST "+request+"/{requestId}/steps/{stepRunId}/rerun"] = h.serve(h.rerunStep)
 }
@@ -51,6 +52,18 @@ func (h handlers) projectStep(r *http.Request) (int, any, error) {
 
 func noStep(r *http.Request) error {
 	return &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " here."}
+}
+
+// preparers answers the targets' release preparers and what each runs. When
+// qits-system cannot be read it is 503, never an empty list, which would say
+// that there are none.
+func (h handlers) preparers(r *http.Request) (int, any, error) {
+	a, err := h.s.QueueReader().ReadPreparers(r.Context())
+	if errors.Is(err, queue.ErrNoPreparers) {
+		h.log.Warn("the release preparers could not be read", "error", err)
+		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read from qits-system; ask again shortly."}
+	}
+	return http.StatusOK, a, err
 }
 
 type cancelBody struct {

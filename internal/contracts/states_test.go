@@ -172,6 +172,9 @@ func (s *states) reset() {
 	s.env.Deps.Requests.Work = nil
 	s.env.Deps.Requests.Releases = nil
 	s.caller = ""
+	// The reader keeps qits-system's answers a few seconds by a clock that
+	// stands still here: each state reads its own.
+	s.useQueueClock()
 	ctx := context.Background()
 	rows, err := s.env.Deps.DB.Query(ctx, "select tablename from pg_tables where schemaname = current_schema() and tablename <> 'schema_migrations'")
 	if err != nil {

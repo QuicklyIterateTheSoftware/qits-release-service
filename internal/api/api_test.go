@@ -23,6 +23,7 @@ var wantCounts = map[string]int{
 	"ReleaseRequestController":         38, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads), 1 of qits-3929 (builds), 2 of qits-3953 (a step's cancel and rerun), 1 of qits-3964 (relocate), 1 of qits-3721 (reports)
 	"ProjectReleaseRequestsController": 8,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases), 3 of qits-3721 (parity and its two actions)
 	"BranchDeliveriesController":       1,
+	"Preparers":                        1, // qits-4253
 	"SigningKeys":                      4, // qits-4180: get, generate, import, export
 }
 
@@ -47,12 +48,12 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 51 {
-		t.Errorf("%d tables and %d routes, want %d and 51", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 52 {
+		t.Errorf("%d tables and %d routes, want %d and 52", len(api.Tables), total, len(wantCounts))
 	}
 }
 
-var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601|3639|3721|3929|3953|3964|4180)$`)
+var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601|3639|3721|3929|3953|3964|4180|4253)$`)
 
 // Every route has a feature of the epic, roles the Java controllers know, a
 // pattern no other route has, and a path under /release/api.

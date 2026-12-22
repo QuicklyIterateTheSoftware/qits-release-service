@@ -12,10 +12,11 @@ import (
 
 const getQueueStep = `-- name: GetQueueStep :one
 select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
+left join release_job j on j.id = s.job_id
 where (r.project_id = $1::text or r.project_slug = $1::text) and s.id = $2::bigint
 `
 
@@ -33,6 +34,7 @@ type GetQueueStepRow struct {
 	RepoName       string
 	WorktreeKind   string
 	WorktreeName   string
+	JobPlace       *string
 }
 
 // One step run of a project's requests.
@@ -87,13 +89,148 @@ func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (Get
 		&i.RepoName,
 		&i.WorktreeKind,
 		&i.WorktreeName,
+		&i.JobPlace,
 	)
 	return i, err
 }
 
+const listPreparerLastCommands = `-- name: ListPreparerLastCommands :many
+select distinct on (s.target_id) s.id, s.phase, s.step, s.state, s.detail, s.started_at, s.finished_at, s.memory_mb,
+       s.target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+from (select n.id, n.request_id, n.job_id, n.phase, n.step, n.state, n.detail, n.started_at, n.finished_at, n.memory_mb, n.target_id
+      from release_step_run n
+      order by n.id desc
+      limit $1::int) s
+join release_job j on j.id = s.job_id
+join release_request r on r.id = s.request_id
+where j.place = 'PREPARER' and s.target_id is not null and s.started_at is not null and s.finished_at is not null
+  and s.state not in ('STARTING', 'LEASED', 'RUNNING', 'ENDING')
+order by s.target_id, s.finished_at desc, s.id desc
+`
+
+type ListPreparerLastCommandsRow struct {
+	ID          int64
+	Phase       string
+	Step        string
+	State       string
+	Detail      *string
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
+	MemoryMb    *int32
+	TargetID    *string
+	QualifiedID string
+	ProjectID   string
+	RepoName    string
+}
+
+// The last finished command of each target's preparer (qits-4253), among the
+// newest @newest step runs: no index serves a target and its end, and an
+// older one says little about a preparer. A step that never started (skipped,
+// kept, cancelled while it waited) was no command.
+func (q *Queries) ListPreparerLastCommands(ctx context.Context, newest int32) ([]ListPreparerLastCommandsRow, error) {
+	rows, err := q.db.Query(ctx, listPreparerLastCommands, newest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPreparerLastCommandsRow
+	for rows.Next() {
+		var i ListPreparerLastCommandsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Phase,
+			&i.Step,
+			&i.State,
+			&i.Detail,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.MemoryMb,
+			&i.TargetID,
+			&i.QualifiedID,
+			&i.ProjectID,
+			&i.RepoName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPreparerLiveCommands = `-- name: ListPreparerLiveCommands :many
+select s.id, s.phase, s.step, s.state, s.detail, s.created_at, s.granted_at, s.started_at, s.memory_mb,
+       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+from release_step_run s
+join release_job j on j.id = s.job_id
+join release_request r on r.id = s.request_id
+left join release_volume v on v.request_id = s.request_id
+where s.state in ('STARTING', 'LEASED', 'RUNNING', 'ENDING')
+  and j.place = 'PREPARER'
+order by s.id
+limit 5000
+`
+
+type ListPreparerLiveCommandsRow struct {
+	ID          int64
+	Phase       string
+	Step        string
+	State       string
+	Detail      *string
+	CreatedAt   time.Time
+	GrantedAt   *time.Time
+	StartedAt   *time.Time
+	MemoryMb    *int32
+	TargetID    *string
+	QualifiedID string
+	ProjectID   string
+	RepoName    string
+}
+
+// The steps of every project that run in a target's preparer now, or asked
+// for their turn there (qits-4253). A QUEUED step waits for the step before
+// it, not for the preparer. One that waits may name no target yet: it runs on
+// the one that holds its request's work volume.
+func (q *Queries) ListPreparerLiveCommands(ctx context.Context) ([]ListPreparerLiveCommandsRow, error) {
+	rows, err := q.db.Query(ctx, listPreparerLiveCommands)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPreparerLiveCommandsRow
+	for rows.Next() {
+		var i ListPreparerLiveCommandsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Phase,
+			&i.Step,
+			&i.State,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.GrantedAt,
+			&i.StartedAt,
+			&i.MemoryMb,
+			&i.TargetID,
+			&i.QualifiedID,
+			&i.ProjectID,
+			&i.RepoName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQueueEndedSteps = `-- name: ListQueueEndedSteps :many
 select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
+       coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
@@ -122,9 +259,13 @@ type ListQueueEndedStepsRow struct {
 	RepoName       string
 	WorktreeKind   string
 	WorktreeName   string
+	JobPlace       string
 }
 
-// The ended step runs of a project's requests, newest first.
+// The ended step runs of a project's requests, newest first. job_place is ”
+// without a job, and a subquery, not a join: Postgres then reads the jobs of
+// the rows it answers alone, not of every ended step before it sorts them
+// (qits-4253: 330 ms against 190 on 98,000 steps).
 func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedStepsParams) ([]ListQueueEndedStepsRow, error) {
 	rows, err := q.db.Query(ctx, listQueueEndedSteps,
 		arg.Project,
@@ -188,6 +329,7 @@ func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedSte
 			&i.RepoName,
 			&i.WorktreeKind,
 			&i.WorktreeName,
+			&i.JobPlace,
 		); err != nil {
 			return nil, err
 		}
@@ -202,7 +344,7 @@ func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedSte
 const listQueueLiveSteps = `-- name: ListQueueLiveSteps :many
 
 select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.repo_id,
-       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
                 s.created_at)::timestamptz as turn_at,
@@ -212,6 +354,7 @@ select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.s
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
+left join release_job j on j.id = s.job_id
 where (r.project_id = $3::text or r.project_slug = $3::text)
   and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.id
@@ -234,6 +377,7 @@ type ListQueueLiveStepsRow struct {
 	RepoName         string
 	WorktreeKind     string
 	WorktreeName     string
+	JobPlace         *string
 	TurnAt           time.Time
 	Priority         int32
 	AttemptStartedAt time.Time
@@ -248,7 +392,9 @@ type ListQueueLiveStepsRow struct {
 // sources, as its index in the priorities (requests.Priorities), the default's
 // when none names a known one; qits-system grants by it, then by
 // attempt_started_at (qits-3950, qits-3961). request_detail says why a
-// request that does not move by itself stopped (qits-3973).
+// request that does not move by itself stopped (qits-3973). job_place is
+// where the step's job was planned to run, as stored (qits-4253); null for a
+// step older than jobs.
 func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveStepsParams) ([]ListQueueLiveStepsRow, error) {
 	rows, err := q.db.Query(ctx, listQueueLiveSteps, arg.Priorities, arg.DefaultPriority, arg.Project)
 	if err != nil {
@@ -307,6 +453,7 @@ func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveSteps
 			&i.RepoName,
 			&i.WorktreeKind,
 			&i.WorktreeName,
+			&i.JobPlace,
 			&i.TurnAt,
 			&i.Priority,
 			&i.AttemptStartedAt,

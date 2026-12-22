@@ -335,3 +335,31 @@ func TestRoomSaysWhatATargetReports(t *testing.T) {
 		t.Fatalf("%+v", rooms)
 	}
 }
+
+// The preparers are read without their spec; one that waits holds nothing,
+// and is on the target it is pinned to.
+func TestPreparers(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"GET /system/api/release-preparer": reply(200, `{"ownerApp":"qits-release","spec":{"image":"i","env":{"QITS_TOKEN":"<redacted>"}},"leases":[
+			{"id":"l1","role":"PREPARER","state":"RUNNING","targetId":"t1","pinTargetId":"t1","releaseMemory":320,"releaseMemoryRequested":640,
+			 "memoryLimitBytes":134217728,"startedAt":"2026-12-17T15:06:00Z"},
+			{"id":"l2","role":"PREPARER","state":"QUEUED","targetId":null,"pinTargetId":"t2","releaseMemory":128,"detail":"the target it is pinned to is gone"}]}`),
+	}}
+	got, err := f.serve(t).Preparers(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	a, b := got[0], got[1]
+	if a.LeaseID != "l1" || a.TargetID != "t1" || a.State != system.Running || a.HeldMB != 320 || a.AskedMB != 640 ||
+		a.LimitMB == nil || *a.LimitMB != 128 || a.StartedAt == nil {
+		t.Errorf("the running preparer %+v", a)
+	}
+	if b.LeaseID != "l2" || b.TargetID != "t2" || b.State != system.Queued || b.HeldMB != 0 || b.AskedMB != 128 || b.LimitMB != nil ||
+		b.StartedAt != nil || b.Detail != "the target it is pinned to is gone" {
+		t.Errorf("the queued preparer %+v", b)
+	}
+	down := &fake{answer: map[string]func(http.ResponseWriter){"GET /system/api/release-preparer": reply(503, `{}`)}}
+	if got, err := down.serve(t).Preparers(ctx); err == nil {
+		t.Errorf("qits-system is down, and the preparers read %+v", got)
+	}
+}

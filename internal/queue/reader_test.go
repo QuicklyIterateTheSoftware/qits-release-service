@@ -68,6 +68,13 @@ func (f *fixture) step(s stepRow) {
 		s.id, s.request, s.worktree, s.pos, s.name, s.state, s.detail, at(0), started, finished, s.memory, s.target)
 }
 
+// job stores a job of request's worktree w in place, in a pipeline of its own.
+func (f *fixture) job(id int, request string, w int, place string) {
+	f.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values ($1, $2, $3, $4)`, id, request, fmt.Sprintf("fold%d", id), at(0))
+	f.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+		values ($1, $1, 1, 'job', $2, $3, 1, 'sha', 'FOLD', $4)`, id, place, w, at(0))
+}
+
 type names map[string]string
 
 func (n names) TargetNames(context.Context) (map[string]string, error) { return n, nil }
@@ -104,6 +111,12 @@ func TestSteps(t *testing.T) {
 	f.step(stepRow{id: 6, request: "b", worktree: b, pos: 1, name: "test", state: "LEASED", target: tgt, memory: 6000,
 		detail: ptr("Waiting: target ws has 4000 of 10000 MB free")})
 	f.step(stepRow{id: 7, request: "o", worktree: other, pos: 0, name: "test", state: "RUNNING", started: ptr(0)})
+	// Steps 1 and 3 have a job, whose place is the stored one, whatever the
+	// rule says now: a step called test in the preparer. The others are
+	// older than jobs.
+	f.job(71, "a", a, "PREPARER")
+	f.job(72, "a", a, "CONTAINER")
+	f.exec(`update release_step_run set job_id = case id when 1 then 71 else 72 end where id in (1, 3)`)
 	r := &queue.Reader{DB: f.pool, Targets: names{"t1": "workstation"}, Now: func() time.Time { return at(600) }}
 
 	all, err := r.Steps(ctx, "p", queue.Filter{Limit: 10})
@@ -115,6 +128,22 @@ func TestSteps(t *testing.T) {
 	}
 	if all.Counts != (queue.Counts{Running: 1, Next: 1, Waiting: 1, Finished: 3}) {
 		t.Errorf("counts %+v", all.Counts)
+	}
+	inJob := func(s queue.StepView, id int64, place string) bool {
+		return s.JobID != nil && *s.JobID == id && s.Place != nil && *s.Place == place
+	}
+	if !inJob(all.Steps[0], 72, "CONTAINER") || !inJob(all.Steps[4], 71, "PREPARER") {
+		t.Errorf("the steps' jobs %+v, %+v", all.Steps[0], all.Steps[4])
+	}
+	for _, i := range []int{1, 2, 3, 5} {
+		if s := all.Steps[i]; s.JobID != nil || s.Place != nil {
+			t.Errorf("step %d is older than jobs, and names %v at %v", s.ID, s.JobID, s.Place)
+		}
+	}
+	for id, want := range map[int64]string{1: "PREPARER", 3: "CONTAINER"} {
+		if one, err := r.Step(ctx, "p", id); err != nil || one.Place == nil || *one.Place != want {
+			t.Errorf("one step's place %v, %v", one.Place, err)
+		}
 	}
 	run, next := all.Steps[0], all.Steps[1]
 	if run.Repository != "app-one" || run.RequestQualifiedID != "x-rr-1" || run.TargetName == nil || *run.TargetName != "workstation" ||

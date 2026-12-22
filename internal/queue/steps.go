@@ -18,7 +18,10 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
-// StepView is one step run as the project-wide reads answer it.
+// StepView is one step run as the project-wide reads answer it. JobID is the
+// job it belongs to and Place where that job was planned to run (PREPARER,
+// CONTAINER), as stored, so a later rule of places rewrites no history
+// (qits-4253); both are nil for a step older than jobs.
 type StepView struct {
 	ID                 int64   `json:"id"`
 	RequestID          string  `json:"requestId"`
@@ -30,6 +33,8 @@ type StepView struct {
 	WorktreeID         int64   `json:"worktreeId"`
 	WorktreeKind       string  `json:"worktreeKind"`
 	Worktree           string  `json:"worktree"`
+	JobID              *int64  `json:"jobId"`
+	Place              *string `json:"place"`
 	Generation         int64   `json:"generation"`
 	Position           int32   `json:"position"`
 	Phase              string  `json:"phase"`
@@ -99,6 +104,14 @@ type Reader struct {
 	usesMu   sync.Mutex
 	usesRead []system.Use
 	usesAt   time.Time
+
+	// Preparers reads the targets' standing release preparers (qits-4253);
+	// nil reads none.
+	Preparers Preparers
+
+	preparersMu   sync.Mutex
+	preparersRead []system.Preparer
+	preparersAt   time.Time
 }
 
 // namesFor is how long the target names are kept: targets are seldom renamed.
@@ -244,7 +257,7 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 		rows := make([]Row, 0, len(ended))
 		for _, g := range ended {
 			rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
-				RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName})
+				RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: text0(g.JobPlace)})
 		}
 		de, err := Load(ctx, q, rows)
 		if err != nil {
@@ -288,7 +301,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 	}
 	now := r.now()
 	row := Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
-		RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName}
+		RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: g.JobPlace}
 	if GroupOf(row.Step) == Finished {
 		d, err := Load(ctx, q, []Row{row})
 		if err != nil {
@@ -317,6 +330,7 @@ func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time)
 	s := r.Step
 	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: r.RequestState, ProjectID: r.ProjectID,
 		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: r.WorktreeKind, Worktree: r.WorktreeName,
+		JobID: s.JobID, Place: r.JobPlace,
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: s.State,
 		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMB: s.MemoryMb, ExitCode: s.ExitCode, OOMKilled: s.OomKilled,
 		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,

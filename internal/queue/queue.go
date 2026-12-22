@@ -90,6 +90,9 @@ type Row struct {
 	RepoName      string
 	WorktreeKind  string
 	WorktreeName  string
+	// JobPlace is where the step's job was planned to run, as stored; nil
+	// for a step older than jobs.
+	JobPlace *string
 	// TurnAt is when the step's turn in its pipeline came (live steps only).
 	TurnAt time.Time
 	// Priority is the request's (requests.Rank), higher first, and
@@ -400,7 +403,7 @@ func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row
 	rows := make([]Row, 0, len(got))
 	for _, g := range got {
 		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, RequestDetail: g.RequestDetail,
-			ProjectID: g.ProjectID, RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, TurnAt: g.TurnAt,
+			ProjectID: g.ProjectID, RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: g.JobPlace, TurnAt: g.TurnAt,
 			Priority: int(g.Priority), RunStart: g.AttemptStartedAt})
 	}
 	return rows, nil

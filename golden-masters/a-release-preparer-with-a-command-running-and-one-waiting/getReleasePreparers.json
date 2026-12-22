@@ -1,0 +1,56 @@
+{
+  "preparers": [
+    {
+      "targetId": "00000000-0000-4000-8000-000000000001",
+      "targetName": "workstation",
+      "leaseId": "00000000-0000-4000-8000-000000000041",
+      "state": "RUNNING",
+      "detail": "waits for 2000 MB: target workstation has 500 of 10000 MB free",
+      "memoryHeldMb": 1000,
+      "memoryAskedMb": 2000,
+      "memoryLimitMb": 1000,
+      "startedAt": "2026-01-01T00:00:00Z",
+      "commands": [
+        {
+          "stepId": 331,
+          "requestQualifiedId": "csa-rr-2",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "repository": "contract-suite-app",
+          "phase": "checkout",
+          "step": "checkout",
+          "state": "RUNNING",
+          "detail": null,
+          "startedAt": "2026-01-01T00:00:00Z",
+          "finishedAt": null,
+          "memoryMb": 320
+        },
+        {
+          "stepId": 341,
+          "requestQualifiedId": "csa-rr-3",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "repository": "contract-suite-app",
+          "phase": "checkout",
+          "step": "checkout",
+          "state": "WAITING",
+          "detail": "Waiting: its container waits for 2000 MB of release memory",
+          "startedAt": null,
+          "finishedAt": null,
+          "memoryMb": 320
+        }
+      ],
+      "lastCommand": {
+        "stepId": 321,
+        "requestQualifiedId": "csa-rr-3",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "repository": "contract-suite-app",
+        "phase": "checkout",
+        "step": "checkout",
+        "state": "SUCCEEDED",
+        "detail": null,
+        "startedAt": "2026-01-01T00:00:00Z",
+        "finishedAt": "2026-01-01T00:00:00Z",
+        "memoryMb": 0
+      }
+    }
+  ]
+}

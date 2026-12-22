@@ -539,7 +539,17 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   has each group, `stopped` apart from `waiting`; `repository` a repository's id or name; `request` a
   request's id or qualified id. Each row names its request (and its `requestState`), repository, worktree, target (by name,
   from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
-  code, failure and the path of its log.
+  code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
+  `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
+  both null for a step older than jobs.
+- **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
+  release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
+  container's limit), the steps that run (`RUNNING`) and wait (`WAITING`) there, of every project,
+  and the last one that finished there, looked for among the newest 2,000 step runs. Most last about
+  a second, so an idle preparer is told by its last command. The lease's spec, environment and
+  command lines are left out. A release image's push runs there too, but is no step and is not
+  listed. The reading of qits-system is kept 5 seconds; when it fails, the answer is 503
+  `PREPARERS_UNAVAILABLE`, never an older reading or an empty list.
 - **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's
   lock (it waits up to 15 s, then 503): the step's command or lease ends, and it fails as
   `CANCELLED` with the caller and reason in its detail, as any failed step does: the rest of its
@@ -743,6 +753,7 @@ feature that implements it.
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
+| `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
@@ -941,7 +952,7 @@ from `internal/contracts`:
     request (its override) and the same request with its gates read (its upstream gate PENDING,
     the upstream's qualified id its one check), a request waiting for a
     person's approval, one with a review thread and one with that thread resolved (opened again),
-    one carrying a dependency bump with a failed automation, a pipeline runner's build, and an unknown request id (the 404 of every request
+    one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

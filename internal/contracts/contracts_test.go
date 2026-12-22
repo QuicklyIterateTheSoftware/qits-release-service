@@ -415,6 +415,13 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+		// The preparers' read answers each one's lease: its memory and start,
+		// never its spec (qits-4253). Its limit and what it waits for are read
+		// too, but null in the recorded lease, which the Go kit cannot bind.
+		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
+			Reads: []string{"leases[].id", "leases[].targetId", "leases[].pinTargetId", "leases[].state", "leases[].releaseMemory", "leases[].startedAt"}},
+		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
+			Reads: []string{"$[*].id", "$[*].name"}},
 		// A request's own container mounts its git store read-only, and a
 		// command with a token takes it as files (qits-3510).
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.CreateLease,
