@@ -487,7 +487,23 @@ type stepsBody struct {
 }
 
 func (h handlers) projectList(r *http.Request) (int, any, error) {
-	v, err := h.s.ListProject(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("state"))
+	q := r.URL.Query()
+	l := requests.ProjectList{State: q.Get("state")}
+	var err error
+	if l.Last, err = flag(r, "last"); err != nil {
+		return 0, nil, err
+	}
+	if raw := q.Get("limit"); raw != "" {
+		if l.Limit, err = strconv.Atoi(raw); err != nil || l.Limit < 1 {
+			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a number from 1, not %q.", raw)}
+		}
+	}
+	if name := q.Get("repository"); name != "" {
+		if l.Repository, err = h.s.ResolveRepository(r.Context(), r.PathValue("projectId"), name); err != nil {
+			return 0, nil, err
+		}
+	}
+	v, err := h.s.ListProject(r.Context(), r.PathValue("projectId"), l)
 	return http.StatusOK, many{v}, err
 }
 
@@ -501,10 +517,51 @@ func (h handlers) projectGet(r *http.Request) (int, any, error) {
 	return h.watched(r, v, err)
 }
 
+// flag reads a query parameter that is true or false; left out it is false.
+func flag(r *http.Request, name string) (bool, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("%s is true or false, not %q.", name, raw)}
+	}
+	return b, nil
+}
+
+// named puts the ids in the place of the names in the path, so that every
+// handler, and every check of who may do what, reads ids only.
+func (h handlers) named(r *http.Request) error {
+	ctx := r.Context()
+	if project := r.PathValue("projectId"); project != "" {
+		id, err := h.s.ResolveProject(ctx, project)
+		if err != nil {
+			return err
+		}
+		r.SetPathValue("projectId", id)
+	}
+	if repository := r.PathValue("repoId"); repository != "" {
+		repoID, requestID, err := h.s.Resolve(ctx, requests.Named{Project: r.URL.Query().Get("project"), Repository: repository,
+			Request: r.PathValue("requestId"), Step: r.PathValue("stepRunId")})
+		if err != nil {
+			return err
+		}
+		r.SetPathValue("repoId", repoID)
+		r.SetPathValue("requestId", requestID)
+	}
+	return nil
+}
+
 // serve writes what fn answers: its body, or its refusal as a Problem.
 func (h handlers) serve(fn func(*http.Request) (int, any, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		status, body, err := fn(r)
+		var status int
+		var body any
+		err := h.named(r)
+		if err == nil {
+			status, body, err = fn(r)
+		}
 		if err == nil {
 			app.JSON(w, status, body)
 			return
@@ -565,15 +622,21 @@ func (h handlers) reports(r *http.Request) (int, any, error) {
 	return http.StatusOK, v, err
 }
 
-// projectParity answers each repository's pact parity at its newest
-// release (qits-3721).
+// projectFlakyTests answers the project's flaky tests, the newest failure
+// first (qits-4741).
 func (h handlers) projectFlakyTests(r *http.Request) (int, any, error) {
 	v, err := h.s.ProjectFlakyTests(r.Context(), r.PathValue("projectId"))
 	return http.StatusOK, v, err
 }
 
+// projectParity answers each repository's pact parity at its newest
+// release (qits-3721).
 func (h handlers) projectParity(r *http.Request) (int, any, error) {
-	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"))
+	unmatched, err := flag(r, "unmatched")
+	if err != nil {
+		return 0, nil, err
+	}
+	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("repository"), unmatched)
 	return http.StatusOK, v, err
 }
 
@@ -642,14 +705,9 @@ type (
 // threads lists the threads, unread comments only unless includeRead=true,
 // and marks what it lists read for the caller.
 func (h handlers) threads(r *http.Request) (int, any, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get("includeRead"))
-	include := false
-	if raw != "" {
-		b, err := strconv.ParseBool(raw)
-		if err != nil {
-			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("includeRead is true or false, not %q.", raw)}
-		}
-		include = b
+	include, err := flag(r, "includeRead")
+	if err != nil {
+		return 0, nil, err
 	}
 	t, err := h.s.Threads(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), include, requests.CallerFrom(r.Context()))
 	return http.StatusOK, threadsAnswer{t}, err
@@ -695,6 +753,13 @@ func (h handlers) resolved(r *http.Request) (int, any, error) {
 
 func (h handlers) branchDeliveries(r *http.Request) (int, any, error) {
 	q := r.URL.Query()
-	v, err := h.s.BranchDeliveries(r.Context(), q.Get("branch"), q.Get("repository"), q.Get("project"))
+	project := q.Get("project")
+	if project != "" {
+		var err error
+		if project, err = h.s.ResolveProject(r.Context(), project); err != nil {
+			return 0, nil, err
+		}
+	}
+	v, err := h.s.BranchDeliveries(r.Context(), q.Get("branch"), q.Get("repository"), project)
 	return http.StatusOK, v, err
 }

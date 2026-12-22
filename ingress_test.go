@@ -167,7 +167,7 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 	system := idp.Mint(t, auth.RoleSystem)
 	person := idp.Mint(t, "qits:admin")
 	page := "https://qits." + domain
-	list := "/release/api/repositories/r1/release-requests"
+	list := "/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests"
 
 	for _, base := range []string{plain, secure} {
 		// Open today, open after, each on its own: the deployer's probes and
@@ -267,7 +267,7 @@ func TestDirectIngressAnswers503WhileIdpIsAway(t *testing.T) {
 	plain, _ := serveBoth(t)
 	idp.Close()
 	for _, h := range []string{basic(testkit.GrantClientID, testkit.GrantClientSecret), "Bearer " + testkit.LiveToken} {
-		r := send(t, "GET", plain+"/release/api/repositories/r1/release-requests", map[string]string{"Authorization": h})
+		r := send(t, "GET", plain+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", map[string]string{"Authorization": h})
 		if r.code != http.StatusServiceUnavailable || r.header.Get("Retry-After") == "" {
 			t.Fatalf("%q: %d %s", h, r.code, r.body)
 		}
@@ -301,21 +301,21 @@ func TestDirectIngressIsOffWithoutTheCertificateOrBySetting(t *testing.T) {
 				if base == "" {
 					continue
 				}
-				r := send(t, "GET", base+"/release/api/repositories/r1/release-requests", map[string]string{"Authorization": basic(testkit.GrantClientID, testkit.GrantClientSecret)})
+				r := send(t, "GET", base+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", map[string]string{"Authorization": basic(testkit.GrantClientID, testkit.GrantClientSecret)})
 				if r.code != http.StatusUnauthorized || idp.Grants.Load() != 0 {
 					t.Fatalf("%s client pair: %d, grants %d", base, r.code, idp.Grants.Load())
 				}
-				if r := send(t, "GET", base+"/release/api/repositories/r1/release-requests", nil); r.code != http.StatusUnauthorized {
+				if r := send(t, "GET", base+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", nil); r.code != http.StatusUnauthorized {
 					t.Fatalf("%s anonymous: %d", base, r.code)
 				}
-				if r := send(t, "GET", base+"/release/api/repositories/r1/release-requests", map[string]string{"Authorization": "Bearer " + idp.Mint(t, auth.RoleSystem)}); r.code != http.StatusOK {
+				if r := send(t, "GET", base+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", map[string]string{"Authorization": "Bearer " + idp.Mint(t, auth.RoleSystem)}); r.code != http.StatusOK {
 					t.Fatalf("%s JWT: %d", base, r.code)
 				}
 			}
 			if c.tls {
 				return
 			}
-			pre := send(t, "OPTIONS", plain+"/release/api/repositories/r1/release-requests", map[string]string{
+			pre := send(t, "OPTIONS", plain+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", map[string]string{
 				"Origin": "https://projects.qits." + domain, "Access-Control-Request-Method": "GET"})
 			if pre.header.Get("Access-Control-Allow-Origin") != "" {
 				t.Fatalf("CORS without the certificate: %v", pre.header)

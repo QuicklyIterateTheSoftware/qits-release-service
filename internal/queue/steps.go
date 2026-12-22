@@ -28,6 +28,7 @@ type StepView struct {
 	RequestQualifiedID string  `json:"requestQualifiedId"`
 	RequestState       string  `json:"requestState"`
 	ProjectID          string  `json:"projectId"`
+	ProjectSlug        *string `json:"projectSlug"`
 	RepoID             string  `json:"repoId"`
 	Repository         string  `json:"repository"`
 	WorktreeID         int64   `json:"worktreeId"`
@@ -190,7 +191,7 @@ func (f Filter) endedStates() []string {
 
 func (f Filter) matches(r Row) bool {
 	return (f.Repository == "" || r.RepoID == f.Repository || r.RepoName == f.Repository) &&
-		(f.Request == "" || r.Step.RequestID == f.Request || r.QualifiedID == f.Request)
+		(f.Request == "" || r.Step.RequestID == f.Request || strings.EqualFold(r.QualifiedID, f.Request))
 }
 
 func (r *Reader) now() time.Time {
@@ -206,6 +207,10 @@ func (r *Reader) log() *slog.Logger {
 	}
 	return slog.Default()
 }
+
+// TargetNames are the targets' names at qits-system by their ids, kept for a
+// few seconds; nil when it cannot be read.
+func (r *Reader) TargetNames(ctx context.Context) map[string]string { return r.targetNames(ctx) }
 
 // targetNames are the targets' names, kept for namesFor. A failed read
 // names none; the ids are still answered.
@@ -256,7 +261,7 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 		}
 		rows := make([]Row, 0, len(ended))
 		for _, g := range ended {
-			rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
+			rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID, ProjectSlug: g.ProjectSlug,
 				RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: text0(g.JobPlace)})
 		}
 		de, err := Load(ctx, q, rows)
@@ -300,7 +305,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 		return StepView{}, err
 	}
 	now := r.now()
-	row := Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID,
+	row := Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, ProjectID: g.ProjectID, ProjectSlug: g.ProjectSlug,
 		RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: g.JobPlace}
 	if GroupOf(row.Step) == Finished {
 		d, err := Load(ctx, q, []Row{row})
@@ -328,7 +333,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 // viewOf is the view of one row at its place.
 func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time) StepView {
 	s := r.Step
-	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: r.RequestState, ProjectID: r.ProjectID,
+	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: r.RequestState, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug,
 		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: r.WorktreeKind, Worktree: r.WorktreeName,
 		JobID: s.JobID, Place: r.JobPlace,
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: s.State,

@@ -22,13 +22,15 @@ type View struct {
 
 // VolumeView is the request's volume.
 type VolumeView struct {
-	WorkKey   string    `json:"workKey"`
-	State     string    `json:"state"`
-	TargetID  *string   `json:"targetId"`
-	SyncedSha *string   `json:"syncedSha"`
-	Attempts  int32     `json:"attempts"`
-	Detail    *string   `json:"detail"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	WorkKey  string  `json:"workKey"`
+	State    string  `json:"state"`
+	TargetID *string `json:"targetId"`
+	// TargetName is that target's name; null when it is not known.
+	TargetName *string   `json:"targetName"`
+	SyncedSha  *string   `json:"syncedSha"`
+	Attempts   int32     `json:"attempts"`
+	Detail     *string   `json:"detail"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // WorktreeView is one worktree of the volume.
@@ -65,11 +67,13 @@ type StepView struct {
 	// MemoryMB is the release memory the lease asks for (0: a checkout or
 	// dependency step); TargetID the target qits-system placed it on. Both
 	// are null until the step asks for its lease, or is placed.
-	MemoryMB  *int32  `json:"memoryMb"`
-	TargetID  *string `json:"targetId"`
-	ExitCode  *int32  `json:"exitCode"`
-	OOMKilled *bool   `json:"oomKilled"`
-	Detail    *string `json:"detail"`
+	MemoryMB *int32  `json:"memoryMb"`
+	TargetID *string `json:"targetId"`
+	// TargetName is that target's name; null when it is not known.
+	TargetName *string `json:"targetName"`
+	ExitCode   *int32  `json:"exitCode"`
+	OOMKilled  *bool   `json:"oomKilled"`
+	Detail     *string `json:"detail"`
 	// Failures are what failed in a FAILED step, read from its log: the
 	// failing tests or the compiler errors (qits-4026). Empty otherwise,
 	// and where the log names none: the detail then ends with its last lines.
@@ -89,7 +93,11 @@ func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 	case err != nil:
 		return view, err
 	default:
-		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: v.State, TargetID: v.TargetID, SyncedSha: v.SyncedSha,
+		var names map[string]string
+		if v.TargetID != nil {
+			names = s.targetNames(ctx)
+		}
+		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: v.State, TargetID: v.TargetID, TargetName: targetNamed(names, v.TargetID), SyncedSha: v.SyncedSha,
 			Attempts: v.Attempts, Detail: v.Detail, UpdatedAt: v.UpdatedAt}
 	}
 	worktrees, err := q.ListWorktrees(ctx, requestID)
@@ -103,17 +111,37 @@ func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 	return view, nil
 }
 
+// targetNames are the targets' names by id, nil when they are not known.
+func (s *Service) targetNames(ctx context.Context) map[string]string {
+	if s.TargetNames == nil {
+		return nil
+	}
+	return s.TargetNames(ctx)
+}
+
+func targetNamed(names map[string]string, id *string) *string {
+	if id == nil || names[*id] == "" {
+		return nil
+	}
+	name := names[*id]
+	return &name
+}
+
 // Steps answers the step runs of a request, newest first.
 func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, error) {
 	runs, err := s.queries().ListStepRuns(ctx, requestID)
 	if err != nil {
 		return nil, err
 	}
+	var names map[string]string
+	if slices.ContainsFunc(runs, func(r store.ReleaseStepRun) bool { return r.TargetID != nil }) {
+		names = s.targetNames(ctx)
+	}
 	steps := make([]StepView, 0, len(runs))
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMB: r.MemoryMb, TargetID: r.TargetID, ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMB: r.MemoryMb, TargetID: r.TargetID, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil

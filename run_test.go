@@ -173,7 +173,7 @@ func TestRunServesAndStops(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"deliveries":[]`) {
 		t.Fatalf("a list: %d %s", code, body)
 	}
-	code, body = call(t, "GET", url+"/release/api/repositories/r1/release-requests", idp.Mint(t, auth.RoleSystem))
+	code, body = call(t, "GET", url+"/release/api/repositories/00000000-0000-4000-8000-000000000001/release-requests", idp.Mint(t, auth.RoleSystem))
 	if code != http.StatusOK || !strings.Contains(body, `"requests":[]`) {
 		t.Fatalf("the requests of a repository: %d %s", code, body)
 	}

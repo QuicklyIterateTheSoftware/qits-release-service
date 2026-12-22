@@ -1091,6 +1091,131 @@
       ]
     },
     {
+      "name": "a release request named by its readable ids",
+      "slug": "a-release-request-named-by-its-readable-ids",
+      "params": {
+        "projectId": "contract",
+        "repoId": "contract-suite-app",
+        "requestId": "csa-rr-1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "query": {
+            "repository": "{repoId}",
+            "limit": "5"
+          },
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/listProjectReleaseRequests.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "query": {
+            "project": "{projectId}"
+          },
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/getReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/-/release-requests/{requestId}/threads",
+          "query": {
+            "project": "{projectId}"
+          },
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/listReleaseRequestThreads.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "withdrawReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/withdraw",
+          "query": {
+            "project": "{projectId}"
+          },
+          "body": {
+            "reason": "Superseded by a smaller change."
+          },
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "setReleaseRequestDeployHold",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/open/deploy-hold",
+          "query": {
+            "project": "{projectId}"
+          },
+          "body": {
+            "hold": true
+          },
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/setReleaseRequestDeployHold.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectLastReleases",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/last-releases",
+          "status": 200,
+          "file": "a-release-request-named-by-its-readable-ids/listProjectLastReleases.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a release request waiting for approval by a person",
       "slug": "a-release-request-waiting-for-approval-by-a-person",
       "params": {

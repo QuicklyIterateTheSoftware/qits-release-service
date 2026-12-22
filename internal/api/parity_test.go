@@ -65,7 +65,7 @@ func TestParityActionsAPI(t *testing.T) {
 			t.Fatalf("an agent of p2, %s: %d %v", b, code, got)
 		}
 	}
-	if code, got := other.do("POST", "/release/api/projects/nowhere/parity/tickets", body); code != http.StatusForbidden {
+	if code, got := other.do("POST", "/release/api/projects/nowhere/parity/tickets", body); code != http.StatusNotFound {
 		t.Fatalf("an agent of p2 on a project nothing names: %d %v", code, got)
 	}
 	code, got := c.do("POST", path, body)
@@ -85,6 +85,15 @@ func TestParityActionsAPI(t *testing.T) {
 	if len(entries) != 1 || field(entries[0].(map[string]any), "actions", "add", "ticket") != "qits-900" ||
 		field(entries[0].(map[string]any), "actions", "ignore") != nil {
 		t.Fatalf("%v", entries)
+	}
+	for query, want := range map[string]int{"repository=QITS-CI-Service&unmatched=true": 1, "repository=r1": 1, "repository=nobody": 0} {
+		code, got = c.do("GET", "/release/api/projects/qits/parity?"+query, "")
+		if all, _ := got["entries"].([]any); code != http.StatusOK || len(all) != want {
+			t.Fatalf("%s: %d %v", query, code, got)
+		}
+	}
+	if code, _ = c.do("GET", "/release/api/projects/qits/parity?unmatched=x", ""); code != http.StatusBadRequest {
+		t.Fatalf("a bad switch: %d", code)
 	}
 	if code, _ = c.do("POST", path, `{"provider":"qits-ci-service","operationId":"nope","madeBy":"qits-ci-service","kind":"add"}`); code != http.StatusNotFound {
 		t.Fatalf("an unknown entry: %d", code)

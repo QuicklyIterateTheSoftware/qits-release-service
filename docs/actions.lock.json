@@ -1,6 +1,1052 @@
 {
   "version": 1,
   "commands": {
+    "parity ignore": {
+      "args": [
+        {
+          "names": [
+            "--made-by"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--operation"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--provider"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "parity list": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--unmatched"
+          ],
+          "type": "boolean"
+        }
+      ]
+    },
+    "parity ticket": {
+      "args": [
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--made-by"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--operation"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--provider"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request approve": {
+      "args": [
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--note"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--sha"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request artifacts": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request builds": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request cancel-step": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "release-request changes": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request changes diff": {
+      "args": [
+        {
+          "names": [
+            "--path"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request changes submodule": {
+      "args": [
+        {
+          "names": [
+            "--path"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request changes submodule-diff": {
+      "args": [
+        {
+          "names": [
+            "--file"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--path"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request comments resolve": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--thread"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request comments unresolve": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--thread"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request comments update": {
+      "args": [
+        {
+          "names": [
+            "--comment"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--thread"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ],
+      "stdin": "json"
+    },
+    "release-request create": {
+      "args": [
+        {
+          "names": [
+            "--branch"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--priority"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request decline": {
+      "args": [
+        {
+          "names": [
+            "--note"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--sha"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request dependencies": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request eligibility": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request flaky-tests": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request hold-deploy": {
+      "args": [
+        {
+          "names": [
+            "--off"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request join": {
+      "args": [
+        {
+          "names": [
+            "--branch"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--priority"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request list": {
+      "args": [
+        {
+          "names": [
+            "--last"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request move": {
+      "args": [
+        {
+          "names": [
+            "--branch"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request override": {
+      "args": [
+        {
+          "names": [
+            "--note"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--upstream"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request parity": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request preparers": {},
+    "release-request regenerate": {
+      "args": [
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request relocate": {
+      "args": [
+        {
+          "names": [
+            "--force"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--target"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request rerun": {
+      "args": [
+        {
+          "names": [
+            "--phase"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request rerun-step": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "release-request set-priority": {
+      "args": [
+        {
+          "names": [
+            "--branch"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--priority"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request steps": {
+      "args": [
+        {
+          "names": [
+            "--limit"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "release-request waive-automations": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--sha"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request withdraw": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "signing-keys generate": {},
     "signing-keys show": {}
   }

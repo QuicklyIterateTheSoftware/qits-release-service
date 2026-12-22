@@ -193,8 +193,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
-	work := projects.New(cfg.ProjectsURL, tokens)
-	rr.Work, co.Tickets = work, work
+	atProjects := projects.New(cfg.ProjectsURL, tokens)
+	rr.Work, rr.Projects, co.Tickets = atProjects, atProjects, atProjects
 	// Downstream closure (qits-3381): qits-maintenance answers which
 	// repositories pin a repository, cached 5 minutes per repository.
 	if cfg.MaintenanceURL != "" {
@@ -238,6 +238,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.SigningKeys = keys
 	// The project-wide step reads name each step's target (qits-3953).
 	rr.Queue = &queue.Reader{DB: pool, Targets: sys, Leases: sys, Preparers: sys, Log: log}
+	co.TargetNames = rr.Queue.TargetNames
 	// Every step image and the standing preparer by digest (qits-3377): a
 	// runner never pulls a tag it has again, so a lease or preparer naming
 	// :latest ran a stale image forever.

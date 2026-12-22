@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -143,6 +144,8 @@ func delta(base, now parity.Report) (added []parity.Entry, closed []ClosedEntry)
 // consumers: each one's report at its newest release.
 type ProjectParityView struct {
 	Repositories []RepositoryParity `json:"repositories"`
+	// Entries are the entries of every repository above in one list.
+	Entries []ParityEntryView `json:"entries"`
 }
 
 // RepositoryParity is one repository's parity at its newest release: the
@@ -180,9 +183,29 @@ type RepositoryParity struct {
 // when that report was computed against this app's newest release and
 // does not name the entry at all (it found the two sides matching).
 // Ignored entries stay as they are.
-func (s *Service) ProjectParity(ctx context.Context, project string) (ProjectParityView, error) {
+//
+// repository (an id, or a name in any case) keeps one repository; unmatched
+// leaves the ignored entries out, and the counts as they are.
+func (s *Service) ProjectParity(ctx context.Context, project, repository string, unmatched bool) (ProjectParityView, error) {
 	v, _, err := s.projectParity(ctx, project)
-	return v, err
+	if err != nil {
+		return v, err
+	}
+	if repository != "" {
+		v.Repositories = slices.DeleteFunc(v.Repositories, func(r RepositoryParity) bool {
+			return r.RepoID != repository && !strings.EqualFold(text(r.RepoName), repository)
+		})
+	}
+	if unmatched {
+		for i, r := range v.Repositories {
+			v.Repositories[i].Entries = slices.DeleteFunc(r.Entries, func(e ParityEntryView) bool { return e.Status != parity.Unmatched })
+		}
+	}
+	v.Entries = []ParityEntryView{}
+	for _, r := range v.Repositories {
+		v.Entries = append(v.Entries, r.Entries...)
+	}
+	return v, nil
 }
 
 // projectParity is ProjectParity, and the project's id ("" when no

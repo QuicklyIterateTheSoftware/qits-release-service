@@ -23,6 +23,7 @@ type View struct {
 	ID                      string        `json:"id"`
 	QualifiedID             string        `json:"qualifiedId"`
 	ProjectID               string        `json:"projectId"`
+	ProjectSlug             *string       `json:"projectSlug"`
 	RepoID                  string        `json:"repoId"`
 	RepoName                *string       `json:"repoName"`
 	BackingBranch           string        `json:"backingBranch"`
@@ -327,21 +328,61 @@ func (s *Service) List(ctx context.Context, repoID, state string) ([]View, error
 	return views, err
 }
 
+// ProjectList narrows a project's list of requests.
+type ProjectList struct {
+	// State is as List takes it.
+	State string
+	// Repository is the id of the only repository to list. Its default list
+	// is the open requests alone, without the last finalized ones.
+	Repository string
+	// Last asks for each repository's last request (LastReleases) instead.
+	Last bool
+	// Limit keeps the first ones of the list; 0 keeps all.
+	Limit int
+}
+
 // ListProject reads a project's requests (its id or slug), most recently
-// changed first. state is "" for the open ones (including RELEASED) plus the
-// last RecentFinalizedLimit finalized requests (Java ReleaseRequests.listByProject).
-func (s *Service) ListProject(ctx context.Context, project, state string) ([]View, error) {
-	keep, recentFinalized, err := stateFilter(state)
-	if err != nil {
-		return nil, err
+// changed first. Without a state it is the open ones (including RELEASED) plus
+// the last RecentFinalizedLimit finalized requests (Java ReleaseRequests.listByProject).
+func (s *Service) ListProject(ctx context.Context, project string, l ProjectList) ([]View, error) {
+	var views []View
+	if l.Last {
+		if l.State != "" {
+			return nil, refuse(http.StatusBadRequest, "last takes no state: it is each repository's last release request.")
+		}
+		all, err := s.LastReleases(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		views = all
+		if l.Repository != "" {
+			views = slices.DeleteFunc(all, func(v View) bool { return v.RepoID != l.Repository })
+		}
+	} else {
+		keep, recentFinalized, err := stateFilter(l.State)
+		if err != nil {
+			return nil, err
+		}
+		var rows []store.ReleaseRequest
+		if l.Repository != "" {
+			recentFinalized = false
+			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
+			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return r.ProjectID != project && text(r.ProjectSlug) != project })
+		} else {
+			rows, err = s.queries().ListProjectRequests(ctx, project)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if views, err = s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false); err != nil {
+			return nil, err
+		}
+		queueOrder(views)
 	}
-	rows, err := s.queries().ListProjectRequests(ctx, project)
-	if err != nil {
-		return nil, err
+	if l.Limit > 0 && len(views) > l.Limit {
+		views = views[:l.Limit]
 	}
-	views, err := s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
-	queueOrder(views)
-	return views, err
+	return views, nil
 }
 
 // LastReleases reads each repository's last release request in a project
@@ -536,7 +577,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 	p95ByRepo := repoP95ReleaseSeconds(histRows, timing)
 	for _, r := range rows {
 		v := View{
-			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName,
+			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			BackingBranch: r.FoldBranch, MergedSha: r.MergedSha, State: r.State, Detail: r.Detail,
 			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]), SourceMoves: []MoveView{},
 			CreatedAt: events.Instant(r.CreatedAt), UpdatedAt: events.Instant(r.UpdatedAt),

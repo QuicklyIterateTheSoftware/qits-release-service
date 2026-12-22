@@ -823,7 +823,8 @@ Where the served APIs differ from Java:
   and one out of reach 503.
 - The list's `state` filter takes this service's states, or `all`; an unknown word is 400. Without
   it the list holds the open requests.
-- A project's list for an unknown project is an empty list, not 404.
+- A project's list for a project id that nobody has is an empty list, not 404. An unknown slug or
+  name is 404.
 - A request carries its fold's gates (`qualityGates`), `buildVerdict` (new) and approval fields;
   no release fields yet. The automations are read with `GET …/{requestId}/automations`.
 - `GET` on one request (by the repository or by the project, with its qualified id) also answers
@@ -833,6 +834,29 @@ Where the served APIs differ from Java:
   `GET /release/api/projects/{projectId}/release-requests/qsysl-rr-1`.
 - `POST …/release-requests` takes `changes` (the dependencies a bump moves) from `qits:system`
   only: qits-maintenance asks for a request that carries an owed bump this way; anyone else is 403.
+
+## Names in the place of ids
+
+A path takes a name where it takes an id (qits-4393). `handlers.named` puts the ids in its place
+before a handler runs, so each check of who may do what sees ids only: a name passes no check that
+its id fails. The rules are in `internal/requests/names.go`:
+
+- **`{projectId}`**: the slug, the name or the id. The requests hold ids and slugs; for any other
+  name the service reads the projects of qits-projects (503 `PROJECTS_UNAVAILABLE` without it).
+- **`{repoId}`**: the name or the id. The githost says who has a name now, because a request keeps
+  the name its repository had when it opened. `-` is the repository of the request.
+- **`{requestId}`**: the qualified id (`qits-ci-service-rr-12`) in any case, the id, or the start of
+  the id. `open` is the repository's only open request, and `-`, on a step's routes, the request of
+  the step.
+- **`?project=`** on the repository routes narrows the names to one project.
+
+A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
+the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.
+`mergedSha: current` approves or declines the fold the request is on when the call arrives, and the
+fold's own sha is stored; without `mergedSha` the call stays a 400.
+
+`x-qits-action` in `docs/openapi.yml` makes an operation a command of the qits CLI
+(qits-integrations-golib, `actions`).
 
 ## Who may do what
 

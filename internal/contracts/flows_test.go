@@ -29,9 +29,11 @@ import (
 
 // The states, by name.
 const (
-	stateBranch   = "a repository with a branch to release"
-	stateNoSlug   = "a repository without a short slug"
-	stateOpen     = "a folded release request with two branches"
+	stateBranch = "a repository with a branch to release"
+	stateNoSlug = "a repository without a short slug"
+	stateOpen   = "a folded release request with two branches"
+	// The names a call may give in the place of the ids.
+	stateNamed    = "a release request named by its readable ids"
 	stateApproval = "a release request waiting for approval by a person"
 	stateThread   = "a release request with a review thread"
 	stateResolved = "a release request with a resolved review thread"
@@ -91,6 +93,10 @@ func (s *states) flows() map[string]func() params {
 			id, sha := s.opened(branchA, branchB)
 			s.env.Githost.Push(repoID, branchC)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha, "branch": branchA}
+		},
+		stateNamed: func() params {
+			s.opened(branchA, branchB)
+			return params{"projectId": projectSlug, "repoId": repoName, "requestId": qualifiedID}
 		},
 		stateApproval: func() params {
 			s.repository(shortSlug)

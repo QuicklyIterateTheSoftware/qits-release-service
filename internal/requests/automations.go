@@ -190,9 +190,10 @@ type AutomationView struct {
 
 // AutomationsView is the request's kinds at its fold.
 type AutomationsView struct {
-	RequestID   string           `json:"requestId"`
-	FoldSha     *string          `json:"foldSha"`
-	Automations []AutomationView `json:"automations"`
+	RequestID          string           `json:"requestId"`
+	RequestQualifiedID string           `json:"requestQualifiedId"`
+	FoldSha            *string          `json:"foldSha"`
+	Automations        []AutomationView `json:"automations"`
 }
 
 // AutomationList lists the kinds of the request's fold.
@@ -202,7 +203,7 @@ func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (Autom
 	if err != nil {
 		return AutomationsView{}, err
 	}
-	out := AutomationsView{RequestID: r.ID, FoldSha: r.MergedSha, Automations: []AutomationView{}}
+	out := AutomationsView{RequestID: r.ID, RequestQualifiedID: r.QualifiedID, FoldSha: r.MergedSha, Automations: []AutomationView{}}
 	if r.MergedSha == nil {
 		return out, nil
 	}
@@ -258,6 +259,7 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
 		return "", err
 	}
+	kind = strings.ToLower(kind)
 	if _, ok := automations.KindOf(kind); !ok {
 		return "", refuse(http.StatusNotFound, "No automation kind %s.", kind)
 	}

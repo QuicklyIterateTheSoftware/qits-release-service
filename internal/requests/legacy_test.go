@@ -84,7 +84,7 @@ func TestLegacyRequestsAreHistoryOnly(t *testing.T) {
 	}
 
 	// Listed in the history, found by their qualified ids.
-	all, err := s.ListProject(ctx, "p1", "all")
+	all, err := s.ListProject(ctx, "p1", requests.ProjectList{State: "all"})
 	if err != nil {
 		t.Fatal(err)
 	}

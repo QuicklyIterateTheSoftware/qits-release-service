@@ -12,7 +12,7 @@
 -- request that does not move by itself stopped (qits-3973). job_place is
 -- where the step's job was planned to run, as stored (qits-4253); null for a
 -- step older than jobs.
-select sqlc.embed(s), r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.repo_id,
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.detail as request_detail, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
@@ -31,7 +31,7 @@ limit 5000;
 
 -- name: ListQueueLiveStepsOfRequests :many
 -- The live step runs of the given requests (a request list's order).
-select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select max(p.finished_at) from release_step_run p
                  where p.worktree_id = s.worktree_id and p.generation = s.generation and p.position < s.position),
@@ -49,7 +49,7 @@ limit 5000;
 -- without a job, and a subquery, not a join: Postgres then reads the jobs of
 -- the rows it answers alone, not of every ended step before it sorts them
 -- (qits-4253: 330 ms against 190 on 98,000 steps).
-select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from release_step_run s
@@ -64,7 +64,7 @@ limit @max_rows::int;
 
 -- name: GetQueueStep :one
 -- One step run of a project's requests.
-select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.repo_id,
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
@@ -104,7 +104,7 @@ where r.id = any(@request_ids::text[]);
 -- it, not for the preparer. One that waits may name no target yet: it runs on
 -- the one that holds its request's work volume.
 select s.id, s.phase, s.step, s.state, s.detail, s.created_at, s.granted_at, s.started_at, s.memory_mb,
-       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
 from release_step_run s
 join release_job j on j.id = s.job_id
 join release_request r on r.id = s.request_id
@@ -120,7 +120,7 @@ limit 5000;
 -- older one says little about a preparer. A step that never started (skipped,
 -- kept, cancelled while it waited) was no command.
 select distinct on (s.target_id) s.id, s.phase, s.step, s.state, s.detail, s.started_at, s.finished_at, s.memory_mb,
-       s.target_id, r.qualified_id, r.project_id, coalesce(r.repo_name, '')::text as repo_name
+       s.target_id, r.qualified_id, r.project_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
 from (select n.id, n.request_id, n.job_id, n.phase, n.step, n.state, n.detail, n.started_at, n.finished_at, n.memory_mb, n.target_id
       from release_step_run n
       order by n.id desc

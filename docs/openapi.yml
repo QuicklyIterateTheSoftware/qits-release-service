@@ -120,6 +120,7 @@ components:
             workKey: {type: string}
             state: {type: string, enum: [COMMISSIONING, HELD, RELEASING, RELEASED]}
             targetId: {type: [string, "null"]}
+            targetName: {type: [string, "null"], description: "That node's name; null when it is not known."}
             syncedSha: {type: [string, "null"]}
             attempts: {type: integer, format: int32}
             detail: {type: [string, "null"]}
@@ -147,6 +148,7 @@ components:
       properties:
         requestId:
           type: string
+        requestQualifiedId: {type: string}
         foldSha:
           type: [string, "null"]
         automations:
@@ -272,6 +274,7 @@ components:
         requestQualifiedId: {type: string}
         requestState: {type: string, description: "The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is one that does not move by itself (qits-3973)."}
         projectId: {type: string}
+        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
         repoId: {type: string}
         repository: {type: string}
         worktreeId: {type: integer, format: int64}
@@ -348,6 +351,7 @@ components:
         stepId: {type: integer, format: int64, description: "The step run's id (getProjectReleaseStep)."}
         requestQualifiedId: {type: string}
         projectId: {type: string}
+        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
         repository: {type: string}
         phase: {type: string}
         step: {type: string}
@@ -406,6 +410,7 @@ components:
         jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-3601); null for a step planned before jobs were."}
         memoryMb: {type: [integer, "null"], format: int32}
         targetId: {type: [string, "null"]}
+        targetName: {type: [string, "null"], description: "That node's name; null when it is not known."}
         exitCode: {type: [integer, "null"], format: int32}
         oomKilled: {type: [boolean, "null"]}
         detail: {type: [string, "null"]}
@@ -542,9 +547,11 @@ components:
         - branch
       properties:
         branch:
+          description: "The branch to add."
           type: string
           pattern: \S
         priority:
+          description: "LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING. Left out: MEDIUM for a new branch; a branch already on the request keeps its priority."
           type: string
     ApprovalEligibilityDto:
       type: object
@@ -593,9 +600,11 @@ components:
         - mergedSha
       properties:
         mergedSha:
+          description: "The fold you judged: the request's merged sha. 409 when the request is on another fold by then. current is whatever fold it is on when the call arrives."
           type: string
           pattern: \S
         note:
+          description: "Why, in a sentence, for the record."
           type: string
         kind:
           $ref: "#/components/schemas/ApprovalKind"
@@ -629,6 +638,7 @@ components:
       properties:
         projectId:
           type: string
+        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
         repoId:
           type: string
         repository:
@@ -748,9 +758,11 @@ components:
         - branch
       properties:
         branch:
+          description: "The branch to release."
           type: string
           pattern: \S
         priority:
+          description: "LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING. Left out: MEDIUM."
           type: string
     DeclineReleaseRequest:
       type: object
@@ -758,9 +770,11 @@ components:
         - mergedSha
       properties:
         mergedSha:
+          description: "The fold you judged: the request's merged sha. 409 when the request is on another fold by then. current is whatever fold it is on when the call arrives."
           type: string
           pattern: \S
         note:
+          description: "Why, in a sentence, for the record. It becomes the request's detail, the first thing whoever answers the decline reads."
           type: string
         kind:
           type: string
@@ -824,9 +838,11 @@ components:
         - reason
       properties:
         branch:
+          description: "The branch to move."
           type: string
           pattern: \S
         reason:
+          description: "Why it moves, in a sentence: both requests list it, and the branch's owner reads it."
           type: string
           pattern: \S
     MoveReleaseRequestSourceResponse:
@@ -842,9 +858,11 @@ components:
         - upstreamRequestId
       properties:
         upstreamRequestId:
+          description: "The upstream request the gate is waiting for: its qualified id (qits-ci-service-rr-7) in any case, or its id."
           type: string
           pattern: \S
         note:
+          description: "Why, in a sentence, for the record."
           type: string
     PlacementDto:
       type: object
@@ -1076,12 +1094,16 @@ components:
       required: [provider, operationId, madeBy, kind]
       properties:
         provider:
+          description: "The provider service of the operation, as `parity list` shows it (qits-observability-goservice)."
           type: string
         operationId:
+          description: "The operation's operationId, as `parity list` shows it (getMemoryReport)."
           type: string
         madeBy:
+          description: "The app that makes the operation, by repository name."
           type: string
         kind:
+          description: "add: make the operation in the app that lacks it. remove: stop making it in the app that makes it. In any case."
           type: string
           enum: [add, remove]
     ParityIgnoreRequest:
@@ -1089,12 +1111,16 @@ components:
       required: [provider, operationId, madeBy, reason]
       properties:
         provider:
+          description: "The provider service of the operation, as `parity list` shows it (qits-observability-goservice)."
           type: string
         operationId:
+          description: "The operation's operationId, as `parity list` shows it (getMemoryReport)."
           type: string
         madeBy:
+          description: "The app that makes the operation, by repository name."
           type: string
         reason:
+          description: "Why the other app does not make the operation: written into the exclusion, at most 500 characters."
           type: string
           maxLength: 500
     ProjectFlakyTestsDto:
@@ -1141,6 +1167,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RepositoryParityDto"
+        entries:
+          type: array
+          description: "The entries of every repository above in one list."
+          items:
+            $ref: "#/components/schemas/ParityEntryViewDto"
     ReleaseArtifactsDto:
       type: object
       properties:
@@ -1416,6 +1447,9 @@ components:
         projectId:
           type: string
           description: "The id of the repository's project (new; Java's DTO has none)."
+        projectSlug:
+          type: [string, "null"]
+          description: "That project's slug; null for an old request that does not have it."
         repoId:
           type: string
         repoName:
@@ -1813,6 +1847,7 @@ components:
       type: object
       properties:
         hold:
+          description: "true holds the deploy for a person's approval once the request releases; false (--off) releases the hold, and the request deploys as soon as it releases."
           type: boolean
         reason:
           type: string
@@ -1830,9 +1865,11 @@ components:
         - priority
       properties:
         branch:
+          description: "A branch of the request."
           type: string
           pattern: \S
         priority:
+          description: "LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING."
           type: string
           pattern: \S
     SigningKeyDto:
@@ -1941,15 +1978,18 @@ components:
         - reason
       properties:
         foldSha:
+          description: "The fold you judged: the request's merged sha."
           type: string
           pattern: \S
         reason:
+          description: "Why the release may go ahead without them, in a sentence."
           type: string
           pattern: \S
     WithdrawReleaseRequest:
       type: object
       properties:
         reason:
+          description: "Why it must not ship, in a sentence. The request shows it as its detail. Left out: the platform writes who withdrew it."
           type: string
   securitySchemes:
     SecurityScheme:
@@ -1965,14 +2005,17 @@ paths:
       parameters:
         - name: branch
           in: query
+          description: "The branch."
           schema:
             type: string
         - name: project
           in: query
+          description: "The project: its slug, name or id."
           schema:
             type: string
         - name: repository
           in: query
+          description: "Only this repository: its name or id."
           schema:
             type: string
       responses:
@@ -2002,6 +2045,21 @@ paths:
       summary: "The release preparers and what each of them runs"
       description: "Each target's standing release preparer (qits-4253), by target name, those whose target has none last: its lease's state and memory at qits-system, read at most every 5 seconds, with the steps that run and wait there now, across every project, and the last one that finished. The lease's spec, environment and command lines are left out. 503 when qits-system cannot be read, never an empty list: an empty list says that no target has a preparer."
       operationId: getReleasePreparers
+      x-qits-action:
+        version: 1
+        command: release-request preparers
+        summary: "List the release preparers: the one container on each target that runs the short steps of every release request there, such as checkouts, checks and publishes."
+        notes:
+          - "The table counts the commands that run and wait. -o json has each of them, and why one waits."
+          - "It is platform-wide: --project and --repository do not narrow it."
+          - "Most commands take about a second, so a list with none running is usual."
+          - "Pushing an image runs in a preparer without being listed as a command. One that holds memory with no command is busy with such work."
+        examples:
+          - "qits release-request preparers"
+          - "qits release-request preparers -o json | jq '.preparers[].commands'"
+        output:
+          rows: preparers
+          columns: [targetName, state, memoryHeldMb, memoryAskedMb, memoryLimitMb, commands, lastCommand.repository, lastCommand.step, detail]
       responses:
         "200":
           description: OK
@@ -2029,26 +2087,57 @@ paths:
       summary: "The step runs of the project, in execution order"
       description: "Every live step run of the project's release requests, across its repositories, then the newest ended ones (qits-3953). Running first, then what runs next in the scheduler's order (position 1, 2, …), then what waits on something, each with its reason, then the STOPPED steps of requests that do not move by themselves (qits-3973: REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended; counted apart, as counts.stopped), then ended steps newest first. {projectId} is the project's id or slug. state narrows to step states or groups, comma separated (RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE, or QUEUED, LEASED, FAILED, …); LIVE is RUNNING, NEXT and WAITING, without STOPPED; repository to a repository's id or name; request to a request's id or qualified id. limit caps the ended steps (default 50, at most 500); live steps are always all answered. 400 for a state or limit this API does not know."
       operationId: listProjectReleaseSteps
+      x-qits-action:
+        version: 1
+        command: release-request steps
+        summary: "List the steps of the project's release requests in the order the platform runs them: what runs now, what runs next, what waits, then the ended ones, newest first."
+        notes:
+          - "Every repository of the project by default; --repository, --request and --state narrow it. Live steps are always all listed; --limit caps the ended ones."
+          - "queue is RUNNING; NEXT with its place in the scheduler's order, which waits for a target or release memory; WAITING, which waits for something else; STOPPED, which waits on a request that does not move by itself, REJECTED for one; or FINISHED. The first column is what `step`, `cancel-step` and `rerun-step` take."
+          - "-o json also counts the steps of each group the filters match, and has the usual duration and the predicted end of each step."
+          - "--state takes groups (RUNNING, NEXT, WAITING, STOPPED, FINISHED, and LIVE for the first three) or step states (QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED), comma separated."
+          - "The order is the service's, kept as it came: nothing here sorts the rows again."
+          - "`qits release-request --project <p> step <id> --logs` shows a step's log; --follow follows a running one."
+        examples:
+          - "qits release-request --project qits steps"
+          - "qits release-request --project qits steps --state LIVE"
+          - "qits release-request --project qits steps --state NEXT,WAITING"
+          - "qits release-request --project qits --repository qits-ci-service steps --state FAILED --limit 5"
+          - "qits release-request --project qits steps --request qits-ci-service-rr-12 -o json"
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+          repository: {completes: "repositories list"}
+          request: {completes: "release-request list"}
+          state: {}
+          limit: {}
+        output:
+          rows: steps
+          columns: [id, queue.group, queue.position, requestQualifiedId, repository, phase, step, state, attempt, exitCode, targetName, memoryHeldMb, memoryMb, startedAt, finishedAt, detail, jobId, place]
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
         - name: state
           in: query
+          description: "Only these groups or step states, comma separated and in any case: RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE, or QUEUED, LEASED, FAILED and the other step states. Left out: every live step and the newest ended ones."
           schema:
             type: string
         - name: repository
           in: query
+          description: "Only the steps of this repository: its name or id."
           schema:
             type: string
         - name: request
           in: query
+          description: "Only the steps of this release request: its qualified id in any case, or its id."
           schema:
             type: string
         - name: limit
           in: query
+          description: "At most this many ended steps, the newest, from 1 to 500. Live steps are always all listed. Left out: 50."
           schema:
             type: integer
             format: int32
@@ -2082,11 +2171,13 @@ paths:
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
         - name: stepRunId
           in: path
+          description: "The step: its id, as `release-request steps` shows it."
           required: true
           schema:
             type: integer
@@ -2118,14 +2209,60 @@ paths:
       summary: "The project's release requests, across all of its repositories"
       description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
       operationId: listProjectReleaseRequests
+      x-qits-action:
+        version: 1
+        command: release-request list
+        summary: "List release requests: of the whole project, or of one repository with --repository."
+        notes:
+          - "Without --repository it shows every repository's requests, as the landing app does: the open ones and the last 10 FINALIZED, with a REPOSITORY and an APPROVAL column."
+          - "Both come in the order the platform runs them: the requests with a running step, then the next ones in the scheduler's order, then the waiting ones, then the ended ones, newest first. queue says which, with the place among the next ones and the predicted end."
+          - "placement is where an open request runs (its node) and what it waits for: MEMORY on a node, NODE, BUILDER, PREPARER, TURN, STEP, REQUEST, GATE, UPSTREAM, APPROVAL, BUILD, RELEASE, DEPLOY, PUSH or RETRY."
+          - "With --repository it shows that repository's open requests only. Open means every state but FINALIZED, WITHDRAWN and OBSOLETE."
+          - "--state asks for other ones in both forms. The first column shows the request's id, <repository>-rr-<n>, which `join` and `withdraw` take. -o json also has its uuid (id); the commands take that too."
+          - "-o json also has the soft feature freeze (featureFreeze): the counted branches, the threshold in force, and whether the request takes no more new branches."
+          - "--last lists each repository's last release request instead, one per repository, as the Components page shows it: its open request, else its newest released one. With --repository it shows that repository's alone. It takes no --state."
+        examples:
+          - "qits release-request --project qits list"
+          - "qits release-request --project qits list --state all --limit 20"
+          - "qits release-request --project qits --repository qits-ci-service list"
+          - "qits release-request --project qits --repository qits-ci-service list --state all -o json"
+          - "qits release-request --project qits list --last"
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+          repository: {completes: "repositories list"}
+          state: {}
+          limit: {}
+          last: {}
+        output:
+          rows: requests
+          columns: [qualifiedId, repoName, queue.group, queue.position, placement.node, placement.wait, queue.predictedFinishAt, state, approvalState, priority, items, version, updatedAt]
       parameters:
+        - name: repository
+          in: query
+          description: "Only the requests of this repository: its name or id. Unknown: 404."
+          schema:
+            type: string
+        - name: last
+          in: query
+          description: "true lists each repository's last release request instead: its open one, else its newest released one. Not with state."
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          description: "At most this many requests, the first of the list's order. Left out: all."
+          schema:
+            type: integer
+            minimum: 1
+            format: int32
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
         - name: state
           in: query
+          description: "Only this state (PENDING, READY, RELEASED, FINALIZED, REJECTED, FAILED, CONFLICTED, WITHDRAWN, OBSOLETE), or all for every request. Left out: the open ones, and without repository the last 10 FINALIZED too."
           schema:
             type: string
       responses:
@@ -2156,6 +2293,7 @@ paths:
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
@@ -2184,9 +2322,25 @@ paths:
       summary: "The project's flaky tests"
       description: "One entry per test that passed before, failed, and passed again on the commit it failed at (qits-4741), the newest failure first: how often it failed so, its newest failure (commit, request, step, error lines), and its newest bug ticket, null until it is filed. A flaky test does not reject its request."
       operationId: listProjectFlakyTests
+      x-qits-action:
+        version: 1
+        command: release-request flaky-tests
+        summary: "List the project's flaky tests, with how often each failed and its ticket."
+        notes:
+          - "A test is flaky when it passed before, failed, and passed again on the commit it failed at. Its release went on, and it got a bug ticket."
+          - "The newest failure comes first. -o json also has its error lines and its request."
+        examples:
+          - "qits release-request --project qits flaky-tests"
+          - "qits release-request --project qits flaky-tests -o json"
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+        output:
+          rows: tests
+          columns: [repoName, name, failures, lastFailedAt, requestQualifiedId, ticket]
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
@@ -2215,9 +2369,38 @@ paths:
       summary: "The current pact parity of the project's mirrored consumers"
       description: "One entry per repository whose newest release (tagged, real) carries a parity report (qits-3721): the version and fold commit it was read at, its counterpart and where that was read, and the operations this repository makes that its counterpart does not, unmatched or ignored with the reason. Whether an entry is ignored is read from the released report of the repository that lacks the operation when that report names the entry, since the exclusion is in its release.yml. Each entry carries actions: the add or remove ticket filed and the ignore requested from the parity view. unmatched counts only the unmatched ones. A repository with no such release is left out."
       operationId: getProjectParity
+      x-qits-action:
+        version: 1
+        command: parity list
+        summary: "List the project's parity: for each mirrored app, its report at its newest release, with the operations it makes that the other app does not."
+        notes:
+          - "A row per entry: its status (unmatched, or ignored with the exclusion's reason), the operation, the app that makes it and the one that lacks it, the commit and tickets that introduced it, and the actions already taken on it (add or remove with their ticket, ignore with its release request)."
+          - "--repository shows one app only; --unmatched leaves the ignored entries out. Both apply to -o json too, which has the entries by repository as well."
+        examples:
+          - "qits parity --project qits list"
+          - "qits parity --project qits list --repository qits-landing-app --unmatched"
+          - "qits parity --project qits list -o json"
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+          repository: {completes: "repositories list"}
+          unmatched: {}
+        output:
+          rows: entries
+          columns: [status, provider, operationId, madeBy, lackedBy, introduction.shortSha, introduction.tickets, actions.add.ticket, actions.remove.ticket, actions.ignore.request, reason]
       parameters:
+        - name: repository
+          in: query
+          description: "Only this repository: its name in any case, or its id."
+          schema:
+            type: string
+        - name: unmatched
+          in: query
+          description: "true leaves the ignored entries out; the counts stay as they are."
+          schema:
+            type: boolean
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
@@ -2246,9 +2429,27 @@ paths:
       summary: "File the add or remove ticket of a parity entry"
       description: "From an entry of the project's parity (named by provider, operationId and madeBy, as GET …/parity answers it; 404 when it has none), files a TICKET (IMPROVEMENT) in the project through qits-projects (qits-3721). add asks for the operation in the app that lacks it, and remove asks for it to be dropped from the app that makes it. The description names the commit and the ticket that introduced the interaction. One ticket per entry and kind: 201 for the ticket this call filed, 200 with the earlier ticket when it was filed before, and 409 while another call is filing it. 502 when qits-projects did not file it. Nothing is then recorded, so asking again files it."
       operationId: fileParityTicket
+      x-qits-action:
+        version: 1
+        command: parity ticket
+        summary: "File a ticket for an unmatched parity entry, through qits-projects, in the project: --kind add asks to make the operation in the app that lacks it, --kind remove asks to stop making it in the app that makes it. The ticket names the commit and tickets that introduced the interaction."
+        notes:
+          - "It prints the ticket's qualified id. Asking again answers the ticket the first call filed, and files nothing."
+        examples:
+          - "qits parity --project qits ticket --kind add --provider qits-observability-goservice --operation getMemoryReport --made-by qits-landing-app"
+          - "qits parity --project qits ticket --kind remove --provider qits-artifacts-goservice --operation getApk --made-by qits-platform-access-monorepo -o json"
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+          body.kind: {}
+          body.provider: {completes: "parity list"}
+          body.operationId: {option: "--operation"}
+          body.madeBy: {}
+        output:
+          columns: [kind, ticket, state, actor, at]
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
@@ -2297,9 +2498,27 @@ paths:
       summary: "Ignore a parity entry: commit its exclusion and ship it through a release request"
       description: "A person's alone (qits:admin; qits-3721). It writes the exclusion, with its reason, into contracts.mirror.excluded of .config/qits/release.yml in the repository that LACKS the operation, which is where the check reads exclusions. The line is inserted as text among its siblings, so the rest of the file is left as it is. The change is one commit on the new branch maintenance/automations/parity-ignore/<provider>/<operationId>, off that repository's main, and the branch goes on the repository's release request. The entry reads ignored once that request releases. 201 for the ignore this call did, and 200 with the earlier one when it was done before, or when the entry already reads ignored. 404 when the project's parity has no such entry. 409 when the lacking app's main already excludes the operation, declares no contracts.mirror, or writes it in flow style; nothing is written then. 400 for a blank reason, a reason of more than one line, or one over 500 characters."
       operationId: ignoreParityEntry
+      x-qits-action:
+        version: 1
+        command: parity ignore
+        summary: "Ignore an unmatched parity entry, with a reason: the platform commits the exclusion to the release config (.config/qits/release.yml, contracts.mirror.excluded) of the app that lacks the operation, on the maintenance branch maintenance/automations/parity-ignore/<provider>/<operationId>, and puts that branch on the app's release request. The entry reads ignored once that request releases."
+        notes:
+          - "Only a person holding qits:admin may ignore an entry: any other caller, every agent included, is refused with HTTP 403. An agent files a ticket instead, or asks a person."
+          - "Asking again answers the ignore the first call made. An entry already ignored is HTTP 409."
+        examples:
+          - "qits parity --project qits ignore --provider qits-observability-goservice --operation getMemoryReport --made-by qits-landing-app --reason \"the CLI shows no memory report yet\""
+        args:
+          projectId: {option: "--project", completes: "projects list"}
+          body.reason: {}
+          body.provider: {completes: "parity list"}
+          body.operationId: {option: "--operation"}
+          body.madeBy: {}
+        output:
+          columns: [kind, request, state, reason, actor, at]
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
@@ -2349,11 +2568,13 @@ paths:
       parameters:
         - name: projectId
           in: path
+          description: "The project: its slug, name or id."
           required: true
           schema:
             type: string
         - name: ref
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, or its id."
           required: true
           schema:
             type: string
@@ -2385,13 +2606,20 @@ paths:
       description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — everything that can still move — plus the last 10 released, so that a release does not vanish off the page the moment it lands. Pass state=all for the whole history (WITHDRAWN included), or a state name (PENDING, READY, RELEASED, REJECTED, FAILED, CONFLICTED, WITHDRAWN) to narrow to one."
       operationId: listRepositoryReleaseRequests
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id."
           required: true
           schema:
             type: string
         - name: state
           in: query
+          description: "Only this state (PENDING, READY, RELEASED, FINALIZED, REJECTED, FAILED, CONFLICTED, WITHDRAWN, OBSOLETE), or all for every request. Left out: the open ones."
           schema:
             type: string
       responses:
@@ -2419,9 +2647,38 @@ paths:
       summary: Ask for a branch to be released once its builds are green
       description: "Creates (or converges on) the repository's one open release request. A fresh request's sources are main plus the named branch, plus every released tag of the repository not yet merged to main; they are folded onto release/<id> and it is that MERGE the gates evaluate — mergedSha on the answer. Every refold rebuilds release/<id> from the sources alone (never onto the previous fold), so main..release/<id> is the sources' own commits plus one merge, whose parents are the sources in source order: main, the branches as they were added, then the released tags oldest first, leaving out any source another one contains. A refold therefore need not descend from the fold before it. A repository has at most one unreleased request, whatever its archetype: a branch that already participates answers that request, and a branch nothing has asked about JOINS it as a further source, so the answer may carry an id you did not create, sources you did not name and other participants. The request is attributed to the authenticated caller: it becomes a participant (participants on the answer) and the new source's addedBy; a stated requester is ignored, and so is a stated summary: what a request is about is derived from its sources (items on the answer). Poll until RELEASED, REJECTED, CONFLICTED or FAILED; detail says why, and conflict says what to resolve. A branch of main makes a main-only request: its only source is main, which is how qits-maintenance (qits:system) opens a dependency bump whose pre-run writes the bump itself. A fold is announced on the bus as ReleaseRequestChanged with preRun=PENDING while its release-request automations (the pre-run) settle, and with preRun=DONE once per fold when they are fresh or waived; QA builds on DONE only, and preRun.state on the answer says where the pre-run stands. An archived repository answers 409 with code REPOSITORY_ARCHIVED. The project's delivery desk (qits:desk) answers 403: it never opens or joins a release request."
       operationId: createReleaseRequest
+      x-qits-action:
+        version: 1
+        command: release-request create
+        summary: "Ask for a branch to be released once its builds are green."
+        notes:
+          - "The platform puts the branch where it belongs: in the repository's active request (opened if there is none), or, while that request is frozen, in the one request queued behind it. The first line printed says where the branch went; the request follows."
+          - "The soft feature freeze: an active request is frozen once it holds as many counted branches as the threshold. Counted are branches that name a work item (epics, tasks, tickets of any type, bug fixes included); main, maintenance/* and release/* never count. The threshold is the repository's .config/qits/release-requests.yml feature_freeze, else the project's .config/qits/project.yml release_requests.feature_freeze, else 3; 0 turns the freeze off."
+          - "While the active request is frozen, ANY new branch (a feature, a bug fix, a maintenance bump) goes into the request queued behind it, opened if there is none. The queued request folds nothing and runs no gate until the active one has released or been withdrawn."
+          - "To put a branch into the frozen request anyway, name it: `join --request <its id>`."
+          - "A branch that is already on a request that has not released answers that request; it opens no second one. Check the id that comes back."
+          - "On a project wrapper the answer can be a request somebody else opened. A red gate holds every branch on it."
+          - "There is no summary to give: the request lists its items, one per branch somebody named, with the work item the branch names, and the people who asked for it."
+          - "To add another branch to a request you have, use `join`."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service create --branch feature/log-view"
+          - "qits release-request --project qits --repository qits-ci-service create --branch main --priority HIGH"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          body.branch: {completes: "repositories branches"}
+          body.priority: {}
+        output:
+          columns: [placement.outcome, request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, placement.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id."
           required: true
           schema:
             type: string
@@ -2461,13 +2718,20 @@ paths:
       description: "The request, and beside it (new) its standing checkout: the volume, the worktrees and every step run with its state, lease, memory and target. One read follows the whole request."
       operationId: getReleaseRequest
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2498,14 +2762,35 @@ paths:
       summary: What the caller may approve or decline on this request's current fold
       description: "The per-viewer read behind the Approve and Decline buttons (epic qits-1038), from the same proof the doors check. viewer is the name the caller would decide under (its principal where it holds no approval role); heldRoles the approval roles this service proved it holds, relative to the request (agent for an agent of the request's own project); eligibleRequirementIds every requirement of the current fold it may satisfy, open or already satisfied. Approve is meaningful where an id names an open requirement, Decline where there is any. Asserted headers prove nothing and answer empty roles, never a 403."
       operationId: getReleaseRequestApprovalEligibility
+      x-qits-action:
+        version: 1
+        command: release-request eligibility
+        summary: "Show which approval requirements of a release request you may satisfy."
+        notes:
+          - "Ids of requirements are those of the request's approvalRequirements (`-o json` of `release-request list`)."
+        examples:
+          - "qits release-request --project qits eligibility --request qits-ci-service-rr-12"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          columns: [eligibility.viewer, eligibility.heldRoles, eligibility.eligibleRequirementIds, eligibility.unresolvedThreads]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2537,13 +2822,20 @@ paths:
       description: "The trail across every fold the request has ever had, superseded ones included — what was refused, what was changed in answer to it and what was accepted in the end. Each entry names the mergedSha it judged, which is what says which fold it was about; compare it against the request's current mergedSha to see which entry still counts (at most one does, the newest at that sha). Rows are never edited and never deleted, so a change of mind is a further entry rather than a correction. An empty list is the ordinary answer for a request nobody has decided on and for one whose repository is not approval-gated; only an unknown request is a 404."
       operationId: listReleaseRequestApprovals
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2574,14 +2866,44 @@ paths:
       summary: "Approve this request's current fold, satisfying what the caller may satisfy"
       description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person, agent (an agent of the request's own project) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. kind (qits-4032) says what it holds for: SHA, the default, for this fold only, so a re-fold (a join, a dependency bump, an automation commit) reads WAITING again; REQUEST for this fold and every later fold of the request, while the approval carry policy keeps it. Only the decision carries, never a gate: the build and the automations run again on every fold. An unknown kind is a 400. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. An approval may be recorded before the fold's build finishes; once the build passes (or immediately if it already has), the gate is re-asked and the fold moves to READY. 409 for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, and for one whose requirements are all satisfied already. 403 when the caller holds no role an open requirement admits, or is one of the request's non-person authors where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an agent is its own workspace token carrying its project. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
       operationId: approveReleaseRequest
+      x-qits-action:
+        version: 1
+        command: release-request approve
+        summary: "Approve the fold a release request is on, so it may release once its gates are green."
+        notes:
+          - "The approval is given at one fold, the request's merged sha. With --kind sha, the default, it holds for that fold only: a push that folds the request again leaves it behind, and the new fold needs an approval of its own. With --kind request it carries to every later fold of the same request; the build and every other gate still run again on each fold. It prints the request that came back; -o json has its approval requirements."
+          - "Give --sha to approve exactly the fold you read. Without it the approval is for whatever fold the request is on when it arrives."
+          - "--kind request approves what the request will become, not only what you read: a later join, dependency bump or automation commit releases on it without anybody reading that fold. Give it only when that is what you mean."
+          - "A person holding qits:admin may satisfy a requirement that admits person. An agent may satisfy a requirement that admits agent or agent@<its project>, including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each open requirement and the roles it admits."
+          - "HTTP 409 means the request is on another fold than the one sent (the message names the one it is on now), has no fold, has concluded or is being released, or every requirement at the fold is already satisfied. Read it again and judge the fold it is on."
+        examples:
+          - "qits release-request --project qits approve --request qits-ci-service-rr-221 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e"
+          - "qits release-request --project qits approve --request qits-ci-service-rr-221 --note \"Read the diff: the pin moves to the export release.\""
+          - "qits release-request --project qits approve --request qits-ci-service-rr-221 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e --kind request"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.mergedSha: {option: "--sha", default: "current"}
+          body.note: {}
+          body.kind: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2617,14 +2939,36 @@ paths:
       summary: "What this release published, and whether anything deploys it"
       description: "Read out of the released tag's own tree: deployable is whether it declares .config/qits/deployments.yml, and artifacts is what its release recipe declares plus the userflow bundle its QA pipeline publishes (at the fold's sha, not at the version). A request that has not released answers 200 with version null and a detail saying so; a git host that cannot be asked and a recipe that will not parse do the same. A repository that declares no recipe published nothing, and says so with an empty list and no detail at all."
       operationId: getReleaseRequestArtifacts
+      x-qits-action:
+        version: 1
+        command: release-request artifacts
+        summary: "List what a release request's release published."
+        notes:
+          - "A request that has not released has no artifacts; -o json says why in detail."
+        examples:
+          - "qits release-request --project qits artifacts --request qits-ci-service-rr-12"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: artifacts
+          columns: [type, name, version]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2655,14 +2999,38 @@ paths:
       summary: "The reports this request's current fold submitted"
       description: "Information, never a gate (qits-3721). parity is the pact parity check's report at the fold commit sha: every operation one of two mirrored consumers (contracts.mirror) makes and the other does not, unmatched, or ignored with the exclusion's reason from the side that lacks it; the counterpart is read at its newest release. main is the report of the repository's newest release (another request's), and added and closed are what this fold adds to its unmatched entries and which of them it closes (now matched, or now ignored); main is null and both lists empty when no release has a report yet. parity is null while the fold has none: the repository declares no mirror, or its check has not run at this fold. sha is null before the first fold. 404 for an unknown request or one that is not this repository's."
       operationId: getReleaseRequestReports
+      x-qits-action:
+        version: 1
+        command: release-request parity
+        summary: "Show the CLI/landing parity report of a release request's fold (qits-3721): every operation one of the two mirrored apps (qits-platform-access-monorepo and qits-landing-app) makes and the other does not, each unmatched or ignored (with the exclusion's reason), with the commit and tickets that introduced it."
+        notes:
+          - "It also says what the fold adds or closes compared with the repository's newest release. The report is information only: parity never fails a release request."
+          - "A fold whose `check pact parity` step has not run, or a repository that mirrors no other app, has no report yet. Without --request it takes the repository's one open request. `qits parity list` shows each app's parity at its newest release, and its ticket and ignore actions."
+        examples:
+          - "qits release-request --project qits --repository qits-landing-app parity"
+          - "qits release-request --project qits --repository qits-platform-access-monorepo parity --request qits-platform-access-monorepo-rr-75 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+        output:
+          rows: parity.entries
+          columns: [status, provider, operationId, madeBy, lackedBy, introduction.shortSha, reason]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2694,13 +3062,20 @@ paths:
       description: "One entry per automation kind at the request's fold: its state (REQUESTED, RUNNING, COMMITTED, FRESH, FAILED, SUPERSEDED, WAITING, DEFERRED, NOT_APPLICABLE, or WAIVED for a failure a waiver covers), why, the commit it made and the branch rel/<request>/auto/<kind> it pushed, and a failure's step, exit code and redacted excerpt. Empty while the request has no fold or its kinds are not decided yet. Java answers this from qits-maintenance (GET …/automations there); here the automations are this service's own steps (qits-3378). 404 for an unknown request or one that is not this repository's."
       operationId: listReleaseRequestAutomations
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2732,14 +3107,38 @@ paths:
       summary: Waive the automations gate for this request's current fold
       description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). 403 for asserted identity headers alone, agents, service clients, and another project's desk. qits:admin-agent admitted too (qits-628 follow-up)."
       operationId: waiveReleaseRequestAutomations
+      x-qits-action:
+        version: 1
+        command: release-request waive-automations
+        summary: "Let a release request go ahead without its failed automations, at one fold."
+        notes:
+          - "The next fold runs them again."
+        examples:
+          - "qits release-request --project qits waive-automations --request qits-ci-service-rr-12 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e --reason \"The tapes need a node that is away.\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.foldSha: {option: "--sha"}
+          body.reason: {}
+        confirm: "This lets the release go ahead with output that its automations could not bring up to date."
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2775,19 +3174,47 @@ paths:
       summary: Run one release-request automation again on this request's current fold
       description: "kind is the automation's wire name — estate-pins, screenshot-baselines, … — and the ask is forwarded to qits-maintenance, which runs it on the request's current fold now, skipping carry-over and applicability (so a repository's first screenshot references come from here). 202 with the run's id; its outcome shows on the request's automations as every outcome does. A REJECTED request takes it too: this is how a stale output that failed QA is regenerated — the run commits to maintenance/automations/<kind>/<request>, that branch joins or moves, and the request re-folds and is PENDING again. qits-maintenance's refusals pass through with their status and sentence: 409 when one is already active for this request and kind, the request is RELEASED, FINALIZED, OBSOLETE or WITHDRAWN, the request has no fold, or bumping is off; 404 for an unknown kind. 404 also for an unknown request or one that is not this repository's, and 503 where qits-maintenance is not configured or cannot be reached — nothing ran. 504 where the ask was sent and qits-maintenance did not answer in time: whether the run was opened is unknown, the sentence names where to look, and a second press answers 409 if it was."
       operationId: rerunReleaseRequestAutomation
+      x-qits-action:
+        version: 1
+        command: release-request regenerate
+        summary: "Generate one release output again on an open release request: the entity diagram, the screenshot baselines, a CLI's tapes, the dependency bump, the estate pins, or the golden recordings (maven or npm)."
+        notes:
+          - "QA checks the entity diagram, the screenshot baselines and a CLI's tapes and fails when they are stale; it does not regenerate them. This command asks for the run. The automation commits the output to maintenance/automations/<kind>/<request id>, the request folds again with it, and QA then runs again. It prints the run's id; `qits release-request steps --request <id>` lists the steps it runs."
+          - "Without --request it takes the repository's one open request. A REJECTED request is open: a red QA is the usual reason to regenerate."
+          - "409 means a run of this kind is already active for the request, the request is not open or has no fold, or bumping is off. 404 means the platform knows no such kind or request. 503 means qits-maintenance cannot be reached; nothing ran. 504 means it was asked and did not answer in time; whether it ran is unknown, so check `qits maintenance automations --request <id>` before pressing again."
+          - "`qits maintenance automations --request <id>` shows each kind's state."
+        examples:
+          - "qits release-request --project qits --repository qits-landing-app regenerate --kind screenshot-baselines"
+          - "qits release-request --project qits --repository qits-projects-service regenerate --request qits-projects-service-rr-12 --kind entity-diagram"
+          - "qits release-request --project qits --repository qits-platform-access-monorepo regenerate --kind cli-tapes"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+          kind: {option: "--kind"}
+        output:
+          columns: [id]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: kind
           in: path
+          description: "What to generate, in any case: entity-diagram, entity-exposure, screenshot-baselines, cli-tapes, dependency-bump, estate-pins, golden-recordings-maven or golden-recordings-npm."
           required: true
           schema:
             type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2819,14 +3246,37 @@ paths:
       summary: The files this request's fold changed
       description: "Diffed against the fold's base. Until this service records releases (qits-3379) the base is main as the fold took it: main's commit on the fold, or main's head where another source contains main. base names it, and baseTag is null. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. Over 2000 paths the answer is the first 2000 with truncated set, and total and detail name the total. A gitlink carries submodule: the repository the fold's .gitmodules names and its two pins."
       operationId: listReleaseRequestChanges
+      x-qits-action:
+        version: 1
+        command: release-request changes
+        summary: "List the files a release request changes, compared with the newest release."
+        notes:
+          - "Reads the current fold. A file name is what `release-request changes diff --path` takes."
+          - "A submodule is one row; `release-request changes submodule` lists its files."
+        examples:
+          - "qits release-request --project qits changes --request qits-ci-service-rr-12"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: files
+          columns: [changeType, path, oldPath, submodule.name]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2857,19 +3307,43 @@ paths:
       summary: The patch of one file in this request's fold
       description: "The unified diff of path, against the same base …/changes lists. An empty diff is never an error — a binary file, a pure rename, nothing folded yet, a fold that is not there any more and a patch over ~1 MiB (truncated set) all answer their change type with no text. A blank path is a 400."
       operationId: getReleaseRequestChangeDiff
+      x-qits-action:
+        version: 1
+        command: release-request changes diff
+        summary: "Show the diff of one file a release request changes."
+        notes:
+          - "`release-request changes` lists the files."
+        examples:
+          - "qits release-request --project qits changes diff --request qits-ci-service-rr-12 --path README.md"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          path: {}
+        output:
+          text: diff
+          warn: {truncated: "The diff is cut: it is too long."}
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: path
           in: query
+          description: "The changed file, as `release-request changes` shows it."
           schema:
             type: string
             pattern: \S
@@ -2899,19 +3373,43 @@ paths:
       summary: "One submodule this request's fold moves, expanded into its own history"
       description: "A wrapper's release is almost entirely 160000 gitlinks, and the fold's own patch for one is a pair of opaque Subproject commit lines. This answers what the release actually does: the sibling repository the path resolves to through the fold's own .gitmodules, the two pins, and that repository's commits and changed files between them. path addresses a gitlink of THIS fold and there is no repository parameter — the fold is re-diffed at that one path and must report a 160000-to-160000 modification, so the only repositories reachable here are the ones the request under review pins. The fold is read against the same base …/changes lists. Nothing is ever an error: nothing folded yet, a fold the repository no longer holds, a path the fold does not move, a path the manifest does not declare, a name no repository of this project answers to, a pin the sibling does not contain and a sibling that could not be read all answer 200 with the reason in detail. An added or removed gitlink names its one pin and is not expandable. Over 2000 paths the file list is capped with truncated set."
       operationId: getReleaseRequestSubmoduleChanges
+      x-qits-action:
+        version: 1
+        command: release-request changes submodule
+        summary: "List the files a release request changes in one submodule."
+        notes:
+          - "-o json also has the commits the submodule moves over."
+        examples:
+          - "qits release-request --project qits changes submodule --request qits-rr-12 --path components/qits-ci/qits-ci-service"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          path: {}
+        output:
+          rows: files
+          columns: [changeType, path, oldPath]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: path
           in: query
+          description: "The submodule's path in the repository."
           schema:
             type: string
             pattern: \S
@@ -2942,13 +3440,20 @@ paths:
       description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
       operationId: getReleaseRequestCheckout
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -2980,13 +3485,20 @@ paths:
       description: "One pipeline per fold, newest first, at most 200 (qits-4251; one per move of a worktree before): its jobs in order, each with its steps in order. Each move of a worktree of the fold (the fold, a source, an automation, the release commit, the release, a replan) appends its jobs, and each job names its worktree, generation and commit. A job is a run of consecutive steps of one move in one place: PREPARER (the target's standing preparer) or CONTAINER (the request's own container). The steps are those of getReleaseRequestSteps, which stays as it is. New with qits-3601."
       operationId: getReleaseRequestPipelines
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3017,14 +3529,38 @@ paths:
       summary: The request's history by fold, with each fold's release and build attempts
       description: "Every commit the request folded onto, the current fold first and the earlier ones newest first: each with its build verdict, its release, its phases (QA, PUBLISH, DEPLOY) as they stand or ended at that fold, its pipeline (getReleaseRequestPipelines', at most 200 in all) and that pipeline's build attempts, one per move of a worktree. The request's read shows the current fold only; this is where the earlier folds stay readable. New with qits-3929."
       operationId: getReleaseRequestBuilds
+      x-qits-action:
+        version: 1
+        command: release-request builds
+        summary: "Show a release request's history by fold: every commit the request folded onto, the current one first and the earlier ones newest first, each with its build verdict, its release and its build attempts."
+        notes:
+          - "The request's own read shows the current fold alone; this is where the earlier folds stay readable, such as the fold whose release failed before main moved (qits-3929)."
+          - "Without --request it takes the repository's one open request. -o json prints the service's answer, every step of every attempt included."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service builds"
+          - "qits release-request --project qits --repository qits-ci-service builds --request qits-ci-service-rr-12 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+        output:
+          rows: folds
+          columns: [foldSha, current, foldedAt, buildVerdict.state, release.version, phases, pipelines]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3056,13 +3592,20 @@ paths:
       description: "Every checkout and dependency step run of the request, newest first, at most 1000: its worktree, the move (generation) it belongs to, its lease, attempt, exit code, whether the kernel killed it for memory, and why it ended as it did. A dependency step whose key files did not change is SKIPPED; a builtin qits-release cannot run yet is OWED. New with qits-3376."
       operationId: getReleaseRequestSteps
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3093,19 +3636,47 @@ paths:
       summary: "Cancel a step run"
       description: "Stops a live step (qits-3953): its lease or command ends, the step FAILS with failure CANCELLED and the caller and reason in its detail, and the rest of its pipeline is skipped, as for any failed step. The fold's build turns RED, and a rerun (rerunReleaseRequestStep, or the QA phase rerun) starts it again. 409 for a step that already ended, and for a publish step (stage or publish artifacts, an automation's publish): it may have pushed part of its output, so it is left to finish. 503 when the checkout is busy for longer than 15 seconds; ask again."
       operationId: cancelReleaseRequestStep
+      x-qits-action:
+        version: 1
+        command: release-request cancel-step
+        summary: "Stop a release step that is queued or running, then show it."
+        notes:
+          - "Its lease or command ends, the step FAILS with the failure CANCELLED and your name and --reason in its detail, and the rest of its pipeline is skipped, as for any failed step. The fold's build turns red; `rerun-step` starts it again."
+          - "A step that has ended answers HTTP 409, and so does a publish step (staging or publishing artifacts, an automation's publish): it may have pushed part of its output, so it is left to finish."
+          - "HTTP 503 means the request's checkout was busy for longer than 15 seconds. Ask again."
+          - "-o json prints the step as the service answers it after the cancel."
+        examples:
+          - "qits release-request --project qits cancel-step 104"
+          - "qits release-request --project qits cancel-step 104 --reason \"superseded by a fix\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {fixed: "-"}
+          stepRunId: {position: 1, label: "step id", completes: "release-request steps"}
+          body.reason: {}
+        output:
+          columns: [step.id, step.state, step.requestQualifiedId, step.repository, step.phase, step.step, step.targetName, step.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: stepRunId
           in: path
+          description: "The step: its id, as `release-request steps` shows it."
           required: true
           schema:
             type: integer
@@ -3146,19 +3717,46 @@ paths:
       summary: "Run a step again"
       description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, as the PUBLISH phase rerun does), a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, and when the request is queued or ended."
       operationId: rerunReleaseRequestStep
+      x-qits-action:
+        version: 1
+        command: release-request rerun-step
+        summary: "Run a release step again, at the same commit, then show it."
+        notes:
+          - "A step never runs alone, since the steps before it make what it reads: the pipeline that holds it runs again, and every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again (scope QA), an automation's step its automation (AUTOMATION), a release's step its publish phase (PUBLISH), a source branch's step that branch's pipeline (SOURCE). The answer names the scope."
+          - "For a red step that was the platform's fault, not the code's: a flaked container, a registry that was down, a target that ran out of memory. To fix the code, push the branch instead: the request folds again and builds the new commit."
+          - "On a FAILED request that has not released, its failed `checkout/release commit` step tries the release again at the same fold, as `rerun --phase PUBLISH` does: the request goes back to READY, and no version is stamped twice."
+          - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree, or the request is queued or has ended."
+          - "The rerun's steps are new steps: `steps --request <id>` lists them."
+        examples:
+          - "qits release-request --project qits rerun-step 104"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {fixed: "-"}
+          stepRunId: {position: 1, label: "step id", completes: "release-request steps"}
+        output:
+          columns: [scope, step.id, step.state, step.requestQualifiedId, step.repository, step.phase, step.step, step.targetName, step.detail, detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: stepRunId
           in: path
+          description: "The step: its id, as `release-request steps` shows it."
           required: true
           schema:
             type: integer
@@ -3192,14 +3790,43 @@ paths:
       summary: "Move a request to another node"
       description: "Moves the request to another node (qits-3964): its work volume is purged and held anew on target (a node's name or id), else on the node with the most room, its worktrees that are not done check out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image pushed are not done again. A step that runs is never stopped: the move is refused while one runs (409 STEP_RUNS), and with force it is made once that step ended, no other step starting before. A move goes only to a node that takes one more request, by the check a new request is placed by (qits-4022): 409 NO_ROOM when no other node has room and a free place, or when the node named holds as many requests as it builds at once, which force overrides; force with a node named is a person's own sign-in's alone, 403 for an agent, the desk or a service. If the node fills up before the move is made, the request is held without a node and waits unprovisioned in the queue at its place. 409 REQUEST_NOT_MOVABLE for a request that ended, holds no volume on a node or is on target already; 400 NO_SUCH_NODE for a node qits-system does not know. A request also moves by itself when its step waited a minute for memory or a builder on its node while another node has room and a free place for its next step, and no step of the repository's passed at its commit: a move by itself never throws passed work away (qits-3997)."
       operationId: relocateReleaseRequest
+      x-qits-action:
+        version: 1
+        command: release-request relocate
+        summary: "Move a release request to another node, then say where it goes."
+        notes:
+          - "A request's work volume ties every step of it to one node. When that node is full and another has room, the request moves: its volume is made again on the node named with --target, else on the node with the most room, its branches are checked out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image already pushed are not done again."
+          - "A step that runs is never stopped. While one runs the platform refuses the move (HTTP 409); with --force the move is made once that step ended, and no other step starts before."
+          - "A node is given no more requests than it builds at once, and a move goes only to a node with a free place. When the node named with --target holds as many requests as it builds at once, the platform refuses the move (HTTP 409); with --force the request goes there anyway, which only a person's own sign-in may ask (HTTP 403 for an agent). If the node fills up before the move is made, the request waits in the queue at its place, holding no node, for the next free place anywhere."
+          - "A request also moves by itself when it waited a minute for memory or a builder on its node while another node has room and a free place for its next step. This command is for moving it sooner, or to a node of your choice."
+          - "--target is a node's name, as `qits targets list` shows it, or its id."
+          - "HTTP 409 means a step runs (ask again with --force), the request has ended or holds no volume on a node yet, it is on that node already, no other node has room and a free place, or the node named is full (ask again with --force). HTTP 400 means no node has that name. HTTP 404 means no such request."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service relocate --request qits-ci-service-rr-12"
+          - "qits release-request --project qits --repository qits-ci-service relocate --request qits-ci-service-rr-12 --target qits-laptop --force"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.target: {completes: "targets list"}
+          body.force: {}
+        output:
+          columns: [qualifiedId, from, to, waitsForStep, detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3240,18 +3867,26 @@ paths:
       description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page while truncated says more is there now; a command's last page still names where its log ends so far, the after to follow it from (qits-4008). The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. With wait (seconds, 1 to 20) an empty page of a step still waiting or running is held until the step writes lines, its container goes or the wait ends, so a reader follows the log by asking again with each next (qits-4008). Once the container is gone the page is the log kept when the step ended (source STORED): a step that ended with an exit code, or that a person cancelled, keeps its whole log up to 8 MiB, past that its head, its error lines and its end (cut says lines were left out, each place marked by a line); a step from before qits-4008 keeps only the tail of a failure (at most 512 KiB), and any other step none. The stored log pages like a lease's: next is stored:<offset> while truncated. Its first page is answered for any after that is no stored cursor: a reader that paged the lease asks again with its last next and is answered the stored log from its start, which repeats lines it already read (qits-4003). 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log or a wait out of range, 503 when qits-system cannot be read. New with qits-3377."
       operationId: getReleaseRequestStepLog
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: stepRunId
           in: path
+          description: "The step: its id, as `release-request steps` shows it."
           required: true
           schema:
             type: integer
@@ -3300,25 +3935,51 @@ paths:
       summary: The patch of one file inside a submodule this request's fold moves
       description: "The unified diff of file within the submodule at path, taken in the SIBLING repository between the two pins this fold moves between — the patch …/changes/submodule lists as a changed file. Same resolution and same authorisation as that read: path selects a gitlink of this fold and file selects a path inside it, so the pair cannot reach a repository the fold does not pin. An empty diff is never an error — a binary file, a pure rename, a chain that stopped for any of the reasons …/changes/submodule reports in detail, and a patch over ~1 MiB all answer their change type with no text."
       operationId: getReleaseRequestSubmoduleChangeDiff
+      x-qits-action:
+        version: 1
+        command: release-request changes submodule-diff
+        summary: "Show the diff of one file a release request changes in a submodule."
+        notes:
+          - "`release-request changes submodule` lists the files."
+        examples:
+          - "qits release-request --project qits changes submodule-diff --request qits-rr-12 --path components/qits-ci/qits-ci-service --file README.md"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          path: {}
+          file: {}
+        output:
+          text: diff
+          warn: {truncated: "The diff is cut: it is too long."}
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: file
           in: query
+          description: "The changed file in the submodule."
           schema:
             type: string
             pattern: \S
           required: true
         - name: path
           in: query
+          description: "The submodule's path in the repository."
           schema:
             type: string
             pattern: \S
@@ -3349,13 +4010,20 @@ paths:
       description: "The commits of base..fold, newest first, the fold commit leading and marked fold: true, against the same base …/changes lists. Until this service records releases (qits-3379) the base is main as the fold took it: main's commit on the fold, or main's head where another source contains main. sources are the fold's sources, each with the commit the fold took for it, and foldParents name the fold commit's parents after them. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold genuinely added nothing. Over 1000 commits the newest 1000 are listed and detail says so."
       operationId: listReleaseRequestCommits
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3387,14 +4055,41 @@ paths:
       summary: "Refuse this request's current fold, answerably"
       description: "The request is REJECTED carrying the decider's own sentence as its detail. This is NOT a withdrawal and the two must not be read as degrees of the same thing: a decline judges CONTENT and is answerable by a new fold — push a fix onto a participating branch, the request re-folds, the decision no longer names the fold it is on, and it is pending both gates again — while withdraw judges the ASK, is terminal, frees the branches and makes the next release ask mint a fresh request. Same body and same refusals as approve, mergedSha included, except that a decline needs no open requirement: 409 only where the fold has none, and 403 where the caller qualifies for none of them. A decline holds the fold only when its approver qualified for a requirement, until a re-fold or the same approver approves. No unattended-gate ticket is filed: somebody just said no, so somebody is watching by definition. Verified exactly as approve verifies its caller."
       operationId: declineReleaseRequest
+      x-qits-action:
+        version: 1
+        command: release-request decline
+        summary: "Decline the fold a release request is on, so it does not release."
+        notes:
+          - "A decline holds for the fold it names only; there is no --kind. The request goes REJECTED and comes back by itself when one of its branches gets a new push, which makes a new fold to judge. It is not withdraw: WITHDRAWN is final. It prints the request that came back; -o json has its approval requirements."
+          - "Give --sha to decline exactly the fold you read. Without it the decision is for whatever fold the request is on when it arrives."
+          - "To stop a request for good, use `withdraw` instead."
+          - "A person holding qits:admin may satisfy a requirement that admits person. An agent may satisfy a requirement that admits agent or agent@<its project>, including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each requirement it concerns and the roles it admits."
+          - "HTTP 409 means the request is on another fold than the one sent (the message names the one it is on now), has no fold, has concluded or is being released, or its fold has no approval requirement at all. Read it again and judge the fold it is on."
+        examples:
+          - "qits release-request --project qits decline --request qits-ci-service-rr-221 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e --note \"The README promises an approval policy nobody has signed off yet.\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.mergedSha: {option: "--sha", default: "current"}
+          body.note: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3430,14 +4125,38 @@ paths:
       summary: What the dependency bumps in this request's fold moved
       description: "The fold's own commits whose subject reads bump(…): N dependencies (also behind a chore(…): prefix), at most 50, as qits-maintenance recorded each: one entry per moved pin, in commit order and then the bump's own, with the upstream releases it pulled in — each with its release request, that request's project slug (null where no repository of the upstream's name is known) and the tickets its changelog names, each with its title and project slug (null where unknown). An empty list is never an error, and neither is qits-maintenance not answering — detail says whether nothing has been folded yet, the fold carries no dependency bump, or qits-maintenance did not answer and why."
       operationId: listReleaseRequestDependencyChanges
+      x-qits-action:
+        version: 1
+        command: release-request dependencies
+        summary: "Show the dependency bumps a release request's fold carries: for each dependency it bumped, every version between the old one and the new one, with the release request that shipped that version and the tickets it names."
+        notes:
+          - "Without --request it takes the repository's one open request."
+          - "A dependency tracked by its own repository, but with no release of it recorded between the fold's commits, prints one row with a dash for version, release request and tickets. A version whose ticket thread has not been read yet prints (unread) instead of its tickets."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service dependencies"
+          - "qits release-request --project qits --repository qits-ci-service dependencies --request qits-ci-service-rr-12 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+        output:
+          rows: dependencies
+          columns: [manifestPath, name, from, to, upstreamRepository, versions]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3468,14 +4187,45 @@ paths:
       summary: "Hold this request's deploy for a person's approval, or release the hold"
       description: "With hold true, the release is tagged and published as ever and its deployment request at qits-deployments waits until somebody approves it there (qits deployments requests approve --request <id>); hold false releases the hold. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
       operationId: setReleaseRequestDeployHold
+      x-qits-action:
+        version: 1
+        command: release-request hold-deploy
+        summary: "Hold a release request's deploy for a person's approval, or release the hold with --off."
+        notes:
+          - "A held request is tagged and published as ever when it releases, but its deployment request at qits-deployments waits until somebody approves it there: `qits deployments requests approve --request <deployment request id>`. The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
+          - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy."
+          - "The first line says whether the deploy is now held; the request follows, its `deploy hold` row naming who switched it last, when, and why."
+          - "Without --request it takes the repository's one open request."
+          - "Asking for the hold the request already has changes nothing, unless --reason gives a new reason: then that reason is recorded."
+          - "Every person and every agent may switch it."
+          - "HTTP 409 means the request is no longer PENDING, READY, REJECTED or CONFLICTED: it has released, or it is done for. HTTP 404 means no such request. HTTP 400 means the reason spans lines or holds more than 120 characters."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service hold-deploy"
+          - "qits release-request --project qits --repository qits-ci-service hold-deploy --reason \"The owner tries the new login first.\""
+          - "qits release-request --project qits --repository qits-ci-service hold-deploy --request qits-ci-service-rr-12 --off"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+          body.hold: {option: "--off", negate: true, default: true}
+          body.reason: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3514,19 +4264,49 @@ paths:
       summary: Run one phase of this release again
       description: "phase is QA, PUBLISH or DEPLOY — the three phases of a release pipeline. QA and PUBLISH ask qits-ci to re-fire that phase's run; DEPLOY re-posts the release onto qits-deployments, which is the door a redeploy has always gone through. Nothing about the request changes: no state moves, no gate is re-decided and no event is published here — the new run reports on the bus exactly as the first one did, so the answer is the request as it stands and the result arrives later. 409 carries qits-ci's OWN sentence where it refuses, because that sentence is the fact worth having: that the phase's newest run succeeded and its verdict is spent, that the phase has never run, or that it is running right now. PUBLISH on a FAILED request that has not released (its release commit or its tag failed, qits-3966) tries the release again at the same fold: the request is READY again, its release is driven anew, and a tag of the attempt's own that is already out is adopted, so no second version is stamped; 409 when the fold has no release. QA first asks every FAILED automation of the request's current fold again, as a regenerate does (one owed a BuildKit builder stays FAILED, and a waived fold is left as it is), and the gates are read again, so a request the automations rejected waits for them again; a fold build that cannot move again now is a 409 only when no automation was asked again. DEPLOY is a 409 for a request that has not released (no version, so nothing to deploy) and for a repository that declares no deployment at all. 404 for an unknown request or one that is not this repository's, 400 for a word naming no phase, 503 where the sibling service is not configured."
       operationId: rerunReleasePipelinePhase
+      x-qits-action:
+        version: 1
+        command: release-request rerun
+        summary: "Rerun one phase of a release request's pipeline."
+        notes:
+          - "QA and PUBLISH re-fire that phase's CI run. DEPLOY redeploys the request's already-released version, the remedy for a deployment that got rolled back."
+          - "PUBLISH on a FAILED request that has not released (its release commit or tag failed, for example after a platform fault) tries the release again at the same fold: no new request, and no withdraw. Running `rerun-step` on its failed `checkout/release commit` step does the same. The request goes back to READY; no version is stamped twice. The platform also retries such a request by itself."
+          - "Otherwise the request's own state does not change here: the result of the rerun arrives later, on the event bus, the same way the first run did. This command only asks for it and prints the request as it stands now, which still shows the previous run's outcome."
+          - "--phase is QA, PUBLISH or DEPLOY, in any case; the platform refuses anything else (HTTP 400)."
+          - "404 means the platform knows no such release request."
+          - "409 means the platform, or qits-ci for a QA or PUBLISH rerun, refuses to run that phase now; the message says why."
+          - "503 means qits-ci cannot be reached, or this repository is not set up with it; nothing ran."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service rerun --request qits-ci-service-rr-12 --phase QA"
+          - "qits release-request --project qits --repository qits-ci-service rerun --request qits-ci-service-rr-12 --phase deploy"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          phase: {option: "--phase"}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: phase
           in: path
+          description: "The phase to run again: QA, PUBLISH or DEPLOY, in any case."
           required: true
           schema:
             type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3557,14 +4337,43 @@ paths:
       summary: Add a branch to an open release request
       description: "The request is re-folded with the new source and, if the fold produces a new commit, the gates are re-armed onto it. Idempotent: a branch already on the request answers the request unchanged. A RELEASED or WITHDRAWN request answers 409, and an archived repository answers 409 with code REPOSITORY_ARCHIVED. Implicit tag sources are not addable — they are derived from what the repository has in flight. The project's delivery desk (qits:desk) answers 403: it never joins a branch to a request."
       operationId: addReleaseRequestSource
+      x-qits-action:
+        version: 1
+        command: release-request join
+        summary: "Add a branch to an open release request."
+        notes:
+          - "The platform folds the request again with the branch and, if that makes a new commit, builds that commit. The first line printed says where the branch went; the request that came back follows."
+          - "Naming the request is how a branch gets past the soft feature freeze: a frozen request takes any branch you join to it by name, and the request marks that source as an explicit join. `create` would have queued it behind the frozen request instead."
+          - "Safe to repeat: a branch already on a request that has not released adds nothing and answers that request. With --priority it states that priority again; without, the branch keeps its priority."
+          - "HTTP 409 refuses a RELEASED, FINALIZED, WITHDRAWN or OBSOLETE request: it takes no more branches, and the message names the next request. Join that one, or use `create`."
+          - "HTTP 409 also refuses an approved request: a new branch would refold it and lapse the approval. The message names the request queued behind it."
+          - "HTTP 409 also refuses a branch that is already a source of another open release request of the repository: a branch is a source of one open request at a time. The message names that request."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service join --request qits-ci-service-rr-12 --branch feature/log-search"
+          - "qits release-request --project qits --repository qits-ci-service join --request qits-ci-service-rr-12 --branch feature/log-search --priority BLOCKING"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.branch: {completes: "repositories branches"}
+          body.priority: {}
+        output:
+          columns: [placement.outcome, request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, placement.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3605,14 +4414,42 @@ paths:
       summary: Move one source of an open release request to the request queued after it
       description: "For a source that alone holds a shared request back (it conflicts, its check is red, or it is not ready): it leaves this request, which is folded again without it and goes back to PENDING, and joins the request queued after this one (queuedNext), minted queued behind it if there is none, keeping its priority, author and feature stamp. The queued request folds nothing until this one has released or been withdrawn; the branch releases from there. The branch's delivery ledger takes MOVED, its owning agent is told, and both requests list the move in sourceMoves with who moved it and why. The answer is both requests: from (this one, refolded) and to (the queued one). A blank reason is a 400. A request or source that does not exist is a 404. 409 when the request is not PENDING, READY, FAILED, REJECTED or CONFLICTED; when it is itself queued; for the default branch and a released tag, which every request carries; and for the request's only branch besides the default one, which is withdraw's job. qits:admin, qits:admin-agent, qits:system and the project's delivery desk (qits:desk-admin) may move any source; another agent (qits:agent) only a branch in its git_refs, in its own project, and 403 otherwise."
       operationId: moveReleaseRequestSource
+      x-qits-action:
+        version: 1
+        command: release-request move
+        summary: "Move one branch off an open release request, onto the request queued after it."
+        notes:
+          - "For a source that alone holds a shared request back: it conflicts with the others, its check is red, or it is not ready. The request folds again without it and goes back to PENDING; the branch joins the request queued after this one (opened queued behind it if there is none), keeping its priority, author and feature stamp, and releases from there once this request has released or been withdrawn."
+          - "This replaces force-pushing the branch back to main, withdrawing every other branch with it, or holding them all. The branch's owner is told, and both requests list the move with who made it and why."
+          - "-o json prints both requests (from, to)."
+          - "Who may: qits:admin and qits:admin-agent, and the project's delivery desk, any branch; an agent only its own branch, one its token may push (HTTP 403 for another's)."
+          - "Refused (HTTP 409): a request that is RELEASED, FINALIZED, WITHDRAWN or OBSOLETE; a request that is itself queued; the default branch and a released tag, which every request folds; and the request's only branch, which `withdraw` is for."
+          - "A branch that is not on the request is HTTP 404."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service move --request qits-ci-service-rr-12 --branch ticket/qits-1660 --reason \"It conflicts with ticket/qits-1658.\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.branch: {completes: "repositories branches"}
+          body.reason: {}
+        output:
+          columns: [from.qualifiedId, from.state, to.qualifiedId, to.state, to.items]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3649,14 +4486,37 @@ paths:
       summary: Re-state how urgently one of a request's branches wants to be released
       description: "Priority is per participating branch and the request answers with the max over them, so raising one branch raises the request. Nothing is re-folded and no event is published: the same branches are folded onto the same backing branch, so the sha the gates are evaluating has not moved. The value reaches the platform with the release itself, which reads the sources live. A branch the request does not name is a 404, a word naming no priority is a 400, and a RELEASED or WITHDRAWN request is a 409. Implicit tag sources carry no priority and cannot be addressed here."
       operationId: setReleaseSourcePriority
+      x-qits-action:
+        version: 1
+        command: release-request set-priority
+        summary: "Set the priority of one branch of a release request."
+        notes:
+          - "The request runs at the highest priority of its branches."
+        examples:
+          - "qits release-request --project qits set-priority --request qits-ci-service-rr-12 --branch ticket/qits-1660 --priority HIGH"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.branch: {completes: "repositories branches"}
+          body.priority: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3694,18 +4554,26 @@ paths:
       description: "New with qits-3639; Java has no review threads. Each thread with its anchor (where it stands on the current fold, outdated once its lines were edited), the anchor it was started with (original), and its comments. Without includeRead=true only the comments the caller has not read at their revision are listed, and threads with none are left out; every comment listed is marked read for the caller at its revision. An edited comment shows editedAt and its revision, and is unread again for everyone but its author."
       operationId: listReleaseRequestThreads
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: includeRead
           in: query
+          description: "true lists every thread with every comment. Left out: only the threads with comments you have not read, and only those comments."
           schema:
             type: boolean
       responses:
@@ -3736,13 +4604,20 @@ paths:
       description: "New with qits-3639. The thread may be anchored to path:lineStart[-lineEnd] of the request's current fold: 400 when the path is no file of that fold or the lines are not in it, 409 when the request has no fold yet or folded again meanwhile, and for a request that is no longer open. An unresolved thread blocks approval (THREADS_UNRESOLVED) and holds the approval gate. ReleaseRequestThreadCommented goes out with its recipients."
       operationId: startReleaseRequestThread
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3783,18 +4658,26 @@ paths:
       description: "New with qits-3639. 409 for a request that is no longer open. ReleaseRequestThreadCommented goes out with its recipients."
       operationId: addReleaseRequestThreadComment
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: threadId
           in: path
+          description: "The thread: its id, as `release-request comments` shows it."
           required: true
           schema:
             type: string
@@ -3834,24 +4717,52 @@ paths:
       summary: "Edit a comment of a review thread: its author only"
       description: "New with qits-3639. 403 for anyone but the comment's author. The revision grows by one, editedAt is set, and the comment is unread again for everyone else; ReleaseRequestThreadCommented goes out with edited true."
       operationId: editReleaseRequestThreadComment
+      x-qits-action:
+        version: 1
+        command: release-request comments update
+        summary: "Edit one of your comments in a release request's review thread."
+        notes:
+          - "Reads the payload, a JSON object such as {\"body\":\"...\"}, on stdin. Only the comment's author may edit it; anybody else gets HTTP 403. The edit counts as a new revision, which the others see as unread."
+          - "With nothing on stdin (a terminal, or empty) it sends nothing, prints the payload's JSON schema from the service's OpenAPI document (/release/q/openapi) with the required fields named, and exits with 0."
+          - "--thread and --comment are the full ids, as `comments --include-read -o json` shows them."
+        examples:
+          - "echo '{\"body\":\"Why is the timeout 60s here?\"}' | qits release-request --project qits comments update --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001 --comment 0193a1b2-0000-7000-8000-000000000002"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list", default: "open"}
+          threadId: {option: "--thread"}
+          commentId: {option: "--comment"}
+        stdin: body
+        output:
+          columns: [id, author, editedAt, body]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: threadId
           in: path
+          description: "The thread: its id, as `release-request comments` shows it."
           required: true
           schema:
             type: string
         - name: commentId
           in: path
+          description: "The comment: its id, as `release-request comments --include-read -o json` shows it."
           required: true
           schema:
             type: string
@@ -3889,19 +4800,60 @@ paths:
       summary: "Resolve a review thread, or open it again"
       description: "New with qits-3639. A person, the delivery desk of the request's project or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
       operationId: setReleaseRequestThreadResolved
+      x-qits-action:
+        - version: 1
+          command: release-request comments resolve
+          summary: "Resolve a review thread of a release request, so it no longer holds the approval back."
+          notes:
+            - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":true} and prints the thread that comes back."
+            - "A person, the request's project desk, or whoever started the thread may resolve it; anybody else gets HTTP 403."
+          examples:
+            - "qits release-request --project qits comments resolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
+          args:
+            project: {required: true, completes: "projects list"}
+            repoId: {option: "--repository", completes: "repositories list", default: "-"}
+            requestId: {option: "--request", completes: "release-request list", default: "open"}
+            threadId: {option: "--thread"}
+            body.resolved: {fixed: true}
+          output:
+            columns: [id, resolved, resolvedBy, resolvedAt]
+        - version: 1
+          command: release-request comments unresolve
+          summary: "Reopen a resolved review thread of a release request; it holds the approval back again."
+          notes:
+            - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":false} and prints the thread that comes back."
+            - "A person, the request's project desk, or whoever started the thread may reopen it; anybody else gets HTTP 403."
+          examples:
+            - "qits release-request --project qits comments unresolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
+          args:
+            project: {required: true, completes: "projects list"}
+            repoId: {option: "--repository", completes: "repositories list", default: "-"}
+            requestId: {option: "--request", completes: "release-request list", default: "open"}
+            threadId: {option: "--thread"}
+            body.resolved: {fixed: false}
+          output:
+            columns: [id, resolved, resolvedBy, resolvedAt]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
         - name: threadId
           in: path
+          description: "The thread: its id, as `release-request comments` shows it."
           required: true
           schema:
             type: string
@@ -3939,14 +4891,42 @@ paths:
       summary: Let this request start QA although one upstream request is still building
       description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository directly upstream of it (one it pins itself; an indirect upstream never holds it, qits-4222) is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and directly upstream of this one. Only a person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). Asserted identity headers, service clients, agents, qits:system and another project's desk answer 403."
       operationId: overrideReleaseRequestUpstream
+      x-qits-action:
+        version: 1
+        command: release-request override
+        summary: "Lift the upstream-in-flight gate (epic qits-897) for one upstream request that is still building, so this request's QA may start without waiting for it."
+        notes:
+          - "The gate holds a fold while an open request upstream of this one, in another repository of the same project, is still building its own QA, publishing or releasing. Override tells the platform to stop waiting on exactly the named upstream request; any other upstream request the gate still names keeps holding the fold. It prints the request that came back."
+          - "Only a person's own CLI sign-in counts for this decision. An agent, a workspace credential or a service client is refused (HTTP 403), in the door's own words."
+          - "--upstream is the upstream request exactly as the gate's check names it: its id (qits-ci-service-rr-7) or its whole uuid."
+          - "HTTP 409 means the held request is not pending a verdict of its own to override (it has already got one, or it is not open), or the override is moot because the named upstream request is not building any more. Read the request again."
+          - "HTTP 404 means no such held request or no such upstream request."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-frontend override --request qits-ci-frontend-rr-12 --upstream qits-ci-service-rr-7"
+          - "qits release-request --project qits --repository qits-ci-frontend override --request qits-ci-frontend-rr-12 --upstream qits-ci-service-rr-7 --note \"qits-ci-service-rr-7 is a doc-only change; safe to go ahead.\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.upstreamRequestId: {option: "--upstream"}
+          body.note: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -3984,14 +4964,40 @@ paths:
       summary: Withdraw an open release request
       description: "The ask is moot — nothing should land this branch. WITHDRAWN is terminal and frees the branch: the next release ask mints a fresh request. A request already RELEASED or WITHDRAWN answers 409. A deleted branch withdraws its open request automatically; this route is the operator's spelling for every other reason — and qits-maintenance's (qits:system), for a main-only bump request whose pre-run found nothing to bump."
       operationId: withdrawReleaseRequest
+      x-qits-action:
+        version: 1
+        command: release-request withdraw
+        summary: "Withdraw an open release request, so it does not ship."
+        notes:
+          - "WITHDRAWN is final: the request is not built or released again, and its branches are free. The next `create` for one of them opens a new request. It prints the request that came back."
+          - "Only for a request that must not ship. A gating build that was red because of the platform, not the code, runs again with `rerun-step <step id>`. A FAILED request that has not released tries its release again with `rerun --phase PUBLISH`. A REJECTED or CONFLICTED request comes back by itself when one of its branches gets a new push."
+          - "Without --reason the platform writes who withdrew it."
+          - "A RELEASED, FINALIZED, WITHDRAWN or OBSOLETE request cannot be withdrawn (HTTP 409)."
+        examples:
+          - "qits release-request --project qits --repository qits-ci-service withdraw --request qits-ci-service-rr-12"
+          - "qits release-request --project qits --repository qits-ci-service withdraw --request qits-ci-service-rr-12 --reason \"The log view moves to qits-observability\""
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list"}
+          requestId: {option: "--request", completes: "release-request list"}
+          body.reason: {}
+        output:
+          columns: [request.qualifiedId, request.repoName, request.state, request.approvalState, request.priority, request.items, request.version, request.detail]
       parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
         - name: repoId
           in: path
+          description: "The repository: its name or id, or - for the repository of the request."
           required: true
           schema:
             type: string
         - name: requestId
           in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
           required: true
           schema:
             type: string
@@ -4216,6 +5222,24 @@ paths:
             - qits:admin
             - qits:system
 x-qits-action-groups:
+  release-request:
+    summary: "The one way to release a repository: list the requests, ask for a branch to be released, decide on a request, and follow its steps."
+    notes:
+      - "A request folds main and its branches into one commit, and the builds of that commit are its gate. States: PENDING (waiting for its builds), READY, RELEASED (the tag is cut, waiting on its remaining gates), FINALIZED (the tag is merged into main, done), REJECTED (a gating build was red), FAILED (the release itself failed), CONFLICTED (the branches do not merge), WITHDRAWN, OBSOLETE (a later request for the repository superseded this one before it finished)."
+      - "--request takes the id `list` shows (qits-ci-service-rr-12) in any case, the uuid or its start."
+      - "A REJECTED or CONFLICTED request comes back by itself when one of its branches gets a new push. Fix the branch and push; do not open a new request."
+      - "When a red step was the platform's fault and not the code's (a flaked container, a registry that was down), run it again with `rerun-step <step id>`: it builds the same commit again. `steps --request <id> --state FAILED` finds the request's red steps, and `step <step id>` shows why one failed. Do not open a new request, and do not withdraw this one. A FAILED request that has not released tries the release again at the same fold with `rerun --phase PUBLISH`; the platform also retries it by itself."
+      - "When one branch alone holds a shared request back (it conflicts, its check is red, it is not ready), move it with `move`: do not force-push it back to main, and do not hold the others. An agent whose own branch blocks a shared request moves it itself."
+      - "`withdraw` is only for a request that must not ship: the change is wrong, or nobody wants it any more. WITHDRAWN is final."
+      - "decline is not withdraw. A declined request goes REJECTED and comes back with the next push to one of its branches."
+      - "A release request carries a list of approval requirements, each naming the roles that may satisfy it: person, agent (an agent of the request's own project) or agent@<project slug>. -o json has them, with whether each is satisfied and by whom."
+  release-request comments:
+    summary: "A release request's review threads and their comments."
+  parity:
+    summary: "CLI/landing feature parity: the operations one of the two mirrored apps (qits-platform-access-monorepo and qits-landing-app) makes and the other does not."
+    notes:
+      - Each app's entries are from its parity report at its newest release.
+      - "Parity is reported, never a gate: a release request's own report is `qits release-request parity`."
   signing-keys:
     summary: The platform's Android signing key.
     notes:

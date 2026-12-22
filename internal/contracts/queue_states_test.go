@@ -115,6 +115,7 @@ func (p recordedPreparers) Preparers(context.Context) ([]system.Preparer, error)
 func (s *states) useQueueClock(preparers ...system.Preparer) {
 	s.env.Deps.Requests.Queue = &queue.Reader{DB: s.env.Deps.DB, Targets: namedTargets{}, Leases: namedTargets{},
 		Preparers: recordedPreparers(preparers), Now: func() time.Time { return queueNow }}
+	s.env.Deps.Checkout.TargetNames = s.env.Deps.Requests.Queue.TargetNames
 }
 
 func (s *states) queueStates() map[string]func() params {
