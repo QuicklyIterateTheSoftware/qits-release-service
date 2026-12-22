@@ -122,6 +122,12 @@ script:
   emulator_runs() {
     [ -n "$emu_pid" ] && kill -0 "$emu_pid" 2>/dev/null
   }
+  # A round trip through the guest: only a living emulator answers. That its
+  # process exists proves less: a killed one stays visible to kill -0 while
+  # the kernel frees its memory and until bash reaps it.
+  emulator_answers() {
+    [ "$(timeout 10 "$adb" shell echo alive 2>/dev/null | tr -d '\r')" = alive ]
+  }
   stop_emulator() {
     if emulator_runs; then
       timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
@@ -195,8 +201,22 @@ script:
   rm -f -- "$reports"/TEST-connectedDebugAndroidTest-*.xml
   status=0
   run_gradle -Dorg.gradle.jvmargs='-Xmx1g -Dfile.encoding=UTF-8' connectedDebugAndroidTest || status=$?
-  died=
-  emulator_runs || died=1
+  # Asked only now, so an answer proves the emulator outlived the tests.
+  # Without one, ask again until its process is gone or 60 s passed: adb may
+  # have to reconnect to an emulator that lives.
+  lost=
+  deadline=$(($(date +%s) + 60))
+  until emulator_answers; do
+    if ! emulator_runs; then
+      lost="the emulator died before the tests ended"
+      break
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      lost="the emulator did not answer within 60 s after the tests"
+      break
+    fi
+    sleep 1
+  done
   memory_report "after the tests"
   # The JUnit XML goes where build and test puts the unit tests' and the
   # report step collects it (target/surefire-reports/TEST-*.xml), also when
@@ -214,7 +234,7 @@ script:
     done < "$emu_root/reports"
   fi
   echo "copied $copied JUnit report(s) from $results to $reports: $tests instrumented test(s), $skipped skipped"
-  [ -z "$died" ] || emulator_failed "the emulator died before the tests ended"
+  [ -z "$lost" ] || emulator_failed "$lost"
   if [ "$status" -ne 0 ]; then
     echo "connectedDebugAndroidTest failed; the emulator's log ends:" >&2
     tail -n 30 "$emu_log" >&2 || true

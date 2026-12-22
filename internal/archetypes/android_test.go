@@ -238,7 +238,10 @@ func TestAndroidAppEmulatorTestsOnlyWithKvm(t *testing.T) {
 // emulatorTools puts stand-ins for avdmanager, the emulator, adb (under
 // <dir>/sdk) and Gradle (<dir>/bin) in dir. Each records its call in
 // $FAKE/calls; FAKE_CASE says what goes wrong. The emulator stays up until
-// adb's emu kill.
+// adb's emu kill. In died it is gone, and reaped by the step's bash, before
+// Gradle ends. In dying it answers no more when Gradle ends, but its process
+// is there until adb is asked: what a kill in the tests' last moment looks
+// like while the kernel still frees the emulator's memory.
 func emulatorTools(t *testing.T, dir string) {
 	t.Helper()
 	for rel, body := range map[string]string{
@@ -255,6 +258,9 @@ case "$*" in
   wait-for-device) [ "$FAKE_CASE" != no-boot ] && [ -s "$FAKE/emulator.pid" ] || { sleep 0.1; exit 1; } ;;
   'shell getprop sys.boot_completed') printf '1\r\n' ;;
   'shell cat /proc/meminfo') printf 'MemTotal: 2000000 kB\r\n' ;;
+  'shell echo alive')
+    if [ -e "$FAKE/dying" ]; then kill -9 "$(cat "$FAKE/emulator.pid")" 2>/dev/null; exit 1; fi
+    kill -0 "$(cat "$FAKE/emulator.pid")" 2>/dev/null && printf 'alive\r\n' ;;
   *'emu kill') kill "$(cat "$FAKE/emulator.pid")" ;;
 esac
 `,
@@ -265,7 +271,10 @@ out=app/build/outputs/androidTest-results/connected/debug
 [ ! -e "$out" ] || { echo 'stale results were left'; exit 9; }
 case "$FAKE_CASE" in
   no-tests) exit 0 ;;
-  died) kill -9 "$(cat "$FAKE/emulator.pid")" ;;
+  died)
+    kill -9 "$(cat "$FAKE/emulator.pid")"
+    while kill -0 "$(cat "$FAKE/emulator.pid")" 2>/dev/null; do sleep 0.01; done ;;
+  dying) : > "$FAKE/dying" ;;
 esac
 mkdir -p "$out"
 {
@@ -325,6 +334,7 @@ func TestAndroidAppEmulatorTests(t *testing.T) {
 		{"skipped", 1, "no instrumented test ran"},
 		{"failed", 1, "connectedDebugAndroidTest failed; the emulator's log ends:"},
 		{"died", 1, "the emulator died before the tests ended; the emulator's log ends:"},
+		{"dying", 1, "the emulator died before the tests ended; the emulator's log ends:"},
 		{"no-boot", 1, "panic: no system image"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -404,6 +414,7 @@ func TestAndroidAppEmulatorTests(t *testing.T) {
 				" -avd qits -port 5554 -memory 2048 -lowram -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on\n",
 				"adb ANDROID_SERIAL=emulator-5554 shell getprop sys.boot_completed\n",
 				gradle + "-Dorg.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8 connectedDebugAndroidTest\n",
+				"adb ANDROID_SERIAL=emulator-5554 shell echo alive\n",
 				"adb ANDROID_SERIAL=emulator-5554 -s emulator-5554 emu kill\n",
 				"adb ANDROID_SERIAL=emulator-5554 kill-server\n",
 			} {
