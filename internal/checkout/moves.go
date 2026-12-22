@@ -65,7 +65,10 @@ import (
 //     such a place was free and it did not take it (placeOffers);
 //  3. a request that resumes on its node and counts there no longer
 //     (placeAgain), and one that holds no volume yet (placeLeft), each
-//     behind the requests of 2 that come before it in the queue.
+//     behind the requests of 2 that come before it in the queue. Those that
+//     hold none are asked for in the queue's order (volumes): one that finds
+//     no place keeps every node that reports what it requires from those
+//     behind it, and no other node (qits-4378).
 //
 // A request that has a place and moves for memory, or on command, goes only
 // behind 1: it gives a place back for the one it takes. So a place is kept
@@ -389,9 +392,14 @@ func (s *Service) placeOf(ctx context.Context, w store.ReleaseVolume, rooms []sy
 }
 
 // placeLeft says where v, which names no node, may be held (qits-4373), so
-// that it takes no place kept for another request. to is "" when
-// qits-system's own choice cannot take one; full says no other place is left.
-func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires []string) (to string, full bool, err error) {
+// that it takes no place kept for another request, nor one on a node that a
+// request ahead waits for without a volume (waits, what each requires;
+// qits-4378). to is "" when qits-system's own choice cannot take one; full
+// says no other place is left.
+func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires []string, waits [][]string) (to string, full bool, err error) {
+	if waitsBehind(waits, requires) {
+		return "", true, nil
+	}
 	moving, err := s.queries().ListMovingVolumes(ctx)
 	if err != nil {
 		return "", false, err
@@ -400,16 +408,23 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 	if err != nil {
 		return "", false, err
 	}
-	if len(moving) == 0 && len(ahead) == 0 {
+	if len(moving) == 0 && len(ahead) == 0 && len(waits) == 0 {
 		return "", false, nil
 	}
 	rooms, free, err := s.placesFor(ctx, v, ahead)
 	if err != nil {
 		// qits-system does not answer; it will not answer the hold either.
+		// While one ahead waits, no hold is made on a guess.
 		s.log().Warn("the nodes' room could not be read before a hold", "workKey", v.WorkKey, "error", err)
-		return "", false, nil
+		return "", len(waits) > 0, nil
 	}
-	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.RequestsFree > 0 && free[r.TargetID] <= 0 }) {
+	for _, r := range rooms {
+		if slices.ContainsFunc(waits, r.Reports) {
+			free[r.TargetID] = 0
+		}
+	}
+	// A node ahead waits for may free any moment: then the hold names one.
+	if len(waits) == 0 && !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.RequestsFree > 0 && free[r.TargetID] <= 0 }) {
 		return "", false, nil
 	}
 	if best, ok := mostRoomFor(rooms, "", 0, requires, func(id string) bool { return free[id] > 0 }); ok {

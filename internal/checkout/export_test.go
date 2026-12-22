@@ -119,3 +119,6 @@ func MoveKept(s *Service, ctx context.Context, requestID string) (string, error)
 
 // NodeFull is nodeFull, for the tests.
 const NodeFull = nodeFull
+
+// Volumes is the phase of a pass that asks for the volumes.
+func Volumes(s *Service, ctx context.Context) error { return s.volumes(ctx) }

@@ -493,9 +493,11 @@ func (s *Service) volumes(ctx context.Context) error {
 		return err
 	}
 	// Requests are admitted by priority, then in the order they opened
-	// (qits-3950): the first owed volume is asked for first, and once every
-	// release target is busy no later one is asked this pass, so a place
-	// that frees goes to the highest-priority, oldest request that waits.
+	// (qits-3950): the first owed volume is asked for first, and once one
+	// waits, none behind it takes a place it could use this pass, so a place
+	// that frees goes to the highest-priority, oldest request that waits. One
+	// that requires a capability holds up only the nodes that report it
+	// (qits-4378).
 	ranks := map[string]int{}
 	for _, v := range due {
 		if v.State == VolumeCommissioning {
@@ -513,11 +515,12 @@ func (s *Service) volumes(ctx context.Context) error {
 		}
 		return a.CreatedAt.Compare(b.CreatedAt)
 	})
-	busy := false
+	// waits is what each request that found no place this pass requires.
+	var waits [][]string
 	for _, v := range due {
 		switch v.State {
 		case VolumeCommissioning:
-			if busy && v.MoveTo == nil {
+			if v.MoveTo == nil && waitsBehind(waits, nil) {
 				// Every release target is already busy this pass: record that
 				// this queued request is waiting for a place too (qits-4151).
 				// A volume it gives back goes all the same (qits-4373).
@@ -530,8 +533,13 @@ func (s *Service) volumes(ctx context.Context) error {
 			// (placesFree): it does not wait behind the queue (qits-4373).
 			s.lateMove(v)
 			var full bool
-			full, err = s.hold(ctx, v)
-			busy = busy || full
+			full, err = s.hold(ctx, v, waits)
+			if full {
+				// The plan is read already (hold). Should it not be any
+				// more, the request holds up every other one.
+				requires, _ := s.requiresOf(ctx, v.RequestID)
+				waits = append(waits, requires)
+			}
 		case VolumeReleasing:
 			err = s.release(ctx, v)
 		}
@@ -554,9 +562,24 @@ func (s *Service) rank(ctx context.Context, requestID string) (int, error) {
 	return requests.Rank(sources), nil
 }
 
+// waitsBehind says whether a request that requires requires can only run
+// where one of waits, the requests ahead that found no place, waits for one:
+// every node that takes it takes that one too.
+func waitsBehind(waits [][]string, requires []string) bool {
+	return slices.ContainsFunc(waits, func(ahead []string) bool {
+		return !slices.ContainsFunc(ahead, func(c string) bool { return !slices.Contains(requires, c) })
+	})
+}
+
 // targetsBusy is the detail of a volume that waits for a place on a
-// release target (qits-3950).
-const targetsBusy = "Every release target runs as many requests as it can at once; this one waits for a place."
+// release target (qits-3950), one that reports requires (qits-4378).
+func targetsBusy(requires []string) string {
+	which := ""
+	if len(requires) > 0 {
+		which = " that reports " + strings.Join(requires, ", ")
+	}
+	return "Every release target" + which + " runs as many requests as it can at once; this one waits for a place."
+}
 
 // capabilityWait is the detail of a volume that waits for a target that
 // reports what the request's release.yml requires (qits-4173).
@@ -607,8 +630,10 @@ func (s *Service) requiresOf(ctx context.Context, requestID string) ([]string, e
 }
 
 // hold asks qits-system for the volume. A failure is stored and tried again.
-// busy says every release target is full (qits-3950).
-func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, err error) {
+// busy says every release target that reports what the request requires is
+// full (qits-3950), or its places are kept for the requests ahead of it;
+// waits is what those that wait without a volume require (qits-4378).
+func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]string) (busy bool, err error) {
 	if !workKeyRule.MatchString(v.WorkKey) {
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
@@ -628,7 +653,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	to, full := text(v.MoveTo), false
 	if v.MoveTo == nil {
 		// qits-4373: never the place a request on its way to a node needs.
-		if to, full, err = s.placeLeft(ctx, v, requires); err != nil {
+		if to, full, err = s.placeLeft(ctx, v, requires, waits); err != nil {
 			return false, err
 		}
 	}
@@ -697,7 +722,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
 			return true, qerr
 		}
-		detail := targetsBusy
+		detail := clip(targetsBusy(requires))
 		return true, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now())
 	}
 	if err != nil {

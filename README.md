@@ -190,7 +190,10 @@ once on every request change:
    moves to a node with a free place. With none it does not begin to move (qits-4373): it keeps its
    volume, and what is prepared there, and waits at its place in the queue for the first place, on
    its own node or another that reports what it requires; requests behind it in the queue do not
-   take that place, unless it passed one up for 5 minutes. A resuming request takes no place kept for
+   take that place, unless it passed one up for 5 minutes. A request that waits without a volume for
+   a node that reports what it requires (`requires: [kvm]`) holds up only the requests behind it that
+   can run nowhere else (qits-4378): the others go to a free place on another node, and none is
+   given a place on a node the first one waits for. A resuming request takes no place kept for
    a move or for one that waits ahead of it either. `moves.go` lists who may take a place, in which
    order. A node's bound can fall after its requests were placed, as the requests'
    estimate rises (qits-4049): while qits-system counts more requests on a node
