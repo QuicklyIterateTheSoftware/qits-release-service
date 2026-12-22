@@ -41,7 +41,8 @@ func (f *fixture) waitsOnItsVolume(id string) func() bool {
 }
 
 // movesTo passes, 5 s apart, until the request's volume is held anew, and
-// answers how long that took from now.
+// answers how long that took from now. A pass in which a command works, and
+// the clock stands still, is none of its 100 (passFor).
 func (f *fixture) movesTo(c *clock, id, node string) time.Duration {
 	f.t.Helper()
 	start := c.now()
@@ -53,7 +54,7 @@ func (f *fixture) movesTo(c *clock, id, node string) time.Duration {
 			}
 			return c.now().Sub(start)
 		}
-		f.goOn(c, 5*time.Second)
+		f.passFor(c, 5*time.Second, 5*time.Second)
 	}
 	f.t.Fatalf("it is not held on %s: %+v", node, f.view(id).Volume)
 	return 0
@@ -85,8 +86,7 @@ func TestAMoveKeepsItsPlaceWhileTheOldVolumeIsPurged(t *testing.T) {
 		if f.view(id).Volume.State != checkout.VolumeHeld {
 			break
 		}
-		f.goOn(c, 5*time.Second)
-		f.pass()
+		f.passFor(c, 5*time.Second, 5*time.Second)
 	}
 	if v := f.view(id).Volume; v.State != checkout.VolumeCommissioning {
 		t.Fatalf("it never moved: %+v", v)

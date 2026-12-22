@@ -239,6 +239,21 @@ func (f *fixture) stepIs(id, name, state string) func() bool {
 	}
 }
 
+// printed says whether the first command of a step of the fold wrote line
+// to its log.
+func (f *fixture) printed(id, name, line string) func() bool {
+	return func() bool {
+		exec := "step-" + strconv.FormatInt(f.step(id, checkout.KindFold, name).ID, 10) + "-1"
+		for _, ran := range f.tgt.Ran() {
+			if ran.ExecID == exec {
+				page, err := f.tgt.Log(f.ctx, ran.ContainerID, exec, "")
+				return err == nil && slices.Contains(strings.Split(page.Text, "\n"), line)
+			}
+		}
+		return false
+	}
+}
+
 // A container waits for memory as long as it takes: no start limit runs
 // while it is queued for a target or for memory. Memory is asked for
 // before the step that declares it, and given back after.
@@ -463,12 +478,16 @@ func TestAContainerStepPastItsLimitIsCancelled(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "echo started\nsleep 600")
 	c := f.clock()
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	// RUNNING says that the command was started, not that it printed yet.
+	// The clock stands still until it did (qits-4379): it never ends, so
+	// goOn cannot tell.
+	f.until("the fetch printed its line", f.printed(id, "fetch", "started"))
 	c.add(61*time.Second + time.Minute + time.Second)
 	f.pass()
 	s := f.step(id, checkout.KindFold, "fetch")
 	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 60 s") ||
 		!strings.Contains(detail(s.Detail), "started") {
-		t.Fatalf("%+v", s)
+		t.Fatalf("%s: %+v", detail(s.Detail), s)
 	}
 	for _, ran := range tgt.Ran() {
 		if strings.Contains(ran.Script, "prologue: dependencies/fetch") && ran.ExecID == "step-"+strconv.FormatInt(s.ID, 10)+"-1" {
@@ -990,6 +1009,11 @@ func TestTheRunnerAnswersNothingForWhatItDoesNotKnow(t *testing.T) {
 func TestASupersededPipelineStepEndsItsCommand(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "if [ ! -f /workspace/slept ]; then touch /workspace/slept; sleep 600; fi")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	// Cancelled before it left its mark, the new fold's fetch would sleep.
+	f.until("the fetch sleeps", func() bool {
+		_, err := os.Stat(filepath.Join(f.sys.volume, "slept"))
+		return err == nil
+	})
 	run := f.step(id, checkout.KindFold, "fetch")
 	f.fold(f.request(id), requests.Folded, nil)
 	f.until("the fetch is superseded", func() bool {
