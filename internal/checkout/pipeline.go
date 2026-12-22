@@ -574,6 +574,23 @@ func holdsContainer(live []store.ReleaseStepRun, at places) bool {
 	return false
 }
 
+// downloads is what a step waits for while its container's node downloads the
+// image, from the runner's "pulling <image> since <instant>"; "" for any other
+// detail (qits-4735).
+func downloads(detail string) string {
+	image, ok := strings.CutPrefix(detail, "pulling ")
+	if !ok {
+		return ""
+	}
+	image, since, _ := strings.Cut(image, " since ")
+	image, _, _ = strings.Cut(image, "@")
+	out := "its node downloads the image " + image[strings.LastIndex(image, "/")+1:]
+	if since != "" {
+		out += " since " + since
+	}
+	return out
+}
+
 // try starts a held command when it can start now, and answers its lease.
 func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	out := system.Lease{ID: l.OwnerRef, OwnerRef: l.OwnerRef, WorkKey: l.WorkKey, SlotType: "RELEASE", State: system.Queued}
@@ -618,7 +635,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		}
 		return out, nil
 	case target.Starting:
-		out.State = system.Granted
+		out.State, out.Detail = system.Granted, downloads(c.Detail)
 		return out, nil
 	}
 	if l.Place != PlacePreparer {
@@ -705,7 +722,10 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 				p.markAsk(c.TargetID, c.ID, true)
 			}
 			out.Detail = fmt.Sprintf("its container waits for %d MB of release memory", want)
-			if c.Detail != "" {
+			if d := downloads(c.Detail); d != "" && c.GrantedMB == 0 {
+				// It has no container to give the memory to until its image is there.
+				out.Detail = d
+			} else if c.Detail != "" {
 				out.Detail = clip(out.Detail + ": " + c.Detail)
 			}
 			return out, nil

@@ -331,6 +331,10 @@ func stepWait(f Facts, sum Summary, node *string) Wait {
 		w.Kind = WaitNode
 		return w
 	}
+	if sum.Group == Next && strings.Contains(w.Detail, "downloads the image") {
+		w.Kind, w.Node = WaitNode, node
+		return w
+	}
 	for _, b := range f.Builds {
 		if b.State == system.Queued {
 			w.Kind = WaitBuilder

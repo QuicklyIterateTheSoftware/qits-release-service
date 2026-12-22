@@ -670,6 +670,9 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 			}
 		case system.Granted:
 			run.GrantedAt = ptr(s.now())
+			if got.Detail != "" {
+				run.Detail = ptr(clip("Waiting: " + got.Detail))
+			}
 		case system.Running:
 			run.State, run.StartedAt = StepRunning, ptr(s.now())
 		}
@@ -809,12 +812,17 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		return true, nil
 	case system.Granted:
-		// Held on a target whose runner has not started it yet.
-		if run.State != StepLeased || run.GrantedAt == nil {
+		// Held on a target whose runner has not started it yet: it says so
+		// when it downloads the image (qits-4735).
+		waits := run.Detail
+		if l.Detail != "" {
+			waits = ptr(clip("Waiting: " + l.Detail))
+		}
+		if run.State != StepLeased || run.GrantedAt == nil || !sameText(run.Detail, waits) {
 			if run.GrantedAt == nil && s.tokenTooShort(ctx, r, run) {
 				return s.renew(ctx, run, l)
 			}
-			run.State = StepLeased
+			run.State, run.Detail = StepLeased, waits
 			if run.GrantedAt == nil {
 				run.GrantedAt = ptr(s.now())
 			}

@@ -414,6 +414,43 @@ func TestACheckoutsContainerAsksForNoMemoryOfTheStepsBehindIt(t *testing.T) {
 	}
 }
 
+// A step whose container's node downloads the image says so, and never that it
+// waits for release memory (qits-4735).
+func TestAStepSaysThatItsNodeDownloadsTheImage(t *testing.T) {
+	f, tgt, id := pipelined(t, 2, "true")
+	tgt.Hold = true
+	f.until("the first step waits for its container", func() bool {
+		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, firstInContainer).State == checkout.StepLeased
+	})
+	tgt.Says("pulling registry.x/qits/build-images/release-tools@sha256:51 since 2026-12-22T15:30:13Z")
+	want := "Waiting: its node downloads the image release-tools since 2026-12-22T15:30:13Z"
+	f.until("the step names the download", func() bool {
+		return detail(f.step(id, checkout.KindFold, firstInContainer).Detail) == want
+	})
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.State != checkout.StepLeased {
+		t.Fatalf("%+v", s)
+	}
+	tgt.Says("")
+	tgt.Release()
+	f.until("the step runs", func() bool {
+		s := f.step(id, checkout.KindFold, firstInContainer)
+		return s.StartedAt != nil && !strings.Contains(detail(s.Detail), "downloads")
+	})
+}
+
+func TestWhatADownloadIsCalled(t *testing.T) {
+	for in, want := range map[string]string{
+		"pulling registry.x/qits/workspace:1.2 since 2026-10-27T19:55:49Z": "its node downloads the image workspace:1.2 since 2026-10-27T19:55:49Z",
+		"pulling registry.x:5000/a/release-tools@sha256:51":                "its node downloads the image release-tools",
+		"waits to grow to 320 MB of release memory: target x is busy":      "",
+		"": "",
+	} {
+		if got := checkout.Downloads(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 // A request's container queued for a target is not timed out either.
 func TestAQueuedContainerIsNotTimedOut(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "true")

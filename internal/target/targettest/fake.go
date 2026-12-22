@@ -281,6 +281,17 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	return b.Container, nil
 }
 
+// Says sets the detail the target gives for every live container.
+func (f *Fake) Says(detail string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, b := range f.containers {
+		if b.State != target.Ended {
+			b.Detail = detail
+		}
+	}
+}
+
 // Images are the images of the request containers asked for, in order.
 func (f *Fake) Images() []string {
 	f.mu.Lock()

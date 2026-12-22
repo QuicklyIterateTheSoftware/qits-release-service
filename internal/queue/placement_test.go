@@ -114,6 +114,8 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 			}, kind: queue.WaitNode},
 		{name: "its node's mirror does not serve yet", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"Waiting: the target cannot start the command yet; it waits: the node mirror does not serve its artifacts, git yet"))}, kind: queue.WaitNode},
+		{name: "its node downloads the image of its container", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: its node downloads the image release-tools since 2026-12-22T15:30:13Z")}, kind: queue.WaitNode, node: true},
 		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: queue.WaitTurn},
 		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: queue.WaitStep},
 	}

@@ -134,3 +134,6 @@ func Volumes(s *Service, ctx context.Context) error { return s.volumes(ctx) }
 
 // OrphanAge is orphanAge.
 const OrphanAge = orphanAge
+
+// Downloads is downloads, for the tests.
+var Downloads = downloads
