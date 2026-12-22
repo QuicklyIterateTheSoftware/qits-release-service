@@ -305,8 +305,8 @@ roles.
   - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
     entry's status from that app's own newest released report when the report names the entry. An
     ignore reads ignored once its request releases.
-- **The report step** (`submit reports`) collects in a step too (`collect-reports`): it writes the
-  summary to `state/reports/<sha>.json` and prints it; this service records it on the step run and
+- **The report step** (`submit reports`) collects in a step too (`collect-reports`): it prints the
+  summary and writes nothing; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
   run" while the event prefix is set.
 - **The output checks** (`check <kind>`, Java qits-1179). A build step that declares

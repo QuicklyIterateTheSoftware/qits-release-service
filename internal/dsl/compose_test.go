@@ -318,7 +318,7 @@ func TestRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	bi := Render(step(t, p, Build, "build image"))
-	for _, want := range []string{"set -eu\n", "BUILDKIT_HOST:?", "/tmp/qits-client-secret", "cd \"$QITS_WORKTREE\"", "export GOMODCACHE=\"${QITS_RELEASE_ROOT}/cache/go/mod\"", "buildctl build\n"} {
+	for _, want := range []string{"set -eu\n", "BUILDKIT_HOST:?", "/tmp/qits-client-secret", "qits_into \"$QITS_RELEASE_ROOT\" \"$qits_worktree\" make", "export GOMODCACHE=\"${QITS_RELEASE_ROOT}/cache/go/mod\"", "buildctl build\n"} {
 		if !strings.Contains(bi, want) {
 			t.Errorf("build image render lacks %q", want)
 		}

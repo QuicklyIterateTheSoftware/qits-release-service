@@ -111,7 +111,8 @@ func TestTheSignStepSignsWithTheKeyFromItsSecretFiles(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "signed "+apkPath+" (certificate SHA-256 "+printedDigest+")") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
-	if got := r.seenFile("zipalign"); !strings.HasPrefix(got, "-p -f 4 "+apkPath+" ") {
+	// It aligns its own copy, never the worktree's file (qits-4252).
+	if got := r.seenFile("zipalign"); !strings.HasPrefix(got, "-p -f 4 "+r.v.tmp) || !strings.Contains(got, "/1-unsigned.apk ") {
 		t.Errorf("zipalign ran with %q", got)
 	}
 	sign := r.seenFile("sign")

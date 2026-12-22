@@ -10,7 +10,9 @@
 #
 # It runs in the target's preparer (qits-4249), which shows every request's directory: a link the
 # repository's code planted on a path it reads or writes would lead into another request's. So no
-# directory from the volume's root down to what it touches may be a link.
+# directory from the volume's root down to what it touches may be a link. It writes each file from
+# inside its directory, entered with qits_into (into.sh), so a link planted while this step runs
+# moves no write either (qits-4252).
 qits_refuse() {
   echo "qits-release: $1" >&2
   exit 2
@@ -51,9 +53,10 @@ mkdir -p "$work/blobs"
 manifest="$work/manifest.tsv"
 : > "$manifest"
 (
-  cd "$QITS_WORKTREE/.baselines" || exit 1
+  qits_into "$QITS_RELEASE_ROOT" "$qits_worktree/.baselines" || exit
   find "$prefix" -type f -name '*.ref' -print | LC_ALL=C sort
-) | while IFS= read -r ref_rel; do
+) > "$work/refs" || qits_refuse "refusing to read baselines through a link: .baselines"
+while IFS= read -r ref_rel; do
   [ -n "$ref_rel" ] || continue
   target_rel=${ref_rel%.ref}
   case "$target_rel" in
@@ -67,7 +70,7 @@ manifest="$work/manifest.tsv"
   esac
   [ "${#hex}" -eq 64 ] || qits_refuse "invalid digest length in .baselines/$ref_rel"
   printf '%s\t%s\n' "$hex" "$target_rel" >> "$manifest"
-done
+done < "$work/refs"
 
 # 1. With the token: download each unique blob into /tmp in parallel and verify sha256. curl
 # reads the bearer from a header file in /tmp, never from its command line or its environment
@@ -112,16 +115,22 @@ rm -f -- "$work/auth"
 qits_drop_token
 
 # 2. Without the token: materialize verified blobs into the worktree.
+at=/ # in no directory of the worktree yet
 while IFS='	' read -r hex target_rel; do
   [ -n "$hex" ] || continue
-  dest="$QITS_WORKTREE/$target_rel"
-  dir=$(dirname "$dest")
-  qits_no_link "$QITS_WORKTREE" "$target_rel" ||
-    qits_refuse "refusing to write baseline through symlink: $target_rel"
-  mkdir -p "$dir"
-  qits_no_link "$QITS_WORKTREE" "$target_rel" ||
-    qits_refuse "refusing to write baseline through symlink: $target_rel"
-  cp "$work/blobs/$hex" "$dest"
+  case "$target_rel" in
+    */*) dir=${target_rel%/*} ;;
+    *) dir= ;;
+  esac
+  if [ "$dir" != "$at" ]; then
+    qits_into "$QITS_RELEASE_ROOT" "$qits_worktree/$dir" make ||
+      qits_refuse "refusing to write baseline through symlink: $target_rel"
+    at=$dir
+  fi
+  name=${target_rel##*/}
+  [ ! -L "./$name" ] || qits_refuse "refusing to write baseline through symlink: $target_rel"
+  # A name that is a link by now is replaced, never followed.
+  cp -T --remove-destination -- "$work/blobs/$hex" "./$name"
 done < "$manifest"
 
 total=$(wc -l < "$manifest" | tr -d ' ')

@@ -2,10 +2,14 @@ package parity
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The command reads the gated side in the worktree and the counterpart in
@@ -85,6 +89,31 @@ func TestTheCommand(t *testing.T) {
 	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot read the fold") {
 		t.Fatalf("a link out: %d %q", code, errs)
 	}
+	// A named pipe in a pact's or release.yml's place fails the check at
+	// once: opening it would wait for a writer until the step's limit.
+	for _, p := range []string{PactPath(landingApp, "qits-ci-service"), ReleasePath} {
+		file := filepath.Join(fold, p)
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(file, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan string, 1)
+		go func() { code, _, errs := run(); done <- fmt.Sprint(code, " ", errs) }()
+		select {
+		case got := <-done:
+			if !strings.HasPrefix(got, "1 ") || !strings.Contains(got, p+" is not a file") {
+				t.Fatalf("a pipe as %s: %s", p, got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("a pipe as %s blocks the check", p)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		write(file, declaration(mirrorOf(cliRepo, "pact-js", ""), "qits-ci-service"))
+	}
 	for name, change := range map[string]func(){
 		"no counterpart":      func() { vars[EnvCounterpart] = "" },
 		"another counterpart": func() { vars[EnvCounterpart] = `{"repository":"qits-other-app"}` },
@@ -98,4 +127,90 @@ func TestTheCommand(t *testing.T) {
 			t.Fatalf("%s: %d", name, code)
 		}
 	}
+}
+
+// A pact past a limit, alone or with the others, fails the fold and is in
+// its report, with its name, size and the limit, and hides nothing else
+// that is wrong (qits-4252); pacts of ten times today's largest pass.
+func TestAPactPastALimitIsRefused(t *testing.T) {
+	sha := strings.Repeat("e", 40)
+	providers := []string{"qits-a-service", "qits-b-service", "qits-c-service", "qits-d-service", "qits-e-service"}
+	const invalid = `{"provider":{"name":"qits-b-service"},"interactions":[{"description":"x"}]}`
+	size := func(mb int, provider string) int { return mb<<20 + len(pact(provider, "op")) }
+	tooLarge := fmt.Sprintf("qits-landing-app's pacts/qits-landing-app_qits-a-service.json: the file is larger than this check reads (%d bytes, at most 8388608)", size(9, providers[0]))
+	together := fmt.Sprintf("qits-landing-app's pacts/qits-landing-app_qits-e-service.json (%d bytes) is not read: the pacts are larger together than this check reads (at most 33554432 bytes)", size(7, providers[4]))
+	const unread = "pacts/qits-landing-app_qits-b-service.json: interaction 'x' carries no comments.references.qits-call.operationId"
+	for name, c := range map[string]struct {
+		mb        []int
+		framework string
+		second    string // the second pact, when it is not a good one
+		failures  []string
+		refused   []string
+	}{
+		"within":                        {mb: []int{7, 7, 7, 7, 2}, framework: "pact-js"},
+		"one too large":                 {mb: []int{9, 0, 0, 0, 0}, framework: "pact-js", failures: []string{tooLarge}, refused: []string{tooLarge}},
+		"too large together":            {mb: []int{7, 7, 7, 7, 7}, framework: "pact-js", failures: []string{together}, refused: []string{together}},
+		"too large and another invalid": {mb: []int{9, 0, 0, 0, 0}, framework: "pact-js", second: invalid, failures: []string{tooLarge, unread}, refused: []string{tooLarge, unread}},
+		"too large and a bad framework": {mb: []int{9, 0, 0, 0, 0}, framework: "nonsense", failures: []string{tooLarge}, refused: []string{"contracts.mirror.framework is 'nonsense'"}},
+		"together and a bad framework":  {mb: []int{7, 7, 7, 7, 7}, framework: "nonsense", failures: []string{together}, refused: []string{"contracts.mirror.framework is 'nonsense'"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fold := filepath.Join(t.TempDir(), "fold")
+			if err := os.MkdirAll(filepath.Join(fold, filepath.Dir(ReleasePath)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fold, ReleasePath), declaration(mirrorOf(cliRepo, c.framework, ""), providers...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			made := map[string][]string{}
+			for i, p := range providers {
+				made[p] = []string{"op"}
+				content := pact(p, "op")
+				if i == 1 && c.second != "" {
+					content = []byte(c.second)
+				}
+				file := filepath.Join(fold, PactPath(landingApp, p))
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, append(bytes.Repeat([]byte(" "), c.mb[i]<<20), content...), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			counterpart, err := Encode(cli(t, mirrorOf(landingApp, "pact-jvm", ""), made))
+			if err != nil {
+				t.Fatal(err)
+			}
+			vars := map[string]string{"QITS_WORKTREE": fold, "QITS_CI_REPO_NAME": landingApp, "QITS_CI_SHA": sha, EnvCounterpart: counterpart}
+			var out, errs bytes.Buffer
+			code := Main(func(k string) string { return vars[k] }, &out, &errs)
+			want := 0
+			if len(c.refused) > 0 {
+				want = 1
+			}
+			if code != want {
+				t.Errorf("exit %d, want %d: %s", code, want, errs.String())
+			}
+			for _, w := range c.refused {
+				if !strings.Contains(errs.String(), w) {
+					t.Errorf("the refusal lacks %q:\n%s", w, errs.String())
+				}
+			}
+			if r, ok := ParseReport(out.String()); !ok || !slices.Equal(r.Failures, prefixed(c.failures)) {
+				t.Errorf("reported %v, failures %q", ok, r.Failures)
+			}
+		})
+	}
+}
+
+// prefixed are the failures as a report names them, each with its owner.
+func prefixed(failures []string) []string {
+	var out []string
+	for _, f := range failures {
+		if !strings.HasPrefix(f, landingApp) {
+			f = landingApp + "'s " + f
+		}
+		out = append(out, f)
+	}
+	return out
 }

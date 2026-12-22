@@ -190,8 +190,9 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 // two or three times on a release machine while qits-4259's push copied it.
 //
 //   - It enters the layout by its physical path (cd -P) and refuses unless
-//     it landed exactly at <root>/.qits-images/<owner ref>: no directory on
-//     the way is a link. From there on it works from that directory, which
+//     it landed exactly at <root>/.qits-images/<owner ref>, as the kernel
+//     says (the pwd program; bash makes $PWD from the path, before it goes
+//     there, qits-4252): no directory on the way is a link. From there on it works from that directory, which
 //     no rename moves out of the request's volume.
 //   - It hard-links the layout into <root>/git/.qits-image-push, on the
 //     same filesystem: no data is copied. The request's git store is
@@ -240,12 +241,12 @@ case "$want" in
   *) refuse "the build's digest $want is no sha256 digest" ;;
 esac
 owner=${layout#.qits-images/}
-rootp=$(cd -P -- "$root" && pwd)
+rootp=$(cd -P -- "$root" && /bin/pwd -P)
 work='' snap=''
 leave() {
   if [ -n "$snap" ]; then rm -rf -- "$snap" || true; fi
   if [ -n "$work" ]; then rm -rf -- "$work" || true; fi
-  if cd -P -- "$rootp/.qits-images" 2>/dev/null && [ "$PWD" = "$rootp/.qits-images" ]; then
+  if cd -P -- "$rootp/.qits-images" 2>/dev/null && [ "$(/bin/pwd -P)" = "$rootp/.qits-images" ]; then
     rm -rf -- "./$owner" || echo "qits-release: the image layout $layout could not be removed"
   fi
 }
@@ -261,14 +262,14 @@ done
 [ -d "$rootp/$layout" ] || refuse "the build exported no image layout at $layout"
 work=$(mktemp -d /tmp/qits-image-push.XXXXXX)
 cd -P -- "$rootp/git" 2>/dev/null || refuse "the request's git store is not on its volume, and the push snapshots the layout there; nothing was pushed"
-[ "$PWD" = "$rootp/git" ] || refuse "the request's git store is reached through a link; nothing was pushed"
+[ "$(/bin/pwd -P)" = "$rootp/git" ] || refuse "the request's git store is reached through a link; nothing was pushed"
 mkdir -p -- .qits-image-push
 # One preparer command of a request runs at a time: a snapshot here is
 # left by a push that never ended.
 find .qits-image-push -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 snap=$(mktemp -d "$PWD/.qits-image-push/push.XXXXXX")
 cd -P -- "$rootp/$layout" 2>/dev/null || refuse "the build exported no image layout at $layout"
-[ "$PWD" = "$rootp/$layout" ] || refuse "the image layout is reached through a link; a step that ran the repository's code may have planted it"
+[ "$(/bin/pwd -P)" = "$rootp/$layout" ] || refuse "the image layout is reached through a link; a step that ran the repository's code may have planted it"
 if ! out=$(cp -al -- . "$snap/layout" 2>&1); then
   printf '%s\n' "$out"
   full=$(nospace "$out")

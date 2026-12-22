@@ -86,29 +86,42 @@ func Worktree(getenv func(string) string, stderr io.Writer) (root *os.Root, code
 		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
 		return nil, 2
 	}
-	m := worktreeRule.FindStringSubmatch(dir)
-	vol, err := os.OpenRoot(m[1])
+	root, err := OpenWorktree(dir)
 	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the volume cannot be opened:", err)
-		return nil, 1
-	}
-	defer vol.Close()
-	root, err = vol.OpenRoot(m[2])
-	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the worktree cannot be opened:", err)
+		fmt.Fprintln(stderr, "qits-release:", err)
 		return nil, 1
 	}
 	return root, 0
+}
+
+// OpenWorktree opens the worktree dir of the volume from the volume's root
+// (Worktree).
+func OpenWorktree(dir string) (*os.Root, error) {
+	if !IsWorktree(dir) {
+		return nil, fmt.Errorf("%s is not a worktree of the volume", dir)
+	}
+	m := worktreeRule.FindStringSubmatch(dir)
+	vol, err := os.OpenRoot(m[1])
+	if err != nil {
+		return nil, fmt.Errorf("the volume cannot be opened: %w", err)
+	}
+	defer vol.Close()
+	root, err := vol.OpenRoot(m[2])
+	if err != nil {
+		return nil, fmt.Errorf("the worktree cannot be opened: %w", err)
+	}
+	return root, nil
 }
 
 // ErrTooLarge is a file over the size a tool reads.
 var ErrTooLarge = errors.New("the file is larger than this check reads")
 
 // ReadFile reads path of root, at most max bytes. It answers nil and no
-// error when the file is not there; a link out of root, a directory or a
-// file over max is an error.
+// error when the file is not there; a link out of root, a file over max
+// (ErrTooLarge, which names the file, its size and max) or what is no
+// regular file, a named pipe too, is an error at once (Open).
 func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
-	f, err := root.Open(path)
+	f, err := Open(root, path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -116,19 +129,16 @@ func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", path)
-	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("%s: %w (%d bytes)", path, ErrTooLarge, max)
+		size := int64(len(b))
+		if info, err := f.Stat(); err == nil && info.Size() > size {
+			size = info.Size()
+		}
+		return nil, fmt.Errorf("%s: %w (%d bytes, at most %d)", path, ErrTooLarge, size, max)
 	}
 	return b, nil
 }

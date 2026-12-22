@@ -1274,6 +1274,36 @@ func (q *Queries) ListHeldVolumes(ctx context.Context) ([]ReleaseVolume, error) 
 	return items, nil
 }
 
+const listJobPlaces = `-- name: ListJobPlaces :many
+select id, place from release_job where id = any($1::bigint[])
+`
+
+type ListJobPlacesRow struct {
+	ID    int64
+	Place string
+}
+
+// Where the jobs named run (qits-4252): a job keeps the place it was planned in.
+func (q *Queries) ListJobPlaces(ctx context.Context, ids []int64) ([]ListJobPlacesRow, error) {
+	rows, err := q.db.Query(ctx, listJobPlaces, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListJobPlacesRow
+	for rows.Next() {
+		var i ListJobPlacesRow
+		if err := rows.Scan(&i.ID, &i.Place); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJoblessMovesOfRequest = `-- name: ListJoblessMovesOfRequest :many
 select m.id, m.pipeline_id, m.worktree_id, m.generation, m.sha, m.created_at from release_jobless_move m join release_pipeline p on p.id = m.pipeline_id
 where p.request_id = $1 order by m.pipeline_id desc, m.id limit 2000

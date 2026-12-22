@@ -101,12 +101,20 @@ while IFS= read -r apk || [ -n "$apk" ]; do
   esac
   qits_no_link "$QITS_WORKTREE" "$apk" ||
     qits_refuse "$apk is a link, or lies in one; a step that ran the repository's code may have planted it"
-  [ -f "$apk" ] || qits_refuse "$apk is not there: the publish steps before this one left no APK at the path release.yml names"
+  [ -f "$QITS_WORKTREE/$apk" ] || qits_refuse "$apk is not there: the publish steps before this one left no APK at the path release.yml names"
   n=$((n + 1))
   aligned=$qits_sign_out/$n-aligned.apk
   signed=$qits_sign_out/$n-signed.apk
   echo "qits-release: signing $apk"
-  "$zipalign" -p -f 4 "$apk" "$aligned" || { echo "qits-release: zipalign failed on $apk" >&2; exit 1; }
+  # Read and written from inside its directory, which no link planted meanwhile moves (qits_into,
+  # qits-4252). What is signed is this step's own copy: -P copies a link as a link, never what it
+  # names, and only a plain file is taken.
+  qits_into "$QITS_RELEASE_ROOT" "$(dirname -- "$qits_worktree/$apk")" || qits_refuse "$apk lies in a link"
+  unsigned=$qits_sign_out/$n-unsigned.apk
+  cp -P -T -- "./${apk##*/}" "$unsigned" || { echo "qits-release: $apk cannot be read" >&2; exit 1; }
+  [ -f "$unsigned" ] && [ ! -L "$unsigned" ] || qits_refuse "$apk is a link"
+  "$zipalign" -p -f 4 "$unsigned" "$aligned" || { echo "qits-release: zipalign failed on $apk" >&2; exit 1; }
+  rm -f -- "$unsigned"
   # No --key-pass: the key's password is the keystore's, which apksigner then reuses. Naming the
   # same file twice makes apksigner read it once and take one line per option, so the key's
   # password would be a second line the file does not have.
@@ -129,10 +137,9 @@ while IFS= read -r apk || [ -n "$apk" ]; do
     echo "qits-release: the signed $apk carries the certificate '${got:-none}', not the stored key's $want; nothing is published" >&2
     exit 1
   fi
-  # Again right before the write: the signed APK goes back only to where the unsigned one was.
-  qits_no_link "$QITS_WORKTREE" "$apk" ||
-    qits_refuse "$apk is a link, or lies in one; a step that ran the repository's code may have planted it"
-  cp -f -- "$signed" "$QITS_WORKTREE/$apk" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
+  # The signed APK goes back only to where the unsigned one was: a name that is a link by now is
+  # replaced, never followed.
+  cp -T --remove-destination -- "$signed" "./${apk##*/}" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
   echo "qits-release: signed $apk (certificate SHA-256 $got)"
 done <<EOF
 $paths

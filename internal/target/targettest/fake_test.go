@@ -200,6 +200,47 @@ func TestCommandsEndCancelAndAreLost(t *testing.T) {
 	}
 }
 
+// A command held at a gate the test names does no work; an open gate, or
+// one the test does not name, leaves it working until it ends.
+func TestACommandHeldAtAGateDoesNoWork(t *testing.T) {
+	f, vol := fake(t)
+	ctx := t.Context()
+	_ = os.MkdirAll(filepath.Join(vol, "rel-a"), 0o700)
+	c, _ := f.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a"})
+	if f.Working() {
+		t.Fatal("no command runs, and one works")
+	}
+	gate, other := filepath.Join(t.TempDir(), "gate"), filepath.Join(t.TempDir(), "other")
+	script := func(gate string) string { return "while [ ! -f " + gate + " ]; do sleep 0.01; done" }
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "held", Script: script(gate)}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Working() || f.Working(gate) {
+		t.Fatal("only the gate's name says that the command is held")
+	}
+	if _, err := f.Run(ctx, c.ID, target.Exec{ID: "busy", Script: script(other)}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Working(gate) || f.Working(gate, other) {
+		t.Fatal("a command beside a held one works")
+	}
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, f, c.ID, "busy")
+	if f.Working(gate) {
+		t.Fatal("a command that ended works")
+	}
+	if err := f.Cancel(ctx, c.ID, "held"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); f.Working(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a cancelled command never ended")
+		}
+	}
+}
+
 // Images lists the image of each request container asked for.
 func TestImagesAreRecorded(t *testing.T) {
 	f := &targettest.Fake{Volume: func(string) string { return t.TempDir() }}

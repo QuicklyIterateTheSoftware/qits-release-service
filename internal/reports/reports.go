@@ -1,7 +1,7 @@
 // Package reports is the collecting half of the build's `submit reports`
 // step (qits-754 in qits-ci, `qits ci report submit` in the CLI): it finds
-// the fold's reports in its worktree, reads each, and writes their summary
-// into the volume's state/ directory and to its log.
+// the fold's reports in its worktree, reads each, and prints their summary
+// to its log. It writes nothing.
 //
 // It runs as the build phase's last platform step, also after a failed
 // build step: this service's binary (`qits-release-service
@@ -12,17 +12,19 @@
 // As in the CLI, a kind with no inputs is not reported, and a file that
 // does not parse is skipped with a warning; a report never changes the
 // build's verdict. The step fails only when it is used wrongly (exit 2) or
-// cannot write the summary (exit 1).
+// cannot open the worktree (exit 1).
+//
+// The files are what the repository's code wrote, so what is read of them is
+// bounded (qits-4252): per file, in total, and in how many files and
+// coverage lines. A file past a limit is left out with a warning; it never
+// fails the fold.
 package reports
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -36,14 +38,44 @@ const Command = "collect-reports"
 // service reads the last such line of the step's log.
 const SummaryPrefix = "qits-release-reports: "
 
-// The bounds of the collection.
+// The bounds of the collection, each well above what the platform's
+// repositories write. Measured on 2026-12-22 over the newest reports of all
+// 49 repositories: 187 report files (qits-platform-access-monorepo) of at
+// most 0.8 MB each, 3924 tests (qits-landing-app), 37363 coverage lines
+// (qits-release-service), 18 pacts, 3.4 MB of pacts (qits-landing-app).
+// What no log says is qits-landing-app's istanbul file: its sources are
+// 200884 lines, so it names fewer, and at the usual 100 to 200 bytes a line
+// it is 20 to 40 MB.
 const (
 	// maxFile is the largest report file read (64 MB).
 	maxFile = 64 << 20
+	// maxTotal is how much is read of all report files together (256 MB).
+	maxTotal = 256 << 20
+	// maxFiles is how many report files are read.
+	maxFiles = 10_000
+	// maxEntries is how many entries of the tree the walk looks at.
+	maxEntries = 2_000_000
 	// maxDepth is how deep the walk goes for target/*-reports.
 	maxDepth = 8
-	// maxNames is how many failing tests and uncovered operations are named.
+	// maxNames is how many failing tests and uncovered operations are
+	// named, and maxName how much of each name is kept.
 	maxNames = 9
+	maxName  = 1000
+	// maxLines is how many coverage lines are kept, of at most maxSources
+	// source files; maxStatements bounds the statements of one source file.
+	maxLines      = 2_000_000
+	maxSources    = 100_000
+	maxStatements = 200_000
+	// maxBlock is how many lines of one coverage block count, and maxVisits
+	// how often all blocks together may name a line.
+	maxBlock  = 100_000
+	maxVisits = 50_000_000
+	// maxTag is the largest XML tag read, with its attributes (4 MB).
+	maxTag = 4 << 20
+	// maxNesting is how deep an XML or JSON file may nest.
+	maxNesting = 1000
+	// maxWarned is how many warnings are shown; all are counted.
+	maxWarned = 100
 )
 
 // Summary is what the collection found, kind by kind. A nil kind had no
@@ -165,18 +197,13 @@ func Parse(log string) (Summary, bool) {
 	return Summary{}, false
 }
 
-var (
-	volumeRule = regexp.MustCompile(`^(.+)/(fold|src/[^/]+|auto/[^/]+)$`)
-	shaRule    = regexp.MustCompile(`^[0-9a-f]{40}$`)
-)
+var shaRule = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Main collects the reports of the worktree QITS_WORKTREE names, at
-// QITS_CI_SHA, writes the summary to <volume>/state/reports/<sha>.json and
-// prints it. It answers 0 once the summary is written, 1 when it cannot
-// be, 2 when the environment is wrong.
+// QITS_CI_SHA, and prints their summary. It answers 0 once it is printed, 1
+// when the worktree cannot be read, 2 when the environment is wrong.
 func Main(getenv func(string) string, stdout, stderr io.Writer) int {
-	sha := getenv("QITS_CI_SHA")
-	if !shaRule.MatchString(sha) {
+	if !shaRule.MatchString(getenv("QITS_CI_SHA")) {
 		fmt.Fprintln(stderr, "qits-release: QITS_CI_SHA is not a commit id")
 		return 2
 	}
@@ -185,43 +212,21 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer root.Close()
-	s := Collect(root.FS(), func(w string) { fmt.Fprintln(stderr, "qits-release: warning: "+w) })
+	warned := 0
+	s := Collect(tool.FS(root), func(w string) {
+		switch warned++; {
+		case warned <= maxWarned:
+			fmt.Fprintln(stderr, "qits-release: warning: "+w)
+		case warned == maxWarned+1:
+			fmt.Fprintln(stderr, "qits-release: warning: further warnings are counted, not shown")
+		}
+	})
 	b, _ := json.Marshal(s)
-	volume := volumeRule.FindStringSubmatch(getenv("QITS_WORKTREE"))[1]
-	if err := write(filepath.Join(volume, "state"), sha, b); err != nil {
-		fmt.Fprintln(stderr, "qits-release: the report summary cannot be written to the volume's state:", err)
-		return 1
-	}
 	for _, l := range s.Lines() {
 		fmt.Fprintln(stdout, l)
 	}
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
-}
-
-// write puts the summary at state/reports/<sha>.json, inside state as an
-// os.Root: a link planted there leads nowhere outside it.
-func write(state, sha string, b []byte) error {
-	st, err := os.Lstat(state)
-	if err != nil {
-		return err
-	}
-	if !st.IsDir() {
-		return errors.New(state + " is not a directory")
-	}
-	root, err := os.OpenRoot(state)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.MkdirAll("reports", 0o755); err != nil {
-		return err
-	}
-	tmp := "reports/." + sha + ".json.part"
-	if err := root.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return root.Rename(tmp, "reports/"+sha+".json")
 }
 
 // Collect reads every report of the tree fsys holds; warn is told each
@@ -232,10 +237,15 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 		s.Warnings++
 		warn(p + " is skipped: " + err.Error())
 	}
-	files := find(fsys)
+	files, cut := find(fsys)
+	if cut != "" {
+		s.Warnings++
+		warn(cut)
+	}
+	src := &source{fsys: fsys, left: maxTotal}
 	tests := Tests{}
 	for _, p := range files.junit {
-		got, err := readJUnit(fsys, p)
+		got, err := readJUnit(src, p)
 		if err != nil {
 			skip(p, err)
 			continue
@@ -253,17 +263,17 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 	if tests.Files > 0 {
 		s.TestResults = &tests
 	}
-	lines := lineSet{}
+	lines := &lineSet{}
 	measured := false
 	for _, p := range files.goCover {
-		if err := readGoCover(fsys, p, lines); err != nil {
+		if err := readGoCover(src, p, lines); err != nil {
 			skip(p, err)
 			continue
 		}
 		measured = true
 	}
 	for _, p := range files.istanbul {
-		if err := readIstanbul(fsys, p, lines); err != nil {
+		if err := readIstanbul(src, p, lines); err != nil {
 			skip(p, err)
 			continue
 		}
@@ -271,10 +281,12 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 	}
 	if measured || len(files.jacoco) > 0 {
 		c := &Coverage{Unmeasured: files.jacoco}
-		for _, hit := range lines {
-			c.Lines++
-			if hit {
-				c.Covered++
+		for _, of := range lines.files {
+			for _, hit := range of {
+				c.Lines++
+				if hit {
+					c.Covered++
+				}
 			}
 		}
 		s.Coverage = c
@@ -282,14 +294,14 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 	if s.TestResults != nil {
 		c := Contracts{GoldenMasters: files.goldenMasters}
 		for _, p := range files.pacts {
-			if err := readJSON(fsys, p); err != nil {
+			if err := readJSON(src, p); err != nil {
 				skip(p, err)
 				continue
 			}
 			c.Pacts++
 		}
 		for _, p := range files.verifications {
-			if err := readJSON(fsys, p); err != nil {
+			if err := readJSON(src, p); err != nil {
 				skip(p, err)
 				continue
 			}
@@ -300,7 +312,7 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 		}
 	}
 	if files.uncovered != "" {
-		u, err := readUncovered(fsys, files.uncovered, func(w string) { s.Warnings++; warn(w) })
+		u, err := readUncovered(src, files.uncovered, func(w string) { s.Warnings++; warn(w) })
 		if err != nil {
 			skip(files.uncovered, err)
 		} else {
@@ -326,12 +338,17 @@ var (
 )
 
 // find walks the tree for report files. It does not enter node_modules or
-// .git, follows no link, and goes at most maxDepth directories deep.
-func find(fsys fs.FS) inputs {
-	var in inputs
+// .git, follows no link, and goes at most maxDepth directories deep. It
+// stops at maxEntries entries or maxFiles report files; cut then says so.
+func find(fsys fs.FS) (in inputs, cut string) {
+	entries, files := 0, 0
 	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
+		}
+		if entries++; entries > maxEntries {
+			cut = fmt.Sprintf("the worktree holds more than %d entries; the reports past them are not read", maxEntries)
+			return fs.SkipAll
 		}
 		if d.IsDir() {
 			if p != "." && (d.Name() == "node_modules" || d.Name() == ".git" || strings.Count(p, "/") >= maxDepth) {
@@ -342,6 +359,7 @@ func find(fsys fs.FS) inputs {
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		files++
 		switch {
 		case junitRule.MatchString(p):
 			in.junit = append(in.junit, p)
@@ -359,43 +377,14 @@ func find(fsys fs.FS) inputs {
 			in.goldenMasters = true
 		case p == ".qits-reports/uncovered-operations.tsv":
 			in.uncovered = p
+		default:
+			files--
+		}
+		if files >= maxFiles {
+			cut = fmt.Sprintf("the worktree holds %d report files or more; those after %s are not read", maxFiles, p)
+			return fs.SkipAll
 		}
 		return nil
 	})
-	return in
-}
-
-// read reads one report file, at most maxFile bytes.
-func read(fsys fs.FS, p string) ([]byte, error) {
-	f, err := fsys.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
-	if err == nil && len(b) > maxFile {
-		err = fmt.Errorf("it is larger than %d MB", maxFile>>20)
-	}
-	return b, err
-}
-
-func readJSON(fsys fs.FS, p string) error {
-	b, err := read(fsys, p)
-	if err != nil {
-		return err
-	}
-	if !json.Valid(b) {
-		return errors.New("it is not JSON")
-	}
-	return nil
-}
-
-// lineSet is every line a profile names, file:line, and whether one hit it.
-type lineSet map[string]bool
-
-func (l lineSet) add(file string, from, to int, hit bool) {
-	for n := from; n <= to && n-from < 100000; n++ {
-		k := fmt.Sprintf("%s:%d", file, n)
-		l[k] = l[k] || hit
-	}
+	return in, cut
 }

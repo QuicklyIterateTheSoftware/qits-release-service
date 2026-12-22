@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -46,7 +47,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
 	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
 	step := dsl.PlanStep{Image: dsl.ImagePrefix + "go"}
-	l, err := s.lease(r, v, w, run, step, "o")
+	l, err := s.lease(r, v, w, run, step, "o", PlaceContainer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 		t.Fatalf("a project id that is no UUID reached the step: %v %q", l.Env, l.Repository)
 	}
 	uuid := store.ReleaseRequest{ProjectID: "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e", ProjectSlug: &slug, RepoName: &name}
-	if l, err := s.lease(uuid, v, w, run, step, "o"); err != nil || l.Env["QITS_CI_PROJECT_ID"] != uuid.ProjectID {
+	if l, err := s.lease(uuid, v, w, run, step, "o", PlaceContainer); err != nil || l.Env["QITS_CI_PROJECT_ID"] != uuid.ProjectID {
 		t.Fatalf("%v %v", err, l.Env)
 	}
 	bad := "$(touch x)"
@@ -84,7 +85,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	} {
 		r2, v2, w2, run2, step2 := r, v, w, run, step
 		change(&r2, &v2, &w2, &run2, &step2)
-		if _, err := s.lease(r2, v2, w2, run2, step2, "o"); err == nil {
+		if _, err := s.lease(r2, v2, w2, run2, step2, "o", PlaceContainer); err == nil {
 			t.Errorf("%s: a hostile value was taken", what)
 		}
 	}
@@ -157,12 +158,60 @@ func TestPlaceOf(t *testing.T) {
 		if got := placeOf(c.step); got != c.want {
 			t.Errorf("%s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
 		}
-		// The same answer for a step the store keeps.
-		run := store.ReleaseStepRun{Phase: string(c.step.Phase), Step: c.step.Name, Owner: string(c.step.Owner), JobID: ptr(int64(1))}
-		if got := placeOfRun(run); got != c.want {
-			t.Errorf("stored %s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
+		// A credentialed step is never planned anywhere else (places.of).
+		if credentialed(c.step) && c.want != PlacePreparer {
+			t.Errorf("%s/%s holds a credential and is planned in the %s", c.step.Phase, c.step.Name, c.want)
 		}
 	}
+}
+
+// Where a stored step runs is what its job says, whatever the rule says
+// today (qits-4252), but for a step that is handed a platform credential,
+// which runs in the preparer, and one of no job, in the container.
+func TestAStoredStepRunsWhereItsJobSays(t *testing.T) {
+	at := places{1: PlacePreparer, 2: PlaceContainer}
+	in, out := ptr(int64(1)), ptr(int64(2))
+	for _, c := range []struct {
+		phase dsl.Phase
+		name  string
+		owner dsl.Owner
+		job   *int64
+		want  string
+	}{
+		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, in, PlacePreparer},
+		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, out, PlaceContainer},
+		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, out, PlaceContainer},
+		{dsl.Dependencies, "go modules", dsl.OwnerArchetype, in, PlacePreparer},
+		{dsl.Build, "b", dsl.OwnerRepository, nil, PlaceContainer},
+		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, nil, PlaceContainer},
+		// With a token or the key.
+		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Checkout, dsl.ReleaseMoveStepName, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, nil, PlacePreparer},
+		{dsl.Checkout, dsl.SubmoduleStepPrefix + "web", dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Checkout, automations.ReleaseCommitStepName, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Dependencies, dsl.CliStepName, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Dependencies, dsl.DeployedPactsStep, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Automation, "publish openapi", dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Publish, dsl.FetchBaselinesStep, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Publish, dsl.SignApkStep, dsl.OwnerPlatform, out, PlacePreparer},
+		// A repository's step of the same name is handed none.
+		{dsl.Publish, dsl.SignApkStep, dsl.OwnerRepository, out, PlaceContainer},
+		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerRepository, out, PlaceContainer},
+	} {
+		run := store.ReleaseStepRun{Phase: string(c.phase), Step: c.name, Owner: string(c.owner), JobID: c.job}
+		if got := at.of(run); got != c.want {
+			t.Errorf("%s/%s by %s of job %v: %s, want %s", c.phase, c.name, c.owner, text64(c.job), got, c.want)
+		}
+	}
+}
+
+func text64(n *int64) string {
+	if n == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*n, 10)
 }
 
 // A summary step's stored log keeps its output and its summary; a long

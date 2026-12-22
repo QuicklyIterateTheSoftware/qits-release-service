@@ -834,6 +834,30 @@ func (f *Fake) Forget(id, execID string) {
 	delete(b.execs, execID)
 }
 
+// Working says whether a command's process still runs that the test does
+// not hold itself. A test holds a command with a gate: a file its script
+// waits for, named in held; once the file is there, the command counts as
+// working until it ends. A test that moves a clock by hand asks this
+// first, or the clock runs a command into its limit on a busy machine.
+func (f *Fake) Working(held ...string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.ran {
+		if f.procs[r.ContainerID+"/"+r.ExecID] == nil {
+			continue
+		}
+		waits := false
+		for _, gate := range held {
+			_, err := os.Stat(gate)
+			waits = waits || strings.Contains(r.Script, gate) && errors.Is(err, os.ErrNotExist)
+		}
+		if !waits {
+			return true
+		}
+	}
+	return false
+}
+
 // Ran answers every command given so far.
 func (f *Fake) Ran() []Ran {
 	f.mu.Lock()

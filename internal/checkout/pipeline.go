@@ -21,9 +21,9 @@ import (
 // the lease calls the step pass already makes, so ordering, limits,
 // retries, tokens, logs and verdicts stay one code. A step's "lease" is a
 // command:
-//   - in the target's standing preparer, for the preparation (placeOf): no
-//     lease is asked for it, and at most Execs commands run in one preparer
-//     at a time;
+//   - in the target's standing preparer, for the preparation (its stored
+//     job says so, places): no lease is asked for it, and at most Execs
+//     commands run in one preparer at a time;
 //   - in the request's one container, for every step after it. The
 //     container lives from its first step until an approval not given, a
 //     new fold, a step of another image, the request's end or the idle cap
@@ -310,7 +310,7 @@ func (p *pipeline) container(ctx context.Context, l system.StepLease) (target.Co
 	//
 	// Its git store is read-only (qits-3510): every step in it is the
 	// repository's code or reads the store only; the steps that write it
-	// run in the preparer (placeOf).
+	// run in the preparer (places).
 	//
 	// A container of the build user asks for an image builder of its own
 	// (qits-3959): it runs as that user by number, which the runner needs
@@ -523,11 +523,11 @@ func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, er
 
 // holdsContainer says whether a live step of the request holds its
 // container or waits for it: one past QUEUED that runs in the container,
-// not the preparer (placeOf). Read from the store, so a step another
-// replica started counts too.
-func holdsContainer(live []store.ReleaseStepRun) bool {
+// not the preparer (at, its stored place). Read from the store, so a step
+// another replica started counts too.
+func holdsContainer(live []store.ReleaseStepRun, at places) bool {
 	for _, st := range live {
-		if st.State != StepQueued && placeOfStep(st.Phase, st.Step, st.Owner) == PlaceContainer {
+		if st.State != StepQueued && at.of(st) == PlaceContainer {
 			return true
 		}
 	}
@@ -768,13 +768,17 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string, for
 	if err != nil {
 		return err
 	}
+	at, err := placesOf(ctx, q, runs...)
+	if err != nil {
+		return err
+	}
 	found := map[string]int{}
 	for _, run := range runs {
 		// A command's lease id is its owner ref; an IMAGE_BUILD lease's is
 		// qits-system's, and runs in no request container.
 		if run.LeaseID == nil || run.MemoryMb == nil || !stepOwnerRef.MatchString(*run.LeaseID) ||
 			run.State != StepLeased && run.State != StepRunning && run.State != StepEnding ||
-			placeOfRun(run) != PlaceContainer {
+			at.of(run) != PlaceContainer {
 			continue
 		}
 		ref := *run.LeaseID
@@ -821,15 +825,6 @@ func (p *pipeline) remember(containerID string, found map[string]int) {
 	p.recovered[containerID] = true
 }
 
-// placeOfRun is where a stored step's command runs (placeOf): a step of
-// no pipeline job runs in the request's container (where).
-func placeOfRun(run store.ReleaseStepRun) string {
-	if run.JobID != nil {
-		return placeOfStep(run.Phase, run.Step, run.Owner)
-	}
-	return PlaceContainer
-}
-
 // recoverPreparer is recover for a target's preparer: the commands of every
 // request on its target that still run in it (qits-3950). Without it a
 // restarted process gave the preparer's memory back under the checkouts
@@ -841,7 +836,12 @@ func (p *pipeline) recoverPreparer(ctx context.Context, c target.Container, forc
 	if done && !force {
 		return nil
 	}
-	runs, err := p.s.queries().ListLiveSteps(ctx)
+	q := p.s.queries()
+	runs, err := q.ListLiveSteps(ctx)
+	if err != nil {
+		return err
+	}
+	at, err := placesOf(ctx, q, runs...)
 	if err != nil {
 		return err
 	}
@@ -849,7 +849,7 @@ func (p *pipeline) recoverPreparer(ctx context.Context, c target.Container, forc
 	for _, run := range runs {
 		if run.LeaseID == nil || run.MemoryMb == nil || !stepOwnerRef.MatchString(*run.LeaseID) ||
 			run.State != StepLeased && run.State != StepRunning && run.State != StepEnding ||
-			placeOfRun(run) != PlacePreparer || run.TargetID == nil || *run.TargetID != c.TargetID {
+			at.of(run) != PlacePreparer || run.TargetID == nil || *run.TargetID != c.TargetID {
 			continue
 		}
 		ref := *run.LeaseID
@@ -1178,15 +1178,11 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	place := PlaceContainer
-	if run.JobID != nil {
-		job, err := q.GetJob(ctx, *run.JobID)
-		if err != nil {
-			return "", err
-		}
-		place = job.Place
+	at, err := placesOf(ctx, q, run)
+	if err != nil {
+		return "", err
 	}
-	if place == PlacePreparer {
+	if at.of(run) == PlacePreparer {
 		if text(run.TargetID) == "" {
 			return "", nil
 		}

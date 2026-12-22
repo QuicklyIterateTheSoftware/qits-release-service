@@ -97,7 +97,7 @@ func TestAndroidLibraryReachesTheBuildAndPublishSteps(t *testing.T) {
 func TestGradleUserHomeIsOnTheVolume(t *testing.T) {
 	script := Render(PlanStep{Phase: Build, Name: "b", Owner: OwnerArchetype, Script: "true\n"})
 	if !strings.Contains(script, "export GRADLE_USER_HOME=\"${"+RootEnv+"}/cache/gradle\"\n") ||
-		!strings.Contains(script, " \"${"+RootEnv+"}/cache/gradle\"") {
+		!strings.Contains(script, " cache/gradle ") {
 		t.Fatalf("the prologue does not put GRADLE_USER_HOME on the volume:\n%s", script)
 	}
 }

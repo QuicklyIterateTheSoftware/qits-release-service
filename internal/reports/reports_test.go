@@ -127,19 +127,17 @@ func TestTooLargeAndUnreadable(t *testing.T) {
 	if len(warned) != 1 || !strings.Contains(warned[0], "larger than 64 MB") {
 		t.Fatal(warned)
 	}
-	if _, err := read(fstest.MapFS{}, "x"); err == nil {
-		t.Fatal("read of nothing")
-	}
-	for _, f := range []func(){
-		func() { _, _ = readJUnit(fstest.MapFS{}, "x") },
-		func() { _ = readGoCover(fstest.MapFS{}, "x", lineSet{}) },
-		func() { _ = readIstanbul(fstest.MapFS{}, "x", lineSet{}) },
-		func() { _ = readJSON(fstest.MapFS{}, "x") },
+	none := &source{fsys: fstest.MapFS{}, left: maxTotal}
+	for name, read := range map[string]func() error{
+		"junit":     func() error { _, err := readJUnit(none, "x"); return err },
+		"go cover":  func() error { return readGoCover(none, "x", &lineSet{}) },
+		"istanbul":  func() error { return readIstanbul(none, "x", &lineSet{}) },
+		"json":      func() error { return readJSON(none, "x") },
+		"uncovered": func() error { _, err := readUncovered(none, "x", nil); return err },
 	} {
-		f()
-	}
-	if _, err := readUncovered(fstest.MapFS{}, "x", nil); err == nil {
-		t.Fatal("uncovered of nothing")
+		if read() == nil {
+			t.Errorf("%s of nothing", name)
+		}
 	}
 	s := Collect(fstest.MapFS{".qits-reports/uncovered-operations.tsv": &fstest.MapFile{Data: make([]byte, maxFile+1)}}, func(string) {})
 	if s.GoldenMasterCoverage != nil || s.Warnings != 1 {
@@ -170,8 +168,9 @@ func TestParse(t *testing.T) {
 	}
 }
 
-// The command writes the summary into the volume's state and prints it;
-// a link planted in state leads nowhere outside it.
+// The command prints the summary and writes nothing: no volume state is
+// needed, and none is made (qits-4252; it wrote state/reports/<sha>.json,
+// which nothing read).
 func TestTheCommand(t *testing.T) {
 	volume := t.TempDir()
 	fold := filepath.Join(volume, "fold")
@@ -190,32 +189,19 @@ func TestTheCommand(t *testing.T) {
 		code := Main(func(k string) string { return vars[k] }, &out, &errs)
 		return code, out.String(), errs.String()
 	}
-	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot be written") {
-		t.Fatalf("no state: %d %q", code, errs)
+	code, out, errs := run()
+	if s, ok := Parse(out); code != 0 || errs != "" || !ok || s.TestResults.Tests != 3 ||
+		!strings.Contains(out, "test-results: collected (3 tests, 1 failed, 1 skipped)") {
+		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	must(os.WriteFile(filepath.Join(volume, "state"), nil, 0o644))
-	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "is not a directory") {
-		t.Fatalf("state a file: %d %q", code, errs)
+	if left, err := os.ReadDir(volume); err != nil || len(left) != 1 {
+		t.Fatalf("written to the volume: %v %v", left, err)
 	}
-	must(os.Remove(filepath.Join(volume, "state")))
-	must(os.MkdirAll(filepath.Join(volume, "state"), 0o755))
-	code, out, _ := run()
-	if code != 0 || !strings.Contains(out, "test-results: collected (3 tests, 1 failed, 1 skipped)") {
-		t.Fatalf("%d %q", code, out)
-	}
-	written, err := os.ReadFile(filepath.Join(volume, "state/reports", sha+".json"))
-	if s, ok := Parse(out); err != nil || !ok || SummaryPrefix+string(written) != strings.TrimSpace(out[strings.LastIndex(out, SummaryPrefix):]) || s.TestResults.Tests != 3 {
-		t.Fatalf("%s %v", written, err)
-	}
-	// A planted link out of state: the write is refused, nothing lands outside.
-	outside := t.TempDir()
-	must(os.RemoveAll(filepath.Join(volume, "state/reports")))
-	must(os.Symlink(outside, filepath.Join(volume, "state/reports")))
-	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot be written") {
-		t.Fatalf("a link: %d %q", code, errs)
-	}
-	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Fatal("written outside the volume")
+	must(os.Mkdir(filepath.Join(fold, ".qits-reports"), 0o755))
+	must(os.WriteFile(filepath.Join(fold, ".qits-reports/uncovered-operations.tsv"), []byte(strings.Repeat("bad\n", 3*maxWarned)), 0o644))
+	code, out, errs = run()
+	if s, ok := Parse(out); code != 0 || !ok || s.Warnings != 3*maxWarned || strings.Count(errs, "\n") != maxWarned+1 {
+		t.Fatalf("%d %q %d", code, out, strings.Count(errs, "\n"))
 	}
 	for name, change := range map[string]func(){
 		"no commit":   func() { vars["QITS_CI_SHA"] = "HEAD" },

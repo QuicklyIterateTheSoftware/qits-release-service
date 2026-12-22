@@ -49,23 +49,22 @@ fi
 qits_drop_token
 
 # --- 2. Without the token: the download goes onto the volume. ---
-stage2=$(declare -f qits_refuse)'
+stage2=$(declare -f qits_refuse qits_into qits_into_link)'
+# From inside the directory, which no link planted meanwhile moves (qits_into, qits-4252).
 dir=$volume/tools/qits/$version
-for d in "$volume" "$volume/tools" "$volume/tools/qits" "$dir"; do
-  [ -L "$d" ] && qits_refuse "$d is a link; a step that ran the repository'"'"'s code may have planted it"
-done
+qits_into "$volume" "tools/qits/$version" make || qits_refuse "$dir is no directory the qits CLI can be put in"
 if [ -z "$work" ]; then
-  ln -sfn qits "$dir/qits-publish" || qits_refuse "$dir/qits-publish cannot be made"
+  ln -sfnT qits ./qits-publish || qits_refuse "$dir/qits-publish cannot be made"
   echo "qits-release: the qits CLI $version is on the volume"
   exit 0
 fi
-mkdir -p -- "$dir" || qits_refuse "$dir cannot be made"
-part=$(mktemp "$dir/qits.part.XXXXXX") || qits_refuse "$dir cannot be written"
-cp -- "$work/qits" "$part" && chmod 755 "$part" && mv -f -- "$part" "$dir/qits" || {
+part=$(mktemp ./qits.part.XXXXXX) || qits_refuse "$dir cannot be written"
+# A name that is a link by now is replaced, never followed; the mode comes with the copy.
+chmod 755 "$work/qits" && cp -T --remove-destination --preserve=mode -- "$work/qits" "$part" && mv -fT -- "$part" ./qits || {
   rm -f -- "$part"
   qits_refuse "the qits CLI cannot be put in $dir"
 }
-ln -sfn qits "$dir/qits-publish" || qits_refuse "$dir/qits-publish cannot be made"
+ln -sfnT qits ./qits-publish || qits_refuse "$dir/qits-publish cannot be made"
 rm -rf -- "$work"
 echo "qits-release: fetched $package $version"
 '

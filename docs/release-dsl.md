@@ -124,6 +124,19 @@ step keeps its files there (the git credential helper, the Maven settings, its l
 a fixed `/tmp` path. The prologue also removes step directories older than a day, which a step
 that ends with `exec` or is killed leaves behind.
 
+The volume is written by steps that run the repository's code, and the preparer shows every
+request's directory. So the prologue makes the shared stores and `state`, and goes into the
+worktree, through no link (qits-4252): `qits_into` (`platform/into.sh`) enters one directory at a
+time by its bare name, compares where it then is with where it should be, and makes the next one
+from inside it, so a directory swapped while it works leads nowhere either. A link stops the step
+with exit 2. It stays on the volume, so a rerun may meet it again: the step's log names the remedy,
+`qits release-request relocate`, which gives the request a new volume on another node, and then a
+rerun of the step. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
+stands in the request's own `fold`. The platform's checkout replaces a link in place of its
+worktree itself. `fetch baselines`, `sign apk`, `fetch the qits CLI` and `fetch deployed pacts`
+write to the volume the same way, and replace a file's name that became a link rather than write
+through it.
+
 ## The git credential
 
 git authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes
@@ -341,14 +354,20 @@ written only by the platform's code, so the place follows who writes it (qits-35
   decision (a) on qits-3601): `fetch baselines` and `publish artifacts` (a token) and `sign apk`
   (the Android key), and the push of each release image (qits-4259, its push token; see "Where an
   image builds and who pushes it" under "Image builds"). They read the repository's output on the
-  volume as data and refuse a link out of the request's directory: the preparer shows every
-  request's directory and holds other requests' secret files.
+  volume as data and refuse a link out of the request's directory (the prologue too, see "The
+  volume"): the preparer shows every request's directory and holds other requests' secret files.
 - **CONTAINER**: the request's own container, which mounts the store read-only
   (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
   or npm install), then build, test, the reports, publish and the automations' runs. A step there
   that writes git in its worktree (`git commit`, a hook installed into the store's config) fails,
 and so does one that writes the worktree's index, which lives in the store: the automations'
 scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
+
+The rule (`placeOf`) only plans: it cuts a move into jobs and stores each job's place. From then on
+the stored place decides, where a step starts, where it is looked for and whose memory it holds
+(`places`, qits-4252), so both replicas of a rolling deploy, and a restarted one, agree on a step in
+flight also when their rules differ. One exception: a step that is handed a platform credential, a
+token or the Android key, runs in the preparer whatever its job says.
 
 So the fold's move is two jobs, the platform's preparation and then the rest; an automation's
 ends with a third, its publish, in the preparer, and a release's publish phase alternates between
@@ -587,7 +606,7 @@ The check is split by what reads what:
 
 - **The gated side** is the fold: the step reads `release.yml` and the declared
   `pacts/<repository>_<provider>.json` in the worktree, through an `os.Root`, each pact at most
-  32 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
+  8 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
   step with no token, reading `QITS_WORKTREE`, `QITS_CI_REPO_NAME` and `QITS_CI_SHA`.
 - **The counterpart** is another repository, which the step cannot read: qits-release reads it
   through the githost before the step starts. B is found by name in the request's project; its
@@ -596,6 +615,11 @@ The check is split by what reads what:
   What it read goes to the step as JSON in `QITS_PACT_COUNTERPART` (at most 96 KiB; a bigger one
   fails the step with reason `PLAN`). The pacts themselves never reach the step, only the
   operations they name. A read the githost cannot answer keeps the step waiting.
+
+The step reads pacts of at most 8 MB each and 32 MB together (qits-4252; the largest today: 0.9 MB,
+and 3.4 MB together). A pact past a limit fails the step, as one that cannot be read whole does: the
+refusal and the report's `failures` name the file, its size and the limit. The other pacts are still
+checked.
 
 **Drift is reported, never refused** (qits-3721). Since the parity report went live, an operation
 one side makes and the other neither makes nor excludes no longer fails the step. The step tells it
@@ -626,7 +650,7 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
 
 - **Collecting** runs in a step: `qits-release-service collect-reports`, 0 MB, no token,
   `internal/reports`. It reads the worktree through an `os.Root`, follows no link, enters no
-  `node_modules` or `.git`, goes at most 8 directories deep and reads at most 64 MB per file. It
+  `node_modules` or `.git` and goes at most 8 directories deep. It
   reads the CLI's paths: JUnit XML (`target/surefire-reports/TEST-*.xml`, failsafe,
   `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), coverage (`.qits-reports/go-cover*.out`,
   istanbul `coverage-final.json`), contracts (`pacts/*.json`, `.qits-reports/pact-verification/*.json`,
@@ -634,10 +658,18 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   `.qits-reports/uncovered-operations.tsv`. As in the CLI, a kind with no inputs is "not reported",
   and a file that does not parse is skipped with a warning; reports never change the verdict.
   JaCoCo's `jacoco.exec` needs the class files and is named "not measured"; entity changes and
-  screenshots need the baseline's tree and are not compared yet. The step writes the summary to
-  `/workspace/state/reports/<sha>.json` (inside `state/` as an `os.Root`: a planted link there is
-  refused) and prints it, one line per kind (`coverage: collected (10031 lines, 80.9% covered)`)
-  and last a `qits-release-reports: {json}` line.
+  screenshots need the baseline's tree and are not compared yet. The step writes no file. It prints
+  the summary, one line per kind (`coverage: collected (10031 lines, 80.9% covered)`) and last a
+  `qits-release-reports: {json}` line.
+- **What it reads is bounded** (qits-4252, `internal/reports/reports.go`), as the build wrote it: 64 MB
+  a file, 256 MB and 10000 report files in all, 2000000 coverage lines of 100000 source files. The
+  largest real reports are about a tenth of that or less; qits-landing-app's istanbul file, 20 to 40
+  MB by estimate, is the nearest to its limit. XML and coverage are read as streams, and the
+  largest input allowed takes less than 512 MB. What is past a limit is left out with a warning in
+  the step's log, counted in the summary, and never fails the fold.
+- **It runs in the request's container**, not in the preparer (qits-4252, qits-4365): it
+  parses the large files the build wrote, it is the last step before the verdict, so a wait for the
+  preparer would delay every green fold, and no service takes its result yet.
 - **Sending** runs in qits-release, after the step exited 0: it reads that last line, records the
   summary in the step's detail and hands it to `checkout.Reports`. The stand-in `UnsentReports`
   sends nothing and says `not sent: no service takes reports from qits-release yet`. A step that printed no
@@ -1014,7 +1046,7 @@ JVM), so the preparer grows for it. A repository step can not take its name.
   `$ANDROID_HOME` (else `PATH`): it decodes the keystore beside its secret file (0600, a
   directory of its own on the tmpfs, never the worktree), then for each APK, refusing a path that
   leaves the worktree, a worktree reached through a link, and a path that is a link or lies in
-  one (checked again right before the signed APK is written back): `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
+  one (it reads and writes from inside the APK's directory, and signs a copy of its own): `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
   PKCS12 --ks-pass file:<file> --ks-key-alias qits-release
   --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false`, then `apksigner
   verify --verbose --print-certs`. The signed APK must verify with schemes v2 and v3 and its
