@@ -509,13 +509,20 @@ func (s *Service) volumes(ctx context.Context) error {
 	for _, v := range due {
 		switch v.State {
 		case VolumeCommissioning:
-			if busy {
+			if busy && v.MoveTo == nil {
 				// Every release target is already busy this pass: record that
 				// this queued request is waiting for a place too (qits-4151).
-				err = s.volumeQueueWait(ctx, v.RequestID, true)
+				// A volume it gives back goes all the same (qits-4373).
+				if err = s.volumeQueueWait(ctx, v.RequestID, true); err == nil {
+					_, err = s.purgeOld(ctx, &v)
+				}
 				break
 			}
-			busy, err = s.hold(ctx, v)
+			// A request that moves to a node it names has its place there
+			// (placesFree): it does not wait behind the queue (qits-4373).
+			var full bool
+			full, err = s.hold(ctx, v)
+			busy = busy || full
 		case VolumeReleasing:
 			err = s.release(ctx, v)
 		}
@@ -609,7 +616,29 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		detail := clip("Waiting to read what .config/qits/release.yml requires; it is read again once the githost answers: " + err.Error())
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
-	held, err := s.System.HoldVolumeOn(ctx, v.WorkKey, text(v.MoveTo), v.MoveForce, requires)
+	to, full := text(v.MoveTo), false
+	if v.MoveTo == nil {
+		// qits-4373: never the place a request on its way to a node needs.
+		if to, full, err = s.placeLeft(ctx, v, requires); err != nil {
+			return false, err
+		}
+	}
+	var held system.Volume
+	if full {
+		err = system.ErrTargetsBusy
+	} else {
+		held, err = s.System.HoldVolumeOn(ctx, v.WorkKey, to, v.MoveForce, requires)
+	}
+	if v.MoveTo == nil && to != "" && system.Unavailable(err) {
+		// The place placeLeft chose is gone again: it waits its turn.
+		err = system.ErrTargetsBusy
+	}
+	if system.InUse(err) {
+		// Not a failure: the runner still purges the old volume. The node
+		// the request moves to is kept (qits-4373).
+		detail := clip("The new volume is held once the old one is purged: " + err.Error())
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(purgeRetry))
+	}
 	if v.MoveTo != nil && errors.Is(err, system.ErrCapabilityUnavailable) {
 		// The node it moves to does not report what release.yml requires:
 		// qits-system places it on one that does.
@@ -637,6 +666,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		// and it waits in the queue at its place there while every node is
 		// full.
 		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
+		s.log().Warn("a move lost its node: the request is placed anew", "workKey", v.WorkKey, "to", *v.MoveTo, "why", err.Error())
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
@@ -663,6 +693,11 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
+		took := time.Duration(0)
+		if v.MovedAt != nil {
+			took = s.now().Sub(*v.MovedAt)
+		}
+		s.log().Info("a request moved: its volume is held on the node it was moved to", "workKey", v.WorkKey, "target", held.TargetID, "took", took.Round(time.Second).String())
 	}
 	// qits-3962: what a step put on the volume counts from now on, and the
 	// volume is not asked after again before lostCheckEvery.

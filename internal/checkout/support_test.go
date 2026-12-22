@@ -259,6 +259,10 @@ type fakeSystem struct {
 	// inUse refuses to purge a volume a lease on its key still uses (not
 	// ENDING or ENDED), as qits-system does (qits-3998).
 	inUse bool
+	// ending is how many more purges are refused because the request's
+	// container still ends, purging how many more holds of a volume let go
+	// are refused because its runner still purges it (qits-4373).
+	ending, purging int
 	// shim is a directory put first on a step's PATH.
 	shim string
 
@@ -447,6 +451,10 @@ func (f *fakeSystem) free(target string) {
 func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force bool, requires []string) (system.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.purging > 0 && !f.held[key] && slices.Contains(f.releases, key) {
+		f.purging--
+		return system.Volume{}, system.Refusal("holdWorkVolume", 409, "WORK_VOLUME_IN_USE")
+	}
 	if f.requires == nil {
 		f.requires = map[string][]string{}
 	}
@@ -605,6 +613,10 @@ func (f *fakeSystem) ReleaseVolume(_ context.Context, key string) error {
 				return system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
 			}
 		}
+	}
+	if f.ending > 0 {
+		f.ending--
+		return system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
 	}
 	if f.releaseErr == nil {
 		delete(f.held, key)

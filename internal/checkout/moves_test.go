@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -669,7 +670,7 @@ func TestAMoveByNameToAFullNodeNeedsForce(t *testing.T) {
 func resumed(t *testing.T, places map[string]int) (*fixture, *targettest.Fake, string, *atomic.Bool, func() int) {
 	f := newFixture(t)
 	tgt := onNodes(t, f, 2)
-	f.clock()
+	c := f.clock()
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	f.sys.bound(map[string]int{"target-1": 0, "target-2": 1, "target-3": 0})
 	r, _ := f.folded()
@@ -692,6 +693,7 @@ func resumed(t *testing.T, places map[string]int) (*fixture, *targettest.Fake, s
 		onLaptop.Add(1)
 		return nil
 	}
+	c.add(10 * time.Minute)
 	f.sys.occupy("target-2", 1) // qplam-rr-48
 	f.sys.bound(places)
 	f.fold(f.request(id), requests.Folded, map[string]string{"resume.txt": "a new fold"})
@@ -718,29 +720,46 @@ func TestARequestThatResumesOntoItsFullNodeMovesToAFreePlace(t *testing.T) {
 	}
 }
 
-// With no free place anywhere, the request gives its volume back and waits
-// unprovisioned in the queue; when qplam-rr-48 ends, the free place is its
-// own, and it finishes there.
+// With no free place anywhere, the request does not begin to move
+// (qits-4373): it keeps its volume and waits in the queue, running nothing
+// on the full laptop; when qplam-rr-48 ends, it finishes there on that
+// volume. On 2026-12-21 at 23:59Z qrels-rr-250 had its volume purged here,
+// and came back to the same node 5 min 53 s later with nothing prepared.
 func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	f, _, id, full, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 0})
-	f.until("it waits for a place", func() bool {
-		v := f.view(id).Volume
-		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
-	})
+	f.until("it waits for a place", f.waitsOnItsVolume(id))
+	gen := f.worktree(id, checkout.KindFold).Generation
 	for range 5 {
 		f.pass()
 	}
-	if v := f.view(id).Volume; v.TargetID != nil {
-		t.Fatalf("held while every node is full: %+v", v)
+	// A request opened later takes no place before it.
+	later, _ := f.folded()
+	f.pass()
+	if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetID != "target-2" || laptop() != 0 {
+		t.Fatalf("it did not keep its volume and wait: %+v, %d containers", v, laptop())
 	}
 	full.Store(false)
 	f.sys.free("target-2")
+	// qits-system does not count the request that waits; the fake does.
+	f.sys.bound(map[string]int{"target-1": 0, "target-2": 2, "target-3": 0})
+	f.pass()
+	if v := f.view(later.ID).Volume; v.State != checkout.VolumeCommissioning {
+		t.Fatalf("a later request took its place: %+v", v)
+	}
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if v := f.view(id).Volume; *v.TargetID != "target-2" {
 		t.Fatalf("%+v", v)
 	}
 	if n := laptop(); n == 0 {
 		t.Fatal("it never ran on the laptop once the place was free")
+	}
+	if g := f.worktree(id, checkout.KindFold).Generation; g != gen {
+		t.Fatalf("its fold was prepared again: move %d, not %d", g, gen)
+	}
+	f.sys.mu.Lock()
+	defer f.sys.mu.Unlock()
+	if slices.Contains(f.sys.releases, f.workKey(id)) {
+		t.Fatal("its volume was purged with nowhere to go")
 	}
 }
 

@@ -168,8 +168,12 @@ var ErrBadCursor = errors.New("system: qits-system reads no such log cursor")
 // for one owner ref.
 func Exists(err error) bool { return leases.HasCode(err, leases.CodeLeaseExists) }
 
-// InUse says whether err refuses to release a volume a live lease still uses.
-func InUse(err error) bool { return leases.HasCode(err, leases.CodeWorkVolumeInUse) }
+// InUse says whether err refuses a volume that is not free yet: a live lease
+// still mounts it (a purge), or its purge, which the runner makes, is not
+// done (a hold; qits-4373). Asking again soon is all it needs.
+func InUse(err error) bool {
+	return leases.HasCode(err, leases.CodeWorkVolumeInUse) || leases.HasCode(err, leases.CodeWorkVolumePurging)
+}
 
 // CodeVolumeLost is qits-system's 409 to a hold, or a lease, of a work
 // volume lost with its offline target (qits-3962): the volume is purged and

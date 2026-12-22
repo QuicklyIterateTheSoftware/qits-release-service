@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // notReadyWait starts the detail of a command the target refuses for now
@@ -25,6 +26,17 @@ const volumePatience = 5 * time.Minute
 
 // anewNote is the volume's detail while it is held anew.
 const anewNote = "The preparer could not reach the request's volume; the old volume is purged and a new one is held."
+
+// purgeRetry is how soon a volume that qits-system still ends or purges is
+// asked after again (qits-4373). A container ends and a runner purges within
+// seconds to a minute. Backed off as a failure is (10 s, doubled each time),
+// the ask found the volume gone minutes late, and meanwhile the node the
+// request moves to filled up: qlana-rr-101 on 2026-12-22 waited 70 s, then
+// 80 s more.
+const purgeRetry = 5 * time.Second
+
+// purgedNote is the volume's detail once the old volume's purge is asked for.
+const purgedNote = "The old volume is purged; a new one is held once it is gone."
 
 // volumesAnew holds anew the volume of every request whose preparer commands
 // the target refused for volumePatience (qits-3956).
@@ -184,10 +196,20 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 		detail := "Waiting to end the request's leases before its volume is held anew; they are ended again."
 		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
-	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
+	err = s.System.ReleaseVolume(ctx, v.WorkKey)
+	if system.InUse(err) {
+		// Its container still ends.
+		detail := clip(fmt.Sprintf("The old volume %s is still in use; its purge is asked again: %v", *v.VolumeName, err))
+		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(purgeRetry))
+	}
+	if err != nil {
 		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
 		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
-	v.TargetID, v.VolumeName = nil, nil
-	return true, s.setVolume(ctx, *v, VolumeCommissioning, ptr(anewNote), 0, s.now())
+	v.TargetID, v.VolumeName, v.Attempts = nil, nil, 0
+	detail := purgedNote
+	if v.MoveTo != nil {
+		detail += " It is held on " + *v.MoveTo + "."
+	}
+	return true, s.setVolume(ctx, *v, VolumeCommissioning, &detail, 0, s.now())
 }
