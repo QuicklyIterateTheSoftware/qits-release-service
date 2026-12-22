@@ -49,6 +49,10 @@ const (
 	// maxFile bounds a jar and each pact in it: the script takes no larger
 	// pact.
 	maxFile = 32 << 20
+	// maxFiles and maxBytes bound what one provider's pacts unpack to, as
+	// the script bounds what it copies.
+	maxFiles = 1000
+	maxBytes = 32 << 20
 	// maxTime is less than the step's 300 s, so the step says why it failed.
 	maxTime = 270 * time.Second
 )
@@ -133,12 +137,13 @@ func (c *Client) Fetch(ctx context.Context, provider, out string, log io.Writer)
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
+	room := &room{files: maxFiles, bytes: maxBytes}
 	for _, p := range pacts {
 		jar, err := c.Jar(ctx, p)
 		if err != nil {
 			return fmt.Errorf("cannot download %s: %w", p.coordinate(), err)
 		}
-		files, err := pactFiles(jar, provider)
+		files, err := pactFiles(jar, provider, room)
 		if err != nil {
 			return fmt.Errorf("%s is not a readable jar: %w", p.coordinate(), err)
 		}
@@ -214,8 +219,15 @@ func (c *Client) Jar(ctx context.Context, p Pact) ([]byte, error) {
 		"/"+p.ArtifactID+"-"+p.PactVersion+".jar", "application/octet-stream", maxFile)
 }
 
-// pactFiles are the jar's pacts/<consumer>_<provider>.json, by file name.
-func pactFiles(jar []byte, provider string) (map[string][]byte, error) {
+// room is what may still be unpacked.
+type room struct {
+	files int
+	bytes int64
+}
+
+// pactFiles are the jar's pacts/<consumer>_<provider>.json, by file name. It
+// takes their number and size from left.
+func pactFiles(jar []byte, provider string, left *room) (map[string][]byte, error) {
 	z, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
 	if err != nil {
 		return nil, err
@@ -226,15 +238,22 @@ func pactFiles(jar []byte, provider string) (map[string][]byte, error) {
 		if !ok || !plain(name) || !strings.HasSuffix(name, suffix) {
 			continue
 		}
+		if left.files--; left.files < 0 {
+			return nil, fmt.Errorf("the pacts are more than %d files", maxFiles)
+		}
 		r, err := f.Open()
 		if err != nil {
 			return nil, err
 		}
-		b, err := readAll(r, maxFile)
+		b, err := readAll(r, left.bytes)
 		_ = r.Close()
+		if errors.Is(err, tool.ErrTooLarge) {
+			return nil, fmt.Errorf("%s: the pacts unpack to more than %d bytes", name, int64(maxBytes))
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+		left.bytes -= int64(len(b))
 		files[name] = b
 	}
 	return files, nil

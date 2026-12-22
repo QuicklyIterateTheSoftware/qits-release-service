@@ -212,6 +212,18 @@ func TestEachProviderIsFetched(t *testing.T) {
 	}
 }
 
+// The limit holds for all of a provider's pacts together.
+func TestPactsThatAreTooLargeTogetherFail(t *testing.T) {
+	p := newPlatform(t)
+	half := strings.Repeat("0", maxBytes/2+1)
+	p.pacts(entry(older, "1"), entry(newer, "2"))
+	p.answer(jarPath(older), 200, jar(t, "pacts/"+pactFile, half))
+	p.answer(jarPath(newer), 200, jar(t, "pacts/"+pactFile, half))
+	if code, _, errs := p.fetch(nil); code != 1 || !strings.Contains(errs, "unpack to more than") {
+		t.Fatalf("%d %s", code, errs)
+	}
+}
+
 // Whatever keeps a deployed pact from being fetched fails the fetch.
 func TestAFetchThatIsNotWholeFails(t *testing.T) {
 	large := "0"
@@ -241,7 +253,15 @@ func TestAFetchThatIsNotWholeFails(t *testing.T) {
 		"a pact that is too large": {func(p *platform) {
 			p.pacts(entry(older, "1"))
 			p.answer(jarPath(older), 200, jar(t, "pacts/"+pactFile, large))
-		}, "larger", 2},
+		}, "unpack to more than", 2},
+		"many pacts": {func(p *platform) {
+			var files []string
+			for i := range maxFiles + 1 {
+				files = append(files, fmt.Sprintf("pacts/c%d_%s.json", i, provider), "{}")
+			}
+			p.pacts(entry(older, "1"))
+			p.answer(jarPath(older), 200, jar(t, files...))
+		}, "more than 1000 files", 2},
 		"a redirect is not followed": {func(p *platform) {
 			p.answers[list] = func(w http.ResponseWriter) { w.Header().Set("Location", p.url+"/x"); w.WriteHeader(302) }
 		}, "HTTP 302", 1},
