@@ -72,31 +72,148 @@ func (b *bounded) Close() error { return b.f.Close() }
 
 // xmlBytes hands encoding/xml a file byte by byte, so it keeps no buffer
 // of its own, and bounds one tag: the decoder keeps every attribute of the
-// tag it reads, which takes far more memory than their text.
+// tag it reads, which takes far more memory than their text. It follows
+// the markup as the decoder does, so a '>' in an attribute's value ends no
+// tag, and a '<' in a comment, a CDATA section, a processing instruction or
+// a directive, which each are one piece of text, begins none.
 type xmlBytes struct {
-	r *bufio.Reader
-	// tag counts the bytes since the last '<'; -1 outside a tag, and in a
-	// comment, a directive or a CDATA section, which is one piece of text.
+	r  *bufio.Reader
+	in xmlPart
+	// last are the four bytes read last, the newest lowest, since the part
+	// began.
+	last uint32
+	// tag counts a tag's bytes.
 	tag int
+	// quote is the quote a value of a tag or a directive is in, or 0.
+	quote byte
+	// depth counts a directive's '<' that no '>' closed.
+	depth int
 }
+
+// xmlPart is where in the markup an xmlBytes is.
+type xmlPart int
+
+const (
+	inText             xmlPart = iota
+	inMarkup                   // after <
+	inTag                      // a start or an end tag
+	inInstruction              // <? to ?>
+	inBang                     // after <!
+	inDash                     // after <!-
+	inComment                  // <!-- to -->
+	inCDATA                    // <![ to ]]>
+	inDirective                // <!DOCTYPE and the like, to its >
+	inDirectiveOpen            // after a directive's own <, up to !--
+	inDirectiveComment         // a comment in a directive
+)
+
+func (x *xmlBytes) enter(p xmlPart) { x.in, x.last, x.quote = p, 0, 0 }
 
 func (x *xmlBytes) ReadByte() (byte, error) {
 	b, err := x.r.ReadByte()
-	switch {
-	case err != nil:
+	if err != nil {
 		return b, err
-	case b == '>':
-		x.tag = -1
-	case b == '<':
-		x.tag = 0
-	case x.tag == 0 && b == '!':
-		x.tag = -1
-	case x.tag >= 0:
+	}
+	x.last = x.last<<8 | uint32(b)
+	switch x.in {
+	case inText:
+		if b == '<' {
+			x.enter(inMarkup)
+		}
+	case inMarkup:
+		switch b {
+		case '?':
+			x.enter(inInstruction)
+		case '!':
+			x.enter(inBang)
+		default:
+			x.enter(inTag)
+			x.tag = 1
+		}
+	case inTag:
 		if x.tag++; x.tag > maxTag {
 			return 0, fmt.Errorf("a tag is larger than %d MB", maxTag>>20)
 		}
+		if !x.quoted(b) && b == '>' {
+			x.enter(inText)
+		}
+	case inInstruction:
+		x.endsWith("?>", inText)
+	case inBang:
+		switch b {
+		case '-':
+			x.enter(inDash)
+		case '[':
+			x.enter(inCDATA)
+		default:
+			x.enter(inDirective)
+			x.depth = 0
+		}
+	case inDash:
+		x.enter(inComment)
+	case inComment:
+		x.endsWith("-->", inText)
+	case inCDATA:
+		x.endsWith("]]>", inText)
+	case inDirective:
+		if x.depth == 0 && x.quote == 0 && b == '>' {
+			x.enter(inText)
+		} else {
+			x.directive(b)
+		}
+	case inDirectiveOpen:
+		switch x.last {
+		case '!', '!'<<8 | '-':
+		case '!'<<16 | '-'<<8 | '-':
+			x.enter(inDirectiveComment)
+		default:
+			// It was no comment, and so b is the directive's own.
+			x.enter(inDirective)
+			x.depth++
+			x.directive(b)
+		}
+	case inDirectiveComment:
+		x.endsWith("-->", inDirective)
 	}
 	return b, nil
+}
+
+// quoted follows the quotes of a tag or a directive, and says whether b is
+// one or in them.
+func (x *xmlBytes) quoted(b byte) bool {
+	switch {
+	case x.quote != 0:
+		if b == x.quote {
+			x.quote = 0
+		}
+		return true
+	case b == '"' || b == '\'':
+		x.quote = b
+		return true
+	}
+	return false
+}
+
+// directive follows one byte of a directive that does not end it.
+func (x *xmlBytes) directive(b byte) {
+	switch {
+	case x.quoted(b):
+	case b == '>':
+		x.depth--
+	case b == '<':
+		x.enter(inDirectiveOpen)
+	}
+}
+
+// endsWith goes on in next once the part's last bytes are end.
+func (x *xmlBytes) endsWith(end string, next xmlPart) {
+	n := len(end)
+	for i := range n {
+		if byte(x.last>>(8*(n-1-i))) != end[i] {
+			return
+		}
+	}
+	x.enter(next)
 }
 
 func (x *xmlBytes) Read(p []byte) (int, error) {
@@ -122,7 +239,7 @@ func readJUnit(src *source, p string) (Tests, error) {
 		return Tests{}, err
 	}
 	defer f.Close()
-	dec := xml.NewDecoder(&xmlBytes{r: bufio.NewReaderSize(f, 64<<10), tag: -1})
+	dec := xml.NewDecoder(&xmlBytes{r: bufio.NewReaderSize(f, 64<<10)})
 	notJUnit := func(err error) (Tests, error) {
 		return Tests{}, fmt.Errorf("it is not JUnit XML: %w", err)
 	}

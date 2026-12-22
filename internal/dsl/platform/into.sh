@@ -36,5 +36,7 @@ qits_into() {
 }
 qits_into_link() {
   echo "qits-release: $qits_into_at${1:-} is a link; a step that ran the repository's code may have planted it" >&2
+  # The link outlives the step, and no rerun gives the request another volume.
+  echo "qits-release: if a rerun meets this link again, move the request to a new volume on another node (qits release-request relocate --request <id>), then rerun the step" >&2
   return 2
 }

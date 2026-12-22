@@ -119,6 +119,10 @@ func TestThePrologueMakesNothingThroughALink(t *testing.T) {
 					if code != 2 || !strings.Contains(out, root+"/"+link+" is a link") || strings.Contains(out, "SCRIPT-STARTED") {
 						t.Errorf("(%d):\n%s", code, out)
 					}
+					// The link outlives a rerun: the step says what helps.
+					if !strings.Contains(out, "(qits release-request relocate --request <id>), then rerun the step") {
+						t.Errorf("no remedy is named:\n%s", out)
+					}
 					if after := entries(t, other); len(after) != len(before) {
 						t.Errorf("made in another request's directory: %v", after)
 					}

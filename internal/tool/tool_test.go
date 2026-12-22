@@ -53,7 +53,7 @@ func TestWorktreeAndReadFile(t *testing.T) {
 	if b, err := ReadFile(root, "none.txt", 3); err != nil || b != nil {
 		t.Fatalf("%q %v", b, err)
 	}
-	if _, err := ReadFile(root, "a.txt", 2); !errors.Is(err, ErrTooLarge) {
+	if _, err := ReadFile(root, "a.txt", 2); !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), "a.txt: ") || !strings.Contains(err.Error(), " bytes, at most 2)") {
 		t.Fatal(err)
 	}
 	if _, err := ReadFile(root, "dir", 2); err == nil || !strings.Contains(err.Error(), "not a file") {

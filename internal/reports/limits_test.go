@@ -1,9 +1,12 @@
 package reports
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,11 +45,16 @@ func TestALimitIsAWarning(t *testing.T) {
 		"a line no file has": {".qits-reports/go-cover-a.out", "mode: set\na.go:9000000000.1,9000000001.1 1 1\n", "past 2147483647"},
 		"source files": {".qits-reports/go-cover-a.out", many(maxSources+1, func(i int) string { return fmt.Sprintf("a%d.go:1.1,1.1 1 1\n", i) }),
 			"name more than 100000 source files"},
-		"statements":     {"coverage/coverage-final.json", `{"a":{"s":{` + strings.Repeat(`"1":1,`, 3) + numbered(maxStatements+1) + `}}}`, "names more than 200000 statements of a"},
-		"XML nesting":    {".qits-reports/go-a.xml", "<testsuite>" + strings.Repeat("<a>", 5_000_000), "nests more than 1000 elements"},
-		"one XML tag":    {".qits-reports/go-a.xml", "<testsuite " + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
-		"JSON nesting":   {"coverage/coverage-final.json", `{"a":{"b":` + strings.Repeat("[", 5_000_000), "nests more than 1000 values"},
-		"a cut XML file": {".qits-reports/go-a.xml", "<testsuite><testcase>", "unexpected EOF"},
+		"statements":                 {"coverage/coverage-final.json", `{"a":{"s":{` + strings.Repeat(`"1":1,`, 3) + numbered(maxStatements+1) + `}}}`, "names more than 200000 statements of a"},
+		"XML nesting":                {".qits-reports/go-a.xml", "<testsuite>" + strings.Repeat("<a>", 5_000_000), "nests more than 1000 elements"},
+		"one XML tag":                {".qits-reports/go-a.xml", "<testsuite " + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"a > in a value":             {".qits-reports/go-a.xml", "<testsuite b='>' " + strings.Repeat(`a=">" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"a > in a quoted \"":         {".qits-reports/go-a.xml", `<testsuite b='">' ` + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"a tag after a comment":      {".qits-reports/go-a.xml", "<!--->'<![CDATA[--><testsuite " + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"a tag after a directive":    {".qits-reports/go-a.xml", `<!DOCTYPE a [<!ENTITY b ">"> <!-- " --> <!x>]><testsuite ` + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"a tag after an instruction": {".qits-reports/go-a.xml", `<?a "?><testsuite ` + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
+		"JSON nesting":               {"coverage/coverage-final.json", `{"a":{"b":` + strings.Repeat("[", 5_000_000), "nests more than 1000 values"},
+		"a cut XML file":             {".qits-reports/go-a.xml", "<testsuite><testcase>", "unexpected EOF"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
@@ -118,6 +126,60 @@ func TestJUnitIsReadAsAStream(t *testing.T) {
 	got, err := readJUnit(src, "x")
 	if err != nil || got.Tests != 4 || got.Failed != 1 || got.Skipped != 1 || strings.Join(got.FailedTests, ",") != "c.deep" {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// Text of more than a tag's limit that holds a '<' and no '>', or quotes
+// nobody closes, is no tag: the file counts.
+func TestATagsLimitIsNotTextsLimit(t *testing.T) {
+	long := strings.Repeat("x", maxTag+1<<20)
+	for name, content := range map[string]string{
+		"CDATA":          "<testsuite><testcase><system-out><![CDATA[ 1 < 2 ]] ]> \"' < " + long + "]]]></system-out></testcase></testsuite>",
+		"a comment":      "<testsuite><!--> don't - > < " + long + "--><testcase/></testsuite>",
+		"an instruction": "<?note don't > ? < " + long + "??><testsuite><testcase/></testsuite>",
+		"a directive":    "<!DOCTYPE testsuite [ <!-- don't > --> <!ENTITY a '<'> <" + long + "> ]><testsuite><testcase/></testsuite>",
+		"text":           "<testsuite><testcase><system-out a='>'>don't \" > " + long + "</system-out></testcase></testsuite>",
+	} {
+		s, warned := collected(fstest.MapFS{".qits-reports/go-a.xml": file(content)})
+		if s.Warnings != 0 || s.TestResults == nil || s.TestResults.Tests != 1 {
+			t.Errorf("%s: %+v %.300s", name, s.TestResults, warned)
+		}
+	}
+}
+
+// xmlBytes is where the decoder is after each token, whatever the pieces
+// before it: were it elsewhere, a tag would escape its limit or text would
+// meet it.
+func TestTheMarkupIsFollowedAsTheDecoderReadsIt(t *testing.T) {
+	pieces := []string{"<", ">", "<a", "</a>", "<a>", "/>", " b=", "'", `"`, "-", "--", "<!--", "-->", "<![CDATA[", "]", "]]>", "<?a ", "?", "?>",
+		"<!", "<!D", "[", "!", "x", " ", "=", `<a b=">">`, "<a b='\"'/>", "<!-- > -->", "<!D '>' <!-- ' --> <x> >", "\x00", "&lt;"}
+	random := rand.New(rand.NewPCG(4252, 1))
+	tokens := 0
+	for range 300_000 {
+		var b strings.Builder
+		for range 1 + random.IntN(10) {
+			b.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		x := &xmlBytes{r: bufio.NewReader(strings.NewReader(b.String()))}
+		dec := xml.NewDecoder(x)
+		for {
+			token, err := dec.RawToken()
+			if err != nil {
+				break
+			}
+			tokens++
+			want := inText
+			// Text ends at the next '<', which the decoder has read then.
+			if _, text := token.(xml.CharData); text && x.in == inMarkup && b.String()[dec.InputOffset()] == '<' {
+				want = inMarkup
+			}
+			if x.in != want {
+				t.Fatalf("%q: after %T at %d it is in part %d", b.String(), token, dec.InputOffset(), x.in)
+			}
+		}
+	}
+	if tokens < 100_000 {
+		t.Fatalf("only %d tokens were read", tokens)
 	}
 }
 

@@ -129,7 +129,9 @@ request's directory. So the prologue makes the shared stores and `state`, and go
 worktree, through no link (qits-4252): `qits_into` (`platform/into.sh`) enters one directory at a
 time by its bare name, compares where it then is with where it should be, and makes the next one
 from inside it, so a directory swapped while it works leads nowhere either. A link stops the step
-with exit 2. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
+with exit 2. It stays on the volume, so a rerun may meet it again: the step's log names the remedy,
+`qits release-request relocate`, which gives the request a new volume on another node, and then a
+rerun of the step. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
 stands in the request's own `fold`. The platform's checkout replaces a link in place of its
 worktree itself. `fetch baselines`, `sign apk`, `fetch the qits CLI` and `fetch deployed pacts`
 write to the volume the same way, and replace a file's name that became a link rather than write
@@ -604,7 +606,7 @@ The check is split by what reads what:
 
 - **The gated side** is the fold: the step reads `release.yml` and the declared
   `pacts/<repository>_<provider>.json` in the worktree, through an `os.Root`, each pact at most
-  32 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
+  8 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
   step with no token, reading `QITS_WORKTREE`, `QITS_CI_REPO_NAME` and `QITS_CI_SHA`.
 - **The counterpart** is another repository, which the step cannot read: qits-release reads it
   through the githost before the step starts. B is found by name in the request's project; its
@@ -615,7 +617,9 @@ The check is split by what reads what:
   operations they name. A read the githost cannot answer keeps the step waiting.
 
 The step reads pacts of at most 8 MB each and 32 MB together (qits-4252; the largest today: 0.9 MB,
-and 3.4 MB together). Past that it warns, checks nothing, prints no report and passes.
+and 3.4 MB together). A pact past a limit fails the step, as one that cannot be read whole does: the
+refusal and the report's `failures` name the file, its size and the limit. The other pacts are still
+checked.
 
 **Drift is reported, never refused** (qits-3721). Since the parity report went live, an operation
 one side makes and the other neither makes nor excludes no longer fails the step. The step tells it

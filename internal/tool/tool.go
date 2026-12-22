@@ -117,8 +117,9 @@ func OpenWorktree(dir string) (*os.Root, error) {
 var ErrTooLarge = errors.New("the file is larger than this check reads")
 
 // ReadFile reads path of root, at most max bytes. It answers nil and no
-// error when the file is not there; a link out of root, a file over max or
-// what is no regular file, a named pipe too, is an error at once (Open).
+// error when the file is not there; a link out of root, a file over max
+// (ErrTooLarge, which names the file, its size and max) or what is no
+// regular file, a named pipe too, is an error at once (Open).
 func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
 	f, err := Open(root, path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -133,7 +134,11 @@ func ReadFile(root *os.Root, path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("%s: %w (%d bytes)", path, ErrTooLarge, max)
+		size := int64(len(b))
+		if info, err := f.Stat(); err == nil && info.Size() > size {
+			size = info.Size()
+		}
+		return nil, fmt.Errorf("%s: %w (%d bytes, at most %d)", path, ErrTooLarge, size, max)
 	}
 	return b, nil
 }
