@@ -70,9 +70,13 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		"GET /system/api/leases": reply(200, `[{"id":"l0","ownerRef":"step-1-1","state":"ENDED"},`+
 			`{"id":"l2","ownerRef":"other","state":"RUNNING"},{"id":"l1","ownerRef":"step-1-1","state":"RUNNING",`+
 			`"workKey":"rel-a-rr-1","slotType":"RELEASE"}]`),
-		"GET /system/api/leases/l1":          reply(200, exited),
-		"DELETE /system/api/leases/l1":       reply(200, exited),
-		"GET /system/api/leases/l1/log-page": reply(200, `{"leaseId":"l1","text":"2026-12-08T10:00:00Z hello\n","truncated":true,"next":"2026-12-08T10:00:00Z"}`),
+		"GET /system/api/leases/l1":    reply(200, exited),
+		"DELETE /system/api/leases/l1": reply(200, exited),
+		// What qits-system says of a lease and a volume it does not hold (qits-4385).
+		"GET /system/api/leases/gone":              reply(404, `{"code":"NO_SUCH_LEASE","message":"No lease gone"}`),
+		"DELETE /system/api/leases/gone":           reply(404, `{"code":"NO_SUCH_LEASE","message":"No lease gone"}`),
+		"DELETE /system/api/work-volumes/rel-gone": reply(404, `{"code":"NO_SUCH_WORK_VOLUME","message":"No work volume rel-gone"}`),
+		"GET /system/api/leases/l1/log-page":       reply(200, `{"leaseId":"l1","text":"2026-12-08T10:00:00Z hello\n","truncated":true,"next":"2026-12-08T10:00:00Z"}`),
 	}}
 	c := f.serve(t)
 	v, err := c.HoldVolume(ctx, "rel-a-rr-1", nil)
