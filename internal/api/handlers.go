@@ -383,7 +383,7 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 	}
 	id, err := strconv.ParseInt(r.PathValue("stepRunId"), 10, 64)
 	if err != nil {
-		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
+		return 0, nil, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", r.PathValue("stepRunId"), v.QualifiedID)
 	}
 	// after is the next of the page before, as that page answered it: a
 	// byte offset for a command's log, an RFC 3339 instant for a lease's
@@ -413,7 +413,7 @@ func (h handlers) stepLog(r *http.Request) (int, any, error) {
 	case errors.Is(err, checkout.ErrBadCursor):
 		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	case errors.Is(err, checkout.ErrNoStep):
-		return 0, nil, &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " in " + v.QualifiedID + "."}
+		return 0, nil, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", r.PathValue("stepRunId"), v.QualifiedID)
 	case errors.Is(err, checkout.ErrNoLogYet):
 		// Waiting for its lease or its container: an empty page, no error.
 		return http.StatusOK, checkout.LogPage{StepRunID: id, Next: after, Source: "LEASE"}, nil

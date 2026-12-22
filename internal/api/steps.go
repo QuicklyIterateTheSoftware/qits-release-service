@@ -51,7 +51,7 @@ func (h handlers) projectStep(r *http.Request) (int, any, error) {
 }
 
 func noStep(r *http.Request) error {
-	return &requests.Problem{Status: http.StatusNotFound, Message: "No step run " + r.PathValue("stepRunId") + " here."}
+	return requests.Missing(requests.NoSuchStepRun, "No step run %s here.", r.PathValue("stepRunId"))
 }
 
 // preparers answers the targets' release preparers and what each runs. When

@@ -184,6 +184,18 @@ type Problem struct {
 
 func (p *Problem) Error() string { return p.Message }
 
+// The codes of a 404 that says the thing asked for is not there. Callers end what they hold for it
+// on them, so a 404 for any other reason must not carry one (qits-4385).
+const (
+	NoSuchReleaseRequest = "NO_SUCH_RELEASE_REQUEST"
+	NoSuchStepRun        = "NO_SUCH_STEP_RUN"
+)
+
+// Missing is the 404 whose code names what is not there.
+func Missing(code, format string, args ...any) *Problem {
+	return &Problem{Status: http.StatusNotFound, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
 func refuse(status int, format string, args ...any) *Problem {
 	return &Problem{Status: status, Message: fmt.Sprintf(format, args...)}
 }
@@ -355,7 +367,7 @@ func resolve(ctx context.Context, q *store.Queries, repoID, ref string) (store.R
 	}
 	r, err = q.GetRequestByQualifiedID(ctx, store.GetRequestByQualifiedIDParams{RepoID: repoID, QualifiedID: ref})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return r, refuse(http.StatusNotFound, "No release request %s in repository %s.", ref, repoID)
+		return r, Missing(NoSuchReleaseRequest, "No release request %s in repository %s.", ref, repoID)
 	}
 	return r, err
 }

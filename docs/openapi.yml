@@ -2066,7 +2066,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such step run in the project
+          description: "NO_SUCH_STEP_RUN: no such step run in the project"
       tags:
         - Project Release Requests Controller
       security:
@@ -2301,7 +2301,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the project"
       tags:
         - Project Release Requests Controller
       security:
@@ -2415,7 +2415,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2453,7 +2453,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2491,7 +2491,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2572,7 +2572,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2610,7 +2610,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2648,7 +2648,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2774,7 +2774,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2896,7 +2896,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request in the repository
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2934,7 +2934,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request in the repository
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -2972,7 +2972,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request in the repository
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -3010,7 +3010,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request in the repository
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -3059,7 +3059,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request or step run
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
           description: The step ended already, or is a publish step
         "503":
@@ -3107,7 +3107,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request or step run
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
           description: Its pipeline still runs, the step is of an older move, or the request is queued or ended
       tags:
@@ -3154,7 +3154,7 @@ paths:
         "403":
           description: "Not Allowed; force with a node named by a caller that is no person (qits-4022)"
         "404":
-          description: No such request
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
         "409":
           description: STEP_RUNS, REQUEST_NOT_MOVABLE or NO_ROOM
       tags:
@@ -3215,7 +3215,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: No such request or step run
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "503":
           description: qits-system cannot be read
       tags:
@@ -3303,7 +3303,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -3385,7 +3385,7 @@ paths:
         "403":
           description: Not Allowed
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -3520,7 +3520,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
         "409":
           description: Conflict
       tags:
@@ -3654,7 +3654,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:
@@ -3698,7 +3698,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
         "409":
           description: Conflict
       tags:
@@ -3750,7 +3750,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
         "409":
           description: Conflict
       tags:
@@ -3807,7 +3807,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
       tags:
         - Release Request Controller
       security:
@@ -3857,7 +3857,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
       tags:
         - Release Request Controller
       security:
@@ -3947,7 +3947,7 @@ paths:
         "400":
           description: Bad Request
         "404":
-          description: Not Found
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
       tags:
         - Release Request Controller
       security:

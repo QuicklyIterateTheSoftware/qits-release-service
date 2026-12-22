@@ -1,3 +1,4 @@
 {
-  "message": "No release request 00000000-0000-4000-8000-000000000099 in repository 00000000-0000-4000-8000-000000000002."
+  "message": "No release request 00000000-0000-4000-8000-000000000099 in repository 00000000-0000-4000-8000-000000000002.",
+  "code": "NO_SUCH_RELEASE_REQUEST"
 }

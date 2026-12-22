@@ -302,7 +302,7 @@ func (s *Service) Get(ctx context.Context, repoID, ref string) (View, error) {
 func (s *Service) GetInProject(ctx context.Context, project, ref string) (View, error) {
 	r, err := s.queries().GetProjectRequest(ctx, store.GetProjectRequestParams{Project: project, Ref: ref})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return View{}, refuse(http.StatusNotFound, "No release request %s in project %s.", ref, project)
+		return View{}, Missing(NoSuchReleaseRequest, "No release request %s in project %s.", ref, project)
 	}
 	if err != nil {
 		return View{}, err

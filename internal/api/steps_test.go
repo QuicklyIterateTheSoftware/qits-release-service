@@ -144,3 +144,37 @@ func TestPreparersAPI(t *testing.T) {
 		t.Errorf("the desk: %d %v", code, body)
 	}
 }
+
+// A 404 that says the release request or the step run is not there has a code beside its message
+// (qits-4385); a 404 of anything else does not have those codes.
+func TestAMissingRequestOrStepRunIsNamedByItsCode(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:system")}
+	code, body := sys.do("POST", base, `{"branch":"refs/heads/ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	id := field(body, "request", "id").(string)
+	const project = "/release/api/projects/p1"
+	for _, tc := range []struct{ method, path, code, message string }{
+		{"GET", project + "/release-requests/ci-rr-99", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in project p1."},
+		{"GET", base + "/ci-rr-99", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in repository r1."},
+		{"POST", base + "/ci-rr-99/withdraw", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in repository r1."},
+		{"GET", project + "/steps/99", "NO_SUCH_STEP_RUN", "No step run 99 here."},
+		{"GET", project + "/steps/none", "NO_SUCH_STEP_RUN", "No step run none here."},
+		{"POST", base + "/" + id + "/steps/99/cancel", "NO_SUCH_STEP_RUN", "No step run 99 here."},
+		{"POST", base + "/" + id + "/steps/99/rerun", "NO_SUCH_STEP_RUN", "No step run 99 here."},
+		{"GET", base + "/" + id + "/steps/99/log", "NO_SUCH_STEP_RUN", "No step run 99 in ci-rr-1."},
+		{"GET", base + "/" + id + "/steps/none/log", "NO_SUCH_STEP_RUN", "No step run none in ci-rr-1."},
+	} {
+		code, body := sys.do(tc.method, tc.path, "")
+		if code != http.StatusNotFound || len(body) != 2 || body["code"] != tc.code || body["message"] != tc.message {
+			t.Errorf("%s %s = %d %v, want 404 %s %q", tc.method, tc.path, code, body, tc.code, tc.message)
+		}
+	}
+	if code, body := sys.do("GET", "/release/api/nothing", ""); code != http.StatusNotFound || body["code"] != nil {
+		t.Errorf("a path that is no route = %d %v, want no code", code, body)
+	}
+}
