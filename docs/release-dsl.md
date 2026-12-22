@@ -1106,24 +1106,33 @@ whose runner reports `/dev/kvm`, which the `build` user can read and write. The 
    `/opt/android-sdk`), and points `ANDROID_AVD_HOME`, `ANDROID_USER_HOME` and
    `ANDROID_EMULATOR_HOME` into it; such directories older than a day (a killed step's) are
    removed first;
-3. creates the AVD `qits` with `avdmanager create avd --package
+3. builds both APKs (`assembleDebug assembleDebugAndroidTest`) the way `build and test` runs Gradle
+   (JDK 21, no daemon, `-I "$QITS_GRADLE_INIT"`, the three `-Pqits.*` properties at `qa` and `1`),
+   with Kotlin compiled in Gradle's process, so the compiler's memory is gone before the emulator
+   starts;
+4. creates the AVD `qits` with `avdmanager create avd --package
    'system-images;android-37.0;google_apis;x86_64'` (ci-slot's image, on JDK 21);
-4. starts `$ANDROID_HOME/emulator/emulator -avd qits -port 5554 -memory 2048 -no-window -no-audio
-   -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on` in the background, logging to
-   a file in that directory (`ANDROID_SERIAL=emulator-5554`);
-5. waits, 300 s at most, for `adb wait-for-device` and then `getprop sys.boot_completed` = 1, and
+5. starts `$ANDROID_HOME/emulator/emulator -avd qits -port 5554 -memory 2048 -lowram -no-window
+   -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on` in the background,
+   logging to a file in that directory (`ANDROID_SERIAL=emulator-5554`); without `-lowram` the
+   emulator raises `-memory` to its own minimum for the API level;
+6. waits, 300 s at most, for `adb wait-for-device` and then `getprop sys.boot_completed` = 1, and
    fails with the emulator log's tail when it does not boot or exits;
-6. runs `connectedDebugAndroidTest` the way `build and test` runs Gradle (JDK 21, no daemon,
-   `-I "$QITS_GRADLE_INIT"`, the three `-Pqits.*` properties at `qa` and `1`), then copies every
-   XML under `app/build/outputs/androidTest-results/connected/` to
+7. removes the results and copied reports of an earlier run, and runs `connectedDebugAndroidTest`
+   with a 1 GB Gradle heap. The log says the guest's `MemTotal` and, after the boot and after the
+   tests, which processes hold 50 MB or more;
+8. copies every `TEST-*.xml` under `app/build/outputs/androidTest-results/connected/` to
    `target/surefire-reports/TEST-connectedDebugAndroidTest-<n>.xml`, where `submit reports`
    collects it with the unit tests', also when Gradle failed;
-7. on any exit, in a trap: `adb emu kill`, then the emulator's process (killed after 10 s),
-   `adb kill-server`, and the directory. The trap replaces the prologue's, so it also removes
-   `QITS_STEP_TMP`.
+9. fails when the emulator died before the tests ended, when Gradle failed, or when no instrumented
+   test ran (none exist, or all were filtered or skipped, qits-4376);
+10. on any exit, in a trap: `adb emu kill`, then the emulator's process (killed after 20 s),
+    `adb kill-server`, and the directory. The trap replaces the prologue's, so it also removes
+    `QITS_STEP_TMP`.
 
 The app brings its instrumented tests (`app/src/androidTest`, a `testInstrumentationRunner`, the
-androidTest dependencies); the archetype brings no test code.
+androidTest dependencies); the archetype brings no test code. An app that has none leaves `kvm` out
+of `requires:`. qits-landing-kotlinapp's step peaked at 3834 MB (qits-4376).
 
 ## Image builds
 
