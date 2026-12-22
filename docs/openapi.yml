@@ -3448,7 +3448,7 @@ paths:
       x-qits-action:
         version: 1
         command: release-request builds
-        summary: "Show a release request's history by fold: every commit the request folded onto, the current fold first and the earlier ones newest first. A row per fold: its commit, when it folded, its build verdict, its release (version and stage), its phases (QA, PUBLISH and DEPLOY as they stand or ended at that fold) and how many build attempts it had. Under it, each fold's build attempts: one per move of a worktree, with its steps counted by state and the first one that did not succeed."
+        summary: "Show a release request's history by fold: every commit the request folded onto, the current one first and the earlier ones newest first, each with its build verdict, its release and its build attempts."
         notes:
           - "The request's own read shows the current fold alone; this is where the earlier folds stay readable, such as the fold whose release failed before main moved (qits-3929)."
           - "Without --request it takes the repository's one open request. -o json prints the service's answer, every step of every attempt included."
@@ -3566,7 +3566,7 @@ paths:
           - "qits release-request --project qits cancel-step 104 --reason \"superseded by a fix\""
         args:
           project: {required: true, completes: "projects list"}
-          repoId: {fixed: "-"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
           requestId: {fixed: "-"}
           stepRunId: {position: 1, label: "step id", completes: "release-request steps"}
           body.reason: {}
@@ -3647,7 +3647,7 @@ paths:
           - "qits release-request --project qits rerun-step 104"
         args:
           project: {required: true, completes: "projects list"}
-          repoId: {fixed: "-"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
           requestId: {fixed: "-"}
           stepRunId: {position: 1, label: "step id", completes: "release-request steps"}
         output:

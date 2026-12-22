@@ -209,6 +209,12 @@
         },
         {
           "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "\u003c1\u003e"
           ],
           "type": "integer",
@@ -872,6 +878,12 @@
           ],
           "type": "string",
           "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
         },
         {
           "names": [
