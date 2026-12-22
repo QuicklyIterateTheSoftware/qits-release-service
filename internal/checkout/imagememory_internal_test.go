@@ -53,8 +53,16 @@ func TestAReleaseImageLearnsFromItsOwnBuildsElseItsBuildSteps(t *testing.T) {
 		{"its build step's peaks", nil, [][]store.ListStepMemoryRow{peaks(2000, 1080, 1100, 1050)}, 1408},
 		{"the step that learned the most", nil,
 			[][]store.ListStepMemoryRow{peaks(2000, 600), nil, peaks(2000, 1100), peaks(2000, 900)}, 1408},
-		{"its own builds before its steps", peaks(10000, 700),
-			[][]store.ListStepMemoryRow{peaks(2000, 1100)}, 960},
+		{"its own builds where they need more than its steps", peaks(10000, 1500),
+			[][]store.ListStepMemoryRow{peaks(2000, 1100)}, 1920},
+		{"its own builds alone, for one that pushes nothing", peaks(10000, 700), nil, 960},
+		// qrels-rr-250: its releases learned 448 MB, which only peaks of at
+		// most 192 MB teach (the peaks here stand for them; the log of a
+		// release image's build is not kept), and it was killed at that. Its
+		// build image step's peaks are recorded: steps 187248 back to 180658.
+		{"cached builds of its own never ask less than its build step (qits-4369)",
+			peaks(448, 180, 185, 170, 190, 175, 180, 188, 172, 181, 179),
+			[][]store.ListStepMemoryRow{peaks(960, 596, 688, 593, 787, 583, 592, 626, 765, 766, 472)}, 1088},
 		{"its own run out of memory raises its step's figure", []store.ListStepMemoryRow{oom},
 			[][]store.ListStepMemoryRow{peaks(2000, 1100)}, 2240},
 		{"never more than it declares", nil, [][]store.ListStepMemoryRow{peaks(20000, 15000)}, 10000},

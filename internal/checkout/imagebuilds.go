@@ -1240,7 +1240,10 @@ func imageMemoryStep(b ImageBuild) string {
 // for, when it declares declared MB: what its own newest builds learned
 // (Learned). Until one of them was measured, it learns from the release's
 // build-phase buildkit steps, which build the same Dockerfile in the fold
-// (build image, build daemon): the one that learned the most. Its own
+// (build image, build daemon): the one that learned the most. The build
+// that pushes the image never asks less than that step does (qits-4369):
+// its own builds reuse the fold's layers and measure next to nothing, and
+// one that found them gone, and compiled, was killed at that. Its own
 // builds that ran out of memory count first, so one raises the figure
 // either way. With no history at all it asks declared.
 func (s *Service) imageSized(ctx context.Context, r store.ReleaseRequest, sha string, b ImageBuild, declared int) (int, error) {
@@ -1251,7 +1254,7 @@ func (s *Service) imageSized(ctx context.Context, r store.ReleaseRequest, sha st
 		return 0, err
 	}
 	var steps [][]store.ListStepMemoryRow
-	if measured(own) < LearnMinRuns && sha != "" {
+	if (measured(own) < LearnMinRuns || b.pushes()) && sha != "" {
 		if plan, err := s.planOf(ctx, r, sha); err == nil {
 			for _, st := range imageBuildSteps(plan) {
 				h, err := q.ListStepMemory(ctx, store.ListStepMemoryParams{RepoID: r.RepoID, Phase: string(st.Phase),
@@ -1267,12 +1270,10 @@ func (s *Service) imageSized(ctx context.Context, r store.ReleaseRequest, sha st
 }
 
 // learnedImage is what an image build that declares declared MB asks, from
-// its own history and, while that measured fewer than LearnMinRuns builds,
-// the history of the step among steps that learned the most (imageSized).
+// its own history and the history of the step among steps that learned the
+// most (imageSized): the larger figure of the two or, while its own measured
+// fewer than LearnMinRuns builds, what both teach together.
 func learnedImage(declared int, own []store.ListStepMemoryRow, steps [][]store.ListStepMemoryRow) int {
-	if measured(own) >= LearnMinRuns {
-		return Learned(declared, own)
-	}
 	var best []store.ListStepMemoryRow
 	most := -1
 	for _, h := range steps {
@@ -1282,6 +1283,9 @@ func learnedImage(declared int, own []store.ListStepMemoryRow, steps [][]store.L
 		if mb := Learned(declared, h); mb > most {
 			best, most = h, mb
 		}
+	}
+	if measured(own) >= LearnMinRuns {
+		return max(Learned(declared, own), most)
 	}
 	return Learned(declared, append(slices.Clone(own), best...))
 }
@@ -1329,7 +1333,7 @@ type imageMeasurer interface {
 // b asks now ran again at its declared figure after it ran out of memory:
 // it is no sample (qits-4007: it shows what that figure gives), but its
 // peak is recorded as a raise (qits-4034), which lifts what the image asks
-// for its next LearnRaiseRuns builds to that peak plus the margin.
+// for its next LearnWindow builds to that peak plus the margin.
 func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
 	m, ok := sb.System.(imageMeasurer)
 	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || *l.ExitCode == OwnBuildUnavailable {

@@ -36,8 +36,8 @@ func TestLearnedIsThePeakPlusAMarginCappedByTheDeclaredFigure(t *testing.T) {
 		{"never more than declared", 6000, rows(5500, 5000, 5200), 6000},
 		{"only the newest ten count", 6000,
 			append(rows(500, 500, 500, 500, 500, 500, 500, 500, 500, 500), rows(5000)...), 768},
-		{"a full window leaves out its one highest peak", 6000,
-			rows(500, 500, 500, 5000, 500, 500, 500, 500, 500, 500), 768},
+		{"one heavy run in a full window counts (qits-4369)", 6000,
+			rows(500, 500, 500, 500, 500, 500, 500, 500, 500, 3000), 3776},
 		{"a declared 0 stays 0", 0, rows(500, 500, 500), 0},
 	}
 	for _, c := range cases {
@@ -130,22 +130,55 @@ func TestARunAgainAtTheDeclaredFigureRaisesTheFigureToItsPeak(t *testing.T) {
 	if got := checkout.Learned(9000, history); got != 9000 {
 		t.Fatalf("never more than declared: %d", got)
 	}
-	// Older than LearnRaiseRuns newer runs, it raises nothing.
-	before := checkout.Learned(10000, ordinary)
+	// It is remembered as long as any run (qits-4369), then raises nothing.
 	aged := append([]store.ListStepMemoryRow{raisedAt(7900, 10000)}, ordinary...)
-	for range checkout.LearnRaiseRuns {
+	for n := range checkout.LearnWindow {
+		if got := checkout.Learned(10000, aged); got != 9920 {
+			t.Fatalf("%d runs after the raise it asks %d, want 9920", n, got)
+		}
 		aged = append(rows(900), aged...)
 	}
-	if got, want := checkout.Learned(10000, aged), checkout.Learned(10000, append(rows(900, 900, 900, 900, 900), ordinary...)); got != want || got > before {
-		t.Fatalf("a raise %d runs old still raises the figure: %d, want %d", checkout.LearnRaiseRuns, got, want)
+	if got := checkout.Learned(10000, aged); got != 1216 {
+		t.Fatalf("a raise %d runs old still raises the figure: %d, want 1216", checkout.LearnWindow, got)
 	}
-	// At any age it is no percentile sample: a step with only a raise knows no peak.
+	// It is no run of its own: a step with only a raise knows no peak.
 	if got := checkout.Learned(10000, []store.ListStepMemoryRow{raisedAt(7900, 10000)}); got != 10000 {
 		t.Fatalf("a step that only has a raise asks what it declares: %d", got)
 	}
-	older := append(rows(500, 500, 500, 500, 500), raisedAt(7900, 10000))
-	if got, want := checkout.Learned(10000, older), checkout.Learned(10000, rows(500, 500, 500, 500, 500)); got != want {
-		t.Fatalf("an old raise counted as a sample: %d, want %d", got, want)
+}
+
+// qits-4369: the peaks "build cli-tapes" of qits-platform-access-monorepo
+// recorded before qplam-rr-87 (steps 171119 to 179694, newest first; every
+// run compiled the native image). Only step 175813 ran alone in its
+// container; the others were measured beside another command, without the
+// 2.5 GiB of native-image. One heavy run in ten was left out: the next asked
+// 832 MB, and step 188215 was killed under that.
+func TestTheHistoryOfCliTapesAsksWhatItsHeavyRunNeeds(t *testing.T) {
+	recorded := rows(545, 425, 544, 3536, 504, 521, 550, 314, 301, 331)
+	if got := checkout.Learned(10000, recorded); got != 4480 {
+		t.Fatalf("its 3536 MB run and a quarter more is 4480 MB: %d", got)
+	}
+	// Ten runs that were alone in their container, as every run is measured
+	// now (TestAChildWithAnEnvironmentOfItsOwnIsItsCommands).
+	if got := checkout.Learned(10000, rows(3584, 3486, 3700, 3536, 3679, 3626, 3746, 3751, 3781, 3775)); got != 4736 {
+		t.Fatalf("%d", got)
+	}
+	// After the kill, its raise holds the figure while light runs follow.
+	after := append([]store.ListStepMemoryRow{raisedAt(3568, 10000), killedAt(832)}, rows(313, 343, 559, 567, 545)...)
+	for range checkout.LearnWindow - 1 {
+		after = append(rows(313), after...)
+	}
+	if got := checkout.Learned(10000, after); got != 4480 {
+		t.Fatalf("nine light runs after the kill it asks 4480 MB: %d", got)
+	}
+}
+
+// qits-4369: a step whose runs are steady keeps its low figure: the peaks
+// of qits-release-service's "build image" (steps 182399 to 188403, newest
+// first), declared at 4000 MB.
+func TestASteadyStepKeepsItsLowFigure(t *testing.T) {
+	if got := checkout.Learned(4000, rows(588, 596, 688, 593, 787, 583, 592, 626, 765, 766)); got != 1088 {
+		t.Fatalf("its 787 MB peak and 256 MB more is 1088 MB: %d", got)
 	}
 }
 
@@ -242,7 +275,7 @@ func TestALimitBoundStepProbesBelowItsLimit(t *testing.T) {
 	// is not capped by it.
 	newer := append([]store.ListStepMemoryRow{{PeakMb: 3000, LimitMb: 6000}, probeAt(4700, 4800, false)}, limitBound()[:8]...)
 	if got, _ := checkout.LearnedWith(6000, newer, true); got != 4800 {
-		t.Fatalf("p90 of a 3840 MB sample and capped 4800 MB ones: %d", got)
+		t.Fatalf("the most of a 3840 MB sample and capped 4800 MB ones: %d", got)
 	}
 }
 
@@ -258,13 +291,14 @@ func TestAKilledProbeIsNotProbedAgainWithinTheWindow(t *testing.T) {
 		h = append(h, raisedAt(5967, 6000), probeAt(4800, 4800, true))
 		return append(h, limitBound()...)[:checkout.LearnWindow]
 	}
-	for n := range checkout.LearnWindow - 1 {
+	// Its raise, one command newer, holds the figure one command longer.
+	for n := range checkout.LearnWindow {
 		if got, probing := checkout.LearnedWith(6000, after(n), true); got != 6000 || probing {
 			t.Fatalf("%d commands after the killed probe it asks 6000 MB, no probe: %d %v", n, got, probing)
 		}
 	}
-	if got, probing := checkout.LearnedWith(6000, after(checkout.LearnWindow-1), true); got != 4800 || !probing {
-		t.Fatalf("once the killed probe left the window it probes again: %d %v", got, probing)
+	if got, probing := checkout.LearnedWith(6000, after(checkout.LearnWindow), true); got != 4800 || !probing {
+		t.Fatalf("once the killed probe and its raise left the window it probes again: %d %v", got, probing)
 	}
 }
 
@@ -332,9 +366,9 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	}
 }
 
-// fakeProc writes a /proc entry for pid: its environment and its resident
-// pages.
-const fakeProc = `p() { mkdir -p "$QITS_MEMORY_PROC/$1"; printf 'HOME=/x\0%s\0' "$2" > "$QITS_MEMORY_PROC/$1/environ"; echo "9 $3 0" > "$QITS_MEMORY_PROC/$1/statm"; }
+// fakeProc writes a /proc entry for pid: its environment, its resident
+// pages and its parent (none when not given).
+const fakeProc = `p() { mkdir -p "$QITS_MEMORY_PROC/$1"; printf 'HOME=/x\0%s\0' "$2" > "$QITS_MEMORY_PROC/$1/environ"; echo "$1 (a (b) c) S ${4:-0} 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 9999 $3 0 0" > "$QITS_MEMORY_PROC/$1/stat"; }
 `
 
 // qits-4007: two commands at once in one container each learned the whole
@@ -368,6 +402,44 @@ func TestAMeasuredCommandBesideAnotherLearnsItsShareOfTheContainer(t *testing.T)
 	}
 	if got := run(mine + "p 1 PATH=/bin 5000\n" + grow); got != 2500 {
 		t.Fatalf("alone it learns the whole container's 2500 MiB: %d", got)
+	}
+	// qits-4369: a process that carries no tag is its parent's command's. A
+	// native-image build in a BuildKit RUN step (pid 12, started by runc 11
+	// with an environment of its own) counts for the build, and no longer
+	// for the command beside it.
+	if got := run(mine + "p 12 PATH=/bin 2700 11\np 13 PATH=/bin 100 12\n" + other + grow); got < 1935 || got > 1940 {
+		t.Fatalf("a build's RUN step is its own: 3100 of 4000 pages is 1937 MiB, not %d", got)
+	}
+	if got := run(mine + other + "p 21 PATH=/bin 2800 20\n" + grow); got < 186 || got > 189 {
+		t.Fatalf("beside another command's RUN step it holds 300 of 4000 pages, 187 MiB, not %d", got)
+	}
+	// One of no command counts for each of them: never too little.
+	if got := run(mine + other + "p 1 PATH=/bin 300\n" + grow); got != 1000 {
+		t.Fatalf("a process of no command counts too: 600 of 1500 pages is 1000 MiB, not %d", got)
+	}
+}
+
+// qits-4369: with the real /proc, a child started with an empty environment
+// (as BuildKit starts a RUN step) is its command's: the command holds nearly
+// the whole container beside another that only sleeps.
+func TestAChildWithAnEnvironmentOfItsOwnIsItsCommands(t *testing.T) {
+	cg := fakeCgroup(t)
+	proc := t.TempDir()
+	// Only the test's own processes, whatever else runs on the machine; the
+	// container grows once both commands run.
+	script := "ln -s /proc/$$ \"$QITS_MEMORY_PROC/$$\"\n" +
+		`env -i bash -c 'x=$(head -c 100000000 /dev/zero | tr "\0" a); sleep 2; :' & h=$!` + "\n" +
+		"ln -s /proc/$h \"$QITS_MEMORY_PROC/$h\"\n" +
+		checkout.MemoryTagEnv + "=0123456789ABCDEF sleep 4 & o=$!\n" +
+		"ln -s /proc/$o \"$QITS_MEMORY_PROC/$o\"\necho 2726297600 > \"$QITS_MEMORY_CGROUP/memory.current\"\nwait $h\n"
+	cmd := exec.Command("bash", "-c", checkout.Measured(script))
+	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+proc)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if mb, ok := checkout.PeakOf(string(out)); !ok || mb < 2200 {
+		t.Fatalf("its child holds 100 MB and more, the other command next to none, yet it learned %d of the container's 2500 MB: %s", mb, out)
 	}
 }
 
