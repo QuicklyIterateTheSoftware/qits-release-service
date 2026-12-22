@@ -86,19 +86,31 @@ func Worktree(getenv func(string) string, stderr io.Writer) (root *os.Root, code
 		fmt.Fprintln(stderr, "qits-release: QITS_WORKTREE is not a worktree of the volume")
 		return nil, 2
 	}
-	m := worktreeRule.FindStringSubmatch(dir)
-	vol, err := os.OpenRoot(m[1])
+	root, err := OpenWorktree(dir)
 	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the volume cannot be opened:", err)
-		return nil, 1
-	}
-	defer vol.Close()
-	root, err = vol.OpenRoot(m[2])
-	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the worktree cannot be opened:", err)
+		fmt.Fprintln(stderr, "qits-release:", err)
 		return nil, 1
 	}
 	return root, 0
+}
+
+// OpenWorktree opens the worktree dir of the volume from the volume's root
+// (Worktree).
+func OpenWorktree(dir string) (*os.Root, error) {
+	if !IsWorktree(dir) {
+		return nil, fmt.Errorf("%s is not a worktree of the volume", dir)
+	}
+	m := worktreeRule.FindStringSubmatch(dir)
+	vol, err := os.OpenRoot(m[1])
+	if err != nil {
+		return nil, fmt.Errorf("the volume cannot be opened: %w", err)
+	}
+	defer vol.Close()
+	root, err := vol.OpenRoot(m[2])
+	if err != nil {
+		return nil, fmt.Errorf("the worktree cannot be opened: %w", err)
+	}
+	return root, nil
 }
 
 // ErrTooLarge is a file over the size a tool reads.

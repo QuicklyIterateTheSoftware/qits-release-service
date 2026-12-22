@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The stage of the publish step that reads the volume (feature qits-3378).
@@ -91,7 +93,10 @@ func stage(r *repo, rules Rules, wt, base, baselineDir string) (Summary, error) 
 	if err != nil {
 		return summary, err
 	}
-	root, err := os.OpenRoot(wt)
+	// From the volume's root: this runs in the target's preparer, which
+	// shows every request's directory, and a link the repository's code put
+	// on the way to the worktree would lead into another's (qits-4252).
+	root, err := tool.OpenWorktree(wt)
 	if err != nil {
 		return summary, err
 	}

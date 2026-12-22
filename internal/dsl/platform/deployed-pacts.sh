@@ -91,7 +91,7 @@ rm -rf -- "$work/qits" "$work/home"
 qits_drop_token
 
 # --- 2. Without the token: check what the CLI wrote, then copy it to the volume. ---
-stage2=$(declare -f qits_refuse)'
+stage2=$(declare -f qits_refuse qits_into qits_into_link)'
 max_files=1000
 max_bytes=33554432
 files=0
@@ -133,13 +133,12 @@ done <<EOF
 $entries
 EOF
 done
-for d in "$volume" "$volume/state" "$volume/state/deployed-pacts"; do
-  [ -L "$d" ] && qits_refuse "$d is a link; a step that ran the repository'"'"'s code may have planted it"
-done
-mkdir -p -- "$volume/state/deployed-pacts"
-dest=$volume/state/deployed-pacts/$sha
-rm -rf -- "$dest"
-mkdir -- "$dest" || qits_refuse "$dest cannot be made anew"
+# From inside each directory, which no link planted meanwhile moves (qits_into, qits-4252).
+pacts=state/deployed-pacts/$sha
+dest=$volume/$pacts
+qits_into "$volume" state/deployed-pacts make || qits_refuse "$volume/state/deployed-pacts cannot take the pacts"
+rm -rf -- "./$sha"
+mkdir -- "./$sha" || qits_refuse "$dest cannot be made anew"
 # A consumer version may hold pacts for two of the names: its directory is made once.
 for repo in $providers; do
 out=$work/out/$repo
@@ -148,11 +147,11 @@ while IFS= read -r entry; do
   [ -n "$entry" ] || continue
   p=${entry#./}
   if [ -d "$out/$p" ]; then
-    if [ ! -d "$dest/$p" ] || [ -L "$dest/$p" ]; then
-      mkdir -- "$dest/$p" || qits_refuse "$dest/$p cannot be made"
-    fi
+    qits_into "$volume" "$pacts/$p" make || qits_refuse "$dest/$p cannot be made"
   else
-    cp -- "$out/$p" "$dest/$p" || qits_refuse "$p cannot be copied to the volume"
+    qits_into "$volume" "$pacts/${p%/*}" || qits_refuse "$dest/${p%/*} cannot be written"
+    # A name that is a link by now is replaced, never followed.
+    cp -T --remove-destination -- "$out/$p" "./${p##*/}" || qits_refuse "$p cannot be copied to the volume"
   fi
 done <<EOF
 $entries

@@ -499,6 +499,41 @@ var borrowedPrologue = "if [ -z \"${QITS_NODE_GIT_MIRROR:-}\" ] && [ -f \"$" + R
 	"  done < \"$" + RootEnv + "/git/objects/info/alternates\"\n" +
 	"fi\n"
 
+// storesPrologue makes the volume's shared stores and its state, through no
+// link (qits-4252): the volume is written by steps that run the
+// repository's code, and in the preparer a link there would make the
+// directories in another request's volume.
+var storesPrologue = "[ -d \"$" + RootEnv + "\" ] || mkdir -p -- \"$" + RootEnv + "\"\n" +
+	"(\n  for qits_store in" + func() string {
+	var b strings.Builder
+	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", CacheDir + "/gradle", StateDir} {
+		b.WriteString(" " + strings.TrimPrefix(dir, VolumeRoot+"/"))
+	}
+	return b.String()
+}() + "; do\n    qits_into \"$" + RootEnv + "\" \"$qits_store\" store || exit\n  done\n) || exit\n"
+
+// worktreePrologue goes into the step's worktree, made where it is not
+// there, through no link (qits-4252) but one: rel/<version>, the name a
+// release's stage and publish steps know its fold's directory by, which
+// platform/release-move.sh links to ../fold. The step then stands in the
+// fold's directory itself. The platform's checkout replaces a link in place
+// of its worktree, and a release's move refuses it, each by itself, so those
+// two start at the volume's root then.
+func worktreePrologue(s PlanStep) string {
+	text := "qits_worktree=${QITS_WORKTREE#\"$" + RootEnv + "\"/}\n" +
+		"case \"$qits_worktree\" in\n" +
+		"  rel/*) [ ! -L \"$QITS_WORKTREE\" ] || [ \"$(readlink -- \"$QITS_WORKTREE\")\" != ../fold ] || qits_worktree=fold ;;\n" +
+		"esac\n"
+	into := "qits_into \"$" + RootEnv + "\" \"$qits_worktree\" make || {\n" +
+		"  qits_status=$?\n" +
+		"  [ \"$qits_status\" -ne 2 ] || echo \"qits-release: the worktree is reached through a link; this step does not run in it\" >&2\n" +
+		"  exit \"$qits_status\"\n}\n"
+	if IsCheckout(string(s.Phase), s.Name, string(s.Owner)) {
+		return text + "if [ -L \"$QITS_WORKTREE\" ]; then\n  cd -- \"$" + RootEnv + "\"\nelse\n" + into + "fi\n"
+	}
+	return text + into
+}
+
 // Render is the shell text a container runs for a step (the runner's
 // QITS_RELEASE_STEP): the platform's prologue, then the step's script. A
 // builtin has none.
@@ -530,11 +565,9 @@ func Render(s PlanStep) string {
 	b.WriteString(registryPrologue)
 	b.WriteString(platformScript("retry.sh"))
 	b.WriteString(platformScript("token.sh"))
-	b.WriteString("mkdir -p \"$HOME\"")
-	for _, dir := range []string{CacheDir + "/m2/repository", CacheDir + "/npm", CacheDir + "/pnpm", CacheDir + "/go/mod", CacheDir + "/go/build", CacheDir + "/xdg", CacheDir + "/gradle", StateDir} {
-		b.WriteString(" \"" + Shell(dir) + "\"")
-	}
-	b.WriteString("\n")
+	b.WriteString(platformScript("into.sh"))
+	b.WriteString("mkdir -p \"$HOME\"\n")
+	b.WriteString(storesPrologue)
 	if GitCredential(s) {
 		b.WriteString(gitCredentialPrologue)
 	}
@@ -546,8 +579,7 @@ func Render(s PlanStep) string {
 		b.WriteString("done\n")
 		b.WriteString("echo \"qits-release: stores$stores\" >&2 || true\n")
 	}
-	b.WriteString("mkdir -p \"$QITS_WORKTREE\"\n")
-	b.WriteString("cd \"$QITS_WORKTREE\"\n")
+	b.WriteString(worktreePrologue(s))
 	if s.QitsCli {
 		b.WriteString(": \"${QITS_ARTIFACTS_CLI_VERSION:?this step needs the qits CLI, and no version is pinned}\"\n")
 		b.WriteString("export PATH=\"" + Shell(CliDir) + "/$QITS_ARTIFACTS_CLI_VERSION:$PATH\"\n")

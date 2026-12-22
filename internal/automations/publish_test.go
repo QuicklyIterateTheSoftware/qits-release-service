@@ -781,3 +781,21 @@ func TestThePublishReadsTheTokenFromItsFile(t *testing.T) {
 		t.Fatalf("%d %s", code, f.stderr.String())
 	}
 }
+
+// qits-4252: the stage opens its worktree from the volume's root. With auto/
+// swapped for a link to another request's directory, which the preparer
+// shows, it reads nothing there: that request's files never reach a commit.
+func TestTheStageReadsNoOtherRequestsWorktree(t *testing.T) {
+	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "a\n")
+	other := t.TempDir()
+	if err := os.Rename(filepath.Join(f.volume, "auto"), filepath.Join(other, "auto")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(other, "auto/entity-diagram-abc/docs/database/theirs.md", "another request's\n")
+	if err := os.Symlink(filepath.Join(other, "auto"), filepath.Join(f.volume, "auto")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "the worktree cannot be opened") {
+		t.Fatalf("%d\n%s\n%s", code, f.stdout.String(), f.stderr.String())
+	}
+}

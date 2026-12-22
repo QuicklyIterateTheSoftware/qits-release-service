@@ -124,6 +124,17 @@ step keeps its files there (the git credential helper, the Maven settings, its l
 a fixed `/tmp` path. The prologue also removes step directories older than a day, which a step
 that ends with `exec` or is killed leaves behind.
 
+The volume is written by steps that run the repository's code, and the preparer shows every
+request's directory. So the prologue makes the shared stores and `state`, and goes into the
+worktree, through no link (qits-4252): `qits_into` (`platform/into.sh`) enters one directory at a
+time by its bare name, compares where it then is with where it should be, and makes the next one
+from inside it, so a directory swapped while it works leads nowhere either. A link stops the step
+with exit 2. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
+stands in the request's own `fold`. The platform's checkout replaces a link in place of its
+worktree itself. `fetch baselines`, `sign apk`, `fetch the qits CLI` and `fetch deployed pacts`
+write to the volume the same way, and replace a file's name that became a link rather than write
+through it.
+
 ## The git credential
 
 git authenticates with the step's `QITS_TOKEN` through a credential helper the prologue writes
@@ -341,8 +352,8 @@ written only by the platform's code, so the place follows who writes it (qits-35
   decision (a) on qits-3601): `fetch baselines` and `publish artifacts` (a token) and `sign apk`
   (the Android key), and the push of each release image (qits-4259, its push token; see "Where an
   image builds and who pushes it" under "Image builds"). They read the repository's output on the
-  volume as data and refuse a link out of the request's directory: the preparer shows every
-  request's directory and holds other requests' secret files.
+  volume as data and refuse a link out of the request's directory (the prologue too, see "The
+  volume"): the preparer shows every request's directory and holds other requests' secret files.
 - **CONTAINER**: the request's own container, which mounts the store read-only
   (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
   or npm install), then build, test, the reports, publish and the automations' runs. A step there
@@ -1014,7 +1025,7 @@ JVM), so the preparer grows for it. A repository step can not take its name.
   `$ANDROID_HOME` (else `PATH`): it decodes the keystore beside its secret file (0600, a
   directory of its own on the tmpfs, never the worktree), then for each APK, refusing a path that
   leaves the worktree, a worktree reached through a link, and a path that is a link or lies in
-  one (checked again right before the signed APK is written back): `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
+  one (it reads and writes from inside the APK's directory, and signs a copy of its own): `zipalign -p -f 4`, then `apksigner sign --ks <file> --ks-type
   PKCS12 --ks-pass file:<file> --ks-key-alias qits-release
   --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false`, then `apksigner
   verify --verbose --print-certs`. The signed APK must verify with schemes v2 and v3 and its
