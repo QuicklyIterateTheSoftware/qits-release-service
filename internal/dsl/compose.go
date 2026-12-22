@@ -175,7 +175,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		}
 		return Plan{}, &Error{Source: source, Msg: "the plan has no build step; name an archetype in release.yml or declare build: steps here"}
 	}
-	needCli := in.needsCli(plan.Archetype)
+	needCli := false
 	for _, phase := range Phases {
 		for _, s := range declared[phase] {
 			needCli = needCli || s.QitsCli
@@ -219,10 +219,6 @@ func (in Inputs) provides(need []string) bool {
 		}
 	}
 	return true
-}
-
-func (in Inputs) needsCli(archetype string) bool {
-	return slices.Contains(CoverageArchetypes, archetype)
 }
 
 func resolve(phase Phase, s Step, d Defaults, owner Owner, source string) PlanStep {

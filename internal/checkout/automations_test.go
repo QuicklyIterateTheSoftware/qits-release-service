@@ -286,7 +286,7 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
 	f.fold(r, requests.Folded, nil)
-	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-diagram", f.mergedSha(r.ID)); err != nil {
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "screenshot-baselines", f.mergedSha(r.ID)); err != nil {
 		t.Fatal(err)
 	}
 	f.pass()
@@ -297,7 +297,7 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 			names = append(names, s.Phase+"/"+s.Step)
 		}
 	}
-	for _, want := range []string{"dependencies/" + dsl.CliStep().Name, "automation/run entity-diagram", "automation/publish entity-diagram"} {
+	for _, want := range []string{"dependencies/" + dsl.CliStep().Name, "automation/run screenshot-baselines", "automation/publish screenshot-baselines"} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("%s not in %v", want, names)
 		}
@@ -369,7 +369,7 @@ func TestTheQitsCliStepHasAToken(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
 	f.fold(r, requests.Folded, nil)
-	if _, err := f.s.RunAutomation(f.ctx, r.ID, "entity-diagram", f.mergedSha(r.ID)); err != nil {
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, "screenshot-baselines", f.mergedSha(r.ID)); err != nil {
 		t.Fatal(err)
 	}
 	f.pass()
@@ -403,7 +403,7 @@ func TestTheQitsCliStepHasAToken(t *testing.T) {
 	}
 	f.sys.set(*s.LeaseID, system.Exited, code(0), false)
 	f.pass()
-	run := f.step(r.ID, checkout.KindAutomation, "run entity-diagram")
+	run := f.step(r.ID, checkout.KindAutomation, "run screenshot-baselines")
 	for _, l := range f.sys.leaseList() {
 		if l.OwnerRef == "step-"+itoa(run.ID)+"-1" {
 			next = l

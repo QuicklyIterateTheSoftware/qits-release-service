@@ -260,11 +260,11 @@ const (
 // Each kind's applicability is read from the fold's files: Java's rules.
 func TestEachKindAppliesByTheFoldsFiles(t *testing.T) {
 	w := newWorld(t)
-	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""})
+	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "", "docs/database/a.md": diagramMarker + " -->"})
 	got := w.states(sha1Fold)
 	want := map[string]string{
 		"estate-pins": NotApplicable, "dependency-bump": NotApplicable, "screenshot-baselines": NotApplicable,
-		"cli-tapes": Running, "entity-diagram": Running, "entity-exposure": Running,
+		"cli-tapes": Running, "entity-diagram": NotApplicable, "entity-exposure": Running,
 		"golden-recordings-maven": Running, "golden-recordings-npm": NotApplicable, "pacts-go": NotApplicable,
 	}
 	for k, v := range want {
@@ -325,7 +325,7 @@ func TestDeferredAndWaiting(t *testing.T) {
 	w := newWorld(t)
 	w.run.checked = []string{"entity-diagram"}
 	w.gh.repos = []githost.Repository{{ID: "repo", Archetype: ptr("PROJECT")}}
-	w.fold(sha1Fold, map[string]string{".gitmodules": "", "docs/database/a.md": diagramMarker + " -->", "package.json": browser,
+	w.fold(sha1Fold, map[string]string{".gitmodules": "", "go.mod": "", "docs/database/a.md": diagramMarker + " -->", "package.json": browser,
 		"src/testing/browser/renderer.txt": "x"})
 	got := w.states(sha1Fold)
 	// Nothing to pin: the estate pins are fresh at once, and the kind that
@@ -343,7 +343,7 @@ func TestDeferredAndWaiting(t *testing.T) {
 // nothing changed, a commit (owing a fold), no summary.
 func TestOutcomes(t *testing.T) {
 	w := newWorld(t)
-	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""})
+	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "", "go.mod": "", "docs/database/a.md": diagramMarker + " -->"})
 	w.pass()
 	code := 137
 	commit := strings.Repeat("c", 40)
@@ -372,7 +372,7 @@ func TestOutcomes(t *testing.T) {
 	}
 	// The next fold takes in only the automation's output: the kinds that
 	// read none of it carry over, the one it changed is decided again.
-	w.foldOutput(sha1Fold, "entity-exposure", sha2Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}, "docs/entities.json")
+	w.foldOutput(sha1Fold, "entity-exposure", sha2Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "", "go.mod": "", "docs/database/a.md": diagramMarker + " -->"}, "docs/entities.json")
 	got = w.states(sha2Fold)
 	if got["entity-diagram"] != Fresh || got["entity-exposure"] != Fresh || got["cli-tapes"] != Running {
 		t.Fatalf("%v", got)
@@ -505,7 +505,7 @@ func TestAnUnansweredGithostWaits(t *testing.T) {
 // not answer and the row of an older fold is left to its supersession.
 func TestCarryOverAndWaits(t *testing.T) {
 	w := newWorld(t)
-	files := map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""}
+	files := map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "", "go.mod": "", "docs/database/a.md": diagramMarker + " -->"}
 	w.fold(sha1Fold, files)
 	w.run.outcomes = map[string]Outcome{
 		"entity-diagram": {Done: true, Summary: &Summary{Kind: "entity-diagram", Paths: []string{}}},

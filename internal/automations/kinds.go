@@ -159,8 +159,8 @@ var Kinds = []Kind{
 	{
 		Name: "entity-diagram", Label: "Entity diagram", Stage: StageDerived, Paths: []string{"docs/database/**"},
 		Inputs: sourceInputs, CheckedByQA: true, Admits: []string{admitAgent, admitPerson},
-		// One test run (Maven or go test) and the qits CLI.
-		MemoryMB: 3000, TimeoutSeconds: 1800, QitsCli: true, Script: script("entity-diagram"),
+		// One go test run.
+		MemoryMB: 3000, TimeoutSeconds: 1800, Script: script("entity-diagram"),
 	},
 	{
 		Name: "entity-exposure", Label: "Entity exposure", Stage: StageDerived,

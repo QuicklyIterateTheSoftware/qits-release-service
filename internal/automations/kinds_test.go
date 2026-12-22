@@ -139,7 +139,7 @@ func TestRunPassesUntilCancelled(t *testing.T) {
 // qits-3958: an automation's worktree is kept across a request's folds, so a maven run that
 // compiles starts clean: a class of a branch that left the fold since never runs again.
 func TestMavenAutomationsStartClean(t *testing.T) {
-	for _, kind := range []string{"golden-recordings-maven", "entity-exposure", "entity-diagram"} {
+	for _, kind := range []string{"golden-recordings-maven", "entity-exposure"} {
 		text := script(kind)
 		i := strings.Index(text, "./mvnw ")
 		if i < 0 {

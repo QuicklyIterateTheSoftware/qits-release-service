@@ -1,7 +1,10 @@
 package dsl
 
 import (
+	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -257,15 +260,15 @@ func coverageScript(t *testing.T, in Inputs) string {
 
 func TestCoverageStep(t *testing.T) {
 	none := coverageScript(t, Inputs{CoverageGate: true})
-	if !strings.Contains(none, "--no-golden-masters") || !strings.Contains(none, "not applicable") || !strings.Contains(none, "exit 1") {
+	if !strings.Contains(none, "\nQITS_COVERAGE_GOLDEN_MASTERS='' qits-release-service check-golden-master-coverage ||") || !strings.Contains(none, "not applicable") || !strings.Contains(none, "exit 1") {
 		t.Errorf("gate, no golden masters:\n%s", none)
 	}
 	def := coverageScript(t, Inputs{GoldenMasters: true, GoldenMastersFrom: "golden-masters/", CoverageGate: true})
-	if strings.Contains(def, "--index") || strings.Contains(def, "not applicable") {
+	if !strings.Contains(def, "\nQITS_COVERAGE_GOLDEN_MASTERS='golden-masters' ") || strings.Contains(def, "not applicable") {
 		t.Errorf("default golden masters:\n%s", def)
 	}
 	other := coverageScript(t, Inputs{GoldenMasters: true, GoldenMastersFrom: "it's/"})
-	if !strings.Contains(other, `--index 'it'\''s/index.json'`) || !strings.Contains(other, "report-only") || strings.Contains(other, "exit 1") {
+	if !strings.Contains(other, `QITS_COVERAGE_GOLDEN_MASTERS='it'\''s' `) || !strings.Contains(other, "report-only") || strings.Contains(other, "exit 1") {
 		t.Errorf("report mode, other index:\n%s", other)
 	}
 	for _, s := range []string{none, def, other} {
@@ -277,8 +280,9 @@ func TestCoverageStep(t *testing.T) {
 	}
 }
 
-// The coverage check runs: with a fake qits, each exit code gives the
-// verdict qits-ci gave.
+// The coverage check runs: with a fake qits-release-service, each exit code
+// gives the verdict qits-ci gave, and no report of an earlier run is left. A
+// tools image older than the check answers 1.
 func TestCoverageStepRuns(t *testing.T) {
 	cases := []struct {
 		gate     bool
@@ -286,12 +290,15 @@ func TestCoverageStepRuns(t *testing.T) {
 		wantExit int
 	}{
 		{true, "0", 0}, {true, "3", 1}, {true, "1", 1}, {true, "2", 1}, {true, "9", 1},
-		{false, "3", 0}, {false, "0", 0},
+		{false, "3", 0}, {false, "0", 0}, {false, "1", 0}, {false, "2", 0},
 	}
 	for _, c := range cases {
 		dir := t.TempDir()
-		script := coverageScript(t, Inputs{GoldenMasters: true, CoverageGate: c.gate})
-		cmd := exec.Command("sh", "-c", "qits() { return "+c.cliExit+"; }\n"+script)
+		stale := filepath.Join(dir, ".qits-reports", "uncovered-operations.tsv")
+		if err := errors.Join(os.Mkdir(filepath.Dir(stale), 0o755), os.WriteFile(stale, []byte("a\tGET\t/a\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		cmd := fakeCoverage(t, c.cliExit, coverageScript(t, Inputs{GoldenMasters: true, CoverageGate: c.gate}))
 		cmd.Dir = dir
 		err := cmd.Run()
 		got := 0
@@ -301,15 +308,31 @@ func TestCoverageStepRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got != c.wantExit {
-			t.Errorf("gate %v, CLI exit %s: step exit %d, want %d", c.gate, c.cliExit, got, c.wantExit)
+			t.Errorf("gate %v, check exit %s: step exit %d, want %d", c.gate, c.cliExit, got, c.wantExit)
+		}
+		if _, err := os.Stat(stale); !os.IsNotExist(err) {
+			t.Error("the report of an earlier run is left", err)
 		}
 	}
-	// No golden masters and no OpenAPI: not applicable, whatever the CLI says.
-	cmd := exec.Command("sh", "-c", "qits() { return 3; }\n"+coverageScript(t, Inputs{CoverageGate: true}))
+	// No golden masters and no OpenAPI: not applicable, whatever the check says.
+	cmd := fakeCoverage(t, "3", coverageScript(t, Inputs{CoverageGate: true}))
 	cmd.Dir = t.TempDir()
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "not applicable") {
 		t.Errorf("not applicable: %v %s", err, out)
 	}
+}
+
+// fakeCoverage runs script with a qits-release-service that ends with exit.
+func fakeCoverage(t *testing.T, exit, script string) *exec.Cmd {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "qits-release-service"),
+		[]byte("#!/bin/sh\n[ \"$*\" = check-golden-master-coverage ] || exit 0\nexit "+exit+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	return cmd
 }
 
 func TestRender(t *testing.T) {

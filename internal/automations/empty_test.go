@@ -12,7 +12,8 @@ import (
 func TestAnEmptyFoldRunsNoDerivedKind(t *testing.T) {
 	w := newWorld(t)
 	w.gh.heads["main"] = githost.Branch{SHA: sha1Fold}
-	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": ""})
+	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "",
+		"go.mod": "", "docs/database/a.md": diagramMarker + " -->"})
 	w.pass()
 	for _, kind := range []string{"cli-tapes", "entity-diagram", "entity-exposure", "golden-recordings-maven"} {
 		if a := w.row(sha1Fold, kind); a.State != Waiting || text(a.Detail) != EmptyFoldDetail {
