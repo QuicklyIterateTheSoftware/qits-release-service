@@ -116,6 +116,16 @@ step), `MAVEN_USER_HOME`, `MAVEN_OPTS=-Dmaven.repo.local=…`, `npm_config_cache
 shared stores. (ci-slot makes `/caches/gradle`, but nothing mounts a volume there in a release
 container, so Gradle's home is the volume's like every other store.)
 
+A step whose script calls `./mvnw` finds the wrapper's Maven distribution installed (qits-4767,
+`platform/maven-wrapper.sh`). `mvnw` takes any folder at the distribution's path as an installed
+Maven, and copies it there file by file from `/tmp`, so two steps in an empty cache, or a copy that
+was cut off, ended with `bin/mvn: not found`. The prologue runs `./mvnw --version` into a directory of
+its own under `cache/m2/wrapper/qits`, names the finished folder by one rename and then records it
+there. Only this runs under a lock (`flock`, which ends with its process), never a build; a second
+step waits for it at most 300 s and says so. A folder no record names stays when it is complete and is
+replaced when it is not. A script that reaches `mvnw` in another way (a script of the repository's
+own, another directory) is not covered: name `./mvnw` in the step.
+
 Every step also gets a directory of its own, `QITS_STEP_TMP` (`mktemp -d /tmp/qits-step.XXXXXX`),
 removed when the step ends. The preparer runs several steps at once and they share `/tmp`, so a
 step keeps its files there (the git credential helper, the Maven settings, its logs) and never at

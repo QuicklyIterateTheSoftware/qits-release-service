@@ -565,6 +565,9 @@ func Render(s PlanStep) string {
 	if s.Phase == Checkout && s.Owner == OwnerPlatform {
 		b.WriteString(platformScript("within.sh"))
 	}
+	if RunsMavenWrapper(s) {
+		b.WriteString(platformScript("maven-wrapper.sh"))
+	}
 	b.WriteString("mkdir -p \"$HOME\"\n")
 	b.WriteString(storesPrologue)
 	if GitCredential(s) {
@@ -599,6 +602,9 @@ func Render(s PlanStep) string {
 	case kept:
 		b.WriteString("(\n")
 	}
+	if RunsMavenWrapper(s) {
+		b.WriteString("qits_maven_wrapper || exit\n")
+	}
 	b.WriteString(s.Script)
 	if !strings.HasSuffix(s.Script, "\n") {
 		b.WriteString("\n")
@@ -613,6 +619,15 @@ func Render(s PlanStep) string {
 		b.WriteString(depsKeptEpilogue)
 	}
 	return b.String()
+}
+
+// RunsMavenWrapper says whether a step's script calls ./mvnw, so the
+// platform installs the wrapper's distribution first (qits-4767,
+// platform/maven-wrapper.sh). That runs the repository's mvnw, so only a
+// step that runs it anyway gets it, and never a checkout step, which holds
+// a token.
+func RunsMavenWrapper(s PlanStep) bool {
+	return s.Phase != Checkout && strings.Contains(s.Script, "./mvnw")
 }
 
 // DependencyRetried says whether a step runs again after a failure that
