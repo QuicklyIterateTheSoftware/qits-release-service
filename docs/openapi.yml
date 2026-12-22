@@ -3962,6 +3962,18 @@ paths:
       summary: The Android signing key
       description: "What Android signing key the platform holds (qits-4180): its fingerprint, where it came from, when and by whom. Never the key itself. 404 no-signing-key before one is generated or imported. Answered without the sealing key."
       operationId: getSigningKey
+      x-qits-action:
+        version: 1
+        command: signing-keys show
+        summary: "Show the Android signing key the platform holds: its certificate fingerprint, whether it was generated or imported, when and by whom."
+        notes:
+          - Never the key itself.
+          - "Without a stored key it says so and exits 1. A person with an admin sign-in makes one with `qits signing-keys generate`."
+        examples:
+          - qits signing-keys show
+          - qits signing-keys show -o json
+        output:
+          columns: [certificateSha256, source, createdAt, createdBy]
       responses:
         "200":
           description: OK
@@ -3992,6 +4004,22 @@ paths:
       summary: Generate the Android signing key
       description: "Generates the platform's Android signing key once (qits-4180): RSA 4096, a self-signed SHA256withRSA certificate for CN=qits, O=<QITS_DOMAIN> valid 50 years, in a PKCS#12 keystore under the alias qits-release with a random password, sealed at rest. Publishes SigningKeyCreated. A key is never replaced: 409 signing-key-exists when one is stored. A person's admin sign-in only: qits:admin-agent, the desk and agents are refused. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
       operationId: createSigningKey
+      x-qits-action:
+        version: 1
+        command: signing-keys generate
+        summary: "Generate the platform's Android signing key, once: RSA 4096, a certificate valid 50 years, sealed at rest in qits-release."
+        notes:
+          - A key that is stored is never replaced.
+          - Only a person's admin sign-in may do this; an agent's token is refused.
+          - Without --yes it asks for a yes first. Where nobody can answer, it needs --yes.
+          - It prints the new key's fingerprint.
+          - "Refusals: 409 a key is stored already, 503 the service has no sealing key."
+        examples:
+          - qits signing-keys generate
+          - qits signing-keys generate --yes
+        confirm: "This generates the platform's Android signing key. Apps signed with it can only ever be updated by apps signed with it, and a stored key is never replaced."
+        output:
+          columns: [certificateSha256, source, createdAt, createdBy]
       responses:
         "201":
           description: Generated
@@ -4119,6 +4147,12 @@ paths:
         - SecurityScheme:
             - qits:admin
             - qits:system
+x-qits-action-groups:
+  signing-keys:
+    summary: The platform's Android signing key.
+    notes:
+      - show names the stored key by its fingerprint, generate makes it once, export writes it to a local directory.
+      - The key is never replaced.
 x-qits-subtrees:
   /release/q/:
     get:
