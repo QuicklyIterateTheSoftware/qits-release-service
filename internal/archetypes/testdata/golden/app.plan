@@ -202,7 +202,8 @@ script:
     --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" \
     --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
     --secret id=qits-npm-token,src=/tmp/qits-npm-token \
-    --output "type=image,name=$ref,push=true"
+    --opt build-arg:SOURCE_DATE_EPOCH=0 \
+    --output "type=image,name=$ref,push=true,rewrite-timestamp=true"
 
   mkdir -p .sbom
   npm exec --yes --registry "${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" -- \

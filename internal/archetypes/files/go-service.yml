@@ -260,7 +260,8 @@ publish:
         --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
-        --output "type=image,name=$ref,push=true"
+        --opt build-arg:SOURCE_DATE_EPOCH=0 \
+        --output "type=image,name=$ref,push=true,rewrite-timestamp=true"
 
       year=${QITS_VERSION%%.*}
       month_day=${QITS_VERSION#*.}

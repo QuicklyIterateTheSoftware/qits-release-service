@@ -819,11 +819,16 @@ if [ -n "${QITS_NPM_PROXY_URL:-}" ] && [ -z "${explicit[QITS_NPM_REPLACE_REGISTR
   args+=(--opt "build-arg:QITS_NPM_REPLACE_REGISTRY_HOST=always")
 fi
 if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
+  # qits-4730: the same inputs must give the same digest, so an unchanged image
+  # is not rolled out. A constant epoch 0 (never the commit time) pins the
+  # config and history timestamps and rewrite-timestamp clamps the layer
+  # mtimes to it. A moved base tag still changes the digest, which is correct.
+  if [ -z "${explicit[SOURCE_DATE_EPOCH]:-}" ]; then args+=(--opt "build-arg:SOURCE_DATE_EPOCH=0"); fi
   # The image, for the preparer to push (qits-4259). One layout on the
   # volume at a time: the request's images are pushed one after another.
   rm -rf -- "$root/.qits-images"
   mkdir -p -- "$root/.qits-images"
-  args+=(--output "type=oci,dest=$root/$QITS_IMAGE_BUILD_LAYOUT,tar=false")
+  args+=(--output "type=oci,dest=$root/$QITS_IMAGE_BUILD_LAYOUT,tar=false,rewrite-timestamp=true")
 elif [ -n "${QITS_IMAGE_BUILD_OUTPUT_DIR:-}" ]; then
   mkdir -p -- "$QITS_IMAGE_BUILD_OUTPUT_DIR"
   args+=(--output "type=local,dest=$QITS_IMAGE_BUILD_OUTPUT_DIR")

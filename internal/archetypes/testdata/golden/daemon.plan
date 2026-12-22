@@ -202,7 +202,8 @@ script:
       --opt build-arg:ZLIB_URL="$zlib_url" \
       --opt build-arg:QITS_DOMAIN="$qits_domain" \
       $tarball_auth \
-      --output "type=image,name=$builder,push=true"
+      --opt build-arg:SOURCE_DATE_EPOCH=0 \
+      --output "type=image,name=$builder,push=true,rewrite-timestamp=true"
   fi
 
   buildctl build --frontend dockerfile.v0 \
@@ -280,7 +281,8 @@ script:
       --opt build-arg:ZLIB_URL="$zlib_url" \
       --opt build-arg:QITS_DOMAIN="$qits_domain" \
       $tarball_auth \
-      --output "type=image,name=$builder,push=true"
+      --opt build-arg:SOURCE_DATE_EPOCH=0 \
+      --output "type=image,name=$builder,push=true,rewrite-timestamp=true"
   fi
 
   buildctl build --frontend dockerfile.v0 \

@@ -310,7 +310,8 @@ func TestAReleaseImageBuildsWithoutATokenAndThePreparerPushesIt(t *testing.T) {
 		t.Fatalf("%d builds, want 1", len(args))
 	}
 	for _, want := range []string{
-		"type=oci,dest=", "/" + checkout.ImageLayout(owner) + ",tar=false",
+		"type=oci,dest=", "/" + checkout.ImageLayout(owner) + ",tar=false,rewrite-timestamp=true",
+		"build-arg:SOURCE_DATE_EPOCH=0", // qits-4730: equal inputs, equal digest
 		"type=registry,ref=" + host + "/qits/x:0.9.0", "type=inline", "filename=Dockerfile", "dockerfile=docker",
 	} {
 		if !strings.Contains(args[0], want) {

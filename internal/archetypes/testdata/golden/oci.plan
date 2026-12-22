@@ -186,7 +186,8 @@ script:
 
   buildctl build --frontend dockerfile.v0 \
     --local context=. --local dockerfile="$dockerfile_dir" \
-    --output "type=image,name=$ref,push=true"
+    --opt build-arg:SOURCE_DATE_EPOCH=0 \
+    --output "type=image,name=$ref,push=true,rewrite-timestamp=true"
 
   qits-publish sbom from-dockerfile \
     --root-name "$declared" --root-version "$QITS_VERSION" \
