@@ -34,20 +34,24 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   case it declares. Each command reports the most memory its container used while it ran
   (memory.current less file cache, sampled each second; the log's last line, `qits-release: memory
   peak <n> MB`), kept per repository and step in `release_step_memory`. Beside other measured
-  commands in one container, a command reports its share of it, by the resident memory of the
-  processes that carry its `QITS_RELEASE_MEMORY_TAG`. An image build in the request's container is
-  measured and sized like any other step. After 1 measured run a step asks for the 90th percentile
-  of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares. Its
+  commands in one container, a command reports the container's memory less theirs, by the resident
+  memory of the processes: one belongs to the command whose `QITS_RELEASE_MEMORY_TAG` it or its
+  nearest tagged parent carries (qits-4369: a BuildKit `RUN` step starts without the tag). An image
+  build in the request's container is measured and sized like any other step. After 1 measured run
+  a step asks for the highest peak of its last 10 plus 25% (at least 256 MB), rounded up to 64 MB, never more than it declares. Its
   container's limit is that figure. A step the kernel kills under it, or one that fails with a
   memory error in its log (a JVM sizes its heap from the limit: `java.lang.OutOfMemoryError`, exit
   1; qits-3985; or a child the kernel killed, which the container's memory.events counts), runs
   once more at its declared figure, charged to no attempt; the kill raises the
-  figure (as a peak of its limit plus 25%) for the step's next 5 runs. Only a run that exited 0 at
+  figure (as a peak of its limit plus 25%) for the step's next 5 runs, and the peak of the run
+  again for its next 10. Only a run that exited 0 at
   its learned figure, or ran out of memory, teaches. A release image built in the request's
   container learns the same way, under phase `release`, owner `platform`, step `image <name>` (a
   check or export adds its target): it declares its largest buildkit step's memory (at least 4000
   MB; a java-service's 10000), and until one of its own builds was measured it learns from the
   fold's build-phase buildkit steps (`build image`, `build daemon`), the one that learned the most.
+  The build that pushes the image never asks less than that step does: its own builds mostly reuse
+  the fold's layers, and one that compiles again needs what the step needs (qits-4369).
   Out of memory under that, it runs once more at its declared figure, under a new command id. A
   build on the node's shared builder is measured by nothing and asks its declared figure.
 - **The fold is made in the githost**, through its merge API.

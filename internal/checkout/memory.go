@@ -14,8 +14,8 @@ import (
 )
 
 // Learned sizing (qits-3958). A step asks for the memory it really needs,
-// not the worst case its release DSL declares: a high percentile of what
-// its last LearnWindow commands used, plus a margin, never more than its
+// not the worst case its release DSL declares: the most that one of its
+// last LearnWindow commands used, plus a margin, never more than its
 // declared figure. A step with no measured command asks for its declared
 // figure. Its container's limit is what it asks, so one that needs more
 // than it learned is OOM-killed, or runs out of memory inside the limit
@@ -24,9 +24,11 @@ import (
 // commands (qits-4007: before, one kill held it at its declared figure for
 // LearnWindow commands). When that run again exits 0 its peak is recorded
 // as a raise (qits-4034): the only measure of what the step really needs,
-// it raises the figure for the next LearnRaiseRuns commands to that peak
-// plus the margin, and is never a percentile sample (a JVM fills what the
-// declared figure gives it). Before, it was lost, and the next run asked
+// it raises the figure to that peak plus the margin while it is among the
+// step's newest LearnWindow commands (qits-4369: for LearnRaiseRuns before,
+// so a step whose heavy runs are rare was killed at each of them), and is
+// no measured command of its own: a step with only a raise asks its
+// declared figure. Before, it was lost, and the next run asked
 // only a quarter more than the figure it was killed under, and was killed
 // again.
 const (
@@ -37,13 +39,9 @@ const (
 	// asks for less than it declares: one, as the owner rule says (only a
 	// first run asks its declared figure).
 	LearnMinRuns = 1
-	// LearnPercentile is the percentile of the window's peaks a step asks
-	// for (nearest rank): with a full window, its one highest peak does not
-	// count.
-	LearnPercentile = 90
 	// LearnRaiseRuns is how many of a step's newest commands a command
-	// that ran out of memory must be among to raise the figure. Older, it
-	// is forgotten.
+	// that ran out of memory must be among to raise the figure by itself.
+	// Older, only the raise it led to counts.
 	LearnRaiseRuns = 5
 	// LearnMarginPercent and LearnMinMarginMB are what is added to the
 	// peak: the larger of the two.
@@ -64,12 +62,13 @@ const (
 
 // Learned is the memory, in MB, a step that declares declared MB asks for,
 // given the peaks of its newest measured commands (newest first) and
-// whether each ran out of memory. One that did, among the newest
-// LearnRaiseRuns, counts as having needed more than its limit: as a peak
-// of its limit plus the margin, which no percentile leaves out. A raise
-// (qits-4034: the run again at the declared figure that exited 0) among
-// the newest LearnRaiseRuns counts as a peak of its own, which no
-// percentile leaves out either; at any age it is never a sample.
+// whether each ran out of memory: the highest peak among the newest
+// LearnWindow, plus the margin. A light run (a cached build) never lowers
+// it while a heavy one is in the window (qits-4369: the 90th percentile
+// before left a window's one heavy run out). One that ran out of memory,
+// among the newest LearnRaiseRuns, counts as having needed more than its
+// limit: as a peak of its limit plus the margin. A raise (qits-4034: the
+// run again at the declared figure that exited 0) counts as a peak too.
 func Learned(declared int, history []store.ListStepMemoryRow) int {
 	mb, _ := LearnedWith(declared, history, false)
 	return mb
@@ -92,10 +91,9 @@ func LearnedWith(declared int, history []store.ListStepMemoryRow, probe bool) (m
 	if declared <= 0 {
 		return declared, false
 	}
-	// Each clean command's sample is its peak with the margin, rounded up:
-	// that transform keeps the order of the peaks, so its percentile is
-	// what the percentile of the peaks was, with the margin and rounded up.
-	var samples []int
+	// most is the highest sample of the clean commands: a command's peak
+	// with the margin, rounded up.
+	most, samples := 0, 0
 	// capMB is the smallest limit of a newer clean probe; bound the limit
 	// of the newest clean limit-bound command.
 	floor, capMB, bound := 0, 0, 0
@@ -107,9 +105,7 @@ func LearnedWith(declared int, history []store.ListStepMemoryRow, probe bool) (m
 		probed = probed || h.Probe
 		switch {
 		case h.Raise:
-			if i < LearnRaiseRuns {
-				floor = max(floor, int(h.PeakMb))
-			}
+			floor = max(floor, int(h.PeakMb))
 		case !h.OomKilled:
 			sample := roundUp(withMargin(int(h.PeakMb)))
 			if probe {
@@ -127,20 +123,18 @@ func LearnedWith(declared int, history []store.ListStepMemoryRow, probe bool) (m
 					capMB = int(h.LimitMb)
 				}
 			}
-			samples = append(samples, sample)
+			most, samples = max(most, sample), samples+1
 		case i < LearnRaiseRuns:
 			floor = max(floor, int(h.PeakMb), withMargin(int(h.LimitMb)))
 		}
 	}
-	if len(samples) < LearnMinRuns {
+	if samples < LearnMinRuns {
 		return declared, false
 	}
-	slices.Sort(samples)
-	rank := (len(samples)*LearnPercentile + 99) / 100
 	if floor > 0 {
 		floor = roundUp(withMargin(floor))
 	}
-	mb = min(declared, max(samples[rank-1], floor))
+	mb = min(declared, max(most, floor))
 	if !probe || probed || floor > 0 || bound == 0 || mb != bound {
 		return mb, false
 	}
@@ -299,7 +293,8 @@ func PeakOf(log string) (int, bool) {
 
 // MemoryTagEnv names the variable Measured gives a command's processes: a
 // value of the command's own, which its children inherit, so the sampler
-// tells them from the processes of the other commands in its container.
+// tells them from the processes of the other commands in its container. One
+// started with an environment of its own is told by its parent (Measured).
 const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
 
 // Measured wraps a command's script so it reports the most memory it used.
@@ -316,10 +311,14 @@ const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
 // Commands that run at once in one container share its cgroup (qits-4007:
 // before, each learned the sum of them all, and their holds counted it
 // twice). So while another measured command's processes run there, a
-// command's peak is its share of the container: the resident memory of the
-// processes that carry its MemoryTagEnv over that of every process that
-// carries one (QITS_MEMORY_PROC, else /proc). Alone, or where it cannot read
-// that, it is the whole container, as before.
+// command's peak is the container's memory less the others' share of it, by
+// the resident memory of every process (QITS_MEMORY_PROC, else /proc). A
+// process is the command's whose MemoryTagEnv it carries or, carrying none,
+// whose process started it (qits-4369: BuildKit gives a RUN step an
+// environment of its own, so a native-image build's 2.5 GiB was nobody's,
+// its command learned 313 MB, and it was killed under 832 MB the next time
+// it ran alone). A process of no command counts for each of them. Alone, or
+// where it cannot read that, it is the whole container, as before.
 func Measured(script string) string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -344,23 +343,46 @@ qits_ws() {
   done < "$qits_cg/memory.stat"
   echo $((qits_c - qits_f))
 }
-qits_rss() {
-  grep -l -s -e "` + MemoryTagEnv + `=$1" "$qits_proc"/[0-9]*/environ 2>/dev/null | {
-    qits_t=0
-    while read -r qits_e; do
-      read -r qits_x qits_r qits_x < "${qits_e%/environ}/statm" 2>/dev/null && qits_t=$((qits_t + qits_r))
-    done
-    echo "$qits_t"
-  }
-}
 qits_share() {
-  qits_a=$(qits_rss "")
-  qits_o=$(qits_rss "$qits_tag")
-  if [ "${qits_a:-0}" -gt "${qits_o:-0}" ]; then
-    echo $(( $1 / 1024 * qits_o / qits_a * 1024 ))
-  else
-    echo "$1"
-  fi
+  grep -q -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null || { echo "$1"; return 0; }
+  (
+    qits_w=$1
+    for qits_e in $(grep -l -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null); do
+      qits_e=${qits_e%/environ}
+      eval "qits_own_${qits_e##*/}=other"
+    done
+    for qits_e in $(grep -l -s -e "` + MemoryTagEnv + `=$qits_tag" "$qits_proc"/[0-9]*/environ 2>/dev/null); do
+      qits_e=${qits_e%/environ}
+      eval "qits_own_${qits_e##*/}=mine"
+    done
+    qits_pids=
+    for qits_e in "$qits_proc"/[0-9]*; do
+      read -r qits_x 2>/dev/null < "$qits_e/stat" || continue
+      set -- ${qits_x##*) }
+      [ $# -ge 22 ] || continue
+      qits_e=${qits_e##*/}
+      qits_pids="$qits_pids $qits_e"
+      eval "qits_up_$qits_e=$2 qits_res_$qits_e=${22}"
+    done
+    qits_t=0 qits_o=0
+    for qits_e in $qits_pids; do
+      qits_x=$qits_e qits_v= qits_n=0
+      while [ "${qits_x:-0}" -gt 0 ] && [ "$qits_n" -lt 64 ]; do
+        eval "qits_v=\${qits_own_$qits_x:-}"
+        [ -z "$qits_v" ] || break
+        eval "qits_x=\${qits_up_$qits_x:-0}"
+        qits_n=$((qits_n + 1))
+      done
+      eval "qits_own_$qits_e=${qits_v:-nobody} qits_r=\$qits_res_$qits_e"
+      qits_t=$((qits_t + qits_r))
+      [ "$qits_v" != other ] || qits_o=$((qits_o + qits_r))
+    done
+    if [ "$qits_o" -gt 0 ]; then
+      echo $((qits_w / 1024 * (qits_t - qits_o) / qits_t * 1024))
+    else
+      echo "$qits_w"
+    fi
+  )
 }
 qits_peak() {
   qits_p=0

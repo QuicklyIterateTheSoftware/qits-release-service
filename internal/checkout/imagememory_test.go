@@ -64,10 +64,18 @@ func TestAReleaseImageAsksWhatItsBuildLearned(t *testing.T) {
 	if raised <= 1408 || raised >= checkout.NativeImageBuildMB/2 {
 		t.Fatalf("the run out of memory raises the figure above 1408 MB: %d", raised)
 	}
-	// Once its own builds are measured, they are what it learns from.
+	// Its own cached build does not lower it.
 	insert(checkout.ImageMemoryPhase, "image qits/x", "platform", 700, 10000, false)
 	if got := asked().MemoryMB; got != raised {
 		t.Fatalf("its own build's peak and the run out of memory ask %d MB, want %d", got, raised)
+	}
+	// qits-4369: nor do ten of them once the run out of memory is forgotten:
+	// it still asks what its build image learned.
+	for range checkout.LearnWindow {
+		insert(checkout.ImageMemoryPhase, "image qits/x", "platform", 180, 1408, false)
+	}
+	if got := asked().MemoryMB; got != 1408 {
+		t.Fatalf("after ten cached 180 MB builds it asks its build image's 1408 MB, not %d", got)
 	}
 }
 
