@@ -202,23 +202,6 @@ where request_id = $1 and phase = $2 and step = $3 and digest = $4 and sha = $5 
 order by id desc
 limit 1;
 
--- name: LastGoodCliStepOfRequest :one
--- Any worktree of the request that already fetched the exact same CLI version onto the volume:
--- a step of a pipeline whose CLI version is that of the pipeline of the move @worktree_id/@generation.
-select r.* from release_step_run r
-join release_job j on j.id = r.job_id
-join release_pipeline p on p.id = j.pipeline_id
-where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
-  and (sqlc.narg(since)::timestamptz is null or coalesce(r.finished_at, r.updated_at) >= sqlc.narg(since)::timestamptz)
-  and p.cli_version is not distinct from (
-      select p2.cli_version from release_job j2
-      join release_pipeline p2 on p2.id = j2.pipeline_id
-      where j2.worktree_id = @worktree_id and j2.generation = @generation
-      limit 1
-  )
-order by r.id desc
-limit 1;
-
 -- name: ListStepRuns :many
 -- A request's step runs, newest first.
 select * from release_step_run where request_id = $1 order by id desc limit 1000;
@@ -279,15 +262,10 @@ limit 50;
 -- The pipeline of a request's fold (qits-4251): every move of a worktree of
 -- that fold adds its jobs to it. Asking again answers it, locked until the
 -- transaction ends, so the moves of one fold append their jobs one at a time.
--- The first CLI version asked for stays: every job of the fold, a rerun too,
--- uses the same CLI.
-insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
-values ($1, $2, $3, $4)
-on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
-returning id, request_id, fold_sha, created_at, cli_version;
-
--- name: GetPipeline :one
-select id, request_id, fold_sha, created_at, cli_version from release_pipeline where id = $1;
+insert into release_pipeline (request_id, fold_sha, created_at)
+values ($1, $2, $3)
+on conflict (request_id, fold_sha) do update set fold_sha = excluded.fold_sha
+returning id, request_id, fold_sha, created_at;
 
 -- name: LastJobPosition :one
 -- The position of a pipeline's last job; 0 when it has none.
@@ -402,7 +380,3 @@ where v.state = 'HELD' and v.target_id is not null and v.move_asked_at is null
          and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
     or exists (select 1 from release_image_build b where b.request_id = v.request_id and b.state = 'BUILDING'))
 order by v.created_at, v.request_id;
-
--- name: GetPipelineOfFold :one
--- The pipeline of a request's fold.
-select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 and fold_sha = $2;

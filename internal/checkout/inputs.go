@@ -51,15 +51,12 @@ type Platform struct {
 	// repository is <GithostURL>/git/<project>/<name>. NewPlatform derives
 	// it from Domain.
 	GithostURL string
-	// CLIPackage and CLIVersion pin the qits CLI a step may need
-	// (QITS_ARTIFACTS_CLI_PACKAGE, _VERSION); empty when none is pinned.
-	CLIPackage, CLIVersion string
 }
 
 // NewPlatform is the platform of domain: its githost is
 // https://githost.qits.<domain>.
-func NewPlatform(domain, cliPackage, cliVersion string) Platform {
-	return Platform{Domain: domain, GithostURL: "https://githost.qits." + domain, CLIPackage: cliPackage, CLIVersion: cliVersion}
+func NewPlatform(domain string) Platform {
+	return Platform{Domain: domain, GithostURL: "https://githost.qits." + domain}
 }
 
 // Check says what is wrong with the platform's settings, or nil.
@@ -70,11 +67,6 @@ func (p Platform) Check() error {
 	u, err := url.Parse(p.GithostURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || strings.Trim(u.Path, "/") != "" {
 		return fmt.Errorf("the githost's address %q is no https origin, and a step's git sends its token over https only", p.GithostURL)
-	}
-	for _, v := range []string{p.CLIPackage, p.CLIVersion} {
-		if v != "" && !versionRule.MatchString(v) {
-			return fmt.Errorf("the qits CLI pin %q holds more than letters, digits, '.', '_' and '-'", v)
-		}
 	}
 	return nil
 }
@@ -108,16 +100,6 @@ func (p Platform) Registries() map[string]string {
 		"GOPROXY":                   registry + "/artifacts/go/go," + registry + "/artifacts/go/golang,off",
 		"GONOSUMDB":                 "qits." + p.Domain,
 	}
-}
-
-// registries are the read addresses every step gets, as a CI step does,
-// and the pinned qits CLI.
-func (p Platform) registries() map[string]string {
-	env := p.Registries()
-	if p.CLIPackage != "" && p.CLIVersion != "" {
-		env["QITS_ARTIFACTS_CLI_PACKAGE"], env["QITS_ARTIFACTS_CLI_VERSION"] = p.CLIPackage, p.CLIVersion
-	}
-	return env
 }
 
 // CredentialKind is the idp context kind of the token of a step that
@@ -156,10 +138,10 @@ func credentialKindOf(s dsl.PlanStep) string {
 // getsToken says whether a step gets a token of its own (of the kind
 // credentialKindOf names): the platform's checkout and submodule steps,
 // whose git reaches the githost, and the platform's
-// fetch of the deployed pacts and of the qits CLI (the registry reads
-// both only with a bearer). Each uses it outside the volume and drops it
+// fetch of the deployed pacts (the registry reads
+// them only with a bearer). Each uses it outside the volume and drops it
 // before it touches the volume (internal/dsl/platform/checkout.sh,
-// deployed-pacts.sh, qits-cli.sh), and the release's publish artifacts step, which
+// deployed-pacts.sh), and the release's publish artifacts step, which
 // reads the volume only through a child with no token and sends only the
 // copies that child checked (internal/publish). Every other step, the
 // repository's own steps included, gets none.
@@ -169,7 +151,7 @@ func getsToken(s dsl.PlanStep) bool {
 	}
 	_, publish := automations.KindOfStep(s.Name)
 	return dsl.IsCheckout(string(s.Phase), s.Name, string(s.Owner)) ||
-		s.Phase == dsl.Dependencies && (s.Name == dsl.DeployedPactsStep || s.Name == dsl.CliStepName) ||
+		s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep ||
 		s.Phase == dsl.Automation && publish ||
 		s.Phase == dsl.Publish && (s.Name == dsl.PublishArtifactsStep || s.Name == dsl.FetchBaselinesStep) ||
 		isReleaseCommit(s) ||
@@ -320,7 +302,7 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 			ImageBuild: ib,
 		}, nil
 	}
-	env := s.Platform.registries()
+	env := s.Platform.Registries()
 	env["QITS_RELEASE_STEP"] = dsl.Render(step)
 	// A RELEASE lease mounts the volume at the layout's root; the pipeline
 	// moves both onto the root its target names (pipeline.try).
@@ -338,9 +320,6 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	env["QITS_CI_SHA"] = run.Sha
 	if s.GitUnconfined && step.Phase == dsl.Checkout && step.Owner == dsl.OwnerPlatform {
 		env[dsl.ConfineGitEnv] = "false"
-	}
-	if s.DeployedPactsCLI && step.Phase == dsl.Dependencies && step.Owner == dsl.OwnerPlatform && step.Name == dsl.DeployedPactsStep {
-		env[dsl.DeployedPactsCLIEnv] = "true"
 	}
 	return system.StepLease{
 		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Repository: name, Image: s.Platform.Image(step.Image),

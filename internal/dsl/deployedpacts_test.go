@@ -10,34 +10,21 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-// pactsFetch is a volume with a fake of what fetches the pacts: this
-// service's binary in the tools image, or, where that one does not know the
-// command, the qits CLI a fake curl "downloads". Either runs the shell text
-// in FAKE_QITS for each provider, with $provider and $out set, and records
-// what it saw in seen.
+// pactsFetch is a volume with a fake of this service's binary in the tools
+// image, which fetches the pacts. It runs the shell text in FAKE_QITS for
+// each provider, with $provider and $out set, and records what it saw in
+// seen.
 type pactsFetch struct {
 	*volume
 	bin, seen string
 }
 
-// fetchers runs test with each of the two.
-func fetchers(t *testing.T, test func(t *testing.T, fetch func(*testing.T) *pactsFetch)) {
-	t.Run("own binary", func(t *testing.T) { test(t, newPactsFetch) })
-	t.Run("qits CLI", func(t *testing.T) { test(t, newCLIPactsFetch) })
-}
-
 const fetchSha = "0123456789abcdef0123456789abcdef01234567"
 
-// newPactsFetch has a tools image that knows the command.
 func newPactsFetch(t *testing.T) *pactsFetch {
-	f := newCLIPactsFetch(t)
+	f := &pactsFetch{volume: newVolume(t, gitserver.New(t)), bin: t.TempDir(), seen: t.TempDir()}
 	write(t, f.bin+"/qits-release-service", `#!/bin/bash
-[ "$1" = `+deployedpacts.Command+` ] || exit 9
-if [ $# -gt 1 ]; then
-  [ -z "${QITS_TOKEN:-}${QITS_TOKEN_FILE:-}" ] || echo probe >> `+f.seen+`/leaks
-  echo "qits-release: $1 takes no arguments; it reads its environment" >&2
-  exit 2
-fi
+[ "$*" = `+deployedpacts.Command+` ] || exit 9
 for provider in $`+deployedpacts.EnvProviders+`; do
   out=$`+deployedpacts.EnvOut+`/$provider
   mkdir "$out" || exit 9
@@ -48,43 +35,11 @@ done
 	return f
 }
 
-// newCLIPactsFetch has an older tools image, whose binary takes the command
-// for a start of the service, which its missing settings stop.
-func newCLIPactsFetch(t *testing.T) *pactsFetch {
-	v := newVolume(t, gitserver.New(t))
-	f := &pactsFetch{volume: v, bin: t.TempDir(), seen: t.TempDir()}
-	cli := `#!/bin/bash
-[ "$1 $2 $3 $4" = "artifacts fetch deployed-pacts --provider" ] && [ "$6" = --out ] || exit 9
-provider=$5
-out=$7
-{ echo "token=${QITS_TOKEN:-}"; echo "cwd=$PWD"; echo "home=$HOME"; echo "provider=$5"; } > ` + f.seen + `/fetch
-eval "$FAKE_QITS"
-`
-	write(t, f.bin+"/qits-fake", cli, 0o755)
-	write(t, f.bin+"/qits-release-service", "#!/bin/sh\necho 'missing required settings: QITS_RESOURCE_DB_URL' >&2\nexit 1\n", 0o755)
-	write(t, f.bin+"/curl", `#!/bin/bash
-case "$*" in *`+gitserver.Token+`*) echo argv >> `+f.seen+`/leaks ;; esac
-[ -z "${QITS_TOKEN:-}" ] || echo env >> `+f.seen+`/leaks
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -H) shift; h=$1
-      case "$h" in @*) h=$(cat -- "${h#@}") ;; esac
-      [ "$h" = "Authorization: Bearer `+gitserver.Token+`" ] && echo the-steps > `+f.seen+`/bearer ;;
-    -o) shift; cp `+f.bin+`/qits-fake "$1" ;;
-    https://*) echo "$1" > `+f.seen+`/url ;;
-  esac
-  shift
-done
-[ -z "${FAKE_CURL_FAILS:-}" ]
-`, 0o755)
-	return f
-}
-
 func (f *pactsFetch) run(qits string, extra map[string]string) (string, int) {
 	f.t.Helper()
 	env := map[string]string{
 		"PATH": f.bin + ":/usr/local/bin:/usr/bin:/bin", "QITS_WORKTREE": "/workspace/fold", "QITS_CI_REPO_NAME": "qits-x-goservice",
-		"QITS_CI_SHA": fetchSha, "QITS_ARTIFACTS_CLI_PACKAGE": "qits-cli", "QITS_ARTIFACTS_CLI_VERSION": "2026.1201.1", "FAKE_QITS": qits,
+		"QITS_CI_SHA": fetchSha, "FAKE_QITS": qits,
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -99,18 +54,9 @@ printf '{"provider":{"name":"qits-x-goservice"}}' > "$out/qits-landing-app/1.2.3
 printf '{}' > "$out/qits-platform-access-monorepo/2026.1.1/qits-platform-access-monorepo_qits-x-goservice.json"`
 
 // The step fetches with the token in its own /tmp and copies only the pact
-// files to the volume; the token lands nowhere on it. It downloads the CLI
-// only when the image's binary cannot fetch.
+// files to the volume; the token lands nowhere on it.
 func TestDeployedPactsAreFetchedOutsideTheVolume(t *testing.T) {
-	fetchers(t, testDeployedPactsAreFetchedOutsideTheVolume)
-}
-
-func testDeployedPactsAreFetchedOutsideTheVolume(t *testing.T, fetch func(*testing.T) *pactsFetch) {
-	f := fetch(t)
-	wantURL := ""
-	if strings.HasSuffix(t.Name(), "CLI") {
-		wantURL = "https://registry.qits.example.org/artifacts/daemons/qits-cli/2026.1201.1"
-	}
+	f := newPactsFetch(t)
 	out, code := f.run(twoPacts, nil)
 	if code != 0 || !strings.Contains(out, "2 deployed pact(s) of qits-x-goservice's consumers are in") {
 		t.Fatalf("(%d):\n%s", code, out)
@@ -120,11 +66,9 @@ func testDeployedPactsAreFetchedOutsideTheVolume(t *testing.T, fetch func(*testi
 		t.Fatalf("%s %v", b, err)
 	}
 	seen, _ := os.ReadFile(f.seen + "/fetch")
-	url, _ := os.ReadFile(f.seen + "/url")
 	if !strings.Contains(string(seen), "token="+gitserver.Token) || strings.Contains(string(seen), f.root) ||
-		!strings.Contains(string(seen), "provider=qits-x-goservice") ||
-		strings.TrimSpace(string(url)) != wantURL {
-		t.Fatalf("%s %s", seen, url)
+		!strings.Contains(string(seen), "provider=qits-x-goservice") {
+		t.Fatalf("%s", seen)
 	}
 	f.noToken()
 	// A second run replaces what the first left, and nothing remains in /tmp.
@@ -140,32 +84,18 @@ func testDeployedPactsAreFetchedOutsideTheVolume(t *testing.T, fetch func(*testi
 	}
 }
 
-// A runner that hands secrets as files (qits-3510): curl reads the bearer
-// from a header file, with no token on its command line or in its
-// environment; the qits CLI, which reads QITS_TOKEN alone, is the one
-// process given it; this service's binary reads the file, and is asked
-// whether it knows the command without it; the token's file is gone before
-// the volume is written.
+// A runner that hands secrets as files (qits-3510): this service's binary
+// reads the file, which is gone before the volume is written.
 func TestDeployedPactsTakeTheTokenFromAFile(t *testing.T) {
-	fetchers(t, testDeployedPactsTakeTheTokenFromAFile)
-}
-
-func testDeployedPactsTakeTheTokenFromAFile(t *testing.T, fetch func(*testing.T) *pactsFetch) {
-	f := fetch(t)
-	wantBearer := ""
-	if strings.HasSuffix(t.Name(), "CLI") {
-		wantBearer = "the-steps"
-	}
+	f := newPactsFetch(t)
 	f.secretFiles = true
 	out, code := f.run(twoPacts, nil)
 	if code != 0 || !strings.Contains(out, "2 deployed pact(s)") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	seen, _ := os.ReadFile(f.seen + "/fetch")
-	bearer, _ := os.ReadFile(f.seen + "/bearer")
-	leaks, _ := os.ReadFile(f.seen + "/leaks")
-	if !strings.Contains(string(seen), "token="+gitserver.Token) || strings.TrimSpace(string(bearer)) != wantBearer || len(leaks) != 0 {
-		t.Fatalf("cli %q, bearer %q, leaks %q", seen, bearer, leaks)
+	if !strings.Contains(string(seen), "token="+gitserver.Token) {
+		t.Fatalf("%q", seen)
 	}
 	if left, _ := filepath.Glob(f.tmp + "/*/shm/QITS_TOKEN"); len(left) != 0 {
 		t.Fatalf("the token's file outlived its use: %v", left)
@@ -185,7 +115,7 @@ printf '{"provider":{"name":"qits-x-service"}}' > "$out/qits-landing-app/1.2.3/q
 	}
 	seen, _ := os.ReadFile(f.seen + "/fetch")
 	if !strings.Contains(string(seen), "provider=qits-x-service") {
-		t.Fatalf("unexpected cli invocation: %s", seen)
+		t.Fatalf("unexpected fetch: %s", seen)
 	}
 	if _, err := os.ReadFile(f.dest() + "/qits-landing-app/1.2.3/qits-landing-app_qits-x-service.json"); err != nil {
 		t.Fatal(err)
@@ -209,16 +139,14 @@ func TestDeployedPactsThatAreNotPactsAreRefused(t *testing.T) {
 		"a fetch that fails": {`exit 4`, "could not fetch the deployed consumers' pacts"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fetchers(t, func(t *testing.T, fetch func(*testing.T) *pactsFetch) {
-				f := fetch(t)
-				out, code := f.run(c.qits, nil)
-				if code == 0 || !strings.Contains(out, c.want) {
-					t.Fatalf("(%d):\n%s", code, out)
-				}
-				if _, err := os.Stat(f.dest()); err == nil {
-					t.Fatal("something landed on the volume")
-				}
-			})
+			f := newPactsFetch(t)
+			out, code := f.run(c.qits, nil)
+			if code == 0 || !strings.Contains(out, c.want) {
+				t.Fatalf("(%d):\n%s", code, out)
+			}
+			if _, err := os.Stat(f.dest()); err == nil {
+				t.Fatal("something landed on the volume")
+			}
 		})
 	}
 }
@@ -228,20 +156,13 @@ func TestDeployedPactsRefuseHostileInputs(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"no repository":    {map[string]string{"QITS_CI_REPO_NAME": "../x"}, "not a repository name"},
-		"no commit":        {map[string]string{"QITS_CI_SHA": "main"}, "not a commit id"},
-		"a short commit":   {map[string]string{"QITS_CI_SHA": "abc"}, "not a commit id"},
-		"no CLI package":   {map[string]string{"QITS_ARTIFACTS_CLI_PACKAGE": "a/b"}, "no qits CLI package"},
-		"no CLI version":   {map[string]string{"QITS_ARTIFACTS_CLI_VERSION": ""}, "no qits CLI version"},
-		"no token":         {map[string]string{"QITS_TOKEN": ""}, "given no token"},
-		"a CLI not served": {map[string]string{"FAKE_CURL_FAILS": "1"}, "could not fetch qits-cli 2026.1201.1"},
+		"no repository":  {map[string]string{"QITS_CI_REPO_NAME": "../x"}, "not a repository name"},
+		"no commit":      {map[string]string{"QITS_CI_SHA": "main"}, "not a commit id"},
+		"a short commit": {map[string]string{"QITS_CI_SHA": "abc"}, "not a commit id"},
+		"no token":       {map[string]string{"QITS_TOKEN": ""}, "given no token"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newCLIPactsFetch(t)
-			if c.env["FAKE_CURL_FAILS"] != "" {
-				// The retries wait 3 s each; one is enough here.
-				write(t, f.bin+"/sleep", "#!/bin/sh\n", 0o755)
-			}
+			f := newPactsFetch(t)
 			out, code := f.run(twoPacts, c.env)
 			if code == 0 || !strings.Contains(out, c.want) {
 				t.Fatalf("(%d):\n%s", code, out)
@@ -251,15 +172,14 @@ func TestDeployedPactsRefuseHostileInputs(t *testing.T) {
 }
 
 // After a step that ran the repository's code, the volume may hold
-// anything. The fetch runs nothing from it (a CLI planted where the
-// dependencies phase puts the pinned one, a planted store), treats planted
+// anything. The fetch runs nothing from it (a planted tool, a planted store), treats planted
 // state as data it replaces, and refuses a link out of the volume.
 func TestDeployedPactsRunNothingPlantedOnTheVolume(t *testing.T) {
 	plants := map[string]struct {
 		plant   func(f *pactsFetch, run string, outside string)
 		refused string
 	}{
-		"a CLI on the volume": {plant: func(f *pactsFetch, run, _ string) {
+		"a tool on the volume": {plant: func(f *pactsFetch, run, _ string) {
 			write(t, f.root+"/tools/qits/2026.1201.1/qits", "#!/bin/sh\n"+run+"\n", 0o755)
 			write(t, f.root+"/cache/go/mod/cache/download/x/@v/list", "#!/bin/sh\n"+run+"\n", 0o755)
 		}},
@@ -354,24 +274,6 @@ printf '{}' > "$out/qits-landing-app/1.2.3/qits-landing-app_$provider.json"`,
 	f = newPactsFetch(t)
 	if out, code := f.run(twoPacts, map[string]string{"QITS_PACT_FORMER_PROVIDERS": "../x"}); code == 0 ||
 		!strings.Contains(out, "QITS_PACT_FORMER_PROVIDERS holds ../x") {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-}
-
-// The setting has the qits CLI fetch the pacts though the image's binary
-// can: the way back without a release (qits-4715). Without it the step
-// needs no CLI at all.
-func TestTheSettingFetchesDeployedPactsWithTheCLI(t *testing.T) {
-	for value, wantCLI := range map[string]bool{"true": true, "false": false, "": false} {
-		f := newPactsFetch(t)
-		out, code := f.run(twoPacts, map[string]string{DeployedPactsCLIEnv: value})
-		_, err := os.Stat(f.seen + "/url")
-		if code != 0 || (err == nil) != wantCLI || strings.Contains(out, "the setting "+DeployedPactsCLIEnv) != wantCLI {
-			t.Fatalf("%q (%d) %v:\n%s", value, code, err, out)
-		}
-	}
-	f := newPactsFetch(t)
-	if out, code := f.run(twoPacts, map[string]string{"QITS_ARTIFACTS_CLI_PACKAGE": "", "QITS_ARTIFACTS_CLI_VERSION": ""}); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 }

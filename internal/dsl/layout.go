@@ -24,7 +24,6 @@ import (
 //	/workspace/cache/npm        npm's cache
 //	/workspace/cache/go/mod     Go's module cache
 //	/workspace/cache/go/build   Go's build cache
-//	/workspace/tools/qits/<v>   the pinned qits CLI
 //	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
 	VolumeRoot     = "/workspace"
@@ -36,10 +35,7 @@ const (
 	// release commit's worktree.
 	ReleasesDir = VolumeRoot + "/rel"
 	CacheDir    = VolumeRoot + "/cache"
-	ToolsDir    = VolumeRoot + "/tools"
 	StateDir    = VolumeRoot + "/state"
-	// CliDir holds one directory per qits CLI version.
-	CliDir = ToolsDir + "/qits"
 	// StepHome is HOME in a step: in the container, never on the volume, so
 	// a token a step writes there (~/.npmrc) ends with the step.
 	StepHome = "/tmp/qits-home"
@@ -147,14 +143,12 @@ var StepEnv = []string{
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
-	"QITS_MAVEN_GOOGLE_URL",                                    // the Google Maven read (Gradle's init script), may name the node's mirror
-	"QITS_NODE_GOPROXY",                                        // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
-	"QITS_NODE_GIT_URL",                                        // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
-	"QITS_NODE_GIT_OBJECTS",                                    // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
-	"QITS_NODE_GIT_MIRROR",                                     // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
-	"QITS_ARTIFACTS_CLI_PACKAGE", "QITS_ARTIFACTS_CLI_VERSION", // the pinned qits CLI
-	DeployedPactsCLIEnv, // fetch deployed pacts only, and only "true": the qits CLI fetches them
-	ConfineGitEnv,       // the platform's checkout steps only, and only "false": git runs without the kernel's confinement (within.sh)
+	"QITS_MAVEN_GOOGLE_URL", // the Google Maven read (Gradle's init script), may name the node's mirror
+	"QITS_NODE_GOPROXY",     // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
+	"QITS_NODE_GIT_URL",     // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
+	"QITS_NODE_GIT_OBJECTS", // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
+	"QITS_NODE_GIT_MIRROR",  // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
+	ConfineGitEnv,           // the platform's checkout steps only, and only "false": git runs without the kernel's confinement (within.sh)
 	// Never BUILDKIT_HOST: qits-system and the runner refuse a release lease
 	// that carries it, so a buildkit step stays OWED (docs/release-dsl.md,
 	// "Image builds").

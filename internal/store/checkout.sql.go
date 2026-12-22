@@ -84,46 +84,36 @@ func (q *Queries) EndContainerByID(ctx context.Context, arg EndContainerByIDPara
 }
 
 const ensurePipeline = `-- name: EnsurePipeline :one
-insert into release_pipeline (request_id, fold_sha, created_at, cli_version)
-values ($1, $2, $3, $4)
-on conflict (request_id, fold_sha) do update set cli_version = coalesce(release_pipeline.cli_version, excluded.cli_version)
-returning id, request_id, fold_sha, created_at, cli_version
+insert into release_pipeline (request_id, fold_sha, created_at)
+values ($1, $2, $3)
+on conflict (request_id, fold_sha) do update set fold_sha = excluded.fold_sha
+returning id, request_id, fold_sha, created_at
 `
 
 type EnsurePipelineParams struct {
-	RequestID  string
-	FoldSha    string
-	CreatedAt  time.Time
-	CliVersion *string
+	RequestID string
+	FoldSha   string
+	CreatedAt time.Time
 }
 
 type EnsurePipelineRow struct {
-	ID         int64
-	RequestID  string
-	FoldSha    string
-	CreatedAt  time.Time
-	CliVersion *string
+	ID        int64
+	RequestID string
+	FoldSha   string
+	CreatedAt time.Time
 }
 
 // The pipeline of a request's fold (qits-4251): every move of a worktree of
 // that fold adds its jobs to it. Asking again answers it, locked until the
 // transaction ends, so the moves of one fold append their jobs one at a time.
-// The first CLI version asked for stays: every job of the fold, a rerun too,
-// uses the same CLI.
 func (q *Queries) EnsurePipeline(ctx context.Context, arg EnsurePipelineParams) (EnsurePipelineRow, error) {
-	row := q.db.QueryRow(ctx, ensurePipeline,
-		arg.RequestID,
-		arg.FoldSha,
-		arg.CreatedAt,
-		arg.CliVersion,
-	)
+	row := q.db.QueryRow(ctx, ensurePipeline, arg.RequestID, arg.FoldSha, arg.CreatedAt)
 	var i EnsurePipelineRow
 	err := row.Scan(
 		&i.ID,
 		&i.RequestID,
 		&i.FoldSha,
 		&i.CreatedAt,
-		&i.CliVersion,
 	)
 	return i, err
 }
@@ -258,62 +248,6 @@ func (q *Queries) GetJobPipeline(ctx context.Context, id int64) (int64, error) {
 	var pipeline_id int64
 	err := row.Scan(&pipeline_id)
 	return pipeline_id, err
-}
-
-const getPipeline = `-- name: GetPipeline :one
-select id, request_id, fold_sha, created_at, cli_version from release_pipeline where id = $1
-`
-
-type GetPipelineRow struct {
-	ID         int64
-	RequestID  string
-	FoldSha    string
-	CreatedAt  time.Time
-	CliVersion *string
-}
-
-func (q *Queries) GetPipeline(ctx context.Context, id int64) (GetPipelineRow, error) {
-	row := q.db.QueryRow(ctx, getPipeline, id)
-	var i GetPipelineRow
-	err := row.Scan(
-		&i.ID,
-		&i.RequestID,
-		&i.FoldSha,
-		&i.CreatedAt,
-		&i.CliVersion,
-	)
-	return i, err
-}
-
-const getPipelineOfFold = `-- name: GetPipelineOfFold :one
-select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 and fold_sha = $2
-`
-
-type GetPipelineOfFoldParams struct {
-	RequestID string
-	FoldSha   string
-}
-
-type GetPipelineOfFoldRow struct {
-	ID         int64
-	RequestID  string
-	FoldSha    string
-	CreatedAt  time.Time
-	CliVersion *string
-}
-
-// The pipeline of a request's fold.
-func (q *Queries) GetPipelineOfFold(ctx context.Context, arg GetPipelineOfFoldParams) (GetPipelineOfFoldRow, error) {
-	row := q.db.QueryRow(ctx, getPipelineOfFold, arg.RequestID, arg.FoldSha)
-	var i GetPipelineOfFoldRow
-	err := row.Scan(
-		&i.ID,
-		&i.RequestID,
-		&i.FoldSha,
-		&i.CreatedAt,
-		&i.CliVersion,
-	)
-	return i, err
 }
 
 const getStepRun = `-- name: GetStepRun :one
@@ -725,92 +659,6 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 		&i.UpdatedAt,
 		&i.ReplannedFrom,
 		&i.AskedGeneration,
-	)
-	return i, err
-}
-
-const lastGoodCliStepOfRequest = `-- name: LastGoodCliStepOfRequest :one
-select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id, r.memory_declared_mb, r.memory_retries, r.failures, r.borrow_retries, r.memory_probe, r.wait_on, r.volume_refused_at from release_step_run r
-join release_job j on j.id = r.job_id
-join release_pipeline p on p.id = j.pipeline_id
-where r.request_id = $1 and r.phase = $2 and r.step = $3 and r.digest = $4 and r.state = 'SUCCEEDED'
-  and ($5::timestamptz is null or coalesce(r.finished_at, r.updated_at) >= $5::timestamptz)
-  and p.cli_version is not distinct from (
-      select p2.cli_version from release_job j2
-      join release_pipeline p2 on p2.id = j2.pipeline_id
-      where j2.worktree_id = $6 and j2.generation = $7
-      limit 1
-  )
-order by r.id desc
-limit 1
-`
-
-type LastGoodCliStepOfRequestParams struct {
-	RequestID  string
-	Phase      string
-	Step       string
-	Digest     string
-	Since      *time.Time
-	WorktreeID int64
-	Generation int64
-}
-
-// Any worktree of the request that already fetched the exact same CLI version onto the volume:
-// a step of a pipeline whose CLI version is that of the pipeline of the move @worktree_id/@generation.
-func (q *Queries) LastGoodCliStepOfRequest(ctx context.Context, arg LastGoodCliStepOfRequestParams) (ReleaseStepRun, error) {
-	row := q.db.QueryRow(ctx, lastGoodCliStepOfRequest,
-		arg.RequestID,
-		arg.Phase,
-		arg.Step,
-		arg.Digest,
-		arg.Since,
-		arg.WorktreeID,
-		arg.Generation,
-	)
-	var i ReleaseStepRun
-	err := row.Scan(
-		&i.ID,
-		&i.RequestID,
-		&i.WorktreeID,
-		&i.Generation,
-		&i.Position,
-		&i.Phase,
-		&i.Step,
-		&i.Owner,
-		&i.Sha,
-		&i.Digest,
-		&i.State,
-		&i.OwnerRef,
-		&i.LeaseID,
-		&i.Attempt,
-		&i.ExitCode,
-		&i.OomKilled,
-		&i.Detail,
-		&i.CreatedAt,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.UpdatedAt,
-		&i.CredentialID,
-		&i.Failure,
-		&i.LogTail,
-		&i.MemoryMb,
-		&i.TargetID,
-		&i.Nonce,
-		&i.GrantedAt,
-		&i.StartTimeouts,
-		&i.TimeoutSeconds,
-		&i.TokenExpiresAt,
-		&i.TokenRenewals,
-		&i.ExitedAt,
-		&i.SourceDigest,
-		&i.JobID,
-		&i.MemoryDeclaredMb,
-		&i.MemoryRetries,
-		&i.Failures,
-		&i.BorrowRetries,
-		&i.MemoryProbe,
-		&i.WaitOn,
-		&i.VolumeRefusedAt,
 	)
 	return i, err
 }

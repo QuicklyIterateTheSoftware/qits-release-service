@@ -104,7 +104,6 @@ publish:
     memory: 2000
     timeout: 3600
     buildkit: true
-    qits-cli: true
     script: |
       declared=$(sed -n \
         's/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,[[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p' \
@@ -134,8 +133,3 @@ publish:
         --local context=. --local dockerfile="$dockerfile_dir" \
         --opt build-arg:SOURCE_DATE_EPOCH=0 \
         --output "type=image,name=$ref,push=true,rewrite-timestamp=true"
-
-      qits-publish sbom from-dockerfile \
-        --root-name "$declared" --root-version "$QITS_VERSION" \
-        --dockerfile "$dockerfile_dir/Dockerfile" \
-        -o .sbom/sbom.json

@@ -88,7 +88,7 @@ func TestAnImageBuildWithoutADatabaseForgetsAcrossARestart(t *testing.T) {
 	sys, cr := newSystem(t), newCreds()
 	b := checkout.ImageBuild{RequestID: "req-1", WorkKey: "rel-x", Version: relVersion, Generation: 1, Worktree: "rel/" + relVersion, Name: "qits/x"}
 	builds := func() *checkout.SystemImageBuilds {
-		return &checkout.SystemImageBuilds{System: sys, Credentials: cr, Platform: checkout.NewPlatform("example.org", "", "")}
+		return &checkout.SystemImageBuilds{System: sys, Credentials: cr, Platform: checkout.NewPlatform("example.org")}
 	}
 	if st, err := builds().Build(t.Context(), b); err != nil || st.State != checkout.ImageBuilding {
 		t.Fatalf("%+v %v", st, err)

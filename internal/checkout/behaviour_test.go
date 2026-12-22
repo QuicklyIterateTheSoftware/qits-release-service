@@ -910,21 +910,19 @@ func TestRunPassesWhenKicked(t *testing.T) {
 // The platform's settings and the names a step's address is made of are
 // checked.
 func TestThePlatformIsChecked(t *testing.T) {
-	good := checkout.NewPlatform("example.org", "qits-cli", "2026.1208.1")
+	good := checkout.NewPlatform("example.org")
 	if err := good.Check(); err != nil || good.GithostURL != "https://githost.qits.example.org" {
 		t.Fatal(err)
 	}
 	for _, p := range []checkout.Platform{
-		checkout.NewPlatform("", "", ""),
-		checkout.NewPlatform("example.org;x", "", ""),
-		checkout.NewPlatform("Example.org", "", ""),
+		checkout.NewPlatform(""),
+		checkout.NewPlatform("example.org;x"),
+		checkout.NewPlatform("Example.org"),
 		{Domain: "example.org", GithostURL: "http://githost.qits.example.org"},
 		{Domain: "example.org", GithostURL: "https://u:p@githost.qits.example.org"},
 		{Domain: "example.org", GithostURL: "https://githost.qits.example.org/x"},
 		{Domain: "example.org", GithostURL: "https://githost.qits.example.org?x=1"},
 		{Domain: "example.org", GithostURL: "://"},
-		checkout.NewPlatform("example.org", "qits cli", "1"),
-		checkout.NewPlatform("example.org", "qits", "$(x)"),
 	} {
 		if err := p.Check(); err == nil {
 			t.Errorf("%+v passed", p)

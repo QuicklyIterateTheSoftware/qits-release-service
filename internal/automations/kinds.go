@@ -62,14 +62,12 @@ type Kind struct {
 	// Admits are the approval roles its changed output needs; none: no
 	// approval.
 	Admits []string
-	// The run step: its memory lease, timeout, image, user and whether it
-	// needs the qits CLI. No script: no run step (the service computes the
-	// output, estate-pins).
+	// The run step: its memory lease, timeout, image and user. No script:
+	// no run step (the service computes the output, estate-pins).
 	MemoryMB       int
 	TimeoutSeconds int
 	Image          string
 	User           string
-	QitsCli        bool
 	Script         string
 	// Bump: its commit is a bump(<item>): N dependencies.
 	Bump bool
@@ -145,7 +143,7 @@ var Kinds = []Kind{
 			"**/testing/browser/freezes/**"},
 		CheckedByQA: true, GoldenMasterBumps: true, Admits: []string{admitAgent, admitPerson},
 		// npm ci and a headless browser rendering every spec.
-		MemoryMB: 6000, TimeoutSeconds: 1800, QitsCli: true, Script: script("screenshot-baselines"),
+		MemoryMB: 6000, TimeoutSeconds: 1800, Script: script("screenshot-baselines"),
 	},
 	{
 		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**", ".baselines/tapes/recordings/**"},
@@ -259,7 +257,7 @@ func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 		}
 		steps = append(steps, dsl.PlanStep{
 			Phase: dsl.Automation, Name: RunStep(k.Name), Owner: dsl.OwnerPlatform, Image: image, User: user,
-			TimeoutSeconds: k.TimeoutSeconds, MemoryMB: k.MemoryMB, LimitMB: k.MemoryMB, QitsCli: k.QitsCli, Buildkit: k.Buildkit,
+			TimeoutSeconds: k.TimeoutSeconds, MemoryMB: k.MemoryMB, LimitMB: k.MemoryMB, Buildkit: k.Buildkit,
 			Script: k.Script,
 		})
 	}

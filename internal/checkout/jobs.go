@@ -2,12 +2,10 @@ package checkout
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -45,7 +43,7 @@ func placeOf(step dsl.PlanStep) string {
 //   - a checkout step runs in the preparer, whoever owns it: it writes the
 //     store;
 //   - a dependency step runs in the preparer when it is the platform's
-//     (the deployed pacts, the qits CLI), and in the request's container
+//     (the deployed pacts), and in the request's container
 //     when it is the repository's own (pnpm install, go mod download):
 //     repository code never runs in the preparer;
 //   - an automation's publish step runs in the preparer: it fetches the
@@ -161,59 +159,6 @@ func (p places) of(run store.ReleaseStepRun) string {
 	return p[*run.JobID]
 }
 
-// cliVersion is the qits CLI a plan's steps use when the settings pin no
-// version: the newest release the registry names, read once per plan. Nil
-// when no step needs the CLI, no package is set, or a version is pinned.
-// A registry that does not answer, or names no release, leaves the plan
-// waiting. The deployed pacts' step counts as one: it falls back on the CLI
-// (qits-4715).
-func (s *Service) cliVersion(ctx context.Context, steps []dsl.PlanStep) (*string, error) {
-	if s.CLIReleases == nil || s.Platform.CLIPackage == "" || s.Platform.CLIVersion != "" ||
-		!slices.ContainsFunc(steps, func(st dsl.PlanStep) bool { return st.Name == dsl.CliStepName || st.Name == dsl.DeployedPactsStep || st.QitsCli }) {
-		return nil, nil
-	}
-	v, err := s.CLIReleases.Latest(ctx, s.Platform.CLIPackage)
-	if err != nil {
-		return nil, err
-	}
-	if !versionRule.MatchString(v) {
-		return nil, fmt.Errorf("the newest %s, %q, holds more than letters, digits, '.', '_' and '-'", s.Platform.CLIPackage, v)
-	}
-	return &v, nil
-}
-
-// foldCliVersion is cliVersion for a move of fold: the version the fold's
-// pipeline already recorded, else the registry's newest. Every job of a
-// fold's pipeline uses the one CLI recorded with it (qits-4251), so a
-// later move of the fold asks the registry nothing.
-func (s *Service) foldCliVersion(ctx context.Context, requestID, fold string, steps []dsl.PlanStep) (*string, error) {
-	p, err := s.queries().GetPipelineOfFold(ctx, store.GetPipelineOfFoldParams{RequestID: requestID, FoldSha: fold})
-	if err == nil && p.CliVersion != nil {
-		return p.CliVersion, nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	return s.cliVersion(ctx, steps)
-}
-
-// cliOf is the qits CLI version run's pipeline recorded; "" when none.
-func (s *Service) cliOf(ctx context.Context, run store.ReleaseStepRun) (string, error) {
-	if run.JobID == nil {
-		return "", nil
-	}
-	q := s.queries()
-	job, err := q.GetJob(ctx, *run.JobID)
-	if err != nil {
-		return "", err
-	}
-	p, err := q.GetPipeline(ctx, job.PipelineID)
-	if err != nil || p.CliVersion == nil {
-		return "", err
-	}
-	return *p.CliVersion, nil
-}
-
 // foldOf is the fold commit w's newest move belongs to (qits-4251): the
 // key of the one pipeline every move of that fold adds its jobs to.
 //   - a fold's or an automation's move: its commit, always the fold commit;
@@ -258,8 +203,8 @@ func foldOf(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r st
 // A move without steps, as one whose plan does not compose, has no job and
 // is recorded by itself, so its attempt is still read (Attempts). It
 // answers each step's job id.
-func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
-	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: w.RequestID, FoldSha: fold, CreatedAt: at, CliVersion: cli})
+func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, at time.Time) ([]int64, error) {
+	p, err := q.EnsurePipeline(ctx, store.EnsurePipelineParams{RequestID: w.RequestID, FoldSha: fold, CreatedAt: at})
 	if err != nil {
 		return nil, err
 	}

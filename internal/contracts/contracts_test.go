@@ -28,7 +28,7 @@ import (
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
-	"qits.wohlben.eu/qits-eventstream-golib"
+	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -283,13 +283,12 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 
 // artifactsPact is this service's calls to qits-artifacts-goservice: the
 // automation publish step's ci-baselines blob store, and the calls of
-// artifacts_pact_test.go (the publish step's registry, the qits CLI's
-// newest release, the changelogs and the image pins, qits-4217).
+// artifacts_pact_test.go (the publish step's registry, the changelogs
+// and the image pins, qits-4217).
 func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
 	rows := append(artifactsBaselineRows(t), publishRows(t, gm)...)
 	rows = append(rows, deployedPactsRows()...)
-	rows = append(rows, cliReleasesRows()...)
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)
 	return gm.Pact(t, "qits-release-service", nil, rows...)

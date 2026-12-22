@@ -24,14 +24,13 @@ func keptRun(run store.ReleaseStepRun) bool {
 }
 
 // keptOnRelease says whether a release in its fold's worktree may keep step
-// from the fold: the submodules, the qits CLI, the keyed dependency steps
+// from the fold: the submodules, the keyed dependency steps
 // and the origin checks of what is committed. Not the migration check: only
 // on a release (QITS_VERSION) does it compare the versions with main's,
 // which the fold's run did not. Nor a dependency step without a key: nothing
 // says what it left, and the move removes all but node_modules.
 func keptOnRelease(step dsl.PlanStep) bool {
 	return keyed(step) || dsl.IsSubmoduleStep(step) ||
-		step.Phase == dsl.Dependencies && step.Owner == dsl.OwnerPlatform && step.Name == dsl.CliStepName ||
 		isOriginCheck(string(step.Phase), step.Name) && step.Name != migrationCheck
 }
 

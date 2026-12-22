@@ -207,9 +207,8 @@ func filterAutomationBaseSteps(kind string, steps []dsl.PlanStep) []dsl.PlanStep
 }
 
 // automationSteps are the steps an automation worktree runs past its
-// checkout and dependency steps: the qits CLI when the kind needs it and
-// the plan fetches none, then the kind's own.
-func (s *Service) automationSteps(kind string, deps []dsl.PlanStep) ([]dsl.PlanStep, error) {
+// checkout and dependency steps.
+func (s *Service) automationSteps(kind string) ([]dsl.PlanStep, error) {
 	if s.AutomationSteps != nil {
 		if steps, ok := s.AutomationSteps(kind); ok {
 			return steps, nil
@@ -222,12 +221,7 @@ func (s *Service) automationSteps(kind string, deps []dsl.PlanStep) ([]dsl.PlanS
 	if s.ToolsImage == "" {
 		return nil, fmt.Errorf("the automation %s cannot run: no image carries its publish step (QITS_RELEASE_TOOLS_IMAGE is not set)", kind)
 	}
-	var out []dsl.PlanStep
-	cli := dsl.CliStep()
-	if k.QitsCli && !slices.ContainsFunc(deps, func(st dsl.PlanStep) bool { return st.Ref() == cli.Ref() }) {
-		out = append(out, cli)
-	}
-	return append(out, automations.Steps(k, s.ToolsImage)...), nil
+	return automations.Steps(k, s.ToolsImage), nil
 }
 
 // automationEnv is what a kind's publish step is told: the rules and its
@@ -322,9 +316,6 @@ func (s *Service) withOutputs(step dsl.PlanStep, fresh map[string]bool) dsl.Plan
 		fmt.Fprintf(&b, "cat > %s <<'QITS_CHECK_OUTPUTS_EOF'\n%s\nQITS_CHECK_OUTPUTS_EOF\nbash %s\n", file, strings.TrimRight(k.Script, "\n"), file)
 		step.MemoryMB, step.LimitMB = max(step.MemoryMB, k.MemoryMB), max(step.LimitMB, k.MemoryMB)
 		step.TimeoutSeconds = max(step.TimeoutSeconds, k.TimeoutSeconds)
-		if k.QitsCli {
-			step.QitsCli = true
-		}
 	}
 	step.Script = b.String()
 	return step

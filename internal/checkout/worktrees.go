@@ -255,24 +255,13 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 		if err == nil && w.Kind == KindAutomation {
 			steps = filterAutomationBaseSteps(w.Name, steps)
 			var extra []dsl.PlanStep
-			extra, err = s.automationSteps(w.Name, steps)
+			extra, err = s.automationSteps(w.Name)
 			steps = append(steps, extra...)
 		}
 	}
 	fold, ferr := foldOf(ctx, q, w, r)
 	if ferr != nil {
 		return ferr
-	}
-	var cli *string
-	if err == nil {
-		var cerr error
-		if cli, cerr = s.foldCliVersion(ctx, w.RequestID, fold, steps); cerr != nil {
-			w.Detail = ptr(clip("The steps are planned once the registry names the newest qits CLI: " + cerr.Error()))
-			if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: s.now()}); err != nil {
-				return err
-			}
-			return nil
-		}
 	}
 	if errors.Is(err, errUnreachable) {
 		w.Detail = ptr(clip("The steps are planned once the githost answers: " + err.Error()))
@@ -291,13 +280,13 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	if kerr != nil {
 		return kerr
 	}
-	return s.planned(ctx, w, fold, steps, kept, source, cli, err)
+	return s.planned(ctx, w, fold, steps, kept, source, err)
 }
 
 // planned stores the steps of w's newest move, or its failure, in one
 // transaction. keep says of each step why it is kept from the fold
 // (keptFromFold), "" for one that runs.
-func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, keep []string, source, cli *string, failure error) error {
+func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold string, steps []dsl.PlanStep, keep []string, source *string, failure error) error {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -313,7 +302,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	// what the steps after it left (qits-4251).
 	lent := lentRelease(w)
 	kept := 0
-	jobs, err := planJobs(ctx, q, w, fold, steps, cli, at)
+	jobs, err := planJobs(ctx, q, w, fold, steps, at)
 	if err != nil {
 		return err
 	}

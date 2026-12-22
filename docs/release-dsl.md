@@ -58,7 +58,6 @@ publish:      [ <step>, … ]
 | `memory` | build and publish: required; dependencies: optional | The step's memory lease in MB (4 GB is 4000), 1 to 64000. A dependency step without it runs under the fixed 1000 MB limit; a large pnpm or npm install asks for more (the archetypes ask 3000). Refused on checkout steps. |
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
-| `qits-cli` | optional | The pinned qits CLI is on `PATH`, also as `qits-publish`. |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
 | `requires` | an archetype's steps only | A list of capabilities (`leases.Capabilities`, today only `kvm`). The step is in the plan only when `release.yml`'s `requires:` lists every one; otherwise the plan is exactly the one without it (qits-4188: android-app's `emulator tests`). A value qits-system does not know, one named twice, or anything but a non-empty list of names is refused naming the file and the line. `release-steps.yml` has no such key: a repository that wants a step just declares it. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. A step that replaces the archetype's step of its name keeps that step's place; it may still say `before:`/`after:` when that place already satisfies it (a repository's `build and test` with `before: build daemon` once the daemon archetype has one), and any other anchor is refused. |
@@ -108,7 +107,6 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches |
 | `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
-| `/workspace/tools/qits/<version>` | the pinned qits CLI |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
 | `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
@@ -133,9 +131,8 @@ with exit 2. It stays on the volume, so a rerun may meet it again: the step's lo
 `qits release-request relocate`, which gives the request a new volume on another node, and then a
 rerun of the step. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
 stands in the request's own `fold`. The platform's checkout replaces a link in place of its
-worktree itself. `fetch baselines`, `sign apk`, `fetch the qits CLI` and `fetch deployed pacts`
-write to the volume the same way, and replace a file's name that became a link rather than write
-through it.
+worktree itself. `fetch baselines`, `sign apk` and `fetch deployed pacts` write to
+the volume the same way, and replace a file's name that became a link rather than write through it.
 
 The checkout, the submodules' steps and a release's move write and delete in a worktree that a
 process left by a build may still change, so they check no path and then use it (qits-4252,
@@ -190,9 +187,7 @@ address the checkout clones from.
 ### Whose token, and where git may use it
 
 The service's own bearer never goes into a step. Only these platform steps get a token: `checkout`,
-each `submodule <path>` step, `fetch deployed pacts` (see below) and `fetch the qits CLI` (the
-registry answers a read without a bearer with 401; the CLI is downloaded into the container's
-`/tmp` and copied onto the volume by a process without the token). A submodule step's token names
+each `submodule <path>` step and `fetch deployed pacts` (see below). A submodule step's token names
 the submodule's repository in its `repository` claim, not the request's, so it reads that one
 repository and no other. Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
 (the request's project and its githost repository id as claims (`project`, `repository`), and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure) and deletes it when the lease
@@ -207,7 +202,7 @@ that cap a queued lease is renewed once its 30 minutes of queue are spent, not o
 asked for without the fallback below: an idp that refuses the `repository` claim gives no token, and
 the step waits. A step fetches only within its own lease, so no fetch outlives its token: a later
 fetch is a later step with a token of its own. Every other step with a token (`fetch deployed
-pacts`, `fetch the qits CLI`, the baselines fetch, `publish artifacts`, an automation's publish and
+pacts`, the baselines fetch, `publish artifacts`, an automation's publish and
 the release commit) reads or writes the registry or pushes a ref, which `repo-read` cannot, and
 keeps context kind `ci-run` (at most 24 hours; an idp older than the `repository` claim refuses
 it, and the token is then asked once more without it). That token can clone and fetch any
@@ -218,6 +213,10 @@ The volume, the store and every step are trusted (owner ruling 2026-12-09): the 
 straight into the store and moves the worktree there. Hygiene stays: the token reaches git only
 through the prologue's credential helper, which answers for the githost alone, and never lands on a
 command line, in the volume or in a log. Every git call runs with no system or user config.
+
+**One token per command** (qits-4732). A command that an interrupted ask had started is taken over with
+its token. A process starts a held command only while the step still has the token it was given: during
+a deploy two processes may each have asked for the step.
 
 **The node's git mirror first** (qits-3377). Where the target keeps a git mirror, the runner gives a
 release lease `QITS_NODE_GIT_URL=http://<gateway>:47380/git/` while the mirror's git part is healthy
@@ -519,15 +518,6 @@ qits-system's API):
     restart it is asked for again under the same attempt: only a command that started counts.
     A running command is found again from the store.
 
-### The qits CLI version
-
-With `QITS_ARTIFACTS_CLI_PACKAGE` set and no `QITS_ARTIFACTS_CLI_VERSION`, a fold's first plan that
-needs the CLI reads the newest release of that package from the registry (qits-artifacts'
-`listDaemons`), and records it with the fold's pipeline. Every job of that pipeline, a rerun's and
-the release's too, uses that version. The next fold reads it again. While the registry
-does not answer, the plan waits. `QITS_ARTIFACTS_CLI_VERSION` pins a version and the registry is not
-read.
-
 ## The platform's steps
 
 ### Submodules
@@ -566,7 +556,6 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions` (on a release also against main's), `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
-| dependencies | `fetch the qits CLI` (when a step needs it) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
@@ -866,7 +855,7 @@ from a submodule's. No other step of the release starts, and no image of it is b
 step succeeded in the same move of the worktree; where it is missing the release is planned again.
 
 So nothing is prepared again after an approval. These steps are kept from the fold, `SKIPPED` with
-"Kept: prepared at fold …": the submodules, the qits CLI, the keyed dependency steps and the origin
+"Kept: prepared at fold …": the submodules, the keyed dependency steps and the origin
 checks. All of this must hold, else they run:
 
 - the fold passed the step, doing what it does now, since the volume was held;
@@ -1390,13 +1379,8 @@ only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are
 repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.
 Both calls have consumer pacts (`internal/contracts`).
 
-**The way back.** The tools image lags this service. While its binary does not know the command, the
-step downloads the pinned qits CLI (`QITS_ARTIFACTS_CLI_PACKAGE`, `QITS_ARTIFACTS_CLI_VERSION`) into
-`/tmp`, never using the copy on the volume, and fetches with that; its log says so. The setting
-`QITS_RELEASE_DEPLOYED_PACTS_CLI=true` does the same without a release, for every step that starts
-after the redeploy. qits-4717 removes both.
-
-    echo true | qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_DEPLOYED_PACTS_CLI && qits deployments redeploy --application qits-release --environment dev
+The step needs a tools image whose binary has the command. One without it fails the step: no release
+step downloads the qits CLI any more (qits-4717).
 
 ## Example
 

@@ -121,3 +121,54 @@ func TestAnOlderVersionsStaleFailureIsPlannedAgain(t *testing.T) {
 		t.Fatalf("%+v", w)
 	}
 }
+
+// A plan of a version before qits-4717 has the step `fetch the qits CLI`.
+// One this service finds waiting or asked for makes the move planned again,
+// without it; one that runs ends as any step, and the plan goes on.
+func TestAPlanThatStillFetchesTheQitsCLIGoesOn(t *testing.T) {
+	const old = "fetch the qits CLI"
+	for _, state := range []string{checkout.StepQueued, checkout.StepStarting, checkout.StepLeased} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.folded()
+			f.pass()
+			f.pass()
+			f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+			f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
+			// The next step stands for the old one.
+			const next = "check go module origins"
+			if state != checkout.StepQueued {
+				f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+			}
+			run := f.step(r.ID, checkout.KindFold, next)
+			f.sqlExec("update release_step_run set phase = 'dependencies', step = $2, digest = 'older', state = $3 where id = $1", run.ID, old, state)
+			if state == checkout.StepStarting {
+				f.sqlExec("update release_step_run set lease_id = null where id = $1", run.ID)
+			}
+			wantGen := int64(2)
+			switch state {
+			case checkout.StepQueued:
+				f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
+			case checkout.StepLeased:
+				wantGen = 1
+				f.exit(r.ID, checkout.KindFold, old, 0, false)
+			}
+			f.pass()
+			f.pass()
+			w := f.worktree(r.ID, checkout.KindFold)
+			if w.Generation != wantGen || w.State == checkout.Failed {
+				t.Fatalf("%+v %s", w, detail(w.Detail))
+			}
+			for _, s := range f.steps(r.ID) {
+				if s.WorktreeID == w.ID && s.Generation == 2 && s.Step == old {
+					t.Fatalf("planned again with it: %+v", s)
+				}
+			}
+			if state == checkout.StepLeased {
+				if s := f.stepOfGen(r.ID, checkout.KindFold, old, 1); s.State != checkout.StepSucceeded {
+					t.Fatalf("%+v", s)
+				}
+			}
+		})
+	}
+}

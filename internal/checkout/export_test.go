@@ -101,12 +101,12 @@ func Manifest(s *Service, ctx context.Context, r store.ReleaseRequest, rel store
 
 // PlanJobs adds the jobs of w's newest move to its fold's pipeline, as
 // planned does (foldOf, planJobs), for the tests.
-func PlanJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r store.ReleaseRequest, steps []dsl.PlanStep, cli *string, at time.Time) ([]int64, error) {
+func PlanJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r store.ReleaseRequest, steps []dsl.PlanStep, at time.Time) ([]int64, error) {
 	fold, err := foldOf(ctx, q, w, r)
 	if err != nil {
 		return nil, err
 	}
-	return planJobs(ctx, q, w, fold, steps, cli, at)
+	return planJobs(ctx, q, w, fold, steps, at)
 }
 
 // SharedHold is s.sharedHold, for the tests.
@@ -131,3 +131,6 @@ const NodeFull = nodeFull
 
 // Volumes is the phase of a pass that asks for the volumes.
 func Volumes(s *Service, ctx context.Context) error { return s.volumes(ctx) }
+
+// OrphanAge is orphanAge.
+const OrphanAge = orphanAge

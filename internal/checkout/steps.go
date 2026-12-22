@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // storeChanged is the exit of the platform's checkout when it found the
@@ -531,11 +531,6 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	l.Requires = plan.Requires
 	if l.ImageBuild == nil {
 		maps.Copy(l.Env, extra)
-		if cli, err := s.cliOf(ctx, run); err != nil {
-			return err
-		} else if cli != "" {
-			l.Env["QITS_ARTIFACTS_CLI_PACKAGE"], l.Env["QITS_ARTIFACTS_CLI_VERSION"] = s.Platform.CLIPackage, cli
-		}
 	}
 	if step.Owner == dsl.OwnerPlatform {
 		// A nonce of the run's own: only a summary line carrying it is
@@ -572,11 +567,15 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return err
 	}
 	if getsToken(step) {
-		// A token of the step's own, never the service's bearer. One from an
-		// earlier ask is deleted first; the sweep deletes it if that fails.
-		if run.CredentialID != nil {
-			s.Credentials.Delete(ctx, *run.CredentialID)
+		if run.State == StepStarting && run.CredentialID != nil {
+			// An earlier ask was cut off, or its answer never came: the
+			// command it started is taken over with the token it has
+			// (qits-4732). While that cannot be read, the token stays.
+			if got, found, err := s.System.FindStep(ctx, ownerRef); err != nil || found {
+				return s.asked(ctx, w, run, got, err)
+			}
 		}
+		// A token of the step's own, never the service's bearer.
 		// Bound to the request's project and repository, and living as
 		// long as the step may need it (tokenLife); deleted when the lease ends.
 		life := s.tokenLife(step)
@@ -598,10 +597,19 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
 		}
+		replaced := run.CredentialID
 		run.CredentialID = &issued.TokenID
 		if err := s.queries().SetStepCredential(ctx, store.SetStepCredentialParams{ID: run.ID, CredentialID: run.CredentialID}); err != nil {
 			return err
 		}
+		// The token of an earlier ask, which no command took, goes only now:
+		// another process that still holds that ask reads the step's token
+		// before it starts it (pipeline.try). The sweep deletes it if this
+		// fails.
+		if replaced != nil {
+			s.Credentials.Delete(ctx, *replaced)
+		}
+		l.CredentialID = issued.TokenID
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 		// The token reaches the step only as files (qits-3510): a 0400 file
 		// the runner writes, named by QITS_TOKEN_FILE, never a variable of its
@@ -633,7 +641,17 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			err = errors.New("qits-system holds a lease for " + ownerRef + " and lists none")
 		}
 	}
+	return s.asked(ctx, w, run, got, err)
+}
+
+// asked stores what qits-system answered to the ask of run's lease: got, or
+// err.
+func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, got system.Lease, err error) error {
 	switch {
+	case errors.Is(err, errReplaced):
+		// Another process asked for the step meanwhile: what it stored
+		// stands, and the next pass follows that.
+		return nil
 	case err == nil:
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
@@ -844,6 +862,10 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 		}
 		if !found {
 			return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+		}
+		// Where it runs goes with it: its end is sent there.
+		if err := s.placed(ctx, &run, l.TargetID); err != nil {
+			return true, err
 		}
 		run.LeaseID = &l.ID
 		if err := s.saveStep(ctx, run); err != nil {
@@ -1370,9 +1392,7 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 // unchanged says whether a step can be skipped:
 //   - a read-only checkout origin check that already succeeded on any worktree
 //     of this request at the exact same commit (never skipped on a release
-//     worktree, where migration-versions also compares against main);
-//   - the volume-shared qits CLI fetch when another worktree of this request
-//     already fetched the same CLI version onto the volume.
+//     worktree, where migration-versions also compares against main).
 //
 // A dependency step with a key is never skipped here: keyUnchanged tells it
 // so through its environment, and it checks the worktree itself (qits-3976).
@@ -1384,24 +1404,6 @@ func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store
 		})
 		if err == nil {
 			return true, "Skipped: already verified on this commit in another worktree.", nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return false, "", err
-		}
-	}
-	// qits-3962: what fills the volume counts only since it was held: a
-	// volume held anew starts empty.
-	since, err := s.heldSince(ctx, run.RequestID)
-	if err != nil {
-		return false, "", err
-	}
-	if step.Phase == dsl.Dependencies && run.Step == dsl.CliStepName {
-		_, err := s.queries().LastGoodCliStepOfRequest(ctx, store.LastGoodCliStepOfRequestParams{
-			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest,
-			WorktreeID: w.ID, Generation: w.Generation, Since: since,
-		})
-		if err == nil {
-			return true, "Skipped: the qits CLI is already fetched on this request's volume.", nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return false, "", err
@@ -1491,7 +1493,7 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 		var extra []dsl.PlanStep
 		switch w.Kind {
 		case KindAutomation:
-			extra, err = s.automationSteps(w.Name, nil)
+			extra, err = s.automationSteps(w.Name)
 		case KindReleaseCommit:
 			extra = s.releaseCommitSteps()
 		case KindRelease:

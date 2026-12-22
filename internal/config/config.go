@@ -77,9 +77,6 @@ type Config struct {
 	// memory floor (at a gate, an upstream wait, between its steps) before
 	// it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, default 60m; qits-4250).
 	ContainerIdleCap time.Duration
-	// CLIPackage and CLIVersion pin the qits CLI the steps may install
-	// (QITS_ARTIFACTS_CLI_PACKAGE, QITS_ARTIFACTS_CLI_VERSION); empty: none.
-	CLIPackage, CLIVersion string
 	// ToolsImage is the step image that carries this service's binary, for
 	// the checks that read a worktree (QITS_RELEASE_TOOLS_IMAGE, default
 	// DefaultToolsImage): under qits/build-images/, with a tag or a digest.
@@ -93,10 +90,6 @@ type Config struct {
 	// worktree where the node can (QITS_RELEASE_CONFINE_GIT, default true;
 	// qits-4252).
 	ConfineGit bool
-	// DeployedPactsCLI: the qits CLI fetches the deployed pacts, not this
-	// service's own binary (QITS_RELEASE_DEPLOYED_PACTS_CLI, default false;
-	// the way back of qits-4715, gone with qits-4717).
-	DeployedPactsCLI bool
 	// SealingKey seals the signing key at rest (QITS_RELEASE_SEALING_KEY,
 	// 32 bytes in base64; qits-4180), a secret setting of qits-release.
 	// Without it the service starts and the signing-key doors answer 503
@@ -182,11 +175,7 @@ func Load() (Config, error) {
 	if c.ConfineGit, err = boolean("QITS_RELEASE_CONFINE_GIT", true); err != nil {
 		return Config{}, err
 	}
-	if c.DeployedPactsCLI, err = boolean("QITS_RELEASE_DEPLOYED_PACTS_CLI", false); err != nil {
-		return Config{}, err
-	}
 	c.Domain = get("QITS_DOMAIN", "")
-	c.CLIPackage, c.CLIVersion = get("QITS_ARTIFACTS_CLI_PACKAGE", ""), get("QITS_ARTIFACTS_CLI_VERSION", "")
 	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", DefaultToolsImage); !toolsImageRule.MatchString(c.ToolsImage) {
 		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
 	}

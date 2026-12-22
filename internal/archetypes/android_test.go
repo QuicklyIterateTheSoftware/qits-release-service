@@ -136,8 +136,8 @@ func TestAndroidAppCallsGradleAsThePlatformDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.MemoryProbe || slices.ContainsFunc(plan.Phases[2].Steps, func(s dsl.PlanStep) bool { return s.QitsCli }) {
-		t.Fatal("android-app probes its memory or needs the qits CLI")
+	if plan.MemoryProbe {
+		t.Fatal("android-app probes its memory")
 	}
 	bin := fakeGradle(t)
 	tree := t.TempDir()

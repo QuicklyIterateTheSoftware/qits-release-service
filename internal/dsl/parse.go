@@ -228,7 +228,7 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 	if n.Kind != yaml.MappingNode {
 		return s, errAt(source, n, "%s: a step is a mapping with at least name and script", phase)
 	}
-	allowed := []string{"name", "image", "user", "timeout", "memory", "key", "buildkit", "qits-cli", "check-outputs", "script"}
+	allowed := []string{"name", "image", "user", "timeout", "memory", "key", "buildkit", "check-outputs", "script"}
 	if override {
 		allowed = append(allowed, "before", "after")
 	} else {
@@ -258,8 +258,6 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 		case "buildkit":
 			buildkitNode = k
 			s.Buildkit, err = boolean(source, v, "buildkit")
-		case "qits-cli":
-			s.QitsCli, err = boolean(source, v, "qits-cli")
 		case "check-outputs":
 			checkNode = k
 			s.CheckOutputs, err = outputKinds(source, v)

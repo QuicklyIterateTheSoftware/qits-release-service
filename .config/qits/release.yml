@@ -31,8 +31,8 @@ artifacts:
 #   (the request's work volume and its steps' RELEASE leases), built with qits-system-golib's
 #   leasepact from qits-system's Go golden masters. The work API calls of internal/projects (the
 #   ticket and comments of an unattended review thread, qits-3639), from qits-projects-goservice's
-#   Go golden masters. The publish step's store calls, the newest qits CLI, the changelogs and the
-#   image pins at qits-artifacts-goservice, a release's deployment requests at qits-deployments and
+#   Go golden masters. The publish step's store calls, the changelogs and the image
+#   pins at qits-artifacts-goservice, a release's deployment requests at qits-deployments and
 #   a repository's downstream closure at qits-maintenance (qits-4217), from their Go golden masters.
 contracts:
   application: qits-release

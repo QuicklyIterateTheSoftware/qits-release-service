@@ -36,7 +36,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
-	"qits.wohlben.eu/qits-release-service/internal/clireleases"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/coverage"
@@ -190,7 +189,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
-		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit, DeployedPactsCLI: cfg.DeployedPactsCLI,
+		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
@@ -225,7 +224,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	if err != nil {
 		return err
 	}
-	platform := checkout.NewPlatform(cfg.Domain, cfg.CLIPackage, cfg.CLIVersion)
+	platform := checkout.NewPlatform(cfg.Domain)
 	if err := platform.Check(); err != nil {
 		return fmt.Errorf("the standing checkout cannot start: %w", err)
 	}
@@ -274,9 +273,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		// Each image's outcome survives a restart (qits-3882).
 		DB: co.DB,
 	}
-	// The newest released qits CLI, read once per fold's plan when no
-	// version is pinned (qits-3601).
-	co.CLIReleases = clireleases.New("https://registry.qits."+cfg.Domain, tokens)
 	// The BOMs a released Maven module imports, read so its published pom
 	// names every dependency's version (qits-3888).
 	poms := mavenpoms.New(cfg.Domain, tokens)

@@ -87,7 +87,7 @@ func preparerSteps(script string) map[string]PlanStep {
 	return map[string]PlanStep{
 		"publish artifacts":       {Phase: Publish, Name: PublishArtifactsStep, Owner: OwnerPlatform, Script: script},
 		"an automation's publish": {Phase: Automation, Name: "publish openapi", Owner: OwnerPlatform, Script: script},
-		"the qits CLI":            {Phase: Dependencies, Name: CliStepName, Owner: OwnerPlatform, Script: script},
+		"the deployed pacts":      {Phase: Dependencies, Name: DeployedPactsStep, Owner: OwnerPlatform, Script: script},
 	}
 }
 
