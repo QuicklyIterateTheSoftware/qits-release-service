@@ -151,7 +151,13 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 				t.Fatalf("job %+v has no step", j)
 			}
 		}
-		if got := strings.Join(places, ","); got != "PREPARER checkout in the preparer,CONTAINER dependencies in the container" {
+		want := "PREPARER checkout in the preparer,CONTAINER dependencies in the container"
+		if pl.WorktreeKind == checkout.KindFold {
+			// Only the fold builds: its two checks in the preparer (qits-4252),
+			// then the rest.
+			want += ",PREPARER build in the preparer,CONTAINER build in the container"
+		}
+		if got := strings.Join(places, ","); got != want {
 			t.Fatalf("jobs: %v", places)
 		}
 	}
@@ -175,14 +181,19 @@ func (f *fixture) pipelines(id string) []checkout.PipelineView {
 	return p
 }
 
-// firstInContainer is the first step a fold runs in its container.
-const firstInContainer = "check application consistency"
+// firstOfBuild is the first step of a fold's build phase, which waits at the
+// gates; it runs in the preparer (qits-4252).
+const firstOfBuild = dsl.ConsistencyStep
+
+// firstInContainer is the first step a fold of stepsWith runs in its
+// container.
+const firstInContainer = "fetch"
 
 // stepsWith is the repository's steps file with fetch's script.
 func stepsWith(fetch string) string {
 	var b strings.Builder
-	// fetch is the request container's first step: every dependency step
-	// runs in the preparer.
+	// fetch is the request container's first step: what comes before it is
+	// the platform's, in the preparer.
 	b.WriteString("build:\n  - name: fetch\n    memory: 1\n    timeout: 60\n    script: |\n")
 	for _, line := range strings.Split(strings.TrimSpace(fetch), "\n") {
 		b.WriteString("      " + line + "\n")
@@ -194,9 +205,20 @@ func stepsWith(fetch string) string {
 // pipelined is a fixture on the pipeline runner whose repository fetches
 // with fetch, and a request folded and checked out up to that step.
 func pipelined(t *testing.T, execs int, fetch string) (*fixture, *targettest.Fake, string) {
+	return pipelinedOf(t, execs, stepsWith(fetch))
+}
+
+// pipelinedAfter is pipelined with a step of 1000 MB before fetch, whose
+// memory the request's container keeps.
+func pipelinedAfter(t *testing.T, execs int, fetch string) (*fixture, *targettest.Fake, string) {
+	return pipelinedOf(t, execs, strings.Replace(stepsWith(fetch), "build:\n",
+		"build:\n  - name: before\n    memory: 1000\n    script: 'true'\n", 1))
+}
+
+func pipelinedOf(t *testing.T, execs int, steps string) (*fixture, *targettest.Fake, string) {
 	f := newFixture(t)
 	tgt := f.usePipeline(execs)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith(fetch))
+	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
 	r, _ := f.folded()
 	return f, tgt, r.ID
 }
@@ -227,9 +249,8 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 		strings.Replace(stepsWith("while [ ! -f /workspace/go ]; do sleep 0.05; done"), "memory: 100", "memory: 1500", 1))
 	r, _ := f.folded()
 	id := r.ID
-	// The container keeps the 1000 MB of the steps before fetch (keep,
-	// qits-4219); while fetch runs, something else takes 1100 MB of the
-	// 2500, so build's 1500 MB wait.
+	// While fetch runs, something else takes 1100 MB of the 2500, so
+	// build's 1500 MB wait.
 	tgt.Capacity = 2500
 	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	tgt.Take(1100)
@@ -483,7 +504,7 @@ func TestARestartFollowsARunningContainerStep(t *testing.T) {
 // container: the next command asks for it on top of its own, so the
 // container is never resized down under the running one (qits-3717).
 func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	f.restart()
 	specs := tgt.Specs()
@@ -495,7 +516,7 @@ func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	// fetch declares 1 MB; the other command 10. The container keeps the
-	// 1000 MB of the steps before fetch (keep, qits-4219), which holds both.
+	// 1000 MB of the step before fetch (keep, qits-4219), which holds both.
 	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].RequestedMB < 11 || cs[0].GrantedMB < 11 {
 		t.Fatalf("the container was not asked for both commands' memory: %+v", cs)
 	}
@@ -514,7 +535,7 @@ func TestARestartKeepsTheMemoryOfARunningContainerStep(t *testing.T) {
 // container before the barrier pass gives any back: the pass never
 // resizes the container down under it (qits-3738).
 func TestARestartKeepsTheMemoryOfARunningContainerStepFromTheBarrierPass(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	f.restart()
 	// The preparer waits for memory, so the container gives back what it
@@ -607,13 +628,13 @@ func (f *fixture) containerEnds(id string) []string {
 	return out
 }
 
-// waitsAt says whether the fold's first container step waits at a gate
+// waitsAt says whether the fold's first build step waits at a gate
 // saying hold; false while there is no fold worktree yet.
 func (f *fixture) waitsAt(id, hold string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
 			if w.Kind == checkout.KindFold {
-				return strings.Contains(detail(f.step(id, checkout.KindFold, firstInContainer).Detail), hold)
+				return strings.Contains(detail(f.step(id, checkout.KindFold, firstOfBuild).Detail), hold)
 			}
 		}
 		return false
@@ -780,7 +801,7 @@ func TestANewFoldAtAGateEndsTheOldFoldsContainer(t *testing.T) {
 	g.mu.Unlock()
 	f.fold(f.request(id), requests.Folded, nil)
 	f.until("the new build waits at the gate", func() bool {
-		s := f.step(id, checkout.KindFold, firstInContainer)
+		s := f.step(id, checkout.KindFold, firstOfBuild)
 		return s.Generation == 2 && strings.Contains(detail(s.Detail), "lint runs")
 	})
 	f.pass()

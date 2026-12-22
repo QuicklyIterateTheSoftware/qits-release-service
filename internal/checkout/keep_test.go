@@ -119,8 +119,8 @@ func TestConsecutiveCommandsInOneContainerGrowItOnce(t *testing.T) {
 			grows++
 		}
 	}
-	// The steps before a hold 1000 MB; a grows it to 3000; b and c fit.
-	if grows != 2 || asks[len(asks)-1] != 0 {
+	// a grows it to 3000; b and c fit.
+	if grows != 1 || asks[len(asks)-1] != 0 {
 		t.Fatalf("the container's asks: %v", asks)
 	}
 }
@@ -140,9 +140,9 @@ func TestThePreparerKeepsItsMemoryBetweenCommandsOnAFreeTarget(t *testing.T) {
 // Kept memory goes back on the next pass once another ask waits on the
 // target, down to what still runs.
 func TestKeptMemoryGoesBackOnTheNextPassOnceAnAskWaits(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
-	// fetch declares 1 MB, and runs under the 1000 the steps before it held.
+	// fetch declares 1 MB, and runs under the 1000 the step before it held.
 	c := requestContainers(tgt)[0]
 	if c.RequestedMB != 1000 || c.GrantedMB != 1000 {
 		t.Fatalf("the container did not keep its memory: %+v", c)
@@ -219,7 +219,7 @@ func TestARequestAtAGateKeepsNoMemory(t *testing.T) {
 	g.mu.Unlock()
 	r, _ := f.folded()
 	f.until("the build waits at the gate", func() bool {
-		s, ok := f.foldStep(r.ID, firstInContainer)
+		s, ok := f.foldStep(r.ID, firstOfBuild)
 		return ok && strings.Contains(detail(s.Detail), "the approval is missing")
 	})
 	f.pass()
@@ -339,17 +339,17 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	tgt := f.usePipeline(2)
 	at := &applyingTarget{Target: tgt, fake: tgt, applied: map[string]int{}}
 	f.broken.Target = at
-	// The dependency step holds 3000 MB; the build's first step needs 1000.
+	// The dependency step holds 3000 MB; the build needs 1000.
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "dependencies:\n"+
 		"  - name: fetch\n    key: [deps.txt]\n    memory: 3000\n    script: 'true'\n"+
-		"build:\n  - name: build\n    memory: 100\n    script: 'true'\n")
+		"build:\n  - name: build\n    memory: 1000\n    script: 'true'\n")
 	g := f.s.Gates.(*gates)
 	g.mu.Lock()
 	g.hold = "the approval is missing"
 	g.mu.Unlock()
 	r, _ := f.folded()
 	f.until("the build waits at the gate", func() bool {
-		s, ok := f.foldStep(r.ID, firstInContainer)
+		s, ok := f.foldStep(r.ID, firstOfBuild)
 		return ok && strings.Contains(detail(s.Detail), "the approval is missing")
 	})
 	f.pass()
@@ -367,10 +367,11 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	g.mu.Lock()
 	g.hold = ""
 	g.mu.Unlock()
+	f.until("the build is asked for", f.stepIs(r.ID, "build", checkout.StepLeased))
 	for range 5 {
 		f.pass()
 	}
-	if s := f.step(r.ID, checkout.KindFold, firstInContainer); s.State != checkout.StepLeased ||
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased ||
 		!strings.Contains(detail(s.Detail), "1000 MB of release memory") {
 		t.Fatalf("the build did not wait for the shrink to be applied: %+v", s)
 	}
@@ -421,7 +422,7 @@ func TestAStepStartsUnderALimitItsRunnerKeepsAndABiggerOneWaitsForItsGrowth(t *t
 	g.mu.Unlock()
 	r, _ := f.folded()
 	f.until("the build waits at the gate", func() bool {
-		s, ok := f.foldStep(r.ID, firstInContainer)
+		s, ok := f.foldStep(r.ID, firstOfBuild)
 		return ok && strings.Contains(detail(s.Detail), "the approval is missing")
 	})
 	f.pass()
@@ -458,7 +459,7 @@ func TestAStepStartsUnderALimitItsRunnerKeepsAndABiggerOneWaitsForItsGrowth(t *t
 // held and waiting, two containers could each wait for the other's kept
 // memory for good. Its command asks again from what runs.
 func TestAContainerWaitingToGrowGivesBackWhatItKeepsOnceAnotherAskWaits(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
+	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	ctr := requestContainers(tgt)[0]
 	if ctr.GrantedMB != 1000 {

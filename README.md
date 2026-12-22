@@ -271,7 +271,10 @@ roles.
   binary in the image `QITS_RELEASE_TOOLS_IMAGE`, one command each. The lockfile origin check
   (`qits-release-service check-lockfile-origins`) runs before any build step; the consistency check
   (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) and the pact parity check
-  (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. The parity check's
+  (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. These two run in the
+  target's preparer (qits-4252), where no process the repository's dependency steps left running can
+  write their log or exit code; `submit reports` and the `check <kind>` steps run in the request's
+  container. The parity check's
   counterpart is another repository: this service reads its pacts through the githost and hands
   them to the step as JSON in `QITS_PACT_COUNTERPART`. Without the image the fold fails at the
   first of them. The parity check no longer refuses a fold for drift between the two mirrors
@@ -312,7 +315,9 @@ roles.
   - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
     entry's status from that app's own newest released report when the report names the entry. An
     ignore reads ignored once its request releases.
-- **The report step** (`submit reports`) collects in a step too (`collect-reports`): it prints the
+- **The report step** (`submit reports`) collects in a step too (`collect-reports`), in the
+  request's container and not in the preparer (qits-4365): it parses the large files the build
+  wrote, and a wait for the preparer would delay every green verdict. It prints the
   summary and writes nothing; this service records it on the step run and
   hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
   run" while the event prefix is set.

@@ -226,11 +226,11 @@ func (g *gitGithost) Submodule(_ context.Context, repoID, commit, base, path str
 }
 
 // Tags answers the repository's tags.
-func (g *gitGithost) Tags(context.Context, string) ([]string, error) {
+func (g *gitGithost) Tags(_ context.Context, repoID string) ([]string, error) {
 	if err := g.fail(); err != nil {
 		return nil, err
 	}
-	out, err := g.git("tag", "--list")
+	out, err := g.gitIn(repoID, "tag", "--list")
 	return strings.Fields(out), err
 }
 

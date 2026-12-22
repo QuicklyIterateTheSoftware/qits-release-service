@@ -475,7 +475,7 @@ func TestPlatformScriptPanicsWhenMissing(t *testing.T) {
 
 // A repository step never takes a platform step's name.
 func TestComposeRefusesAPlatformName(t *testing.T) {
-	for _, name := range []string{"checkout", "stage artifacts", "publish artifacts", "check lockfile origins", "submit reports"} {
+	for _, name := range []string{"checkout", "stage artifacts", "publish artifacts", "check lockfile origins", ConsistencyStep, PactParityStep, "submit reports"} {
 		over := &Overrides{Source: OverridesPath, Steps: map[Phase][]Step{Build: {{Name: "build", Script: "true", MemoryMB: 100}}, Publish: {{Name: name, Script: "true", MemoryMB: 100}}}}
 		if _, err := Compose(nil, over, Inputs{}); err == nil || !strings.Contains(err.Error(), "reserves for its own steps") {
 			t.Errorf("%s: %v", name, err)

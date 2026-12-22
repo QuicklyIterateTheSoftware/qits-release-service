@@ -1,0 +1,264 @@
+package checkout_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/parity"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+)
+
+// checkedSteps are a repository's steps around the build's checks: a
+// dependency step of its own, and a build step.
+const checkedSteps = `dependencies:
+  - name: fetch
+    key: [deps.txt]
+    script: 'true'
+build:
+  - name: build
+    memory: 100
+    script: 'true'
+`
+
+// mirrored makes the fixture's repository the mirror of qits-other, whose
+// newest release does not make its operation getRun: its parity check runs
+// for real and reports that one entry.
+func mirrored(f *fixture) {
+	f.t.Helper()
+	contracts := func(mirror string) string {
+		return "artifacts: []\ncontracts:\n  pacts:\n    qits-ci-service: { packages: [maven] }\n  mirror: { repository: " + mirror + ", framework: pact-go }\n"
+	}
+	other := f.sibling("repo-other", "qits-other")
+	other.Commit("main", ".config/qits/release.yml", contracts("qits-x"))
+	other.Commit("main", "pacts/qits-other_qits-ci-service.json", `{"provider":{"name":"qits-ci-service"},"interactions":[]}`)
+	other.Tag("2026.101.1")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", checkedSteps)
+	f.repo.Commit("main", ".config/qits/release.yml", contracts("qits-other"))
+	f.repo.Commit("main", "pacts/qits-x_qits-ci-service.json", `{"provider":{"name":"qits-ci-service"},"interactions":[`+
+		`{"comments":{"references":{"qits-call":{"operationId":"getRun"}}}}]}`)
+}
+
+// heldChecks makes the pact parity check wait, wherever it runs, until
+// release is called; call it before usePipeline.
+func (f *fixture) heldChecks() (release func()) {
+	f.t.Helper()
+	open := filepath.Join(f.t.TempDir(), "open")
+	f.sys.shim = f.t.TempDir()
+	shim := "#!/bin/sh\nif [ \"$1\" = check-pact-parity ]; then\n  while [ ! -f '" + open + "' ]; do sleep 0.05; done\nfi\n" +
+		"exec " + filepath.Join(binDir(f.t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	return func() {
+		if err := os.WriteFile(open, nil, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// foldPlaces are the places of the jobs of the fold worktree's move, in order,
+// each with its steps.
+func (f *fixture) foldPlaces(id string) (places []string, steps [][]string) {
+	f.t.Helper()
+	for _, j := range f.pipelines(id)[0].Jobs {
+		if j.Kind != checkout.KindFold {
+			continue
+		}
+		var names []string
+		for _, s := range j.Steps {
+			names = append(names, s.Step)
+		}
+		places, steps = append(places, j.Place), append(steps, names)
+	}
+	return places, steps
+}
+
+// runsOf are the commands of a step of the fold.
+func (f *fixture) runsOf(id, name string) []targettest.Ran {
+	f.t.Helper()
+	ref := fmt.Sprintf("step-%d-", f.step(id, checkout.KindFold, name).ID)
+	var out []targettest.Ran
+	for _, r := range f.tgt.Ran() {
+		if strings.HasPrefix(r.ExecID, ref) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// qits-4252: the two checks the build phase starts with run in the
+// preparer, with no token, between two jobs in the request's one container,
+// which stays; `submit reports` runs there. The parity report is stored as
+// it is from a check that ran in the container.
+func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T) {
+	report := map[string]string{}
+	for _, place := range []string{checkout.PlacePreparer, checkout.PlaceContainer} {
+		f := newFixture(t)
+		tgt := f.usePipeline(2)
+		mirrored(f)
+		r, sha := f.folded()
+		if place == checkout.PlaceContainer {
+			// As the binary before the rule planned them.
+			f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
+			f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
+		}
+		f.until("the request is ready", f.all(r.ID, checkout.Ready))
+
+		for _, name := range buildChecks {
+			if got := f.ranIn(r.ID, name); got != place {
+				t.Errorf("%s ran in the %s, want the %s", name, got, place)
+			}
+			for _, ran := range f.runsOf(r.ID, name) {
+				if ran.SecretFiles || ran.Env["QITS_TOKEN"] != "" || ran.Env["QITS_TOKEN_SUBJECT"] != "" {
+					t.Errorf("%s was handed a credential", name)
+				}
+			}
+			if s := f.step(r.ID, checkout.KindFold, name); s.MemoryMB == nil || *s.MemoryMB != 0 {
+				t.Errorf("%s asks %v MB", name, s.MemoryMB)
+			}
+		}
+		for _, name := range []string{"fetch", "build", dsl.ReportsStep} {
+			if got := f.ranIn(r.ID, name); got != checkout.PlaceContainer {
+				t.Errorf("%s ran in the %s", name, got)
+			}
+		}
+		if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+			t.Errorf("the request's containers: %+v", cs)
+		}
+		row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: r.ID, Sha: sha, Kind: checkout.ReportParity})
+		if err != nil || !strings.Contains(string(row.Payload), "getRun") || !strings.Contains(string(row.Payload), parity.Unmatched) {
+			t.Fatalf("the report: %s %v", row.Payload, err)
+		}
+		report[place] = string(row.Payload)
+
+		if place == checkout.PlaceContainer {
+			continue
+		}
+		places, steps := f.foldPlaces(r.ID)
+		if !slices.Equal(places, []string{"PREPARER", "CONTAINER", "PREPARER", "CONTAINER"}) {
+			t.Fatalf("jobs: %v %v", places, steps)
+		}
+		if !slices.Equal(steps[1], []string{"fetch"}) || !slices.Equal(steps[2], buildChecks) ||
+			!slices.Equal(steps[3], []string{"build", dsl.ReportsStep}) {
+			t.Fatalf("jobs: %v", steps)
+		}
+	}
+	if report[checkout.PlacePreparer] != report[checkout.PlaceContainer] {
+		t.Fatalf("the report differs:\n%s\n%s", report[checkout.PlacePreparer], report[checkout.PlaceContainer])
+	}
+}
+
+// A check in flight while a version with the other rule rolls out keeps the
+// place it was planned in and its attempt (qits-4252): the replica of the
+// new version, and a restarted one, find it where its job says.
+func TestACheckInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
+	for _, place := range []string{checkout.PlaceContainer, checkout.PlacePreparer} {
+		for _, back := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-back-%v", place, back), func(t *testing.T) {
+				f := newFixture(t)
+				release := f.heldChecks()
+				f.usePipeline(4)
+				f.repo.Commit("main", ".config/qits/release-steps.yml", checkedSteps)
+				r, _ := f.folded()
+				f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
+				f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
+				f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepRunning))
+				old := f.s
+				f.restart()
+				f.pass()
+				f.pass()
+				release()
+				if back {
+					f.until("the new replica reads the check to its end", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepSucceeded))
+					f.s = old
+				}
+				f.until("the request is ready", f.all(r.ID, checkout.Ready))
+				for name, want := range map[string]string{dsl.ConsistencyStep: place, dsl.PactParityStep: place,
+					"fetch": checkout.PlaceContainer, "build": checkout.PlaceContainer, dsl.ReportsStep: checkout.PlaceContainer} {
+					if got := f.ranIn(r.ID, name); got != want {
+						t.Errorf("%s ran in the %s, want the %s", name, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A preparer lost, or replaced, while a check runs in it costs that check an
+// attempt and nothing else (qits-4252): what ran before it in the
+// request's container is not run again, the container stays, and the build
+// runs once.
+func TestAPreparerLostUnderACheckRunsOnlyTheCheckAgain(t *testing.T) {
+	f := newFixture(t)
+	release := f.heldChecks()
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", checkedSteps)
+	r, _ := f.folded()
+	f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepRunning))
+	lost := f.runsOf(r.ID, dsl.PactParityStep)[0].ContainerID
+	tgt.Lose(lost)
+	release()
+	f.until("the request is ready", f.all(r.ID, checkout.Ready))
+	ran := f.runsOf(r.ID, dsl.PactParityStep)
+	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.Attempt != 2 || s.State != checkout.StepSucceeded || len(ran) != 2 ||
+		!ran[1].Preparer || ran[1].ContainerID == lost {
+		t.Fatalf("the check: %+v %+v", s, ran)
+	}
+	for _, name := range []string{dsl.CheckoutStepName, "fetch", dsl.ConsistencyStep, "build", dsl.ReportsStep} {
+		if f.ranIn(r.ID, name); len(f.runsOf(r.ID, name)) != 1 {
+			t.Errorf("%s ran %d times", name, len(f.runsOf(r.ID, name)))
+		}
+	}
+	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+		t.Errorf("the request's containers: %+v", cs)
+	}
+}
+
+// A check in the preparer that refuses its fold ends it before the build
+// (qits-4252): names that do not agree, and a release.yml the repository's
+// dependency step put a named pipe or a link out of the request in place
+// of, which costs seconds, not the step's time limit.
+func TestACheckInThePreparerRefusesItsFoldBeforeTheBuild(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "another-request")
+	if err := os.WriteFile(secret, []byte("artifacts: []\n# not yours\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ release, fetch, says string }{
+		"names": {"artifacts:\n  - { type: docker, name: qits/another }\n", "true", "this fold is refused"},
+		"pipe":  {"artifacts: [] # a pipe\n", "rm .config/qits/release.yml && mkfifo .config/qits/release.yml", ".config/qits/release.yml"},
+		"link":  {"artifacts: [] # a link\n", "ln -sf " + secret + " .config/qits/release.yml", ".config/qits/release.yml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.usePipeline(2)
+			f.repo.Commit("main", ".config/qits/release.yml", c.release)
+			f.repo.Commit("main", ".config/qits/deployments.yml", "application: qits-x\n")
+			f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(checkedSteps, "script: 'true'", "script: '"+c.fetch+"'", 1))
+			r, _ := f.folded()
+			begun := time.Now()
+			f.until("the fold fails", f.foldIs(r.ID, checkout.Failed))
+			if took := time.Since(begun); took > 40*time.Second {
+				t.Errorf("it took %s", took)
+			}
+			s := f.step(r.ID, checkout.KindFold, dsl.ConsistencyStep)
+			if s.State != checkout.StepFailed || s.Attempt != 1 || !strings.Contains(detail(s.Detail), c.says) || strings.Contains(detail(s.Detail), "not yours") {
+				t.Fatalf("%+v: %s", s, detail(s.Detail))
+			}
+			if ran := f.runsOf(r.ID, dsl.ConsistencyStep); len(ran) != 1 || !ran[0].Preparer {
+				t.Errorf("the check ran: %+v", ran)
+			}
+			if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || len(f.runsOf(r.ID, "build")) != 0 {
+				t.Errorf("the build: %+v", b)
+			}
+		})
+	}
+}

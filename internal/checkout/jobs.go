@@ -19,12 +19,13 @@ const (
 	// every request on the target. Checkout, submodules, the platform's
 	// checks, fetches and dependency steps, and each automation's publish
 	// run there: every step that writes the request's git store, and only
-	// platform code (qits-3510).
+	// platform code (qits-3510). So do the build's two checks of what the
+	// fold declares (preparerChecks).
 	PlacePreparer = "PREPARER"
 	// PlaceContainer is the request's own container: the repository's
 	// dependency steps and every step after the preparation (build, test,
-	// the reports, publish, automations). It mounts the git store
-	// read-only.
+	// the reports, publish, automations), but for the steps placeOfStep
+	// names. It mounts the git store read-only.
 	PlaceContainer = "CONTAINER"
 )
 
@@ -57,6 +58,9 @@ func placeOf(step dsl.PlanStep) string {
 //     baselines (a token), and sign apk (the platform's Android key). They
 //     read the repository's output on the volume as data, through no link
 //     out of the request's own directory;
+//   - the build phase's preparerChecks run in the preparer (qits-4252):
+//     what a dependency step left running in the request's container is
+//     the same user there, and could write a check's log and exit code;
 //   - every other step runs in the request's container.
 func placeOfStep(phase, name, owner string) string {
 	switch phase {
@@ -70,6 +74,10 @@ func placeOfStep(phase, name, owner string) string {
 		if _, publish := automations.KindOfStep(name); publish && owner == string(dsl.OwnerPlatform) {
 			return PlacePreparer
 		}
+	case string(dsl.Build):
+		if owner == string(dsl.OwnerPlatform) && slices.Contains(preparerChecks, name) {
+			return PlacePreparer
+		}
 	case string(dsl.Publish):
 		if owner == string(dsl.OwnerPlatform) && credentialStep(name) {
 			return PlacePreparer
@@ -77,6 +85,14 @@ func placeOfStep(phase, name, owner string) string {
 	}
 	return PlaceContainer
 }
+
+// preparerChecks are the build phase's platform checks that run in the
+// preparer (qits-4252). Each reads a few small files the repository
+// commits, writes nothing and gets no token. `submit reports` is not one
+// (owner's answer, qits-4365): it parses the large files the build wrote,
+// and a wait for the preparer would delay every green verdict. The other
+// build checks run beside what they check.
+var preparerChecks = []string{dsl.ConsistencyStep, dsl.PactParityStep}
 
 // credentialStep says whether the publish phase's platform step name holds
 // a platform credential: a token or the signing key (qits-4249).

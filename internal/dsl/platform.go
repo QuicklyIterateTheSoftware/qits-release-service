@@ -272,6 +272,9 @@ const SignApkMB = 1000
 // ReportsStep is the name of the build's report step.
 const ReportsStep = "submit reports"
 
+// ConsistencyStep is the name of the build's application consistency check.
+const ConsistencyStep = "check application consistency"
+
 // PactParityStep is the name of the build's pact parity check, whose
 // report this service stores (qits-3721).
 const PactParityStep = "check pact parity"
@@ -369,7 +372,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs, needCli
 		out = append(out, declared...)
 	case Build:
 		out = append(out,
-			builtin(Build, "check application consistency", BuiltinConsistency, featureBuild),
+			builtin(Build, ConsistencyStep, BuiltinConsistency, featureBuild),
 			builtin(Build, PactParityStep, BuiltinPactParity, featureBuild))
 		for _, s := range declared {
 			out = append(out, s)

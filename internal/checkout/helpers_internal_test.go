@@ -157,7 +157,8 @@ func TestPinsAreKeptPerRequestAndForgotten(t *testing.T) {
 // Where each kind of step runs (qits-3510): checkout steps, the platform's
 // dependency steps, an automation's publish (which writes the git
 // store) and the publish steps holding a credential (qits-4249) in the
-// preparer; the archetype's and the repository's dependency
+// preparer, and the build's checks of what the fold declares (qits-4252);
+// the archetype's and the repository's dependency
 // steps, which run repository code, and everything else in the container.
 func TestPlaceOf(t *testing.T) {
 	for _, c := range []struct {
@@ -183,6 +184,16 @@ func TestPlaceOf(t *testing.T) {
 		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.SignApkStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
 		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerRepository}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Build, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, PlaceContainer},
+		// qits-4252: the build's checks, by phase, name and owner alone;
+		// the reports stay (qits-4365).
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerPlatform}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerPlatform}, PlacePreparer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerRepository}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerArchetype}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "check pact parity", Owner: dsl.OwnerRepository}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "check pact parity", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check golden-master coverage", Owner: dsl.OwnerPlatform}, PlaceContainer},
 		{dsl.PlanStep{Phase: dsl.Build, Name: "submit reports", Owner: dsl.OwnerPlatform}, PlaceContainer},
 	} {
 		if got := placeOf(c.step); got != c.want {

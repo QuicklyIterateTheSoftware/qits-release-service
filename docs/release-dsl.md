@@ -386,9 +386,15 @@ written only by the platform's code, so the place follows who writes it (qits-35
   image builds and who pushes it" under "Image builds"). They read the repository's output on the
   volume as data and refuse a link out of the request's directory (the prologue too, see "The
   volume"): the preparer shows every request's directory and holds other requests' secret files.
+  And the build phase's `check application consistency` and `check pact parity` (qits-4252,
+  `preparerChecks`): in the request's container, a process a dependency step left behind is the same
+  user as the check, and could write its log and its exit code. They get no token, write nothing and
+  read bounded files through no link out of the request's directory.
 - **CONTAINER**: the request's own container, which mounts the store read-only
   (`mountPolicy: GIT_READ_ONLY`): the repository's own dependency steps (go modules, Maven, pnpm
-  or npm install), then build, test, the reports, publish and the automations' runs. A step there
+  or npm install), then build, test, the other checks, `submit reports` (why: see "The report
+  step"), publish and the automations' runs. A repository's step runs here whatever its name: the
+  rule matches phase, name and owner. A step there
   that writes git in its worktree (`git commit`, a hook installed into the store's config) fails,
 and so does one that writes the worktree's index, which lives in the store: the automations'
 scripts restore their side effects through a private copy of it (`GIT_INDEX_FILE`).
@@ -399,8 +405,12 @@ the stored place decides, where a step starts, where it is looked for and whose 
 flight also when their rules differ. One exception: a step that is handed a platform credential, a
 token or the Android key, runs in the preparer whatever its job says.
 
-So the fold's move is two jobs, the platform's preparation and then the rest; an automation's
-ends with a third, its publish, in the preparer, and a release's publish phase alternates between
+So the fold's move is up to four jobs: the platform's preparation in the preparer, the repository's
+dependency steps in the container, the two build checks in the preparer (`build in the preparer`),
+and the rest in the container. A fold with no dependency step of its own has two, as its checks
+follow the preparation in the same job. Its container is made with the checkout, stays while the
+checks run, and keeps its memory unless another ask waits on the target. An automation's move
+ends with a third job, its publish, in the preparer, and a release's publish phase alternates between
 the container and the preparer. A command
 given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
 and exports only `QITS_TOKEN_FILE`, so the token is in no process's environment; the platform's
@@ -557,11 +567,11 @@ itself, with no container; it names the feature that brings it.
 | checkout | `check migration versions` (on a release also against main's), `check go module origins` (after the archetype's checkout steps) | scripts |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | dependencies | `fetch the qits CLI` (when a step needs it) | script with a token, qits-3377 |
-| build | `check application consistency` (first) | builtin in a container, qits-3377 |
-| build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in a container, qits-3377 |
+| build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
+| build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library) | script |
-| build | `submit reports` (last) | builtin in a container (collects), qits-3377; sending is in the service |
+| build | `submit reports` (last) | builtin in the request's container (collects), qits-3377; sending is in the service |
 | publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
 | publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
 
@@ -611,6 +621,10 @@ too: it fails closed.
 It runs like the lockfile check: `qits-release-service check-application-consistency` in
 `QITS_RELEASE_TOOLS_IMAGE`, a 0-MB platform step with no token, reading `QITS_WORKTREE` and
 `QITS_CI_REPO_NAME`. The worktree is opened through an `os.Root`, so a link out of it is refused.
+It runs in the preparer (qits-4252), where no process of the repository runs, and asks the release
+memory of any 0-MB step there: 1000 MB until it has learned what it uses, then 320 MB or more. That
+grows the preparer's limit; no limit holds the one command. The binary that runs is the one of the
+preparer's tools image.
 
 Before that step asks for its lease, this service sends the fold's `deployments.yml` to
 qits-deployments' host check (`POST /deployments/api/host-claims/check`, qits-4001). It answers
@@ -636,8 +650,9 @@ The check is split by what reads what:
 
 - **The gated side** is the fold: the step reads `release.yml` and the declared
   `pacts/<repository>_<provider>.json` in the worktree, through an `os.Root`, each pact at most
-  8 MB. It runs like the other checks: `qits-release-service check-pact-parity`, a 0-MB platform
-  step with no token, reading `QITS_WORKTREE`, `QITS_CI_REPO_NAME` and `QITS_CI_SHA`.
+  8 MB. It runs like the consistency check, in the preparer right after it (qits-4252):
+  `qits-release-service check-pact-parity`, a 0-MB platform step with no token, reading
+  `QITS_WORKTREE`, `QITS_CI_REPO_NAME` and `QITS_CI_SHA`.
 - **The counterpart** is another repository, which the step cannot read: qits-release reads it
   through the githost before the step starts. B is found by name in the request's project; its
   newest release is its highest version tag (numbers separated by dots); its `release.yml` and pacts
