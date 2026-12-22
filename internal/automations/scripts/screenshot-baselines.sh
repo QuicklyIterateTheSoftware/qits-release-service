@@ -45,3 +45,6 @@ UPDATE_SNAPSHOT=all npm run test:browser
 # screenshot). The postlude stages the deletions with the new images (or `.baselines/*.ref`
 # deletions). A repository without the script keeps its orphans.
 npm run --if-present screenshots:prune
+
+# Fails on what the update run above only lists, such as a fold no screenshot shows open (qits-4746).
+npm run --if-present screenshots:check

@@ -674,7 +674,9 @@ as steps of the request.
 - **Baselines in the blob store** (`.baselines/`, qits-3013, and CLI tape GIFs). When a fold carries
   a `.baselines/` directory, the tokenless run step renders baseline files without downloading or
   uploading them (`cli-tapes` renders GIFs only for changed goldens or missing `.ref`s;
-  `screenshot-baselines` matches against `.baselines/` without downloading). The tokenless stage
+  `screenshot-baselines` matches against `.baselines/` without downloading). After rendering, it
+  runs the app's `screenshots:check` script, if it has one, outside update mode: a failure fails the
+  automation, and so the request (qits-4746). The tokenless stage
   copies only changed or new baseline files out of the worktree into a private directory and builds
   the candidate `.baselines/<path>.ref` commit; the tokenized publish step re-hashes each staged
   copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
