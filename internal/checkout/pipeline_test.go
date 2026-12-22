@@ -1671,7 +1671,7 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 	}
 	f.until("every request's checkout ran", checkedOut)
 	f.until("every request is ready again", func() bool {
-		c.add(30 * time.Second)
+		f.goOn(c, 30*time.Second)
 		return ready()
 	})
 	for _, id := range ids {

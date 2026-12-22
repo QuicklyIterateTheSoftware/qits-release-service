@@ -61,9 +61,20 @@ func onNodes(t *testing.T, f *fixture, execs int) *targettest.Fake {
 	return tgt
 }
 
-// untilMoving is until with the clock going on 20 s a pass, for many
-// requests.
-func (f *fixture) untilMoving(c *clock, what string, cond func() bool) {
+// goOn moves the clock on by d, unless a command still does work. The
+// commands run in real time: a clock that went on by itself ran a checkout
+// into its 900 s limit within 48 passes, a second or two on a busy machine
+// (qrels-rr-254). held are the gates the test holds commands at
+// (targettest.Fake.Working); time goes on past those.
+func (f *fixture) goOn(c *clock, d time.Duration, held ...string) {
+	if !f.tgt.Working(held...) {
+		c.add(d)
+	}
+}
+
+// untilMoving is until with the clock going on 20 s a pass in which no
+// command works (goOn), for many requests.
+func (f *fixture) untilMoving(c *clock, what string, cond func() bool, held ...string) {
 	f.t.Helper()
 	deadline := time.Now().Add(4 * time.Minute)
 	for !cond() {
@@ -71,7 +82,7 @@ func (f *fixture) untilMoving(c *clock, what string, cond func() bool) {
 			f.t.Fatalf("never: %s\ncontainers: %+v\nsteps: %s", what, f.tgt.Containers(), f.describe())
 		}
 		f.pass()
-		c.add(20 * time.Second)
+		f.goOn(c, 20*time.Second, held...)
 		time.Sleep(20 * time.Millisecond)
 	}
 }
@@ -785,10 +796,10 @@ func overBound(t *testing.T, places map[string]int) overBoundCase {
 		}
 		return running, waiting
 	}
-	f.untilMoving(c, "two requests compile on ws-proof", func() bool {
-		running, _ := compiling()
-		return len(running) == 2
-	})
+	f.untilMoving(c, "two requests compile on ws-proof and the third waits for memory", func() bool {
+		running, waiting := compiling()
+		return len(running) == 2 && f.compileWaits(waiting)()
+	}, gate)
 	running, waiting := compiling()
 	for _, id := range ids {
 		if on := f.sys.targetOf(f.view(id).Volume.WorkKey); on != "target-3" {
@@ -809,7 +820,7 @@ func TestARequestOverALoweredBoundMovesToAFreePlace(t *testing.T) {
 	f.untilMoving(f.c, "the waiting request is held on the laptop", func() bool {
 		v := f.view(waiting).Volume
 		return v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID == "target-2"
-	})
+	}, f.gate)
 	for _, id := range running {
 		if !f.stepIs(id, "compile", checkout.StepRunning)() {
 			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
@@ -851,7 +862,7 @@ func TestARequestOverALoweredBoundWaitsInTheQueue(t *testing.T) {
 	f.untilMoving(f.c, "it waits for a place", func() bool {
 		v := f.view(waiting).Volume
 		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
-	})
+	}, f.gate)
 	for range 5 {
 		f.c.add(20 * time.Second)
 		f.pass()
