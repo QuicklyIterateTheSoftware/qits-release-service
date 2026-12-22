@@ -107,7 +107,7 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 func TestServerServes(t *testing.T) {
 	env := testkit.Start(t)
 	admin := env.Idp.Mint(t, "qits:admin")
-	status, body := get(t, env.URL+"/release/api/projects/p1/release-requests", admin)
+	status, body := get(t, env.URL+"/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests", admin)
 	if status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
 		t.Errorf("a served route: %d %s", status, body)
 	}
