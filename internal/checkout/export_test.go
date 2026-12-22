@@ -116,3 +116,6 @@ func MoveKept(s *Service, ctx context.Context, requestID string) (string, error)
 	c, err := s.moveCost(ctx, requestID)
 	return c.kept, err
 }
+
+// NodeFull is nodeFull, for the tests.
+const NodeFull = nodeFull

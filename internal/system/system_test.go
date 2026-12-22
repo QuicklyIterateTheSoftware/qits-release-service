@@ -336,6 +336,31 @@ func TestRoomSaysWhatATargetReports(t *testing.T) {
 	}
 }
 
+// qits-4373: qits-system counts free places on a target that takes no
+// request at all too. Room says it is away, with none free; one that is only
+// full or busy is not.
+func TestRoomOfATargetThatIsAwayHasNoPlace(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"id":"off","name":"off","grantable":0,"detail":"target off is not connected"},
+			{"id":"bad","name":"bad","grantable":0,"detail":"target bad is quarantined"},
+			{"id":"care","name":"care","grantable":0,"detail":"target care is in maintenance until 18:00Z (kernel upgrade)"},
+			{"id":"full","name":"full","grantable":0,"detail":"target full has 0 of 8000 MB of release memory free, not 1"}]}`),
+		"GET /system/api/targets": reply(200, `[{"id":"off","connected":false,"releaseMemory":{"requestsFree":2}},
+			{"id":"bad","connected":true,"quarantined":true,"releaseMemory":{"requestsFree":2}},
+			{"id":"care","connected":true,"releaseMemory":{"requestsFree":2}},
+			{"id":"full","connected":true,"releaseMemory":{"requestsFree":2}}]`),
+	}}
+	rooms, err := f.serve(t).Room(ctx, false)
+	if err != nil || len(rooms) != 4 {
+		t.Fatalf("%v %+v", err, rooms)
+	}
+	for _, r := range rooms {
+		if away := r.TargetID != "full"; (r.Away != "") != away || (r.RequestsFree == 0) != away {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
 // The preparers are read without their spec; one that waits holds nothing,
 // and is on the target it is pinned to.
 func TestPreparers(t *testing.T) {

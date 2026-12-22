@@ -211,6 +211,11 @@ type Room struct {
 	FreeMB       int
 	Detail       string
 	RequestsFree int
+	// Away says why it takes no request at all now, whatever it has free: it
+	// is not connected, quarantined or in maintenance. "" when it is there.
+	// RequestsFree is 0 then: qits-system counts the free places of such a
+	// target too, and refuses a hold there (qits-4373).
+	Away string
 	// Provisioned is how many release requests qits-system counts on it
 	// now, and RequestsAtOnce how many it runs at once (qits-4049): when
 	// that bound falls below what it holds, the requests over it that run
@@ -238,6 +243,13 @@ const CodeTargetUnavailable = leases.CodeReleaseTargetUnavailable
 
 // Unavailable says whether err refuses the target a hold named.
 func Unavailable(err error) bool { return leases.HasCode(err, CodeTargetUnavailable) }
+
+// NoTarget says whether err refuses a hold because the target it named is
+// gone (404).
+func NoTarget(err error) bool {
+	r, ok := leases.AsRefused(err)
+	return ok && r.Status == http.StatusNotFound
+}
 
 // Client is System on qits-system-golib's leases client.
 type Client struct {
@@ -361,6 +373,11 @@ func reported(caps map[string]any) []string {
 	return out
 }
 
+// maintenanceDetail is in the detail of a target's capacity while a
+// maintenance window holds it (qits-3705, "target ws-proof is in maintenance
+// until 18:00Z"): the leases client reads no maintenance of a target.
+const maintenanceDetail = " is in maintenance "
+
 // Room reads what each target would grant now (GET
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
 // is placed, as qits-system's allocator counts it; and how many more
@@ -381,17 +398,30 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	}
 	memory := make(map[string]leases.ReleaseMemory, len(targets))
 	caps := make(map[string][]string, len(targets))
+	away := make(map[string]string, len(targets))
 	for _, t := range targets {
 		if t.ReleaseMemory != nil {
 			memory[t.ID] = *t.ReleaseMemory
 		}
 		caps[t.ID] = reported(t.Capabilities)
+		switch {
+		case !t.Connected:
+			away[t.ID] = "it is not connected"
+		case t.Quarantined:
+			away[t.ID] = "it is quarantined"
+		}
 	}
 	out := make([]Room, 0, len(got.Targets))
 	for _, t := range got.Targets {
-		m := memory[t.ID]
+		m, why := memory[t.ID], away[t.ID]
+		if why == "" && strings.Contains(t.Detail, maintenanceDetail) {
+			why = t.Detail
+		}
+		if why != "" {
+			m.RequestsFree = 0
+		}
 		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
-			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.ID]})
+			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.ID], Away: why})
 	}
 	return out, nil
 }

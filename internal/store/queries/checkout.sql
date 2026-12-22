@@ -387,6 +387,21 @@ update release_volume set move_to = null, move_force = false where request_id = 
 -- before qits-system counts it.
 select * from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id;
 
+-- name: ListPlaceWaiters :many
+-- The requests that wait for a place on a node while they keep their volume
+-- (qits-4373), the one that opened first first: their newest container was
+-- refused since the volume was held, because its node was full (full_detail,
+-- what it ended with), and a step or an image build is left to run.
+select v.* from release_volume v
+join release_container c on c.request_id = v.request_id
+where v.state = 'HELD' and v.target_id is not null and v.move_asked_at is null
+  and c.state = 'ENDED' and c.detail = @full_detail::text and (v.held_at is null or c.created_at > v.held_at)
+  and not exists (select 1 from release_container l where l.request_id = c.request_id and l.id > c.id)
+  and (exists (select 1 from release_step_run s where s.request_id = v.request_id
+         and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
+    or exists (select 1 from release_image_build b where b.request_id = v.request_id and b.state = 'BUILDING'))
+order by v.created_at, v.request_id;
+
 -- name: GetPipelineOfFold :one
 -- The pipeline of a request's fold.
 select id, request_id, fold_sha, created_at, cli_version from release_pipeline where request_id = $1 and fold_sha = $2;

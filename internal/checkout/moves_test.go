@@ -560,7 +560,7 @@ func TestNineRequestsWaitingMoveOnlyIntoTheThreePlacesANodeHas(t *testing.T) {
 func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 	f := newFixture(t)
 	onNodes(t, f, 2)
-	f.clock()
+	c := f.clock()
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	id := r.ID
@@ -578,7 +578,8 @@ func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 	// Before the hold, others take ws-proof's place and the workstation's.
 	f.sys.occupy("target-3", 1)
 	f.sys.occupy("target-1", 1)
-	f.until("it waits for a place", func() bool {
+	// It asks ws-proof for a minute and a half first (qits-4373).
+	f.untilMoving(c, "it waits for a place", func() bool {
 		v := f.view(id).Volume
 		return v.State == checkout.VolumeCommissioning && v.TargetID == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	})
@@ -596,7 +597,7 @@ func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	f.sys.mu.Lock()
 	defer f.sys.mu.Unlock()
-	if len(f.sys.forced) != 0 || strings.Join(f.sys.named, ",") != "target-3" {
+	if len(f.sys.forced) != 0 || slices.ContainsFunc(f.sys.named, func(n string) bool { return n != "target-3" }) {
 		t.Fatalf("named %v, forced %v", f.sys.named, f.sys.forced)
 	}
 }

@@ -599,6 +599,9 @@ func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, er
 		if limit, ok := f.places[out[i].TargetID]; ok {
 			out[i].RequestsAtOnce, out[i].Provisioned = limit, limit-f.placesLeft(out[i].TargetID)
 		}
+		if out[i].Away != "" {
+			out[i].RequestsFree = 0
+		}
 	}
 	return out, nil
 }

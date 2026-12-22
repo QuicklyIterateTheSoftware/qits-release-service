@@ -240,6 +240,11 @@ type Service struct {
 	// a builder on its node, with no step running, and since when
 	// (qits-3964, qits-3997, moves.go).
 	waiting map[string]roomWaitSince
+	// offers is since when each request that waits for a place could take a
+	// free one (placeOffers); refused is since when the node each request
+	// moves to refuses it (hold). Both qits-4373.
+	offers  map[string]placeOffer
+	refused map[string]time.Time
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -520,6 +525,7 @@ func (s *Service) volumes(ctx context.Context) error {
 			}
 			// A request that moves to a node it names has its place there
 			// (placesFree): it does not wait behind the queue (qits-4373).
+			s.lateMove(v)
 			var full bool
 			full, err = s.hold(ctx, v)
 			busy = busy || full
@@ -636,8 +642,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	if system.InUse(err) {
 		// Not a failure: the runner still purges the old volume. The node
 		// the request moves to is kept (qits-4373).
-		detail := clip("The new volume is held once the old one is purged: " + err.Error())
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(purgeRetry))
+		return false, s.waitPurge(ctx, v, "The new volume is held once the old one is purged: "+err.Error())
 	}
 	if v.MoveTo != nil && errors.Is(err, system.ErrCapabilityUnavailable) {
 		// The node it moves to does not report what release.yml requires:
@@ -660,11 +665,20 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		detail := clip(capabilityWait(err))
 		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now().Add(retryAfter))
 	}
-	if v.MoveTo != nil && system.Unavailable(err) {
+	if v.MoveTo != nil && system.Unavailable(err) && s.moveWaits(ctx, v) {
+		// qits-4373: the node is full, or its CPUs are busy, just now.
+		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
+			return false, qerr
+		}
+		detail := clip("The node the request moves to takes no more requests just now; it is asked again: " + err.Error())
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(purgeRetry))
+	}
+	if v.MoveTo != nil && (system.Unavailable(err) || system.NoTarget(err)) {
 		// qits-3964: the node it moves to went away, or (qits-4022) holds
-		// as many requests as it builds at once: qits-system places it,
-		// and it waits in the queue at its place there while every node is
-		// full.
+		// as many requests as it builds at once for movePatience:
+		// qits-system places it, and it waits in the queue at its place
+		// there while every node is full.
+		s.refusedSince(v.RequestID, false)
 		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
 		s.log().Warn("a move lost its node: the request is placed anew", "workKey", v.WorkKey, "to", *v.MoveTo, "why", err.Error())
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
@@ -690,6 +704,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
 	if v.MoveTo != nil {
+		s.refusedSince(v.RequestID, false)
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
@@ -709,6 +724,37 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume) (busy bool, e
 		return false, err
 	}
 	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
+}
+
+// moveWaits says whether v goes on asking for the node it moves to, which
+// refused it: for movePatience, while the node is there. Refused also says
+// that a node is offline, quarantined or in maintenance; only its room tells
+// (Room.Away). A room not read is no reason to give up the node.
+func (s *Service) moveWaits(ctx context.Context, v store.ReleaseVolume) bool {
+	if rooms, err := s.System.Room(ctx, false); err == nil &&
+		!slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == *v.MoveTo && r.Away == "" }) {
+		return false
+	}
+	return s.now().Sub(s.refusedSince(v.RequestID, true)) < movePatience
+}
+
+// refusedSince is since when the node the request moves to refuses it: now
+// for the first refusal. refused false forgets it.
+func (s *Service) refusedSince(requestID string, refused bool) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since, ok := s.refused[requestID]
+	switch {
+	case !refused:
+		delete(s.refused, requestID)
+	case !ok:
+		if s.refused == nil {
+			s.refused = map[string]time.Time{}
+		}
+		since = s.now()
+		s.refused[requestID] = since
+	}
+	return since
 }
 
 // release ends the request's live steps, then every lease of this service
