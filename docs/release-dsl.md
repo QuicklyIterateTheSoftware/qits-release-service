@@ -219,6 +219,10 @@ straight into the store and moves the worktree there. Hygiene stays: the token r
 through the prologue's credential helper, which answers for the githost alone, and never lands on a
 command line, in the volume or in a log. Every git call runs with no system or user config.
 
+**One token per command** (qits-4732). A command that an interrupted ask had started is taken over with
+its token. A process starts a held command only while the step still has the token it was given: during
+a deploy two processes may each have asked for the step.
+
 **The node's git mirror first** (qits-3377). Where the target keeps a git mirror, the runner gives a
 release lease `QITS_NODE_GIT_URL=http://<gateway>:47380/git/` while the mirror's git part is healthy
 and reached from the lease network. The checkout takes it only in that shape (any other value is
