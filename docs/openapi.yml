@@ -2208,7 +2208,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "404":
           description: Not Found
         "409":
@@ -2373,7 +2373,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also the delivery desk; an agent outside its own project, or for a branch not in its git_refs"
         "400":
           description: Bad Request
         "409":
@@ -2533,7 +2533,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, the delivery desk nor a workspace agent; an agent or the desk outside its own project; a caller that meets none of the open requirements"
         "400":
           description: Bad Request
       tags:
@@ -2691,7 +2691,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the delivery desk of the request's project"
         "400":
           description: Bad Request
       tags:
@@ -2736,7 +2736,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
       tags:
         - Release Request Controller
       security:
@@ -3057,7 +3057,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
@@ -3105,7 +3105,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
@@ -3152,7 +3152,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; force with a node named by a caller that is no person (qits-4022)"
+          description: "Not Allowed; also an agent or the desk outside its own project, and force with a node named by a caller that is no person (qits-4022)"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
         "409":
@@ -3346,7 +3346,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also a caller that is neither a person's own sign-in nor a workspace agent; an agent outside its own project; a caller that meets none of the requirements. The delivery desk does not decline"
         "400":
           description: Bad Request
       tags:
@@ -3427,7 +3427,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "400":
           description: Bad Request
         "409":
@@ -3472,7 +3472,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "409":
           description: Conflict
       tags:
@@ -3516,7 +3516,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also the delivery desk; an agent outside its own project, or for a branch not in its git_refs"
         "400":
           description: Bad Request
         "404":
@@ -3564,7 +3564,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project; an agent for a branch not in its git_refs, unless it is qits:desk-admin"
         "400":
           description: Bad Request
       tags:
@@ -3608,7 +3608,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "400":
           description: Bad Request
       tags:
@@ -3694,7 +3694,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -3746,7 +3746,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -3803,7 +3803,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also anyone but the comment's author; an agent or the desk outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -3853,7 +3853,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also anyone but a person, the delivery desk of the request's project or the thread's starter"
         "400":
           description: Bad Request
         "404":
@@ -3898,7 +3898,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the delivery desk of the request's project"
         "400":
           description: Bad Request
         "409":
@@ -3943,7 +3943,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also an agent or the desk outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -4119,6 +4119,11 @@ paths:
         - SecurityScheme:
             - qits:admin
             - qits:system
+x-qits-subtrees:
+  /release/q/:
+    get:
+      operationId: probes
+      x-qits-open: Health probes and this document.
 info:
   title: qits-release API
   version: planned

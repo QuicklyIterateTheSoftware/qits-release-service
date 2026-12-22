@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -46,7 +47,10 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leasepact"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	contracts.RoleFindingsFail = true
+	testkit.Main(m)
+}
 
 // start runs the service with the provider states and a bearer that holds
 // every role a consumer's call may need. The steps' leases have ended, as
@@ -135,20 +139,70 @@ func TestConsumerPacts(t *testing.T) {
 // docs/openapi.yml.
 func TestGoldenMasters(t *testing.T) {
 	env, s, prepare := start(t)
-	handlers := s.handlers()
 	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
 		BaseURL: env.URL,
 		Prepare: prepare,
-		Setup: func(t *testing.T, state string) map[string]any {
-			setup, ok := handlers[state]
-			if !ok {
-				t.Fatalf("no provider state %q", state)
-			}
-			s.t = t
-			s.reset()
-			return setup()
-		},
+		Setup:   s.setUp,
 	})
+}
+
+// setUp empties the service and brings it into one state of the golden masters.
+func (s *states) setUp(t *testing.T, state string) map[string]any {
+	setup, ok := s.handlers()[state]
+	if !ok {
+		t.Fatalf("no provider state %q", state)
+	}
+	s.t = t
+	s.reset()
+	return setup()
+}
+
+// TestRoles holds the roles docs/openapi.yml names to the running service.
+func TestRoles(t *testing.T) {
+	env, s, _ := start(t)
+	contracts.CheckRoles(t, contracts.RolesOptions{
+		Golden: contracts.GoldenOptions{BaseURL: env.URL, Setup: s.setUp},
+		Authorization: func(t *testing.T, roles ...string) string {
+			return "Bearer " + env.Idp.MintWith(t, callerClaims(roles), roles...)
+		},
+		Exceptions: roleExceptions,
+	})
+}
+
+// roleExceptions are the rules a role alone cannot meet. internal/requests
+// tests them with whole callers. A desk's token holds qits:agent and
+// qits:desk, and each call here holds one role.
+var roleExceptions = map[string]string{
+	"approveReleaseRequest qits:agent":                "the recorded request waits for a person's approval",
+	"approveReleaseRequest qits:desk-admin":           "a desk decides only with qits:agent and qits:desk beside it",
+	"declineReleaseRequest qits:agent":                "the recorded request waits for a person's approval",
+	"declineReleaseRequest qits:desk-admin":           "the delivery desk does not decline",
+	"waiveReleaseRequestAutomations qits:desk":        "a desk's token holds qits:agent too",
+	"waiveReleaseRequestAutomations qits:desk-admin":  "a desk waives only with qits:agent and qits:desk beside it",
+	"overrideReleaseRequestUpstream qits:desk":        "a desk's token holds qits:agent too",
+	"overrideReleaseRequestUpstream qits:desk-admin":  "a desk lifts a gate only with qits:agent and qits:desk beside it",
+	"editReleaseRequestThreadComment qits:agent":      "only the author edits a comment, here a person",
+	"editReleaseRequestThreadComment qits:desk-admin": "only the author edits a comment, here a person",
+	"setReleaseRequestThreadResolved qits:agent":      "an agent resolves only a thread it started, here a person's",
+	"setReleaseRequestThreadResolved qits:desk-admin": "a desk resolves only with qits:agent and qits:desk beside it",
+}
+
+// callerClaims are the claims the idp gives a caller with these roles: a
+// person's sign-in, or a token of the desk or an agent, bound to the
+// project of the states.
+func callerClaims(roles []string) map[string]any {
+	bound := func(sub, kind string) map[string]any {
+		return map[string]any{"sub": sub, "context_kind": kind, "project": projectID, "git_refs": []string{"refs/heads/*"}}
+	}
+	switch {
+	case slices.Contains(roles, "qits:admin"), slices.Contains(roles, "qits:admin-agent"):
+		return map[string]any{"preferred_username": person, "credential_type": "cli"}
+	case slices.Contains(roles, "qits:desk"), slices.Contains(roles, "qits:desk-admin"):
+		return bound("desk-delivery", "desk-delivery")
+	case slices.Contains(roles, "qits:agent"):
+		return bound("tok-workspace-agent-1", "workspace")
+	}
+	return nil
 }
 
 // TestOpenAPI keeps the OpenAPI document in step with the routes.
