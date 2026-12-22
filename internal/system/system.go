@@ -66,6 +66,10 @@ type StepLease struct {
 	// pipeline runner's command takes it as a file, never in its
 	// environment (qits-3510).
 	SecretFiles bool
+	// CredentialID is the id of the token in Env, for the pipeline runner:
+	// it starts a step's command only while the step still holds that token
+	// (qits-4732). qits-system's lease API does not read it.
+	CredentialID string
 	// TimeoutSeconds is the step's run limit.
 	TimeoutSeconds int
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned

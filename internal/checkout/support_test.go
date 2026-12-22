@@ -961,6 +961,13 @@ type creds struct {
 	oldIdp bool
 	// refused counts the bound asks an old idp refused.
 	refused int
+	// mortal, when set, gives every token a value of its own, which the git
+	// server admits only until the token is deleted (qits-4732): values,
+	// by token id.
+	mortal *gitserver.Server
+	values map[string]string
+	// issued, when set, is called after each token is issued.
+	issued func()
 }
 
 func newCreds() *creds {
@@ -1032,6 +1039,14 @@ func (c *creds) issue(kind, contextID string, claims map[string]string, gitRefs 
 	if b, ok := c.bound[claims["repository"]]; ok {
 		token = b
 	}
+	if c.mortal != nil {
+		token = fmt.Sprintf("%s-%d", gitserver.Token, c.n)
+		c.mortal.Bind(token, "qits", "qits-x")
+		c.values[id] = token
+	}
+	if c.issued != nil {
+		c.issued()
+	}
 	return idptokens.Issued{TokenID: id, Token: token, Subject: "tok-subject"}
 }
 
@@ -1043,6 +1058,9 @@ func (c *creds) Delete(_ context.Context, id string) bool {
 	}
 	c.deleted = append(c.deleted, id)
 	delete(c.live, id)
+	if c.mortal != nil {
+		c.mortal.Unbind(c.values[id])
+	}
 	return true
 }
 
@@ -1105,6 +1123,10 @@ type brokenTarget struct {
 	// refuses, when set and it answers an error, fails the start of a
 	// command with it (qits-4386).
 	refuses func(e target.Exec) error
+	// before and after, when set, are called around the start of a command
+	// (qits-4732); an error of after is the answer, the command started.
+	before func()
+	after  func() error
 	// resized is every resize sent to the target, in order (qits-4153).
 	resized []resizeCall
 }
@@ -1196,7 +1218,20 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 			}
 		}
 	}
-	return b.Target.Run(ctx, id, e)
+	b.mu.Lock()
+	before, after := b.before, b.after
+	b.mu.Unlock()
+	if before != nil {
+		before()
+		if err := ctx.Err(); err != nil {
+			return target.ExecState{}, err
+		}
+	}
+	st, err := b.Target.Run(ctx, id, e)
+	if err == nil && after != nil {
+		err = after()
+	}
+	return st, err
 }
 
 func (b *brokenTarget) State(ctx context.Context, id, exec string) (target.ExecState, error) {
@@ -1227,7 +1262,14 @@ func (b *brokenTarget) Resize(ctx context.Context, id string, mb int) (target.Co
 	if err := b.err("Resize"); err != nil {
 		return target.Container{}, err
 	}
-	return b.Target.Resize(ctx, id, mb)
+	c, err := b.Target.Resize(ctx, id, mb)
+	b.mu.Lock()
+	starved := b.starved
+	b.mu.Unlock()
+	if starved != nil && starved() {
+		c.GrantedMB, c.HeldMB = 0, 0
+	}
+	return c, err
 }
 
 func (b *brokenTarget) End(ctx context.Context, id, why string) error {

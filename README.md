@@ -241,6 +241,9 @@ once on every request change:
    with the step's bearer only when the node has none or it cannot answer.
 5. **Tokens.** Only the platform's checkout step, its `fetch deployed pacts` step (pact
    providers) and its `fetch the qits CLI` step get a token: their own, commissioned at qits-idp and deleted when the lease ends.
+   A command that an ask cut off had started is taken over with its token, and a process starts a held
+   command only while the step still has the token it was given: during a deploy two processes may each
+   have asked (qits-4732).
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
 
 Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, and every
