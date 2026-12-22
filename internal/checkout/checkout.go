@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -424,6 +425,25 @@ func (s *Service) revoke(ctx context.Context) error {
 	for _, l := range live {
 		if (l.ContextKind == CredentialKind || l.ContextKind == ReadCredentialKind) && strings.HasPrefix(l.ContextID, "rel-") && !slices.Contains(held, l.TokenID) &&
 			l.CreatedAt.Before(s.now().Add(-orphanAge)) {
+			s.Credentials.Delete(ctx, l.TokenID)
+		}
+	}
+	return s.revokeImages(ctx, live)
+}
+
+// revokeImages deletes the tokens of live whose image build ended or is gone
+// (qits-4733): an ask that was cut off leaves one no build names. While the
+// build is BUILDING every token of it stays, as the running one may be any.
+func (s *Service) revokeImages(ctx context.Context, live []idptokens.Live) error {
+	for _, l := range live {
+		if l.ContextKind != CredentialKind || !imageOwnerRefRule.MatchString(l.ContextID) || !l.CreatedAt.Before(s.now().Add(-orphanAge)) {
+			continue
+		}
+		b, err := s.queries().GetImageBuild(ctx, l.ContextID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if b.State != ImageBuilding {
 			s.Credentials.Delete(ctx, l.TokenID)
 		}
 	}

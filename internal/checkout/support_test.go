@@ -251,6 +251,9 @@ type fakeSystem struct {
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
 	// made: its answer was lost.
 	existing bool
+	// answer, when set, is what StartStep answers once it made an image
+	// build's lease: an error is an answer that never came (qits-4733).
+	answer func() error
 	// hide makes FindStep and Step not see a lease.
 	hide bool
 	// refuseGit refuses an image build that names a repository, as a
@@ -673,6 +676,11 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 	if f.existing {
 		f.existing = false
 		return system.Lease{}, system.Refusal("createLease", 409, "LEASE_EXISTS")
+	}
+	if f.answer != nil && l.ImageBuild != nil {
+		if err := f.answer(); err != nil {
+			return system.Lease{}, err
+		}
 	}
 	return *lease, nil
 }

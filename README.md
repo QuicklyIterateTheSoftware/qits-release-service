@@ -241,6 +241,8 @@ once on every request change:
 5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
    providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
+   A release image's build and push get one too: each starts only while its build still holds that
+   token, and an ask made again finds the running one and keeps its token (qits-4733).
 
 Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, and every
 step a person cancels, keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
