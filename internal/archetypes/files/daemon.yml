@@ -9,8 +9,8 @@ archetype: daemon
 
 dependencies:
   # The JVM suite's and the jar's dependencies (qits-3756): java-service's `maven dependencies`,
-  # with a guard for a tree that has no root pom.xml. Every daemon repository today is a Maven
-  # (Quarkus) reactor; reactor siblings are not fetched, the build makes them.
+  # with a guard for a tree that has no root pom.xml (a Go daemon). Reactor siblings are not
+  # fetched, the build makes them.
   - name: maven dependencies
     key: ["**/pom.xml", ".mvn/wrapper/maven-wrapper.properties"]
     script: |
@@ -47,6 +47,21 @@ dependencies:
         sleep 10
         attempt=$((attempt + 1))
       done
+  # go-service's `go modules`, with a guard for a Maven daemon (qits-4659).
+  - name: go modules
+    key: ["**/go.mod", "**/go.sum"]
+    script: |
+      if [ ! -f go.mod ]; then
+        echo "no go.mod at the repository root, so this daemon has no Go modules to fetch"
+        exit 0
+      fi
+      # Fills the shared Go module cache on the volume for every module here.
+      modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+        -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+      for dir in $modules; do
+        echo "go mod download in $dir"
+        (cd "$dir" && go mod download)
+      done
 
 build:
   # 6000 MB and 2400 s: java-service's `build and test`, the same kind of reactor `verify` (its
@@ -55,19 +70,54 @@ build:
   # reactor. BEFORE `build daemon`: a red suite costs no native compile, and a red suite and a
   # broken native build are told apart by the step that failed. The default image (ci-slot) has
   # real git and `git http-backend`, which suites with a githost stand-in need.
+  # The root's pom.xml and go.mod say which suites run: one, or both, Maven first; a red one does not
+  # stop the other. Neither is a failure: nothing would be tested (qits-4659). The Go part is
+  # go-library's, TestOwnPacts included, so a stale pact fails here.
   - name: build and test
     memory: 6000
     timeout: 2400
     script: |
-      if [ ! -f pom.xml ]; then
-        echo "no pom.xml at the repository root, so this daemon has no Maven suite to run"
-        exit 0
+      if [ ! -f pom.xml ] && [ ! -f go.mod ]; then
+        echo "no pom.xml and no go.mod at the repository root: a daemon is tested by its Maven or its" \
+          "Go suite, and this one has neither" >&2
+        exit 1
       fi
-      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
-      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
-      ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
-        -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
+      status=0
+
+      if [ -f pom.xml ]; then
+        qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+        export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+        export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
+        ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+          -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" || status=$?
+      else
+        echo "no pom.xml at the repository root, so this daemon has no Maven suite to run"
+      fi
+
+      if [ -f go.mod ]; then
+        export CGO_ENABLED=1
+        reports="$PWD/.qits-reports"
+        mkdir -p "$reports/pact-verification"
+        export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+        modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+          -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+        for dir in $modules; do
+          if [ "$dir" = . ]; then
+            tag=root
+            cover=go-cover.out
+          else
+            tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+            cover=go-cover-$tag.out
+          fi
+          echo "go vet and go test in $dir"
+          (cd "$dir" && go vet ./...) || status=1
+          # -timeout: go test's own default is 10m per package (qits-4044); 30m ends inside this
+          # step's 2400s.
+          (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+            -timeout 30m -coverprofile="$reports/$cover" ./...) || status=1
+        done
+      fi
+      exit "$status"
 
   # 10000 MB: a GraalVM native-image build, like a java-service's image (dsl.NativeImageBuildMB,
   # qits-4024): buildkitd, Maven and native-image all run in the request's own container (qits-3959).

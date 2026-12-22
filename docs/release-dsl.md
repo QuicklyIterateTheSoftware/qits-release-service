@@ -775,15 +775,21 @@ under the kind's paths with what the fold holds, read from the githost. The publ
 only in a release's worktree, after the tag, so it is not part of the verdict. The build verdict fails closed: it is `GREEN` only when every step of the plan has a run of this fold
 that passed. So an OWED step keeps the verdict `BLOCKED`, and the request does not reach `READY`.
 
-## The Maven steps of daemon and oci
+## The test steps of daemon and oci
 
-Two archetypes that build an image or a native binary also carry Maven steps (qits-3756), so a
+Two archetypes that build an image or a native binary also carry test steps (qits-3756), so a
 repository of that kind needs no `release-steps.yml` for them:
 
 - **daemon**: `dependencies/maven dependencies` (java-service's go-offline) and `build/build and
   test`, the reactor's `./mvnw -B -ntp -s .qits-maven-settings.xml verify` from the root, before
-  `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile. Both print why and pass
-  when the tree has no root `pom.xml`. `publish/publish jars` packages the declared maven artifacts.
+  `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile.
+  `publish/publish jars` packages the declared maven artifacts.
+  A Go daemon (qits-4659) has a root `go.mod`: `dependencies/go modules` fetches its modules, and
+  `build and test` runs `go vet` and the tests of every module, with go-service's report and
+  coverage files. `TestOwnPacts` runs with them, so a stale pact fails the step. The root decides:
+  with a `pom.xml` and a `go.mod` both suites run, one after the other in the same 2400 s; with
+  neither, `build and test` fails. `docker/Dockerfile` still has a `binary` stage with the one
+  binary and an `sbom` stage with `/sbom.json`.
 - **oci**: `maven dependencies` and `build and test` (the same `verify`, before `build image`),
   each of which runs only when release.yml declares a `type: maven` artifact and a `pom.xml` sits
   at the root; for any other oci repository each prints why and passes. The archetype packages no

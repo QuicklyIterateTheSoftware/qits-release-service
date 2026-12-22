@@ -292,6 +292,7 @@ func TestPactsGoAppliesToAGoConsumer(t *testing.T) {
 		want  string
 	}{
 		"go consumer":    {map[string]string{"go.mod": "module x\n", ".config/qits/release.yml": goRelease}, Running},
+		"go daemon":      {map[string]string{"go.mod": "module x\n", ".config/qits/release.yml": strings.Replace(goRelease, "go-service", "daemon", 1)}, Running},
 		"no pacts":       {map[string]string{"go.mod": "module x\n", ".config/qits/release.yml": "archetype: go-service\n"}, NotApplicable},
 		"no go.mod":      {map[string]string{".config/qits/release.yml": goRelease}, NotApplicable},
 		"nested go.mod":  {map[string]string{"tools/go.mod": "module x\n", ".config/qits/release.yml": goRelease}, NotApplicable},

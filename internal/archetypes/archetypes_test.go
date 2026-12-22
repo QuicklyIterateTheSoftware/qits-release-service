@@ -1,6 +1,7 @@
 package archetypes
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -382,24 +383,36 @@ func TestOciHasTheMavenSteps(t *testing.T) {
 // the recorded calls.
 func runStep(t *testing.T, s dsl.PlanStep, dir string) (string, string) {
 	t.Helper()
+	out, calls, err := tryStep(t, s, dir, "")
+	if err != nil {
+		t.Fatalf("%s/%s: %v\n%s", s.Phase, s.Name, err, out)
+	}
+	return out, calls
+}
+
+// tryStep is runStep for a step that may fail. bin, when set, is a
+// directory put first in PATH; the mvnw exits with QITS_TEST_MVNW_EXIT.
+func tryStep(t *testing.T, s dsl.PlanStep, dir, bin string, env ...string) (string, string, error) {
+	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(dir, "mvnw.calls")
-	mvnw := "#!/bin/sh\necho \"$*\" >> " + calls + "\n"
+	mvnw := "#!/bin/sh\necho \"$*\" >> " + calls + "\nexit \"${QITS_TEST_MVNW_EXIT:-0}\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "mvnw"), []byte(mvnw), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bash, "-c", "set -eu\n"+s.Script)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "QITS_DOMAIN=example.test", "QITS_STEP_TMP="+t.TempDir(), "QITS_VERSION=2026.1.1")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s/%s: %v\n%s", s.Phase, s.Name, err, out)
+	if bin != "" {
+		cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
 	b, _ := os.ReadFile(calls)
-	return string(out), string(b)
+	return string(out), string(b), err
 }
 
 func repoDir(t *testing.T, release string, pom bool) string {
@@ -459,26 +472,119 @@ func TestOciMavenStepsRunOnlyForADeclaredMavenArtifact(t *testing.T) {
 	}
 }
 
-// A daemon tree without a root pom.xml has no suite: the steps say so and
-// pass.
-func TestDaemonMavenStepsPassWithoutAPom(t *testing.T) {
+// daemonSteps are the dependency and test steps of the daemon archetype.
+func daemonSteps(t *testing.T) (maven, goModules, test dsl.PlanStep) {
+	t.Helper()
 	plan, err := Plan([]byte("archetype: daemon\n"), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ref := range []struct {
-		phase dsl.Phase
-		name  string
-	}{{dsl.Dependencies, "maven dependencies"}, {dsl.Build, "build and test"}} {
-		s, _ := planStep(t, plan, ref.phase, ref.name)
-		out, calls := runStep(t, s, repoDir(t, "archetype: daemon\n", false))
-		if calls != "" || !strings.Contains(out, "no pom.xml") {
-			t.Errorf("%s/%s: ran %q, said %q", s.Phase, s.Name, calls, out)
+	maven, _ = planStep(t, plan, dsl.Dependencies, "maven dependencies")
+	goModules, _ = planStep(t, plan, dsl.Dependencies, "go modules")
+	test, _ = planStep(t, plan, dsl.Build, "build and test")
+	return maven, goModules, test
+}
+
+// goTree writes a Go module into dir/sub whose one test passes or fails,
+// and answers a directory with a gotestsum that writes its junit file and
+// runs go test with what follows --.
+func goTree(t *testing.T, dir, sub, body string) string {
+	t.Helper()
+	bin := t.TempDir()
+	for p, content := range map[string]string{
+		filepath.Join(dir, sub, "go.mod"):    "module example.test/x\n\ngo 1.21\n",
+		filepath.Join(dir, sub, "x.go"):      "package x\n\nfunc X() int { return 1 }\n",
+		filepath.Join(dir, sub, "x_test.go"): "package x\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { " + body + " }\n",
+		filepath.Join(bin, "gotestsum"):      "#!/bin/sh\n[ \"$1\" = --junitfile ] && [ \"$3\" = -- ] || exit 2\necho '<testsuites/>' > \"$2\"\nshift 3\nexec go test \"$@\"\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		_, calls = runStep(t, s, repoDir(t, "archetype: daemon\n", true))
-		if calls == "" {
-			t.Errorf("%s/%s ran no Maven with a pom.xml", s.Phase, s.Name)
+		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
 		}
+	}
+	return bin
+}
+
+// A Maven-only daemon runs its Maven steps, and its suite's status is the
+// step's; nothing of Go runs. A nested go.mod does not make it a Go daemon.
+func TestDaemonMavenOnlyRunsMavenAlone(t *testing.T) {
+	maven, goModules, test := daemonSteps(t)
+	dir := repoDir(t, "archetype: daemon\n", true)
+	bin := goTree(t, dir, "tools", `t.Fatal("not run")`)
+	if _, calls := runStep(t, maven, dir); !strings.Contains(calls, "maven-dependency-plugin") {
+		t.Errorf("maven dependencies ran %q", calls)
+	}
+	if out, _ := runStep(t, goModules, dir); !strings.Contains(out, "no go.mod") || strings.Contains(out, "go mod download") {
+		t.Errorf("go modules said %q", out)
+	}
+	dir = repoDir(t, "archetype: daemon\n", true)
+	out, calls, err := tryStep(t, test, dir, bin)
+	if want := "-B -ntp -s .qits-maven-settings.xml verify -Dqits.maven.repository.url=https://registry.qits.example.test/artifacts/maven/maven\n"; err != nil || calls != want || out != "" {
+		t.Errorf("build and test: %v, ran %q, said %q", err, calls, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".qits-reports")); err == nil {
+		t.Error("a Maven-only daemon got .qits-reports")
+	}
+	var exit *exec.ExitError
+	if out, _, err := tryStep(t, test, dir, bin, "QITS_TEST_MVNW_EXIT=7"); !errors.As(err, &exit) || exit.ExitCode() != 7 {
+		t.Errorf("a red Maven suite: %v\n%s", err, out)
+	}
+}
+
+// A Go daemon vets and tests every module, with go-service's report files,
+// and a failing test or go vet fails the step (qits-4659).
+func TestDaemonGoOnlyRunsTheGoSuite(t *testing.T) {
+	maven, goModules, test := daemonSteps(t)
+	dir := repoDir(t, "archetype: daemon\n", false)
+	goTree(t, dir, "", "X()")
+	bin := goTree(t, dir, "tools/gen", "X()")
+	if out, calls := runStep(t, maven, dir); calls != "" || !strings.Contains(out, "no pom.xml") {
+		t.Errorf("maven dependencies ran %q, said %q", calls, out)
+	}
+	if out, _ := runStep(t, goModules, dir); !strings.Contains(out, "go mod download in .\n") || !strings.Contains(out, "go mod download in ./tools/gen\n") {
+		t.Errorf("go modules said %q", out)
+	}
+	out, calls, err := tryStep(t, test, dir, bin)
+	if err != nil || calls != "" {
+		t.Fatalf("build and test: %v, ran %q\n%s", err, calls, out)
+	}
+	for _, f := range []string{"go-root.xml", "go-cover.out", "go-tools-gen.xml", "go-cover-tools-gen.out"} {
+		if _, err := os.Stat(filepath.Join(dir, ".qits-reports", f)); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, body := range map[string]string{"a failing test": `t.Fatal("red")`, "go vet": `t.Logf("%d", "x")`} {
+		goTree(t, dir, "", body)
+		if out, _, err := tryStep(t, test, dir, bin); err == nil {
+			t.Errorf("%s passed:\n%s", name, out)
+		}
+	}
+}
+
+// A daemon with both languages runs both suites, whichever is red.
+func TestDaemonWithBothLanguagesRunsBothSuites(t *testing.T) {
+	_, _, test := daemonSteps(t)
+	for _, c := range []struct {
+		body, mvnw string
+		green      bool
+	}{{"X()", "0", true}, {"X()", "1", false}, {`t.Fatal("red")`, "0", false}} {
+		dir := repoDir(t, "archetype: daemon\n", true)
+		bin := goTree(t, dir, "", c.body)
+		out, calls, err := tryStep(t, test, dir, bin, "QITS_TEST_MVNW_EXIT="+c.mvnw)
+		if (err == nil) != c.green || !strings.Contains(calls, "verify") || !strings.Contains(out, "go vet and go test in .\n") {
+			t.Errorf("mvnw exit %s, test %s: %v, ran %q\n%s", c.mvnw, c.body, err, calls, out)
+		}
+	}
+}
+
+// A daemon with neither language fails instead of passing untested.
+func TestDaemonWithNeitherLanguageFails(t *testing.T) {
+	_, _, test := daemonSteps(t)
+	out, _, err := tryStep(t, test, repoDir(t, "archetype: daemon\n", false), "")
+	if err == nil || !strings.Contains(out, "no pom.xml and no go.mod at the repository root") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
