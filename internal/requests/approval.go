@@ -37,7 +37,9 @@ func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha s
 
 // DecideKind records an approval or a decline of the fold mergedSha names,
 // of the kind asked: SHA (or empty) holds for that fold, REQUEST for every
-// later fold of the request too. A decline is SHA only.
+// later fold of the request too. A decline is SHA only. CurrentFold names the
+// fold the request is on now; leaving mergedSha out is refused. The fold's own
+// sha is stored and answered.
 func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, mergedSha string, note *string, c Caller) (View, error) {
 	verb := "approve"
 	if decision == DecisionDeclined {
@@ -73,6 +75,9 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	}
 	if r.MergedSha == nil {
 		return View{}, refuse(http.StatusConflict, "Release request %s has not been folded yet, so there is no content to %s.", r.QualifiedID, verb)
+	}
+	if strings.EqualFold(mergedSha, CurrentFold) {
+		mergedSha = *r.MergedSha
 	}
 	reqs, err := s.requirementsOf(ctx, r, *r.MergedSha)
 	if err != nil {

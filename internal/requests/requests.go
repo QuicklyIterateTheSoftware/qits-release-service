@@ -138,6 +138,9 @@ type Service struct {
 	// Work files the ticket of a review thread nobody could be told about
 	// (qits-3639); nil files none.
 	Work Work
+	// Projects finds a project by its name (names.go); nil finds only the ones
+	// that have a request, by id and slug.
+	Projects Projects
 	// ApprovalCarry decides whether a REQUEST approval of an earlier fold
 	// still holds at the current one (qits-4032, carry.go); nil carries
 	// every one.

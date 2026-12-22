@@ -270,8 +270,42 @@ where stalled_at is null
 returning *;
 
 -- name: ProjectIDOf :one
--- The id of the project its id or slug names, from any request of it
--- (qits-3721: a bound caller's project check on a project route).
-select project_id from release_request
-where project_id = @project::text or project_slug = @project::text
+-- The id of the project its id or slug names, from its newest request or
+-- branch. A slug that a later project took over names the later one.
+select project_id from (
+  select r.project_id, r.created_at as at from release_request r
+  where r.project_id = @project::text or r.project_slug = @project::text
+  union all
+  select d.project_id, d.changed_at as at from branch_delivery d
+  where d.project_id = @project::text or d.project_slug = @project::text
+) named
+order by at desc
 limit 1;
+
+-- name: ListProjectIDs :many
+-- The projects that have a request.
+select distinct project_id from release_request order by project_id;
+
+-- name: KnowsRepository :one
+-- Whether a request or a branch has this repository id.
+select (exists (select 1 from release_request r where r.repo_id = @repo_id::text)
+     or exists (select 1 from branch_delivery d where d.repo_id = @repo_id::text))::boolean as known;
+
+-- name: FindRequests :many
+-- The requests a caller may mean by ref: a qualified id in any case, an id or
+-- the start of one. project_id and repo_id narrow the search when given. The
+-- whole names come first (named), a legacy request after the others.
+select id, repo_id, qualified_id, state,
+       (lower(qualified_id) = lower(@ref::text) or id = lower(@ref::text))::boolean as named
+from release_request
+where (@project_id::text = '' or project_id = @project_id::text)
+  and (@repo_id::text = '' or repo_id = @repo_id::text)
+  and (lower(qualified_id) = lower(@ref::text) or starts_with(id, lower(@ref::text)))
+order by named desc, legacy, created_at desc, id
+limit 6;
+
+-- name: RequestOfStep :one
+-- The request a step run belongs to.
+select r.id, r.repo_id, r.project_id from release_step_run s
+join release_request r on r.id = s.request_id
+where s.id = @id::bigint;

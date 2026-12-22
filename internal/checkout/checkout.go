@@ -152,7 +152,10 @@ type Service struct {
 	// keeps its release BLOCKED).
 	Builds ImageBuilds
 	System system.System
-	Events *events.Publisher
+	// TargetNames are the targets' names by their ids, for the reads; without
+	// it they name a target by its id alone.
+	TargetNames func(ctx context.Context) map[string]string
+	Events      *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials

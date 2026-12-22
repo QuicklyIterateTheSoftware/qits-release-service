@@ -104,6 +104,19 @@ func TestStepAPIs(t *testing.T) {
 
 	// A caller of another project is refused before anything is read.
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p2"}, "qits:agent")}
+	// The step alone names its request; the project's name and rights still count.
+	const alone = "/release/api/repositories/-/release-requests/-/steps/"
+	if code, body = sys.do("POST", alone+"1/cancel", ""); code != http.StatusConflict {
+		t.Fatalf("cancel by the step alone: %d %v", code, body)
+	}
+	for _, unknown := range []string{"999/cancel", "x/cancel", "1/cancel?project=00000000-0000-4000-8000-0000000000ff"} {
+		if code, body = sys.do("POST", alone+unknown, ""); code != http.StatusNotFound || body["code"] != "NO_SUCH_STEP_RUN" {
+			t.Fatalf("%s: %d %v", unknown, code, body)
+		}
+	}
+	if code, body = agent.do("POST", alone+"2/cancel", ""); code != http.StatusForbidden {
+		t.Fatalf("an agent of another project, by the step alone: %d %v", code, body)
+	}
 	if code, body = agent.do("POST", fmt.Sprintf(path, 2)+"cancel", ""); code != http.StatusForbidden {
 		t.Fatalf("another project's agent: %d %v", code, body)
 	}

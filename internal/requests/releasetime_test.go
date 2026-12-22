@@ -61,7 +61,7 @@ func TestTheReleaseTimeStartsAtTheLatestTrigger(t *testing.T) {
 		t.Fatalf("%v, want 3600", got)
 	}
 	// The list answers it too.
-	list, err := s.ListProject(ctx, v.ProjectID, "all")
+	list, err := s.ListProject(ctx, v.ProjectID, requests.ProjectList{State: "all"})
 	if err != nil {
 		t.Fatal(err)
 	}

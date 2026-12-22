@@ -198,6 +198,60 @@ func (q *Queries) EnsureCounter(ctx context.Context, repoID string) error {
 	return err
 }
 
+const findRequests = `-- name: FindRequests :many
+select id, repo_id, qualified_id, state,
+       (lower(qualified_id) = lower($1::text) or id = lower($1::text))::boolean as named
+from release_request
+where ($2::text = '' or project_id = $2::text)
+  and ($3::text = '' or repo_id = $3::text)
+  and (lower(qualified_id) = lower($1::text) or starts_with(id, lower($1::text)))
+order by named desc, legacy, created_at desc, id
+limit 6
+`
+
+type FindRequestsParams struct {
+	Ref       string
+	ProjectID string
+	RepoID    string
+}
+
+type FindRequestsRow struct {
+	ID          string
+	RepoID      string
+	QualifiedID string
+	State       string
+	Named       bool
+}
+
+// The requests a caller may mean by ref: a qualified id in any case, an id or
+// the start of one. project_id and repo_id narrow the search when given. The
+// whole names come first (named), a legacy request after the others.
+func (q *Queries) FindRequests(ctx context.Context, arg FindRequestsParams) ([]FindRequestsRow, error) {
+	rows, err := q.db.Query(ctx, findRequests, arg.Ref, arg.ProjectID, arg.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindRequestsRow
+	for rows.Next() {
+		var i FindRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.QualifiedID,
+			&i.State,
+			&i.Named,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getProjectRequest = `-- name: GetProjectRequest :one
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy from release_request
 where (project_id = $1::text or project_slug = $1::text)
@@ -514,6 +568,19 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) erro
 	return err
 }
 
+const knowsRepository = `-- name: KnowsRepository :one
+select (exists (select 1 from release_request r where r.repo_id = $1::text)
+     or exists (select 1 from branch_delivery d where d.repo_id = $1::text))::boolean as known
+`
+
+// Whether a request or a branch has this repository id.
+func (q *Queries) KnowsRepository(ctx context.Context, repoID string) (bool, error) {
+	row := q.db.QueryRow(ctx, knowsRepository, repoID)
+	var known bool
+	err := row.Scan(&known)
+	return known, err
+}
+
 const landedFold = `-- name: LandedFold :one
 select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold
 where request_id = $1 and sha = $2 and outcome in ('FOLDED', 'UNCHANGED')
@@ -707,6 +774,31 @@ func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]Relea
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectIDs = `-- name: ListProjectIDs :many
+select distinct project_id from release_request order by project_id
+`
+
+// The projects that have a request.
+func (q *Queries) ListProjectIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listProjectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var project_id string
+		if err := rows.Scan(&project_id); err != nil {
+			return nil, err
+		}
+		items = append(items, project_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1435,13 +1527,19 @@ func (q *Queries) OweFoldsOfRepo(ctx context.Context, arg OweFoldsOfRepoParams) 
 }
 
 const projectIDOf = `-- name: ProjectIDOf :one
-select project_id from release_request
-where project_id = $1::text or project_slug = $1::text
+select project_id from (
+  select r.project_id, r.created_at as at from release_request r
+  where r.project_id = $1::text or r.project_slug = $1::text
+  union all
+  select d.project_id, d.changed_at as at from branch_delivery d
+  where d.project_id = $1::text or d.project_slug = $1::text
+) named
+order by at desc
 limit 1
 `
 
-// The id of the project its id or slug names, from any request of it
-// (qits-3721: a bound caller's project check on a project route).
+// The id of the project its id or slug names, from its newest request or
+// branch. A slug that a later project took over names the later one.
 func (q *Queries) ProjectIDOf(ctx context.Context, project string) (string, error) {
 	row := q.db.QueryRow(ctx, projectIDOf, project)
 	var project_id string
@@ -1558,6 +1656,26 @@ func (q *Queries) RequestOfFoldBranch(ctx context.Context, arg RequestOfFoldBran
 		&i.SupersededBy,
 		&i.Legacy,
 	)
+	return i, err
+}
+
+const requestOfStep = `-- name: RequestOfStep :one
+select r.id, r.repo_id, r.project_id from release_step_run s
+join release_request r on r.id = s.request_id
+where s.id = $1::bigint
+`
+
+type RequestOfStepRow struct {
+	ID        string
+	RepoID    string
+	ProjectID string
+}
+
+// The request a step run belongs to.
+func (q *Queries) RequestOfStep(ctx context.Context, id int64) (RequestOfStepRow, error) {
+	row := q.db.QueryRow(ctx, requestOfStep, id)
+	var i RequestOfStepRow
+	err := row.Scan(&i.ID, &i.RepoID, &i.ProjectID)
 	return i, err
 }
 

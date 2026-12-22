@@ -1,5 +1,5 @@
-// Package projects is this service's client of qits-projects' work API:
-// the MAINTENANCE ticket filed for a review thread nobody could be told
+// Package projects is this service's client of qits-projects: the list of the
+// projects, which finds one by its name, and the work API, for the MAINTENANCE ticket filed for a review thread nobody could be told
 // about, and the comments later ones add to it (qits-3639). Every call
 // carries the service's own bearer (qits:system).
 package projects
@@ -29,6 +29,13 @@ type Ticket struct {
 	Description string `json:"description"`
 }
 
+// Project is a project, as far as a name needs it.
+type Project struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
 // ErrNotFound is a work item, or a project, the work API does not have.
 var ErrNotFound = errors.New("projects: not found")
 
@@ -45,6 +52,30 @@ func New(base string, tokens httpx.TokenSource) *Client {
 	base = strings.TrimRight(base, "/")
 	t := &httpx.Transport{Tokens: tokens, AllowedHosts: []string{base}}
 	return &Client{BaseURL: base, HTTP: &http.Client{Transport: t, Timeout: 30 * time.Second}}
+}
+
+// Projects reads every project.
+func (c *Client) Projects(ctx context.Context) ([]Project, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, "/projects/api/projects", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, answered(status, raw)
+	}
+	var out struct {
+		Entries []struct {
+			Project Project `json:"project"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("projects: a project list that is no JSON: %w", err)
+	}
+	all := make([]Project, 0, len(out.Entries))
+	for _, e := range out.Entries {
+		all = append(all, e.Project)
+	}
+	return all, nil
 }
 
 // CreateTicket files t and answers its qualified id.

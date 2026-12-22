@@ -371,7 +371,7 @@ func TestWritesOnAClosedOrUnknownRequest(t *testing.T) {
 	refusal(t, err, http.StatusBadRequest, "priority")
 	_, err = s.Move(ctx, repo, "ci-rr-1", "", "x", system)
 	refusal(t, err, http.StatusBadRequest, "branch")
-	_, err = s.ListProject(ctx, "p1", "closed")
+	_, err = s.ListProject(ctx, "p1", requests.ProjectList{State: "closed"})
 	refusal(t, err, http.StatusBadRequest, "state")
 	other := requests.Caller{Roles: []string{"qits:agent"}, Project: "p2"}
 	_, err = s.SetPriority(ctx, repo, "ci-rr-2", "ticket/qits-3", "LOW", other)

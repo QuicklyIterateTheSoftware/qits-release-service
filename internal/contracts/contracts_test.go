@@ -354,8 +354,8 @@ func artifactsBaselineRows(t *testing.T) []contracts.GoldenRow {
 // projectsClient is the call site of the calls to qits-projects' work API.
 const projectsClient = "internal/projects.Client.do"
 
-// projectsPact is this service's calls to qits-projects' work API, from its
-// golden masters (qits-3639): the MAINTENANCE ticket of a review thread no
+// projectsPact is this service's calls to qits-projects, from its golden
+// masters: the projects by name, and of the work API (qits-3639) the MAINTENANCE ticket of a review thread no
 // agent could be told about, and a later comment on it. The ticket's body is
 // the one this service sends; the project comes from the provider state.
 func projectsPact(t *testing.T) contracts.ConsumerPact {
@@ -383,6 +383,16 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	comment := "tok-workspace-agent-1 commented on review thread 0193b2c4-0000-7000-8000-000000000001 of ci-rr-1.\n\n> Still open?"
 	commentBody, _ := json.Marshal(map[string]string{"body": comment})
 	return gm.Pact(t, "qits-release-service", nil,
+		// A project named by its name (requests.ResolveProject).
+		contracts.GoldenRow{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: "two projects exist", OperationID: "listProjects", Client: projectsClient,
+			Consumes: []string{"entries[].project.id", "entries[].project.slug", "entries[].project.name"}, AnyLength: []string{"entries"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				all, err := on(base).Projects(ctx)
+				if err == nil && (len(all) == 0 || all[0].ID == "" || all[0].Slug == "" || all[0].Name == "") {
+					err = fmt.Errorf("no project with an id, a slug and a name: %v", all)
+				}
+				return err
+			}},
 		contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "createWork", Client: projectsClient,
 			Consumes: []string{"qualifiedId"}, Body: body, BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {

@@ -86,6 +86,7 @@ type Row struct {
 	// StoppedRequestStates state.
 	RequestDetail *string
 	ProjectID     string
+	ProjectSlug   *string
 	RepoID        string
 	RepoName      string
 	WorktreeKind  string
@@ -403,7 +404,7 @@ func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row
 	rows := make([]Row, 0, len(got))
 	for _, g := range got {
 		rows = append(rows, Row{Step: g.ReleaseStepRun, QualifiedID: g.QualifiedID, RequestState: g.RequestState, RequestDetail: g.RequestDetail,
-			ProjectID: g.ProjectID, RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: g.JobPlace, TurnAt: g.TurnAt,
+			ProjectID: g.ProjectID, ProjectSlug: g.ProjectSlug, RepoID: g.RepoID, RepoName: g.RepoName, WorktreeKind: g.WorktreeKind, WorktreeName: g.WorktreeName, JobPlace: g.JobPlace, TurnAt: g.TurnAt,
 			Priority: int(g.Priority), RunStart: g.AttemptStartedAt})
 	}
 	return rows, nil

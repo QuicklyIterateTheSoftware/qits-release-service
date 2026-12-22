@@ -215,6 +215,7 @@ func (s *Service) FileParityTicket(ctx context.Context, project string, ref Pari
 	if err := s.AdmitParity(ctx, project, c); err != nil {
 		return ParityAction{}, err
 	}
+	kind = strings.ToLower(kind)
 	if kind != ParityAdd && kind != ParityRemove {
 		return ParityAction{}, refuse(http.StatusBadRequest, "kind is %s or %s, not %q.", ParityAdd, ParityRemove, kind)
 	}

@@ -111,7 +111,7 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 	}
 
 	// The project's parity: r2's release, its own operations only.
-	pp, err := s.ProjectParity(ctx, "qits")
+	pp, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil || len(pp.Repositories) != 1 {
 		t.Fatalf("%+v %v", pp, err)
 	}
@@ -119,7 +119,7 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 	if rp.RepoID != repo || rp.Version != "1.2.4" || rp.Unmatched != 2 || rp.Ignored != 1 || len(rp.Entries) != 3 || rp.Counterpart != "qits-platform-access-monorepo" {
 		t.Fatalf("%+v", rp)
 	}
-	if pp, err = s.ProjectParity(ctx, "another"); err != nil || len(pp.Repositories) != 0 {
+	if pp, err = s.ProjectParity(ctx, "another", "", false); err != nil || len(pp.Repositories) != 0 {
 		t.Fatalf("%+v %v", pp, err)
 	}
 	if _, err := s.Reports(ctx, "r9", r2.ID); err == nil {

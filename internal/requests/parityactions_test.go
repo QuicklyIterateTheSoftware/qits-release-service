@@ -94,7 +94,7 @@ func ref(op string) requests.ParityEntryRef {
 
 func entryOf(t *testing.T, s *requests.Service, op string) requests.ParityEntryView {
 	t.Helper()
-	v, err := s.ProjectParity(ctx, "qits")
+	v, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestParityIgnore(t *testing.T) {
 	ign := entry("getRun", parity.Ignored)
 	ign.Reason = "the CLI has no runs view"
 	released(t, env, cliReq, "2.0.0", 0, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service", Entries: []parity.Entry{ign}})
-	v, err := s.ProjectParity(ctx, "qits")
+	v, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func cliEntry(op string) parity.Entry {
 
 func unmatchedOf(t *testing.T, s *requests.Service, repoID string) []string {
 	t.Helper()
-	v, err := s.ProjectParity(ctx, "qits")
+	v, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

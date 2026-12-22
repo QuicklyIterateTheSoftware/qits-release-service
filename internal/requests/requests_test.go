@@ -411,7 +411,7 @@ func TestReads(t *testing.T) {
 	open(t, s, branch(gh, "ticket/qits-2"))
 	for state, want := range map[string]int{"": 1, "all": 2, "withdrawn": 1, "QUEUED": 0} {
 		l, err := s.List(ctx, repo, state)
-		p, err2 := s.ListProject(ctx, "p1", state)
+		p, err2 := s.ListProject(ctx, "p1", requests.ProjectList{State: state})
 		if err != nil || err2 != nil || len(l) != want || len(p) != want {
 			t.Fatalf("%q: %v %v %d %d", state, err, err2, len(l), len(p))
 		}

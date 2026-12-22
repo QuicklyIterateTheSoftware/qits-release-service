@@ -4,6 +4,7 @@
   "deliveries": [
     {
       "projectId": "00000000-0000-4000-8000-000000000001",
+      "projectSlug": "contract",
       "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "step": "JOINED",

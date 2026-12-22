@@ -95,7 +95,7 @@ func TestListingIncludesReleasedAndRecentFinalized(t *testing.T) {
 
 	// Default project list and repo list must include the RELEASED request plus
 	// the 10 newest FINALIZED requests (11 total).
-	proj, err := s.ListProject(ctx, "p1", "")
+	proj, err := s.ListProject(ctx, "p1", requests.ProjectList{State: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestPipelinePublishAndDeployLink(t *testing.T) {
 	}
 
 	// List read must NOT call qits-deployments, yet still reports the DEPLOY phase and gate.
-	list, err := s.ListProject(ctx, "p1", "")
+	list, err := s.ListProject(ctx, "p1", requests.ProjectList{State: ""})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("ListProject: %v %d", err, len(list))
 	}
