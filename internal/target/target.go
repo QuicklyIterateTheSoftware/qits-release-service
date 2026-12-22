@@ -169,6 +169,9 @@ type ExecState struct {
 	State     string
 	ExitCode  *int
 	OOMKilled bool
+	// Detail is the target's own reason for a command that ended without an
+	// exit code; "" when it gave none.
+	Detail    string
 	StartedAt *time.Time
 	EndedAt   *time.Time
 }

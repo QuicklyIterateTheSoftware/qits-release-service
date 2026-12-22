@@ -1037,7 +1037,11 @@ func leaseOf(ref, targetID string, e target.ExecState) system.Lease {
 	case target.ExecCancelled:
 		l.State, l.Detail = system.Failed, "its command was cancelled"
 	default:
-		l.State, l.Detail = system.Failed, "its container ended while the command ran"
+		// The target's own reason: a command can be lost while its container runs on (qits-4727).
+		l.State, l.Detail = system.Failed, "its command ended without a result"
+		if e.Detail != "" {
+			l.Detail += ": " + e.Detail
+		}
 	}
 	return l
 }
