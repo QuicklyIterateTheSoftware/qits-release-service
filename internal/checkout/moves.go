@@ -75,6 +75,10 @@ import (
 // from a request that could use it for at most placeHold by a move, and
 // placeHold more by those that wait.
 //
+// A step whose node refused or failed to start its command (wait_on NODE,
+// qits-4386) has its memory and waits for no room: its request does not move
+// for it, so it enters none of this order.
+//
 // Every move goes only to a node with a free place, a move on command too.
 // qits-system holds to that bound as well: a hold that names a node at its
 // bound is refused, and the request is held without a node, so it waits
@@ -269,13 +273,15 @@ type roomWait struct {
 }
 
 // waitsForRoom is the step of live that waits for release memory or a
-// builder on the request's node, when no step runs; false otherwise.
+// builder on the request's node, when no step runs; false otherwise. A step
+// that waits on its node to start its command (WaitOn) is never one, whatever
+// the words of the failure name (qits-4386).
 func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 	if len(live) == 0 || runningStep(live) != nil {
 		return roomWait{}, false
 	}
 	for _, run := range live {
-		if run.State != StepLeased || run.Detail == nil || !strings.HasPrefix(*run.Detail, "Waiting: ") {
+		if run.State != StepLeased || run.WaitOn != nil || run.Detail == nil || !strings.HasPrefix(*run.Detail, "Waiting: ") {
 			continue
 		}
 		d := strings.ToLower(*run.Detail)

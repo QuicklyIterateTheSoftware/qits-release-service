@@ -752,11 +752,20 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if errors.Is(err, target.ErrNotReady) {
 		// The runner has not made the request's directory yet: this one
 		// waits, and is not counted as lost.
-		out.Detail = clip(notReadyWait + err.Error())
+		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
 		return out, nil
 	}
-	if err != nil {
+	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
 		return out, err
+	}
+	if err != nil {
+		// Any other failure is asked again too, and said on the step: as an
+		// error it was only logged, and the step kept saying what it waited
+		// for before (qits-4386: release memory it had been given). One the
+		// target never answered may run; the next ask finds it (Target.Run).
+		p.s.log().Warn("a command did not start; it is asked again", "command", l.OwnerRef, "container", c.ID, "error", err)
+		out.Detail, out.OnNode = clip(startFailedWait+err.Error()), true
+		return out, nil
 	}
 	if !asksMore(c) {
 		p.markAsk(c.TargetID, c.ID, false)

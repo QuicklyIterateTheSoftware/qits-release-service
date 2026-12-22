@@ -1099,6 +1099,9 @@ type brokenTarget struct {
 	// mirrorWaits, when set and true, refuses every command as a runner
 	// does while its node mirror is on but not routed (qits-3986).
 	mirrorWaits func() bool
+	// refuses, when set and it answers an error, fails the start of a
+	// command with it (qits-4386).
+	refuses func(e target.Exec) error
 	// resized is every resize sent to the target, in order (qits-4153).
 	resized []resizeCall
 }
@@ -1165,8 +1168,13 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
 	}
 	b.mu.Lock()
-	unheld, mirrorWaits := b.unheld, b.mirrorWaits
+	unheld, mirrorWaits, refuses := b.unheld, b.mirrorWaits, b.refuses
 	b.mu.Unlock()
+	if refuses != nil {
+		if err := refuses(e); err != nil {
+			return target.ExecState{}, err
+		}
+	}
 	if mirrorWaits != nil && mirrorWaits() {
 		return target.ExecState{}, fmt.Errorf("%w: the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits", target.ErrNotReady)
 	}

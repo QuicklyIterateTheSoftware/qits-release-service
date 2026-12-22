@@ -73,7 +73,8 @@ type Wait struct {
 const (
 	// WaitMemory: release memory on its node.
 	WaitMemory = "MEMORY"
-	// WaitNode: a node to hold its volume or place its container.
+	// WaitNode: a node to hold its volume, place its container or start its
+	// command.
 	WaitNode = "NODE"
 	// WaitBuilder: an image builder.
 	WaitBuilder = "BUILDER"
@@ -324,6 +325,12 @@ func activeImageBuild(f Facts, node *string) (step string, since time.Time, wait
 // stepWait is what a request whose first live step does not run waits for.
 func stepWait(f Facts, sum Summary, node *string) Wait {
 	w := Wait{Detail: text(sum.Reason)}
+	if sum.Group == Next && text(sum.Step.Step.WaitOn) == store.WaitOnNode {
+		// Its node refused or failed to start its command (qits-4386): the
+		// step's own row says so, whatever words the reason holds.
+		w.Kind = WaitNode
+		return w
+	}
 	for _, b := range f.Builds {
 		if b.State == system.Queued {
 			w.Kind = WaitBuilder

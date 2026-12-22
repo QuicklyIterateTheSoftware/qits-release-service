@@ -334,7 +334,9 @@ if [ -n "$qits_admin" ] && [ -d "./$name" ]; then
     echo "qits-release: $wt moved from ${was:-an unknown commit}; what the old commit built is removed, installed packages stay"
   fi
 else
-  qits_git -C "$git_dir" worktree prune
+  # Only what the store still keeps for this worktree. `git worktree prune` would also take the entry
+  # another checkout is making just now, which has no gitdir file for a moment.
+  [ -z "$qits_admin" ] || rm -rf -- "$qits_admin" || exit 1
   if [ -d "./$name" ] && [ -n "$(ls -A -- "./$name")" ]; then
     echo "qits-release: $wt holds files but no worktree; it is made anew"
     rm -rf -- "./$name" || exit 1

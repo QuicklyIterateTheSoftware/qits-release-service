@@ -68,6 +68,12 @@ func TestPlacementOfARunningRequest(t *testing.T) {
 	}
 }
 
+// waitsOnNode is r with its wait stored as one on its node.
+func waitsOnNode(r queue.Row) queue.Row {
+	r.Step.WaitOn = ptr(store.WaitOnNode)
+	return r
+}
+
 // What a request whose next step does not run waits for, by what its
 // leases and its step say.
 func TestPlacementOfAWaitingRequest(t *testing.T) {
@@ -100,6 +106,14 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the target cannot start the command yet; it waits: target: the command cannot start yet: "+
 				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: queue.WaitNode},
+		{name: "its node did not start its command, whatever the words say", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: its node did not start the command: the builder's preparer has no memory for it"))},
+			edit: func(f *queue.Facts) {
+				f.Row.ContainerID = ptr("c1")
+				f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 1000, RequestedMB: 6000}
+			}, kind: queue.WaitNode},
+		{name: "its node's mirror does not serve yet", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: the target cannot start the command yet; it waits: the node mirror does not serve its artifacts, git yet"))}, kind: queue.WaitNode},
 		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: queue.WaitTurn},
 		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: queue.WaitStep},
 	}
