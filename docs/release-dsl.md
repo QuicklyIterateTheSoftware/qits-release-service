@@ -1356,17 +1356,19 @@ map for the image; the SBOM of the version being released is made from the plain
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its
-deployed consumers. `qits artifacts fetch deployed-pacts` reads them at qits-maintenance
-(`GET /maintenance/api/deployed-pacts`) and qits-artifacts, and needs a token: both admit
+deployed consumers. This service reads them (`internal/deployedpacts`) at qits-maintenance
+(`GET /maintenance/api/deployed-pacts`) and qits-artifacts (each pact package's jar), as
+`qits artifacts fetch deployed-pacts` does, and needs a token: both admit
 `qits:ci-run`, the role of a step token. A build step runs the repository's code and gets none, so
 the platform step `fetch deployed pacts` (`platform/deployed-pacts.sh`) fetches them first, in the
 dependencies phase of the fold (a source worktree does not build, so it mints no token for it).
 It runs like the checkout:
 
-1. **With the token**, in the container's own `/tmp`: it downloads the pinned CLI
-   (`QITS_ARTIFACTS_CLI_PACKAGE`, `QITS_ARTIFACTS_CLI_VERSION`) there, never using the copy on the
-   volume, and runs the fetch from there into `/tmp`. Then it drops the token.
-2. **Without the token** (`env -i`): every entry the CLI wrote must be
+1. **With the token**, in the container's own `/tmp`: the tools image's
+   `qits-release-service fetch-deployed-pacts` writes the pacts there (qits-4715). It fails when a
+   service does not answer (it tries again for up to 105 s), refuses, or a jar lacks the pact. Then
+   the step drops the token.
+2. **Without the token** (`env -i`): every entry written must be
    `<consumer>/<version>/<file>_<repository>.json`, plain names only, regular files of at most 32 MB,
    1000 at most; anything else refuses all of it. `state`, `state/deployed-pacts` and the volume may
    not be links. The files are copied to `/workspace/state/deployed-pacts/<sha>`, which is made anew.
@@ -1380,8 +1382,15 @@ provider's own test verifies each name (qits-3398).
 The build step copies them from there and points `QITS_DEPLOYED_PACTS_DIR` at the copy, keeping
 only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are data from other
 repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.
-qits-maintenance and qits-artifacts publish no Go golden masters, so this service has no pact for
-the call: it is the CLI's call, inside the step.
+Both calls have consumer pacts (`internal/contracts`).
+
+**The way back.** The tools image lags this service. While its binary does not know the command, the
+step downloads the pinned qits CLI (`QITS_ARTIFACTS_CLI_PACKAGE`, `QITS_ARTIFACTS_CLI_VERSION`) into
+`/tmp`, never using the copy on the volume, and fetches with that; its log says so. The setting
+`QITS_RELEASE_DEPLOYED_PACTS_CLI=true` does the same without a release, for every step that starts
+after the redeploy. qits-4717 removes both.
+
+    echo true | qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_DEPLOYED_PACTS_CLI && qits deployments redeploy --application qits-release --environment dev
 
 ## Example
 

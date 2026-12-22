@@ -339,6 +339,9 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	if s.GitUnconfined && step.Phase == dsl.Checkout && step.Owner == dsl.OwnerPlatform {
 		env[dsl.ConfineGitEnv] = "false"
 	}
+	if s.DeployedPactsCLI && step.Phase == dsl.Dependencies && step.Owner == dsl.OwnerPlatform && step.Name == dsl.DeployedPactsStep {
+		env[dsl.DeployedPactsCLIEnv] = "true"
+	}
 	return system.StepLease{
 		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Repository: name, Image: s.Platform.Image(step.Image),
 		// A build step asks the memory it declares, in MB of the release

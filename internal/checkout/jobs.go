@@ -165,10 +165,11 @@ func (p places) of(run store.ReleaseStepRun) string {
 // version: the newest release the registry names, read once per plan. Nil
 // when no step needs the CLI, no package is set, or a version is pinned.
 // A registry that does not answer, or names no release, leaves the plan
-// waiting.
+// waiting. The deployed pacts' step counts as one: it falls back on the CLI
+// (qits-4715).
 func (s *Service) cliVersion(ctx context.Context, steps []dsl.PlanStep) (*string, error) {
 	if s.CLIReleases == nil || s.Platform.CLIPackage == "" || s.Platform.CLIVersion != "" ||
-		!slices.ContainsFunc(steps, func(st dsl.PlanStep) bool { return st.Name == dsl.CliStepName || st.QitsCli }) {
+		!slices.ContainsFunc(steps, func(st dsl.PlanStep) bool { return st.Name == dsl.CliStepName || st.Name == dsl.DeployedPactsStep || st.QitsCli }) {
 		return nil, nil
 	}
 	v, err := s.CLIReleases.Latest(ctx, s.Platform.CLIPackage)

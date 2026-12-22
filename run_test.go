@@ -374,6 +374,10 @@ func TestTheOriginsCommand(t *testing.T) {
 			t.Fatalf("%s: the binary has no command %q", b, name)
 		}
 	}
+	// The deployed pacts' script asks for this answer (deployed-pacts.sh).
+	if code, ok := command([]string{"fetch-deployed-pacts", "probe"}, getenv); !ok || code != 2 {
+		t.Fatalf("fetch-deployed-pacts: %d %v", code, ok)
+	}
 	// The automations' commit and push run as commands too (qits-3378).
 	for _, name := range []string{"automation-publish", "automation-stage"} {
 		if code, ok := command([]string{name}, getenv); !ok || code != 2 {

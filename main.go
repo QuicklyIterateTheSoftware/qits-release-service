@@ -40,6 +40,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
+	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -85,6 +86,7 @@ var tools = map[string]tool.Main{
 	publish.StageCommand:             publish.StageMain,
 	publish.PublishCommand:           publish.PublishMain,
 	publish.CheckCommand:             publish.CheckMain,
+	deployedpacts.Command:            deployedpacts.Main,
 }
 
 // command runs the binary's command args names, when it names one. ok says
@@ -186,7 +188,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
-		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
+		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit, DeployedPactsCLI: cfg.DeployedPactsCLI,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.

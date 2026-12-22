@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/clireleases"
+	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/maintenance"
@@ -147,6 +149,34 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 	}
 }
 
+// deployedPacts is the deployed pacts step's client against base, with no
+// second try.
+func deployedPacts(base string) *deployedpacts.Client {
+	return &deployedpacts.Client{Maintenance: base, Artifacts: base, Token: "pact-token", HTTP: http.DefaultClient, Log: io.Discard}
+}
+
+// deployedPactsRows are the deployed pacts step's downloads of a pact
+// package's jar (qits-4715), published and not. The recording keeps the
+// jar's length, not its bytes: internal/deployedpacts tests what is read.
+func deployedPactsRows() []contracts.GoldenRow {
+	row := func(state string, published bool) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: contracts.Trigger{Kind: "command", Key: "command", Value: deployedpacts.Command},
+			State: state, OperationID: "getMavenFile", Client: "internal/deployedpacts.Client.once",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := deployedPacts(base).Jar(ctx, deployedpacts.Pact{GroupID: strings.ReplaceAll(op.Params["groupPath"], "/", "."),
+					ArtifactID: op.Params["artifact"], PactVersion: op.Params["version"]})
+				if !published {
+					if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+						return fmt.Errorf("got %v, want HTTP 404", err)
+					}
+					return nil
+				}
+				return err
+			}}
+	}
+	return []contracts.GoldenRow{row("a maven jar published at a version", true), row("no maven jar published at the version", false)}
+}
+
 // cliReleasesRows are the newest qits CLI a fold's plan records (listDaemons).
 func cliReleasesRows() []contracts.GoldenRow {
 	return []contracts.GoldenRow{{
@@ -269,7 +299,21 @@ func maintenancePact(t *testing.T) contracts.ConsumerPact {
 			}
 			return err
 		}}
+	// The deployed consumers' pact packages a build verifies (qits-4715).
+	deployed := contracts.GoldenRow{Trigger: contracts.Trigger{Kind: "command", Key: "command", Value: deployedpacts.Command},
+		State: "a provider whose deployed consumers publish pacts", OperationID: "listDeployedPacts", Client: "internal/deployedpacts.Client.once",
+		Consumes: []string{"pacts[].consumerRepository", "pacts[].groupId", "pacts[].artifactId", "pacts[].pactVersion", "pacts[].deployedVersions"},
+		// One package may serve several deployed versions, or a single one.
+		AnyLength: []string{"pacts[].deployedVersions"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			got, err := deployedPacts(base).List(ctx, op.Params["provider"])
+			if err == nil && len(got) != 2 {
+				err = fmt.Errorf("want 2 pact packages, got %+v", got)
+			}
+			return err
+		}}
 	return gm.Pact(t, "qits-release-service", nil,
+		deployed,
 		row(contracts.OnCall("requests.Service.readRequirements"), "a repository with downstream components", "repositoryId", 2),
 		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with downstream components", "repositoryId", 2),
 		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with nothing pinned", "repoName", 0),

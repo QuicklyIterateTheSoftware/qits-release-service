@@ -213,6 +213,9 @@ type Service struct {
 	// GitUnconfined has the checkout steps run git without the kernel's
 	// confinement (QITS_RELEASE_CONFINE_GIT=false, qits-4252).
 	GitUnconfined bool
+	// DeployedPactsCLI has the qits CLI fetch the deployed pacts
+	// (QITS_RELEASE_DEPLOYED_PACTS_CLI=true, qits-4715).
+	DeployedPactsCLI bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// OnWorktreeSettled, when set, is called when a worktree reaches READY or FAILED

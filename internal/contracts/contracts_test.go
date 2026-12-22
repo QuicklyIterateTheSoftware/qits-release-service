@@ -234,6 +234,7 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
 	rows := append(artifactsBaselineRows(t), publishRows(t, gm)...)
+	rows = append(rows, deployedPactsRows()...)
 	rows = append(rows, cliReleasesRows()...)
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)

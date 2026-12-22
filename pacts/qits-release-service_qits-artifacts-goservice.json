@@ -575,6 +575,114 @@
         "references": {
           "qits-call": {
             "app": "qits-artifacts-goservice",
+            "operationId": "getMavenFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "fetch-deployed-pacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "fetch-deployed-pacts: getMavenFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a maven jar published at a version",
+          "params": {
+            "artifact": "contract-maven",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-maven",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/maven/maven/${groupPath}/${artifact}/${version}/${artifact}-${version}.jar",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/maven/maven/eu/wohlben/qits/contract-maven/2100.1.0/contract-maven-2100.1.0.jar"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getMavenFile"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "fetch-deployed-pacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "fetch-deployed-pacts: getMavenFile",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no maven jar published at the version",
+          "params": {
+            "artifact": "contract-absent",
+            "groupPath": "eu/wohlben/qits",
+            "name": "eu.wohlben.qits:contract-absent",
+            "type": "maven",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/artifacts/maven/maven/${groupPath}/${artifact}/${version}/${artifact}-${version}.jar",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/maven/maven/eu/wohlben/qits/contract-absent/2100.1.0/contract-absent-2100.1.0.jar"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
             "operationId": "getContentHash"
           },
           "qits-trigger": {

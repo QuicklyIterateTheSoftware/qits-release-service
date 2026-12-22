@@ -236,8 +236,8 @@ once on every request change:
    lease queued past that is asked for again with a new token, which counts as no failure.
    Every step reads its dependencies through its node's mirror (qits-3986): the runner puts the
    node's addresses in each command and holds a command back while the node's mirror is on but not
-   routed yet, and such a wait never holds the volume anew. The qits CLI, the deployed pacts' CLI
-   and the baselines are fetched through the mirror first (`qits_node_registry`), the platform
+   routed yet, and such a wait never holds the volume anew. The qits CLI and the
+   baselines are fetched through the mirror first (`qits_node_registry`), the platform
    with the step's bearer only when the node has none or it cannot answer.
 5. **Tokens.** Only the platform's checkout step, its `fetch deployed pacts` step (pact
    providers) and its `fetch the qits CLI` step get a token: their own, commissioned at qits-idp and deleted when the lease ends.
@@ -885,6 +885,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
+| `QITS_RELEASE_DEPLOYED_PACTS_CLI` | Whether the qits CLI fetches the deployed pacts, not this service's own binary (`docs/release-dsl.md`, "The deployed pacts"). Default `false`. If the fetch breaks releases, `true` goes back to the CLI with no release: `echo true \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_DEPLOYED_PACTS_CLI && qits deployments redeploy --application qits-release --environment dev`. |
 | `QITS_ARTIFACTS_CLI_PACKAGE`, `_VERSION` | Optional. The qits CLI a step may install. With a package and no version, each fold's plan reads the newest release from the registry and keeps it for that plan (`docs/release-dsl.md`, "The qits CLI version"). |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
 | `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |

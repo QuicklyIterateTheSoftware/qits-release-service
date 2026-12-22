@@ -121,6 +121,42 @@ func TestTheConfinementSettingReachesTheCheckoutSteps(t *testing.T) {
 	}
 }
 
+// QITS_RELEASE_DEPLOYED_PACTS_CLI=true reaches the step that fetches the
+// deployed pacts and no other. That step alone makes a plan record the qits
+// CLI it falls back on (qits-4715).
+func TestTheDeployedPactsSettingReachesItsStep(t *testing.T) {
+	slug, name := "qits", "qits-release-service"
+	r := store.ReleaseRequest{ProjectID: "p-1", ProjectSlug: &slug, RepoName: &name}
+	v := store.ReleaseVolume{WorkKey: "rel-qrels-rr-1"}
+	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
+	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
+	pacts := dsl.PlanStep{Phase: dsl.Dependencies, Owner: dsl.OwnerPlatform, Name: dsl.DeployedPactsStep, Image: dsl.ImagePrefix + "go"}
+	own := pacts
+	own.Owner = dsl.OwnerRepository
+	for _, c := range []struct {
+		cli  bool
+		step dsl.PlanStep
+		want string
+	}{{true, pacts, "true"}, {true, own, ""}, {false, pacts, ""}} {
+		s := &Service{Platform: NewPlatform("example.test", "", ""), DeployedPactsCLI: c.cli}
+		l, err := s.lease(r, v, w, run, c.step, "o", PlacePreparer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := l.Env[dsl.DeployedPactsCLIEnv]; got != c.want {
+			t.Errorf("%v %s: %q, not %q", c.cli, c.step.Owner, got, c.want)
+		}
+	}
+	s := &Service{Platform: NewPlatform("example.test", "qits-cli", ""), CLIReleases: newestCLI("2026.1201.1")}
+	if got, err := s.cliVersion(context.Background(), []dsl.PlanStep{pacts}); err != nil || got == nil || *got != "2026.1201.1" {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
+type newestCLI string
+
+func (n newestCLI) Latest(context.Context, string) (string, error) { return string(n), nil }
+
 type countingPinner struct{ n int }
 
 func (c *countingPinner) Pin(_ context.Context, ref string) (string, error) {

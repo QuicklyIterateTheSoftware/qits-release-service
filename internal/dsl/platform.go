@@ -76,6 +76,10 @@ var PactProviderArchetypes = []string{"java-service", "go-service"}
 // DeployedPactsStep is the name of that step.
 const DeployedPactsStep = "fetch deployed pacts"
 
+// DeployedPactsCLIEnv is the service's setting that, when "true", has that
+// step fetch with the qits CLI, and the variable that tells it so (qits-4715).
+const DeployedPactsCLIEnv = "QITS_RELEASE_DEPLOYED_PACTS_CLI"
+
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940). android-library (qits-4185)
 // has no docs/openapi.yml of its own, so its check says it does not apply,

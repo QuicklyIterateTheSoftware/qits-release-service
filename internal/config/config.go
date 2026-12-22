@@ -93,6 +93,10 @@ type Config struct {
 	// worktree where the node can (QITS_RELEASE_CONFINE_GIT, default true;
 	// qits-4252).
 	ConfineGit bool
+	// DeployedPactsCLI: the qits CLI fetches the deployed pacts, not this
+	// service's own binary (QITS_RELEASE_DEPLOYED_PACTS_CLI, default false;
+	// the way back of qits-4715, gone with qits-4717).
+	DeployedPactsCLI bool
 	// SealingKey seals the signing key at rest (QITS_RELEASE_SEALING_KEY,
 	// 32 bytes in base64; qits-4180), a secret setting of qits-release.
 	// Without it the service starts and the signing-key doors answer 503
@@ -176,6 +180,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.ConfineGit, err = boolean("QITS_RELEASE_CONFINE_GIT", true); err != nil {
+		return Config{}, err
+	}
+	if c.DeployedPactsCLI, err = boolean("QITS_RELEASE_DEPLOYED_PACTS_CLI", false); err != nil {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")
