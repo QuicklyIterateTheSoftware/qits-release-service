@@ -50,6 +50,8 @@ func TestCheckChange(t *testing.T) {
 		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-x", "1", "2", "property:qits-x.version"),
 		chg(EcoMaven, "a/pom.xml", "eu.wohlben.qits.sub:y", "1", "2", "dependency:eu.wohlben.qits.sub:y"),
 		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-a-pacts-qits-b", "", "2", "pact-adopt:eu.wohlben.qits:qits-a-pacts-qits-b"),
+		chg(EcoMaven, "gradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "property:qitsY"),
+		chg(EcoMaven, "app/gradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "dependency:eu.wohlben.qits:y"),
 		chg(EcoNpm, "web/package.json", "@QITS/ui", "1.0.0", "1.1.0", ""),
 		chg(EcoDocker, "Dockerfile", "qits/build-images/go", "1", "2", ""),
 		chg(EcoDocker, "x/build.Dockerfile", "qits/y", "1", "2", "arg:BASE_IMAGE"),
@@ -74,6 +76,13 @@ func TestCheckChange(t *testing.T) {
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qitsx:y", "1", "2", "property:x"), "only the platform's own Maven groups"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y z", "1", "2", "property:x"), "implausible dependency"},
 		{chg(EcoMaven, "build.gradle", "eu.wohlben.qits:y", "1", "2", "property:x"), "not a pom.xml"},
+		{chg(EcoMaven, "libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "property:x"), "not a pom.xml or a Gradle version catalog"},
+		{chg(EcoMaven, "xgradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "property:x"), "not a pom.xml or a Gradle version catalog"},
+		{chg(EcoMaven, "gradle/libs.versions.toml", "org.apache:commons", "1", "2", "property:x"), "only the platform's own Maven groups"},
+		{chg(EcoMaven, "gradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "property:x y"), "implausible property"},
+		{chg(EcoMaven, "gradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "dependency:org.apache:commons"), "is not its location's"},
+		{chg(EcoMaven, "gradle/libs.versions.toml", "eu.wohlben.qits:a-pacts-b", "1", "2", "pact-adopt:eu.wohlben.qits:a-pacts-b"), "refusing a pact adopt in gradle/libs.versions.toml"},
+		{chg(EcoMaven, "gradle/libs.versions.toml", "eu.wohlben.qits:y", "1", "2", "somewhere"), "unknown maven location"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "property:x$y"), "implausible property"},
 		{chg(EcoMaven, "pom.xml", "eu.wohlben.qits:y", "1", "2", "dependency:x"), "implausible coordinates"},
 		// The name is internal, the edited coordinate is not.
@@ -104,7 +113,7 @@ func TestCheckChange(t *testing.T) {
 			t.Errorf("%+v: %v, want %q", c.change, err, c.want)
 		}
 	}
-	if err := CheckChange(good[6], ""); err == nil {
+	if err := CheckChange(good[8], ""); err == nil {
 		t.Fatal("a Go bump with no domain")
 	}
 	bad := good[0]

@@ -123,10 +123,10 @@ var Kinds = []Kind{
 	{
 		Name: "dependency-bump", Label: "Dependency bump", Stage: StageSource,
 		Paths: []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/Dockerfile",
-			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum"},
+			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum", "**/gradle/libs.versions.toml"},
 		Inputs: []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/Dockerfile",
-			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum", ".gitmodules", ".config/qits/maintenance.yml",
-			".config/qits/repository.yml"},
+			"**/Dockerfile.*", "**/*.Dockerfile", "**/go.mod", "**/go.sum", "**/gradle/libs.versions.toml", ".gitmodules",
+			".config/qits/maintenance.yml", ".config/qits/repository.yml"},
 		// npm install --package-lock-only and go mod tidy: a light install.
 		// The run only edits manifests and lockfiles; the service resolves
 		// what Java's script resolved with a token (bump.go) and tells the

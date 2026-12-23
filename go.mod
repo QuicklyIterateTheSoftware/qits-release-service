@@ -3,6 +3,7 @@ module qits.wohlben.eu/qits-release-service
 go 1.27.0
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.16
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0

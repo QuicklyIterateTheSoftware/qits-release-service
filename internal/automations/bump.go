@@ -119,8 +119,11 @@ func CheckChange(c Change, goModulePrefix string) error {
 		if group, _, _ := strings.Cut(c.Name, ":"); !internalGroup(group) {
 			return refusef("refusing to bump %s: only the platform's own Maven groups (%s) are bumped", c.Name, internalMavenGroup)
 		}
-		if base != "pom.xml" {
-			return refusef("refusing a Maven bump whose manifest is not a pom.xml: %s", m)
+		if base != "pom.xml" && !isCatalog(m) {
+			return refusef("refusing a Maven bump whose manifest is not a pom.xml or a Gradle version catalog: %s", m)
+		}
+		if isCatalog(m) && strings.HasPrefix(loc, "pact-adopt:") {
+			return refusef("refusing a pact adopt in %s: a pact is adopted in a pom.xml", m)
 		}
 		switch kind, rest, _ := strings.Cut(loc, ":"); kind {
 		case "property":

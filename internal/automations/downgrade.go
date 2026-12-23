@@ -108,7 +108,8 @@ func splitDowngrades(in bumpInputs, poms []string) (kept []Change, skipped []ski
 // dropped says whether the fold no longer carries change c's pin at all
 // (qits-4033). Only a Maven, npm or Go pin is judged, and only when every
 // file it needs reads cleanly: a Maven pin is dropped when no tracked pom
-// names the coordinates and, for a property, none defines the property; an
+// names the coordinates and, for a property, none defines the property (in a
+// Gradle catalog the same of that one file, or when it is gone); an
 // npm or Go pin when its manifest is gone from the fold or does not name
 // the package or module anywhere. Anything else is not dropped, and the
 // edit's own planning decides it as before.
@@ -126,6 +127,17 @@ func dropped(in bumpInputs, c Change, poms []string) (bool, error) {
 		case "dependency":
 		default:
 			return false, nil
+		}
+		if isCatalog(c.ManifestPath) {
+			if !slices.Contains(in.tree, c.ManifestPath) {
+				return true, nil
+			}
+			content, err := in.read(c.ManifestPath)
+			if err != nil || content == nil {
+				return false, unreadable(err)
+			}
+			cat, cerr := readCatalog(c.ManifestPath, content)
+			return cerr == nil && !cat.names(c.Name) && (prop == "" || !cat.defines(prop)), nil
 		}
 		for _, p := range poms {
 			content, err := in.read(p)
@@ -216,6 +228,17 @@ func pinnedAt(in bumpInputs, c Change, poms []string) ([]string, error) {
 		return npmPinned(content, c.Name), nil
 	case EcoMaven:
 		kind, rest, _ := strings.Cut(loc, ":")
+		if isCatalog(c.ManifestPath) {
+			content, err := read(c.ManifestPath)
+			if content == nil {
+				return nil, err
+			}
+			cat, cerr := readCatalog(c.ManifestPath, content)
+			if cerr != nil {
+				return nil, nil
+			}
+			return cat.pinned(kind, rest), nil
+		}
 		switch kind {
 		case "property":
 			var defs []string
