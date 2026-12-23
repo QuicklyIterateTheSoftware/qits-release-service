@@ -329,6 +329,10 @@ func planBump(in bumpInputs, goModulePrefix string) (Rules, error) {
 			rules.Dropped = append(rules.Dropped, s.String())
 			continue
 		}
+		if s.estate {
+			rules.Estate = append(rules.Estate, s.String())
+			continue
+		}
 		rules.Skipped = append(rules.Skipped, s.String())
 	}
 	if len(kept) == 0 {
@@ -351,9 +355,6 @@ func planBump(in bumpInputs, goModulePrefix string) (Rules, error) {
 		line := fmt.Sprintf("- %s %s %s -> %s (%s)", c.Ecosystem, c.Name, text(c.From), c.To, c.ManifestPath)
 		switch c.Ecosystem {
 		case EcoGitlink:
-			if in.wrapper {
-				return rules, refusef("refusing to bump the gitlink %s: a wrapper's gitlinks are estate-pins'", c.ManifestPath)
-			}
 			// The path set is the named sibling's submodule, never another's.
 			if !slices.ContainsFunc(submodules(in.gitmodules), func(m submodule) bool {
 				return m.path == c.ManifestPath && strings.HasPrefix(m.url, "../") && strings.TrimSuffix(path.Base(m.url), ".git") == c.Name

@@ -128,6 +128,9 @@ type Rules struct {
 	// Dropped names a bump's changes left out because the fold no longer
 	// carries their pin at all (qits-4033); the detail says them too.
 	Dropped []string
+	// Estate names a bump's gitlinks of a wrapper, left to the estate pins
+	// (qits-5053); the detail says them too.
+	Estate []string
 	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
 	// for screenshot-baselines (qits-3382): thousands of .ref lines would
 	// overflow the 96 KiB manifest. The test runner does not hold a rendered

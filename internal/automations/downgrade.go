@@ -24,12 +24,18 @@ import (
 // retired qits-projects-service's golden masters, would otherwise fail the
 // whole bump, because qits-maintenance still plans the move from main.
 
+// A wrapper's gitlinks are the estate pins' to move (qits-5053). When
+// qits-maintenance plans one, that change is skipped: a refusal would keep
+// every request of the wrapper red.
+
 // skippedChange is one change the guard skipped: the fold's pin is newer,
-// or, when dropped, the fold has no such pin.
+// or, when dropped, the fold has no such pin, or, when estate, it is a
+// gitlink of a wrapper.
 type skippedChange struct {
 	change  Change
 	current string
 	dropped bool
+	estate  bool
 }
 
 // String names the skipped edit as the automation's detail says it.
@@ -38,6 +44,9 @@ func (s skippedChange) String() string {
 	where := c.ManifestPath
 	if loc := text(c.Location); loc != "" {
 		where += " " + loc
+	}
+	if s.estate {
+		return fmt.Sprintf("%s %s -> %s (%s)", c.Ecosystem, c.Name, c.To, where)
 	}
 	if s.dropped {
 		return fmt.Sprintf("%s %s -> %s (%s): the fold no longer pins it", c.Ecosystem, c.Name, c.To, where)
@@ -54,6 +63,9 @@ func (r Rules) SkippedDetail() string {
 	}
 	if len(r.Dropped) > 0 {
 		parts = append(parts, fmt.Sprintf("skipped %d edit(s) of a pin the fold no longer carries: %s", len(r.Dropped), strings.Join(r.Dropped, "; ")))
+	}
+	if len(r.Estate) > 0 {
+		parts = append(parts, fmt.Sprintf("left %d gitlink(s) of the wrapper to the estate pins: %s", len(r.Estate), strings.Join(r.Estate, "; ")))
 	}
 	return strings.Join(parts, "; ")
 }
@@ -74,10 +86,14 @@ func newer(current, to string) bool {
 }
 
 // splitDowngrades separates the changes whose pin the fold already carries
-// at a newer version. Only a githost that does not answer is an error; a
-// pin that cannot be read is not skipped.
+// at a newer version, or that are a wrapper's gitlinks. Only a githost that
+// does not answer is an error; a pin that cannot be read is not skipped.
 func splitDowngrades(in bumpInputs, poms []string) (kept []Change, skipped []skippedChange, err error) {
 	for _, c := range in.changes {
+		if in.wrapper && c.Ecosystem == EcoGitlink {
+			skipped = append(skipped, skippedChange{change: c, estate: true})
+			continue
+		}
 		gone, err := dropped(in, c, poms)
 		if err != nil {
 			return nil, nil, err

@@ -268,6 +268,34 @@ func TestPlanBump(t *testing.T) {
 	}
 }
 
+// qits-5053: qits-maintenance plans the gitlink of a new project's wrapper.
+// It is the estate pins' to move, and must not turn the bump red.
+func TestPlanBumpLeavesAWrappersGitlinksToTheEstatePins(t *testing.T) {
+	link := chg(EcoGitlink, "b", "qits-b", "1", "2", "")
+	in := inputs(link)
+	in.wrapper = true
+	rules, err := planBump(in, modulePrefix)
+	if err != nil || rules.Message != "" || len(rules.Gitlinks) != 0 || len(rules.Estate) != 1 {
+		t.Fatalf("%+v %v", rules, err)
+	}
+	if d := rules.SkippedDetail(); d != "left 1 gitlink(s) of the wrapper to the estate pins: gitlink qits-b -> 2 (b)" {
+		t.Fatal(d)
+	}
+	// The rest of the bump goes ahead.
+	in = inputs(link, chg(EcoDocker, "Dockerfile", "qits/y", "1", "2", ""))
+	in.wrapper = true
+	rules, err = planBump(in, modulePrefix)
+	if err != nil || len(rules.Changes) != 1 || rules.Changes[0].Ecosystem != EcoDocker || len(rules.Gitlinks) != 0 || len(rules.Estate) != 1 {
+		t.Fatalf("%+v %v", rules, err)
+	}
+	// A coordinate that is not the platform's is refused all the same.
+	in = inputs(chg(EcoGitlink, "b", "../evil", "1", "2", ""))
+	in.wrapper = true
+	if rules, err := planBump(in, modulePrefix); err == nil {
+		t.Fatalf("%+v", rules)
+	}
+}
+
 func TestPlanBumpRefuses(t *testing.T) {
 	logged := chg(EcoDocker, "Dockerfile", "qits/y", "1", "2", "")
 	logged.Changelog = &Changelog{Repository: "qits-y", Versions: []string{"2"}}
@@ -280,7 +308,6 @@ func TestPlanBumpRefuses(t *testing.T) {
 	}{
 		{"no change", func() bumpInputs { return inputs() }, "asked for no change"},
 		{"a third party", func() bumpInputs { return inputs(chg(EcoNpm, "package.json", "react", "1", "2", "")) }, "only the platform's own npm scope"},
-		{"a wrapper's gitlink", func() bumpInputs { in := inputs(link); in.wrapper = true; return in }, "estate-pins'"},
 		{"no tag", func() bumpInputs {
 			in := inputs(link)
 			in.tags = func(string, string) (string, error) { return "", nil }
