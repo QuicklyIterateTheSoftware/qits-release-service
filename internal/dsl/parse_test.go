@@ -192,6 +192,9 @@ func TestParseOverridesErrors(t *testing.T) {
 		"memory bad value":  {"memory:\n  build/b: lots\n", "memory in MB"},
 		"memory twice":      {"memory:\n  build/b: 1\n  build/b: 2\n", "a key twice in one mapping"},
 		"both anchors":      {"build:\n  - name: b\n    before: x\n    after: y\n    script: s\n", "names both before: and after:"},
+		"checkout step":     {"checkout:\n  - name: c\n    script: s\n", OverridesPath + `:2: checkout step "c": the checkout phase is the platform's; a repository's own steps belong in the dependencies phase`},
+		"checkout in place": {"checkout:\n  - name: checkout\n    before: x\n    key: [a]\n    script: s\n", `checkout step "checkout": the checkout phase is the platform's`},
+		"checkout empty":    {"checkout: []\n", "checkout: is a list of steps; omit the key for none"},
 		"bad step":          {"build:\n  - name: b\n", "needs a script"},
 		"the qits CLI":      {"build:\n  - name: b\n    memory: 1\n    qits-cli: true\n    script: s\n", `unknown key "qits-cli"`}, // qits-4717
 		"preparer":          {"dependencies:\n  - name: d\n    key: [a]\n    preparer: true\n    script: s\n", `unknown key "preparer"`},

@@ -640,7 +640,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
 each, and the memory each build step leases, with the ten archetypes rewritten in that form. A
-repository's own changes go in `.config/qits/release-steps.yml`. Nothing runs a plan yet
+repository's own changes go in `.config/qits/release-steps.yml`, which declares no checkout steps:
+they belong in the dependencies phase (qits-4387). Nothing runs a plan yet
 (qits-3376, qits-3377, qits-3379). `docs/release-dsl.md` describes the format.
 
 ## Automations

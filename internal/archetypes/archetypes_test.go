@@ -209,7 +209,7 @@ func TestPlanErrors(t *testing.T) {
 		"bad overrides":          {"archetype: oci\n", "steps: []\n", `unknown key "steps"`},
 		"release-request slot":   {"archetype: oci\nrelease-request:\n  - script: echo\n", "", "declares release-request:"},
 		"slot beside overrides":  {"archetype: oci\nrelease:\n  - script: echo\n", "build:\n  - name: check\n    memory: 500\n    script: ./check.sh\n", "declares release:"},
-		"no archetype, no build": {"artifacts: []\n", "checkout:\n  - name: x\n    script: echo\n", "no build step"},
+		"no archetype, no build": {"artifacts: []\n", "dependencies:\n  - name: x\n    key: [a]\n    script: echo\n", "no build step"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
