@@ -663,3 +663,54 @@ func TestRequiresReachesThePlan(t *testing.T) {
 		t.Fatalf("%v %v", plan.Requires, err)
 	}
 }
+
+// The release steps that publish a Go module take the go.mod of the platform's
+// module prefix: the domain's, or the one the step is told (qits-4823).
+func TestGoModulesArePublishedUnderTheModulePrefix(t *testing.T) {
+	const told = "QITS_GO_MODULE_PREFIX=qits.sources.example"
+	for _, c := range []struct{ archetype, step, artifacts string }{
+		{"go-library", "publish modules", ""},
+		{"go-service", "publish image", "  - { type: docker, name: qits/qits-demo, sbom: .sbom/image.json }\n"},
+	} {
+		for _, r := range []struct {
+			module, refused string // refused is "" for a pass
+			env             []string
+		}{
+			{"qits.example.test/qits-demo", "", nil},
+			{"qits.sources.example/qits-demo", "is published as qits.example.test/qits-demo", nil},
+			{"qits.sources.example/qits-demo", "", []string{told}},
+			{"qits.example.test/qits-demo", "is published as qits.sources.example/qits-demo", []string{told}},
+		} {
+			release := "archetype: " + c.archetype + "\nartifacts:\n" + c.artifacts + "  - { type: go, name: qits-demo, path: ., sbom: .sbom/sbom.json }\n"
+			a, err := Load(c.archetype)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(a.Steps[dsl.Publish], func(s dsl.Step) bool { return s.Name == c.step })
+			if i < 0 {
+				t.Fatalf("%s has no step %q", c.archetype, c.step)
+			}
+			dir := repoDir(t, release, false)
+			for name, content := range map[string]string{"go.mod": "module " + r.module + "\n\ngo 1.22\n", "main.go": "package main\n\nfunc main() {}\n"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, args := range [][]string{{"init", "--quiet"}, {"add", "."},
+				{"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--quiet", "-m", "x"}, {"tag", "2026.1204.1"}} {
+				if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v %s", args, err, out)
+				}
+			}
+			out, _, err := tryStep(t, dsl.PlanStep{Phase: dsl.Publish, Name: c.step, Script: a.Steps[dsl.Publish][i].Script}, dir,
+				fakeTools(t, "buildctl", "cyclonedx-gomod"), append([]string{"QITS_IMAGE_REPOSITORY=qits", "QITS_VERSION=2026.1204.1"}, r.env...)...)
+			want := r.refused
+			if want == "" {
+				want = "wrote .sbom/sbom.json for " + r.module
+			}
+			if (err == nil) != (r.refused == "") || !strings.Contains(out, want) {
+				t.Errorf("%s, %s, %v: %v, want %q:\n%s", c.archetype, r.module, r.env, err, want, out)
+			}
+		}
+	}
+}

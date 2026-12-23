@@ -1,7 +1,9 @@
 # qits-release: every Go module here builds from what GOPROXY serves, hashes checked (epic qits-3101).
 set -eu
 : "${QITS_DOMAIN:?this step was told no QITS_DOMAIN, so no Go module origin can be checked}"
-internal="qits.$QITS_DOMAIN"
+platform="qits.$QITS_DOMAIN"
+# The platform's own modules: under another prefix where the sources carry another domain (qits-4823).
+internal="${QITS_GO_MODULE_PREFIX:-$platform}"
 # Bytes, not characters: every match below is by byte, whatever locale the step runs in.
 LC_ALL=C
 export LC_ALL
@@ -112,7 +114,7 @@ done
 lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
-lower_internal=$(lower "$internal")
+lower_platform=$(lower "$platform")
 # GOSUMDB, an allowlist: Go's own database, by name or with its official key, optionally reached
 # through an https address under the platform (the mirror's pass-through, qits-3107).
 gosumdb=$(value 7)
@@ -134,9 +136,9 @@ if [ -n "$sumdb_url" ]; then
     *@* | '') sumdb_host= ;;
   esac
   case "${sumdb_host%%:*}" in
-    "$lower_internal" | *".$lower_internal") ;;
+    "$lower_platform" | *".$lower_platform") ;;
     *) refuse "GOSUMDB reaches sum.golang.org through '$sumdb_url'; only an https address under" \
-      "$internal may stand in for it" ;;
+      "$platform may stand in for it" ;;
   esac
 fi
 # GOPROXY, an allowlist: every entry https://, direct or off, whatever its case. One exception
@@ -188,7 +190,7 @@ for line in 3:GONOSUMDB 4:GOPRIVATE 5:GONOPROXY; do
   IFS=,
   for pattern in $patterns; do
     case "$pattern" in
-      '' | "$internal" | "$internal/"*) ;;
+      '' | "$internal" | "$internal/"* | "$platform" | "$platform/"*) ;;
       *)
         refuse "${line#*:} names $pattern; only the platform's own modules ($internal)" \
           "skip the checksum database" ;;
