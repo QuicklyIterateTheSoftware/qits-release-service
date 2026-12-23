@@ -251,15 +251,20 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	const client = "internal/deployments.Client.post"
 	trigger := contracts.OnSchedule("checkout.Service.Pass")
-	row := func(state, variant string, want int) contracts.GoldenRow {
+	// The project is the platform's own, which every deployer knows.
+	row := func(state, variant, project string, want int) contracts.GoldenRow {
 		op, err := gm.Operation(state, "checkHostClaims")
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := json.Marshal(map[string]any{
+		ask := map[string]any{
 			"repository":  matchers.FromProviderState(op.Expression("{repository}"), op.Params["repository"]),
 			"declaration": matchers.FromProviderState(op.Expression("{declaration}"), op.Params["declaration"]),
-		})
+		}
+		if project != "" {
+			ask["project"] = project
+		}
+		body, err := json.Marshal(ask)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +272,7 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 			Consumes: []string{"problems"}, Body: body, BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				problems, err := (&deployments.Client{BaseURL: base, HTTP: http.DefaultClient}).
-					CheckHostClaims(ctx, op.Params["repository"], op.Params["declaration"])
+					CheckHostClaims(ctx, op.Params["repository"], project, op.Params["declaration"])
 				if err == nil && len(problems) != want {
 					err = fmt.Errorf("want %d problems, got %q", want, problems)
 				}
@@ -275,8 +280,9 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 			}}
 	}
 	return gm.Pact(t, "qits-release-service", nil,
-		row("a host another application claims", "refused", 1),
-		row("a host no application claims", "passed", 0),
+		row("a host another application claims", "refused", "qits", 1),
+		row("a host another application claims", "refused without the project", "", 1),
+		row("a host no application claims", "passed", "qits", 0),
 		deploymentRequestsRow(contracts.OnOperation("getReleaseRequestPipelines"), "pipeline"),
 		deploymentRequestsRow(contracts.OnSchedule("requests.Service.ReleasePass"), "live red"))
 }

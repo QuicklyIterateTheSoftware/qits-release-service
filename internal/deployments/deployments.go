@@ -104,15 +104,22 @@ const hostCheckTimeout = 30 * time.Second
 
 // CheckHostClaims asks qits-deployments whether a deployment of declaration,
 // the deployments.yml of repository, would be refused for its host or its
-// grammar (qits-4001). It answers the refusals in the deploy's words, none
-// when it would deploy. An answer that is not a 200 with a problems array,
-// such as the 503 of a runtime whose labels cannot be read, is an error
-// wrapping ErrUnavailable, never an empty list.
-func (c *Client) CheckHostClaims(ctx context.Context, repository, declaration string) ([]string, error) {
+// grammar (qits-4001). project, by slug or id, is the one the host must be
+// free in (qits-4995); without it the deployer takes the one the application
+// was deployed for before, and compares a new application with those of every
+// project. A deployer that does not know the field ignores it. It answers the
+// refusals in the deploy's words, none when it would deploy. An answer that is
+// not a 200 with a problems array, such as the 503 of a runtime whose labels
+// cannot be read, is an error wrapping ErrUnavailable, never an empty list.
+func (c *Client) CheckHostClaims(ctx context.Context, repository, project, declaration string) ([]string, error) {
 	if c == nil || c.BaseURL == "" || strings.TrimSpace(repository) == "" {
 		return nil, ErrUnavailable
 	}
-	body, err := json.Marshal(map[string]string{"repository": repository, "declaration": declaration})
+	ask := map[string]string{"repository": repository, "declaration": declaration}
+	if project = strings.TrimSpace(project); project != "" {
+		ask["project"] = project
+	}
+	body, err := json.Marshal(ask)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}

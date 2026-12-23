@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -98,9 +99,10 @@ func (s *Service) keepDeployedPacts(ctx context.Context, r store.ReleaseRequest,
 // (POST /deployments/api/host-claims/check, qits-4001).
 type HostClaims interface {
 	// CheckHostClaims answers why a deployment of declaration, the
-	// deployments.yml of repository, would be refused, in the deploy's
-	// words; none when it would deploy. An error: it was not checked.
-	CheckHostClaims(ctx context.Context, repository, declaration string) ([]string, error)
+	// deployments.yml of repository in project ("" when it is not told),
+	// would be refused, in the deploy's words; none when it would deploy.
+	// An error: it was not checked.
+	CheckHostClaims(ctx context.Context, repository, project, declaration string) ([]string, error)
 }
 
 // hostRefusal is why the fold's deployments.yml would be refused at deploy
@@ -117,7 +119,11 @@ func (s *Service) hostRefusal(ctx context.Context, r store.ReleaseRequest, run s
 	if err != nil || declaration == nil {
 		return "", err
 	}
-	problems, err := s.HostClaims.CheckHostClaims(ctx, text(r.RepoName), string(declaration))
+	project := r.ProjectID
+	if slug := text(r.ProjectSlug); slug != "" {
+		project = slug // as the release event names it
+	}
+	problems, err := s.hostProblems(ctx, text(r.RepoName), project, string(declaration))
 	if err != nil {
 		return "", fmt.Errorf("%w: qits-deployments' host check: %v", errUnreachable, err)
 	}
@@ -125,6 +131,27 @@ func (s *Service) hostRefusal(ctx context.Context, r store.ReleaseRequest, run s
 		return "", nil
 	}
 	return consistency.DeploymentsPath + " would be refused at deploy: " + strings.Join(problems, "; "), nil
+}
+
+// hostProblems asks the host check for a deployment in project. The project
+// can only let a host pass that another project holds too, never refuse one
+// (qits-4995): a refusal stands only when the check without the project
+// refuses as well. A deployer that has not read of a new project yet refuses
+// the project itself, and the check without it decides then.
+func (s *Service) hostProblems(ctx context.Context, repository, project, declaration string) ([]string, error) {
+	problems, err := s.HostClaims.CheckHostClaims(ctx, repository, project, declaration)
+	if err != nil || len(problems) == 0 || project == "" {
+		return problems, err
+	}
+	without, err := s.HostClaims.CheckHostClaims(ctx, repository, "", declaration)
+	if err != nil {
+		return nil, err
+	}
+	both := slices.DeleteFunc(problems, func(p string) bool { return !slices.Contains(without, p) })
+	if len(both) > 0 {
+		return both, nil
+	}
+	return without, nil
 }
 
 // paritySource reads the counterpart through the githost, and its open

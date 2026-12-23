@@ -636,13 +636,16 @@ grows the preparer's limit; no limit holds the one command. The binary that runs
 preparer's tools image.
 
 Before that step asks for its lease, this service sends the fold's `deployments.yml` to
-qits-deployments' host check (`POST /deployments/api/host-claims/check`, qits-4001). It answers
-what the deploy itself would refuse: a host another application holds in the entry tier, an
-environment name or another application's platform name, or a file that does not parse. Any
+qits-deployments' host check (`POST /deployments/api/host-claims/check`, qits-4001), with the
+project of the repository. It answers what the deploy itself would refuse: a host another application
+of the project holds in the entry tier, an environment name or another application's platform name,
+or a file that does not parse. Any
 problem fails the step before it runs, with `.config/qits/deployments.yml would be refused at
 deploy: <problems joined by "; ">`. So a host collision stops the release request in QA, not its
 deploy after the release. When qits-deployments does not answer, the step waits; it never passes
-unchecked. A fold with no `deployments.yml` is not asked about.
+unchecked. A fold with no `deployments.yml` is not asked about. The project only lets a host pass
+that another project holds too (qits-4995): when the check refuses, it is asked again without the
+project, and the step fails only when that refuses as well.
 
 ### The pact parity check
 

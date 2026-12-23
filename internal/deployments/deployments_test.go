@@ -108,14 +108,20 @@ func TestCheckHostClaimsSendsTheFileAndReadsTheProblems(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
-	problems, err := c.CheckHostClaims(context.Background(), "qits-projects-service", "host: projects\n")
+	if _, err := c.CheckHostClaims(context.Background(), "qits-x", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, told := got["project"]; told {
+		t.Fatalf("no project is told as one: %+v", got)
+	}
+	problems, err := c.CheckHostClaims(context.Background(), "qits-projects-service", " qits ", "host: projects\n")
 	if err != nil {
 		t.Fatalf("CheckHostClaims: %v", err)
 	}
 	if gotMethod != http.MethodPost || gotPath != "/deployments/api/host-claims/check" || gotType != "application/json" {
 		t.Fatalf("unexpected request: %s %s (%s)", gotMethod, gotPath, gotType)
 	}
-	if got["repository"] != "qits-projects-service" || got["declaration"] != "host: projects\n" {
+	if got["repository"] != "qits-projects-service" || got["declaration"] != "host: projects\n" || got["project"] != "qits" {
 		t.Fatalf("unexpected body: %+v", got)
 	}
 	if len(problems) != 1 || !strings.Contains(problems[0], "claimed by both qits-projects and qits-projects-goservice") {
@@ -129,7 +135,7 @@ func TestCheckHostClaimsNoProblemsIsEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	problems, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "")
+	problems, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "", "")
 	if err != nil || len(problems) != 0 {
 		t.Fatalf("want no problems, got %+v, %v", problems, err)
 	}
@@ -151,13 +157,13 @@ func TestCheckHostClaimsFailsClosed(t *testing.T) {
 				_, _ = w.Write([]byte(answer.body))
 			}))
 			defer srv.Close()
-			_, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "host: x\n")
+			_, err := (&Client{BaseURL: srv.URL, HTTP: srv.Client()}).CheckHostClaims(context.Background(), "qits-x", "qits", "host: x\n")
 			if !errors.Is(err, ErrUnavailable) {
 				t.Fatalf("want ErrUnavailable, got %v", err)
 			}
 		})
 	}
-	if _, err := (*Client)(nil).CheckHostClaims(context.Background(), "qits-x", ""); !errors.Is(err, ErrUnavailable) {
+	if _, err := (*Client)(nil).CheckHostClaims(context.Background(), "qits-x", "", ""); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("a nil client: want ErrUnavailable, got %v", err)
 	}
 }

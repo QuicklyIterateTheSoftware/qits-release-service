@@ -983,13 +983,58 @@ func TestAFetchThatDoesNotSayWhatItFetchedRunsAgain(t *testing.T) {
 // records what it was asked.
 type hostClaims struct {
 	problems []string
-	err      error
-	asked    []string
+	// project are the problems of a check that names a project; nil: problems.
+	project []string
+	err     error
+	asked   []string
 }
 
-func (h *hostClaims) CheckHostClaims(_ context.Context, repository, declaration string) ([]string, error) {
-	h.asked = append(h.asked, repository+"\n"+declaration)
-	return h.problems, h.err
+func (h *hostClaims) CheckHostClaims(_ context.Context, repository, project, declaration string) ([]string, error) {
+	h.asked = append(h.asked, repository+" of "+project+"\n"+declaration)
+	if project != "" && h.project != nil {
+		return slices.Clone(h.project), h.err
+	}
+	return slices.Clone(h.problems), h.err
+}
+
+// The project lets a host pass that another project holds, and never refuses
+// a release by itself (qits-4995).
+func TestTheProjectOnlyEverLetsAHostPass(t *testing.T) {
+	const (
+		clash   = "the dev host `landing` is claimed by both acme-site and qits-landing"
+		other   = "the dev host `landing` is claimed by both acme-old and acme-site"
+		unknown = "the project of this deployment cannot be determined: no project acme is known"
+	)
+	for name, c := range map[string]struct {
+		project, without, want []string
+		asks                   int
+	}{
+		"another project's host":               {[]string{}, []string{clash}, nil, 1},
+		"its own project's host":               {[]string{other}, []string{other, clash}, []string{other}, 2},
+		"an unknown project, a free host":      {[]string{unknown}, nil, nil, 2},
+		"an unknown project, a host in use":    {[]string{unknown}, []string{clash}, []string{clash}, 2},
+		"a deployer that knows no project":     {nil, []string{clash}, []string{clash}, 2},
+		"a deployer that knows none, no clash": {nil, nil, nil, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			hc := &hostClaims{project: c.project, problems: c.without}
+			f.s.HostClaims = hc
+			f.repo.Commit("main", ".config/qits/deployments.yml", "host: landing\n")
+			r, _ := f.prepared()
+			if len(hc.asked) != c.asks || strings.HasPrefix(hc.asked[0], "qits-x of \n") {
+				t.Fatalf("asked %q", hc.asked)
+			}
+			if c.want == nil {
+				f.started(r.ID, buildChecks[0])
+				return
+			}
+			s := f.step(r.ID, checkout.KindFold, buildChecks[0])
+			if s.State != checkout.StepFailed || !strings.HasSuffix(detail(s.Detail), "would be refused at deploy: "+strings.Join(c.want, "; ")) {
+				t.Fatalf("%+v", s)
+			}
+		})
+	}
 }
 
 // The consistency check of a fold whose deployments.yml claims a host
@@ -1020,7 +1065,7 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 		!strings.Contains(detail(s.Detail), ".config/qits/deployments.yml would be refused at deploy: "+refusal) {
 		t.Fatalf("%+v", s)
 	}
-	if len(hc.asked) == 0 || hc.asked[0] != "qits-x\n"+declaration {
+	if len(hc.asked) == 0 || !strings.HasPrefix(hc.asked[0], "qits-x of ") || !strings.HasSuffix(hc.asked[0], "\n"+declaration) {
 		t.Fatalf("asked %q", hc.asked)
 	}
 	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || b.LeaseID != nil {
