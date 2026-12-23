@@ -72,6 +72,12 @@ type Manifest struct {
 	// it submits each one the store holds none for. A publish step from
 	// before qits-3949 ignores them.
 	EarlierImages []EarlierImageSbom `json:"earlierImages,omitempty"`
+	// Tags are the repository's release tags as the githost lists them, told
+	// the publish step only: an if-changed package is unchanged only since a
+	// version whose tag is among them (qits-4831). They hold this release's
+	// own tag, cut before anything is published, so none means the step was
+	// not told. A publish step from before qits-4831 ignores them.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Artifact is one package of the release.

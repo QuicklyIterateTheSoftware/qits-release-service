@@ -650,12 +650,17 @@ func (s *Service) releaseManifest(ctx context.Context, r store.ReleaseRequest, r
 
 // releaseManifestOf is releaseManifest, and with earlier (the publish
 // step's) also the SBOMs of its images at the repository's earlier
-// versions (qits-3949). dropped is the manifest without them, for when
-// the whole is more than a step is told.
+// versions (qits-3949) and its release tags (qits-4831). dropped is the
+// manifest without the SBOMs, for when the whole is more than a step is told.
 func (s *Service) releaseManifestOf(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, earlier bool) (m, dropped publish.Manifest, err error) {
 	m, blocked, tree, err := s.manifest(ctx, r, rel)
 	if err != nil {
 		return m, m, err
+	}
+	if earlier {
+		if m.Tags, err = s.releaseTags(ctx, r, rel); err != nil {
+			return m, m, err
+		}
 	}
 	m.Images, err = s.imageSboms(ctx, r, rel, blocked, tree)
 	if err != nil || !earlier || len(m.Images) == 0 {
@@ -665,6 +670,29 @@ func (s *Service) releaseManifestOf(ctx context.Context, r store.ReleaseRequest,
 	names := s.imageNames(ctx, r, text(rel.ReleaseSha), blocked)
 	m.EarlierImages = s.earlierImageSboms(ctx, r, rel, names, dockerfileDirOf(tree))
 	return m, dropped, nil
+}
+
+// releaseTags are the repository's release tags as the githost lists them,
+// read as the publish step is asked for and not before: a clone or a mirror
+// may keep a tag that was collected (qits-4831). A list that cannot be read,
+// or that lacks this release's own tag and so is not whole, is
+// errUnreachable: the step waits, and no missing tag is taken for a
+// collected one, nor for a standing one.
+func (s *Service) releaseTags(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) ([]string, error) {
+	list, err := s.Releases.TagList(ctx, r.RepoID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the release tags: %v", errUnreachable, err)
+	}
+	var tags []string
+	for _, t := range list {
+		if _, err := release.GoVersion(t.Name); err == nil {
+			tags = append(tags, t.Name)
+		}
+	}
+	if !slices.Contains(tags, rel.Version) {
+		return nil, fmt.Errorf("%w: the release tags do not list %s", errUnreachable, rel.Version)
+	}
+	return tags, nil
 }
 
 // earlierImageBudget bounds the reads that make the earlier versions'

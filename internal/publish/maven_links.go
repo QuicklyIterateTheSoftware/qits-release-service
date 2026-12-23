@@ -250,18 +250,19 @@ func (r registry) publishLinkGroup(members []Artifact, checked []Checked, work s
 			return nil, err
 		}
 		if newest != nil && newest.ContentHash != nil && *newest.ContentHash == hash {
-			// Only onto this repository's own newest version (qits-3746).
-			foreign, err := r.foreign(a.Type, a.Name, newest.Version, m.Repository, log)
+			// Only onto this repository's own newest version (qits-3746), and
+			// only while its tag stands (qits-4831).
+			why, err := r.republish(a.Type, a.Name, newest.Version, m, log)
 			if err != nil {
 				return nil, err
 			}
-			if foreign == "" {
+			if why == "" {
 				p.Outcome, p.Since = OutcomeUnchanged, newest.Version
 				decided[a.Name] = newest.Version
 				dryResults[i] = p
 				continue
 			}
-			fmt.Fprintf(log, "qits-release: %s: the newest version %s holds the same content, but %s; the link group publishes\n", a.Name, newest.Version, foreign)
+			fmt.Fprintf(log, "qits-release: %s: the newest version %s holds the same content, but %s; the link group publishes\n", a.Name, newest.Version, why)
 		}
 		decided[a.Name] = m.Version
 		anyChanged = true

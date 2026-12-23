@@ -933,7 +933,11 @@ The release then runs:
      sends the bytes as `qits artifacts publish` does. Before each upload it runs the CLI's
      `Decision`: a version the store holds with the same content hash is adopted, with another
      hash it stops the release (never overwritten); an `if-changed` package whose content the
-     newest version already holds is not published. A store that does not answer exits 3.
+     newest version already holds is not published, as long as that version is this repository's own
+     and its release tag still stands on the githost (qits-4831). Tags nothing keeps are collected,
+     and a version without one has no source: the package is published again under this version. The
+     service lists the tags for the step (the manifest's `tags`), and the step waits while the
+     githost does not. A store that does not answer exits 3.
    - it prints one summary line, which the service keeps with the step run.
 
 Step output is not proof. The service reads a decision from a step's log only for a platform step

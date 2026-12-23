@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -854,6 +855,74 @@ func TestAnImageOnlyReleaseTellsThePublishStepItsSbom(t *testing.T) {
 		!strings.Contains(string(m.Images[0].Sbom), `"purl":"pkg:docker/qits/x@`+relVersion+`"`) {
 		t.Fatalf("%+v %s", m, m.Images)
 	}
+}
+
+// tagList answers the githost's tags as told.
+type tagList struct {
+	tagReads
+	tags []githost.Tag
+	err  error
+}
+
+func (g tagList) TagList(context.Context, string) ([]githost.Tag, error) { return g.tags, g.err }
+
+// The publish step is told the repository's release tags as the githost
+// lists them when it is asked for (qits-4831). While the list cannot be
+// read, or lacks the release's own tag, the step waits: neither is taken
+// for a tag that is gone, nor for one that stands.
+func TestThePublishStepIsToldTheReleaseTags(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	reads := tagReads{gitGithost: f.gh}
+	f.s.Releases = reads
+	r := f.open(requests.Pending)
+	sha := goFold(f, r)
+	rel := f.released(r, sha, true)
+	f.until("the stage step runs", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		return f.publishManifest("stage-artifacts") != ""
+	})
+	if m, err := publish.ParseManifest(f.publishManifest("stage-artifacts")); err != nil || m.Tags != nil {
+		t.Fatalf("the stage step is told %v %v", m.Tags, err)
+	}
+	// From here the passes alone drive the steps.
+	for _, c := range []struct {
+		says string
+		list tagList
+	}{
+		{"connection refused", tagList{err: errors.New("connection refused")}},
+		{"do not list " + relVersion, tagList{tags: []githost.Tag{{Name: "2026.1201.1"}}}},
+	} {
+		f.s.Releases = tagList{tagReads: reads, tags: c.list.tags, err: c.list.err}
+		f.until("the publish step waits: "+c.says, func() bool {
+			return strings.Contains(f.describe(), "Waiting for the githost to read what the step needs") && strings.Contains(f.describe(), c.says)
+		})
+		for range 3 {
+			f.pass()
+		}
+		if f.publishManifest("publish-artifacts") != "" {
+			t.Fatalf("the publish step ran without the tags%s", f.describe())
+		}
+	}
+	f.s.Releases = tagList{tagReads: reads, tags: []githost.Tag{{Name: "2026.1201.1"}, {Name: "not-a-release"}, {Name: relVersion, CommitSha: sha}}}
+	f.until("the publish step runs", func() bool { return f.publishManifest("publish-artifacts") != "" })
+	m, err := publish.ParseManifest(f.publishManifest("publish-artifacts"))
+	if err != nil || strings.Join(m.Tags, " ") != "2026.1201.1 "+relVersion {
+		t.Fatalf("told %v %v", m.Tags, err)
+	}
+}
+
+// publishManifest is the manifest the lease of the platform's step was
+// told, "" when it has none yet.
+func (f *fixture) publishManifest(step string) string {
+	for _, l := range f.sys.leaseList() {
+		if strings.Contains(l.Env["QITS_RELEASE_STEP"], step) {
+			return l.Env[publish.EnvManifest]
+		}
+	}
+	return ""
 }
 
 // A release's publish step is told what its earlier attempts left on
