@@ -17,9 +17,12 @@ import (
 //     only, so a person proves it with a token whose credential_type is
 //     "cli", with no context_kind, no clients/ group, and qits:admin or
 //     qits:admin-agent.
-//   - desk@<project>: the delivery desk: context_kind desk-delivery,
-//     qits:agent and qits:desk, no foreign clients/ group, a sub and a
-//     project (ApproverCheck.java:120-138). It is checked before the agent.
+//   - desk: the platform's delivery desk, on every project's requests
+//     (qits-5058; Java's desk@<project> decided only its own project's):
+//     context_kind desk-delivery, qits:agent and qits:desk with no wider
+//     role, no foreign clients/ group, a sub and the platform's project
+//     (ApproverCheck.java:120-138). It is checked before the agent. Another
+//     project's desk holds no approval role.
 //   - agent@<project>: a workspace agent: context_kind workspace or
 //     workspace-admin, qits:agent, no foreign clients/ group and a project
 //     (ApproverCheck.java:149-166).
@@ -42,8 +45,8 @@ const (
 	credentialCLI      = "cli"
 )
 
-// approver is a caller with its approval roles: role@project for the desk
-// and an agent, "person" for a person.
+// approver is a caller with its approval roles: role@project for an agent,
+// "desk" for the platform's desk, "person" for a person.
 type approver struct {
 	name    string
 	aliases []string
@@ -57,8 +60,8 @@ func (a approver) names() []string { return append([]string{a.name}, a.aliases..
 // false when it holds none.
 func (c Caller) approverOf() (approver, bool) {
 	switch {
-	case c.ContextKind == kindDesk && c.has(roleAgent) && c.has(roleDesk) && c.ownClientsOnly() && c.Subject != "" && c.Project != "":
-		return approver{name: c.Subject, aliases: other(c.Principal, c.Subject), roles: []string{roleDeskA + "@" + c.Project}}, true
+	case c.ContextKind == kindDesk && c.has(roleAgent) && c.has(roleDesk) && c.ownClientsOnly() && c.Subject != "" && c.platformDesk():
+		return approver{name: c.Subject, aliases: other(c.Principal, c.Subject), roles: []string{roleDeskA}}, true
 	case (c.ContextKind == kindWorkspace || c.ContextKind == kindWorkspaceAdmin) && c.has(roleAgent) && c.ownClientsOnly() && c.Project != "":
 		name := c.Principal
 		if name == "" {
@@ -81,18 +84,10 @@ func (c Caller) person() bool {
 // by a person does: a move past a node's bound is a person's (qits-4022).
 func (c Caller) Person() bool { return c.person() }
 
-// deskOf answers the project of a delivery desk's token, or "".
-func (c Caller) deskOf() string {
+// approvingDesk says whether the caller proves the platform's delivery desk.
+func (c Caller) approvingDesk() bool {
 	a, ok := c.approverOf()
-	if !ok {
-		return ""
-	}
-	for _, r := range a.roles {
-		if p, found := strings.CutPrefix(r, roleDeskA+"@"); found {
-			return p
-		}
-	}
-	return ""
+	return ok && slices.Contains(a.roles, roleDeskA)
 }
 
 // ownClientsOnly: no clients/ group but the token's own (clients/<sub>).

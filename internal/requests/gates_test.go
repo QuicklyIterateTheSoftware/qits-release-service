@@ -3,6 +3,7 @@ package requests_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ var (
 	agent = requests.Caller{Principal: "agent-1", Subject: "agent-1", Roles: []string{"qits:agent", "clients/agent-1"},
 		Project: "p1", ContextKind: "workspace"}
 	desk = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
-		Project: "p1", ContextKind: "desk-delivery"}
+		Project: "p1", PlatformProject: "p1", ContextKind: "desk-delivery"}
 )
 
 // releaser records the requests handed over at READY.
@@ -249,7 +250,7 @@ func TestApproval(t *testing.T) {
 	other := desk
 	other.Project = "p2"
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, other)
-	refusal(t, err, http.StatusForbidden, "own project")
+	refusal(t, err, http.StatusForbidden, "verified approver")
 
 	// A decline rejects; the same person's approval lifts it.
 	note := "not yet"
@@ -697,11 +698,11 @@ func TestTheUpstreamGate(t *testing.T) {
 	}
 	// Who may override, and when.
 	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, agent)
-	refusal(t, err, http.StatusForbidden, "person or the project's delivery desk")
+	refusal(t, err, http.StatusForbidden, "person or the platform's delivery desk")
 	other := desk
 	other.Project = "p2"
 	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, other)
-	refusal(t, err, http.StatusForbidden, "own project")
+	refusal(t, err, http.StatusForbidden, "platform's delivery desk")
 	_, err = s.Override(ctx, repo, v.ID, " ", nil, alice)
 	refusal(t, err, http.StatusBadRequest, "upstreamRequestId")
 	_, err = s.Override(ctx, repo, v.ID, "nope", nil, alice)
@@ -723,7 +724,7 @@ func TestTheUpstreamGate(t *testing.T) {
 	if v = evaluate(t, s, v); gateOf(v, requests.KindUpstream).State != requests.GatePassed {
 		t.Fatalf("%+v", gateOf(v, requests.KindUpstream))
 	}
-	// The desk of the project overrides it.
+	// The platform's desk overrides it.
 	s.Downstream = downstream{"r2": {"qits-ci-service"}, repo: {}}
 	v, err = s.Override(ctx, repo, v.ID, "lib-rr-1", nil, desk)
 	if err != nil || gateOf(v, requests.KindUpstream).State != requests.GatePassed || !strings.Contains(*gateOf(v, requests.KindUpstream).Detail, "desk-p1") {
@@ -893,12 +894,12 @@ func TestAnAgentReleasesItsBranchInAnotherProject(t *testing.T) {
 	}
 }
 
-// When the project wrapper's .config/qits/project.yml enables front_desk.delivery
-// and lists requirements in approves, the project's delivery desk is admitted to
+// When the platform's own wrapper's .config/qits/project.yml enables front_desk.delivery
+// and lists requirements in approves, its delivery desk is admitted to
 // satisfy them once the build is green, while still refused on decline.
 func TestDeskApprovalPolicy(t *testing.T) {
 	_, s, gh, rel := gated(t)
-	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", Name: "qits-qits", Archetype: "PROJECT"})
+	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-qits", Archetype: "PROJECT"})
 	gh.SetFile("w", ".config/qits/project.yml", "front_desk:\n  delivery:\n    enabled: true\n    approves: [manual-review, config-directory, contract, automation, no-changes]\n")
 	gh.SetFile(repo, ".config/qits/release-requests.yml", "manual-review: true\n")
 	s.Automations = &automations{
@@ -926,6 +927,95 @@ func TestDeskApprovalPolicy(t *testing.T) {
 	v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
 	if err != nil || v.State != requests.Ready || rel.count() != 1 {
 		t.Fatalf("desk approve failed: err=%v state=%s releases=%d", err, v.State, rel.count())
+	}
+}
+
+// The one delivery desk decides on every project's requests (qits-5058), with
+// the approvals the platform's own project.yml lists. What the request's own
+// project says of a desk counts for nothing, and its desk decides nothing.
+func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
+	_, s, gh, rel := gated(t)
+	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-qits", Archetype: "PROJECT"})
+	gh.AddRepository(testkit.Repo{ID: "nw", ProjectID: "p2", ProjectSlug: "names", Name: "names-names", Archetype: "PROJECT"})
+	gh.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	gh.SetFile("nw", ".config/qits/project.yml", "front_desk:\n  delivery:\n    enabled: true\n    approves: [manual-review, config-directory]\n")
+	gh.SetFile("n1", ".config/qits/release-requests.yml", "manual-review: true\n")
+	s.Downstream = downstream{}
+	ask := func(branch string) requests.View {
+		t.Helper()
+		gh.PushFiles("n1", branch, ".config/qits/release.yml")
+		o, err := s.Open(ctx, "n1", branch, "", system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict(t, s, o.Request, requests.VerdictGreen, "")
+		if err := s.Evaluate(ctx, o.Request.ID); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.Get(ctx, "n1", o.Request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	admitsDesk := func(v requests.View) (out []string) {
+		for _, r := range v.ApprovalRequirements {
+			if slices.Contains(r.Admits, "desk") {
+				out = append(out, r.ID)
+			}
+		}
+		return out
+	}
+	// The platform's list missing, or its delivery off: the desk approves nothing.
+	for n, settings := range []string{"", "front_desk:\n  delivery:\n    approves: [manual-review]\n", "front_desk: ["} {
+		if settings != "" {
+			gh.SetFile("w", ".config/qits/project.yml", settings)
+		}
+		v := ask(fmt.Sprintf("ticket/names-%d", n+1))
+		if len(v.ApprovalRequirements) != 2 || len(admitsDesk(v)) != 0 {
+			t.Fatalf("%q: %+v", settings, v.ApprovalRequirements)
+		}
+		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+		refusal(t, err, http.StatusForbidden, "manual-review")
+		if _, err := s.Withdraw(ctx, "n1", v.ID, "", system); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gh.SetFile("w", ".config/qits/project.yml", "front_desk:\n  delivery:\n    enabled: true\n    approves: [manual-review]\n")
+	v := ask("ticket/names-9")
+	if got := admitsDesk(v); !slices.Equal(got, []string{"manual-review"}) {
+		t.Fatalf("the desk is admitted to %v", got)
+	}
+	own := desk
+	own.Principal, own.Subject, own.Project = "desk-p2", "desk-p2", "p2"
+	unknown := desk
+	unknown.PlatformProject = ""
+	session := desk
+	session.ContextKind = "desk-session"
+	plain := desk
+	plain.Roles = []string{"qits:agent"}
+	for name, c := range map[string]requests.Caller{"the project's own desk": own, "a desk of an unread platform project": unknown,
+		"a desk session": session, "no desk role": plain} {
+		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, c)
+		refusal(t, err, http.StatusForbidden, "verified approver")
+		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || len(e.HeldRoles)+len(e.EligibleRequirementIDs) != 0 {
+			t.Fatalf("%s: %+v %v", name, e, err)
+		}
+	}
+	if e, err := s.EligibilityOf(ctx, "n1", v.ID, desk); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
+		!slices.Equal(e.EligibleRequirementIDs, []string{"manual-review"}) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	if err != nil || rel.count() != 0 {
+		t.Fatalf("%v, %d releases", err, rel.count())
+	}
+	// The rest stays a person's.
+	_, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	refusal(t, err, http.StatusForbidden, "config-directory")
+	if v, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice); err != nil || v.State != requests.Ready {
+		t.Fatalf("%v %s", err, v.State)
 	}
 }
 

@@ -309,7 +309,7 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 }
 
 // Waive lets the request's fold ship without its automations (Java
-// waiveAutomations): a person, or the project's delivery desk, names the
+// waiveAutomations): a person, or the platform's delivery desk, names the
 // fold it looked at and why.
 func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string, c Caller) (View, error) {
 	q := s.queries()
@@ -317,8 +317,8 @@ func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string
 	if err != nil {
 		return View{}, err
 	}
-	if !c.person() && !ownProject(r, c.deskOf()) {
-		return View{}, refuse(http.StatusForbidden, "Only a person or the project's delivery desk waives the automations.")
+	if !c.person() && !c.approvingDesk() {
+		return View{}, refuse(http.StatusForbidden, "Only a person or the platform's delivery desk waives the automations.")
 	}
 	if strings.TrimSpace(foldSha) == "" || strings.TrimSpace(reason) == "" {
 		return View{}, refuse(http.StatusBadRequest, "A waiver names the fold (foldSha) and the reason.")

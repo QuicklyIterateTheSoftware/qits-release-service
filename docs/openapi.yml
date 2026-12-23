@@ -2480,7 +2480,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "404":
           description: Not Found
         "409":
@@ -2648,7 +2648,7 @@ paths:
             - qits:ci-run
     post:
       summary: Ask for a branch to be released once its builds are green
-      description: "Creates (or converges on) the repository's one open release request. A fresh request's sources are main plus the named branch, plus every released tag of the repository not yet merged to main; they are folded onto release/<id> and it is that MERGE the gates evaluate — mergedSha on the answer. Every refold rebuilds release/<id> from the sources alone (never onto the previous fold), so main..release/<id> is the sources' own commits plus one merge, whose parents are the sources in source order: main, the branches as they were added, then the released tags oldest first, leaving out any source another one contains. A refold therefore need not descend from the fold before it. A repository has at most one unreleased request, whatever its archetype: a branch that already participates answers that request, and a branch nothing has asked about JOINS it as a further source, so the answer may carry an id you did not create, sources you did not name and other participants. The request is attributed to the authenticated caller: it becomes a participant (participants on the answer) and the new source's addedBy; a stated requester is ignored, and so is a stated summary: what a request is about is derived from its sources (items on the answer). Poll until RELEASED, REJECTED, CONFLICTED or FAILED; detail says why, and conflict says what to resolve. A branch of main makes a main-only request: its only source is main, which is how qits-maintenance (qits:system) opens a dependency bump whose pre-run writes the bump itself. A fold is announced on the bus as ReleaseRequestChanged with preRun=PENDING while its release-request automations (the pre-run) settle, and with preRun=DONE once per fold when they are fresh or waived; QA builds on DONE only, and preRun.state on the answer says where the pre-run stands. An archived repository answers 409 with code REPOSITORY_ARCHIVED. The project's delivery desk (qits:desk) answers 403: it never opens or joins a release request."
+      description: "Creates (or converges on) the repository's one open release request. A fresh request's sources are main plus the named branch, plus every released tag of the repository not yet merged to main; they are folded onto release/<id> and it is that MERGE the gates evaluate — mergedSha on the answer. Every refold rebuilds release/<id> from the sources alone (never onto the previous fold), so main..release/<id> is the sources' own commits plus one merge, whose parents are the sources in source order: main, the branches as they were added, then the released tags oldest first, leaving out any source another one contains. A refold therefore need not descend from the fold before it. A repository has at most one unreleased request, whatever its archetype: a branch that already participates answers that request, and a branch nothing has asked about JOINS it as a further source, so the answer may carry an id you did not create, sources you did not name and other participants. The request is attributed to the authenticated caller: it becomes a participant (participants on the answer) and the new source's addedBy; a stated requester is ignored, and so is a stated summary: what a request is about is derived from its sources (items on the answer). Poll until RELEASED, REJECTED, CONFLICTED or FAILED; detail says why, and conflict says what to resolve. A branch of main makes a main-only request: its only source is main, which is how qits-maintenance (qits:system) opens a dependency bump whose pre-run writes the bump itself. A fold is announced on the bus as ReleaseRequestChanged with preRun=PENDING while its release-request automations (the pre-run) settle, and with preRun=DONE once per fold when they are fresh or waived; QA builds on DONE only, and preRun.state on the answer says where the pre-run stands. An archived repository answers 409 with code REPOSITORY_ARCHIVED. The delivery desk (qits:desk) answers 403: it never opens or joins a release request."
       operationId: createReleaseRequest
       x-qits-action:
         version: 1
@@ -2926,7 +2926,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in, the delivery desk nor a workspace agent; an agent or the desk outside its own project; a caller that meets none of the open requirements"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the platform's, outside its own project; a caller that meets none of the open requirements"
         "400":
           description: Bad Request
       tags:
@@ -3108,7 +3108,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers:
     post:
       summary: Waive the automations gate for this request's current fold
-      description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). 403 for asserted identity headers alone, agents, service clients, and another project's desk. qits:admin-agent admitted too (qits-628 follow-up)."
+      description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests; recorded under its token subject). 403 for asserted identity headers alone, agents, service clients, and another project's desk. qits:admin-agent admitted too (qits-628 follow-up)."
       operationId: waiveReleaseRequestAutomations
       x-qits-action:
         version: 1
@@ -3161,7 +3161,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the delivery desk of the request's project"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
         "400":
           description: Bad Request
       tags:
@@ -3234,7 +3234,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
+          description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
       tags:
         - Release Request Controller
       security:
@@ -3699,7 +3699,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
@@ -3774,7 +3774,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
+          description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
@@ -3850,7 +3850,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project, and force with a node named by a caller that is no person (qits-4022)"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project, and force with a node named by a caller that is no person (qits-4022)"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
         "409":
@@ -4250,7 +4250,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "400":
           description: Bad Request
         "409":
@@ -4325,7 +4325,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
+          description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
         "409":
           description: Conflict
       tags:
@@ -4340,7 +4340,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/sources:
     post:
       summary: Add a branch to an open release request
-      description: "The request is re-folded with the new source and, if the fold produces a new commit, the gates are re-armed onto it. Idempotent: a branch already on the request answers the request unchanged. A RELEASED or WITHDRAWN request answers 409, and an archived repository answers 409 with code REPOSITORY_ARCHIVED. Implicit tag sources are not addable — they are derived from what the repository has in flight. The project's delivery desk (qits:desk) answers 403: it never joins a branch to a request."
+      description: "The request is re-folded with the new source and, if the fold produces a new commit, the gates are re-armed onto it. Idempotent: a branch already on the request answers the request unchanged. A RELEASED or WITHDRAWN request answers 409, and an archived repository answers 409 with code REPOSITORY_ARCHIVED. Implicit tag sources are not addable — they are derived from what the repository has in flight. The delivery desk (qits:desk) answers 403: it never joins a branch to a request."
       operationId: addReleaseRequestSource
       x-qits-action:
         version: 1
@@ -4417,7 +4417,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/sources/move:
     post:
       summary: Move one source of an open release request to the request queued after it
-      description: "For a source that alone holds a shared request back (it conflicts, its check is red, or it is not ready): it leaves this request, which is folded again without it and goes back to PENDING, and joins the request queued after this one (queuedNext), minted queued behind it if there is none, keeping its priority, author and feature stamp. The queued request folds nothing until this one has released or been withdrawn; the branch releases from there. The branch's delivery ledger takes MOVED, its owning agent is told, and both requests list the move in sourceMoves with who moved it and why. The answer is both requests: from (this one, refolded) and to (the queued one). A blank reason is a 400. A request or source that does not exist is a 404. 409 when the request is not PENDING, READY, FAILED, REJECTED or CONFLICTED; when it is itself queued; for the default branch and a released tag, which every request carries; and for the request's only branch besides the default one, which is withdraw's job. qits:admin, qits:admin-agent, qits:system and the project's delivery desk (qits:desk-admin) may move any source; another agent (qits:agent) only a branch in its git_refs, in its own project, and 403 otherwise."
+      description: "For a source that alone holds a shared request back (it conflicts, its check is red, or it is not ready): it leaves this request, which is folded again without it and goes back to PENDING, and joins the request queued after this one (queuedNext), minted queued behind it if there is none, keeping its priority, author and feature stamp. The queued request folds nothing until this one has released or been withdrawn; the branch releases from there. The branch's delivery ledger takes MOVED, its owning agent is told, and both requests list the move in sourceMoves with who moved it and why. The answer is both requests: from (this one, refolded) and to (the queued one). A blank reason is a 400. A request or source that does not exist is a 404. 409 when the request is not PENDING, READY, FAILED, REJECTED or CONFLICTED; when it is itself queued; for the default branch and a released tag, which every request carries; and for the request's only branch besides the default one, which is withdraw's job. qits:admin, qits:admin-agent, qits:system and the platform's delivery desk (qits:desk-admin) may move any source; another agent (qits:agent) only a branch in its git_refs, in its own project, and 403 otherwise."
       operationId: moveReleaseRequestSource
       x-qits-action:
         version: 1
@@ -4427,7 +4427,7 @@ paths:
           - "For a source that alone holds a shared request back: it conflicts with the others, its check is red, or it is not ready. The request folds again without it and goes back to PENDING; the branch joins the request queued after this one (opened queued behind it if there is none), keeping its priority, author and feature stamp, and releases from there once this request has released or been withdrawn."
           - "This replaces force-pushing the branch back to main, withdrawing every other branch with it, or holding them all. The branch's owner is told, and both requests list the move with who made it and why."
           - "-o json prints both requests (from, to)."
-          - "Who may: qits:admin and qits:admin-agent, and the project's delivery desk, any branch; an agent only its own branch, one its token may push (HTTP 403 for another's)."
+          - "Who may: qits:admin and qits:admin-agent, and the platform's delivery desk, any branch; an agent only its own branch, one its token may push (HTTP 403 for another's)."
           - "Refused (HTTP 409): a request that is RELEASED, FINALIZED, WITHDRAWN or OBSOLETE; a request that is itself queued; the default branch and a released tag, which every request folds; and the request's only branch, which `withdraw` is for."
           - "A branch that is not on the request is HTTP 404."
         examples:
@@ -4474,7 +4474,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project; an agent for a branch not in its git_refs, unless it is qits:desk-admin"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project; an agent for a branch not in its git_refs, unless it is qits:desk-admin"
         "400":
           description: Bad Request
       tags:
@@ -4541,7 +4541,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "400":
           description: Bad Request
       tags:
@@ -4642,7 +4642,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -4702,7 +4702,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -4787,7 +4787,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also anyone but the comment's author; an agent or the desk outside its own project"
+          description: "Not Allowed; also anyone but the comment's author; an agent, or a desk that is not the platform's, outside its own project"
         "400":
           description: Bad Request
         "404":
@@ -4803,7 +4803,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved:
     put:
       summary: "Resolve a review thread, or open it again"
-      description: "New with qits-3639. A person, the delivery desk of the request's project or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
+      description: "New with qits-3639. A person, the platform's delivery desk or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
       operationId: setReleaseRequestThreadResolved
       x-qits-action:
         - version: 1
@@ -4811,7 +4811,7 @@ paths:
           summary: "Resolve a review thread of a release request, so it no longer holds the approval back."
           notes:
             - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":true} and prints the thread that comes back."
-            - "A person, the request's project desk, or whoever started the thread may resolve it; anybody else gets HTTP 403."
+            - "A person, the platform's delivery desk, or whoever started the thread may resolve it; anybody else gets HTTP 403."
           examples:
             - "qits release-request --project qits comments resolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
           args:
@@ -4827,7 +4827,7 @@ paths:
           summary: "Reopen a resolved review thread of a release request; it holds the approval back again."
           notes:
             - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":false} and prints the thread that comes back."
-            - "A person, the request's project desk, or whoever started the thread may reopen it; anybody else gets HTTP 403."
+            - "A person, the platform's delivery desk, or whoever started the thread may reopen it; anybody else gets HTTP 403."
           examples:
             - "qits release-request --project qits comments unresolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
           args:
@@ -4878,7 +4878,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also anyone but a person, the delivery desk of the request's project or the thread's starter"
+          description: "Not Allowed; also anyone but a person, the platform's delivery desk or the thread's starter"
         "400":
           description: Bad Request
         "404":
@@ -4894,7 +4894,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides:
     post:
       summary: Let this request start QA although one upstream request is still building
-      description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository directly upstream of it (one it pins itself; an indirect upstream never holds it, qits-4222) is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and directly upstream of this one. Only a person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the project's delivery desk (qits:desk, its own delivery token, in its own project; recorded under its token subject). Asserted identity headers, service clients, agents, qits:system and another project's desk answer 403."
+      description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository directly upstream of it (one it pins itself; an indirect upstream never holds it, qits-4222) is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and directly upstream of this one. Only a person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests; recorded under its token subject). Asserted identity headers, service clients, agents, qits:system and another project's desk answer 403."
       operationId: overrideReleaseRequestUpstream
       x-qits-action:
         version: 1
@@ -4951,7 +4951,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the delivery desk of the request's project"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
         "400":
           description: Bad Request
         "409":
@@ -5022,7 +5022,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the desk outside its own project; an agent there, unless every branch on the request but main is in its git_refs"
+          description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, unless every branch on the request but main is in its git_refs"
         "400":
           description: Bad Request
         "404":
