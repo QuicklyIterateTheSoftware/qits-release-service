@@ -234,6 +234,18 @@ func npmTree(t *testing.T, dir, manifest, lock string) string {
 	return tree
 }
 
+// noStepRegistries takes away what the release step that runs these tests was
+// itself told, such as its node mirror: a case says what its script is told.
+func noStepRegistries(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"QITS_NPM_PROXY_URL", "QITS_NPM_REGISTRY_URL", "QITS_GO_MODULE_PREFIX"} {
+		t.Setenv(key, "") // puts the old value back at the end
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 const toldPrefix = "QITS_GO_MODULE_PREFIX=qits.sources.example"
 
 func throughMirror(mirror string) []string {
@@ -245,6 +257,7 @@ func throughMirror(mirror string) []string {
 // from the platform's own: with npm itself, straight and through the node
 // mirror. The lockfile stays as committed.
 func TestNpmInstallsFromThePlatformWhateverTheLockNames(t *testing.T) {
+	noStepRegistries(t)
 	n := newNpmNet(t)
 	manifest, lock := npmLock(t, func(name string) string {
 		if name == "plain" { // a mixed lock, as a bump leaves it
@@ -288,6 +301,7 @@ func TestNpmInstallsFromThePlatformWhateverTheLockNames(t *testing.T) {
 // A replaced host does not loosen the lock: a tarball of another content than
 // the lock's integrity is refused.
 func TestNpmStillChecksTheLocksIntegrity(t *testing.T) {
+	noStepRegistries(t)
 	n := newNpmNet(t)
 	manifest, lock := npmLock(t, func(string) string { return sourcesRegistry })
 	sum := sha512.Sum512(npmTarball(t, "plain"))
@@ -305,6 +319,7 @@ func TestNpmStillChecksTheLocksIntegrity(t *testing.T) {
 
 // What npm ci is told: with no module prefix told, what it always was.
 func TestNpmReplacesTheRegistryHost(t *testing.T) {
+	noStepRegistries(t)
 	const own = "https://" + ownRegistry + "/"
 	mirror := "http://10.0.0.1:47380"
 	manifest, lock := npmLock(t, func(string) string { return ownRegistry })
@@ -336,6 +351,7 @@ func TestNpmReplacesTheRegistryHost(t *testing.T) {
 // An app's image runs npm ci in its Dockerfile, which takes the registry and
 // replace-registry-host as build args: the same values as the step's own.
 func TestAnAppsImageBuildReplacesTheRegistryHost(t *testing.T) {
+	noStepRegistries(t)
 	const own = "https://" + ownRegistry + "/"
 	a, err := Load("app")
 	if err != nil {
