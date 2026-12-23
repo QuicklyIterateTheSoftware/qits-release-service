@@ -1,4 +1,14 @@
 // Package events is the one place this service publishes events.
+//
+// A payload names a thing by its readable id beside its technical one
+// (qits-4876): projectSlug, repoName, releaseRequestQualifiedId, targetName.
+// Such a field is left out when the service does not know it, never sent
+// empty, and an event of before qits-4876 may lack it: a reader lives with
+// its absence. A slug and a qualified id never change; repoName and
+// targetName are the names the service held when the event was written. In
+// SCMRelease, SoftwareRelease and ApprovalRequirementChanged projectId is
+// itself the project's slug (its id where the slug is not known), so they
+// carry no projectSlug.
 package events
 
 import (
@@ -171,6 +181,7 @@ func (p *Publisher) log() *slog.Logger {
 // Fields and names are the Java record's; a nil field is left out.
 type Changed struct {
 	ProjectID                 string  `json:"projectId"`
+	ProjectSlug               string  `json:"projectSlug,omitempty"`
 	RepoID                    string  `json:"repoId"`
 	RepoName                  *string `json:"repoName,omitempty"`
 	ReleaseRequestID          string  `json:"releaseRequestId"`
@@ -189,6 +200,7 @@ type StateChanged struct {
 	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
+	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
@@ -210,6 +222,7 @@ type Stalled struct {
 	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
+	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
@@ -226,6 +239,7 @@ type Stalled struct {
 // queued behind its own.
 type SourceMoved struct {
 	ProjectID       string  `json:"projectId"`
+	ProjectSlug     string  `json:"projectSlug,omitempty"`
 	RepoID          string  `json:"repoId"`
 	RepoName        *string `json:"repoName,omitempty"`
 	Branch          string  `json:"branch"`
@@ -242,17 +256,18 @@ type SourceMoved struct {
 // CheckoutChanged is ReleaseRequestCheckoutChanged: the request's volume,
 // or one of its worktrees, changed. Worktree is empty for the volume.
 type CheckoutChanged struct {
-	ReleaseRequestID string  `json:"releaseRequestId"`
-	WorkKey          string  `json:"workKey,omitempty"`
-	Worktree         string  `json:"worktree,omitempty"`
-	Kind             string  `json:"kind,omitempty"`
-	Branch           string  `json:"branch,omitempty"`
-	Generation       int64   `json:"generation,omitempty"`
-	WantedSha        *string `json:"wantedSha,omitempty"`
-	Sha              *string `json:"sha,omitempty"`
-	State            string  `json:"state"`
-	Detail           *string `json:"detail,omitempty"`
-	ChangedAt        string  `json:"changedAt"`
+	ReleaseRequestID          string  `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
+	WorkKey                   string  `json:"workKey,omitempty"`
+	Worktree                  string  `json:"worktree,omitempty"`
+	Kind                      string  `json:"kind,omitempty"`
+	Branch                    string  `json:"branch,omitempty"`
+	Generation                int64   `json:"generation,omitempty"`
+	WantedSha                 *string `json:"wantedSha,omitempty"`
+	Sha                       *string `json:"sha,omitempty"`
+	State                     string  `json:"state"`
+	Detail                    *string `json:"detail,omitempty"`
+	ChangedAt                 string  `json:"changedAt"`
 }
 
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
@@ -261,11 +276,14 @@ type StepChanged struct {
 	ReleaseRequestID string `json:"releaseRequestId"`
 	// The request's project, repository and qualified id, and the step's
 	// target and memory, so a project's views follow its steps live
-	// (qits-3953).
+	// (qits-3953). TargetName is absent while the target's name is unknown.
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 	ProjectID                 string  `json:"projectId,omitempty"`
+	ProjectSlug               string  `json:"projectSlug,omitempty"`
 	RepoID                    string  `json:"repoId,omitempty"`
+	RepoName                  string  `json:"repoName,omitempty"`
 	TargetID                  *string `json:"targetId,omitempty"`
+	TargetName                string  `json:"targetName,omitempty"`
 	MemoryMB                  *int32  `json:"memoryMb,omitempty"`
 	StepRunID                 int64   `json:"stepRunId"`
 	// PipelineID is the pipeline of the step's fold and JobID the job of
@@ -291,14 +309,15 @@ type StepChanged struct {
 // of a request's fold moved to a state, or its detail changed. Thin: ids,
 // the kind, the fold and the state; the rows are read through the APIs.
 type AutomationChanged struct {
-	ReleaseRequestID string  `json:"releaseRequestId"`
-	AutomationID     string  `json:"automationId"`
-	Kind             string  `json:"kind"`
-	FoldSha          string  `json:"foldSha"`
-	State            string  `json:"state"`
-	Detail           *string `json:"detail,omitempty"`
-	ResultSha        *string `json:"resultSha,omitempty"`
-	ChangedAt        string  `json:"changedAt"`
+	ReleaseRequestID          string  `json:"releaseRequestId"`
+	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
+	AutomationID              string  `json:"automationId"`
+	Kind                      string  `json:"kind"`
+	FoldSha                   string  `json:"foldSha"`
+	State                     string  `json:"state"`
+	Detail                    *string `json:"detail,omitempty"`
+	ResultSha                 *string `json:"resultSha,omitempty"`
+	ChangedAt                 string  `json:"changedAt"`
 }
 
 // ApprovalRequirementChanged is ApprovalRequirementChanged: one approval
@@ -331,6 +350,7 @@ type ApprovalRequirementChanged struct {
 // covers the anchored lines.
 type ThreadCommented struct {
 	ProjectID                 string         `json:"projectId"`
+	ProjectSlug               string         `json:"projectSlug,omitempty"`
 	RepoID                    string         `json:"repoId"`
 	RepoName                  string         `json:"repoName"`
 	RequestID                 string         `json:"requestId"`
@@ -377,7 +397,9 @@ type AnchorBranch struct {
 // ended while it was unresolved (RequestEnded, Resolved false).
 type ThreadResolved struct {
 	ProjectID                 string `json:"projectId"`
+	ProjectSlug               string `json:"projectSlug,omitempty"`
 	RepoID                    string `json:"repoId"`
+	RepoName                  string `json:"repoName,omitempty"`
 	RequestID                 string `json:"requestId"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`
@@ -390,8 +412,11 @@ type ThreadResolved struct {
 // BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719), field for
 // field: announced whenever a tracked branch moves to a new delivery position.
 // Optional fields use omitempty so nulls are absent, matching Java CanonicalJson.
+// Repository is the repository's name (its id where the name is not known).
+// ProjectSlug is not in Java's (qits-4876).
 type BranchDeliveryChanged struct {
 	ProjectID           string  `json:"projectId"`
+	ProjectSlug         string  `json:"projectSlug,omitempty"`
 	RepoID              string  `json:"repoId"`
 	Repository          string  `json:"repository"`
 	Branch              string  `json:"branch"`

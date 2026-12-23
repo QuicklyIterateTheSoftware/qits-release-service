@@ -312,3 +312,34 @@ func TestCredentialInContainerRefusesARegistryOrGitToken(t *testing.T) {
 		}
 	}
 }
+
+// The events take a target's name from what a pass last read (qits-4876):
+// a pass asks at most once per namesEvery, a failed read keeps the names,
+// and an event asks nothing.
+func TestTheEventsTargetNames(t *testing.T) {
+	asked := 0
+	names := map[string]string{"t-1": "workstation"}
+	s := &Service{TargetNames: func(context.Context) map[string]string { asked++; return names }}
+	id, other := "t-1", "t-2"
+	if got := s.knownTarget(&id); got != "" || asked != 0 {
+		t.Fatalf("before a pass: %q, asked %d times", got, asked)
+	}
+	s.refreshTargetNames(t.Context())
+	s.refreshTargetNames(t.Context())
+	if got := s.knownTarget(&id); got != "workstation" || asked != 1 {
+		t.Fatalf("after a pass: %q, asked %d times", got, asked)
+	}
+	if got := s.knownTarget(&other) + s.knownTarget(nil); got != "" {
+		t.Fatalf("an unknown target is %q", got)
+	}
+	names, s.known.askedAt = nil, s.known.askedAt.Add(-namesEvery)
+	s.refreshTargetNames(t.Context())
+	if got := s.knownTarget(&id); got != "workstation" || asked != 2 {
+		t.Fatalf("after a failed read: %q, asked %d times", got, asked)
+	}
+	names, s.known.askedAt = map[string]string{"t-1": "lab"}, s.known.askedAt.Add(-namesEvery)
+	s.refreshTargetNames(t.Context())
+	if got := s.knownTarget(&id); got != "lab" {
+		t.Fatalf("after a rename: %q", got)
+	}
+}

@@ -427,7 +427,7 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 		return 0, err
 	}
 	for _, row := range again {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row))
+		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row, r.QualifiedID))
 	}
 	if s.KickAutomations != nil {
 		s.KickAutomations()

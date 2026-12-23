@@ -67,7 +67,8 @@ func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 	var payload map[string]any
 	raw, _ := json.Marshal(evs[0].Payload)
 	_ = json.Unmarshal(raw, &payload)
-	if payload["step"] != requests.DeliveryJoined || payload["addedBy"] != "agent-1" || payload["everywhere"] != requests.DeliveryPushed {
+	if payload["step"] != requests.DeliveryJoined || payload["addedBy"] != "agent-1" || payload["everywhere"] != requests.DeliveryPushed ||
+		payload["projectSlug"] != "qits" || payload["projectId"] == "qits" {
 		t.Fatalf("unexpected JOINED payload: %s", raw)
 	}
 

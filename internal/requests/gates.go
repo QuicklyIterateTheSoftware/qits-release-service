@@ -605,7 +605,7 @@ func (s *Service) announcePreRun(ctx context.Context, q *store.Queries, r store.
 		return err
 	}
 	e := events.Changed{
-		ProjectID: r.ProjectID, RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestID: r.ID,
+		ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestID: r.ID,
 		ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
 		ChangedAt: events.Instant(at), Priority: priorityOfSources(sources), PreRun: "DONE",
 	}
