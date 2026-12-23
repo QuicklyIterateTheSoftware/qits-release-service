@@ -297,7 +297,7 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 			s.log().Warn("an image's SBOM is not made: its Dockerfile is not at the release commit", "image", name, "dockerfile", p, "version", version)
 			continue
 		}
-		doc, err := publish.DockerfileSbom(name, version, content, imageBuildArgs(s.Platform.Domain, ib.BuildArgs))
+		doc, err := publish.DockerfileSbom(name, version, content, imageBuildArgs(s.Platform, ib.BuildArgs))
 		if err != nil && pl.sbomPath != "" && bare {
 			// The exported file is the SBOM; the stand-in only keeps the
 			// manifest one an older publish step takes.
@@ -548,7 +548,7 @@ func (s *Service) declared(ctx context.Context, r store.ReleaseRequest, rel stor
 	if err != nil {
 		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
-	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.Domain)
+	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.goModulePrefix())
 	return m, blocked, tree, err
 }
 

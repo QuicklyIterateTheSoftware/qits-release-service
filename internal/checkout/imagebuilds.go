@@ -463,7 +463,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 	if timeout <= 0 {
 		timeout = 3600
 	}
-	args := imageBuildArgs(sb.Platform.Domain, b.BuildArgs)
+	args := imageBuildArgs(sb.Platform, b.BuildArgs)
 	env := map[string]string{"QITS_IMAGE_BUILD_REGISTRY_AUTH": string(authJSON)}
 	repo := ""
 	worktree := b.Worktree
@@ -593,10 +593,10 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 
 // imageBuildArgs are the Dockerfile build args of an image build: the
 // QITS_DOMAIN and GONOSUMDB every build gets, and the image's own.
-func imageBuildArgs(domain string, extra map[string]string) map[string]string {
+func imageBuildArgs(p Platform, extra map[string]string) map[string]string {
 	args := map[string]string{
-		"QITS_DOMAIN": domain,
-		"GONOSUMDB":   "qits." + domain,
+		"QITS_DOMAIN": p.Domain,
+		"GONOSUMDB":   p.goNoSumDB(),
 	}
 	for k, v := range extra {
 		args[k] = v

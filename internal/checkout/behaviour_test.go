@@ -1077,3 +1077,21 @@ func TestAHeldPassIsLeft(t *testing.T) {
 		t.Fatal("no volume")
 	}
 }
+
+// A step is told the module prefix only where it is not the domain's
+// (qits-4823): the environment of every other platform's steps stands.
+func TestAStepIsToldAnotherModulePrefix(t *testing.T) {
+	for prefix, told := range map[string]string{"": "", "qits.example.org": "", "qits.sources.example": "qits.sources.example"} {
+		f := newFixture(t)
+		f.s.Platform.GoModulePrefix = prefix
+		f.folded()
+		f.pass()
+		f.pass()
+		env := f.sys.leaseList()[0].Env
+		got, ok := env["QITS_GO_MODULE_PREFIX"]
+		if got != told || ok != (told != "") || env["QITS_DOMAIN"] != "example.org" ||
+			!strings.HasPrefix(env["GOPROXY"], "https://registry.qits.example.org/") {
+			t.Errorf("prefix %q: told %q (%t) of %q", prefix, got, ok, env["QITS_DOMAIN"])
+		}
+	}
+}

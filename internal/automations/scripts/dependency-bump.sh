@@ -600,9 +600,10 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         ''|*[!0-9A-Za-z.-]*) echo "refusing an implausible platform domain: $QITS_DOMAIN" >&2; exit 1 ;;
       esac
       # ONLY THE PLATFORM'S OWN MODULES (owner ruling, epic qits-3101): their paths start with
-      # `qits.<QITS_DOMAIN>/`. A third-party module is never bumped. The path is also held to Go's
-      # own module path rules: no empty, `.` or `..` element, none starting or ending with a dot.
-      internal="qits.$QITS_DOMAIN"
+      # QITS_GO_MODULE_PREFIX, or `qits.<QITS_DOMAIN>` where the step is told none. A third-party
+      # module is never bumped. The path is also held to Go's own module path rules: no empty,
+      # `.` or `..` element, none starting or ending with a dot.
+      internal="${QITS_GO_MODULE_PREFIX:-qits.$QITS_DOMAIN}"
       case "$name" in "$internal"/?*) ;; *) echo "refusing to bump $name: only the platform's own Go modules ($internal/...) are bumped" >&2; exit 1 ;; esac
       case "$name" in */|*.|*//*|*/.*|*./*|*[!0-9A-Za-z._~/-]*) echo "refusing an implausible Go module path: $name" >&2; exit 1 ;; esac
       case "$manifest" in

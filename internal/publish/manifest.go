@@ -242,16 +242,17 @@ func cleanPath(p string) bool {
 // tree (every file path at the tag). The images and docs sites release.yml
 // declares, and the entries this phase cannot publish, are blocked with
 // the reason; an entry that is wrong refuses the release (error).
-func Declare(releaseYML []byte, tree []string, version, goVersion, domain string) (Manifest, []Blocked, error) {
-	return DeclareWithRepo(releaseYML, tree, "", version, goVersion, domain)
+// goModulePrefix is what the platform's Go modules start with.
+func Declare(releaseYML []byte, tree []string, version, goVersion, goModulePrefix string) (Manifest, []Blocked, error) {
+	return DeclareWithRepo(releaseYML, tree, "", version, goVersion, goModulePrefix)
 }
 
 // DeclareWithRepo is Declare with the repository's name (used to derive
 // consumer pact coordinates <repo>-pacts-<provider>).
-func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVersion, domain string) (Manifest, []Blocked, error) {
+func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVersion, goModulePrefix string) (Manifest, []Blocked, error) {
 	m := Manifest{Version: version, GoVersion: goVersion, Repository: repoName, Artifacts: []Artifact{}}
-	if !versionRule.MatchString(version) || !goVerRule.MatchString(goVersion) || !domainRule.MatchString(domain) {
-		return m, nil, fmt.Errorf("the release %q (%q) of %q cannot name its packages", version, goVersion, domain)
+	if !versionRule.MatchString(version) || !goVerRule.MatchString(goVersion) || !domainRule.MatchString(goModulePrefix) {
+		return m, nil, fmt.Errorf("the release %q (%q) of %q cannot name its packages", version, goVersion, goModulePrefix)
 	}
 	var file struct {
 		Archetype string           `yaml:"archetype"`
@@ -376,7 +377,7 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			ok = npmRule.MatchString(a.Name)
 		case TypeGo:
 			ok = goNameRule.MatchString(a.Name)
-			a.Module = "qits." + domain + "/" + a.Name
+			a.Module = goModulePrefix + "/" + a.Name
 		case TypeDaemon:
 			ok = daemonRule.MatchString(a.Name)
 		case TypeApk:
@@ -404,7 +405,7 @@ func DeclareWithRepo(releaseYML []byte, tree []string, repoName, version, goVers
 			}
 			mirror = mr
 		}
-		if err := declareContracts(&m, file.Contracts, tree, repoName, domain, mirror, &nextID, &blocked); err != nil {
+		if err := declareContracts(&m, file.Contracts, tree, repoName, goModulePrefix, mirror, &nextID, &blocked); err != nil {
 			return m, nil, err
 		}
 	}

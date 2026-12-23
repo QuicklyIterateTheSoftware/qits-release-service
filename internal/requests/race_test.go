@@ -46,7 +46,7 @@ func replica(t *testing.T, s *requests.Service) *requests.Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return &requests.Service{DB: pool, Githost: s.Githost, Events: s.Events, Log: s.Log, Domain: s.Domain,
+	return &requests.Service{DB: pool, Githost: s.Githost, Events: s.Events, Log: s.Log, GoModulePrefix: s.GoModulePrefix,
 		Automations: s.Automations, Downstream: s.Downstream, Releaser: s.Releaser, Releases: s.Releases,
 		Publish: s.Publish}
 }

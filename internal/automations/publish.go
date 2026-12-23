@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
@@ -204,7 +205,7 @@ func printSummary(w io.Writer, bound string, s Summary) {
 // of the step's beyond the rules and the worktree.
 func runStage(r *repo, baselineDir string, getenv func(string) string, stderr io.Writer) (Summary, int) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir, envBaselineDir + "=" + baselineDir}
-	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, EnvEdits, "QITS_DOMAIN"} {
+	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, EnvEdits, "QITS_DOMAIN", dsl.GoModulePrefixEnv} {
 		env = append(env, k+"="+getenv(k))
 	}
 	var out bytes.Buffer

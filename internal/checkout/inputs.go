@@ -45,8 +45,11 @@ func SafeKind(k string) bool { return kindRule.MatchString(k) }
 
 // Platform is what a step's environment derives from.
 type Platform struct {
-	// Domain is QITS_DOMAIN: the registry is registry.qits.<Domain>, and Go modules start with qits.<Domain>/.
+	// Domain is QITS_DOMAIN: the registry is registry.qits.<Domain>.
 	Domain string
+	// GoModulePrefix is what the platform's Go modules start with;
+	// qits.<Domain> when empty (qits-4823).
+	GoModulePrefix string
 	// GithostURL is the githost's public origin, as a step reaches it; a
 	// repository is <GithostURL>/git/<project>/<name>. NewPlatform derives
 	// it from Domain.
@@ -69,6 +72,24 @@ func (p Platform) Check() error {
 		return fmt.Errorf("the githost's address %q is no https origin, and a step's git sends its token over https only", p.GithostURL)
 	}
 	return nil
+}
+
+// goModulePrefix is the prefix of the platform's own Go modules.
+func (p Platform) goModulePrefix() string {
+	if p.GoModulePrefix != "" {
+		return p.GoModulePrefix
+	}
+	return "qits." + p.Domain
+}
+
+// goNoSumDB is GONOSUMDB: the modules the public checksum database is never
+// asked for. The platform's own domain stays among them beside another module
+// prefix, so no private name leaves the platform.
+func (p Platform) goNoSumDB() string {
+	if own := "qits." + p.Domain; p.goModulePrefix() != own {
+		return p.goModulePrefix() + "," + own
+	}
+	return p.goModulePrefix()
 }
 
 // Image is where a step's image is pulled from: the registry of the
@@ -98,7 +119,7 @@ func (p Platform) Registries() map[string]string {
 		"QITS_NPM_REGISTRY_URL":     registry + "/artifacts/npm/npm/",
 		"QITS_NPM_PROXY_URL":        registry + "/artifacts/npm/npmjs/",
 		"GOPROXY":                   registry + "/artifacts/go/go," + registry + "/artifacts/go/golang,off",
-		"GONOSUMDB":                 "qits." + p.Domain,
+		"GONOSUMDB":                 p.goNoSumDB(),
 	}
 }
 
@@ -200,7 +221,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			}, true
 		}
 		if s.Platform.Domain != "" {
-			args["GONOSUMDB"] = "qits." + s.Platform.Domain
+			args["GONOSUMDB"] = s.Platform.goNoSumDB()
 		}
 		return &leases.ImageBuild{
 			Worktree:   relWorktree,
@@ -309,6 +330,10 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	env[dsl.RootEnv] = dsl.VolumeRoot
 	env["QITS_WORKTREE"] = w.Path
 	env["QITS_DOMAIN"] = s.Platform.Domain
+	// Told only where it differs: without it a step derives it from the domain.
+	if prefix := s.Platform.goModulePrefix(); prefix != "qits."+s.Platform.Domain {
+		env[dsl.GoModulePrefixEnv] = prefix
+	}
 	env["QITS_CI_REPO_NAME"] = name
 	// With the name, the project's UUID says where the node git mirror's
 	// objects of the repository are, which the checkout borrows (qits-3545).

@@ -195,7 +195,7 @@ func publishContractRelease(t *testing.T, hook func(http.ResponseWriter, *http.R
 		"    qits-idp-service:\n" +
 		"      packages: [maven, npm, go]\n"
 	tree := []string{"pacts/qits-demo-service_qits-idp-service.json", "routes/index.json"}
-	m, blocked, err := DeclareWithRepo([]byte(releaseYML), tree, "qits-demo-service", version, goVersion, domain)
+	m, blocked, err := DeclareWithRepo([]byte(releaseYML), tree, "qits-demo-service", version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 {
 		t.Fatalf("DeclareWithRepo: blocked=%+v err=%v", blocked, err)
 	}

@@ -63,7 +63,7 @@ func (p pausing) CheckedOutputs(context.Context, store.ReleaseRequest, string) (
 func paused(t *testing.T, s *requests.Service) (wait func(), resume func() error) {
 	t.Helper()
 	run := pausing{read: make(chan struct{}), resume: make(chan struct{})}
-	a := &auto.Service{DB: s.DB, Githost: emptyTree{}, Runner: run, Folder: s, States: requests.GateStates, Domain: "wohlben.eu",
+	a := &auto.Service{DB: s.DB, Githost: emptyTree{}, Runner: run, Folder: s, States: requests.GateStates, Domain: "wohlben.eu", GoModulePrefix: "qits.wohlben.eu",
 		Events: s.Events, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	done := make(chan error, 1)
 	go func() { done <- a.Pass(ctx) }()

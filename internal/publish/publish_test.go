@@ -24,6 +24,8 @@ const (
 	goVersion = "v0.20261208.150000"
 	domain    = "example.test"
 	module    = "qits.example.test/qits-x-golib"
+	// modulePrefix is the platform's, with no prefix set.
+	modulePrefix = "qits." + domain
 )
 
 const pom = `<project><groupId>eu.wohlben.qits</groupId><artifactId>lib</artifactId><version>` + version + `</version></project>`
@@ -114,7 +116,7 @@ func newFixture(t *testing.T) *fixture {
 		"  - { type: npm, name: \"@qits/ui\", path: dist }\n" +
 		"  - { type: docker, name: qits/x }\n"
 	tree := []string{"golib/go.mod", "golib/x.go", "golib/sub/go.mod", "golib/sub/y.go", "golib/vendor/a/b.go", "lib/pom.xml", "README.md"}
-	m, blocked, err := Declare([]byte(releaseYML), tree, version, goVersion, domain)
+	m, blocked, err := Declare([]byte(releaseYML), tree, version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 1 || blocked[0].Reason != ImageBlocked || len(m.Artifacts) != 3 {
 		t.Fatalf("%+v %+v %v", m, blocked, err)
 	}
@@ -717,15 +719,15 @@ func TestDeclareRefusesWhatItCannotName(t *testing.T) {
 		"a key twice":      "artifacts: []\nartifacts: []\n",
 		"sbom not json":    "artifacts:\n  - { type: npm, name: x, sbom: s.txt }\n",
 	} {
-		if _, _, err := Declare([]byte(yml), []string{"go.mod"}, version, goVersion, domain); err == nil {
+		if _, _, err := Declare([]byte(yml), []string{"go.mod"}, version, goVersion, modulePrefix); err == nil {
 			t.Fatalf("%s was taken", name)
 		}
 	}
-	m, blocked, err := Declare([]byte("artifacts:\n  - { type: docs, name: d }\n  - { type: bespoke, name: x }\n"), nil, version, goVersion, domain)
+	m, blocked, err := Declare([]byte("artifacts:\n  - { type: docs, name: d }\n  - { type: bespoke, name: x }\n"), nil, version, goVersion, modulePrefix)
 	if err != nil || len(m.Artifacts) != 0 || len(blocked) != 2 {
 		t.Fatalf("%+v %+v %v", m, blocked, err)
 	}
-	if _, _, err := Declare(nil, nil, "x", goVersion, domain); err == nil {
+	if _, _, err := Declare(nil, nil, "x", goVersion, modulePrefix); err == nil {
 		t.Fatal("a bad version was taken")
 	}
 }

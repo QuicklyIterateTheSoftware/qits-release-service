@@ -54,7 +54,7 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 		"artifacts:\n" +
 		"  - { type: maven, name: \"eu.wohlben.qits:tool\", path: tool, sbom: tool/target/sbom.json, link: [proto], publish: if-changed }\n" +
 		"  - { type: maven, name: \"eu.wohlben.qits:proto\", path: proto, include: [\"eu/**\"], publish: if-changed }\n"
-	m, blocked, err := Declare([]byte(releaseYML), []string{"proto/pom.xml", "tool/pom.xml"}, version, goVersion, domain)
+	m, blocked, err := Declare([]byte(releaseYML), []string{"proto/pom.xml", "tool/pom.xml"}, version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 || len(m.Artifacts) != 2 {
 		t.Fatalf("Declare: m=%+v blocked=%+v err=%v", m, blocked, err)
 	}
@@ -203,7 +203,7 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	cyclicYML := "artifacts:\n" +
 		"  - { type: maven, name: \"eu.wohlben.qits:a\", path: a, link: [b] }\n" +
 		"  - { type: maven, name: \"eu.wohlben.qits:b\", path: b, link: [a] }\n"
-	if _, _, err := Declare([]byte(cyclicYML), nil, version, goVersion, domain); err == nil || !strings.Contains(err.Error(), "cycle") {
+	if _, _, err := Declare([]byte(cyclicYML), nil, version, goVersion, modulePrefix); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("expected cycle error, got %v", err)
 	}
 }

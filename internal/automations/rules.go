@@ -250,7 +250,7 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 	if r.Bump {
 		raw := getenv(EnvChanges)
 		if len(raw) > maxRunEnv || json.Unmarshal([]byte(raw), &r.Changes) != nil ||
-			slices.ContainsFunc(r.Changes, func(c Change) bool { return CheckChange(c, getenv("QITS_DOMAIN")) != nil }) {
+			slices.ContainsFunc(r.Changes, func(c Change) bool { return CheckChange(c, goModulePrefix(getenv)) != nil }) {
 			return r, fmt.Errorf("%s is no change list the publish step plans", EnvChanges)
 		}
 	}
@@ -258,6 +258,18 @@ func rulesFrom(getenv func(string) string) (Rules, error) {
 		return r, fmt.Errorf("%s and %s name nothing the kind may commit", EnvPaths, EnvGitlinks)
 	}
 	return r, nil
+}
+
+// goModulePrefix is the prefix of the platform's own Go modules, as a step is
+// told it: by name only where it is not the domain's.
+func goModulePrefix(getenv func(string) string) string {
+	if prefix := getenv(dsl.GoModulePrefixEnv); prefix != "" {
+		return prefix
+	}
+	if domain := getenv("QITS_DOMAIN"); domain != "" {
+		return "qits." + domain
+	}
+	return ""
 }
 
 // safePath is a relative slash path with no empty, "." or ".." segment.
