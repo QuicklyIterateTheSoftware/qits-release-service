@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -588,7 +589,11 @@ func (h handlers) serve(fn func(*http.Request) (int, any, error)) http.Handler {
 			h.log.Warn("the githost could not be read", "path", r.URL.Path, "error", err)
 			app.JSON(w, http.StatusServiceUnavailable, app.Problem{Message: "The githost could not be read; ask again shortly.", Code: "GITHOST_UNAVAILABLE"})
 		default:
-			h.log.Error("a release request API failed", "path", r.URL.Path, "error", err)
+			level := slog.LevelError
+			if httpx.CallerGone(r, err) {
+				level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+			}
+			h.log.Log(r.Context(), level, "a release request API failed", "path", r.URL.Path, "error", err)
 			app.JSON(w, http.StatusInternalServerError, app.Problem{Message: "The request failed; see the service's log."})
 		}
 	})
