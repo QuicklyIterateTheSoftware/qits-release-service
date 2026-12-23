@@ -170,6 +170,10 @@ func (s *states) reset() {
 	// upstream-held state wires a downstream graph.
 	s.env.Deps.Requests.Automations = nil
 	s.env.Deps.Requests.Downstream = nil
+	// Only the bump's state fixes the githost's answers.
+	for _, read := range []string{testkit.ReadChanges, testkit.ReadDiff} {
+		s.env.Githost.Answer(read, 0, nil)
+	}
 	// Only the parity states file tickets and write commits, and only one
 	// asks as another caller.
 	s.env.Deps.Requests.Work = nil

@@ -1441,6 +1441,35 @@
       "dependsOn": [],
       "operations": [
         {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "status": 200,
+          "file": "a-release-request-carrying-a-dependency-bump/listReleaseRequestChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff",
+          "query": {
+            "path": "package.json"
+          },
+          "status": 200,
+          "file": "a-release-request-carrying-a-dependency-bump/getReleaseRequestChangeDiff.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listReleaseRequestDependencyChanges",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes",

@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
@@ -74,7 +75,28 @@ const (
 	automationID = "00000000-0000-4000-8000-000000000021"
 	// threadFile is the file on main a review thread is anchored to.
 	threadFile = "src/app.go"
+	// bumpManifest is the manifest stateBump's fold changes, by bumpDiff.
+	bumpManifest = "package.json"
+	bumpDiff     = `diff --git a/package.json b/package.json
+index 1a2b3c4..5d6e7f8 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "contract-suite-app",
+   "dependencies": {
+-    "@qits/ui-components": "2026.1201.90000"
++    "@qits/ui-components": "2026.1209.120000"
+   }
+ }
+`
 )
+
+// bumpedFile is stateBump's one changed file.
+var bumpedFile = func() githost.FileChange {
+	mode, before, after := "100644", "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80"
+	return githost.FileChange{Path: bumpManifest, ChangeType: "MODIFIED", OldMode: &mode, NewMode: &mode, OldSha: &before, NewSha: &after}
+}()
 
 func (s *states) flows() map[string]func() params {
 	repo := params{"projectId": projectID, "repoId": repoID}
@@ -116,7 +138,11 @@ func (s *states) flows() map[string]func() params {
 		stateBump: func() params {
 			s.repository(shortSlug)
 			s.env.Deps.Requests.Automations = requests.StoredAutomations{Service: s.env.Deps.Requests}
-			s.env.Githost.Push(repoID, bumpBranch)
+			s.env.Githost.PushFiles(repoID, bumpBranch, bumpManifest)
+			// The fold changes the manifest the bump names (qits-4848).
+			s.env.Githost.Answer(testkit.ReadChanges, http.StatusOK, map[string]any{"files": []githost.FileChange{bumpedFile},
+				"truncated": false, "total": 1})
+			s.env.Githost.Answer(testkit.ReadDiff, http.StatusOK, githost.FileDiff{Path: bumpManifest, ChangeType: "MODIFIED", Diff: bumpDiff})
 			asked := s.call("POST", requestPath(""), `{"branch":"`+bumpBranch+`","changes":[{"ecosystem":"npm",`+
 				`"manifestPath":"package.json","name":"@qits/ui-components","from":"2026.1201.90000","to":"2026.1209.120000"}]}`)
 			request, _ := asked["request"].(map[string]any)

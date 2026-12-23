@@ -1,0 +1,6 @@
+{
+  "path": "package.json",
+  "changeType": "MODIFIED",
+  "diff": "diff --git a/package.json b/package.json\nindex 1a2b3c4..5d6e7f8 100644\n--- a/package.json\n+++ b/package.json\n@@ -1,6 +1,6 @@\n {\n   \"name\": \"contract-suite-app\",\n   \"dependencies\": {\n-    \"@qits/ui-components\": \"2026.1201.90000\"\n+    \"@qits/ui-components\": \"2026.1209.120000\"\n   }\n }\n",
+  "truncated": false
+}
