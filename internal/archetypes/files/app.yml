@@ -18,14 +18,23 @@ dependencies:
       npm_hosted_origin="https://registry.qits.$qits_domain"
       npm_proxy_origin="https://registry.qits.$qits_domain"
       npm_hosted_path=/artifacts/npm/npm/
-      case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
-        "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+      npm_lock_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}"
+      case "$npm_lock_registry" in
+        "$npm_proxy_origin"/*)
+          npm_replace_host=npmjs
+          # Told another module prefix, the lockfiles may name the sources' registry (qits-4826): each
+          # tarball is fetched from the platform's instead. Its root is the registry of this install,
+          # because npm puts a replaced url's path under the registry's own.
+          if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+            npm_replace_host=always
+            npm_lock_registry="$npm_proxy_origin/"
+          fi ;;
         *) npm_replace_host=always ;;
       esac
 
       # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
       # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
-      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
+      env npm_config_registry="$npm_lock_registry" \
           "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
           npm_config_replace_registry_host="$npm_replace_host" \
           npm ci --ignore-scripts --no-audit --no-fund
@@ -124,8 +133,15 @@ publish:
       ( umask 077
         printf '%s' "$npm_publish_token" > /tmp/qits-npm-token )
 
-      case "${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/}" in
-        "https://registry.qits.$qits_domain"/*) npm_replace_host=npmjs ;;
+      npm_lock_registry="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}"
+      case "$npm_lock_registry" in
+        "https://registry.qits.$qits_domain"/*)
+          npm_replace_host=npmjs
+          # As in the npm packages step (qits-4826).
+          if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+            npm_replace_host=always
+            npm_lock_registry="https://registry.qits.$qits_domain/"
+          fi ;;
         *) npm_replace_host=always ;;
       esac
 
@@ -135,7 +151,7 @@ publish:
         --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
         --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}" \
         --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-        --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" \
+        --opt build-arg:QITS_NPM_PROXY_URL="$npm_lock_registry" \
         --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
         --secret id=qits-npm-token,src=/tmp/qits-npm-token \
         --opt build-arg:SOURCE_DATE_EPOCH=0 \
@@ -158,7 +174,7 @@ publish:
           --opt build-arg:QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}" \
           --opt build-arg:QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}" \
           --opt build-arg:QITS_NPM_REGISTRY_URL="${QITS_NPM_REGISTRY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npm/}" \
-          --opt build-arg:QITS_NPM_PROXY_URL="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}" \
+          --opt build-arg:QITS_NPM_PROXY_URL="$npm_lock_registry" \
           --opt build-arg:QITS_NPM_REPLACE_REGISTRY_HOST="$npm_replace_host" \
           --secret id=qits-npm-token,src=/tmp/qits-npm-token \
           --output type=local,dest=.qits-sourcemaps

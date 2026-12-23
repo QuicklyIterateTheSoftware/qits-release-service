@@ -19,8 +19,17 @@ npm_hosted_path=/artifacts/npm/npm/
 # `replace-registry-host=always` fetches each from that registry's host instead (the @qits
 # Unrouted, npm's default; `replace-registry-host=always` sends @qits and npmjs tarballs
 # through the node mirror when present. The lockfile itself is never rewritten.
-case "${QITS_NPM_PROXY_URL:-$npm_proxy_origin/}" in
-  "$npm_proxy_origin"/*) npm_replace_host=npmjs ;;
+npm_lock_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}"
+case "$npm_lock_registry" in
+  "$npm_proxy_origin"/*)
+    npm_replace_host=npmjs
+    # Told another module prefix, the lockfiles may name the sources' registry (qits-4826): each
+    # tarball is fetched from the platform's instead. Its root is the registry of this install,
+    # because npm puts a replaced url's path under the registry's own.
+    if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+      npm_replace_host=always
+      npm_lock_registry="$npm_proxy_origin/"
+    fi ;;
   *) npm_replace_host=always ;;
 esac
 
@@ -70,7 +79,7 @@ if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
   exit 0
 fi
 
-env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
+env npm_config_registry="$npm_lock_registry" \
     "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
     npm_config_replace_registry_host="$npm_replace_host" \
     npm ci --ignore-scripts --no-audit --no-fund

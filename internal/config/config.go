@@ -67,6 +67,7 @@ type Config struct {
 	// GoModulePrefix is the prefix of the platform's own Go modules
 	// (QITS_GO_MODULE_PREFIX, else qits.<QITS_DOMAIN>): what the sources'
 	// go.mod files carry, also on a platform of another domain (qits-4823).
+	// registry.<prefix> is the registry their package-locks name (qits-4826).
 	GoModulePrefix string
 	// StepInterval is how often the standing checkout follows its volumes
 	// and steps (QITS_RELEASE_STEP_INTERVAL, default 10s); a request change

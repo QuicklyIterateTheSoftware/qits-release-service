@@ -376,6 +376,7 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
 		return p.startShared(ctx, atDeclared(l))
 	}
+	p.s.Platform.tellModulePrefix(e.Env)
 	if p.noBuilder(ctx, l.WorkKey) {
 		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
 		return p.toShared(ctx, e.OwnerRef, l)
@@ -823,6 +824,14 @@ for ((i = 0; i < ${QITS_IMAGE_BUILD_ARGS:-0}; i++)); do
   explicit["${kv%%=*}"]=1
   args+=(--opt "build-arg:$kv")
 done
+if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+  # The lockfiles may name the sources' registry (qits-4826): as in the
+  # archetypes' npm ci, replaced urls need the registry's root, unless the
+  # reads go through the node mirror (http), which answers npm's paths.
+  case "${QITS_NPM_PROXY_URL:-}" in
+    https://*/artifacts/npm/npmjs/) QITS_NPM_PROXY_URL=${QITS_NPM_PROXY_URL%artifacts/npm/npmjs/} ;;
+  esac
+fi
 for key in QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_GOOGLE_URL QITS_MAVEN_CENTRAL_URL QITS_NPM_REGISTRY_URL QITS_NPM_PROXY_URL GOPROXY; do
   if [ -n "${!key:-}" ] && [ -z "${explicit[$key]:-}" ]; then args+=(--opt "build-arg:$key=${!key}"); fi
 done

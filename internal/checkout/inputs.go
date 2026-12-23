@@ -82,6 +82,16 @@ func (p Platform) goModulePrefix() string {
 	return "qits." + p.Domain
 }
 
+// tellModulePrefix tells a command's environment the module prefix, only where
+// it differs: without it a script derives it from the domain. It names the
+// domain of the sources, so also the registry their package-locks name,
+// registry.<prefix> (qits-4826).
+func (p Platform) tellModulePrefix(env map[string]string) {
+	if prefix := p.goModulePrefix(); prefix != "qits."+p.Domain {
+		env[dsl.GoModulePrefixEnv] = prefix
+	}
+}
+
 // goNoSumDB is GONOSUMDB: the modules the public checksum database is never
 // asked for. The platform's own domain stays among them beside another module
 // prefix, so no private name leaves the platform.
@@ -330,10 +340,7 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	env[dsl.RootEnv] = dsl.VolumeRoot
 	env["QITS_WORKTREE"] = w.Path
 	env["QITS_DOMAIN"] = s.Platform.Domain
-	// Told only where it differs: without it a step derives it from the domain.
-	if prefix := s.Platform.goModulePrefix(); prefix != "qits."+s.Platform.Domain {
-		env[dsl.GoModulePrefixEnv] = prefix
-	}
+	s.Platform.tellModulePrefix(env)
 	env["QITS_CI_REPO_NAME"] = name
 	// With the name, the project's UUID says where the node git mirror's
 	// objects of the repository are, which the checkout borrows (qits-3545).

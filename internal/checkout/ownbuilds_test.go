@@ -520,6 +520,45 @@ func TestAnOwnBuildFindsItsDockerfileInDockerAsTheSharedBuilderDoes(t *testing.T
 	}
 }
 
+// An own build's Dockerfile may run npm ci: on a platform of another domain
+// than the sources' (qits-4826) it is given the registry's root, where
+// replace-registry-host=always finds every package; the node mirror's address
+// and every other platform's build args stand.
+func TestAnOwnBuildReadsTheSourcesLockfilesFromThePlatform(t *testing.T) {
+	const own, mirror = "https://registry.qits.example.org/", "http://10.0.0.1:47380/artifacts/registry/"
+	for _, c := range []struct{ name, prefix, proxy, want string }{
+		{"untold", "", own + "artifacts/npm/npmjs/", own + "artifacts/npm/npmjs/"},
+		{"told", "qits.sources.example", own + "artifacts/npm/npmjs/", own},
+		{"told through the node mirror", "qits.sources.example", mirror + "artifacts/npm/npmjs/", mirror + "artifacts/npm/npmjs/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			tgt := ownPipeline(t, f)
+			dir := fakeBuilder(t, tgt, false, 0)
+			f.s.Platform.GoModulePrefix = c.prefix
+			// As the runner does, over the address of the container's spec.
+			runner := filepath.Join(t.TempDir(), "runner.sh")
+			if err := os.WriteFile(runner, []byte("export QITS_NPM_PROXY_URL="+c.proxy+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tgt.Env = append(tgt.Env, "BASH_ENV="+runner)
+			f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+			f.repo.Commit("main", "docker/Dockerfile", "FROM scratch\n")
+			r, _ := f.folded()
+			f.until("the request is ready", f.all(r.ID, checkout.Ready))
+			args := builds(t, dir, "args")
+			if len(args) == 0 {
+				t.Fatal("no build ran")
+			}
+			for _, a := range args {
+				if !strings.Contains(a, "build-arg:QITS_NPM_PROXY_URL="+c.want+"\n") || !strings.Contains(a, "build-arg:QITS_NPM_REPLACE_REGISTRY_HOST=always\n") {
+					t.Fatalf("buildctl was not told %s:\n%s", c.want, a)
+				}
+			}
+		})
+	}
+}
+
 // qits-3959: the request's own buildkitd pulls as the shared builder does.
 // The runner gives the container the node's registry tables (base64); the
 // script writes them to buildkitd.toml in the run's temp dir and starts
