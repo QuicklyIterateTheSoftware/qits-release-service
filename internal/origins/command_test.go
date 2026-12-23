@@ -43,6 +43,15 @@ func TestMainChecksTheWorktree(t *testing.T) {
 	if code, _, errs := run(good); code != 1 || !strings.Contains(errs, "registry.npmjs.org") {
 		t.Fatalf("a foreign origin: %d %q", code, errs)
 	}
+	// The step's module prefix names the sources' registry (qits-4826).
+	write(filepath.Join(fold, "package-lock.json"), strings.ReplaceAll(npmClean, "registry.qits.example.org", "registry.qits.sources.example"))
+	if code, _, errs := run(good); code != 1 || !strings.Contains(errs, "registry.qits.sources.example") {
+		t.Fatalf("the sources' registry, untold: %d %q", code, errs)
+	}
+	told := map[string]string{"QITS_WORKTREE": fold, "QITS_DOMAIN": "example.org", "QITS_GO_MODULE_PREFIX": "qits.sources.example"}
+	if code, _, errs := run(told); code != 0 {
+		t.Fatalf("the sources' registry, told: %d %q", code, errs)
+	}
 	// A link to a lockfile outside the worktree is refused, not read.
 	write(filepath.Join(fold, "package-lock.json"), npmClean)
 	write(filepath.Join(outside, "package-lock.json"), npmBad)

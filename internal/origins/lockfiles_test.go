@@ -152,7 +152,7 @@ func TestCheck(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := Check(tree(c.files), "example.org")
+			_, err := Check(tree(c.files), "example.org", "")
 			if len(c.want) == 0 {
 				if err != nil {
 					t.Fatalf("refused: %v", err)
@@ -187,7 +187,7 @@ func TestCheckNamesEveryProblem(t *testing.T) {
 		"a/yarn.lock":         "x",
 		"m/package-lock.json": npmClean,
 	}
-	n, err := Check(tree(files), "example.org")
+	n, err := Check(tree(files), "example.org", "")
 	var e *Error
 	if !errors.As(err, &e) || len(e.Problems) != 2 {
 		t.Fatalf("err = %v", err)
@@ -201,13 +201,13 @@ func TestCheckNamesEveryProblem(t *testing.T) {
 	if n != 2 {
 		t.Errorf("read %d lockfiles, want 2", n)
 	}
-	if n, err := Check(tree(map[string]string{"package-lock.json": npmClean, "x/pnpm-lock.yaml": pnpmClean}), "example.org"); err != nil || n != 2 {
+	if n, err := Check(tree(map[string]string{"package-lock.json": npmClean, "x/pnpm-lock.yaml": pnpmClean}), "example.org", ""); err != nil || n != 2 {
 		t.Errorf("clean: %d %v", n, err)
 	}
 }
 
 func TestCheckNeedsADomain(t *testing.T) {
-	if _, err := Check(tree(nil), " "); err == nil || !strings.Contains(err.Error(), "no QITS_DOMAIN") {
+	if _, err := Check(tree(nil), " ", ""); err == nil || !strings.Contains(err.Error(), "no QITS_DOMAIN") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -236,17 +236,17 @@ func (f failFS) ReadDir(name string) ([]fs.DirEntry, error) {
 // pass.
 func TestUnreadable(t *testing.T) {
 	files := tree(map[string]string{"package-lock.json": npmClean, "web/x": "x"})
-	_, err := Check(failFS{MapFS: files, open: "package-lock.json"}, "example.org")
+	_, err := Check(failFS{MapFS: files, open: "package-lock.json"}, "example.org", "")
 	if err == nil || !strings.Contains(err.Error(), "package-lock.json: the lockfile cannot be read") {
 		t.Errorf("unreadable lockfile: %v", err)
 	}
-	_, err = Check(failFS{MapFS: files, list: "web"}, "example.org")
+	_, err = Check(failFS{MapFS: files, list: "web"}, "example.org", "")
 	if err == nil || !strings.Contains(err.Error(), "web: the directory cannot be read") {
 		t.Errorf("unreadable directory: %v", err)
 	}
 	big := tree(map[string]string{"package-lock.json": ""})
 	big["package-lock.json"].Data = make([]byte, maxLockfile+1)
-	if _, err := Check(big, "example.org"); err == nil || !strings.Contains(err.Error(), "larger than 64 MB") {
+	if _, err := Check(big, "example.org", ""); err == nil || !strings.Contains(err.Error(), "larger than 64 MB") {
 		t.Errorf("too large: %v", err)
 	}
 }
@@ -280,7 +280,7 @@ func TestOnDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer root.Close()
-		_, err = Check(root.FS(), "example.org")
+		_, err = Check(root.FS(), "example.org", "")
 		return err
 	}
 
@@ -326,6 +326,56 @@ func TestOnDisk(t *testing.T) {
 	if os.Getuid() != 0 {
 		if err := check(); err == nil || !strings.Contains(err.Error(), "pnpm-lock.yaml: the lockfile cannot be read") {
 			t.Fatalf("unreadable file: %v", err)
+		}
+	}
+}
+
+// On a platform of another domain than the sources' (qits-4826) a
+// package-lock may name the sources' registry beside the own one, and no
+// other place; a pnpm-lock may not, as pnpm fetches from the host it names.
+func TestCheckTakesTheSourcesRegistry(t *testing.T) {
+	const own, sources = "https://registry.qits.example.org/artifacts/npm/npmjs/a.tgz", "https://registry.qits.sources.example/artifacts/npm/npmjs/a.tgz"
+	npm := func(resolved ...string) map[string]string {
+		var pkgs []string
+		for i, r := range resolved {
+			pkgs = append(pkgs, `"node_modules/`+string(rune('a'+i))+`": {"resolved": "`+r+`"}`)
+		}
+		return map[string]string{"package-lock.json": `{"lockfileVersion": 3, "packages": {` + strings.Join(pkgs, ",") + `}}`}
+	}
+	const told = "qits.sources.example"
+	for _, c := range []struct {
+		name, prefix string
+		files        map[string]string
+		ok           bool
+	}{
+		{"the sources' registry", told, npm(sources), true},
+		{"the own registry", told, npm(own), true},
+		{"both, as a bump leaves it", told, npm(own, sources), true},
+		{"npm-shrinkwrap", told, map[string]string{"npm-shrinkwrap.json": npm(sources)["package-lock.json"]}, true},
+		{"lockfileVersion 1", told, map[string]string{"package-lock.json": `{"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0", "resolved": "` + sources + `"}}}`}, true},
+		{"untold", "", npm(sources), false},
+		{"told the domain's own", "qits.example.org", npm(sources), false},
+		{"npmjs beside it", told, npm(sources, "https://registry.npmjs.org/a/-/a-1.0.0.tgz"), false},
+		{"http", told, npm("http://registry.qits.sources.example/a.tgz"), false},
+		{"an upper-case scheme", told, npm("HTTPS://registry.qits.sources.example/a.tgz"), false},
+		{"a longer host", told, npm("https://registry.qits.sources.example.evil.org/a.tgz"), false},
+		{"a user part", told, npm("https://registry.qits.sources.example@evil.org/a.tgz"), false},
+		{"a user before the host", told, npm("https://u@registry.qits.sources.example/a.tgz"), false},
+		{"a port", told, npm("https://registry.qits.sources.example:8443/a.tgz"), false},
+		{"another host of the sources", told, npm("https://githost.qits.sources.example/a.tgz"), false},
+		{"the module prefix itself", told, npm("https://qits.sources.example/a.tgz"), false},
+		{"no path", told, npm("https://registry.qits.sources.example"), false},
+		{"a pnpm tarball", told, map[string]string{"pnpm-lock.yaml": "packages:\n  a@1.0.0:\n    resolution: {tarball: " + sources + "}\n"}, false},
+		{"a pnpm tarball of the own registry", told, map[string]string{"pnpm-lock.yaml": "packages:\n  a@1.0.0:\n    resolution: {tarball: " + own + "}\n"}, true},
+	} {
+		if _, err := Check(tree(c.files), "example.org", c.prefix); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// A prefix that is no domain's opens nothing, and stops the check.
+	for _, prefix := range []string{"github.com", "qits.evil", "qits.sources.example/x", "qits.a.b@evil.org", "qits.a.b:1", "qits..b.c", " "} {
+		if _, err := Check(tree(npm(own)), "example.org", prefix); err == nil || !strings.Contains(err.Error(), "names no domain") {
+			t.Errorf("the prefix %q: %v", prefix, err)
 		}
 	}
 }

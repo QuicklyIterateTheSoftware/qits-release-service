@@ -70,6 +70,8 @@ func (p Problem) String() string {
 type Error struct {
 	Problems []Problem
 	Registry string
+	// Sources is the registry the sources name, where it is another one.
+	Sources string
 }
 
 func (e *Error) Error() string {
@@ -77,17 +79,28 @@ func (e *Error) Error() string {
 	for _, p := range e.Problems {
 		b.WriteString("qits-release: " + p.String() + "\n")
 	}
-	b.WriteString("qits-release: a lockfile here must resolve from " + e.Registry +
-		" only, and be one this check reads (package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml). " +
+	only := " only"
+	if e.Sources != "" {
+		only += " (npm's also from " + e.Sources + ", as the sources do)"
+	}
+	b.WriteString("qits-release: a lockfile here must resolve from " + e.Registry + only +
+		", and be one this check reads (package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml). " +
 		"No lockfile is rewritten on this platform: regenerate it against the public registries (npm_config_registry=" +
 		e.Registry + "artifacts/npm/npmjs/, npm_config_@qits:registry=" + e.Registry + "artifacts/npm/npm/) and commit it.")
 	return b.String()
 }
 
+// modulePrefix is what QITS_GO_MODULE_PREFIX may be, as internal/config takes
+// it: checked again, because it becomes an address here.
+var modulePrefix = regexp.MustCompile(`^qits(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}$`)
+
 // Check reads every lockfile of the worktree fsys. domain is the
-// platform's domain (QITS_DOMAIN). It returns nil, the number of lockfiles
-// read, or an *Error naming every problem.
-func Check(fsys fs.FS, domain string) (int, error) {
+// platform's domain (QITS_DOMAIN). goModulePrefix, "" for the domain's own,
+// is qits.<the sources' domain>: a package-lock.json may then also name that
+// platform's registry (qits-4826), as npm fetches from this one all the same.
+// It returns nil, the number of lockfiles read, or an *Error naming every
+// problem.
+func Check(fsys fs.FS, domain, goModulePrefix string) (int, error) {
 	if strings.TrimSpace(domain) == "" {
 		return 0, errors.New("qits-release: no QITS_DOMAIN, so no lockfile origin can be checked")
 	}
@@ -95,17 +108,24 @@ func Check(fsys fs.FS, domain string) (int, error) {
 		fsys:     fsys,
 		registry: "https://registry.qits." + domain + "/",
 	}
+	if goModulePrefix != "" && goModulePrefix != "qits."+domain {
+		if !modulePrefix.MatchString(goModulePrefix) {
+			return 0, fmt.Errorf("qits-release: the module prefix %q names no domain, so no lockfile origin can be checked", goModulePrefix)
+		}
+		c.sources = "https://registry." + goModulePrefix + "/"
+	}
 	c.walk(".", 0)
 	if len(c.problems) == 0 {
 		return c.read, nil
 	}
 	sort.SliceStable(c.problems, func(i, j int) bool { return c.problems[i].Path < c.problems[j].Path })
-	return c.read, &Error{Problems: c.problems, Registry: c.registry}
+	return c.read, &Error{Problems: c.problems, Registry: c.registry, Sources: c.sources}
 }
 
 type checker struct {
 	fsys     fs.FS
 	registry string
+	sources  string // the sources' registry, "" when it is this one
 	problems []Problem
 	read     int
 }
@@ -210,7 +230,9 @@ func (c *checker) foreign(v string) bool {
 
 // npm reads a package-lock.json or npm-shrinkwrap.json, any lockfileVersion:
 // every "resolved", "version" and "from" of every package entry, in
-// "packages" and in the old nested "dependencies".
+// "packages" and in the old nested "dependencies". Only these may name the
+// sources' registry: every npm ci here replaces the host, and pnpm fetches a
+// lockfile's tarball from the host it names.
 func (c *checker) npm(data []byte) ([]string, error) {
 	var doc map[string]any
 	if err := strictJSON(data, &doc); err != nil {
@@ -280,7 +302,7 @@ func (c *checker) npmEntry(where string, entry any, nested bool) ([]string, erro
 		if !ok {
 			return nil, fmt.Errorf("%s.%s is no string", where, field)
 		}
-		if c.foreign(s) {
+		if c.foreign(s) && (c.sources == "" || !strings.HasPrefix(s, c.sources)) {
 			foreign = append(foreign, s)
 		}
 	}
