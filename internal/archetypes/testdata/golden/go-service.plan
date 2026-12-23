@@ -266,7 +266,6 @@ script:
   # names may pin a version without openapigen.
   left_out=$(mktemp)
   cat > "$left_out" <<'QITS_LEFT_OUT'
-  qits-artifacts-goservice: not converted yet (qits-4859)
   qits-gateway-service: serves only health probes; its go.mod may require none of our modules
   qits-githost-goservice: not converted yet (qits-4859)
   qits-idp-goservice: not converted yet (qits-4859)
