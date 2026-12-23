@@ -224,6 +224,9 @@ type Caller struct {
 	// CredentialType is the idp's credential_type ("cli" for a person's
 	// sign-in from the CLI).
 	CredentialType string
+	// PlatformProject is the id of the project PlatformProject, read for a
+	// desk's request only; "" when it could not be read.
+	PlatformProject string
 }
 
 // CallerFrom reads the caller off the checked claims of the request.
@@ -233,6 +236,7 @@ func CallerFrom(ctx context.Context) Caller {
 		return Caller{}
 	}
 	out := Caller{Principal: c.Subject, Subject: c.Subject, Roles: c.Groups}
+	out.PlatformProject, _ = ctx.Value(platformKey{}).(string)
 	parts := strings.Split(c.Raw, ".")
 	if len(parts) != 3 {
 		return out

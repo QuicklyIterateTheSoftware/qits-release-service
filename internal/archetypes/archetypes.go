@@ -16,6 +16,16 @@ import (
 //go:embed files/*.yml
 var files embed.FS
 
+// openapigenLeftOut names the repositories whose API openapigen check does not
+// hold to their document, each with a reason (qits-4859). A repository
+// leaves it with its conversion.
+//
+//go:embed openapigen-left-out.yml
+var openapigenLeftOut string
+
+// leftOutMark is the line of go-service's script the list stands in for.
+const leftOutMark = "@openapigen-left-out@\n"
+
 // Names lists the archetypes, sorted.
 func Names() []string {
 	entries, err := fs.ReadDir(files, "files")
@@ -42,7 +52,11 @@ func Load(name string) (dsl.Archetype, error) {
 	if err != nil || strings.ContainsAny(name, "/.") {
 		return dsl.Archetype{}, fmt.Errorf("no archetype %q; the archetypes are %s", name, strings.Join(Names(), ", "))
 	}
-	return dsl.ParseArchetype(Source(name), name, b)
+	a, err := dsl.ParseArchetype(Source(name), name, b)
+	for i, s := range a.Steps[dsl.Build] {
+		a.Steps[dsl.Build][i].Script = strings.ReplaceAll(s.Script, leftOutMark, openapigenLeftOut)
+	}
+	return a, err
 }
 
 // Plan composes a repository's plan from its release.yml and its

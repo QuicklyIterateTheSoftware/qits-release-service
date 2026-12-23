@@ -325,7 +325,7 @@ roles.
     the commits door, a `qits:system` route, checks no push scope, so only this service writes it. Its
     subject is `chore(<ticket that introduced it>): …`, or `chore(platform): …` when that commit
     names no ticket. The branch then goes on the app's release request through `Open`.
-  - Both writes hold a bound caller (an agent, the desk too) to its own project before the body is
+  - Both writes hold a bound caller (an agent, a desk that is not the platform's) to its own project before the body is
     read: the path's project, by id or slug, must be the token's, or the answer is 403.
   - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
     entry's status from that app's own newest released report when the report names the entry. An
@@ -506,7 +506,7 @@ threads, and nothing of them is ported.
 - **A thread** is a list of comments on a request. Any caller of approve's roles comments: the
   first comment starts a thread (`POST …/{requestId}/threads`), later ones reply in it
   (`POST …/threads/{threadId}/comments`). A new thread or a reply needs an open request; a bound
-  agent or desk is held to its own project. The author is the caller's principal, never a body field.
+  agent is held to its own project, the platform's desk to none. The author is the caller's principal, never a body field.
 - **An anchor** (`{path, lineStart, lineEnd?}`) is taken on the request's current fold: 400 when the
   path is no file there or the lines are not in it, 409 with no fold yet. It **follows the folds**:
   when a fold lands with a new commit (after its own transaction, never inside it), each unresolved,
@@ -523,8 +523,8 @@ threads, and nothing of them is ported.
   author only) bumps the revision, sets `editedAt` and is unread again for everyone but its author.
   When an agent is removed (`AgentRemoved` with `tokenSubject`, listener
   `release-thread-reads-gc`), its read rows go; project agents are never removed, so theirs stay.
-- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, the delivery desk of the
-  request's project, or the thread's starter; anyone else is 403.
+- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, the platform's
+  delivery desk, or the thread's starter; anyone else is 403.
 - **An unresolved thread blocks approval.** Approve is 409
   `{"message": …, "error": "THREADS_UNRESOLVED"}`, naming each thread with its anchor and first
   line. The request's `approvalRequirements` and `approval-eligibility` show the live requirement
@@ -640,7 +640,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 
 `internal/dsl` and `internal/archetypes` (feature qits-3373): the phases of a release, the steps of
 each, and the memory each build step leases, with the ten archetypes rewritten in that form. A
-repository's own changes go in `.config/qits/release-steps.yml`. Nothing runs a plan yet
+repository's own changes go in `.config/qits/release-steps.yml`, which declares no checkout steps:
+they belong in the dependencies phase (qits-4387). Nothing runs a plan yet
 (qits-3376, qits-3377, qits-3379). `docs/release-dsl.md` describes the format.
 
 ## Automations
@@ -763,6 +764,13 @@ as steps of the request.
   newest release from the githost. Their message has Java's subject and body, but not the
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
+- **The generated API** (`openapigen`, qits-4859) applies to a Go repository with `internal/apigen`.
+  It runs `openapigen generate` with the qits-integrations-golib that `go.mod` names and commits
+  `internal/apigen/openapi.gen.go`, with no approval: the document is what a person reviews. A bump
+  of the library or a document changed without its code so leaves no stale code on a fold; what no
+  longer fits it does not compile. go-service's `build and test` then runs `openapigen check`, but
+  for the repositories in `internal/archetypes/openapigen-left-out.yml`, each named with a reason.
+  A repository leaves the list with its conversion.
 - **The memory limit** (qits-3831) needs no run step either. It applies to a fold that has a
   `.config/qits/deployments.yml`, of a request asked for it: `qits release-request regenerate --kind
   memory-limit` is the ask, stored in `release_automation_ask` (`V0048`), so every later fold of
@@ -913,9 +921,18 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   branch, reruns a request that carries one, and withdraws a request that carries no branch but
   those and main; every other write there is refused. `main` never counts as its own there, nor does
   a pattern that covers every branch. The delivery desk (`qits:desk` without a wider role) never
-  opens or joins; `qits:desk-admin` moves any source of its own project. Within the caller's own
+  opens or joins; it moves any source. Within the caller's own
   project, priority and withdraw check no branch. `internal/requests/rules.go` holds one rule per
   write, each naming its Java method.
+- **One delivery desk serves every project** (qits-5058): that of the project with the slug `qits`
+  (`internal/requests/platformdesk.go`). Its token carries `qits:desk`, no wider role and that
+  project's id as its `project` claim; the id is read for each request of a desk, and while it cannot
+  be read (no request or branch of `qits` is known, or the read fails) the desk is held to its own
+  project and approves nothing. It approves in every project what `front_desk.delivery.approves` of
+  `qits`'s own `.config/qits/project.yml` lists; without a readable list, nothing. What another
+  project's file says of its desk is ignored, and another project's desk approves, waives and
+  overrides nothing. Requirements keep the approvers they were read with for the fold: a list that
+  changes counts from the next fold on. Authors stay excluded where a requirement excludes them.
 
 ## Direct ingress (qits-3260)
 

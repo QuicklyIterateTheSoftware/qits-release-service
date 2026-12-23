@@ -144,8 +144,8 @@ type Overrides struct {
 	Source string
 	// Memory sets the memory of a build or publish step, in MB.
 	Memory map[StepRef]int
-	// Steps per phase. A step named like one of the archetype's replaces
-	// it; any other is added.
+	// Steps per phase, never Checkout's. A step named like one of the
+	// archetype's replaces it; any other is added.
 	Steps map[Phase][]Step
 }
 

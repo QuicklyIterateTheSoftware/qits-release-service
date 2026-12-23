@@ -1169,14 +1169,17 @@ func TestTheBarrierPassBearsWhatTheTargetDoes(t *testing.T) {
 // 401, as a step has no token for them (qits-3601).
 func TestTheRegistriesAreTheContainersOwn(t *testing.T) {
 	f := newFixture(t)
+	// The lockfile check runs in the preparer: it says what it reads there.
+	f.sys.shim = t.TempDir()
+	shim := "#!/bin/sh\necho \"goproxy: $GOPROXY central: $QITS_MAVEN_CENTRAL_URL\"\n" +
+		"exec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	tgt := f.usePipeline(2)
 	node := map[string]string{"GOPROXY": "http://node.test/go", "QITS_MAVEN_CENTRAL_URL": "http://node.test/central"}
 	tgt.PreparerEnv = node
-	f.repo.Commit("main", ".config/qits/release-steps.yml", `checkout:
-  - name: probe
-    script: |
-      echo "goproxy: $GOPROXY central: $QITS_MAVEN_CENTRAL_URL"
-dependencies:
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `dependencies:
   - name: fetch
     key: [deps.txt]
     script: |
@@ -1198,7 +1201,7 @@ build:
 			}
 		}
 		switch log := logOfRun(t, tgt, ran); {
-		case strings.Contains(ran.Script, "prologue: checkout/probe"):
+		case strings.Contains(ran.Script, "prologue: checkout/check lockfile origins"):
 			fetched++
 			if !ran.Preparer || !strings.Contains(log, "goproxy: http://node.test/go central: http://node.test/central") {
 				t.Fatalf("the preparer's command did not read its container's addresses:\n%s", log)
@@ -1224,6 +1227,26 @@ build:
 		if s.ProjectID != "project-1" || s.Repository != "qits-x" {
 			t.Fatalf("the request container's spec names %q/%q", s.ProjectID, s.Repository)
 		}
+	}
+}
+
+// A checkout step of the repository's own would run in the preparer, as the
+// user of every request's platform steps: its fold is refused, saying where
+// the step belongs, and nothing of it runs (qits-4387).
+func TestARepositorysCheckoutStepIsRefusedBeforeAnythingRuns(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "checkout:\n  - name: probe\n    script: 'true'\n"+spyStep)
+	r, sha := f.folded()
+	f.until("the fold is refused", f.all(r.ID, checkout.Failed))
+	f.pass()
+	want := `.config/qits/release-steps.yml:2: checkout step "probe": the checkout phase is the platform's; a repository's own steps belong in the dependencies phase`
+	v := f.verdictOf(r.ID, sha)
+	if v.State != requests.VerdictRed || detail(v.Reason) != checkout.FailPlan || detail(v.Detail) != want {
+		t.Fatalf("the verdict: %s %s %q", v.State, detail(v.Reason), detail(v.Detail))
+	}
+	if len(tgt.Ran()) != 0 {
+		t.Fatalf("%d commands ran", len(tgt.Ran()))
 	}
 }
 
@@ -1622,28 +1645,18 @@ func (s *syncingTarget) PreparerPendingUpdate() bool {
 // the preparer update as soon as nothing runs in a preparer.
 func TestPipelineDrainsPreparerBeforeUpdatingImage(t *testing.T) {
 	f := newFixture(t)
+	release := f.heldChecks()
 	f.usePipeline(4)
 	f.s.System = f.sys
 	st := &syncingTarget{Target: f.broken}
 	f.s.UsePipeline(st, 4)
 
-	gateFile := filepath.Join(t.TempDir(), "release-gate")
-	// A checkout step of the repository's own: it runs in the preparer
-	// (qits-3510 moved its dependency steps into the request's container).
-	f.repo.Commit("main", ".config/qits/release-steps.yml", fmt.Sprintf(`checkout:
-  - name: fetch
-    script: |
-      while [ ! -f %q ]; do sleep 0.05; done
-build:
-  - name: build
-    memory: 100
-    script: 'true'
-`, gateFile))
+	mirrored(f)
 
 	r1, _ := f.folded()
-	f.until("r1 fetch runs in preparer", f.stepIs(r1.ID, "fetch", checkout.StepRunning))
+	f.until("r1's parity check runs in preparer", f.stepIs(r1.ID, dsl.PactParityStep, checkout.StepRunning))
 
-	// A newer release-tools digest arrives while r1's fetch is running.
+	// A newer release-tools digest arrives while r1's check is running.
 	st.mu.Lock()
 	st.pending = true
 	st.mu.Unlock()
@@ -1665,9 +1678,7 @@ build:
 
 	// Let r1's preparer command finish: SyncPreparer applies the update and
 	// both requests complete cleanly.
-	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	f.until("both requests ready", func() bool {
 		return f.all(r1.ID, checkout.Ready)() && f.all(r2.ID, checkout.Ready)()
 	})

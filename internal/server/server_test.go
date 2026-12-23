@@ -192,3 +192,53 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 		t.Errorf("%d write routes, want 21", n)
 	}
 }
+
+// The delivery desk of the project with the slug qits writes in every project
+// (qits-5058); while that project cannot be told, and for every other caller
+// of it, nothing opens.
+func TestThePlatformsDeskWritesInEveryProject(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	open := func(repo string) string {
+		env.Githost.Push(repo, "ticket/x-1")
+		a, err := env.Deps.Requests.Open(context.Background(), repo, "ticket/x-1", "", requests.Caller{Principal: "t", Roles: []string{"qits:system"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Request.ID
+	}
+	token := func(project, kind string, roles ...string) string {
+		return env.Idp.MintWith(t, map[string]any{"project": project, "context_kind": kind}, roles...)
+	}
+	desk := token("p1", "desk-delivery", "qits:agent", "qits:desk", "qits:desk-admin")
+	withdraw := func(id, bearer string) int {
+		req, _ := http.NewRequest(http.MethodPost, env.URL+"/release/api/repositories/n1/release-requests/"+id+"/withdraw", strings.NewReader(`{"reason":"r"}`))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	id := open("n1")
+	if got := withdraw(id, desk); got != http.StatusForbidden {
+		t.Fatalf("a desk of a platform project nobody can tell: %d", got)
+	}
+	open("r1")
+	for who, bearer := range map[string]string{
+		"an agent of qits":       token("p1", "workspace", "qits:agent"),
+		"a desk session of qits": token("p1", "desk-session", "qits:agent"),
+		"another project's desk": token("p3", "desk-delivery", "qits:agent", "qits:desk", "qits:desk-admin"),
+		"a desk of no project":   env.Idp.MintWith(t, map[string]any{"context_kind": "desk-delivery"}, "qits:agent", "qits:desk"),
+	} {
+		if got := withdraw(id, bearer); got != http.StatusForbidden {
+			t.Errorf("%s: %d", who, got)
+		}
+	}
+	if got := withdraw(id, desk); got != http.StatusOK {
+		t.Errorf("the platform's desk: %d", got)
+	}
+}

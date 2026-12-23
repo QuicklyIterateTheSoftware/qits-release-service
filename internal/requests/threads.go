@@ -294,8 +294,8 @@ func (s *Service) EditComment(ctx context.Context, repoID, ref, threadID, commen
 	return commentView(cm, true), nil
 }
 
-// SetResolved resolves a thread or opens it again: a person, the delivery
-// desk of the request's project, or the thread's starter; anyone else is
+// SetResolved resolves a thread or opens it again: a person, the platform's
+// delivery desk, or the thread's starter; anyone else is
 // 403. The gates of the request's fold are read again at once, as after a
 // decision.
 func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string, asked *bool, c Caller) (ThreadView, error) {
@@ -314,8 +314,8 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 	if err != nil {
 		return ThreadView{}, err
 	}
-	if !c.mayResolve(r, t) {
-		return ThreadView{}, refuse(http.StatusForbidden, "Only a person, the delivery desk of the request's project or the thread's starter (%s) "+
+	if !c.mayResolve(t) {
+		return ThreadView{}, refuse(http.StatusForbidden, "Only a person, the platform's delivery desk or the thread's starter (%s) "+
 			"resolves review thread %s.", t.StartedBy, t.ID)
 	}
 	var box outbox
@@ -347,12 +347,12 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 	return s.thread(ctx, t.ID, c.Principal)
 }
 
-// mayResolve: a person, the request's own desk, or the starter.
-func (c Caller) mayResolve(r store.ReleaseRequest, t store.ReleaseThread) bool {
+// mayResolve: a person, the platform's delivery desk, or the starter.
+func (c Caller) mayResolve(t store.ReleaseThread) bool {
 	if c.person() {
 		return true
 	}
-	if desk := c.deskOf(); desk != "" && ownProject(r, desk) {
+	if c.approvingDesk() {
 		return true
 	}
 	return c.Principal != "" && c.Principal == t.StartedBy
@@ -882,7 +882,7 @@ func threadsEligibility(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	}
 	e.UnresolvedThreads = lines
 	for _, t := range open {
-		if !c.mayResolve(r, t) {
+		if !c.mayResolve(t) {
 			return nil
 		}
 	}

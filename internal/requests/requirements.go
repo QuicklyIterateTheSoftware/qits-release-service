@@ -97,15 +97,15 @@ func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []
 }
 
 // readRequirements reads the requirements of r's fold at sha from the
-// githost: the repository's settings at main, the project wrapper's
-// front_desk.delivery.approves (when delivery is enabled), and what the fold
+// githost: the repository's settings at main, the platform's own wrapper's
+// front_desk.delivery.approves (when delivery is enabled there), and what the fold
 // changes against what it was folded onto.
 func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, sha string) ([]Requirement, error) {
 	projectRepos, reposErr := s.Githost.ProjectRepositories(ctx, r.ProjectID)
 	if reposErr != nil {
-		s.log().Warn("the project's repositories could not be read; desk approval policy is not read", "project", r.ProjectID, "error", reposErr)
+		s.log().Warn("the project's repositories could not be read", "project", r.ProjectID, "error", reposErr)
 	}
-	deskApproves := s.deskApprovesOf(ctx, projectRepos)
+	deskApproves := s.deskApprovesOf(ctx)
 
 	var reqs []Requirement
 	manual, err := s.manualReview(ctx, r)
@@ -194,12 +194,20 @@ func admitDesk(admits []string, allow bool) []string {
 	return admits
 }
 
-// deskApprovesOf reads front_desk.delivery.approves from the project wrapper's
-// .config/qits/project.yml when front_desk.delivery.enabled is true (matching
-// Java ProjectConfig.DeliverySettings). Missing, disabled, or unreadable
-// config returns an empty set (fail closed: person-only).
-func (s *Service) deskApprovesOf(ctx context.Context, projectRepos []githost.Repository) map[string]bool {
+// deskApprovesOf reads front_desk.delivery.approves from the
+// .config/qits/project.yml of the platform's own project (PlatformProject)
+// when front_desk.delivery.enabled is true there (matching Java
+// ProjectConfig.DeliverySettings). It holds for every project's requests; what
+// another project's file says of its own desk counts for nothing (qits-5058).
+// Missing, disabled, or unreadable config returns an empty set (fail closed:
+// person-only).
+func (s *Service) deskApprovesOf(ctx context.Context) map[string]bool {
 	out := map[string]bool{}
+	projectRepos, err := s.Githost.ProjectRepositories(ctx, PlatformProject)
+	if err != nil {
+		s.log().Warn("the platform's repositories could not be read; desk approval policy is not read", "project", PlatformProject, "error", err)
+		return out
+	}
 	var wrapper *githost.Repository
 	for i := range projectRepos {
 		if projectRepos[i].Archetype != nil && *projectRepos[i].Archetype == "PROJECT" {
@@ -213,7 +221,7 @@ func (s *Service) deskApprovesOf(ctx context.Context, projectRepos []githost.Rep
 	content, err := s.Githost.File(ctx, wrapper.ID, wrapper.Main(), projectSettings)
 	if err != nil {
 		if !errors.Is(err, githost.ErrNotFound) {
-			s.log().Warn("the project's config could not be read; desk approval policy is not read", "repository", wrapper.ID, "error", err)
+			s.log().Warn("the platform's project config could not be read; desk approval policy is not read", "repository", wrapper.ID, "error", err)
 		}
 		return out
 	}
@@ -226,7 +234,7 @@ func (s *Service) deskApprovesOf(ctx context.Context, projectRepos []githost.Rep
 		} `yaml:"front_desk"`
 	}
 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
-		s.log().Warn("the project's config does not parse; desk approval policy is not read", "repository", wrapper.ID, "error", err)
+		s.log().Warn("the platform's project config does not parse; desk approval policy is not read", "repository", wrapper.ID, "error", err)
 		return out
 	}
 	if !doc.FrontDesk.Delivery.Enabled {

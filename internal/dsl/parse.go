@@ -279,6 +279,10 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 	switch {
 	case s.Name == "":
 		return s, errAt(source, n, "%s: a step needs a name", phase)
+	case override && phase == Checkout:
+		// It would run in the standing preparer, as the user of every
+		// request's platform steps (qits-4387).
+		return s, errAt(source, n, "%s: the checkout phase is the platform's; a repository's own steps belong in the dependencies phase", where)
 	case strings.TrimSpace(s.Script) == "":
 		return s, errAt(source, n, "%s needs a script", where)
 	case s.Before != "" && s.After != "":

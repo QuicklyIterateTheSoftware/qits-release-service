@@ -128,7 +128,7 @@ func (c Caller) admit(r rule, projectID, branch string, sources ...string) error
 	}
 	if r.deskAdminByProject && c.has(roleDeskAdmin) {
 		if c.desk() && !c.coversProject(projectID) {
-			return refuse(http.StatusForbidden, "The delivery desk may act only in its own project, and this belongs to another.")
+			return refuse(http.StatusForbidden, "This delivery desk may act only in its own project, and this belongs to another.")
 		}
 		return nil
 	}
@@ -201,9 +201,10 @@ func (c Caller) desk() bool { return c.has(roleDesk) && !c.wider() }
 // coversProject: the token's project claim is this project or "*" (Java
 // AgentAccess.coversProject, through MachineIdentity.claimMatches). As in
 // Java, "*" counts for any caller kind; only the idp's service clients
-// (qits:system) are minted it, and a commission may never state it.
+// (qits:system) are minted it, and a commission may never state it. The
+// platform's delivery desk covers every project (qits-5058, no Java).
 func (c Caller) coversProject(projectID string) bool {
-	return projectID != "" && (c.Project == anyProject || c.Project == projectID)
+	return projectID != "" && (c.Project == anyProject || c.Project == projectID || c.platformDesk())
 }
 
 // coversBranch: an exact refs/heads/<branch>, or a pattern whose only star

@@ -132,7 +132,7 @@ func repoNames(r store.ReleaseRequest) []string {
 // Override lifts the upstream-in-flight gate of request ref for one
 // upstream request (POST …/upstream-overrides; Java
 // ReleaseRequestController.java:1133-1215 and ReleaseRequests.java:3284-3350).
-// A person or the request's project's delivery desk may (Java
+// A person or the platform's delivery desk may (Java
 // PersonCheck.requireAdminOrDesk, PC:122-150).
 func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string, note *string, c Caller) (View, error) {
 	q := s.queries()
@@ -140,13 +140,9 @@ func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string,
 	if err != nil {
 		return View{}, err
 	}
-	desk := c.deskOf()
-	if !c.person() && desk == "" {
-		return View{}, refuse(http.StatusForbidden, "Only a person or the project's delivery desk may make this decision, verified here: "+
+	if !c.person() && !c.approvingDesk() {
+		return View{}, refuse(http.StatusForbidden, "Only a person or the platform's delivery desk may make this decision, verified here: "+
 			"a person's own sign-in, or the delivery desk's token.")
-	}
-	if !c.person() && !ownProject(r, desk) {
-		return View{}, refuse(http.StatusForbidden, "The delivery desk of project %s decides only in its own project, and this belongs to project %s.", desk, r.ProjectID)
 	}
 	upstreamRef = strings.TrimSpace(upstreamRef)
 	if upstreamRef == "" {

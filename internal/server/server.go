@@ -43,5 +43,24 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		}
 		maps.Copy(handlers, api.SigningKeyHandlers(d.SigningKeys, d.Log))
 	}
-	api.Register(mux, d.Auth, handlers, tables...)
+	api.Register(mux, desks{d.Auth, d}, handlers, tables...)
+}
+
+// desks is the guard that also tells, behind the role check, which project is
+// the platform's own, so that its delivery desk is known (qits-5058).
+type desks struct {
+	app.Guard
+	d *app.Deps
+}
+
+func (g desks) Middleware(roles ...string) func(http.Handler) http.Handler {
+	checked := g.Guard.Middleware(roles...)
+	return func(next http.Handler) http.Handler {
+		return checked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if g.d.Requests != nil {
+				r = r.WithContext(g.d.Requests.WithPlatformProject(r.Context()))
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
 }

@@ -26,7 +26,7 @@ var (
 	wsOther = requests.Caller{Principal: "tok-workspace-agent-2", Subject: "tok-workspace-agent-2",
 		Roles: []string{"qits:agent", "clients/tok-workspace-agent-2"}, Project: "p1", ContextKind: "workspace"}
 	deskP2 = requests.Caller{Principal: "desk-p2", Subject: "desk-p2", Roles: []string{"qits:agent", "qits:desk"},
-		Project: "p2", ContextKind: "desk-delivery"}
+		Project: "p2", PlatformProject: "p1", ContextKind: "desk-delivery"}
 )
 
 func commented(env *testkit.Env) []events.ThreadCommented {

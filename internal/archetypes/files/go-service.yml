@@ -201,6 +201,31 @@ build:
         fi
       done
 
+      # The HTTP API is the generated code of docs/openapi.yml, and nothing beside it (qits-4859).
+      # The list of the repositories left out is read before anything of the library runs: what it
+      # names may pin a version without openapigen.
+      left_out=$(mktemp)
+      cat > "$left_out" <<'QITS_LEFT_OUT'
+      @openapigen-left-out@
+      QITS_LEFT_OUT
+      openapigen=${QITS_GO_MODULE_PREFIX:-qits.${QITS_DOMAIN:-}}/qits-integrations-golib/openapigen
+      if reason=$(grep -- "^$repo: " "$left_out"); then
+        echo "openapigen: not checked: $reason"
+      elif [ ! -f go.mod ]; then
+        echo "openapigen: no root go.mod, nothing to check"
+      elif ! found=$(go list -deps "$openapigen" 2>&1); then
+        if [ -f docs/openapi.yml ]; then
+          printf '%s\n' "$found" >&2
+          echo "openapigen: docs/openapi.yml needs the openapigen of qits-integrations-golib, and" \
+            "go.mod does not give it (qits-4859)" >&2
+          status=1
+        else
+          echo "openapigen: no docs/openapi.yml, and go.mod has no openapigen: nothing to check"
+        fi
+      elif ! go run "$openapigen" check -left-out "$left_out"; then
+        status=1
+      fi
+
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root

@@ -22,7 +22,8 @@ import (
 //
 // Where this differs from Java, it is stricter:
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
-//   - The delivery desk is admitted where the project wrapper's .config/qits/project.yml
+//   - The platform's delivery desk is admitted, in every project, where the .config/qits/project.yml
+//     of the platform's own project
 //     enables front_desk.delivery and lists the requirement in approves (matching Java
 //     ProjectConfig.DeliverySettings). A desk's decline is always 403.
 
@@ -62,10 +63,6 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	r, err := resolve(ctx, q, repoID, ref)
 	if err != nil {
 		return View{}, err
-	}
-	if desk := c.deskOf(); desk != "" && !ownProject(r, desk) {
-		return View{}, refuse(http.StatusForbidden, "The delivery desk of project %s decides only its own project's requests, "+
-			"and release request %s belongs to project %s.", desk, r.QualifiedID, r.ProjectID)
 	}
 	if err := c.admit(ruleDecide, r.ProjectID, ""); err != nil {
 		return View{}, err
@@ -141,7 +138,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 				admitted = append(admitted, req)
 			}
 		}
-		if decision == DecisionDeclined && c.deskOf() != "" {
+		if decision == DecisionDeclined && c.approvingDesk() {
 			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
 		}
 		if len(admitted) == 0 {
@@ -279,7 +276,7 @@ func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Calle
 	}
 	e.Viewer = ptr(a.name)
 	e.HeldRoles = a.relative(r)
-	if desk := c.deskOf(); desk != "" && !ownProject(r, desk) || r.MergedSha == nil {
+	if r.MergedSha == nil {
 		return e, nil
 	}
 	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: r.ID, Sha: *r.MergedSha})

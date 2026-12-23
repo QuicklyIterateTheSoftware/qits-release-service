@@ -840,6 +840,8 @@ func (f facts) applies(k Kind) bool {
 		_, pom := f.files["pom.xml"]
 		_, pkg := f.files["package.json"]
 		return slices.Contains(f.tree, "go.mod") && !pom && !pkg && f.pacts
+	case "openapigen":
+		return slices.Contains(f.tree, "go.mod") && slices.ContainsFunc(f.tree, func(p string) bool { return strings.HasPrefix(p, generatedAPI) })
 	}
 	return false
 }
@@ -862,6 +864,7 @@ func (f facts) why(k Kind) string {
 		"golden-recordings-maven": "no root pom.xml, or no pinned golden masters (contracts.pacts)",
 		"golden-recordings-npm":   "no root package.json without a pom.xml, or no pinned golden masters (contracts.pacts)",
 		"pacts-go":                "no root go.mod without a pom.xml or package.json, or no pinned golden masters (contracts.pacts)",
+		"openapigen":              "no root go.mod, or no internal/apigen",
 	}[k.Name]
 }
 

@@ -33,6 +33,10 @@ up again.
 The steps of a phase run one after another, in order. A failed step stops its phase; only a step
 marked `always` (the platform's report step) still runs.
 
+A repository declares no checkout steps (qits-4387): they would run in the standing preparer, as the
+user of the platform's steps of every other request. A `release-steps.yml` with one is refused at
+planning, naming the file and the step. A repository's own steps belong in the dependencies phase.
+
 ## Steps
 
 ```yaml
@@ -42,7 +46,7 @@ defaults:                      # optional
   user: build
   timeout: 1800                # seconds
 memory-probe: true             # an archetype only, optional: the memory probe (qits-4007)
-checkout:     [ <step>, … ]
+checkout:     [ <step>, … ]    # an archetype only
 dependencies: [ <step>, … ]
 build:        [ <step>, … ]
 publish:      [ <step>, … ]
@@ -187,7 +191,7 @@ address the checkout clones from.
 - The address must be `https://host[:port]/…`. Missing, not https, or with a user, a query or other
   bytes in the host, the step stops before its script.
 - Only the steps whose git reaches the githost get the helper: every checkout step (the platform's
-  checkout, its `submodule <path>` steps, a repository's own checkout steps, and `check migration
+  checkout, its `submodule <path>` steps, an archetype's checkout steps, and `check migration
   versions`, which fetches main). Dependency, build and publish steps get none: they fetch from
   GOPROXY and the registries, and their only git calls are local (the Go SBOM's `file://` clone).
   The release's worktree is moved by the platform's checkout step too (`move to the release
@@ -202,7 +206,7 @@ the submodule's repository in its `repository` claim, not the request's, so it r
 repository and no other. Each is a token of the step's own: qits-release commissions it at qits-idp for the step's lease
 (the request's project and its githost repository id as claims (`project`, `repository`), and `expiresIn` 30 minutes for the queue, the start limit three times, the step's timeout and a minute; a lease still queued, or first granted, with less left than the start limit, the timeout and a minute is ended and asked for again with a new token, which is no failure) and deletes it when the lease
 ends. A token whose delete failed, or that no step holds, is deleted by a later pass. Every other
-step, a repository's own checkout steps included, gets no token.
+step, an archetype's checkout steps included, gets no token.
 
 **Which kind** (qits-3509). `checkout` and each `submodule <path>` step only fetch from the githost,
 so their token is context kind `repo-read`: its one role is `qits:git:read`, it carries exactly the

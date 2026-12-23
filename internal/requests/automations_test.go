@@ -355,12 +355,12 @@ func TestRegenerateAsksForAMemoryLimit(t *testing.T) {
 	}
 }
 
-// A person or the project's desk waives a failed or pending gate at the
+// A person or the platform's desk waives a failed or pending gate at the
 // fold it names.
 func TestWaive(t *testing.T) {
 	s, q, v, _ := stored(t)
 	sha := *v.MergedSha
-	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", agent)), http.StatusForbidden, "person or the project's delivery desk")
+	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", agent)), http.StatusForbidden, "person or the platform's delivery desk")
 	refusal(t, ignore(s.Waive(ctx, repo, v.ID, "", "r", alice)), http.StatusBadRequest, "foldSha")
 	refusal(t, ignore(s.Waive(ctx, repo, v.ID, strings.Repeat("a", 40), "r", alice)), http.StatusConflict, "re-read it")
 	decided(t, q, v, map[string]string{"cli-tapes": "FRESH"})
