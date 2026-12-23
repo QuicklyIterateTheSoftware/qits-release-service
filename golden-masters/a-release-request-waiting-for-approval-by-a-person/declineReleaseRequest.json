@@ -184,7 +184,7 @@
       ]
     },
     "queue": {
-      "group": "WAITING",
+      "group": "STOPPED",
       "position": null,
       "reason": "Rejected: Declined by a-person: The migration drops a column still read.",
       "predictedStartAt": null,

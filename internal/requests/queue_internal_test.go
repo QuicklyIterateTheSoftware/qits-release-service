@@ -71,6 +71,42 @@ func TestPlaceOf(t *testing.T) {
 	}
 }
 
+// A request that waits for a push is STOPPED, although its build steps are
+// still queued, and says why itself (qits-4976: qprgs-rr-142 read as waiting
+// for its turn).
+func TestAStoppedRequestDoesNotWait(t *testing.T) {
+	row := queue.Row{Step: store.ReleaseStepRun{ID: 7, Phase: "build", Step: "test", State: "QUEUED"}}
+	waiting := queue.Summary{Place: queue.Place{Group: queue.Waiting, Reason: ptr("build/test: Waits for its turn in the pipeline.")}, Step: &row}
+	rejected := View{State: Rejected, Detail: ptr("An automation failed.")}
+	if p := placeOf(rejected, queue.Facts{}, waiting, true); p.Group != queue.Stopped || *p.Reason != "Rejected: An automation failed." {
+		t.Errorf("rejected: %+v", p)
+	}
+	if p := placementOf(rejected, queue.Facts{}, waiting, true); p.Step != nil || *p.Wait != queue.WaitPush || *p.Detail != "Rejected: An automation failed." {
+		t.Errorf("rejected: %+v", p)
+	}
+	if p := placeOf(rejected, queue.Facts{}, queue.Summary{}, false); p.Group != queue.Stopped {
+		t.Errorf("no live step: %+v", p)
+	}
+	next := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(1)}, Step: &row}
+	if p := placeOf(rejected, queue.Facts{}, next, true); p.Group != queue.Next {
+		t.Errorf("a step asks for its lease: %+v", p)
+	}
+	if p := placeOf(View{State: Failed, Retryable: true}, queue.Facts{}, queue.Summary{}, false); p.Group != queue.Waiting {
+		t.Errorf("tried again: %+v", p)
+	}
+}
+
+// The QA phase of a fold whose automations failed is FAILED: no build follows.
+func TestQAFailsWithItsAutomations(t *testing.T) {
+	r := store.ReleaseRequest{MergedSha: ptr("abc")}
+	for state, want := range map[string]string{GateFailed: PipelineFailed, GatePending: PipelinePending} {
+		v := &View{QualityGates: []QualityGateView{{Kind: KindAutomations, State: state, Detail: ptr("why")}}}
+		if p := qaPhase(r, v, nil); p.State != want || *p.Detail != "why" {
+			t.Errorf("%s: %+v", state, p)
+		}
+	}
+}
+
 func TestWaitReason(t *testing.T) {
 	red := &VerdictView{State: VerdictRed, Reason: ptr("MEMORY")}
 	for _, c := range []struct {

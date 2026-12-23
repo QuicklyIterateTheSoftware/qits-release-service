@@ -11,7 +11,8 @@ import (
 )
 
 // breaker is how many automation-only folds from the same inputs stop the
-// kinds: they do not converge (Java's breaker).
+// kinds: they do not converge (Java's breaker). Kinds that each committed
+// once are no circle, however many they are (qits-4976).
 const breaker = 3
 
 // upstreamBreaker is how many automation-only folds in a row stop the kinds
@@ -133,7 +134,7 @@ func convergenceAt(ctx context.Context, q *store.Queries, requestID, sha string,
 // stops says why kind k is not run at the fold, or "" when it may run.
 func (c convergence) stops(k Kind) string {
 	switch {
-	case c.count >= breaker && !c.asked:
+	case c.count >= breaker && c.repeats() && !c.asked:
 		detail := fmt.Sprintf("not converging after %d commits from the same inputs: %s", c.count, c.wrote())
 		if !slices.ContainsFunc(c.commits, func(a store.ReleaseAutomation) bool { return a.Kind == k.Name }) {
 			detail += "; " + k.Label + " itself changed nothing"
@@ -147,6 +148,20 @@ func (c convergence) stops(k Kind) string {
 		return detail + "; run it again once they are quiet"
 	}
 	return ""
+}
+
+// repeats says whether a kind's output was taken in more than once. Only then
+// do the kinds go in a circle: without it, each one owed a run may still have
+// its first.
+func (c convergence) repeats() bool {
+	seen := map[string]bool{}
+	for _, a := range c.commits {
+		if seen[a.Kind] {
+			return true
+		}
+		seen[a.Kind] = true
+	}
+	return false
 }
 
 // wrote names each kind whose output the counted folds took in, how often,

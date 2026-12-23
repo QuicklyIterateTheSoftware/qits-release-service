@@ -311,7 +311,7 @@ roles.
   parity (provider, operationId, madeBy) can be acted on from the parity view, once per entry and
   kind (`release_parity_action`): a second call answers the first one's action, and a call while
   one is pending is refused for two minutes.
-  - `POST …/parity/tickets` with `kind` `add` or `remove` files a TICKET through qits-projects
+  - `POST …/parity/tickets` with `kind` `add` or `remove` files a qits-4976 through qits-projects
     (`createWork`, the service's own bearer). `add` asks for the operation in the app that lacks it,
     `remove` for it to be dropped from the app that makes it. Its description names the commit and
     ticket that introduced the interaction. Every person and agent may file one.
@@ -576,7 +576,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   - `FINISHED`: it ended.
 - **A request** is `RUNNING` when one of its steps runs, `NEXT` (numbered by its first waiting
   lease) when one waits for its lease, `WAITING` with a reason from its state and gates when it has
-  no live step (queued behind another, approval, a failed build, a conflict, its release), and
+  no live step (queued behind another, approval, its release), `STOPPED` with its state's reason when
+  it does not move by itself, whatever steps it still has queued (qits-4976), and
   `FINISHED` once it ended. Every request answer carries this as `queue`, and the request lists
   answer in that order: running, next, waiting (those with live steps first, then the oldest), then
   ended, newest first.
@@ -660,7 +661,8 @@ as steps of the request.
   `.baselines/`) until this platform has published a release of it (qits-4843).
   The derived kinds wait for the source kinds.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
-  same inputs fail the kinds that are still owed a run. A fold that took in a bump to a new upstream
+  same inputs fail the kinds that are still owed a run, once one kind's output was folded more than
+  once: kinds that each committed once are no circle (qits-4976). A fold that took in a bump to a new upstream
   release (a dependency not moved before in the row, or moved past every version it had) is the
   first of a new three; a downgrade or a flip back to an earlier version is not (qits-4721). That is
   read from the list the folded commit was made with (`release_automation.changes` of the row whose

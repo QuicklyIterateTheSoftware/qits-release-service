@@ -130,6 +130,28 @@ func TestACircleAfterABumpNamesWhatChanged(t *testing.T) {
 	}
 }
 
+// qprgs-rr-142 (qits-4976): the bump, the entity diagram and the entity exposure
+// each committed once. That is no circle, so the pacts still get their run. The
+// first kind that commits again makes it one.
+func TestKindsThatEachCommitOnceConverge(t *testing.T) {
+	before := onboarding("v0.20261222.105723")
+	before["docs/database/onboarding.md"] = diagramMarker + " -->"
+	w := bumpWorld(t, before, golibTo("v0.20261222.110600"))
+	w.pass()
+	files := onboarding("v0.20261222.110600")
+	files["docs/database/onboarding.md"] = diagramMarker + " -->"
+	w.foldOutput(sha1Fold, "dependency-bump", foldAt(1), files, "go.mod", "go.sum")
+	w.foldOutput(foldAt(1), "entity-diagram", foldAt(2), files, "docs/database/onboarding.md")
+	w.foldOutput(foldAt(2), "entity-exposure", foldAt(3), files, exposed)
+	if got := w.states(foldAt(3)); got["pacts-go"] == Failed || got["entity-exposure"] == Failed {
+		t.Fatalf("%v: %s", got, *w.row(foldAt(3), "pacts-go").Detail)
+	}
+	w.foldOutput(foldAt(3), "entity-exposure", foldAt(4), files, exposed)
+	if got := w.states(foldAt(4)); got["pacts-go"] != Failed {
+		t.Fatalf("a circle goes on: %v", got)
+	}
+}
+
 // A bump that flips between two versions, or goes back to an older one, is
 // a circle and no new release, although every ask is another list.
 func TestAFlippingBumpTripsTheBreaker(t *testing.T) {

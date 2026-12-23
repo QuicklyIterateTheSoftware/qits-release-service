@@ -157,6 +157,9 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 		switch {
 		case autoGate != nil && autoGate.State != GatePassed:
 			phase.Detail = autoGate.Detail
+			if autoGate.State == GateFailed { // no build follows (qits-4976)
+				phase.State = PipelineFailed
+			}
 		case upGate != nil && upGate.State == GatePending:
 			phase.Detail = upGate.Detail
 		case ciGate != nil:

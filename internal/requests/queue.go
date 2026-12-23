@@ -95,6 +95,9 @@ func placeOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Place {
 	if live && sum.Group == queue.Running {
 		return sum.Place
 	}
+	if stopped(v, sum, live) {
+		return queue.Place{Group: queue.Stopped, Reason: ptr(waitReason(v))}
+	}
 	if p, ok := queue.ImageBuildPlace(factsForView(v, f)); ok {
 		return p
 	}
@@ -102,6 +105,15 @@ func placeOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Place {
 		return sum.Place
 	}
 	return queue.Place{Group: queue.Waiting, Reason: ptr(waitReason(v))}
+}
+
+// stopped says that the request does not move by itself (qits-4976): its
+// state is one that waits for a push, a rerun or an approval, and none of its
+// steps runs or asks for its lease. A failed release that is tried again
+// waits for that.
+func stopped(v View, sum queue.Summary, live bool) bool {
+	return slices.Contains(queue.StoppedRequestStates, v.State) && !(v.State == Failed && v.Retryable) &&
+		!(live && (sum.Group == queue.Running || sum.Group == queue.Next))
 }
 
 // waitReason says what an open request with no live step waits for.
@@ -198,6 +210,9 @@ func waitOf(v View) queue.Wait {
 func placementOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Placement {
 	if !slices.Contains(ListedOpenStates, v.State) {
 		return queue.Ended()
+	}
+	if stopped(v, sum, live) { // its queued steps wait for nothing
+		live = false
 	}
 	return queue.PlacementOf(factsForView(v, f), sum, live, waitOf(v))
 }
