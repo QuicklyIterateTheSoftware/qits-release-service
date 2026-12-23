@@ -345,11 +345,44 @@ func TestABlockingRequestIsAdmittedFirst(t *testing.T) {
 	}
 }
 
+// ranInOrder passes until the target was given as many compile and test
+// commands as want names ("<request id> <step>"), and fails as soon as one
+// of them is not the wanted one. It reads the order the target was given
+// them in: a step's StartedAt is the test's clock, which stands still.
+func (f *fixture) ranInOrder(want ...string) {
+	f.t.Helper()
+	ids := map[string]string{}
+	for i := 1; i <= f.n; i++ {
+		id := fmt.Sprintf("req-%d", i)
+		ids[f.view(id).Volume.WorkKey] = id
+	}
+	f.until(fmt.Sprintf("the steps run in the order %v", want), func() bool {
+		var got []string
+		for _, ran := range f.tgt.Ran() {
+			for _, step := range []string{"compile", "test"} {
+				if strings.Contains(ran.Script, ": run "+step) {
+					got = append(got, ids[ran.WorkKey]+" "+step)
+				}
+			}
+		}
+		if n := min(len(got), len(want)); !slices.Equal(got[:n], want[:n]) || len(got) > len(want) {
+			f.t.Fatalf("the steps ran in the order %v, not %v", got, want)
+		}
+		return len(got) == len(want)
+	})
+}
+
 // Three LOWEST requests on 10000 MB, with 6000 MB steps; the first runs
 // its compile. A BLOCKING one opens: that compile is not stopped, but the
 // LOWEST ones keep nothing back from it, so its steps run before the
 // LOWEST ones' later steps. A priority change re-ranks the work already
 // asked for (qits-3950).
+//
+// The first compile runs until the test opens its gate, so every other
+// request asks for its memory while it runs, however fast the machine is
+// (qits-4795: with a compile of 0.5 s, a fast machine had the BLOCKING one
+// ask in time and a slow one did not, and the test only ended on the slow
+// one).
 func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(4)
@@ -359,42 +392,52 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 	// The fake keeps max(peak, KeepMB) for every live container, where
 	// qits-system keeps only for a run that asks to grow: a container idle
 	// at the floor keeps nothing there. Its request's container ends at a
-	// short idle cap here (qits-4250), as it ended at the old idle end.
+	// short idle cap here (qits-4250), as it ended at the old idle end: so
+	// the clock moves past the cap each time a request is ready, or what
+	// that request keeps holds the next one up for good.
 	f.s.IdleCap = 2 * time.Minute
+	gate := filepath.Join(t.TempDir(), "go")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
-		"  - name: compile\n    memory: 6000\n    script: 'sleep 0.5'\n"+
-		"  - name: test\n    memory: 6000\n    script: 'sleep 0.3'\n")
-	var lowest []string
-	for range 3 {
-		lowest = append(lowest, f.opened("LOWEST"))
-	}
-	f.until("the first LOWEST one runs a step", f.stepIs(lowest[0], "compile", checkout.StepRunning))
-	blocking := f.opened("BLOCKING")
-	f.until("the BLOCKING one is ready", f.all(blocking, checkout.Ready))
-	// The compile that ran was never stopped.
-	if s := f.step(lowest[0], checkout.KindFold, "compile"); s.Attempt != 1 || s.State != checkout.StepSucceeded {
-		t.Fatalf("the started step was stopped: %+v", s)
-	}
-	// No LOWEST step started after the BLOCKING one's first one.
-	first := f.step(blocking, checkout.KindFold, "compile").StartedAt
-	for _, id := range lowest {
-		for _, name := range []string{"compile", "test"} {
-			s := f.step(id, checkout.KindFold, name)
-			if s.StartedAt != nil && s.StartedAt.After(*first) && !s.StartedAt.After(*f.step(blocking, checkout.KindFold, "test").StartedAt) {
-				t.Fatalf("%s of %s ran between the BLOCKING one's steps: %+v", name, id, s)
-			}
+		"  - name: compile\n    memory: 6000\n    script: ': run compile; while [ ! -f "+gate+" ]; do sleep 0.05; done'\n"+
+		"  - name: test\n    memory: 6000\n    script: ': run test'\n")
+	// asks says whether request id's compile waits for its 6000 MB.
+	asks := func(id string) func() bool {
+		return func() bool {
+			return f.stepIs(id, "compile", checkout.StepLeased)() &&
+				strings.Contains(detail(f.step(id, checkout.KindFold, "compile").Detail), "waits for 6000 MB")
 		}
 	}
-	c.add(3 * time.Minute)
-	// The third LOWEST one moves to HIGHER: it goes before the second.
-	f.setPriority(lowest[2], "HIGHER")
-	key := f.view(lowest[2]).Volume.WorkKey
+	// The first one runs before the others open: opened at once, another's
+	// compile could take the memory first.
+	first := f.opened("LOWEST")
+	f.until("the first LOWEST one runs a step", f.stepIs(first, "compile", checkout.StepRunning))
+	second := f.opened("LOWEST")
+	f.until("the second LOWEST one asks for its compile", asks(second))
+	third := f.opened("LOWEST")
+	f.until("the third LOWEST one asks for its compile", asks(third))
+	blocking := f.opened("BLOCKING")
+	f.until("the BLOCKING one asks for its compile", asks(blocking))
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.ranInOrder(first+" compile", blocking+" compile", blocking+" test")
+	// The compile that ran was never stopped.
+	if s := f.step(first, checkout.KindFold, "compile"); s.Attempt != 1 || s.State != checkout.StepSucceeded {
+		t.Fatalf("the started step was stopped: %+v", s)
+	}
+	f.until("the BLOCKING one is ready", f.all(blocking, checkout.Ready))
+	// The third LOWEST one moves to HIGHER: it goes before the others.
+	f.setPriority(third, "HIGHER")
+	key := f.view(third).Volume.WorkKey
 	f.until("its container is re-ranked", func() bool { return tgt.PriorityOf(key) == 4 })
-	f.until("the re-ranked one is ready", f.all(lowest[2], checkout.Ready))
 	c.add(3 * time.Minute)
-	f.until("every request is ready", func() bool {
-		return f.all(lowest[0], checkout.Ready)() && f.all(lowest[1], checkout.Ready)()
-	})
+	f.until("the re-ranked one is ready", f.all(third, checkout.Ready))
+	c.add(3 * time.Minute)
+	f.until("the first LOWEST one is ready", f.all(first, checkout.Ready))
+	c.add(3 * time.Minute)
+	f.until("the second LOWEST one is ready", f.all(second, checkout.Ready))
+	f.ranInOrder(first+" compile", blocking+" compile", blocking+" test",
+		third+" compile", third+" test", first+" test", second+" compile", second+" test")
 	if most := tgt.MostTaken(); most > 10000 {
 		t.Fatalf("%d MB held of 10000", most)
 	}
