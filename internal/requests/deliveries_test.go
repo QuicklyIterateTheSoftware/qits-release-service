@@ -148,3 +148,69 @@ func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 		t.Fatalf("steps for ticket/qits-201 = %v, want [JOINED MOVED]", steps)
 	}
 }
+
+// A branch in two projects (qits-5074): without a project the read and the
+// event cover both, with one that project alone.
+func TestBranchDeliveriesOfTwoProjects(t *testing.T) {
+	env := testkit.Start(t)
+	s, gh := env.Deps.Requests, env.Githost
+	const branch = "epic/qits-300"
+	gh.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-alpha-service", ShortSlug: "alp"})
+	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p2", ProjectSlug: "public", Name: "public-public", ShortSlug: "pub"})
+	gh.Push("r1", branch)
+	gh.Push("r2", branch)
+	agent := requests.Caller{Principal: "agent-1", Roles: []string{"qits:admin-agent"}}
+	first, err := s.Open(ctx, "r1", branch, "", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Open(ctx, "r2", branch, "", agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveState(ctx, first.Request.ID, first.Request.State, requests.Released); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveState(ctx, first.Request.ID, requests.Released, requests.Finalized); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		repository, project, everywhere string
+		repos                           []string
+	}{
+		{"", "", requests.DeliveryJoined, []string{"r1", "r2"}},
+		{"qits-alpha-service", "", requests.DeliveryJoined, []string{"r1"}},
+		{"", "p1", requests.DeliveryLive, []string{"r1"}},
+		{"", "p2", requests.DeliveryJoined, []string{"r2"}},
+	} {
+		got, err := s.BranchDeliveries(ctx, branch, tc.repository, tc.project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var repos []string
+		for _, d := range got.Deliveries {
+			repos = append(repos, d.RepoID)
+		}
+		slices.Sort(repos)
+		if got.Everywhere == nil || *got.Everywhere != tc.everywhere || !slices.Equal(repos, tc.repos) {
+			t.Errorf("repository %q, project %q = %+v, want %s in %v", tc.repository, tc.project, got, tc.everywhere, tc.repos)
+		}
+	}
+
+	live := 0
+	for _, ev := range env.Bus.Of(events.NameBranchDeliveryChanged) {
+		raw, _ := json.Marshal(ev.Payload)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		if m["step"] != requests.DeliveryLive {
+			continue
+		}
+		live++
+		if m["repoId"] != "r1" || m["everywhere"] != requests.DeliveryJoined {
+			t.Errorf("the LIVE event %s, want everywhere JOINED", raw)
+		}
+	}
+	if live != 1 {
+		t.Errorf("%d LIVE events, want 1", live)
+	}
+}

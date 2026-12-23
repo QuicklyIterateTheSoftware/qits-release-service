@@ -61,7 +61,15 @@ func TestStepAPIs(t *testing.T) {
 	if code, body = sys.do("GET", "/release/api/projects/p1/steps/1", ""); code != http.StatusOK || field(body, "step", "requestQualifiedId") != "ci-rr-1" {
 		t.Fatalf("one step: %d %v", code, body)
 	}
-	for _, missing := range []string{"/release/api/projects/p1/steps/999", "/release/api/projects/p1/steps/x", "/release/api/projects/other/steps/1"} {
+	// - is any project, for a step that waits and for one that ended.
+	for _, n := range []string{"1", "2"} {
+		if code, body = sys.do("GET", "/release/api/projects/-/steps/"+n, ""); code != http.StatusOK || field(body, "step", "requestQualifiedId") != "ci-rr-1" ||
+			field(body, "step", "projectId") != "p1" {
+			t.Fatalf("step %s of any project: %d %v", n, code, body)
+		}
+	}
+	for _, missing := range []string{"/release/api/projects/p1/steps/999", "/release/api/projects/p1/steps/x", "/release/api/projects/other/steps/1",
+		"/release/api/projects/-/steps", "/release/api/projects/-/release-requests", "/release/api/projects/-/release-requests/ci-rr-1"} {
 		if code, body := sys.do("GET", missing, ""); code != http.StatusNotFound {
 			t.Errorf("%s: %d %v", missing, code, body)
 		}
@@ -176,6 +184,7 @@ func TestAMissingRequestOrStepRunIsNamedByItsCode(t *testing.T) {
 		{"GET", base + "/ci-rr-99", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in repository r1."},
 		{"POST", base + "/ci-rr-99/withdraw", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in repository r1."},
 		{"GET", project + "/steps/99", "NO_SUCH_STEP_RUN", "No step run 99 here."},
+		{"GET", "/release/api/projects/-/steps/99", "NO_SUCH_STEP_RUN", "No step run 99 here."},
 		{"GET", project + "/steps/none", "NO_SUCH_STEP_RUN", "No step run none here."},
 		{"POST", base + "/" + id + "/steps/99/cancel", "NO_SUCH_STEP_RUN", "No step run 99 here."},
 		{"POST", base + "/" + id + "/steps/99/rerun", "NO_SUCH_STEP_RUN", "No step run 99 here."},

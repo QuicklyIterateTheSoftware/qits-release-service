@@ -63,14 +63,14 @@ order by coalesce(s.finished_at, s.updated_at) desc, s.id desc
 limit @max_rows::int;
 
 -- name: GetQueueStep :one
--- One step run of a project's requests.
+-- One step run of a project's requests, or of any project's when project is empty.
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
 left join release_job j on j.id = s.job_id
-where (r.project_id = @project::text or r.project_slug = @project::text) and s.id = @id::bigint;
+where (@project::text = '' or r.project_id = @project::text or r.project_slug = @project::text) and s.id = @id::bigint;
 
 -- name: ListStepDurations :many
 -- The median run time, in seconds, of the last five good runs of each step

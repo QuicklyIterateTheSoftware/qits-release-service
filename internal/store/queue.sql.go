@@ -17,7 +17,7 @@ from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
 left join release_job j on j.id = s.job_id
-where (r.project_id = $1::text or r.project_slug = $1::text) and s.id = $2::bigint
+where ($1::text = '' or r.project_id = $1::text or r.project_slug = $1::text) and s.id = $2::bigint
 `
 
 type GetQueueStepParams struct {
@@ -38,7 +38,7 @@ type GetQueueStepRow struct {
 	JobPlace       *string
 }
 
-// One step run of a project's requests.
+// One step run of a project's requests, or of any project's when project is empty.
 func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (GetQueueStepRow, error) {
 	row := q.db.QueryRow(ctx, getQueueStep, arg.Project, arg.ID)
 	var i GetQueueStepRow

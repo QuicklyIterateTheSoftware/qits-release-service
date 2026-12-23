@@ -80,9 +80,9 @@ func isAgentConfigRepo(repoName string) bool {
 	return strings.HasSuffix(repoName, "-agent-config") || repoName == "qits-agent-config"
 }
 
-// everywhereOf computes the least-advanced delivery step across the project's
-// repositories that still ship the branch (leaving out agent-config and
-// WITHDRAWN rows, Java qits-1736 / qits-1737).
+// everywhereOf computes the least-advanced delivery step across the
+// repositories of rows that still ship the branch (leaving out agent-config
+// and WITHDRAWN rows, Java qits-1736 / qits-1737).
 func everywhereOf(rows []store.BranchDelivery) *string {
 	rank := -1
 	for _, row := range rows {
@@ -178,10 +178,8 @@ func (s *Service) recordDelivery(ctx context.Context, q *store.Queries, r store.
 		s.log().Warn("branch delivery write failed", "repo", r.RepoID, "branch", u.Branch, "step", u.Step, "error", err)
 		return
 	}
-	rows, err := q.ListBranchDeliveriesByProjectAndBranch(ctx, store.ListBranchDeliveriesByProjectAndBranchParams{
-		Branch:    u.Branch,
-		ProjectID: r.ProjectID,
-	})
+	// The rows of every project, as the read without a project (qits-5074).
+	rows, err := q.ListBranchDeliveriesByBranch(ctx, u.Branch)
 	if err != nil {
 		s.log().Warn("branch delivery everywhere read failed", "branch", u.Branch, "error", err)
 		return
@@ -384,8 +382,9 @@ func foldAttemptKey(conflict []byte, detail *string) *string {
 	return ptr(sum[:16])
 }
 
-// BranchDeliveries reads where branch stands in each repository of its project
-// (GET /release/api/branch-deliveries, Java BranchDeliveriesController).
+// BranchDeliveries reads where branch stands in each repository of project,
+// or of every project when it is "" (GET /release/api/branch-deliveries, Java
+// BranchDeliveriesController). repository narrows the rows, never everywhere.
 func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, project string) (BranchDeliveriesView, error) {
 	branch = strings.TrimSpace(branch)
 	repository = strings.TrimSpace(repository)
@@ -406,14 +405,6 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 	}
 	if err != nil {
 		return BranchDeliveriesView{}, err
-	}
-	if project == "" && len(rows) > 1 {
-		first := rows[0].ProjectID
-		for _, row := range rows[1:] {
-			if row.ProjectID != first {
-				return BranchDeliveriesView{}, refuse(http.StatusBadRequest, "branch %s has deliveries in more than one project; pass project= to name one.", branch)
-			}
-		}
 	}
 	everywhere := everywhereOf(rows)
 	out := make([]BranchDeliveryRow, 0, len(rows))

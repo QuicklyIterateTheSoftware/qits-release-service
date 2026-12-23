@@ -22,6 +22,9 @@ const (
 	// and, on a step's routes, AnyRequest for the request of the step.
 	AnyRepository = "-"
 	AnyRequest    = "-"
+	// AnyProject stands for the project of the step run that is named, on the
+	// project's step route alone.
+	AnyProject = "-"
 	// OpenRequest is the repository's only open request.
 	OpenRequest = "open"
 	// CurrentFold, as a decision's mergedSha, is the fold the request is on.

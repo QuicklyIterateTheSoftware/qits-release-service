@@ -46,7 +46,11 @@ func (s *Service) MoveState(ctx context.Context, id, from, to string) error {
 	before, after := r, r
 	before.State, after.State = from, to
 	var box outbox
-	return s.moveState(ctx, s.queries(), before, after, &box)
+	if err := s.moveState(ctx, s.queries(), before, after, &box); err != nil {
+		return err
+	}
+	box.send(ctx)
+	return nil
 }
 
 // SetLockWait sets how long a rerun waits for a pass; it answers the old.

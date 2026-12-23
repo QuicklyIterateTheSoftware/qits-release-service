@@ -616,7 +616,7 @@ components:
       default: SHA
       description: "What an approval holds for (qits-4032). SHA, the default when absent: the fold mergedSha names only; the request folds again (a join, a dependency bump, an automation commit) and the approval lapses. REQUEST: that fold and every later fold of the same release request, for as long as the service's approval carry policy keeps it (today it always does). Only the approval decision carries: the build, the automations and every other gate run again on each fold. A decline is always SHA."
     BranchDeliveries:
-      description: Where one branch stands in each repository of its project.
+      description: Where one branch stands in each repository of the project asked for, or of every project.
       type: object
       properties:
         branch:
@@ -626,7 +626,7 @@ components:
           type:
             - string
             - "null"
-          description: "The branch's least advanced step across the repositories of its project it still ships to — PUSHED, JOINED, RELEASED or LIVE — leaving out the agent configuration and withdrawn rows, however `repository` narrowed the deliveries; null when no row counts"
+          description: "The branch's least advanced step across the repositories it still ships to, of the project asked for or of every project — PUSHED, JOINED, RELEASED or LIVE — leaving out the agent configuration and withdrawn rows, however `repository` narrowed the deliveries; null when no row counts"
         deliveries:
           type: array
           items:
@@ -2003,7 +2003,7 @@ paths:
   /release/api/branch-deliveries:
     get:
       summary: "Where a branch stands on its way to production, in each repository"
-      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `everywhere` is the least advanced step over the repositories of the project the branch still ships to, leaving out the agent configuration and withdrawn rows. An unknown branch answers 200 with no deliveries and `everywhere` null; a branch in several projects needs `project`, else 400."
+      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `everywhere` is the least advanced step over the repositories the branch still ships to, leaving out the agent configuration and withdrawn rows. Without `project` both cover every project; `repository` narrows the rows only, never `everywhere`. An unknown branch answers 200 with no deliveries and `everywhere` null."
       operationId: getBranchDeliveries
       parameters:
         - name: branch
@@ -2169,12 +2169,12 @@ paths:
   /release/api/projects/{projectId}/steps/{stepRunId}:
     get:
       summary: "One step run of the project, with its request and place in the queue"
-      description: "The same row as listProjectReleaseSteps answers, for one step run (qits-3953). Its log is at logPath. 404 for a step run of no request of the project."
+      description: "The same row as listProjectReleaseSteps answers, for one step run (qits-3953). Its log is at logPath. A step run's id is unique on the platform, so `-` as the project finds it in any project; only this route takes `-`. 404 for a step run of no request of the project."
       operationId: getProjectReleaseStep
       parameters:
         - name: projectId
           in: path
-          description: "The project: its slug, name or id."
+          description: "The project: its slug, name or id, or `-` for any project."
           required: true
           schema:
             type: string

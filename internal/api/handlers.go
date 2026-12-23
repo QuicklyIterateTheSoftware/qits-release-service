@@ -549,7 +549,10 @@ func flag(r *http.Request, name string) (bool, error) {
 // handler, and every check of who may do what, reads ids only.
 func (h handlers) named(r *http.Request) error {
 	ctx := r.Context()
-	if project := r.PathValue("projectId"); project != "" {
+	if project := r.PathValue("projectId"); project == requests.AnyProject && r.PathValue("stepRunId") != "" {
+		// A step run's id is unique on the platform (qits-5074).
+		r.SetPathValue("projectId", "")
+	} else if project != "" {
 		id, err := h.s.ResolveProject(ctx, project)
 		if err != nil {
 			return err

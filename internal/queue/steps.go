@@ -294,7 +294,8 @@ func (a *Answer) count(g string) {
 // ErrNoStep is a step run of no request of the project.
 var ErrNoStep = errors.New("queue: no such step run in the project")
 
-// Step answers one step run of a project, with its place.
+// Step answers one step run of a project, or of any when project is "", with
+// its place.
 func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, error) {
 	q := store.Open(r.DB)
 	g, err := q.GetQueueStep(ctx, store.GetQueueStepParams{Project: project, ID: id})
