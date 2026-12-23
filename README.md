@@ -421,7 +421,8 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   (`v0.YYYYMMDD.HMMSS`), the message (`release(<version>): release request <qualified id>`), the
   manifest edits (path, size, SHA-256) and every artifact of `release.yml` with whether it would
   publish (an image always; an `if-changed` package only when a file under its path changed since
-  the newest release tag; the publish step decides again by content hash).
+  the newest release tag; the publish step decides again by content hash, and publishes an unchanged
+  package too when the newest version's release tag is gone).
 - **The manifest bump** is Java's `ManifestVersionBump`, in Go with real parsers: the Maven reactor
   walked from the root `pom.xml` by its `<module>`s (each pom's own version, an in-reactor parent's,
   a literal dependency version naming a reactor module; `${…}` stays), and npm's `package.json`,

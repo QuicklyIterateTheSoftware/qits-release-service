@@ -382,12 +382,16 @@ func newStore(t *testing.T) (*store, *httptest.Server) {
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/artifacts/content-hashes/"):
 			key := strings.TrimPrefix(p, "/artifacts/content-hashes/")
 			if strings.HasSuffix(key, "/-/newest") {
-				for k, v := range s.hashes {
+				newest := ""
+				for k := range s.hashes {
 					if strings.HasPrefix(k, strings.TrimSuffix(key, "newest")) {
-						ver := k[strings.LastIndex(k, "/")+1:]
-						_ = json.NewEncoder(w).Encode(map[string]any{"version": ver, "contentHash": v})
-						return
+						newest = max(newest, k)
 					}
+				}
+				if newest != "" {
+					ver := newest[strings.LastIndex(newest, "/")+1:]
+					_ = json.NewEncoder(w).Encode(map[string]any{"version": ver, "contentHash": s.hashes[newest]})
+					return
 				}
 			}
 			if h, ok := s.hashes[key]; ok {

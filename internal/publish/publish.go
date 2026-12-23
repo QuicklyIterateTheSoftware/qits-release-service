@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
@@ -494,7 +495,8 @@ func (r registry) hashOf(eco, name, which string) (*stored, error) {
 // store's release origins record repo as the one that released newest.
 // Another repository, none recorded, or a release that names none:
 // publish. Go modules are not asked: the store records no origin for them
-// and the purge never touches them.
+// and the purge never touches them; republish holds them to this
+// repository's tags instead.
 //
 // A 4xx on the read tells nothing about the version and is read as none
 // recorded (one more version, never a missing one); a 5xx or an
@@ -542,6 +544,39 @@ func (r registry) foreign(eco, name, newest, repo string, log io.Writer) (string
 	return "the store records no repository as having released it, so it may not be " + repo + "'s", nil
 }
 
+// untagged answers why eco's version newest has no source any more, or ""
+// when its release tag stands (qits-4831): the tags nothing keeps are
+// collected, and a consumer that packs its pins from their tags (a fresh
+// platform) cannot get a version without one. A release that was told no
+// tags (Manifest.Tags) is not held to them, and says so.
+func untagged(eco, newest string, tags []string, log io.Writer) string {
+	if len(tags) == 0 {
+		fmt.Fprintf(log, "qits-release: warning: this step was told no release tags; whether %s still has its tag is not checked\n", newest)
+		return ""
+	}
+	if slices.ContainsFunc(tags, func(tag string) bool {
+		if eco == TypeGo {
+			tag, _ = release.GoVersion(tag)
+		}
+		return tag == newest
+	}) {
+		return ""
+	}
+	return "its release tag is not in this release's repository any more"
+}
+
+// republish answers why an if-changed package is published although eco
+// name@newest holds the same content, or "" when it is unchanged since
+// newest: that version must have its release tag and be this repository's
+// own. A package published for either reason is the newest itself then, with
+// both, so the next release finds it unchanged.
+func (r registry) republish(eco, name, newest string, m Manifest, log io.Writer) (string, error) {
+	if why := untagged(eco, newest, m.Tags, log); why != "" {
+		return why, nil
+	}
+	return r.foreign(eco, name, newest, m.Repository, log)
+}
+
 // publish is the qits CLI's Decision, then the upload: a version the store
 // already holds with this content is adopted and one with other content
 // stops the release (never overwritten); an if-changed package whose
@@ -578,16 +613,16 @@ func (r registry) publish(a Artifact, m Manifest, files map[string][]byte, hash 
 			return p, err
 		}
 		if newest != nil && newest.ContentHash != nil && *newest.ContentHash == hash {
-			foreign, err := r.foreign(a.Type, name, newest.Version, m.Repository, log)
+			why, err := r.republish(a.Type, name, newest.Version, m, log)
 			if err != nil {
 				return p, err
 			}
-			if foreign == "" {
+			if why == "" {
 				p.Outcome, p.Since = OutcomeUnchanged, newest.Version
 				fmt.Fprintf(log, "qits-release: %s is unchanged since %s; not published\n", name, newest.Version)
 				return p, nil
 			}
-			fmt.Fprintf(log, "qits-release: %s: the newest version %s holds the same content, but %s; publishing\n", name, newest.Version, foreign)
+			fmt.Fprintf(log, "qits-release: %s: the newest version %s holds the same content, but %s; publishing\n", name, newest.Version, why)
 		}
 	}
 	if err := r.upload(a, m, files, hash); err != nil {

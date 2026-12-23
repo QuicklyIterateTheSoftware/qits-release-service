@@ -186,6 +186,27 @@ func TestMavenLinkGroupAllOrNothingAndInclude(t *testing.T) {
 	originRepo = "qits-x-service"
 	storedHashes["eu.wohlben.qits:tool"] = toolHashAtPrev
 
+	// Run 2c: the same content, this repository's own: unchanged while the
+	// tag of 2026.1201.1 stands; every member published once it is gone
+	// (qits-4831).
+	for _, c := range []struct {
+		tags []string
+		want string
+	}{{[]string{"2026.1201.1", version}, OutcomeUnchanged}, {[]string{version}, OutcomePublished}} {
+		m.Tags = c.tags
+		raw, _ := json.Marshal(m)
+		env[EnvManifest] = string(raw)
+		pubOut.Reset()
+		pubErr.Reset()
+		if code := PublishMain(getenv, &pubOut, &pubErr); code != 0 {
+			t.Fatalf("PublishMain run 2c exit %d: %s\n%s", code, pubOut.String(), pubErr.String())
+		}
+		sum, ok := ParseSummary(pubOut.String())
+		if !ok || len(sum.Artifacts) != 2 || sum.Artifacts[0].Outcome != c.want || sum.Artifacts[1].Outcome != c.want {
+			t.Fatalf("tags %v: want both %s, got %+v\n%s", c.tags, c.want, sum, pubErr.String())
+		}
+	}
+
 	// Run 3: only tool changed -> BOTH proto and tool must be uploaded!
 	storedHashes["eu.wohlben.qits:tool"] = HashPrefix + strings.Repeat("f", 64)
 	puts = nil
