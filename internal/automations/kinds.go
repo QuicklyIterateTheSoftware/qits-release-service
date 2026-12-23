@@ -113,6 +113,9 @@ var sourceInputs = []string{"**/*.java", "**/pom.xml", "**/*.sql", "**/sqlc.yaml
 var goldenInputs = []string{"**/pom.xml", "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml",
 	"**/*.java", "**/*.ts", "**/*.js", "**/*.mjs", "**/*.json", "**/*.go"}
 
+// generatedAPI is where openapigen writes; it is the same in every repository.
+const generatedAPI = "internal/apigen/"
+
 // Kinds are every kind, source kinds first, in Java's order.
 var Kinds = []Kind{
 	{
@@ -196,6 +199,16 @@ var Kinds = []Kind{
 		CheckedByQA: true, RunsWhenChecked: true,
 		// One go test per package that declares TestOwnPacts, cgo on.
 		MemoryMB: 3000, TimeoutSeconds: 1800, User: dsl.DefaultUser, Script: script("pacts-go"),
+	},
+	{
+		// A Go service's API, generated from its document (qits-4859). go.mod
+		// and go.sum are inputs, as they name the generator's version. No
+		// approval: the document it follows is what a person reviews. go-service's
+		// QA runs openapigen check, which finds stale code too.
+		Name: "openapigen", Label: "OpenAPI code", Stage: StageDerived, Paths: []string{generatedAPI + "openapi.gen.go"},
+		Inputs: []string{"docs/openapi.yml", "go.mod", "go.sum"},
+		// One go run of a small program; none of the repository's code.
+		MemoryMB: 2000, TimeoutSeconds: 600, Script: script("openapigen"),
 	},
 }
 

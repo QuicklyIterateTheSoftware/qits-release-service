@@ -3205,7 +3205,7 @@ paths:
             type: string
         - name: kind
           in: path
-          description: "What to generate, in any case: entity-diagram, entity-exposure, screenshot-baselines, cli-tapes, dependency-bump, estate-pins, golden-recordings-maven or golden-recordings-npm."
+          description: "What to generate, in any case: entity-diagram, entity-exposure, screenshot-baselines, cli-tapes, dependency-bump, estate-pins, golden-recordings-maven, golden-recordings-npm, pacts-go or openapigen."
           required: true
           schema:
             type: string

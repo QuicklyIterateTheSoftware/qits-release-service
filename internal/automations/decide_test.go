@@ -319,6 +319,34 @@ func TestPactsGoAppliesToAGoConsumer(t *testing.T) {
 	}
 }
 
+// The generated API is a Go repository's with internal/apigen (qits-4859). Any
+// other repository gets no run of it.
+func TestOpenapigenAppliesToGeneratedCode(t *testing.T) {
+	const generated = "internal/apigen/openapi.gen.go"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"generated":             {map[string]string{"go.mod": "module x\n", generated: "", "docs/openapi.yml": ""}, Running},
+		"not converted":         {map[string]string{"go.mod": "module x\n", "docs/openapi.yml": "", "internal/api/api.go": ""}, NotApplicable},
+		"no document":           {map[string]string{"go.mod": "module x\n", "main.go": ""}, NotApplicable},
+		"no go.mod":             {map[string]string{"pom.xml": "<project/>", generated: "", "docs/openapi.yml": ""}, NotApplicable},
+		"in a nested module":    {map[string]string{"go.mod": "module x\n", "tools/" + generated: ""}, NotApplicable},
+		"a name that starts so": {map[string]string{"go.mod": "module x\n", "internal/apigenerator/x.go": ""}, NotApplicable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fold(sha1Fold, c.files)
+			if got := w.states(sha1Fold)["openapigen"]; got != c.want {
+				t.Fatalf("%s, want %s", got, c.want)
+			}
+			if c.want == NotApplicable && (w.run.runs["openapigen"] != 0 || !strings.Contains(*w.row(sha1Fold, "openapigen").Detail, "internal/apigen")) {
+				t.Fatalf("%d runs: %s", w.run.runs["openapigen"], *w.row(sha1Fold, "openapigen").Detail)
+			}
+		})
+	}
+}
+
 // A QA-checked kind the build checks is deferred; the derived kinds wait
 // for the source kinds; a generated diagram marks a Go repository's.
 func TestDeferredAndWaiting(t *testing.T) {

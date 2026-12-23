@@ -99,6 +99,24 @@ func TestPactsGoKind(t *testing.T) {
 	}
 }
 
+// openapigen (qits-4859): a derived kind, so it runs after the dependency
+// bump, that commits the one generated file with no approval. The document and
+// the version of the generator make it run again, other code does not.
+func TestOpenapigenKind(t *testing.T) {
+	k := mustKind(t, "openapigen")
+	if k.Stage != StageDerived || !slices.Equal(k.Paths, []string{"internal/apigen/openapi.gen.go"}) || len(k.Admits) != 0 || k.CheckedByQA || k.Bump {
+		t.Fatalf("%+v", k)
+	}
+	for _, p := range []string{"docs/openapi.yml", "go.mod", "go.sum"} {
+		if !touched([]string{p}, k.Inputs) {
+			t.Errorf("%s is not an input", p)
+		}
+	}
+	if touched([]string{"internal/apigen/openapi.gen.go", "internal/api/api.go", "tools/go.mod"}, k.Inputs) {
+		t.Error("its own output or other code is an input")
+	}
+}
+
 // The entity map's path: release.yml's, when it is a plain, safe path.
 func TestEntitiesPath(t *testing.T) {
 	for in, want := range map[string]string{

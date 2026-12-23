@@ -241,6 +241,35 @@ esac
 	}
 }
 
+// openapigen (qits-4859) runs the generator go.mod names, under the platform's
+// module prefix, and commits the one generated file; unchanged code is no
+// commit.
+func TestOpenapigenCommitsTheGeneratedCode(t *testing.T) {
+	for prefix, module := range map[string]string{"": "qits." + domain, "qits.sources.example": "qits.sources.example"} {
+		f := newFixture(t, "openapigen", nil, "go.mod", "module x\n", "docs/openapi.yml", "openapi: 3.1.0\n",
+			"internal/apigen/openapi.gen.go", "package apigen // old\n", "internal/api/api.go", "package api\n")
+		tools := map[string]string{"go": `[ "$*" = "run ` + module + `/qits-integrations-golib/openapigen generate" ] || exit 2
+echo "package apigen // new" > internal/apigen/openapi.gen.go
+`}
+		f.runKind("openapigen", tools, "QITS_GO_MODULE_PREFIX="+prefix)
+		commit := f.javaCommit("openapigen", "internal/apigen/openapi.gen.go")
+		if got := f.server("show", commit+":internal/apigen/openapi.gen.go"); got != "package apigen // new" {
+			t.Fatal(got)
+		}
+	}
+	// A generator that refuses the document fails the kind.
+	k := mustKind(t, "openapigen")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", "set -eu\n"+k.Script)
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "QITS_DOMAIN=" + domain}
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("a refused document passed: %s", out)
+	}
+}
+
 // pacts-go's own refusals: a root pom.xml or no go.mod fails; pacts with no
 // TestOwnPacts fails; neither records nothing and passes.
 func TestPactsGoRefusals(t *testing.T) {

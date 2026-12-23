@@ -763,6 +763,13 @@ as steps of the request.
   newest release from the githost. Their message has Java's subject and body, but not the
   changelogs: Java's qits-maintenance resolves each pin's range of releases (`ChangelogRanges`,
   with its waits for a publish still running), which is not ported.
+- **The generated API** (`openapigen`, qits-4859) applies to a Go repository with `internal/apigen`.
+  It runs `openapigen generate` with the qits-integrations-golib that `go.mod` names and commits
+  `internal/apigen/openapi.gen.go`, with no approval: the document is what a person reviews. A bump
+  of the library or a document changed without its code so leaves no stale code on a fold; what no
+  longer fits it does not compile. go-service's `build and test` then runs `openapigen check`, but
+  for the repositories in `internal/archetypes/openapigen-left-out.yml`, each named with a reason.
+  A repository leaves the list with its conversion.
 - **The memory limit** (qits-3831) needs no run step either. It applies to a fold that has a
   `.config/qits/deployments.yml`, of a request asked for it: `qits release-request regenerate --kind
   memory-limit` is the ask, stored in `release_automation_ask` (`V0048`), so every later fold of

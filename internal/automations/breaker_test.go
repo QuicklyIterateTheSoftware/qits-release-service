@@ -152,6 +152,36 @@ func TestKindsThatEachCommitOnceConverge(t *testing.T) {
 	}
 }
 
+// A library bump whose generator writes other code (qits-4859): openapigen waits
+// for the bump, runs on its fold and carries once its commit is folded. The
+// pacts read the generated code, so they run once more, and that is no circle.
+func TestALibraryBumpGeneratesTheAPIAgain(t *testing.T) {
+	const generated = "internal/apigen/openapi.gen.go"
+	with := func(version string) map[string]string {
+		files := onboarding(version)
+		files[generated], files["docs/openapi.yml"] = "", ""
+		return files
+	}
+	w := bumpWorld(t, with("v0.20261222.105723"), golibTo("v0.20261222.110600"))
+	w.pass()
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["openapigen"] != Waiting {
+		t.Fatalf("%v", got)
+	}
+	files := with("v0.20261222.110600")
+	w.commits("dependency-bump", sha1Fold, foldAt(1), "go.mod", "go.sum")
+	w.foldOutput(sha1Fold, "dependency-bump", foldAt(1), files, "go.mod", "go.sum")
+	if got := w.states(foldAt(1)); got["openapigen"] != Running || got["pacts-go"] != Running {
+		t.Fatalf("the bump's fold: %v", got)
+	}
+	w.commits("pacts-go", foldAt(1), foldAt(2), goPact)
+	w.foldOutput(foldAt(1), "pacts-go", foldAt(2), files, goPact)
+	w.commits("openapigen", foldAt(2), foldAt(3), generated)
+	w.foldOutput(foldAt(2), "openapigen", foldAt(3), files, generated)
+	if got := w.states(foldAt(3)); got["openapigen"] != Fresh || got["pacts-go"] != Running || got["entity-exposure"] != Running {
+		t.Fatalf("the generated code's fold: %v: %s", got, *w.row(foldAt(3), "pacts-go").Detail)
+	}
+}
+
 // A bump that flips between two versions, or goes back to an older one, is
 // a circle and no new release, although every ask is another list.
 func TestAFlippingBumpTripsTheBreaker(t *testing.T) {
