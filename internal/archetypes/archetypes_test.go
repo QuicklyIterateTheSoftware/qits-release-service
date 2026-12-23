@@ -463,7 +463,10 @@ func tryStep(t *testing.T, s dsl.PlanStep, dir, bin string, env ...string) (stri
 	if err := os.WriteFile(filepath.Join(dir, "mvnw"), []byte(mvnw), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bash, "-c", "set -eu\n"+s.Script)
+	// The step clears its pacts directory first. In this repository's own gate
+	// that is the one internal/contracts reads at the same time.
+	script := strings.ReplaceAll(s.Script, "/tmp/qits-deployed-pacts", filepath.Join(t.TempDir(), "qits-deployed-pacts"))
+	cmd := exec.Command(bash, "-c", "set -eu\n"+script)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "QITS_DOMAIN=example.test", "QITS_STEP_TMP="+t.TempDir(), "QITS_VERSION=2026.1.1")
 	if bin != "" {
