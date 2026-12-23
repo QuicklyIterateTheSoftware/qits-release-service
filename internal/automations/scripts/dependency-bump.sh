@@ -503,10 +503,20 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
         # host keeps those entries across the install, and committing it would push a lockfile
         # no step can install from. It is a migration the repository owes, said here with the
         # entries named, rather than papered over by a rewrite.
+        # Told another module prefix, the sources' registry is admitted too (qits-4826): what this
+        # install did not touch keeps that host, and every `npm ci` here fetches it from the platform.
+        sources_origin="$registry_origin"
+        if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+          case "$QITS_GO_MODULE_PREFIX" in
+            *[!0-9a-z.-]*) echo "refusing an implausible module prefix: $QITS_GO_MODULE_PREFIX" >&2; exit 1 ;;
+            qits.?*) sources_origin="https://registry.$QITS_GO_MODULE_PREFIX" ;;
+            *) echo "refusing an implausible module prefix: $QITS_GO_MODULE_PREFIX" >&2; exit 1 ;;
+          esac
+        fi
         foreign=$(grep -o '"resolved": *"[^"]*"' "$lock" \
           | sed -e 's/^"resolved": *"//' -e 's/"$//' \
-          | awk -v r="$registry_origin/" \
-              'index($0, r) != 1' \
+          | awk -v r="$registry_origin/" -v s="$sources_origin/" \
+              'index($0, r) != 1 && index($0, s) != 1' \
           | head -n 5)
         if [ -n "$foreign" ]; then
           echo "$lock resolves packages outside $registry_origin, for example:" >&2
@@ -543,7 +553,8 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
                  pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile )
         # The same refusal as npm's, over what a v9 lock records of an origin: usually nothing,
         # since a package from the configured registry carries only its integrity, and a
-        # `tarball:` for anything fetched from somewhere else.
+        # `tarball:` for anything fetched from somewhere else. The platform's registry only: pnpm
+        # replaces no host, so it would fetch from the sources' registry itself.
         foreign=$(grep -o 'tarball: *[^,} ]*' "$pnpm_lock" \
           | sed -e 's/^tarball: *//' -e "s/^['\"]//" -e "s/['\"]$//" \
           | awk -v r="$registry_origin/" \

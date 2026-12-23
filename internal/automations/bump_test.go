@@ -828,9 +828,7 @@ func npmRegistry(t *testing.T, versions ...string) (*httptest.Server, *int) {
 // An npm bump: the spec keeps its shape and npm writes the lock against
 // the platform's two registries (the `npm` arm, qits-731, qits-3004).
 func TestBumpNpmFixture(t *testing.T) {
-	if _, err := exec.LookPath("npm"); err != nil {
-		t.Fatal("npm is not on PATH; the ci-slot image has it")
-	}
+	realNpm(t)
 	srv, shown := npmRegistry(t, "1.0.0", "1.1.0")
 	*shown = 1
 	env := []string{"npm_config_cache=" + t.TempDir(), "npm_config_update_notifier=false"}
@@ -871,9 +869,7 @@ func TestBumpNpmFixture(t *testing.T) {
 // QITS_NPM_PROXY_URL, and the committed lockfile records only the public
 // origin (never the node mirror).
 func TestBumpNpmThroughNodeMirrorFixture(t *testing.T) {
-	if _, err := exec.LookPath("npm"); err != nil {
-		t.Fatal("npm is not on PATH; the ci-slot image has it")
-	}
+	realNpm(t)
 	// Public registry refuses unauthenticated requests (401).
 	pub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -912,6 +908,77 @@ func TestBumpNpmThroughNodeMirrorFixture(t *testing.T) {
 	if got := f.show(commit, "web/package-lock.json"); !strings.Contains(got, pub.URL+"/artifacts/npm/npm/@qits/ui/-/ui-1.1.0.tgz") || strings.Contains(got, mirror.URL) {
 		t.Fatal(got)
 	}
+}
+
+// On a platform of another domain than the sources' (qits-4826) a bump takes a
+// package-lock that names the sources' registry: what it changes it writes with
+// the own registry, the rest keeps its host, and the next bump takes that mixed
+// lock too. Any other host is refused as before.
+func TestBumpNpmTakesTheSourcesRegistry(t *testing.T) {
+	realNpm(t)
+	srv, _ := npmRegistry(t, "1.0.0", "1.1.0")
+	const told, sources = "QITS_GO_MODULE_PREFIX=qits.sources.example", "https://registry.qits.sources.example/artifacts/npm/"
+	manifest := func(v string) string {
+		return `{"name": "app", "version": "1.0.0", "dependencies": {"@qits/ui": "` + v + `", "plain": "1.0.0"}}` + "\n"
+	}
+	lock := func(v, ui, plain string) string {
+		return `{"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {"": {"name": "app", "version": "1.0.0", "dependencies": {"@qits/ui": "` + v + `", "plain": "1.0.0"}},
+"node_modules/@qits/ui": {"version": "` + v + `", "resolved": "` + ui + `", "integrity": "sha512-AAAA"}, "node_modules/plain": {"version": "1.0.0", "resolved": "` + plain + `", "integrity": "sha512-AAAA"}}}` + "\n"
+	}
+	const ui, plain = "npm/@qits/ui/-/ui-1.0.0.tgz", "npmjs/plain/-/plain-1.0.0.tgz"
+	mirror := []string{"QITS_NPM_PROXY_URL=" + srv.URL + "/mirror/npmjs/", "QITS_NPM_REGISTRY_URL=" + srv.URL + "/artifacts/npm/npm/"}
+	for _, c := range []struct {
+		name, lock, refused string // refused is "" for a pass
+		env                 []string
+	}{
+		{"the sources' lock", lock("1.0.0", sources+ui, sources+plain), "", []string{told}},
+		{"the sources' lock through the node mirror", lock("1.0.0", sources+ui, sources+plain), "", append([]string{told}, mirror...)},
+		{"a mixed lock", lock("1.0.0", srv.URL+"/artifacts/npm/"+ui, sources+plain), "", []string{told}},
+		{"untold", lock("1.0.0", sources+ui, sources+plain), "resolves packages outside", nil},
+		{"npmjs", lock("1.0.0", sources+ui, "https://registry.npmjs.org/plain/-/plain-1.0.0.tgz"), "resolves packages outside", []string{told}},
+		{"a longer host", lock("1.0.0", sources+ui, "https://registry.qits.sources.example.evil.org/"+plain), "resolves packages outside", []string{told}},
+		{"a user part", lock("1.0.0", sources+ui, "https://registry.qits.sources.example@evil.org/"+plain), "resolves packages outside", []string{told}},
+		{"a port", lock("1.0.0", sources+ui, "https://registry.qits.sources.example:8443/"+plain), "resolves packages outside", []string{told}},
+		{"http", lock("1.0.0", sources+ui, "http://registry.qits.sources.example/"+plain), "resolves packages outside", []string{told}},
+		{"a prefix that is no domain's", lock("1.0.0", sources+ui, sources+plain), "implausible module prefix", []string{"QITS_GO_MODULE_PREFIX=github.com"}},
+		{"a prefix with a path", lock("1.0.0", sources+ui, sources+plain), "implausible module prefix", []string{told + "/x"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, "dependency-bump", nil, "package.json", manifest("1.0.0"), "package-lock.json", c.lock)
+			in := inputs(chg(EcoNpm, "package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
+			in.registry = srv.URL
+			in.read = files(map[string]string{"package.json": manifest("1.0.0")})
+			rules, err := planBump(in, modulePrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := f.tryBump(rules, append([]string{"npm_config_cache=" + t.TempDir(), "npm_config_update_notifier=false"}, c.env...)...)
+			if (err == nil) != (c.refused == "") || !strings.Contains(string(out), c.refused) {
+				t.Fatalf("%v, want refusal %q:\n%s", err, c.refused, out)
+			}
+			if got := string(mustRead(t, filepath.Join(f.wt, "package-lock.json"))); c.refused == "" &&
+				(!strings.Contains(got, `"`+srv.URL+`/artifacts/npm/npm/@qits/ui/-/ui-1.1.0.tgz"`) || !strings.Contains(got, `"`+sources+plain+`"`)) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+// realNpm puts npm's own npm first in PATH: a workspace's is a wrapper that
+// sets the registries itself, over the test's.
+func realNpm(t *testing.T) {
+	t.Helper()
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if p, err := filepath.EvalSymlinks(filepath.Join(dir, "npm")); err == nil && filepath.Base(p) == "npm-cli.js" {
+			bin := t.TempDir()
+			if err := os.Symlink(p, filepath.Join(bin, "npm")); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			return
+		}
+	}
+	t.Fatal("npm is not on PATH; the ci-slot image has it")
 }
 
 // A pact adopt and a property bump on the same pom.xml compose cleanly
