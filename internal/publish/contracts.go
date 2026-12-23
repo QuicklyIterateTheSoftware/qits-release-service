@@ -27,7 +27,7 @@ import (
 // packages (golden-masters, pacts), contract-docs (@contracts/<app>), and
 // routes (@routes/<app>). mirror is contracts.mirror, nil when none is
 // declared.
-func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, domain string, mirror *parity.Mirror, nextID *int, blocked *[]Blocked) error {
+func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, goModulePrefix string, mirror *parity.Mirror, nextID *int, blocked *[]Blocked) error {
 	app := text(raw["application"])
 	excluded, err := excludedCallsPath(raw, tree)
 	if err != nil {
@@ -74,7 +74,7 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 				}
 				docCoord := coord
 				if eco == TypeGo {
-					a.Module = "qits." + domain + "/" + coord
+					a.Module = goModulePrefix + "/" + coord
 					docCoord = a.Module
 				}
 				m.Artifacts = append(m.Artifacts, a)
@@ -149,7 +149,7 @@ func declareContracts(m *Manifest, raw map[string]any, tree []string, repoName, 
 						Files:            files,
 					}
 					if eco == TypeGo {
-						a.Module = "qits." + domain + "/" + coord
+						a.Module = goModulePrefix + "/" + coord
 					}
 					m.Artifacts = append(m.Artifacts, a)
 				}

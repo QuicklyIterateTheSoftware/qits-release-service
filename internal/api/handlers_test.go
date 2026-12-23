@@ -228,7 +228,7 @@ func TestAnUnreadableGithostIs503(t *testing.T) {
 // dependency bump, join and move; non-archived repositories behave unchanged.
 func TestArchivedRepositoryAPI(t *testing.T) {
 	env := testkit.Start(t)
-	env.Deps.Requests.Domain = "wohlben.eu"
+	env.Deps.Requests.GoModulePrefix = "qits.wohlben.eu"
 	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
 	env.Githost.AddRepository(testkit.Repo{ID: "r-arch", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-old-service", ShortSlug: "old", Archived: true})
 	env.Githost.Push("r1", "ticket/qits-1")

@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // filesGithost answers File from a map; a path it does not hold is
@@ -289,5 +290,56 @@ func TestEarlierImageSbomsAreTheTaggedDockerfiles(t *testing.T) {
 	s.earlierImageSbomsOf(context.Background(), "repo", many, []string{"qits/x"}, "")
 	if gh.reads != 2*publish.ImageBackfillVersions { // release.yml and the Dockerfile per version
 		t.Fatalf("%d reads, want %d", gh.reads, 2*publish.ImageBackfillVersions)
+	}
+}
+
+// Every GONOSUMDB is qits.<domain>; with another module prefix (qits-4823)
+// it names both, and no address moves.
+func TestGoNoSumDBOfAModulePrefix(t *testing.T) {
+	for prefix, want := range map[string]string{
+		"":                   "qits.other.example",
+		"qits.other.example": "qits.other.example",
+		"qits.example.org":   "qits.example.org,qits.other.example",
+	} {
+		s := &Service{Platform: NewPlatform("other.example")}
+		before := s.Platform.Registries()
+		s.Platform.GoModulePrefix = prefix
+		registries := s.Platform.Registries()
+		if registries["GONOSUMDB"] != want {
+			t.Errorf("prefix %q: the registries' GONOSUMDB is %q, want %q", prefix, registries["GONOSUMDB"], want)
+		}
+		before["GONOSUMDB"] = want
+		if !maps.Equal(before, registries) {
+			t.Errorf("prefix %q: %v", prefix, registries)
+		}
+		wantArgs := map[string]string{"QITS_DOMAIN": "other.example", "GONOSUMDB": want}
+		if got := imageBuildArgs(s.Platform, nil); !maps.Equal(got, wantArgs) {
+			t.Errorf("prefix %q: a release image's build args %v", prefix, got)
+		}
+		ib, ok := s.imageBuildOf("qits-x", store.ReleaseWorktree{Path: dsl.VolumeRoot + "/fold"},
+			dsl.PlanStep{Buildkit: true, Phase: dsl.Build, Name: "build image"})
+		if !ok || !maps.Equal(ib.BuildArgs, wantArgs) {
+			t.Errorf("prefix %q: a fold image's build args %+v", prefix, ib)
+		}
+	}
+}
+
+type treeReleases struct {
+	ReleaseReads
+	tree []string
+}
+
+func (g treeReleases) Tree(context.Context, string, string) ([]string, error) { return g.tree, nil }
+
+// A release's module is named after the module prefix (qits-4823).
+func TestADeclaredModuleTakesTheModulePrefix(t *testing.T) {
+	gh := filesGithost{files: map[string]string{dsl.ReleasePath: "artifacts:\n  - { type: go, name: qits-x-golib, path: ., sbom: .sbom/sbom.json }\n"}}
+	sha, goVersion := strings.Repeat("a", 40), "v0.20261214.1"
+	for prefix, want := range map[string]string{"": "qits.other.example/qits-x-golib", "qits.example.org": "qits.example.org/qits-x-golib"} {
+		s := &Service{Githost: gh, Releases: treeReleases{tree: []string{"go.mod"}}, Platform: Platform{Domain: "other.example", GoModulePrefix: prefix}}
+		m, blocked, _, err := s.declared(context.Background(), store.ReleaseRequest{RepoID: "r"}, store.ReleaseRelease{ReleaseSha: &sha, Version: "2026.1214.1", GoVersion: &goVersion})
+		if err != nil || len(blocked) != 0 || len(m.Artifacts) != 1 || m.Artifacts[0].Module != want {
+			t.Errorf("prefix %q: %+v %v %v, want %s", prefix, m.Artifacts, blocked, err, want)
+		}
 	}
 }

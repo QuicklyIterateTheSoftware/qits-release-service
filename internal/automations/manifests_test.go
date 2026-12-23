@@ -109,7 +109,7 @@ func TestAPropertyChangeNamesItsDefiningPom(t *testing.T) {
 	poms := map[string]string{"pom.xml": root, "a/pom.xml": module}
 	in := inputs(chg(EcoMaven, "a/pom.xml", ours+":qits-x-golden-masters", "1", "2", "property:"+prop))
 	in.tree, in.read = []string{"pom.xml", "a/pom.xml"}, files(poms)
-	_, err := planBump(in, domain)
+	_, err := planBump(in, modulePrefix)
 	var refused *Refusal
 	if !errors.As(err, &refused) || refused.Reason != "refusing to bump ${"+prop+"}: it is defined in pom.xml, not in a/pom.xml" {
 		t.Fatalf("%v", err)

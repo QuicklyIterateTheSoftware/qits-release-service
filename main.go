@@ -184,7 +184,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
 	// The release (qits-3379).
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Domain: cfg.Domain, Releases: gh,
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, GoModulePrefix: cfg.GoModulePrefix, Releases: gh,
 		StallPending: cfg.StallPending, StallReady: cfg.StallReady, StallReleased: cfg.StallReleased}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
@@ -226,6 +226,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return err
 	}
 	platform := checkout.NewPlatform(cfg.Domain)
+	platform.GoModulePrefix = cfg.GoModulePrefix
 	if err := platform.Check(); err != nil {
 		return fmt.Errorf("the standing checkout cannot start: %w", err)
 	}
@@ -285,7 +286,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	cl := changelogs.New("https://registry.qits."+cfg.Domain, tokens)
 	cl.Log = log
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log,
-		Domain: cfg.Domain, Changelogs: cl}
+		Domain: cfg.Domain, GoModulePrefix: cfg.GoModulePrefix, Changelogs: cl}
 	// The memory-limit decisions (qits-3831): qits-maintenance answers each
 	// application's limit, with the service's own client.
 	if cfg.MaintenanceURL != "" {

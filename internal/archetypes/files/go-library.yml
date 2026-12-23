@@ -62,6 +62,7 @@ publish:
     timeout: 1800
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      module_prefix=${QITS_GO_MODULE_PREFIX:-qits.$qits_domain}
       export CGO_ENABLED=1
       declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
         | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
@@ -111,8 +112,8 @@ publish:
           esac
         done
         module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
-        if [ "$module" != "qits.$qits_domain/$name" ]; then
-          echo "release.yml's go artifact $name is published as qits.$qits_domain/$name, and" \
+        if [ "$module" != "$module_prefix/$name" ]; then
+          echo "release.yml's go artifact $name is published as $module_prefix/$name, and" \
             "$path/go.mod names module '$module'" >&2
           exit 1
         fi

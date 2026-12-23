@@ -64,6 +64,10 @@ type Config struct {
 	// Domain is QITS_DOMAIN. The standing checkout derives a step's
 	// registries and git address from it, and does not start without it.
 	Domain string
+	// GoModulePrefix is the prefix of the platform's own Go modules
+	// (QITS_GO_MODULE_PREFIX, else qits.<QITS_DOMAIN>): what the sources'
+	// go.mod files carry, also on a platform of another domain (qits-4823).
+	GoModulePrefix string
 	// StepInterval is how often the standing checkout follows its volumes
 	// and steps (QITS_RELEASE_STEP_INTERVAL, default 10s); a request change
 	// makes it pass at once.
@@ -122,6 +126,12 @@ const DefaultToolsImage = "qits/build-images/release-tools:latest"
 
 var toolsImageRule = regexp.MustCompile(`^qits/build-images/[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$`)
 
+// goPrefixRule is a prefix QITS_GO_MODULE_PREFIX takes, the rule of
+// qits-artifacts: qits.<a domain of two labels or more>, as every source names
+// its modules. A public host such as github.com would make foreign modules the
+// platform's own.
+var goPrefixRule = regexp.MustCompile(`^qits(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}$`)
+
 // Load reads the configuration from the environment. It refuses when a
 // required setting is missing, naming every missing one.
 func Load() (Config, error) {
@@ -176,6 +186,13 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.Domain = get("QITS_DOMAIN", "")
+	c.GoModulePrefix = "qits." + c.Domain
+	// Set but blank is refused too: it is a value that went missing.
+	if v, ok := os.LookupEnv("QITS_GO_MODULE_PREFIX"); ok {
+		if c.GoModulePrefix = strings.TrimSpace(v); !goPrefixRule.MatchString(c.GoModulePrefix) {
+			return Config{}, fmt.Errorf("QITS_GO_MODULE_PREFIX %q is not a module prefix such as qits.example.org", v)
+		}
+	}
 	if c.ToolsImage = get("QITS_RELEASE_TOOLS_IMAGE", DefaultToolsImage); !toolsImageRule.MatchString(c.ToolsImage) {
 		return Config{}, fmt.Errorf("QITS_RELEASE_TOOLS_IMAGE %q is no image under qits/build-images/ with a tag or a digest", c.ToolsImage)
 	}
