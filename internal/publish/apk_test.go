@@ -39,7 +39,7 @@ func apkOf(t *testing.T, files map[string]string) []byte {
 }
 
 func TestDeclareApk(t *testing.T) {
-	m, blocked, err := Declare([]byte("artifacts:\n  - { type: apk, name: qits-landing-kotlinapp, path: app/build/outputs/apk/release/app-release.apk }\n"), nil, version, goVersion, domain)
+	m, blocked, err := Declare([]byte("artifacts:\n  - { type: apk, name: qits-landing-kotlinapp, path: app/build/outputs/apk/release/app-release.apk }\n"), nil, version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 || len(m.Artifacts) != 1 {
 		t.Fatalf("Declare: %+v %+v %v", m, blocked, err)
 	}
@@ -66,7 +66,7 @@ func TestDeclareApk(t *testing.T) {
 		"a group":      "{ type: apk, name: \"@qits/app\", path: app.apk }",
 		"too long":     "{ type: apk, name: " + strings.Repeat("a", 65) + ", path: app.apk }",
 	} {
-		if m, _, err := Declare([]byte("artifacts:\n  - "+yml+"\n"), nil, version, goVersion, domain); err == nil {
+		if m, _, err := Declare([]byte("artifacts:\n  - "+yml+"\n"), nil, version, goVersion, modulePrefix); err == nil {
 			t.Errorf("%s: declared %+v, want a refusal", name, m.Artifacts)
 		}
 	}
@@ -120,7 +120,7 @@ func TestApkStageCheckPublish(t *testing.T) {
 	hexDigest := hex.EncodeToString(sum[:])
 	write(t, filepath.Join(wt, "app/build/app-release.apk"), string(apk))
 
-	m, _, err := Declare([]byte("artifacts:\n  - { type: apk, name: qits-landing-kotlinapp, path: app/build/app-release.apk }\n"), nil, version, goVersion, domain)
+	m, _, err := Declare([]byte("artifacts:\n  - { type: apk, name: qits-landing-kotlinapp, path: app/build/app-release.apk }\n"), nil, version, goVersion, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}

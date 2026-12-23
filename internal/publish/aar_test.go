@@ -31,7 +31,7 @@ func newAarFixture(t *testing.T, aar []byte, release string) *fixture {
 	write(t, filepath.Join(wt, "go.mod"), "module qits.example.test/qits-x-tunnel-golib\n\ngo 1.27\n")
 	write(t, filepath.Join(wt, "target/qits-x-tunnel-"+version+".aar"), string(aar))
 	write(t, filepath.Join(wt, "target/sbom.json"), sbomDoc)
-	m, _, err := Declare([]byte(release), []string{"go.mod", "tunnel/t.go"}, version, goVersion, domain)
+	m, _, err := Declare([]byte(release), []string{"go.mod", "tunnel/t.go"}, version, goVersion, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestTheCheckRefusesAnAarThatIsNoAndroidLibrary(t *testing.T) {
 func TestAnAarCannotLinkOrInclude(t *testing.T) {
 	for _, extra := range []string{", link: [x]", ", include: [\"eu/**\"]"} {
 		release := "archetype: android-library\nartifacts:\n  - { type: maven, name: \"eu.wohlben.qits:qits-x-tunnel\"" + extra + " }\n"
-		if _, _, err := Declare([]byte(release), nil, version, goVersion, domain); err == nil || !strings.Contains(err.Error(), "android-library .aar") {
+		if _, _, err := Declare([]byte(release), nil, version, goVersion, modulePrefix); err == nil || !strings.Contains(err.Error(), "android-library .aar") {
 			t.Errorf("%q: %v", extra, err)
 		}
 	}

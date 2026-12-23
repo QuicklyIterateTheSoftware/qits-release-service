@@ -485,7 +485,7 @@ func TestParallelOpens(t *testing.T) {
 // are unaffected, and withdrawing an existing request still works.
 func TestArchivedRepositoryRefuses(t *testing.T) {
 	_, s, gh := setup(t)
-	s.Domain = "wohlben.eu"
+	s.GoModulePrefix = "qits.wohlben.eu"
 
 	refusedArchived := func(t *testing.T, err error, repoName string) {
 		t.Helper()
@@ -551,5 +551,23 @@ func TestArchivedRepositoryRefuses(t *testing.T) {
 	}
 	if j, err := s.Join(ctx, repo, a.Request.ID, branch(gh, "ticket/qits-4"), "", system); err != nil || j.Placement.Outcome != requests.Joined {
 		t.Fatalf("join after unarchive: %v %+v", err, j)
+	}
+}
+
+// A bump asked for names modules of the platform's prefix, not of a domain
+// (qits-4823).
+func TestAskBumpTakesTheModulePrefix(t *testing.T) {
+	_, s, gh := setup(t)
+	s.GoModulePrefix = "qits.sources.example"
+	branch(gh, "main")
+	ask := func(module string) error {
+		_, err := s.AskBump(ctx, repo, "main", "", json.RawMessage(`[{"ecosystem":"go","manifestPath":"go.mod","name":"`+module+`","from":"v0.20261204.1","to":"v0.20261204.2"}]`), system)
+		return err
+	}
+	if err := ask("qits.wohlben.eu/x"); err == nil || !strings.Contains(err.Error(), "own Go modules (qits.sources.example/...)") {
+		t.Fatalf("a module of another prefix: %v", err)
+	}
+	if err := ask("qits.sources.example/x"); err != nil {
+		t.Fatal(err)
 	}
 }

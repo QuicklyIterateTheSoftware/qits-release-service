@@ -115,6 +115,10 @@ var StoreEnv = []EnvVar{
 	{"GRADLE_USER_HOME", Shell(CacheDir) + "/gradle"},
 }
 
+// GoModulePrefixEnv is the prefix of the platform's own Go modules, for a step
+// of a platform where it is not qits.$QITS_DOMAIN (qits-4823).
+const GoModulePrefixEnv = "QITS_GO_MODULE_PREFIX"
+
 // EnvVar is one exported variable. Value is shell text inside double
 // quotes.
 type EnvVar struct {
@@ -128,6 +132,7 @@ var StepEnv = []string{
 	RootEnv,                                                            // the root of the request's volume, as the step sees it
 	"QITS_WORKTREE",                                                    // the worktree the step runs in
 	"QITS_DOMAIN",                                                      // the platform's public domain
+	GoModulePrefixEnv,                                                  // the prefix of the platform's Go modules, only where it is not qits.$QITS_DOMAIN
 	"QITS_TOKEN",                                                       // the step's bearer
 	"QITS_TOKEN_SUBJECT",                                               // its subject
 	"QITS_PUBLISH_TOKEN_COMMAND",                                       // prints a fresh token

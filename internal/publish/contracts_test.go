@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -43,7 +44,7 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 		"docs/database/main.md",
 		"routes/index.json",
 	}
-	m, blocked, err := DeclareWithRepo([]byte(releaseYML), tree, "qits-demo-service", version, goVersion, domain)
+	m, blocked, err := DeclareWithRepo([]byte(releaseYML), tree, "qits-demo-service", version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 {
 		t.Fatalf("DeclareWithRepo: blocked=%+v err=%v", blocked, err)
 	}
@@ -277,7 +278,7 @@ func TestContractSbomNotGeneratedForOrdinaryPackagesAndTamperingRejected(t *test
 	wt := filepath.Join(vol, "rel", version)
 	write(t, filepath.Join(wt, "pacts/qits-demo-service_qits-idp-service.json"), `{"consumer":"qits-demo-service"}`)
 	releaseYML := "contracts:\n  pacts:\n    qits-idp-service:\n      packages: [npm]\n"
-	m, blocked, err := DeclareWithRepo([]byte(releaseYML), []string{"pacts/qits-demo-service_qits-idp-service.json"}, "qits-demo-service", version, goVersion, domain)
+	m, blocked, err := DeclareWithRepo([]byte(releaseYML), []string{"pacts/qits-demo-service_qits-idp-service.json"}, "qits-demo-service", version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 {
 		t.Fatalf("DeclareWithRepo: blocked=%+v err=%v", blocked, err)
 	}
@@ -309,4 +310,31 @@ func keysOf(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// A release publishes under the platform's module prefix: a module, golden
+// masters and pacts alike, whatever the platform's domain (qits-4823).
+func TestDeclareUnderAModulePrefix(t *testing.T) {
+	const releaseYML = "artifacts:\n  - { type: go, name: qits-demo-golib, path: ., sbom: .sbom/sbom.json }\n" +
+		"contracts:\n  application: qits-demo\n  golden-masters: { from: golden-masters/, packages: [go, maven, npm] }\n" +
+		"  pacts:\n    qits-idp-service: { packages: [go] }\n"
+	tree := []string{"go.mod", "x.go", "golden-masters/a.json", "pacts/qits-demo-service_qits-idp-service.json"}
+	for _, prefix := range []string{modulePrefix, "qits.sources.example"} {
+		m, blocked, err := DeclareWithRepo([]byte(releaseYML), tree, "qits-demo-service", version, goVersion, prefix)
+		if err != nil || len(blocked) != 0 {
+			t.Fatal(blocked, err)
+		}
+		var got []string
+		for _, a := range m.Artifacts {
+			if a.Type == TypeGo {
+				got = append(got, a.Module)
+			} else if a.Module != "" || strings.Contains(a.Name, prefix) {
+				t.Errorf("%s: the %s artifact %s follows the prefix", prefix, a.Type, a.Name)
+			}
+		}
+		want := []string{prefix + "/qits-demo-golib", prefix + "/qits-demo-golden-masters", prefix + "/qits-demo-service-pacts-qits-idp-service"}
+		if !slices.Equal(got, want) {
+			t.Errorf("modules %v, want %v", got, want)
+		}
+	}
 }

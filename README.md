@@ -147,7 +147,8 @@ once on every request change:
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps end, then every lease of this service on the work key, whatever its owner ref and state
    (the request container's too, EXITED and FAILED ones too, qits-3998), and the volume is let go;
-   a volume still in use is asked again. A `REJECTED` request with no live step and every
+   a volume still in use is asked again, with backoff, and is a warning in the log only from the
+   fifth try on, after minutes (qits-4808). A `REJECTED` request with no live step and every
    worktree done lets its volume go the same way, its worktrees keeping their verdicts; a push, a
    rerun or an approval owes it a new volume.
    A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
@@ -940,6 +941,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_FOLD_INTERVAL` | How often owed folds are tried again. Default `30s`. |
 | `QITS_RELEASE_STALL_PENDING`, `_READY`, `_RELEASED` | How long a request may stand in PENDING or FOLDED, in READY and in RELEASED (without a deploy hold) before `ReleaseRequestStalled` announces it. Default `2h`, `1h` and `1h`; `0` turns that check off. |
 | `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
+| `QITS_GO_MODULE_PREFIX` | What the platform's own Go modules start with, as the sources' `go.mod` files carry it. Default `qits.<QITS_DOMAIN>`. Set it (the same in qits-artifacts-goservice) on a platform whose domain is not the sources': modules are published, bumped and checked under it, a step is told it by the same name, and `GONOSUMDB` names it and `qits.<QITS_DOMAIN>`. No address follows it. It must be `qits.` and a domain name; any other value, a blank one too, stops the start. |
 | `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |

@@ -27,7 +27,10 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-const domain = "wohlben.eu"
+const (
+	domain       = "wohlben.eu"
+	modulePrefix = "qits." + domain
+)
 
 func chg(eco, manifest, name, from, to, location string) Change {
 	c := Change{Ecosystem: eco, ManifestPath: manifest, Name: name, To: to}
@@ -54,13 +57,13 @@ func TestCheckChange(t *testing.T) {
 		chg(EcoGitlink, "components/a/b", "qits-b", "abc", "2026.1204.1", ""),
 	}
 	for _, c := range good {
-		if err := CheckChange(c, domain); err != nil {
+		if err := CheckChange(c, modulePrefix); err != nil {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
 	withLog := good[0]
 	withLog.Changelog = &Changelog{Repository: "qits-x", Versions: []string{"2"}}
-	if err := CheckChange(withLog, domain); err != nil {
+	if err := CheckChange(withLog, modulePrefix); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -97,7 +100,7 @@ func TestCheckChange(t *testing.T) {
 		{chg(EcoNpm, "-x/package.json", "@qits/a", "1", "2", ""), "implausible manifest"},
 		{chg(EcoNpm, "package.json", "@qits/a", "1\n2", "2", ""), "implausible from"},
 	} {
-		if err := CheckChange(c.change, domain); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := CheckChange(c.change, modulePrefix); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v, want %q", c.change, err, c.want)
 		}
 	}
@@ -106,11 +109,11 @@ func TestCheckChange(t *testing.T) {
 	}
 	bad := good[0]
 	bad.Changelog = &Changelog{Repository: "a/b"}
-	if err := CheckChange(bad, domain); err == nil || !strings.Contains(err.Error(), "not a repository name") {
+	if err := CheckChange(bad, modulePrefix); err == nil || !strings.Contains(err.Error(), "not a repository name") {
 		t.Fatal(err)
 	}
 	bad.Changelog = &Changelog{Repository: "a", Versions: []string{"1/2"}}
-	if err := CheckChange(bad, domain); err == nil || !strings.Contains(err.Error(), "not a version") {
+	if err := CheckChange(bad, modulePrefix); err == nil || !strings.Contains(err.Error(), "not a version") {
 		t.Fatal(err)
 	}
 }
@@ -210,7 +213,7 @@ func TestPlanBump(t *testing.T) {
 	in.tree = []string{"pom.xml", "web/package.json", "go.mod", "Dockerfile"}
 	in.read = files(map[string]string{"pom.xml": usesPom("qits-x.version", "eu.wohlben.qits:qits-x"),
 		"web/package.json": `{"dependencies":{"@qits/ui":"1.0.0"}}`, "go.mod": "module m\n\nrequire qits.wohlben.eu/x v0.20261201.1\n"})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,14 +247,14 @@ func TestPlanBump(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No changelog, no ticket: the bare subject, the body alone.
-	plain, err := planBump(inputs(chg(EcoDocker, "Dockerfile", "qits/y", "", "2", "")), domain)
+	plain, err := planBump(inputs(chg(EcoDocker, "Dockerfile", "qits/y", "", "2", "")), modulePrefix)
 	if err != nil || plain.Message != "bump(qits-12): 1 dependencies\n\n- docker qits/y  -> 2 (Dockerfile)\n" {
 		t.Fatalf("%q %v", plain.Message, err)
 	}
 	// A gitlink bump edits no file.
 	in = inputs(link)
 	in.tags = func(string, string) (string, error) { return strings.Repeat("c", 40), nil }
-	if only, err := planBump(in, domain); err != nil || only.Run[EnvBumpChanges] != "[]" || len(only.Paths) != 0 {
+	if only, err := planBump(in, modulePrefix); err != nil || only.Run[EnvBumpChanges] != "[]" || len(only.Paths) != 0 {
 		t.Fatal(only, err)
 	}
 }
@@ -307,7 +310,7 @@ func TestPlanBumpRefuses(t *testing.T) {
 			return inputs(chg(EcoMaven, "pom.xml", "eu.wohlben.qits:a-pacts-b", "", "2", "pact-adopt:eu.wohlben.qits:a-pacts-b"))
 		}, "tracks no pom.xml"},
 	} {
-		if _, err := planBump(c.in(), domain); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := planBump(c.in(), modulePrefix); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -336,7 +339,7 @@ func TestAdoption(t *testing.T) {
 // bumpWorld is the service with a fold of files and a bump asked for.
 func bumpWorld(t *testing.T, files map[string]string, changes ...Change) *world {
 	w := newWorld(t)
-	w.s.Domain = domain
+	w.s.Domain, w.s.GoModulePrefix = domain, modulePrefix
 	raw, _ := json.Marshal(changes)
 	if _, err := w.q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: "r", Changes: raw, AskedBy: "m",
 		AskedAt: clock, Opened: true}); err != nil {
@@ -347,6 +350,20 @@ func bumpWorld(t *testing.T, files map[string]string, changes ...Change) *world 
 		t.Fatal(err)
 	}
 	return w
+}
+
+// The service plans a Go bump under its module prefix, on a platform of any
+// domain, and refuses it under another (qits-4823).
+func TestTheServicePlansAGoBumpUnderTheModulePrefix(t *testing.T) {
+	for prefix, state := range map[string]string{modulePrefix: Running, "qits.other.example": Failed} {
+		w := bumpWorld(t, map[string]string{"go.mod": "module qits.wohlben.eu/app\n\nrequire qits.wohlben.eu/lib v0.20261201.1\n"},
+			chg(EcoGo, "go.mod", "qits.wohlben.eu/lib", "v0.20261201.1", "v0.20261204.1", ""))
+		w.s.Domain, w.s.GoModulePrefix = "other.example", prefix
+		w.pass()
+		if a := w.row(sha1Fold, "dependency-bump"); a.State != state {
+			t.Errorf("%s: %+v, want %s", prefix, a, state)
+		}
+	}
 }
 
 type fakeChangelogs map[string]string
@@ -525,7 +542,7 @@ func TestBumpMavenFixture(t *testing.T) {
 		chg(EcoDocker, "Dockerfile", "qits/build-images/go", "1", "2", ""))
 	in.tree = []string{"pom.xml", "sub/pom.xml", "Dockerfile"}
 	in.read = files(map[string]string{"pom.xml": pom, "sub/pom.xml": "<project/>\n"})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +570,7 @@ func TestBumpPactAdoptFixture(t *testing.T) {
 	in.tree = []string{"pom.xml", "a/pom.xml", "b/pom.xml"}
 	in.poms = map[string]string{"pom.xml": root, "a/pom.xml": sub, "b/pom.xml": "<project/>\n"}
 	in.read = files(in.poms)
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +635,7 @@ func TestBumpGoFixture(t *testing.T) {
 	in := inputs(chg(EcoGo, "go.mod", module, "v0.20261201.1", "2026.1204.81632", ""))
 	in.tree = []string{"go.mod", "go.sum", "main.go"}
 	in.read = files(map[string]string{"go.mod": read("go.mod")})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +651,44 @@ func TestBumpGoFixture(t *testing.T) {
 	}
 	if !strings.Contains(rules.Message, "- go "+module+" v0.20261201.1 -> v0.20261204.81632 (go.mod)") {
 		t.Fatal(rules.Message)
+	}
+}
+
+// On a platform of another domain a bump moves the modules of the sources'
+// prefix, in the plan, the run and the publish step, and refuses those of the
+// platform's own domain (qits-4823). Untold, the run holds to the domain.
+func TestBumpGoUnderAnotherModulePrefix(t *testing.T) {
+	const other, module = "QITS_DOMAIN=other.example", "qits.wohlben.eu/lib"
+	proxy := goProxy(t, module, "v0.20261201.1", "v0.20261204.81632")
+	seed := t.TempDir()
+	env := []string{"GOPROXY=" + proxy, "GONOSUMDB=" + modulePrefix + ",qits.other.example", "GOFLAGS=-modcacherw", "GOMODCACHE=" + t.TempDir(), "GOCACHE=" + t.TempDir(), "GOTOOLCHAIN=local"}
+	os.WriteFile(filepath.Join(seed, "go.mod"), []byte("module qits.wohlben.eu/app\n\ngo 1.22\n\nrequire "+module+" v0.20261201.1\n"), 0o644)
+	os.WriteFile(filepath.Join(seed, "main.go"), []byte("package main\n\nimport \"qits.wohlben.eu/lib\"\n\nfunc main() { println(x.V) }\n"), 0o644)
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir, tidy.Env = seed, append(os.Environ(), env...)
+	if out, err := tidy.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	read := func(p string) string { b, _ := os.ReadFile(filepath.Join(seed, p)); return string(b) }
+	f := newFixture(t, "dependency-bump", nil, "go.mod", read("go.mod"), "go.sum", read("go.sum"), "main.go", read("main.go"))
+	in := inputs(chg(EcoGo, "go.mod", module, "v0.20261201.1", "2026.1204.81632", ""))
+	in.tree = []string{"go.mod", "go.sum", "main.go"}
+	in.read = files(map[string]string{"go.mod": read("go.mod")})
+	if _, err := planBump(in, "qits.other.example"); err == nil || !strings.Contains(err.Error(), "own Go modules (qits.other.example/...)") {
+		t.Fatalf("the plan under the domain's prefix: %v", err)
+	}
+	rules, err := planBump(in, modulePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.tryBump(rules, append(env, other)...); err == nil || !strings.Contains(string(out), "own Go modules (qits.other.example/...)") {
+		t.Fatalf("a run told no prefix: %v %s", err, out)
+	}
+	f.runBump(rules, append(env, other, "QITS_GO_MODULE_PREFIX="+modulePrefix)...)
+	f.env["QITS_DOMAIN"], f.env["QITS_GO_MODULE_PREFIX"] = "other.example", modulePrefix
+	commit := f.published(rules, "go.mod", "go.sum")
+	if got := f.show(commit, "go.mod"); !strings.Contains(got, "require "+module+" v0.20261204.81632") {
+		t.Fatal(got)
 	}
 }
 
@@ -700,7 +755,7 @@ func TestBumpGoRetriesTheRegistry(t *testing.T) {
 			in := inputs(chg(EcoGo, "go.mod", module, "v0.20261201.1", "2026.1204.81632", ""))
 			in.tree = []string{"go.mod", "go.sum", "main.go"}
 			in.read = files(map[string]string{"go.mod": read("go.mod")})
-			rules, err := planBump(in, domain)
+			rules, err := planBump(in, modulePrefix)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -796,7 +851,7 @@ func TestBumpNpmFixture(t *testing.T) {
 	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
 	in.registry = srv.URL
 	in.read = files(map[string]string{"web/package.json": read("package.json")})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -842,7 +897,7 @@ func TestBumpNpmThroughNodeMirrorFixture(t *testing.T) {
 	in := inputs(chg(EcoNpm, "web/package.json", "@qits/ui", "1.0.0", "1.1.0", ""))
 	in.registry = pub.URL
 	in.read = files(map[string]string{"web/package.json": string(mustRead(t, filepath.Join(seed, "package.json")))})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +929,7 @@ func TestBumpPactAdoptAndPropertyTogetherFixture(t *testing.T) {
 	in.tree = []string{"pom.xml"}
 	in.poms = map[string]string{"pom.xml": root}
 	in.read = files(in.poms)
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +950,7 @@ func TestBumpGitlinkFixture(t *testing.T) {
 	sha := strings.Repeat("ab", 20)
 	in := inputs(chg(EcoGitlink, "b", "qits-b", "", "1", ""))
 	in.tags = func(string, string) (string, error) { return sha, nil }
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,7 +1028,7 @@ func TestPlanBumpSkipsANewerPinOnTheFold(t *testing.T) {
 		}
 		return "", nil
 	}
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1008,26 +1063,26 @@ func TestPlanBumpSkipsANewerPinOnTheFold(t *testing.T) {
 	}
 	// A pin the fold does not carry is bumped as before.
 	arg.Changelog = nil
-	only, err := planBump(inputs(arg), domain)
+	only, err := planBump(inputs(arg), modulePrefix)
 	if err != nil || len(only.Skipped) != 0 || only.Message == "" {
 		t.Fatal("an unreadable pin is bumped as before", only, err)
 	}
 	// Every change skipped: nothing to run, no message, every skip named.
 	in = inputs(arg)
 	in.read = files(map[string]string{"Dockerfile": "ARG QITS_RELEASE_IMAGE=qits/qits-release:2026.1214.4808\n"})
-	if none, err := planBump(in, domain); err != nil || len(none.Skipped) != 1 || none.Message != "" || len(none.Changes) != 0 {
+	if none, err := planBump(in, modulePrefix); err != nil || len(none.Skipped) != 1 || none.Message != "" || len(none.Changes) != 0 {
 		t.Fatal(none, err)
 	}
 	// A skip never lets a refused change through, and a githost that does
 	// not answer is waited on rather than guessed past.
 	in = inputs(arg, chg(EcoDocker, "Dockerfile", "library/alpine", "", "2", ""))
 	in.read = files(map[string]string{"Dockerfile": "ARG QITS_RELEASE_IMAGE=qits/qits-release:2026.1214.4808\n"})
-	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "only the platform's own images") {
+	if _, err := planBump(in, modulePrefix); err == nil || !strings.Contains(err.Error(), "only the platform's own images") {
 		t.Fatal(err)
 	}
 	in = inputs(arg)
 	in.read = func(string) ([]byte, error) { return nil, errors.New("githost down") }
-	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "githost down") {
+	if _, err := planBump(in, modulePrefix); err == nil || !strings.Contains(err.Error(), "githost down") {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -1265,7 +1320,7 @@ func TestPlanBumpSkipsAPinTheFoldDropped(t *testing.T) {
 		"web/package.json": `{"devDependencies":{"@qits/projects-goservice-golden-masters":"2026.1216.163203"}}`,
 		"go.mod":           "module m\n\nrequire qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261216.163203\n",
 	})
-	rules, err := planBump(in, domain)
+	rules, err := planBump(in, modulePrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1298,7 +1353,7 @@ func TestPlanBumpSkipsAPinTheFoldDropped(t *testing.T) {
 		in := inputs(gone)
 		in.tree = []string{"pom.xml"}
 		in.read = files(map[string]string{"pom.xml": pom})
-		if rules, err := planBump(in, domain); err == nil || len(rules.Dropped) != 0 {
+		if rules, err := planBump(in, modulePrefix); err == nil || len(rules.Dropped) != 0 {
 			t.Errorf("%s: %+v %v", name, rules, err)
 		}
 	}
@@ -1306,14 +1361,14 @@ func TestPlanBumpSkipsAPinTheFoldDropped(t *testing.T) {
 	in = inputs(npm)
 	in.tree = []string{"web/package.json"}
 	in.read = files(map[string]string{"web/package.json": `{"dependencies":{"x":"npm:@qits/projects-golden-masters@1.0.0"}}`})
-	if rules, err := planBump(in, domain); err == nil || len(rules.Dropped) != 0 {
+	if rules, err := planBump(in, modulePrefix); err == nil || len(rules.Dropped) != 0 {
 		t.Fatalf("%+v %v", rules, err)
 	}
 	// A githost that does not answer is waited on, not taken for a drop.
 	in = inputs(gone)
 	in.tree = []string{"pom.xml"}
 	in.read = func(string) ([]byte, error) { return nil, errors.New("githost down") }
-	if _, err := planBump(in, domain); err == nil || !strings.Contains(err.Error(), "githost down") {
+	if _, err := planBump(in, modulePrefix); err == nil || !strings.Contains(err.Error(), "githost down") {
 		t.Fatal(err)
 	}
 }

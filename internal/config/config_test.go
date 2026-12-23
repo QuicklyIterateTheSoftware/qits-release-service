@@ -243,3 +243,24 @@ func TestLoadReadsTheSealingKey(t *testing.T) {
 		}
 	}
 }
+
+// The Go module prefix is the domain's unless it is set (qits-4823), and a
+// value that could make foreign modules the platform's own stops the start.
+func TestLoadGoModulePrefix(t *testing.T) {
+	set(t)
+	if c, err := Load(); err != nil || c.GoModulePrefix != "qits.example.test" {
+		t.Fatalf("unset: %q %v", c.GoModulePrefix, err)
+	}
+	t.Setenv("QITS_GO_MODULE_PREFIX", "qits.example.org")
+	if c, err := Load(); err != nil || c.GoModulePrefix != "qits.example.org" || c.Domain != "example.test" ||
+		c.GithostURL != "https://githost.qits.example.test" {
+		t.Fatalf("set: %+v %v", c, err)
+	}
+	for _, bad := range []string{"", " ", "github.com", "golang.org", "example.org", "https://qits.example.org", "qits.example.org/", "qits.example.org/x",
+		"qits", "qits.", "qits.org", "qits..org", "qits.example.org.", "qits.Example.org", "qits.example.org:443", "qits.example.org,github.com", "qits.*.org"} {
+		t.Setenv("QITS_GO_MODULE_PREFIX", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_GO_MODULE_PREFIX") {
+			t.Errorf("%q: %v, want an error that names the setting", bad, err)
+		}
+	}
+}

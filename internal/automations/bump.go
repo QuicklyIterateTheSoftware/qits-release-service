@@ -98,9 +98,9 @@ func text(p *string) string {
 
 // CheckChange refuses a change Java's script refuses, and every coordinate
 // that is not the platform's own: a bump never moves a third-party
-// dependency (owner ruling). domain is QITS_DOMAIN, whose qits.<domain>/
-// prefixes the platform's Go modules.
-func CheckChange(c Change, domain string) error {
+// dependency (owner ruling). goModulePrefix is what the platform's Go modules
+// start with.
+func CheckChange(c Change, goModulePrefix string) error {
 	m, loc := c.ManifestPath, text(c.Location)
 	switch {
 	case !versionChars.MatchString(c.To):
@@ -173,9 +173,8 @@ func CheckChange(c Change, domain string) error {
 			return refusef("refusing an implausible build argument: %s", arg)
 		}
 	case EcoGo:
-		internal := "qits." + domain
-		if domain == "" || !strings.HasPrefix(c.Name, internal+"/") || len(c.Name) == len(internal)+1 {
-			return refusef("refusing to bump %s: only the platform's own Go modules (%s/...) are bumped", c.Name, internal)
+		if goModulePrefix == "" || !strings.HasPrefix(c.Name, goModulePrefix+"/") || len(c.Name) == len(goModulePrefix)+1 {
+			return refusef("refusing to bump %s: only the platform's own Go modules (%s/...) are bumped", c.Name, goModulePrefix)
 		}
 		if strings.HasSuffix(c.Name, "/") || strings.HasSuffix(c.Name, ".") || strings.Contains(c.Name, "//") ||
 			strings.Contains(c.Name, "/.") || strings.Contains(c.Name, "./") || !goModuleChars.MatchString(c.Name) {
@@ -296,7 +295,7 @@ func internalGroup(group string) bool {
 // planBump is the bump's rules: the exact files it may commit, the
 // gitlinks it sets, the message (Java's subject, body and changelogs) and
 // the run step's environment.
-func planBump(in bumpInputs, domain string) (Rules, error) {
+func planBump(in bumpInputs, goModulePrefix string) (Rules, error) {
 	rules := Rules{Kind: "dependency-bump", Bump: true, Item: in.item, Gitlinks: map[string]string{}, Run: map[string]string{}}
 	if len(in.changes) == 0 {
 		return rules, refusef("qits-maintenance asked for no change")
@@ -314,7 +313,7 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 	// and the rest go ahead (qits-3930). Every change is checked first: a
 	// skip never lets a refused one pass.
 	for _, c := range in.changes {
-		if err := CheckChange(c, domain); err != nil {
+		if err := CheckChange(c, goModulePrefix); err != nil {
 			return rules, err
 		}
 	}
@@ -336,7 +335,7 @@ func planBump(in bumpInputs, domain string) (Rules, error) {
 	var body []string
 	applied := map[string]bool{}
 	for _, c := range in.changes {
-		if err := CheckChange(c, domain); err != nil {
+		if err := CheckChange(c, goModulePrefix); err != nil {
 			return rules, err
 		}
 		dir := path.Dir(c.ManifestPath)
@@ -874,5 +873,5 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 		}
 		return content, err
 	}
-	return planBump(in, s.Domain)
+	return planBump(in, s.GoModulePrefix)
 }

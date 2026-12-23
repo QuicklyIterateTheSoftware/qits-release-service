@@ -249,6 +249,9 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "no domain", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_DOMAIN": ""}
 		}, want: "QITS_DOMAIN"},
+		{name: "a Go module prefix of a public host", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_GO_MODULE_PREFIX": "github.com"}
+		}, want: "QITS_GO_MODULE_PREFIX"},
 		{name: "a qits-system address that is no origin", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_SYSTEM_URL": "https://system.example.test/path"}
 		}, want: "qits-system's address"},

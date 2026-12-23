@@ -34,7 +34,7 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 		"  - { type: docs, name: \"@apidocs/qits-demo\", path: docs/openapi.yml }\n" +
 		"  - { type: docs, name: \"@sourcemaps/qits-demo\" }\n"
 	tree := []string{"docs/openapi.yml"}
-	m, blocked, err := Declare([]byte(releaseYML), tree, version, goVersion, domain)
+	m, blocked, err := Declare([]byte(releaseYML), tree, version, goVersion, modulePrefix)
 	if err != nil || len(blocked) != 0 || len(m.Artifacts) != 3 {
 		t.Fatalf("Declare failed: m=%+v blocked=%+v err=%v", m, blocked, err)
 	}

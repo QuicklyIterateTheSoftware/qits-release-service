@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -207,6 +208,66 @@ func TestTheVolumeGoesWhenTheRequestEnds(t *testing.T) {
 		if s.State == checkout.StepQueued || s.State == checkout.StepLeased {
 			t.Fatalf("a step lives on: %+v", s)
 		}
+	}
+}
+
+// qits-4808: a volume still in use while its container stops is no warning;
+// one in use for minutes is one warning, also over a restart; any other
+// refusal, and no answer, is a warning at once. The tries and their backoff
+// are the same for all.
+func TestAVolumeInUseIsAWarningOnlyAfterMinutes(t *testing.T) {
+	inUse := system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
+	other := system.Refusal("purgeWorkVolume", 409, "TARGET_UNAVAILABLE")
+	down := system.Unreachable("purgeWorkVolume")
+	for _, tc := range []struct {
+		name string
+		errs []error // qits-system's answers to the tries, one by one
+		want []int   // the warnings after each
+	}{
+		{"in use", []error{inUse, inUse, inUse, inUse, inUse, inUse, inUse}, []int{0, 0, 0, 0, 1, 1, 1}},
+		{"refused otherwise", []error{other, inUse, other}, []int{1, 1, 2}},
+		{"unreachable", []error{down, inUse, down}, []int{1, 1, 2}},
+		{"unreachable as the limit passes", []error{inUse, inUse, inUse, inUse, down, inUse, inUse}, []int{0, 0, 0, 0, 1, 2, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.clock()
+			f.sys.holdErr = system.Unreachable("holdWorkVolume")
+			r := f.open(requests.Pending)
+			f.pass()
+			f.sys.holdErr = nil
+			w := f.logs(slog.LevelInfo)
+			f.setState(r.ID, requests.Withdrawn, nil)
+			wait := 10 * time.Second
+			for i, err := range tc.errs {
+				f.sys.releaseErr = err
+				f.pass()
+				if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || v.Attempts != int32(i+1) || len(f.sys.releases) != i+1 {
+					t.Fatalf("try %d: %+v, asked %d times", i+1, v, len(f.sys.releases))
+				}
+				if got := w.count("level=WARN"); got != tc.want[i] {
+					t.Fatalf("try %d: %d warnings, want %d:\n%s", i+1, got, tc.want[i], w.b.String())
+				}
+				// Not asked before the backoff is over; then by a service
+				// that restarted, which knows only what is stored.
+				c.add(wait - time.Second)
+				f.pass()
+				if len(f.sys.releases) != i+1 {
+					t.Fatalf("try %d: asked again before %s", i+1, wait)
+				}
+				c.add(time.Second)
+				wait = min(2*wait, 10*time.Minute)
+				f.restart()
+			}
+			if got := w.count("level=INFO msg=\"a request's volume is still in use"); got > 1 {
+				t.Fatalf("%d lines for the tries:\n%s", got, w.b.String())
+			}
+			f.sys.releaseErr = nil
+			f.pass()
+			if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased || v.Attempts != 0 || v.Detail != nil {
+				t.Fatalf("%+v", v)
+			}
+		})
 	}
 }
 
@@ -1014,5 +1075,23 @@ func TestAHeldPassIsLeft(t *testing.T) {
 	f.pass()
 	if f.view(r.ID).Volume == nil {
 		t.Fatal("no volume")
+	}
+}
+
+// A step is told the module prefix only where it is not the domain's
+// (qits-4823): the environment of every other platform's steps stands.
+func TestAStepIsToldAnotherModulePrefix(t *testing.T) {
+	for prefix, told := range map[string]string{"": "", "qits.example.org": "", "qits.sources.example": "qits.sources.example"} {
+		f := newFixture(t)
+		f.s.Platform.GoModulePrefix = prefix
+		f.folded()
+		f.pass()
+		f.pass()
+		env := f.sys.leaseList()[0].Env
+		got, ok := env["QITS_GO_MODULE_PREFIX"]
+		if got != told || ok != (told != "") || env["QITS_DOMAIN"] != "example.org" ||
+			!strings.HasPrefix(env["GOPROXY"], "https://registry.qits.example.org/") {
+			t.Errorf("prefix %q: told %q (%t) of %q", prefix, got, ok, env["QITS_DOMAIN"])
+		}
 	}
 }

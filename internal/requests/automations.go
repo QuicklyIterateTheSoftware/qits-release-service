@@ -451,7 +451,7 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 		// a third-party coordinate, or a value the bump step would refuse,
 		// is refused here.
 		if err := automations.CheckChange(automations.Change{Ecosystem: d.Ecosystem, ManifestPath: d.ManifestPath, Name: d.Name,
-			From: d.From, To: d.To, Location: d.Location, Changelog: d.Changelog}, s.Domain); err != nil {
+			From: d.From, To: d.To, Location: d.Location, Changelog: d.Changelog}, s.GoModulePrefix); err != nil {
 			return Asked{}, refuse(http.StatusBadRequest, "%s.", err.Error())
 		}
 	}

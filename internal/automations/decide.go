@@ -114,9 +114,11 @@ type Service struct {
 	// States are the request states whose folds the kinds run on.
 	States []string
 	Now    func() time.Time
-	// Domain is QITS_DOMAIN: the platform's Go modules are qits.<Domain>/…,
-	// and a bump's npm registry is https://registry.qits.<Domain>.
+	// Domain is QITS_DOMAIN: a bump's npm registry is
+	// https://registry.qits.<Domain>.
 	Domain string
+	// GoModulePrefix is what the platform's Go modules start with.
+	GoModulePrefix string
 	// Changelogs reads the changelogs a bump's message carries.
 	Changelogs Changelogs
 	// Registries, when set, is the npm origin a bump's run is told in
