@@ -943,8 +943,9 @@ The release then runs:
 Step output is not proof. The service reads a decision from a step's log only for a platform step
 (owner `platform`, checked with the name), and only from a line that starts with the nonce the
 service gave that run in `QITS_STEP_NONCE` (stored with the run, `release_step_run.nonce`): the
-publish, automation and report summaries. No other step is given the nonce. An archetype or a
-repository step may not take the name of a platform step (`dsl.Compose` refuses it).
+publish, automation and report summaries, and the count of the deployed pacts. No other step is
+given the nonce. An archetype or a repository step may not take the name of a platform step
+(`dsl.Compose` refuses it).
 
 What binds the published bytes to the tag:
 
@@ -1409,15 +1410,21 @@ only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are
 repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.
 Both calls have consumer pacts (`internal/contracts`).
 
-**A repository's first release on a platform** (qits-4842). On a new platform no deployed consumer
+**Until a platform had a pact for a provider** (qits-4846). On a new platform no deployed consumer
 has a pact yet, so qits-maintenance rightly answers an empty list and a provider's
-`TestConsumerPacts` would fail on it. qits-release tells every declared build step
-`QITS_FIRST_RELEASE`: `true` while no release request of the repository is `FINALIZED` in its own
-database, else `false`. A tag, a failed or a superseded release does not count, so a repeated first
-request is still the first. When it is `true` and the fetch succeeded with no pact at all,
-go-service's `build and test` leaves `TestConsumerPacts` out and logs `NO CONTRACT WAS VERIFIED` with
-the reason. On any later release the empty list still fails, since it may be a fault of
-qits-maintenance; so a second release fails too while no consumer with a pact is deployed. A failed
+`TestConsumerPacts` would fail on it. qits-release keeps in its own database
+(`release_deployed_pacts`) which repositories once had a deployed pact, and tells every declared
+build step `QITS_HAD_DEPLOYED_PACTS`, always: `true` or `false`. When it is `false` and the fetch
+succeeded with no pact at all, go-service's `build and test` leaves `TestConsumerPacts` out and logs
+`NO CONTRACT WAS VERIFIED` with the reason, on any release. Once it is `true`, an empty list fails:
+it may be a fault of qits-maintenance.
+
+The service learns it from the fetch step, which says how many pacts there are in a line bound to
+its nonce (`qits-release-deployed-pacts: <n>`). The line is read whatever the step exits with, and
+before the build steps of the same fold start, so the first pact counts from the build that saw it
+on, also when that build fails. A fetch that exited 0 and whose line cannot be read runs again. The
+repository is what counts, not the name in `contracts.provider`: a new name does not start over.
+Every repository with a `FINALIZED` release when `V0057` ran counts as having had a pact. A failed
 fetch fails its own step and is never an empty list. java-service needs none of this: its tests also
 verify the pacts the `pom.xml` pins, or accept that there are none.
 

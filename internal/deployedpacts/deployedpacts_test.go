@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The cases of the qits CLI's DeployedPactsCommandTest, against one fake
@@ -343,5 +345,45 @@ func TestAWrongEnvironmentIsRefused(t *testing.T) {
 	}
 	if code, _, errs := p.fetch(map[string]string{"QITS_TOKEN": "", "QITS_TOKEN_FILE": file}); code != 0 {
 		t.Fatalf("%d %s", code, errs)
+	}
+}
+
+// A list that names a pact is told before a download may fail, bound to the
+// step's nonce; an empty list and a failed one are not (qits-4846).
+func TestTheListedPactsAreCounted(t *testing.T) {
+	const nonce = "0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		set  func(p *platform)
+		code int
+		want int
+		told bool
+	}{
+		"two pacts": {func(p *platform) {
+			p.pacts(entry(older, "1"), entry(newer, "2"))
+			p.answer(jarPath(older), 200, jar(t, "pacts/"+pactFile, "old"))
+			p.answer(jarPath(newer), 200, jar(t, "pacts/"+pactFile, "new"))
+		}, 0, 2, true},
+		"a jar that is not there": {func(p *platform) { p.pacts(entry(older, "1")) }, 1, 1, true},
+		"no pact":                 {func(p *platform) { p.pacts() }, 0, 0, false},
+		"no list":                 {func(p *platform) { p.answer(list, 403, nil) }, 1, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPlatform(t)
+			c.set(p)
+			code, out, _ := p.fetch(map[string]string{tool.EnvNonce: nonce})
+			n, told := ParseCount(tool.BoundLines(out, nonce))
+			if code != c.code || n != c.want || told != c.told {
+				t.Fatalf("%d, %d %v: %q", code, n, told, out)
+			}
+			if n, told := ParseCount(out); n != 0 || told {
+				t.Fatalf("a line without the nonce counts: %q", out)
+			}
+		})
+	}
+	if n, told := ParseCount(CountPrefix + "0"); n != 0 || !told {
+		t.Fatalf("none fetched: %d %v", n, told)
+	}
+	if n, told := ParseCount(CountPrefix + "3\n" + CountPrefix + "0\n" + CountPrefix + "x"); n != 3 || !told {
+		t.Fatalf("%d %v", n, told)
 	}
 }

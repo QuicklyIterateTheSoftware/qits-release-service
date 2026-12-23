@@ -11,6 +11,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
@@ -57,6 +58,20 @@ func (f *fixture) reported(id, log string) {
 	f.sys.logs[lease] = f.sys.bind(lease, log)
 	f.sys.mu.Unlock()
 	f.exit(id, checkout.KindFold, dsl.ReportsStep, 0, false)
+}
+
+// noPacts is what a fetch of the deployed pacts that got none prints.
+const noPacts = deployedpacts.CountPrefix + "0\n"
+
+// fetchedPacts lets the fetch of the deployed pacts exit with c having
+// printed log.
+func (f *fixture) fetchedPacts(id, log string, c int) {
+	f.t.Helper()
+	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.DeployedPactsStep))
+	f.sys.mu.Lock()
+	f.sys.logs[lease] = f.sys.bind(lease, log)
+	f.sys.mu.Unlock()
+	f.exit(id, checkout.KindFold, dsl.DeployedPactsStep, c, false)
 }
 
 // prepared folds a request and runs it up to its build phase.
@@ -862,7 +877,7 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 		t.Fatalf("%+v", f.creds.asked)
 	}
 	id := f.run(s).CredentialID
-	f.exit(r.ID, checkout.KindFold, dsl.DeployedPactsStep, 0, false)
+	f.fetchedPacts(r.ID, noPacts, 0)
 	if id == nil || !slices.Contains(f.creds.deleted, *id) {
 		t.Fatalf("the token %v was not deleted when the lease ended: %v", id, f.creds.deleted)
 	}
@@ -879,24 +894,88 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	}
 }
 
-// A build step is told whether a release of its repository finished here
-// (qits-4842): not by a tag or a release that failed. A platform step is
-// told nothing.
-func TestABuildStepIsToldWhetherItIsTheFirstRelease(t *testing.T) {
-	for state, want := range map[string]string{requests.Failed: "true", requests.Finalized: "false"} {
-		f := newFixture(t)
-		f.repo.Tag("2026.1201.1")
-		earlier := f.open(state)
-		if _, err := f.s.DB.Exec(f.ctx, "update release_request set version = '2026.1201.1' where id = $1", earlier.ID); err != nil {
-			t.Fatal(err)
-		}
-		r, _ := f.building()
-		if got := f.started(r.ID, "build").Env[dsl.FirstReleaseEnv]; got != want {
-			t.Errorf("after a %s release: %s=%q, want %q", state, dsl.FirstReleaseEnv, got, want)
-		}
-		if got, ok := f.started(r.ID, "checkout").Env[dsl.FirstReleaseEnv]; ok {
+// A build step is told whether the platform once had a deployed pact for its
+// repository (qits-4846): from the build that first saw one on, also when
+// that build or its fetch failed, and never because of a release alone. A
+// platform step is told nothing.
+func TestABuildStepIsToldWhetherThereWasEverADeployedPact(t *testing.T) {
+	const onePact = deployedpacts.CountPrefix + "1\n"
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\ncontracts:\n  provider: qits-x-goservice\n")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
+	fetching := func() string {
+		t.Helper()
+		f.open(requests.Finalized)
+		r, _ := f.folded()
+		f.pass()
+		f.pass()
+		f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+		return r.ID
+	}
+	told := func(id string) string {
+		t.Helper()
+		f.drive(id, "build/build and test")
+		if got, ok := f.started(id, dsl.DeployedPactsStep).Env[dsl.HadDeployedPactsEnv]; ok {
 			t.Errorf("a platform step is told %q", got)
 		}
+		return f.started(id, "build and test").Env[dsl.HadDeployedPactsEnv]
+	}
+	id := fetching()
+	f.fetchedPacts(id, noPacts, 0)
+	if got := told(id); got != "false" {
+		t.Fatalf("no pact yet: %q", got)
+	}
+	// A list that came though the fetch failed counts; one that did not, or a
+	// line that is not the step's own, does not.
+	f.fetchedPacts(fetching(), "could not list them\n", 1)
+	id = fetching()
+	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.DeployedPactsStep))
+	f.sys.mu.Lock()
+	f.sys.logs[lease] = onePact + f.sys.bind(lease, noPacts)
+	f.sys.mu.Unlock()
+	f.exit(id, checkout.KindFold, dsl.DeployedPactsStep, 0, false)
+	if got := told(id); got != "false" {
+		t.Fatalf("no pact yet, a forged line: %q", got)
+	}
+	id = fetching()
+	f.fetchedPacts(id, onePact, 1)
+	if s := f.step(id, checkout.KindFold, dsl.DeployedPactsStep); s.State != checkout.StepFailed {
+		t.Fatalf("%+v", s)
+	}
+	id = fetching()
+	f.fetchedPacts(id, noPacts, 0)
+	if got := told(id); got != "true" {
+		t.Fatalf("after a failed fetch of one pact: %q", got)
+	}
+
+	// The build that first sees a pact is told so itself.
+	f.sqlExec("delete from release_deployed_pacts")
+	id = fetching()
+	f.fetchedPacts(id, onePact, 0)
+	if got := told(id); got != "true" {
+		t.Fatalf("the build that saw it: %q", got)
+	}
+}
+
+// A fetch that passed without saying how many pacts there are runs again: it
+// is never taken for an empty list (qits-4846).
+func TestAFetchThatDoesNotSayWhatItFetchedRunsAgain(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
+	f.fetchedPacts(r.ID, "fetched\n", 0)
+	s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep)
+	if s.State == checkout.StepSucceeded || s.Attempt != 2 {
+		t.Fatalf("%+v", s)
+	}
+	f.pass()
+	f.fetchedPacts(r.ID, noPacts, 0)
+	if s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep); s.State != checkout.StepSucceeded {
+		t.Fatalf("%+v", s)
 	}
 }
 

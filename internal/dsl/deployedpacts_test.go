@@ -8,6 +8,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // pactsFetch is a volume with a fake of this service's binary in the tools
@@ -275,5 +276,31 @@ printf '{}' > "$out/qits-landing-app/1.2.3/qits-landing-app_$provider.json"`,
 	if out, code := f.run(twoPacts, map[string]string{"QITS_PACT_FORMER_PROVIDERS": "../x"}); code == 0 ||
 		!strings.Contains(out, "QITS_PACT_FORMER_PROVIDERS holds ../x") {
 		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// The step says how many pacts were fetched, bound to its nonce, whatever
+// release the command is of and before it may refuse them (qits-4846); a
+// fetch that failed says nothing here.
+func TestDeployedPactsAreCounted(t *testing.T) {
+	const nonce = "0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		qits       string
+		green, say bool
+		want       int
+	}{
+		"two pacts":     {twoPacts, true, true, 2},
+		"none":          {`:`, true, true, 0},
+		"a refused one": {`mkdir -p "$out/c/1"; echo '{}' > "$out/c/1/c_qits-other.json"`, false, true, 1},
+		"a failed one":  {`exit 4`, false, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPactsFetch(t)
+			out, code := f.run(c.qits, map[string]string{tool.EnvNonce: nonce})
+			n, told := deployedpacts.ParseCount(tool.BoundLines(out, nonce))
+			if (code == 0) != c.green || told != c.say || n != c.want {
+				t.Fatalf("(%d) %d %v:\n%s", code, n, told, out)
+			}
+		})
 	}
 }

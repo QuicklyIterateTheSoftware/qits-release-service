@@ -56,6 +56,10 @@ HOME=$work QITS_DEPLOYED_PACTS_PROVIDERS=$providers QITS_DEPLOYED_PACTS_OUT=$wor
   rm -rf -- "$work"
   exit 1
 }
+# The service keeps from this line whether the platform had a deployed pact for this repository
+# (qits-4846, deployedpacts.CountPrefix): before anything below may refuse the pacts.
+count=$(find "$work/out" -type f | wc -l)
+echo "${QITS_STEP_NONCE:-} qits-release-deployed-pacts: $count"
 qits_drop_token
 
 # --- 2. Without the token: check what was written, then copy it to the volume. ---

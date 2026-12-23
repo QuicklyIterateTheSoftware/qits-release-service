@@ -459,7 +459,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.firstReleaseEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.deployedPactsEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -946,6 +946,13 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// changes it.
 		s.keepParityReport(ctx, r, run, whole)
 	}
+	fetchedPacts := run.Phase == string(dsl.Dependencies) && run.Step == dsl.DeployedPactsStep && run.Owner == string(dsl.OwnerPlatform)
+	pactsTold := false
+	if fetchedPacts {
+		if pactsTold, err = s.keepDeployedPacts(ctx, r, run, whole); err != nil {
+			return false, err
+		}
+	}
 	log := read.Tail
 	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
 		// qits-3958: what the command used, for what the step asks next.
@@ -1045,6 +1052,15 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 					return false, err
 				}
 			}
+		}
+		if fetchedPacts && !pactsTold {
+			// Whether there was a pact decides what an empty list means from
+			// now on (qits-4846): the fetch runs again until it is known.
+			why := "it did not say how many pacts it fetched"
+			if logErr != nil {
+				why = "its log cannot be read, so whether there was a deployed pact is unknown: " + logErr.Error()
+			}
+			return s.lost(ctx, w, run, why)
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.StageArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the stage step wrote, recorded as it ends: the publish
@@ -1189,15 +1205,16 @@ func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, r
 func unreadLog(err error) string { return LogUnreadNote + err.Error() }
 
 // needsLog says whether the verdict of a step that exited with exit reads
-// its log: a failed step's tail, and the summaries the platform's report,
-// automation publish, stage and publish steps print.
+// its log: a failed step's tail, and the summaries the platform's deployed
+// pacts, report, automation publish, stage and publish steps print.
 func needsLog(run store.ReleaseStepRun, exit int) bool {
 	platform := run.Owner == string(dsl.OwnerPlatform)
 	if exit != 0 {
 		return !(exit == storeChanged && dsl.IsCheckout(run.Phase, run.Step, run.Owner))
 	}
 	_, publishes := automations.KindOfStep(run.Step)
-	return platform && (run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep ||
+	return platform && (run.Phase == string(dsl.Dependencies) && run.Step == dsl.DeployedPactsStep ||
+		run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep ||
 		run.Phase == string(dsl.Automation) && publishes ||
 		run.Phase == string(dsl.Publish) && (run.Step == dsl.StageArtifactsStep || run.Step == dsl.PublishArtifactsStep))
 }

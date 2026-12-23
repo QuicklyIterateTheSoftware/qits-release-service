@@ -119,10 +119,11 @@ var StoreEnv = []EnvVar{
 // of a platform where it is not qits.$QITS_DOMAIN (qits-4823).
 const GoModulePrefixEnv = "QITS_GO_MODULE_PREFIX"
 
-// FirstReleaseEnv tells a declared build step whether its repository was
-// released on this platform before (qits-4842): "true" while no release of it
-// finished, else "false". Only qits-release's database decides it.
-const FirstReleaseEnv = "QITS_FIRST_RELEASE"
+// HadDeployedPactsEnv tells a declared build step whether this platform once
+// had a deployed consumer's pact for its repository (qits-4846): "true" from
+// the fold on that first fetched one, else "false". Only qits-release's
+// database decides it.
+const HadDeployedPactsEnv = "QITS_HAD_DEPLOYED_PACTS"
 
 // EnvVar is one exported variable. Value is shell text inside double
 // quotes.
@@ -146,7 +147,7 @@ var StepEnv = []string{
 	"QITS_CI_REPOSITORY_URL",                                           // its git URL on the githost
 	"QITS_CI_BRANCH",                                                   // the branch of the worktree: the source, or rel/<request>/fold
 	"QITS_CI_SHA",                                                      // the commit it is at
-	FirstReleaseEnv,                                                    // build only: whether no release of the repository finished here
+	HadDeployedPactsEnv,                                                // build only: whether this platform once had a deployed consumer's pact for the repository
 	"QITS_VERSION",                                                     // publish only: the release version, also the tag
 	"QITS_APK_VERSION_CODE",                                            // publish only: the release's Android versionCode (apkversion.FromCalver)
 	AndroidKeystoreEnv + "_FILE", AndroidKeystorePasswordEnv + "_FILE", // sign apk only: the platform's keystore (base64) and password, as secret files (qits-4187)

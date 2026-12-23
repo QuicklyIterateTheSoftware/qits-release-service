@@ -265,33 +265,34 @@ func TestGoServiceChecksItsOwnPacts(t *testing.T) {
 	}
 }
 
-// A pact provider's first release on a platform passes when the fetch got
-// no pact, and says that no contract was verified; any later one fails on
-// the empty list, and a fetch that left nothing fails always (qits-4842).
-func TestGoServiceFirstReleaseWithoutPacts(t *testing.T) {
+// Until the platform once had a deployed pact for a provider, its build
+// passes when the fetch got none, and says that no contract was verified;
+// from then on it fails on the empty list, and a fetch that left nothing
+// fails always (qits-4846).
+func TestGoServiceWithoutDeployedPacts(t *testing.T) {
 	plan, err := Plan([]byte("archetype: go-service\n"), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	step, _ := planStep(t, plan, dsl.Build, "build and test")
 	const sha = "0123456789abcdef0123456789abcdef01234567"
-	const said = "NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for qits-x-service, and this is the first release of qits-x-goservice"
+	const said = "NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for qits-x-service, and this platform never had one for qits-x-goservice"
 	// The provider's own check, as qits-workspace-godaemon has it.
 	const check = `if m, _ := filepath.Glob(os.Getenv("QITS_DEPLOYED_PACTS_DIR") + "/*/*/*.json"); len(m) == 0 { t.Fatal("no pact") }`
 	for name, c := range map[string]struct {
-		first         string // what qits-release told the step
+		had           string // what qits-release told the step
 		fetched, pact bool
 		other         string // another test's body
 		green, told   bool
 		want          string
 	}{
-		"the first release, no pact":                  {first: "true", fetched: true, green: true, told: true},
-		"the first release, no pact, a red test":      {first: "true", fetched: true, other: `t.Fatal("red")`, told: true, want: "red"},
-		"the first release, a pact":                   {first: "true", fetched: true, pact: true, green: true},
-		"the first release, a failed fetch":           {first: "true", want: "fetched no deployed pacts"},
-		"a later release, no pact":                    {first: "false", fetched: true, want: "no pact"},
-		"a later release, a pact":                     {first: "false", fetched: true, pact: true, green: true},
-		"a step not told whether it is the first one": {fetched: true, want: "no pact"},
+		"never one, no pact":                    {had: "false", fetched: true, green: true, told: true},
+		"never one, no pact, a red test":        {had: "false", fetched: true, other: `t.Fatal("red")`, told: true, want: "red"},
+		"never one, a pact":                     {had: "false", fetched: true, pact: true, green: true},
+		"never one, a failed fetch":             {had: "false", want: "fetched no deployed pacts"},
+		"once one, no pact":                     {had: "true", fetched: true, want: "no pact"},
+		"once one, a pact":                      {had: "true", fetched: true, pact: true, green: true},
+		"a step not told whether there was one": {fetched: true, want: "no pact"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, root := repoDir(t, "archetype: go-service\ncontracts:\n  provider: qits-x-service\n", false), t.TempDir()
@@ -317,7 +318,7 @@ func TestGoServiceFirstReleaseWithoutPacts(t *testing.T) {
 				}
 			}
 			out, _, err := tryStep(t, step, dir, bin, "QITS_CI_REPO_NAME=qits-x-goservice", "QITS_CI_SHA="+sha,
-				dsl.RootEnv+"="+root, dsl.FirstReleaseEnv+"="+c.first)
+				dsl.RootEnv+"="+root, dsl.HadDeployedPactsEnv+"="+c.had)
 			if (err == nil) != c.green || strings.Contains(out, said) != c.told || !strings.Contains(out, c.want) {
 				t.Errorf("%v:\n%s", err, out)
 			}

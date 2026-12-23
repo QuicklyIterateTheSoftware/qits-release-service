@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -41,7 +42,26 @@ const (
 	// EnvOut is the script's directory in the container's /tmp. A pact is
 	// written to <out>/<provider>/<consumer>/<pact version>/<file>.
 	EnvOut = "QITS_DEPLOYED_PACTS_OUT"
+	// CountPrefix starts the lines, each after the step's nonce, that say how
+	// many deployed pacts there are (qits-4846). The command prints one for
+	// each list that names a pact, before it downloads any, so a failed
+	// download does not hide them; the script prints one for all it fetched,
+	// also 0, whatever release the command is of.
+	CountPrefix = "qits-release-deployed-pacts: "
 )
+
+// ParseCount is the largest count of the CountPrefix lines in log, the step's
+// own lines; told is false when there is none.
+func ParseCount(log string) (n int, told bool) {
+	for _, line := range strings.Split(log, "\n") {
+		if rest, ok := strings.CutPrefix(line, CountPrefix); ok {
+			if c, err := strconv.Atoi(rest); err == nil && c >= 0 {
+				n, told = max(n, c), true
+			}
+		}
+	}
+	return n, told
+}
 
 const (
 	// maxAnswer bounds qits-maintenance's list.
@@ -94,7 +114,9 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), maxTime)
 	defer cancel()
 	for _, p := range providers {
-		if err := newClient(domain, token, stderr).Fetch(ctx, p, filepath.Join(out, p), stdout); err != nil {
+		c := newClient(domain, token, stderr)
+		c.Bound = tool.Bound(getenv)
+		if err := c.Fetch(ctx, p, filepath.Join(out, p), stdout); err != nil {
 			fmt.Fprintln(stderr, "qits-release:", err)
 			fmt.Fprintf(stderr, "qits-release: could not fetch the deployed consumers' pacts for %s, so its build cannot verify them\n", p)
 			return 1
@@ -114,6 +136,9 @@ type Client struct {
 	Waits []time.Duration
 	// Log is told of each new try.
 	Log io.Writer
+	// Bound is what a CountPrefix line starts with (tool.Bound); without it
+	// Fetch prints none.
+	Bound string
 }
 
 // Pact is one pact package a deployed consumer was built against.
@@ -133,6 +158,9 @@ func (c *Client) Fetch(ctx context.Context, provider, out string, log io.Writer)
 	pacts, err := c.List(ctx, provider)
 	if err != nil {
 		return fmt.Errorf("cannot list the deployed consumer pacts of %s, so none was fetched: %w", provider, err)
+	}
+	if c.Bound != "" && len(pacts) > 0 {
+		fmt.Fprintf(log, "%s%s%d\n", c.Bound, CountPrefix, len(pacts))
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err

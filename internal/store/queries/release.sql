@@ -122,11 +122,16 @@ where r.repo_id = @repo_id and rr.publish_state = 'PASSED' and rr.version <> @ve
 order by rr.tagged_at desc nulls last, rr.id desc
 limit 1;
 
--- name: RepositoryWasReleased :one
--- Whether a release of the repository finished on this platform: main holds
--- it. The imported history counts too (V0049); a tag, a failed or a
--- superseded release does not (qits-4842).
-select exists (select 1 from release_request where repo_id = $1 and state = 'FINALIZED');
+-- name: AddDeployedPacts :exec
+-- This platform has a deployed consumer's pact for the repository; the first
+-- time stays (qits-4846).
+insert into release_deployed_pacts (repo_id, seen_at) values (@repo_id, @seen_at)
+on conflict (repo_id) do nothing;
+
+-- name: HadDeployedPacts :one
+-- Whether this platform once had a deployed consumer's pact for the
+-- repository. One released before V0057 counts as having had one.
+select exists (select 1 from release_deployed_pacts where repo_id = $1);
 
 -- name: ListUnfinalizedReleasedTags :many
 -- The released tags of the given repositories not yet finalized, oldest first:

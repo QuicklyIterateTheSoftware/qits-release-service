@@ -139,6 +139,11 @@ type ReleaseDependencyBump struct {
 	Restarts  int32
 }
 
+type ReleaseDeployedPact struct {
+	RepoID string
+	SeenAt time.Time
+}
+
 type ReleaseFlakyTicket struct {
 	RepoID  string
 	Name    string

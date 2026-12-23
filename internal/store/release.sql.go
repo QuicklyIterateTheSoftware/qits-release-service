@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+const addDeployedPacts = `-- name: AddDeployedPacts :exec
+insert into release_deployed_pacts (repo_id, seen_at) values ($1, $2)
+on conflict (repo_id) do nothing
+`
+
+type AddDeployedPactsParams struct {
+	RepoID string
+	SeenAt time.Time
+}
+
+// This platform has a deployed consumer's pact for the repository; the first
+// time stays (qits-4846).
+func (q *Queries) AddDeployedPacts(ctx context.Context, arg AddDeployedPactsParams) error {
+	_, err := q.db.Exec(ctx, addDeployedPacts, arg.RepoID, arg.SeenAt)
+	return err
+}
+
 const getLatestRelease = `-- name: GetLatestRelease :one
 select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure from release_release where request_id = $1 order by id desc limit 1
 `
@@ -109,6 +126,19 @@ func (q *Queries) GetReleaseOfFold(ctx context.Context, arg GetReleaseOfFoldPara
 		&i.Failure,
 	)
 	return i, err
+}
+
+const hadDeployedPacts = `-- name: HadDeployedPacts :one
+select exists (select 1 from release_deployed_pacts where repo_id = $1)
+`
+
+// Whether this platform once had a deployed consumer's pact for the
+// repository. One released before V0057 counts as having had one.
+func (q *Queries) HadDeployedPacts(ctx context.Context, repoID string) (bool, error) {
+	row := q.db.QueryRow(ctx, hadDeployedPacts, repoID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertRelease = `-- name: InsertRelease :one
@@ -626,20 +656,6 @@ func (q *Queries) RearmReleaseDeploy(ctx context.Context, arg RearmReleaseDeploy
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const repositoryWasReleased = `-- name: RepositoryWasReleased :one
-select exists (select 1 from release_request where repo_id = $1 and state = 'FINALIZED')
-`
-
-// Whether a release of the repository finished on this platform: main holds
-// it. The imported history counts too (V0049); a tag, a failed or a
-// superseded release does not (qits-4842).
-func (q *Queries) RepositoryWasReleased(ctx context.Context, repoID string) (bool, error) {
-	row := q.db.QueryRow(ctx, repositoryWasReleased, repoID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const saveRelease = `-- name: SaveRelease :execrows

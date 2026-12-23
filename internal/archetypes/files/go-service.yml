@@ -165,16 +165,16 @@ build:
           "this gate cannot verify them" >&2
         exit 1
       fi
-      # On a new platform no deployed consumer has a pact yet, so a provider's first release there
-      # has none to verify (qits-4842). qits-release says from its database whether it is the first.
-      # On any later release an empty list may be a fault of qits-maintenance: TestConsumerPacts
-      # runs and fails on it. A failed fetch leaves no directory and ends above.
+      # On a new platform no deployed consumer has a pact yet, so a provider has none to verify until
+      # this platform once had one for it (qits-4846). qits-release says from its database whether it
+      # had. From then on an empty list may be a fault of qits-maintenance: TestConsumerPacts runs and
+      # fails on it. A failed fetch leaves no directory and ends above.
       skip='^TestOwnPacts$'
-      if [ "$need_deployed_pacts" = 1 ] && [ "${QITS_FIRST_RELEASE:-}" = true ] \
+      if [ "$need_deployed_pacts" = 1 ] && [ "${QITS_HAD_DEPLOYED_PACTS:-}" = false ] \
         && listed=$(ls -A "$fetched") && [ -z "$listed" ]; then
         skip='^(TestOwnPacts|TestConsumerPacts)$'
         echo "deployed pacts: NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for $provider," \
-          "and this is the first release of $repo on this platform; TestConsumerPacts is left out"
+          "and this platform never had one for $repo; TestConsumerPacts is left out"
       fi
 
       status=0

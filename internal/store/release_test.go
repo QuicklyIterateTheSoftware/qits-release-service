@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -163,31 +164,33 @@ func TestRefCleanupRows(t *testing.T) {
 	}
 }
 
-// Only a finished release of the repository itself counts, the imported
-// history's too (qits-4842).
-func TestRepositoryWasReleased(t *testing.T) {
+// The first deployed pact of a repository is kept, for that repository
+// alone; a finished release says nothing of it (qits-4846).
+func TestHadDeployedPacts(t *testing.T) {
 	pool := testkit.Database(t)
 	q := store.New(pool)
-	was := func(repo string) bool {
+	had := func(repo string) bool {
 		t.Helper()
-		got, err := q.RepositoryWasReleased(ctx, repo)
+		got, err := q.HadDeployedPacts(ctx, repo)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	for i, state := range []string{"PENDING", "READY", "RELEASED", "FAILED", "OBSOLETE", "WITHDRAWN"} {
-		put(t, q, row("r-"+state, "r", int64(i+1), state, at(i)))
+	put(t, q, row("done", "r", 1, "FINALIZED", at(0)))
+	if had("r") {
+		t.Fatal("a release alone counts as a deployed pact")
 	}
-	put(t, q, row("other", "s", 1, "FINALIZED", at(9)))
-	if was("r") || !was("s") {
-		t.Fatalf("r %v, s %v", was("r"), was("s"))
+	for _, m := range []int{1, 2} {
+		if err := q.AddDeployedPacts(ctx, store.AddDeployedPactsParams{RepoID: "r", SeenAt: at(m)}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	put(t, q, row("done", "r", 9, "FINALIZED", at(9)))
-	if _, err := pool.Exec(ctx, `update release_request set legacy = true where id = 'done'`); err != nil {
-		t.Fatal(err)
+	var seen time.Time
+	if err := pool.QueryRow(ctx, `select seen_at from release_deployed_pacts where repo_id = 'r'`).Scan(&seen); err != nil || !seen.Equal(at(1)) {
+		t.Fatalf("%v %v", seen, err)
 	}
-	if !was("r") {
-		t.Fatal("a finished release does not count")
+	if !had("r") || had("s") {
+		t.Fatalf("r %v, s %v", had("r"), had("s"))
 	}
 }

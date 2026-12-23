@@ -46,7 +46,8 @@ func archetypeFold(t *testing.T, name string) (*fixture, string, string) {
 }
 
 // drive runs the fold's steps to the end: each one that holds a lease
-// exits 0, but failing exits 1; the report step prints its summary. It
+// exits 0, but failing exits 1; the report step prints its summary, and the
+// fetch of the deployed pacts that there is none. It
 // answers the steps that held a lease, in order.
 func (f *fixture) drive(id, failing string) []string {
 	f.t.Helper()
@@ -73,6 +74,11 @@ func (f *fixture) drive(id, failing string) []string {
 			if s.Step == dsl.ReportsStep {
 				f.sys.mu.Lock()
 				f.sys.logs[*s.LeaseID] = f.sys.bind(*s.LeaseID, reportLog)
+				f.sys.mu.Unlock()
+			}
+			if s.Step == dsl.DeployedPactsStep {
+				f.sys.mu.Lock()
+				f.sys.logs[*s.LeaseID] = f.sys.bind(*s.LeaseID, noPacts)
 				f.sys.mu.Unlock()
 			}
 			f.sys.set(*s.LeaseID, system.Exited, code(c), false)

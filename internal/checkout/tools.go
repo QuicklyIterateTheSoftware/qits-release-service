@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
+	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // toolEnv is what a builtin that runs in a container is told beyond a
@@ -63,19 +65,33 @@ func (s *Service) toolEnv(ctx context.Context, r store.ReleaseRequest, run store
 	return map[string]string{parity.EnvCounterpart: encoded}, nil
 }
 
-// firstReleaseEnv tells a fold's declared build steps whether this is the
-// repository's first release on this platform (qits-4842). Then no deployed
-// consumer may have a pact yet, and go-service's tests leave the empty list
-// be. It is told either way, so no image a step names can claim it.
-func (s *Service) firstReleaseEnv(ctx context.Context, r store.ReleaseRequest, _ store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+// deployedPactsEnv tells a fold's declared build steps whether this platform
+// once had a deployed consumer's pact for the repository (qits-4846). Until
+// then go-service's tests leave an empty list be. It is told either way, so
+// no image a step names can claim it. The fetch of the same fold ended before
+// (keepDeployedPacts), so the build that first sees a pact is told true.
+func (s *Service) deployedPactsEnv(ctx context.Context, r store.ReleaseRequest, _ store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	if step.Phase != dsl.Build || step.Owner == dsl.OwnerPlatform {
 		return nil, nil
 	}
-	released, err := s.queries().RepositoryWasReleased(ctx, r.RepoID)
+	had, err := s.queries().HadDeployedPacts(ctx, r.RepoID)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{dsl.FirstReleaseEnv: strconv.FormatBool(!released)}, nil
+	return map[string]string{dsl.HadDeployedPactsEnv: strconv.FormatBool(had)}, nil
+}
+
+// keepDeployedPacts records that this platform has a deployed consumer's pact
+// for r's repository, when the fetch of them says so in log, its whole log,
+// whatever it exited with. told says the fetch said how many there are. Only
+// its own lines count (tool.BoundLines): it runs before the repository's code
+// and in the preparer, where that never runs.
+func (s *Service) keepDeployedPacts(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string) (told bool, err error) {
+	n, told := deployedpacts.ParseCount(tool.BoundLines(log, text(run.Nonce)))
+	if n == 0 {
+		return told, nil
+	}
+	return true, s.queries().AddDeployedPacts(ctx, store.AddDeployedPactsParams{RepoID: r.RepoID, SeenAt: s.now()})
 }
 
 // HostClaims is qits-deployments' host check of a deployments.yml
