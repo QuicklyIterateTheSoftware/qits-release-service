@@ -476,7 +476,7 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 		return a, err
 	}
 	for _, row := range changed {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row))
+		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row, a.Request.QualifiedID))
 	}
 	if len(changed) > 0 && s.KickAutomations != nil {
 		s.KickAutomations()

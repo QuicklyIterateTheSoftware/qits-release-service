@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -77,6 +78,7 @@ func TestCancelAStep(t *testing.T) {
 // pipeline and job (qits-4251).
 func TestAStepsEventNamesItsProject(t *testing.T) {
 	f := newFixture(t)
+	f.s.TargetNames = func(context.Context) map[string]string { return map[string]string{"target-1": "workstation"} }
 	r, _ := f.building()
 	jobs := map[int64]int64{}
 	for _, p := range f.pipelines(r.ID) {
@@ -86,8 +88,15 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	}
 	f.bus.mu.Lock()
 	defer f.bus.mu.Unlock()
-	var seen bool
+	var seen, named bool
+	var checkouts int
 	for _, e := range f.bus.events {
+		if c, ok := e.Payload.(events.CheckoutChanged); ok {
+			checkouts++
+			if c.ReleaseRequestID != r.ID || c.ReleaseRequestQualifiedID != r.QualifiedID {
+				t.Fatalf("checkout event %+v of %s", c, r.QualifiedID)
+			}
+		}
 		if !strings.HasSuffix(e.Name, events.NameStepChanged) {
 			continue
 		}
@@ -100,9 +109,14 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 			continue
 		}
 		seen = true
-		if p.ProjectID != r.ProjectID || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID {
+		if p.ProjectID != r.ProjectID || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID ||
+			p.ProjectSlug != *r.ProjectSlug || p.RepoName != *r.RepoName {
 			t.Fatalf("event %+v of %+v", p, r)
 		}
+		if (p.TargetID != nil) != (p.TargetName == "workstation") {
+			t.Fatalf("event %s names its target wrongly", raw)
+		}
+		named = named || p.TargetName != ""
 		if p.JobID == nil || p.PipelineID == nil || jobs[*p.JobID] != *p.PipelineID {
 			t.Fatalf("event %+v names no pipeline and job of %v", p, jobs)
 		}
@@ -111,8 +125,8 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 			t.Fatalf("event %s", raw)
 		}
 	}
-	if !seen {
-		t.Fatal("no step event")
+	if !seen || !named || checkouts == 0 {
+		t.Fatalf("step events %v, with a target %v, checkout events %d", seen, named, checkouts)
 	}
 }
 

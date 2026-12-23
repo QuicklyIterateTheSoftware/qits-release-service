@@ -136,6 +136,8 @@ type Service struct {
 
 	kick chan struct{}
 	once sync.Once
+	// qualifiedIDs are the requests' qualified ids by their ids.
+	qualifiedIDs sync.Map
 }
 
 func (s *Service) settled() {
@@ -146,18 +148,36 @@ func (s *Service) settled() {
 
 // changed publishes a's row as it now stands, its detail redacted.
 func (s *Service) changed(ctx context.Context, a store.ReleaseAutomation) {
-	_ = s.Events.Publish(ctx, events.NameAutomationChanged, a.UpdatedAt, AutomationEvent(a))
+	_ = s.Events.Publish(ctx, events.NameAutomationChanged, a.UpdatedAt, AutomationEvent(a, s.qualifiedID(ctx, a.RequestID)))
+}
+
+// qualifiedID answers a request's qualified id, read once per request and
+// process: it never changes. Empty when the request cannot be read (the
+// event goes out without it).
+func (s *Service) qualifiedID(ctx context.Context, requestID string) string {
+	if id, ok := s.qualifiedIDs.Load(requestID); ok {
+		return id.(string)
+	}
+	r, err := s.q().GetRequest(ctx, requestID)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("an automation's request could not be read; its event names no qualified id", "request", requestID, "error", err)
+		}
+		return ""
+	}
+	s.qualifiedIDs.Store(requestID, r.QualifiedID)
+	return r.QualifiedID
 }
 
 // AutomationEvent is the event of a's row as it stands, its detail
-// redacted.
-func AutomationEvent(a store.ReleaseAutomation) events.AutomationChanged {
+// redacted. qualifiedID is its request's.
+func AutomationEvent(a store.ReleaseAutomation, qualifiedID string) events.AutomationChanged {
 	var detail *string
 	if a.Detail != nil {
 		d := redact(*a.Detail)
 		detail = &d
 	}
-	return events.AutomationChanged{ReleaseRequestID: a.RequestID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
+	return events.AutomationChanged{ReleaseRequestID: a.RequestID, ReleaseRequestQualifiedID: qualifiedID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
 		State: a.State, Detail: detail, ResultSha: a.ResultSha, ChangedAt: events.Instant(a.UpdatedAt)}
 }
 

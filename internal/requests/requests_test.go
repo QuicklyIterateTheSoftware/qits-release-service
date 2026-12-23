@@ -93,6 +93,7 @@ func TestOpenFoldsANewRequest(t *testing.T) {
 	}
 	first, second := states[0].Payload.(events.StateChanged), states[1].Payload.(events.StateChanged)
 	if first.State != requests.Pending || first.PreviousState != "" || first.ReleaseRequestQualifiedID != "ci-rr-1" ||
+		first.ProjectSlug != "qits" || second.ProjectSlug != "qits" ||
 		second.State != requests.Folded || second.PreviousState != requests.Pending || *second.MergedSha != *r.MergedSha ||
 		!slices.Equal(second.Branches, []string{"main", "ticket/qits-1"}) {
 		t.Fatalf("%+v %+v", first, second)
@@ -102,7 +103,7 @@ func TestOpenFoldsANewRequest(t *testing.T) {
 		t.Fatalf("changed events: %v", env.Bus.Names())
 	}
 	c := changed[0].Payload.(events.Changed)
-	if c.MergedSha != *r.MergedSha || c.BackingBranch != "rel/ci-rr-1/fold" || c.PreRun != "PENDING" || c.Priority != "MEDIUM" || c.ProjectID != "p1" {
+	if c.MergedSha != *r.MergedSha || c.BackingBranch != "rel/ci-rr-1/fold" || c.PreRun != "PENDING" || c.Priority != "MEDIUM" || c.ProjectID != "p1" || c.ProjectSlug != "qits" {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -271,7 +272,7 @@ func TestMove(t *testing.T) {
 	if len(moved) != 1 {
 		t.Fatalf("events: %v", env.Bus.Names())
 	}
-	if e := moved[0].Payload.(events.SourceMoved); !e.Minted || e.ToQualifiedID != "ci-rr-2" || e.MovedBy != "tester" || e.Branch != "ticket/qits-2" {
+	if e := moved[0].Payload.(events.SourceMoved); !e.Minted || e.ProjectSlug != "qits" || e.ToQualifiedID != "ci-rr-2" || e.MovedBy != "tester" || e.Branch != "ticket/qits-2" {
 		t.Fatalf("%+v", e)
 	}
 	_, err = s.Move(ctx, repo, "ci-rr-1", "ticket/qits-1", "x", system)

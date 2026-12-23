@@ -68,7 +68,8 @@ func (s *Service) announceStalled(ctx context.Context, r store.ReleaseRequest) e
 	}
 	e := events.Stalled{
 		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
-		RepoID: r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch,
+		ProjectSlug: text(r.ProjectSlug),
+		RepoID:      r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch,
 		Branches: branchesOf(sources, r.MainBranch), State: r.State, MergedSha: r.MergedSha,
 		Detail: detail, Version: r.Version, Since: events.Instant(r.StateSince), StalledAt: events.Instant(at),
 	}

@@ -486,7 +486,8 @@ func TestAutomationOutputFoldsIn(t *testing.T) {
 			}
 			// The failure goes out, after the fold's write.
 			sent := env.Bus.Of(events.NameAutomationChanged)
-			if len(sent) != 1 || sent[0].Payload.(events.AutomationChanged).State != "FAILED" || sent[0].Payload.(events.AutomationChanged).AutomationID != a.ID {
+			if len(sent) != 1 || sent[0].Payload.(events.AutomationChanged).State != "FAILED" || sent[0].Payload.(events.AutomationChanged).AutomationID != a.ID ||
+				sent[0].Payload.(events.AutomationChanged).ReleaseRequestQualifiedID != got.QualifiedID {
 				t.Fatalf("%+v", sent)
 			}
 			// The sources fold again without it.

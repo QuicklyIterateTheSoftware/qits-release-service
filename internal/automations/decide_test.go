@@ -711,7 +711,7 @@ func TestAutomationChangesArePublished(t *testing.T) {
 		got[p.Kind+" "+p.State] = p
 	}
 	run, ok := got["cli-tapes "+Running]
-	if !ok || got["cli-tapes "+Requested].AutomationID != run.AutomationID || run.FoldSha != sha1Fold || run.ReleaseRequestID != "r" || got["estate-pins "+NotApplicable].Kind == "" {
+	if !ok || got["cli-tapes "+Requested].AutomationID != run.AutomationID || run.FoldSha != sha1Fold || run.ReleaseRequestID != "r" || run.ReleaseRequestQualifiedID != "x-rr-1" || got["estate-pins "+NotApplicable].Kind == "" {
 		t.Fatalf("%+v", got)
 	}
 	a := w.row(sha1Fold, "cli-tapes")

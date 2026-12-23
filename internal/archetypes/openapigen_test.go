@@ -37,7 +37,7 @@ func TestTheRepositoriesLeftOutOfOpenapigen(t *testing.T) {
 			t.Errorf("%q is not a repository with a reason", l)
 		}
 	}
-	for _, name := range []string{"qits-onboarding-goservice", "qits-network-access-goservice"} {
+	for _, name := range []string{"qits-onboarding-goservice", "qits-network-access-goservice", "qits-public-service"} {
 		if !strings.Contains(list[name], "qits-4989") {
 			t.Errorf("%s: %q does not name qits-4989", name, list[name])
 		}

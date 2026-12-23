@@ -138,6 +138,22 @@ passes and replicas, and the next state move clears it. The payload carries the 
 publish or deploy detail), `version`, `since` and `stalledAt`. All
 go out through `internal/events` under their bare names.
 
+An event names a thing by its readable id beside its technical one (qits-4876); the payloads and
+their fields are the structs of `internal/events`:
+
+| Beside | Field | In |
+|---|---|---|
+| `projectId` | `projectSlug` | `BranchDeliveryChanged`, `ReleaseRequestChanged`, `…SourceMoved`, `…Stalled`, `…StateChanged`, `…StepChanged`, `…ThreadCommented`, `…ThreadResolved` |
+| `releaseRequestId`, `requestId` | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`) | every event about a request |
+| `repoId` | `repoName` (`repository` in `BranchDeliveryChanged`; `repositoryName` beside `repository` in `SCMRelease`) | every event with a `repoId` |
+| `targetId` | `targetName` | `ReleaseRequestStepChanged` |
+
+In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
+The fields qits-4876 added are absent in older events, and left out, never sent empty, when the
+service does not know the value. `repoName` is the name the request was opened under; `targetName` is
+the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
+target it has not read yet).
+
 ## The standing checkout
 
 `internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
@@ -633,7 +649,7 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
 - **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
-  id, the step's target and memory, so a project's views read again on it (qits-events, no polling),
+  id, the step's target (by id and name) and memory, so a project's views read again on it (qits-events, no polling),
   and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL
