@@ -49,7 +49,7 @@ const maxBody = 64 << 10
 const excerptLen = 200
 
 // ruleThread: comment and resolve. A bound agent, the desk too, is held to
-// its own project, as every write here.
+// its own project.
 var ruleThread = rule{}
 
 // endedStates are the states a request ends in; its unresolved threads are

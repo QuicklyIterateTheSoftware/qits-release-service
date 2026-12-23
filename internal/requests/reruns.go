@@ -88,7 +88,7 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
 		return View{}, err
 	}
 	unlock, err := s.lockRelease(ctx, r.ID)
@@ -154,7 +154,7 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
 		return View{}, err
 	}
 	unlock, err := s.lockRelease(ctx, r.ID)
@@ -387,7 +387,7 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 	if err != nil {
 		return 0, err
 	}
-	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
 		return 0, err
 	}
 	var again []store.ReleaseAutomation

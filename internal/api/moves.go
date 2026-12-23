@@ -43,7 +43,7 @@ func (h handlers) relocate(r *http.Request) (int, any, error) {
 	if err := decode(r, &b, false); err != nil {
 		return 0, nil, err
 	}
-	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
+	v, err := h.s.MaySteer(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
 	if err != nil {
 		return 0, nil, err
 	}

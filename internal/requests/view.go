@@ -698,11 +698,21 @@ func ordered(sources []store.ReleaseRequestSource, main string) []store.ReleaseR
 // MayRerun resolves the request whose fold's build a caller asks to run
 // again, and admits the caller by the rerun's rule (ruleRerun).
 func (s *Service) MayRerun(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	return s.may(ctx, ruleRerun, repoID, ref, c)
+}
+
+// MaySteer is MayRerun for the cancel of a step and the move to another
+// node, by their own rule (ruleSteer).
+func (s *Service) MaySteer(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	return s.may(ctx, ruleSteer, repoID, ref, c)
+}
+
+func (s *Service) may(ctx context.Context, rule rule, repoID, ref string, c Caller) (View, error) {
 	r, err := resolve(ctx, s.queries(), repoID, ref)
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleRerun, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), rule, r); err != nil {
 		return View{}, err
 	}
 	return s.view(ctx, r.ID)

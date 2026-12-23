@@ -119,7 +119,8 @@ func TestServerServes(t *testing.T) {
 // No write reaches a request of another project for a caller bound to its
 // own: an agent's token and the delivery desk's, each of project p2, on a
 // request of p1 (or, for a project route, on p1 itself). Every implemented
-// write route is walked.
+// write route is walked. The one way in is an agent's own branch
+// (qits-5047), and it opens the routes listed here and no other.
 func TestNoWriteReachesAnotherProject(t *testing.T) {
 	env := testkit.Start(t)
 	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
@@ -130,8 +131,15 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := []string{"refs/heads/ticket/*"}
+	const guest = "agent with a branch on the request"
+	guestMay := map[string]bool{}
+	for _, tail := range []string{"", "/{requestId}/sources", "/{requestId}/withdraw", "/{requestId}/pipeline/{phase}/rerun",
+		"/{requestId}/steps/{stepRunId}/rerun", "/{requestId}/automations/{kind}/runs"} {
+		guestMay["POST /release/api/repositories/{repoId}/release-requests"+tail] = true
+	}
 	callers := map[string]string{
-		"agent": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": refs}, "qits:agent"),
+		"agent": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": []string{"refs/heads/ticket/names-1"}}, "qits:agent"),
+		guest:   env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": refs}, "qits:agent"),
 		"desk": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "desk-delivery", "git_refs": refs},
 			"qits:agent", "qits:desk", "qits:desk-admin"),
 	}
@@ -151,6 +159,9 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 				continue
 			}
 			for who, bearer := range callers {
+				if who == guest && guestMay[pattern] {
+					continue
+				}
 				req, _ := http.NewRequest(method, env.URL+path, strings.NewReader(body))
 				req.Header.Set("Authorization", "Bearer "+bearer)
 				req.Header.Set("Content-Type", "application/json")
@@ -172,6 +183,11 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	// a step's cancel and rerun; qits-3964 one: relocate; qits-3721 two on
 	// the project's parity (p1, the request's project): file a ticket,
 	// ignore an entry.
+	for pattern := range guestMay {
+		if _, served := api.Handlers(nil, nil, slog.Default())[pattern]; !served {
+			t.Errorf("%s is no write route", pattern)
+		}
+	}
 	if n != 21 {
 		t.Errorf("%d write routes, want 21", n)
 	}

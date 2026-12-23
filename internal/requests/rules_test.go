@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -11,6 +12,8 @@ import (
 // operation and caller by caller. Line numbers are of
 // qits-projects-service/service/src/main/java/eu/wohlben/qits/projects/api/ReleaseRequestController.java
 // at c073dfcd. The write is in project p1, on branch ticket/qits-1.
+// No sources are named, so another project stays shut, as in Java; what a
+// bound agent may do there is TestRulesInAnotherProject.
 func TestRulesMatchJava(t *testing.T) {
 	callers := map[string]Caller{
 		"admin":          {Roles: []string{roleAdmin}},
@@ -104,6 +107,79 @@ func TestRulesMatchJava(t *testing.T) {
 				t.Fatalf("got %v, want %d", err, row.want)
 			}
 		})
+	}
+}
+
+// What each write does for a bound agent by the project it is in and by the
+// branches it acts on (qits-5047): outside its own project it opens, joins
+// and reruns for a branch of its own, withdraws a request that carries
+// nobody else's, and does nothing else. The write is in project p2.
+func TestRulesInAnotherProject(t *testing.T) {
+	const own, foreign = "ticket/qits-1", "ticket/names-7"
+	refs := []string{"refs/heads/" + own, "refs/heads/" + own + "-*"}
+	agent := func(project string, refs ...string) Caller {
+		return Caller{Roles: []string{roleAgent}, Project: project, GitRefs: refs}
+	}
+	rules := map[string]rule{"open": ruleOpen, "join": ruleJoin, "withdraw": ruleWithdraw, "rerun": ruleRerun,
+		"priority": rulePriority, "move": ruleMove, "steer": ruleSteer, "hold": ruleHold, "decide": ruleDecide, "parity": ruleParity, "thread": ruleThread}
+	every := []string{"open", "join", "withdraw", "rerun", "priority", "move", "steer", "hold", "decide", "parity", "thread"}
+	unnamed := []string{"withdraw", "rerun", "priority", "steer", "hold", "decide", "parity", "thread"}
+	for _, row := range []struct {
+		name    string
+		caller  Caller
+		sources []string
+		// may are the writes that are admitted; every other one is a 403.
+		may []string
+	}{
+		{"own project, own branch", agent("p2", refs...), []string{own}, every},
+		{"own project, foreign branch", agent("p2", refs...), []string{foreign}, unnamed},
+		{"own project, main only", agent("p2", refs...), nil, unnamed},
+		{"other project, own branch", agent("p1", refs...), []string{own}, []string{"open", "join", "withdraw", "rerun"}},
+		{"other project, own branch by its pattern", agent("p1", refs...), []string{own + "-fix"}, []string{"open", "join", "withdraw", "rerun"}},
+		{"other project, foreign branch", agent("p1", refs...), []string{foreign}, nil},
+		{"other project, main only", agent("p1", refs...), nil, nil},
+		{"other project, main in git_refs", agent("p1", "refs/heads/main"), nil, nil},
+		{"other project, no git_refs", agent("p1"), []string{own}, nil},
+		{"other project, every branch in git_refs", agent("p1", "refs/heads/*", "refs/*", "*"), []string{own}, nil},
+		{"other project, every branch and its own", agent("p1", "refs/heads/*", "refs/heads/"+own), []string{own}, []string{"open", "join", "withdraw", "rerun"}},
+		{"no project claim", agent("", refs...), []string{own}, nil},
+		{"desk, own project", Caller{Roles: []string{roleDesk, roleAgent}, Project: "p2"}, []string{own}, unnamed},
+		{"desk, other project", Caller{Roles: []string{roleDesk, roleAgent}, Project: "p1", GitRefs: refs}, []string{own}, nil},
+		{"desk-admin, own project", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p2"}, []string{own}, append([]string{"move"}, unnamed...)},
+		{"desk-admin, other project", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p1", GitRefs: refs}, []string{own}, nil},
+		{"admin", Caller{Roles: []string{roleAdmin}}, []string{foreign}, every},
+		{"admin-agent, other project", Caller{Roles: []string{roleAdminAgent, roleAgent}, Project: "p1"}, []string{foreign}, every},
+		{"system", SystemCaller("tester"), nil, every},
+	} {
+		for op, r := range rules {
+			t.Run(row.name+"/"+op, func(t *testing.T) {
+				branch := "main"
+				if len(row.sources) > 0 {
+					branch = row.sources[0]
+				}
+				err := row.caller.admit(r, "p2", branch, row.sources...)
+				var p *Problem
+				if slices.Contains(row.may, op) {
+					if err != nil {
+						t.Fatalf("refused: %v", err)
+					}
+				} else if !errors.As(err, &p) || p.Status != http.StatusForbidden {
+					t.Fatalf("got %v, want 403", err)
+				}
+			})
+		}
+	}
+	// A request with several branches: one own is enough for a rerun, and
+	// too little for a withdrawal, which would end the other's work too.
+	a := agent("p1", refs...)
+	if err := a.admit(ruleRerun, "p2", "", foreign, own); err != nil {
+		t.Errorf("rerun of a shared request: %v", err)
+	}
+	if err := a.admit(ruleWithdraw, "p2", "", own, foreign); err == nil {
+		t.Error("a shared request was withdrawn")
+	}
+	if err := a.admit(ruleWithdraw, "", "", own); err == nil {
+		t.Error("a request without a project was withdrawn")
 	}
 }
 

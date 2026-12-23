@@ -2701,7 +2701,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the delivery desk; an agent outside its own project, or for a branch not in its git_refs"
+          description: "Not Allowed; also the delivery desk; an agent for a branch not in its git_refs, or outside its own project for main"
         "400":
           description: Bad Request
         "409":
@@ -3234,7 +3234,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
       tags:
         - Release Request Controller
       security:
@@ -3774,7 +3774,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
         "409":
@@ -4325,7 +4325,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also the desk outside its own project; an agent there, when the request carries no branch in its git_refs"
         "409":
           description: Conflict
       tags:
@@ -4398,7 +4398,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also the delivery desk; an agent outside its own project, or for a branch not in its git_refs"
+          description: "Not Allowed; also the delivery desk; an agent for a branch not in its git_refs, or outside its own project for main"
         "400":
           description: Bad Request
         "404":
@@ -5022,7 +5022,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent or the desk outside its own project"
+          description: "Not Allowed; also the desk outside its own project; an agent there, unless every branch on the request but main is in its git_refs"
         "400":
           description: Bad Request
         "404":

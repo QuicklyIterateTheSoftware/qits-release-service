@@ -101,7 +101,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 	if err != nil {
 		return Asked{}, err
 	}
-	if err := c.admit(ruleOpen, repo.ProjectID, branch); err != nil {
+	if err := c.admit(ruleOpen, repo.ProjectID, branch, besides(repo.Main(), branch)...); err != nil {
 		return Asked{}, err
 	}
 	if repo.Archived {
@@ -243,7 +243,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 	if err != nil {
 		return Asked{}, err
 	}
-	if err := c.admit(ruleJoin, r.ProjectID, branch); err != nil {
+	if err := c.admit(ruleJoin, r.ProjectID, branch, besides(r.MainBranch, branch)...); err != nil {
 		return Asked{}, err
 	}
 	repo, err := s.repository(ctx, r.RepoID)
@@ -483,9 +483,6 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleWithdraw, r.ProjectID, ""); err != nil {
-		return View{}, err
-	}
 	detail := strings.TrimSpace(reason)
 	if detail == "" {
 		detail = "Withdrawn"
@@ -499,6 +496,11 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		r, err = q.GetRequest(ctx, r.ID)
 		if err != nil {
+			return err
+		}
+		// Admitted under the lock: the rule reads the request's branches,
+		// and no other may join between the check and the end.
+		if err := c.admitRequest(ctx, q, ruleWithdraw, r); err != nil {
 			return err
 		}
 		switch {

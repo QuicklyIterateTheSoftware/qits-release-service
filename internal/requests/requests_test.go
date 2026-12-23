@@ -149,7 +149,7 @@ func TestOpenRefuses(t *testing.T) {
 	desk := requests.Caller{Principal: "desk", Roles: []string{"qits:desk-admin", "qits:desk"}}
 	_, err = s.Open(ctx, repo, "ticket/qits-1", "", desk)
 	refusal(t, err, http.StatusForbidden, "desk")
-	other := requests.Caller{Roles: []string{"qits:agent"}, Project: "p2", GitRefs: []string{"refs/heads/ticket/*"}}
+	other := requests.Caller{Roles: []string{"qits:agent"}, Project: "p2", GitRefs: []string{"refs/heads/ticket/names-1"}}
 	_, err = s.Open(ctx, repo, "ticket/qits-1", "", other)
 	refusal(t, err, http.StatusForbidden, "own project")
 	own := requests.Caller{Roles: []string{"qits:agent"}, Project: "p1", GitRefs: []string{"refs/heads/ticket/qits-1"}}

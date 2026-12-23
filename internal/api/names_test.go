@@ -150,6 +150,43 @@ func TestNamesGiveNoRights(t *testing.T) {
 	}
 }
 
+// An agent's branch in another project, through the served API and by the
+// names the CLI sends (qits-5047): opened and rerun, while the cancel of a
+// step and the move to another node stay in its own project.
+func TestAnAgentsBranchInAnotherProject(t *testing.T) {
+	env, _ := named(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "names-proof", ProjectID: otherID, ProjectSlug: "other", Name: "names-proof-goservice", ShortSlug: "np"})
+	env.Githost.Push("names-proof", "epic/qits-4981")
+	env.Githost.Push("names-proof", "ticket/other-1")
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "tok-1", "context_kind": "workspace", "project": qitsID,
+		"git_refs": []string{"refs/heads/epic/qits-4981"}}, "qits:agent")}
+	const there, project = repoPrefix + "names-proof-goservice/release-requests", "?project=other"
+	if code, got := agent.do("POST", there+project, `{"branch":"ticket/other-1"}`); code != http.StatusForbidden {
+		t.Fatalf("a foreign branch: %d %v", code, got)
+	}
+	if code, got := agent.do("POST", there+project, `{"branch":"epic/qits-4981"}`); code != http.StatusOK {
+		t.Fatalf("its own branch: %d %v", code, got)
+	}
+	if code, got := agent.do("GET", there+"/open"+project, ""); code != http.StatusOK {
+		t.Fatalf("read: %d %v", code, got)
+	}
+	// Admitted, a rerun may still have nothing to run: only 403 is wrong.
+	if code, got := agent.do("POST", there+"/open/pipeline/QA/rerun"+project, ""); code == http.StatusForbidden {
+		t.Fatalf("rerun: %d %v", code, got)
+	}
+	if code, got := agent.do("POST", there+"/open/steps/1/rerun"+project, ""); code != http.StatusNotFound {
+		t.Fatalf("rerun of no step: %d %v", code, got)
+	}
+	for _, tail := range []string{"/steps/1/cancel", "/relocate"} {
+		if code, got := agent.do("POST", there+"/open"+tail+project, `{}`); code != http.StatusForbidden {
+			t.Errorf("%s: %d %v", tail, code, got)
+		}
+	}
+	if code, got := agent.do("POST", there+"/open/withdraw"+project, `{}`); code != http.StatusOK {
+		t.Fatalf("withdraw: %d %v", code, got)
+	}
+}
+
 func TestProjectListNarrowed(t *testing.T) {
 	env, all := named(t)
 	c := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "ada", "credential_type": "cli"}, "qits:admin")}

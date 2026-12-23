@@ -800,7 +800,8 @@ func text(p *string) string {
 	return *p
 }
 
-// A rerun and a decision admit a bound agent in its own project only.
+// A rerun and a decision refuse an agent of another project, which has no
+// branch on the request.
 func TestRerunAndDecisionsAreBoundToTheProject(t *testing.T) {
 	_, s, gh, _ := gated(t)
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
@@ -815,6 +816,81 @@ func TestRerunAndDecisionsAreBoundToTheProject(t *testing.T) {
 	refusal(t, err, http.StatusNotFound, "ci-rr-9")
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, stranger)
 	refusal(t, err, http.StatusForbidden, "own project")
+}
+
+// An agent whose work item needs a release in a second project asks for it
+// itself (qits-5047): it opens, joins, reruns and withdraws there for its
+// own branch. It never withdraws a request that carries another's work, and
+// approving, declining and holding the deploy stay in its own project.
+func TestAnAgentReleasesItsBranchInAnotherProject(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	guest := agent
+	guest.Project, guest.GitRefs = "p2", []string{"refs/heads/epic/names-1", "refs/heads/epic/names-1-*"}
+	_, err := s.Open(ctx, repo, branch(gh, "ticket/qits-1"), "", guest)
+	refusal(t, err, http.StatusForbidden, "git_refs")
+	_, err = s.Open(ctx, repo, "main", "", guest)
+	refusal(t, err, http.StatusForbidden, "git_refs")
+
+	a, err := s.Open(ctx, repo, branch(gh, "epic/names-1"), "", guest)
+	if err != nil || a.Placement.Outcome != requests.Created {
+		t.Fatalf("open: %v %+v", err, a.Placement)
+	}
+	v := a.Request
+	if a, err = s.Join(ctx, repo, v.ID, branch(gh, "epic/names-1-docs"), "", guest); err != nil || a.Placement.Outcome != requests.Joined {
+		t.Fatalf("join: %v %+v", err, a.Placement)
+	}
+	v = a.Request
+	_, err = s.Join(ctx, repo, v.ID, "ticket/qits-1", "", guest)
+	refusal(t, err, http.StatusForbidden, "git_refs")
+	if _, err = s.MayRerun(ctx, repo, v.ID, guest); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if _, err = s.RerunAutomations(ctx, repo, v.ID, guest); err != nil {
+		t.Fatalf("rerun of the automations: %v", err)
+	}
+	hold := true
+	for op, call := range map[string]func() error{
+		"approve": func() error {
+			_, err := s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, guest)
+			return err
+		},
+		"decline": func() error {
+			_, err := s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, *v.MergedSha, nil, guest)
+			return err
+		},
+		"hold":     func() error { _, err := s.SetDeployHold(ctx, repo, v.ID, &hold, "", guest); return err },
+		"priority": func() error { _, err := s.SetPriority(ctx, repo, v.ID, "epic/names-1", "HIGH", guest); return err },
+		"move":     func() error { _, err := s.Move(ctx, repo, v.ID, "epic/names-1", "x", guest); return err },
+		"steer":    func() error { _, err := s.MaySteer(ctx, repo, v.ID, guest); return err },
+		"override": func() error { _, err := s.Override(ctx, repo, v.ID, v.ID, nil, guest); return err },
+		"waive":    func() error { _, err := s.Waive(ctx, repo, v.ID, *v.MergedSha, "x", guest); return err },
+	} {
+		t.Run(op, func(t *testing.T) { refusal(t, call(), http.StatusForbidden, "") })
+	}
+
+	// Another's branch joins: the agent still reruns, and no longer withdraws.
+	if _, err = s.Join(ctx, repo, v.ID, "ticket/qits-1", "", system); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.MayRerun(ctx, repo, v.ID, guest); err != nil {
+		t.Fatalf("rerun of a shared request: %v", err)
+	}
+	_, err = s.Withdraw(ctx, repo, v.ID, "", guest)
+	refusal(t, err, http.StatusForbidden, "others' work")
+	if got, err := s.Get(ctx, repo, v.ID); err != nil || got.State == requests.Withdrawn {
+		t.Fatalf("a refused withdrawal ended the request: %v %s", err, got.State)
+	}
+
+	// A request of its own branches only is its to withdraw.
+	if _, err = s.Withdraw(ctx, repo, v.ID, "", system); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = s.Open(ctx, repo, "epic/names-1", "", guest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Withdraw(ctx, repo, a.Request.ID, "", guest); err != nil || got.State != requests.Withdrawn {
+		t.Fatalf("withdraw: %v %s", err, got.State)
+	}
 }
 
 // When the project wrapper's .config/qits/project.yml enables front_desk.delivery

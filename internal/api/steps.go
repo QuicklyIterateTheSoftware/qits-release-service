@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -77,7 +78,7 @@ func (h handlers) cancelStep(r *http.Request) (int, any, error) {
 	if err := decode(r, &b, false); err != nil {
 		return 0, nil, err
 	}
-	v, id, err := h.stepOf(r)
+	v, id, err := h.stepOf(r, h.s.MaySteer)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -115,7 +116,7 @@ type rerunAnswer struct {
 // rerunStep runs the pipeline that holds the step again: a step never
 // runs alone, since the steps before it make what it reads.
 func (h handlers) rerunStep(r *http.Request) (int, any, error) {
-	v, id, err := h.stepOf(r)
+	v, id, err := h.stepOf(r, h.s.MayRerun)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -178,9 +179,9 @@ func (h handlers) rerunStep(r *http.Request) (int, any, error) {
 }
 
 // stepOf resolves the request of a step write and admits the caller by
-// the rerun's rule; it answers the step run's id.
-func (h handlers) stepOf(r *http.Request) (requests.View, int64, error) {
-	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
+// may, the write's rule; it answers the step run's id.
+func (h handlers) stepOf(r *http.Request, may func(ctx context.Context, repoID, ref string, c requests.Caller) (requests.View, error)) (requests.View, int64, error) {
+	v, err := may(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
 	if err != nil {
 		return v, 0, err
 	}

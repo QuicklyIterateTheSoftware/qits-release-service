@@ -909,9 +909,13 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
 - **`qits:system` may use every API** (owner ruling, qits-3092), so the guard admits it everywhere.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
   project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
-  `git_refs` cover. The delivery desk (`qits:desk` without a wider role) never opens or joins;
-  `qits:desk-admin` moves any source of its own project. Priority and withdraw check the project
-  only. `internal/requests/rules.go` holds one rule per write, each naming its Java method.
+  `git_refs` cover. In another project (qits-5047, not in Java) it opens and joins with such a
+  branch, reruns a request that carries one, and withdraws a request that carries no branch but
+  those and main; every other write there is refused. `main` never counts as its own there, nor does
+  a pattern that covers every branch. The delivery desk (`qits:desk` without a wider role) never
+  opens or joins; `qits:desk-admin` moves any source of its own project. Within the caller's own
+  project, priority and withdraw check no branch. `internal/requests/rules.go` holds one rule per
+  write, each naming its Java method.
 
 ## Direct ingress (qits-3260)
 
