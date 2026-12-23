@@ -217,9 +217,12 @@ func (w *warnings) count(text string) int {
 	return strings.Count(w.b.String(), text)
 }
 
-func (f *fixture) warnings() *warnings {
+func (f *fixture) warnings() *warnings { return f.logs(slog.LevelWarn) }
+
+// logs keeps what the service logs from level on.
+func (f *fixture) logs(level slog.Level) *warnings {
 	w := &warnings{}
-	f.s.Log = slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	f.s.Log = slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
 	return w
 }
 

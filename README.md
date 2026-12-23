@@ -147,7 +147,8 @@ once on every request change:
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
    steps end, then every lease of this service on the work key, whatever its owner ref and state
    (the request container's too, EXITED and FAILED ones too, qits-3998), and the volume is let go;
-   a volume still in use is asked again. A `REJECTED` request with no live step and every
+   a volume still in use is asked again, with backoff, and is a warning in the log only from the
+   fifth try on, after minutes (qits-4808). A `REJECTED` request with no live step and every
    worktree done lets its volume go the same way, its worktrees keeping their verdicts; a push, a
    rerun or an approval owes it a new volume.
    A held volume is asked again every 30 s whether qits-system still holds it, and at once when a

@@ -110,7 +110,16 @@ const (
 	// again; it doubles to maxRetryAfter.
 	retryAfter    = 10 * time.Second
 	maxRetryAfter = 10 * time.Minute
+	// stuckTries is the failed try to release a volume from which one still
+	// in use is a warning (qits-4808): the fifth, 150 s after the first by
+	// backoff. A container still stops at the first try of almost every
+	// request: of 603 volumes in the day to 2026-12-23, half were gone after
+	// 12 s, 99 % after 75 s, and 2 took longer than 80 s.
+	stuckTries = 5
 )
+
+// stuckNote starts the detail of a volume still in use from stuckTries on.
+const stuckNote = "The volume is still in use minutes after its leases were ended; it is asked again: "
 
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
@@ -842,7 +851,19 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
 		detail := clip("qits-system did not let the volume go; it is asked again: " + err.Error())
-		s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
+		switch {
+		case !system.InUse(err):
+			s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
+		case v.Attempts+1 >= stuckTries:
+			detail = clip(stuckNote + err.Error())
+			// The stored detail says that it was warned of, also after a restart.
+			if !strings.HasPrefix(text(v.Detail), stuckNote) {
+				s.log().Warn("a request's volume is still in use minutes after its leases were ended; it is asked again", "workKey", v.WorkKey, "tries", v.Attempts+1, "error", err)
+			}
+		case v.Attempts == 0:
+			// Its container still stops, as after almost every request.
+			s.log().Info("a request's volume is still in use; it is asked again", "workKey", v.WorkKey, "why", err.Error())
+		}
 		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	s.forgetPins(v.RequestID)
