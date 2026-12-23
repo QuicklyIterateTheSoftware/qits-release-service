@@ -654,7 +654,10 @@ as steps of the request.
   A fold is made from the sources alone, so it holds a kind's commit only in the round that takes
   it in: a kind whose own output a fold changed otherwise never carries (qits-4155). A deferred
   kind runs only when asked (`regenerate`). The ask holds for the request until a run fails: at
-  each later fold the kind carries while the fold holds its output, else it runs again.
+  each later fold the kind carries while the fold holds its output, else it runs again. Two
+  exceptions, both `screenshot-baselines`: a dependency bump that moves golden masters owes it a run
+  (qits-4211), and so does a repository whose release fetches baselines (`contracts.routes` with
+  `.baselines/`) until this platform has published a release of it (qits-4843).
   The derived kinds wait for the source kinds.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
   same inputs fail the kinds that are still owed a run. A fold that took in a bump to a new upstream
@@ -715,7 +718,15 @@ as steps of the request.
   the candidate `.baselines/<path>.ref` commit; the tokenized publish step re-hashes each staged
   copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
   commit. A failed upload stops the push, so no committed `.ref` ever names an un-uploaded blob, and
-  an edited `.ref` with no rendered file on disk is refused.
+  an edited `.ref` with no rendered file on disk is refused. The reference of a frozen page
+  (`testing/browser/freezes/`) the run did not write is removed: a run writes them all.
+- **Baselines the store lacks** (qits-4843). A new platform gets a repository with its references and
+  an empty `ci-baselines`. A rendered file whose reference is unchanged is uploaded too, where `HEAD`
+  says the store lacks it, in two cases: the service says that no release of the repository was
+  published here (`QITS_AUTOMATION_ALL_BASELINES`), or the store lacks one of 16 references of the
+  fold, picked at random. That sample is all a store that has them is asked for unchanged files. A
+  store that lost only a few blobs can pass it; `fetch baselines` of the release still ends on a
+  missing blob.
 - **The list** (`GET …/automations`) answers Java's view. `runIds` are the kind's step runs at the
   fold, oldest first (the CLI shows the newest); `bumpId` is null, since qits-maintenance asks for
   the bump without naming its job, and no consumer reads it.

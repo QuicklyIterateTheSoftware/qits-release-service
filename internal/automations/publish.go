@@ -139,18 +139,25 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer os.RemoveAll(baselineDir)
-	summary, code := runStage(r, baselineDir, getenv, stderr)
+	if !rules.AllBaselines {
+		lacks, err := sampleMissing(context.Background(), r, rules.Kind, base, getenv("QITS_DOMAIN"), tool.Secret(getenv, "QITS_TOKEN"))
+		if err != nil {
+			// An unchanged run needs no store; a changed one fails at its uploads.
+			fmt.Fprintln(stderr, "qits-release: whether "+baselineRepo+" holds the fold's baselines is not known: "+redact(err.Error()))
+		}
+		rules.AllBaselines = lacks
+	}
+	if rules.AllBaselines {
+		fmt.Fprintf(stdout, "%s may lack baselines of the fold: every rendered one it lacks is uploaded\n", baselineRepo)
+	}
+	summary, code := runStage(r, baselineDir, rules.AllBaselines, getenv, stderr)
 	if code != 0 {
 		return code
 	}
-	if summary.Commit == nil {
-		fmt.Fprintf(stdout, "unchanged at fold %s: the %s regeneration changed nothing under the commit paths\n", base[:12], rules.Kind)
-		printSummary(stdout, tool.Bound(getenv), summary)
-		return 0
-	}
 
 	// 2b. Upload any staged baselines to ci-baselines before pushing the commit,
-	// so no committed .ref ever names a blob the store does not hold.
+	// so no committed .ref ever names a blob the store does not hold. A run that
+	// changed nothing may have some too (rules.AllBaselines).
 	stagedBaselines, err := readBaselineManifest(baselineDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
@@ -162,6 +169,11 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "qits-release: "+redact(uerr.Error()))
 			return ucode
 		}
+	}
+	if summary.Commit == nil {
+		fmt.Fprintf(stdout, "unchanged at fold %s: the %s regeneration changed nothing under the commit paths\n", base[:12], rules.Kind)
+		printSummary(stdout, tool.Bound(getenv), summary)
+		return 0
 	}
 
 	// 3. Check and push.
@@ -202,11 +214,15 @@ func printSummary(w io.Writer, bound string, s Summary) {
 }
 
 // runStage runs the stage with only what it needs: no token, no variable
-// of the step's beyond the rules and the worktree.
-func runStage(r *repo, baselineDir string, getenv func(string) string, stderr io.Writer) (Summary, int) {
+// of the step's beyond the rules and the worktree. all is Rules.AllBaselines,
+// which the publish step may have found itself.
+func runStage(r *repo, baselineDir string, all bool, getenv func(string) string, stderr io.Writer) (Summary, int) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(), envRepo + "=" + r.dir, envBaselineDir + "=" + baselineDir}
 	for _, k := range []string{"QITS_WORKTREE", "QITS_CI_SHA", EnvKind, EnvPaths, EnvGitlinks, EnvBump, EnvItem, EnvMessage, EnvChanges, EnvEdits, "QITS_DOMAIN", dsl.GoModulePrefixEnv} {
 		env = append(env, k+"="+getenv(k))
+	}
+	if all {
+		env = append(env, EnvAllBaselines+"=true")
 	}
 	var out bytes.Buffer
 	code, err := stageRun(env, &limited{w: &out, n: 1 << 20}, stderr)

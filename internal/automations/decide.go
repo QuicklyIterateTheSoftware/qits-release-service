@@ -474,6 +474,11 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 					"), which its output renders, and QA's check does not see a changed rendering"
 			}
 		}
+		if deferred && kind.SeedsStore && facts.unseeded {
+			deferred = false
+			detail = "owed a run at this fold: this platform has published no release of the repository, whose release fetches the baselines; " +
+				"the run uploads those the store lacks"
+		}
 		trigger, asked := triggerFold, false
 		if deferred && prev.Sha != "" {
 			if asked, err = askedAt(ctx, q, r, prev.Sha, k); err != nil {
@@ -689,6 +694,10 @@ type facts struct {
 	bump     []byte
 	// asks are the kinds the request was asked for (memory-limit).
 	asks []string
+	// unseeded: the release fetches baselines (contracts.routes, .baselines/),
+	// and this platform published no release of the repository yet, so its store
+	// may lack them (qits-4843).
+	unseeded bool
 }
 
 // factsOf reads the fold's tree and the files the kinds decide by.
@@ -727,6 +736,13 @@ func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 		f.pacts = len(c.Pacts) > 0
 	}
 	f.entities = EntitiesPath([]byte(f.files[dsl.ReleasePath]))
+	if rel, err := dsl.ReadRelease([]byte(f.files[dsl.ReleasePath])); err == nil && rel.RoutesFrom != "" &&
+		slices.ContainsFunc(tree, func(p string) bool { return strings.HasPrefix(p, baselinesDir+"/") }) {
+		_, err := s.q().GetPreviousPublishedVersion(ctx, store.GetPreviousPublishedVersionParams{RepoID: r.RepoID})
+		if f.unseeded = errors.Is(err, pgx.ErrNoRows); err != nil && !f.unseeded {
+			return f, err
+		}
+	}
 	if _, ok := f.files[".gitmodules"]; ok {
 		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
 		if err != nil {

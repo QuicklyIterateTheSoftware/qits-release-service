@@ -3,6 +3,7 @@ package automations
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -372,5 +373,131 @@ esac
 	out, err := cmd.CombinedOutput()
 	if err == nil || cmd.ProcessState.ExitCode() != 7 || !strings.Contains(string(out), "no screenshot shows") {
 		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+// seededRun is a screenshot run whose files are the ones the fold's references
+// name: n screenshots and one freeze, and a freeze reference of a deleted spec.
+func seededRun(t *testing.T, n int, orphan bool) (*fixture, map[string][]byte) {
+	t.Helper()
+	files := []string{
+		".gitignore", "/src/**/__screenshots__/\n/src/testing/browser/freezes/\n",
+		".baselines/README.md", "# baselines\n",
+		"src/testing/browser/renderer.txt", "chromium 1\n",
+	}
+	blobs, rendered := map[string][]byte{}, map[string]string{"src/testing/browser/freezes/page.html": "<html>ok</html>"}
+	for i := range n {
+		rendered[fmt.Sprintf("src/app/__screenshots__/%02d.png", i)] = fmt.Sprintf("\x89PNG\r\n\x1a\n%d", i)
+	}
+	// Two files of one content are one blob.
+	rendered["src/app/__screenshots__/twin.png"] = rendered["src/app/__screenshots__/00.png"]
+	for p, content := range rendered {
+		files = append(files, baselineRefPath(p), formatBaselineRef(shaHex([]byte(content)), int64(len(content))))
+		blobs[shaHex([]byte(content))] = []byte(content)
+	}
+	if orphan {
+		files = append(files, ".baselines/src/testing/browser/freezes/gone.html.ref", formatBaselineRef(shaHex([]byte("gone")), 4))
+	}
+	k, _ := KindOf("screenshot-baselines")
+	f := newFixture(t, k.Name, k.Paths, files...)
+	f.env["QITS_CI_REPO_NAME"] = "qits-landing-app"
+	for p, content := range rendered {
+		f.write(f.wt, p, content)
+	}
+	return f, blobs
+}
+
+// A new platform's store is empty and the fold's references name what the run
+// rendered (qits-4843): nothing is committed, and every blob is uploaded, once.
+func TestUnchangedBaselinesTheStoreLacksAreUploaded(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	f, blobs := seededRun(t, 30, false)
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	if s := f.summary(); s.Commit != nil {
+		t.Fatalf("an unchanged run committed: %+v", s)
+	}
+	if len(fb.blobs) != len(blobs) || fb.uploads != len(blobs) {
+		t.Fatalf("%d uploads, %d blobs, want %d", fb.uploads, len(fb.blobs), len(blobs))
+	}
+	for id := range blobs {
+		if fb.blobs[id] == nil {
+			t.Fatalf("%s was not uploaded", id)
+		}
+	}
+	if fb.meta[shaHex([]byte("<html>ok</html>"))]["path"] != "src/testing/browser/freezes/page.html" {
+		t.Fatalf("%v", fb.meta)
+	}
+}
+
+// A store that has them is asked for the sample, never for every file.
+func TestUnchangedBaselinesTheStoreHasCostASampleAlone(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	f, blobs := seededRun(t, 30, false)
+	fb.blobs = blobs
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	if fb.heads != baselineSample || fb.uploads != 0 {
+		t.Fatalf("heads=%d uploads=%d, want %d and 0", fb.heads, fb.uploads, baselineSample)
+	}
+}
+
+// Before the first release the service says so, and every file is asked for: a
+// sample would miss the one blob an interrupted run left out.
+func TestBeforeTheFirstReleaseEveryBaselineIsAskedFor(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	f, blobs := seededRun(t, 30, false)
+	lost := shaHex([]byte("<html>ok</html>"))
+	for id, b := range blobs {
+		if id != lost {
+			fb.blobs[id] = b
+		}
+	}
+	for k, v := range (Rules{Kind: "screenshot-baselines", AllBaselines: true}).Env() {
+		if k == EnvAllBaselines {
+			f.env[k] = v
+		}
+	}
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	if fb.uploads != 1 || fb.blobs[lost] == nil || fb.heads != len(blobs) {
+		t.Fatalf("heads=%d uploads=%d", fb.heads, fb.uploads)
+	}
+}
+
+// A failed upload of an unchanged run fails the step: read as fresh, the
+// release would end on the missing blob.
+func TestAnUnchangedRunWhoseUploadFailsIsNotFresh(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	fb.failPut = http.StatusBadGateway
+	f, _ := seededRun(t, 1, false)
+	if code := f.publish(); code != ExitPushRefused || strings.Contains(f.stdout.String(), SummaryPrefix) {
+		t.Fatalf("%d %s", code, f.stdout.String())
+	}
+}
+
+// The reference of a freeze no run writes any more goes: no run could upload
+// its blob to a new platform, and the release fetches every freeze.
+func TestTheReferenceOfAFreezeNobodyWritesIsRemoved(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	f, blobs := seededRun(t, 1, true)
+	fb.blobs = blobs
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	f.pushed("screenshot-baselines", ".baselines/src/testing/browser/freezes/gone.html.ref")
+
+	// A run that wrote no freeze at all removes none.
+	f, blobs = seededRun(t, 1, true)
+	fb.blobs = blobs
+	fb.blobs[shaHex([]byte("gone"))] = []byte("gone")
+	if err := os.RemoveAll(filepath.Join(f.wt, "src/testing/browser/freezes")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.publish(); code != 0 || f.summary().Commit != nil {
+		t.Fatalf("%d %s %s", code, f.stdout.String(), f.stderr.String())
 	}
 }

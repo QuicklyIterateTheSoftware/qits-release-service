@@ -129,6 +129,7 @@ func stage(r *repo, rules Rules, wt, base, baselineDir string) (Summary, error) 
 			}
 		}
 		changes = append(changes, refChanges...)
+		changes = append(changes, orphanFreezes(rules.Kind, tree, handled, changes)...)
 	}
 	if rules.Bump {
 		if changes, err = bumpManifests(r, rules, tree, root, changes); err != nil {

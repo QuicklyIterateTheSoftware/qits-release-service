@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path"
@@ -38,10 +39,20 @@ import (
 //     pushing the git commit. A failed upload stops the push, so no committed
 //     reference ever names an un-uploaded blob.
 //
+// A file whose reference the fold already names is not uploaded: the store holds
+// it since the run that made the reference. A new platform's store is empty
+// while its repositories arrive with their references (qits-4843), so there the
+// stage keeps every rendered file and the publish step uploads what the store
+// lacks, a commit or not: always until this platform published a release of the
+// repository (EnvAllBaselines), later when the store lacks one of a few
+// references of the fold (sampleMissing). A store that has them is asked for
+// that sample alone.
+//
 // An orphan .baselines/<path>.ref deleted by the run (e.g. screenshots:prune
 // or cli-tapes deleting a removed tape's ref) is committed as a deletion; any
 // worktree edit to a .baselines/*.ref without a matching rendered file on disk
-// is refused.
+// is refused. The stage itself drops the reference of a freeze the run did not
+// write (orphanFreezes): the app's prune judges the screenshots alone.
 
 const (
 	baselinesDir         = ".baselines"
@@ -50,6 +61,10 @@ const (
 	baselineManifestName = "manifest.json"
 	baselineRepo         = "ci-baselines"
 	baselineParallelism  = 8
+	// freezesGlob are the frozen pages, which a run always writes anew, all of them.
+	freezesGlob = "**/testing/browser/freezes/**"
+	// baselineSample is how many of the fold's references sampleMissing asks for.
+	baselineSample = 16
 	// maxBaselineBytes matches qits-artifacts' ci-baselines 64 MiB upload cap.
 	maxBaselineBytes int64 = 64 << 20
 )
@@ -72,7 +87,7 @@ func baselineGlobs(kind string) []string {
 	case "cli-tapes":
 		return []string{"tapes/recordings/**"}
 	case "screenshot-baselines":
-		return []string{"**/__screenshots__/**", "**/testing/browser/freezes/**"}
+		return []string{"**/__screenshots__/**", freezesGlob}
 	default:
 		return nil
 	}
@@ -165,7 +180,8 @@ func printableASCII(s string) bool {
 // rules.Kind's baselineGlobs, compares each file's SHA-256 and size against
 // the fold's tracked .baselines/<path>.ref, copies changed/new files into
 // outDir, and returns the staged uploads, corresponding .ref git changes, and
-// the set of .ref paths backed by a rendered file on disk.
+// the set of .ref paths backed by a rendered file on disk. With
+// rules.AllBaselines the unchanged files are staged too, each content once.
 func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, outDir string) ([]StagedBaseline, []change, map[string]bool, error) {
 	globs := baselineGlobs(rules.Kind)
 	if len(globs) == 0 {
@@ -220,7 +236,7 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 
 	var staged []StagedBaseline
 	var refChanges []change
-	handled := map[string]bool{}
+	handled, kept := map[string]bool{}, map[string]bool{}
 	for i, p := range matched {
 		refPath := baselineRefPath(p)
 		copyPath := filepath.Join(outDir, "blob-"+strconv.Itoa(i))
@@ -229,6 +245,7 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 			return nil, nil, nil, err
 		}
 		handled[refPath] = true
+		item := StagedBaseline{Path: p, RefPath: refPath, SHA256: sum, Size: size, MediaType: baselineMediaType(p), Copy: copyPath}
 
 		wantRef := formatBaselineRef(sum, size)
 		if e, ok := tree[refPath]; ok && e.mode == "100644" {
@@ -238,7 +255,12 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 				return nil, nil, nil, err
 			}
 			if oldHash, oldSize, valid := parseBaselineRef(existing); valid && oldHash == sum && oldSize == size {
-				_ = os.Remove(copyPath)
+				if rules.AllBaselines && !kept[sum] {
+					kept[sum] = true
+					staged = append(staged, item)
+				} else {
+					_ = os.Remove(copyPath)
+				}
 				continue
 			}
 		}
@@ -247,14 +269,8 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 		if err := os.WriteFile(refCopy, []byte(wantRef), 0o600); err != nil {
 			return nil, nil, nil, err
 		}
-		staged = append(staged, StagedBaseline{
-			Path:      p,
-			RefPath:   refPath,
-			SHA256:    sum,
-			Size:      size,
-			MediaType: baselineMediaType(p),
-			Copy:      copyPath,
-		})
+		kept[sum] = true
+		staged = append(staged, item)
 		refChanges = append(refChanges, change{
 			path: refPath,
 			mode: "100644",
@@ -262,6 +278,34 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 		})
 	}
 	return staged, refChanges, handled, nil
+}
+
+// orphanFreezes are the fold's references of frozen pages the run did not
+// write, but for those it removed itself. A run writes every freeze anew, so no
+// file backs such a reference any more: a spec was deleted or a shot renamed.
+// The release fetches every freeze's blob, and on a new platform no run can
+// upload this one's (qits-4843). A run that wrote no freeze at all says nothing
+// about them.
+func orphanFreezes(kind string, tree map[string]entry, handled map[string]bool, changes []change) []change {
+	ref := func(p string) bool { return isBaselineRefPath(kind, p) && dsl.MatchGlob(freezesGlob, p) }
+	wrote := false
+	for p := range handled {
+		wrote = wrote || ref(p)
+	}
+	if !wrote {
+		return nil
+	}
+	gone := map[string]bool{}
+	for _, c := range changes {
+		gone[c.path] = c.removed
+	}
+	var out []change
+	for p := range tree {
+		if ref(p) && !handled[p] && !gone[p] {
+			out = append(out, change{path: p, removed: true})
+		}
+	}
+	return out
 }
 
 func copyAndHashBaseline(root *os.Root, p, dst string) (string, int64, error) {
@@ -386,7 +430,7 @@ func (b *BaselineStore) Has(ctx context.Context, sha256Hex string) (bool, error)
 func (b *BaselineStore) Upload(ctx context.Context, item StagedBaseline) error {
 	var lastErr error
 	headers := map[string]string{
-		"Content-Type":                        item.MediaType,
+		"Content-Type":                         item.MediaType,
 		"X-Artifacts-Meta-git.repository.name": b.repoName,
 		"X-Artifacts-Meta-qits.path":           item.Path,
 	}
@@ -427,6 +471,42 @@ func (b *BaselineStore) Upload(ctx context.Context, item StagedBaseline) error {
 		}
 	}
 	return lastErr
+}
+
+// sampleMissing asks the store for a few of the references the fold holds of
+// kind, picked at random, and says whether it lacks one. Asking for all of them
+// would cost thousands of requests a run. Only the kind whose run renders every
+// file is asked about: cli-tapes plays a GIF only when its golden changed.
+func sampleMissing(ctx context.Context, r *repo, kind, base, domain, token string) (bool, error) {
+	if kind != "screenshot-baselines" || domain == "" || token == "" {
+		return false, nil
+	}
+	tree, err := treeOf(r, base)
+	if err != nil {
+		return false, err
+	}
+	var refs []string
+	for p := range tree {
+		if isBaselineRefPath(kind, p) {
+			refs = append(refs, p)
+		}
+	}
+	rand.Shuffle(len(refs), func(i, j int) { refs[i], refs[j] = refs[j], refs[i] })
+	store := NewBaselineStore(baselineRegistryBase(domain), token, "", baselineHTTPClient)
+	for _, p := range refs[:min(baselineSample, len(refs))] {
+		raw, err := r.git(nil, "cat-file", "blob", tree[p].id)
+		if err != nil {
+			return false, err
+		}
+		sum, _, ok := parseBaselineRef(raw)
+		if !ok {
+			continue
+		}
+		if held, err := store.Has(ctx, sum); err != nil || !held {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // verifyStagedBaseline ensures copy lives directly inside outDir and its bytes

@@ -1066,3 +1066,67 @@ func TestLargeAutomationCommitCarriesAcrossPages(t *testing.T) {
 		t.Fatalf("expected carried Fresh states across pages, got %v", got)
 	}
 }
+
+// A new platform's store holds none of the baselines the release fetches
+// (qits-4843): the kind QA checks is owed a run until a release of the
+// repository was published here, and its publish step asks for every file.
+func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
+	const routes = "archetype: app\ncontracts:\n  routes: { from: src/testing/browser/freezes }\n"
+	files := func(release, ref string) map[string]string {
+		return map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "chromium",
+			".config/qits/release.yml": release, ref: "x"}
+	}
+	const ref = ".baselines/src/app/__screenshots__/a.png.ref"
+	w := newWorld(t)
+	w.run.checked = []string{"screenshot-baselines"}
+	w.fold(sha1Fold, files(routes, ref))
+	a := w.row(sha1Fold, "screenshot-baselines")
+	if a.State != Running || a.Trigger != triggerFold || !strings.Contains(*a.Detail, "its steps run") {
+		t.Fatalf("%+v %s", a, *a.Detail)
+	}
+	all := func(sha string) bool {
+		t.Helper()
+		r, err := w.q.GetRequest(ctx, "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, err := w.s.Rules(ctx, r, w.row(sha, "screenshot-baselines"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := rulesFrom(func(k string) string { return rules.Env()[k] })
+		if err != nil || back.AllBaselines != rules.AllBaselines {
+			t.Fatalf("%+v %v", back, err)
+		}
+		return rules.AllBaselines
+	}
+	if !all(sha1Fold) {
+		t.Fatal("the publish step is not told")
+	}
+	// A release that fetches no baselines owes nothing.
+	for i, f := range []map[string]string{files("archetype: app\n", ref), files(routes, "x/a")} {
+		sha := strings.Repeat(string(rune('5'+i)), 40)
+		w.fold(sha, f, "src/app.ts")
+		if got := w.states(sha)["screenshot-baselines"]; got != Deferred {
+			t.Fatalf("%d: %s", i, got)
+		}
+	}
+	// A cut release whose publish has not passed fetched nothing yet.
+	rel, err := w.q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: "r", FoldSha: sha1Fold, Mode: "REAL", Stage: "PUBLISHING",
+		Version: "2026.1223.1", GoVersion: ptr("v0.20261223.1"), Tag: "2026.1223.1", Plan: []byte("{}"), CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.fold(sha2Fold, files(routes, ref), "src/app.ts")
+	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Running {
+		t.Fatal(got)
+	}
+	if _, err := w.s.DB.Exec(ctx, "update release_release set publish_state = 'PASSED' where id = $1", rel.ID); err != nil {
+		t.Fatal(err)
+	}
+	sha3 := strings.Repeat("3", 40)
+	w.fold(sha3, files(routes, ref), "src/app.ts")
+	if got := w.states(sha3)["screenshot-baselines"]; got != Deferred || all(sha3) {
+		t.Fatal(got)
+	}
+}

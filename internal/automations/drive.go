@@ -368,7 +368,8 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 		subject, _, _ := strings.Cut(c.Message, "\n")
 		subjects = append(subjects, subject)
 	}
-	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{}}
+	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{},
+		AllBaselines: k.SeedsStore && f.unseeded}
 	if k.Name == "dependency-bump" {
 		return s.bumpRules(ctx, r, a, f, rules.Item)
 	}
