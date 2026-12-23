@@ -177,7 +177,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 			// An automation's output does not fold: it fails, and the sources
 			// fold again without it.
 			fold.Outcome, fold.Detail = FoldUnreachable, ptr("an automation's output did not fold; the sources fold again without it")
-			return failAutos(ctx, q, &box, s.Events, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
+			return failAutos(ctx, q, &box, s.Events, cur.QualifiedID, autos, finished, fmt.Sprintf("its output does not fold onto the sources (%s)", strings.ToLower(res.Outcome)), func() error {
 				fold.Heads, _ = json.Marshal(heads)
 				_, err := q.InsertFold(ctx, fold)
 				return err
@@ -234,7 +234,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if after.MergedSha != nil && (cur.MergedSha == nil || *cur.MergedSha != *after.MergedSha) {
 			landed = *after.MergedSha
 			e := events.Changed{
-				ProjectID: after.ProjectID, RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestID: after.ID,
+				ProjectID: after.ProjectID, ProjectSlug: text(after.ProjectSlug), RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestID: after.ID,
 				ReleaseRequestQualifiedID: after.QualifiedID, BackingBranch: after.FoldBranch, MergedSha: *after.MergedSha,
 				ChangedAt: events.Instant(finished), Priority: priorityOfSources(current), PreRun: "PENDING",
 			}
@@ -507,7 +507,7 @@ func conflictHead(raw []byte) string {
 
 // failAutos fails the automations whose output did not fold; the fold
 // stays owed, so the folder folds the sources again without them.
-func failAutos(ctx context.Context, q *store.Queries, box *outbox, pub *events.Publisher, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
+func failAutos(ctx context.Context, q *store.Queries, box *outbox, pub *events.Publisher, qualifiedID string, autos []store.ReleaseAutomation, at time.Time, why string, record func() error) error {
 	if err := record(); err != nil {
 		return err
 	}
@@ -518,7 +518,7 @@ func failAutos(ctx context.Context, q *store.Queries, box *outbox, pub *events.P
 			return err
 		}
 		box.add(func(ctx context.Context) {
-			_ = pub.Publish(ctx, events.NameAutomationChanged, at, automations.AutomationEvent(row))
+			_ = pub.Publish(ctx, events.NameAutomationChanged, at, automations.AutomationEvent(row, qualifiedID))
 		})
 	}
 	return nil

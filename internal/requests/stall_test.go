@@ -65,7 +65,7 @@ func TestStallPassAnnouncesAStayOnce(t *testing.T) {
 	if stalled == nil || !got[0].OccurredAt.Equal(*stalled) || e.StalledAt != events.Instant(*stalled) || e.Since != events.Instant(since) {
 		t.Fatalf("at %v, stalled %v, %+v", got[0].OccurredAt, stalled, e)
 	}
-	if e.ReleaseRequestID != r.ID || e.ReleaseRequestQualifiedID != "ci-rr-1" || e.State != requests.Ready || e.ProjectID != "p1" ||
+	if e.ReleaseRequestID != r.ID || e.ReleaseRequestQualifiedID != "ci-rr-1" || e.State != requests.Ready || e.ProjectID != "p1" || e.ProjectSlug != "qits" ||
 		e.RepoID != repo || e.BackingBranch != "rel/ci-rr-1/fold" || e.MergedSha == nil || *e.MergedSha != *r.MergedSha ||
 		len(e.Branches) != 2 || e.Branches[0] != "main" || e.Branches[1] != "ticket/qits-1" {
 		t.Fatalf("%+v", e)

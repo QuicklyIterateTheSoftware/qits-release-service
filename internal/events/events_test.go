@@ -3,11 +3,13 @@ package events
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -137,5 +139,68 @@ func TestEveryNameIsPublished(t *testing.T) {
 	}
 	if unique := slices.Compact(slices.Sorted(slices.Values(Names))); len(unique) != len(Names) || len(b.got) != len(Names) {
 		t.Fatalf("a name twice in %v, or %d published", Names, len(b.got))
+	}
+}
+
+// payloads is one payload of every event, by name.
+var payloads = map[string]any{
+	NameChanged: Changed{}, NameStateChanged: StateChanged{}, NameSourceMoved: SourceMoved{},
+	NameCheckoutChanged: CheckoutChanged{}, NameStepChanged: StepChanged{}, NameAutomationChanged: AutomationChanged{},
+	NameApprovalRequirementChanged: ApprovalRequirementChanged{}, NameRelease: Release{}, NameSoftwareRelease: SoftwareRelease{},
+	NameThreadCommented: ThreadCommented{}, NameThreadResolved: ThreadResolved{}, NameBranchDeliveryChanged: BranchDeliveryChanged{},
+	NameStalled: Stalled{}, NameSigningKeyCreated: SigningKeyCreated{}, NameSigningKeyExported: SigningKeyExported{},
+}
+
+// Every event that names a project, repository, request or target by its
+// technical id has a field for the readable one beside it (qits-4876).
+func TestEveryEventHasTheReadableIDs(t *testing.T) {
+	beside := map[string][]string{
+		"projectId": {"projectSlug"}, "repoId": {"repoName", "repository"}, "targetId": {"targetName"},
+		"releaseRequestId": {"releaseRequestQualifiedId"}, "requestId": {"releaseRequestQualifiedId", "qualifiedId"},
+		"previousRequestId": {"previousQualifiedId"}, "fromRequestId": {"fromQualifiedId"}, "toRequestId": {"toQualifiedId"},
+	}
+	// Their projectId is itself the slug.
+	slugs := []string{NameRelease, NameSoftwareRelease, NameApprovalRequirementChanged}
+	for _, name := range Names {
+		p, ok := payloads[name]
+		if !ok {
+			t.Errorf("%s has no payload in this test", name)
+			continue
+		}
+		var fields []string
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(p)) {
+			tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			fields = append(fields, tag)
+		}
+		for _, f := range fields {
+			want := beside[f]
+			if want == nil || f == "projectId" && slices.Contains(slugs, name) {
+				continue
+			}
+			if !slices.ContainsFunc(want, func(w string) bool { return slices.Contains(fields, w) }) {
+				t.Errorf("%s has %s and none of %v", name, f, want)
+			}
+		}
+	}
+}
+
+// A readable id the service does not know is left out, not sent empty.
+func TestAnUnknownReadableIDIsLeftOut(t *testing.T) {
+	added := map[string][]string{
+		NameChanged: {"projectSlug"}, NameStateChanged: {"projectSlug"}, NameStalled: {"projectSlug"}, NameSourceMoved: {"projectSlug"},
+		NameThreadCommented: {"projectSlug"}, NameBranchDeliveryChanged: {"projectSlug"}, NameThreadResolved: {"projectSlug", "repoName"},
+		NameStepChanged:     {"projectSlug", "repoName", "targetName"},
+		NameCheckoutChanged: {"releaseRequestQualifiedId"}, NameAutomationChanged: {"releaseRequestQualifiedId"},
+	}
+	for name, fields := range added {
+		raw, err := json.Marshal(payloads[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range fields {
+			if strings.Contains(string(raw), `"`+f+`"`) {
+				t.Errorf("%s: %s", name, raw)
+			}
+		}
 	}
 }

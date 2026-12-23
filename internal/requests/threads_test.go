@@ -323,7 +323,8 @@ func TestARequestThatEndsAnnouncesItsOpenThreads(t *testing.T) {
 			ended = append(ended, e)
 		}
 	}
-	if len(ended) != 1 || ended[0].ThreadID != a.ID || ended[0].Resolved || ended[0].By != "" {
+	if len(ended) != 1 || ended[0].ThreadID != a.ID || ended[0].Resolved || ended[0].By != "" ||
+		ended[0].ProjectSlug != "qits" || ended[0].RepoName != "qits-ci-service" {
 		t.Fatalf("%+v", ended)
 	}
 	// An ended request takes no new thread and no reply.
@@ -462,7 +463,7 @@ func TestTheAnchoredBranchesAreTold(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := commented(env)
-	if len(ev) != 1 || len(ev[0].AnchorBranches) != 1 ||
+	if len(ev) != 1 || ev[0].ProjectSlug != "qits" || len(ev[0].AnchorBranches) != 1 ||
 		ev[0].AnchorBranches[0] != (events.AnchorBranch{Branch: "ticket/qits-1", AddedBy: "tok-workspace-agent-1", WorkQualifiedID: "qits-1"}) ||
 		ev[0].Anchor == nil || *ev[0].Anchor != (events.ThreadAnchor{Path: "x.txt", LineStart: 5, LineEnd: 5}) {
 		t.Fatalf("%+v", ev)
