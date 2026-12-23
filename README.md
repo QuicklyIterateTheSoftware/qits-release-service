@@ -751,9 +751,11 @@ as steps of the request.
   before the run and again by the publish step on its own copy of the fold: a pom property moves
   only when every use of it in every tracked pom, read with an XML parser, is the `<version>` of an
   internal dependency, plugin, parent or extension, and it is defined once, under
-  `<project><properties>`; go.mod is read strictly (no `replace`, `exclude` or quoted path naming
+  `<project><properties>`; a version of a Gradle catalog (`gradle/libs.versions.toml` at any
+  depth, `catalog.go`, read with a TOML parser) moves only when internal libraries alone use it, no
+  plugin does, and the edited file decodes to the same document but for that version; go.mod is read strictly (no `replace`, `exclude` or quoted path naming
   the module); package.json with a JSON parser (no alias, `npm:` specifier, override or
-  resolution naming the package). The publish step commits a planned pom and go.mod as the plan
+  resolution naming the package). The publish step commits a planned pom, catalog and go.mod as the plan
   says, and refuses a manifest the run left otherwise: a package.json must be the fold's with only
   the planned specifiers set, and no other manifest may change. A pact adopt's poms are not
   recomputed (`bump-pact-adopt.awk` copies an internal pin). The publish step writes the gitlinks and commits `[chore(<tickets>): ]bump(<item>): N dependencies` with

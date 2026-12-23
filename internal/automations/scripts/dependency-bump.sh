@@ -274,10 +274,11 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
       esac
       case "$location" in
         property:* | dependency:*)
-          # NOT EDITED HERE (review of qits-3378): a pom has no lockfile to refresh, so the
-          # publish step makes this edit itself, in Go, after reading every tracked pom with an
-          # XML parser and refusing a property any third party also uses (manifests.go). A pom
-          # this step changed anyway fails the publish.
+          # NOT EDITED HERE (review of qits-3378): a pom or a Gradle version catalog has no lockfile
+          # to refresh, so the publish step makes this edit itself, in Go, after reading every
+          # tracked pom with an XML parser, or the catalog with a TOML parser, and refusing a
+          # version any third party also uses (manifests.go, catalog.go). A pom or catalog this
+          # step changed anyway fails the publish.
           ;;
         pact-adopt:*:*)
           # A consumer's first pact pin, copied from a sibling consumer's (qits-1952, see the

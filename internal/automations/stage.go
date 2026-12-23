@@ -460,9 +460,10 @@ func message(r Rules) string {
 }
 
 // bumpManifests holds a bump's manifests to the plan (manifests.go), made
-// again here from the fold's blobs in the step's own repository: a pom.xml
-// or go.mod the plan edits is committed as the plan says (a pom the run
-// left as the fold had it too, since the run does not edit poms), a
+// again here from the fold's blobs in the step's own repository: a pom.xml,
+// Gradle catalog or go.mod the plan edits is committed as the plan says (a
+// pom or catalog the run left as the fold had it too, since the run edits
+// neither), a
 // package.json must be the fold's with only the planned specifiers set,
 // and no other manifest may change, apart from the poms a pact adopt edits.
 func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, changes []change) ([]change, error) {
@@ -519,13 +520,13 @@ func bumpManifests(r *repo, rules Rules, tree map[string]entry, root *os.Root, c
 			}
 			switch {
 			case bytes.Equal(left, want):
-			case path.Base(p) == "pom.xml" && bytes.Equal(left, fold):
+			case serviceEdits(p) && bytes.Equal(left, fold):
 			case path.Base(p) == "go.mod" && goModLeft(want, left, plan.goBumps[p]):
 				commitBytes = left
 			default:
 				return nil, manifestErr(p, "with other content than the planned edit")
 			}
-		} else if path.Base(p) != "pom.xml" && !bytes.Equal(want, fold) {
+		} else if !serviceEdits(p) && !bytes.Equal(want, fold) {
 			return nil, manifestErr(p, "as the fold had it, though the bump edits it")
 		}
 		if bytes.Equal(commitBytes, fold) {

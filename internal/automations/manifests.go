@@ -17,8 +17,9 @@ import (
 )
 
 // The manifest edits of a dependency bump, decided in Go (review of
-// qits-3378): which pom property, dependency version, go.mod require and
-// package.json specifier a change may move, and to what. The service runs
+// qits-3378): which pom property, dependency version, Gradle catalog
+// version (catalog.go), go.mod require and package.json specifier a change
+// may move, and to what. The service runs
 // it on the fold's files from the githost before the run starts; the
 // publish step runs it again on the fold's blobs from its own repository
 // and commits what it answers, never what a step left. It refuses what it
@@ -29,7 +30,7 @@ const maxManifestBytes = 1 << 20
 
 // manifestPlan is what a bump does to its manifests.
 type manifestPlan struct {
-	// exact is the content each edited pom.xml and go.mod has after the
+	// exact is the content each edited pom.xml, catalog and go.mod has after the
 	// bump; the publish step commits it (for go.mod, indirect-only tidy
 	// changes from go mod tidy are also admitted via goModLeft).
 	exact map[string][]byte
@@ -73,6 +74,13 @@ func planManifests(changes []Change, poms []string, read func(string) ([]byte, e
 		var err error
 		switch c.Ecosystem {
 		case EcoMaven:
+			if isCatalog(c.ManifestPath) {
+				var content []byte
+				if content, err = current(c.ManifestPath); err == nil {
+					edited, err = planCatalog(c, content)
+				}
+				break
+			}
 			kind, rest, _ := strings.Cut(loc, ":")
 			switch kind {
 			case "pact-adopt":
@@ -605,8 +613,12 @@ func isManifest(p string) bool {
 	case "pom.xml", "go.mod", "package.json":
 		return true
 	}
-	return false
+	return isCatalog(p)
 }
+
+// serviceEdits says whether the service alone edits manifest p: the run
+// step leaves a pom.xml or a catalog as the fold had it.
+func serviceEdits(p string) bool { return path.Base(p) == "pom.xml" || isCatalog(p) }
 
 // manifestErr names a manifest the run left as the plan does not.
 func manifestErr(p, why string) error {
