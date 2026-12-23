@@ -164,6 +164,7 @@ type Service struct {
 	// TargetNames are the targets' names by their ids, for the reads; without
 	// it they name a target by its id alone.
 	TargetNames func(ctx context.Context) map[string]string
+	known       knownNames
 	Events      *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
@@ -293,6 +294,8 @@ func (s *Service) maxAttempts() int32 {
 // One pass runs at a time across replicas (an advisory lock); a pass that
 // finds one running leaves the work to it.
 func (s *Service) Pass(ctx context.Context) error {
+	// Before the lock: every replica announces steps (a cancel, a rerun).
+	s.refreshTargetNames(ctx)
 	unlock, ok, err := pglock.For(s.DB).Try(ctx, "checkout-pass")
 	if err != nil || !ok {
 		return err
