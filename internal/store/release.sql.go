@@ -628,6 +628,20 @@ func (q *Queries) RearmReleaseDeploy(ctx context.Context, arg RearmReleaseDeploy
 	return result.RowsAffected(), nil
 }
 
+const repositoryWasReleased = `-- name: RepositoryWasReleased :one
+select exists (select 1 from release_request where repo_id = $1 and state = 'FINALIZED')
+`
+
+// Whether a release of the repository finished on this platform: main holds
+// it. The imported history counts too (V0049); a tag, a failed or a
+// superseded release does not (qits-4842).
+func (q *Queries) RepositoryWasReleased(ctx context.Context, repoID string) (bool, error) {
+	row := q.db.QueryRow(ctx, repositoryWasReleased, repoID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const saveRelease = `-- name: SaveRelease :execrows
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,

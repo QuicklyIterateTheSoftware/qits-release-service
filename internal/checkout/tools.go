@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
@@ -60,6 +61,21 @@ func (s *Service) toolEnv(ctx context.Context, r store.ReleaseRequest, run store
 		return nil, err
 	}
 	return map[string]string{parity.EnvCounterpart: encoded}, nil
+}
+
+// firstReleaseEnv tells a fold's declared build steps whether this is the
+// repository's first release on this platform (qits-4842). Then no deployed
+// consumer may have a pact yet, and go-service's tests leave the empty list
+// be. It is told either way, so no image a step names can claim it.
+func (s *Service) firstReleaseEnv(ctx context.Context, r store.ReleaseRequest, _ store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
+	if step.Phase != dsl.Build || step.Owner == dsl.OwnerPlatform {
+		return nil, nil
+	}
+	released, err := s.queries().RepositoryWasReleased(ctx, r.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{dsl.FirstReleaseEnv: strconv.FormatBool(!released)}, nil
 }
 
 // HostClaims is qits-deployments' host check of a deployments.yml

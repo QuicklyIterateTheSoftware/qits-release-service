@@ -162,3 +162,32 @@ func TestRefCleanupRows(t *testing.T) {
 		t.Fatalf("cleaned twice: %v", owed)
 	}
 }
+
+// Only a finished release of the repository itself counts, the imported
+// history's too (qits-4842).
+func TestRepositoryWasReleased(t *testing.T) {
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	was := func(repo string) bool {
+		t.Helper()
+		got, err := q.RepositoryWasReleased(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for i, state := range []string{"PENDING", "READY", "RELEASED", "FAILED", "OBSOLETE", "WITHDRAWN"} {
+		put(t, q, row("r-"+state, "r", int64(i+1), state, at(i)))
+	}
+	put(t, q, row("other", "s", 1, "FINALIZED", at(9)))
+	if was("r") || !was("s") {
+		t.Fatalf("r %v, s %v", was("r"), was("s"))
+	}
+	put(t, q, row("done", "r", 9, "FINALIZED", at(9)))
+	if _, err := pool.Exec(ctx, `update release_request set legacy = true where id = 'done'`); err != nil {
+		t.Fatal(err)
+	}
+	if !was("r") {
+		t.Fatal("a finished release does not count")
+	}
+}

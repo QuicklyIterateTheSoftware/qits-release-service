@@ -879,6 +879,27 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	}
 }
 
+// A build step is told whether a release of its repository finished here
+// (qits-4842): not by a tag or a release that failed. A platform step is
+// told nothing.
+func TestABuildStepIsToldWhetherItIsTheFirstRelease(t *testing.T) {
+	for state, want := range map[string]string{requests.Failed: "true", requests.Finalized: "false"} {
+		f := newFixture(t)
+		f.repo.Tag("2026.1201.1")
+		earlier := f.open(state)
+		if _, err := f.s.DB.Exec(f.ctx, "update release_request set version = '2026.1201.1' where id = $1", earlier.ID); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := f.building()
+		if got := f.started(r.ID, "build").Env[dsl.FirstReleaseEnv]; got != want {
+			t.Errorf("after a %s release: %s=%q, want %q", state, dsl.FirstReleaseEnv, got, want)
+		}
+		if got, ok := f.started(r.ID, "checkout").Env[dsl.FirstReleaseEnv]; ok {
+			t.Errorf("a platform step is told %q", got)
+		}
+	}
+}
+
 // hostClaims is a HostClaims that answers problems, or fails with err; it
 // records what it was asked.
 type hostClaims struct {

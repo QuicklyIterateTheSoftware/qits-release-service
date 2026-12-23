@@ -1409,6 +1409,18 @@ only the consumers its `go.mod` or `pom.xml` pins, as qits-ci did. The pacts are
 repositories: nothing runs them. The step's token is deleted when its lease ends, as the checkout's.
 Both calls have consumer pacts (`internal/contracts`).
 
+**A repository's first release on a platform** (qits-4842). On a new platform no deployed consumer
+has a pact yet, so qits-maintenance rightly answers an empty list and a provider's
+`TestConsumerPacts` would fail on it. qits-release tells every declared build step
+`QITS_FIRST_RELEASE`: `true` while no release request of the repository is `FINALIZED` in its own
+database, else `false`. A tag, a failed or a superseded release does not count, so a repeated first
+request is still the first. When it is `true` and the fetch succeeded with no pact at all,
+go-service's `build and test` leaves `TestConsumerPacts` out and logs `NO CONTRACT WAS VERIFIED` with
+the reason. On any later release the empty list still fails, since it may be a fault of
+qits-maintenance; so a second release fails too while no consumer with a pact is deployed. A failed
+fetch fails its own step and is never an empty list. java-service needs none of this: its tests also
+verify the pacts the `pom.xml` pins, or accept that there are none.
+
 The step needs a tools image whose binary has the command. One without it fails the step: no release
 step downloads the qits CLI any more (qits-4717).
 

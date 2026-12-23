@@ -225,6 +225,17 @@ script:
       "this gate cannot verify them" >&2
     exit 1
   fi
+  # On a new platform no deployed consumer has a pact yet, so a provider's first release there
+  # has none to verify (qits-4842). qits-release says from its database whether it is the first.
+  # On any later release an empty list may be a fault of qits-maintenance: TestConsumerPacts
+  # runs and fails on it. A failed fetch leaves no directory and ends above.
+  skip='^TestOwnPacts$'
+  if [ "$need_deployed_pacts" = 1 ] && [ "${QITS_FIRST_RELEASE:-}" = true ] \
+    && listed=$(ls -A "$fetched") && [ -z "$listed" ]; then
+    skip='^(TestOwnPacts|TestConsumerPacts)$'
+    echo "deployed pacts: NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for $provider," \
+      "and this is the first release of $repo on this platform; TestConsumerPacts is left out"
+  fi
 
   status=0
 
@@ -264,7 +275,7 @@ script:
     # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
     # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
     (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
-      -timeout 30m -skip '^TestOwnPacts$' -coverprofile="$reports/$cover" ./...) || status=1
+      -timeout 30m -skip "$skip" -coverprofile="$reports/$cover" ./...) || status=1
   done
   # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
   [ "$status" = 0 ] || exit "$status"

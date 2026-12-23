@@ -122,6 +122,12 @@ where r.repo_id = @repo_id and rr.publish_state = 'PASSED' and rr.version <> @ve
 order by rr.tagged_at desc nulls last, rr.id desc
 limit 1;
 
+-- name: RepositoryWasReleased :one
+-- Whether a release of the repository finished on this platform: main holds
+-- it. The imported history counts too (V0049); a tag, a failed or a
+-- superseded release does not (qits-4842).
+select exists (select 1 from release_request where repo_id = $1 and state = 'FINALIZED');
+
 -- name: ListUnfinalizedReleasedTags :many
 -- The released tags of the given repositories not yet finalized, oldest first:
 -- implicit RELEASED_TAG sources folded into following requests until main
