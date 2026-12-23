@@ -628,7 +628,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: "a repository with the release tag", OperationID: "listTags",
 			Client: client, Consumes: []string{"tags[].name"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				tags, err := on(base).Tags(ctx, op.Params["repoId"])
+				tags, err := on(base).Tags(ctx, op.Params["repositoryId"])
 				if err == nil && len(tags) == 0 {
 					err = errors.New("no tag")
 				}
@@ -655,7 +655,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			Trigger: contracts.OnSchedule("automations.Service.Pass"), State: "a repository with the release tag", OperationID: "listTags",
 			Client: client, Consumes: []string{"tags[].name", "tags[].commitSha"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				tags, err := on(base).TagList(ctx, op.Params["repoId"])
+				tags, err := on(base).TagList(ctx, op.Params["repositoryId"])
 				if err == nil && (len(tags) == 0 || tags[0].CommitSha == "") {
 					err = errors.New("no tag with its commit")
 				}
