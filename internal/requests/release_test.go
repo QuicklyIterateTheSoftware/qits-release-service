@@ -448,6 +448,29 @@ func (p *countingPublish) Publish(context.Context, store.ReleaseRequest, store.R
 	return requests.PublishOutcome{State: p.state, Detail: p.detail}, nil
 }
 
+// A release.yml that declares contracts and no artifact has packages to
+// publish, one that declares neither has none (qits-4840).
+func TestContractsAloneAreAskedToPublish(t *testing.T) {
+	for yml, want := range map[string]bool{
+		"archetype: cli\ncontracts:\n  application: qits-x\n  pacts:\n    qits-y: { packages: [maven] }\n": true,
+		"archetype: cli\n": false,
+	} {
+		_, s, gh := releasing(t)
+		gh.SetFile(repo, ".config/qits/release.yml", yml)
+		p := &countingPublish{state: requests.PhasePassed, detail: "Published."}
+		s.Committer, s.Publish = &committer{s: s, state: requests.PhasePassed, write: true}, p
+		v := toReady(t, s, gh)
+		pass(t, s)
+		got := get(t, s, v.ID)
+		if got.Release == nil || got.Version == nil {
+			t.Fatalf("not released: %+v", got)
+		}
+		if (p.calls > 0) != want {
+			t.Errorf("publish asked %d times for %q", p.calls, yml)
+		}
+	}
+}
+
 // Active release-commit and publish work must not sit behind the 30s
 // releaseRetry due_at backoff: drive stops cleanly after one ask without
 // setting due_at, and the next ReleasePass advances immediately when the

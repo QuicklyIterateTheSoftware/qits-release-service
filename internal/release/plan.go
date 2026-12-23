@@ -46,6 +46,10 @@ type Plan struct {
 	// Artifacts are the artifacts release.yml declares, and whether the
 	// release would publish each.
 	Artifacts []Artifact `json:"artifacts"`
+	// Contracts says whether release.yml declares contracts:, whose packages
+	// the publish phase finds in the release's tree. A repository may declare
+	// nothing else (qits-4840).
+	Contracts bool `json:"contracts,omitempty"`
 	// LastRelease is the repository's newest release tag, "" for none.
 	LastRelease string `json:"lastRelease"`
 
@@ -125,7 +129,7 @@ func Make(ctx context.Context, gh Githost, in Input) (Plan, error) {
 		return p, fmt.Errorf("%w: the tags: %v", ErrRead, err)
 	}
 	p.LastRelease = parity.Newest(tags)
-	p.Artifacts, err = artifacts(ctx, gh, in, p.LastRelease, slices.Contains(paths, ".config/qits/release.yml"), read)
+	p.Artifacts, p.Contracts, err = artifacts(ctx, gh, in, p.LastRelease, slices.Contains(paths, ".config/qits/release.yml"), read)
 	return p, err
 }
 
@@ -149,36 +153,38 @@ func Edits(content map[string][]byte) []Edit {
 	return out
 }
 
-// artifacts reads release.yml's artifacts: and says which would publish.
-func artifacts(ctx context.Context, gh Githost, in Input, last string, declared bool, read func(string) ([]byte, error)) ([]Artifact, error) {
+// artifacts reads release.yml's artifacts: and says which would publish, and
+// whether it declares contracts:.
+func artifacts(ctx context.Context, gh Githost, in Input, last string, declared bool, read func(string) ([]byte, error)) ([]Artifact, bool, error) {
 	out := []Artifact{}
 	if !declared {
-		return out, nil
+		return out, false, nil
 	}
 	raw, err := read(".config/qits/release.yml")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var file struct {
 		Artifacts []map[string]any `yaml:"artifacts"`
+		Contracts map[string]any   `yaml:"contracts"`
 	}
 	if err := strict.YAML(raw); err != nil {
-		return nil, fmt.Errorf("%w: .config/qits/release.yml: %v", ErrManifest, err)
+		return nil, false, fmt.Errorf("%w: .config/qits/release.yml: %v", ErrManifest, err)
 	}
 	if err := yaml.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("%w: .config/qits/release.yml: it is not YAML: %v", ErrManifest, err)
+		return nil, false, fmt.Errorf("%w: .config/qits/release.yml: it is not YAML: %v", ErrManifest, err)
 	}
 	// A docker artifact's build: map that is wrong is refused before a tag
 	// is cut (qits-3883).
 	if _, err := dsl.ReadImages(raw); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
+		return nil, false, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
 	var changed []string
 	changedKnown := false
 	if last != "" {
 		c, err := gh.Changes(ctx, in.RepoID, in.FoldSha, "refs/tags/"+last)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the changes since %s: %v", ErrRead, last, err)
+			return nil, false, fmt.Errorf("%w: the changes since %s: %v", ErrRead, last, err)
 		}
 		changedKnown = !c.Truncated
 		for _, f := range c.Files {
@@ -205,7 +211,7 @@ func artifacts(ctx context.Context, gh Githost, in Input, last string, declared 
 				if repo == "" {
 					repo = in.RepoID
 				}
-				return nil, fmt.Errorf("%w: .config/qits/release.yml: repository %s: daemon %s declares sbom: %q, which the daemon SBOM export cannot write: %v",
+				return nil, false, fmt.Errorf("%w: .config/qits/release.yml: repository %s: daemon %s declares sbom: %q, which the daemon SBOM export cannot write: %v",
 					ErrManifest, repo, a.Name, sbom, err)
 			}
 		}
@@ -225,7 +231,7 @@ func artifacts(ctx context.Context, gh Githost, in Input, last string, declared 
 		}
 		out = append(out, a)
 	}
-	return out, nil
+	return out, len(file.Contracts) > 0, nil
 }
 
 // under counts the paths inside dir.
