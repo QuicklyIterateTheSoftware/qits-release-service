@@ -267,27 +267,22 @@ script:
   left_out=$(mktemp)
   cat > "$left_out" <<'QITS_LEFT_OUT'
   qits-artifacts-goservice: not converted yet (qits-4859)
-  qits-certificates-goservice: not converted yet (qits-4859)
   qits-database-service: not converted yet (qits-4859)
   qits-deployments-goservice: not converted yet (qits-4859)
   qits-dns-service: not converted yet (qits-4859)
-  qits-egress-goservice: not converted yet (qits-4859)
   qits-events-goservice: not converted yet (qits-4859)
   qits-gateway-service: not converted yet (qits-4859)
   qits-githost-goservice: not converted yet (qits-4859)
   qits-idp-goservice: not converted yet (qits-4859)
   qits-maintenance-goservice: not converted yet (qits-4859)
   qits-network-access-goservice: the old network stays as it is until qits-4989
-  qits-observability-goservice: converted, not released yet (qits-4859)
   qits-onboarding-goservice: the old network stays as it is until qits-4989
   qits-orchestrator-goservice: not converted yet (qits-4859)
   qits-platform-access-monorepo: not converted yet (qits-4859)
   qits-projects-goservice: not converted yet (qits-4859)
   qits-public-service: not converted yet (qits-4859)
   qits-release-service: not converted yet (qits-4859)
-  qits-stt-goservice: not converted yet (qits-4859)
   qits-system-goservice: not converted yet (qits-4859)
-  qits-toggles-goservice: not converted yet (qits-4859)
   qits-workspace-godaemon: not converted yet (qits-4859)
   qits-workspaces-goservice: not converted yet (qits-4859)
   QITS_LEFT_OUT
