@@ -248,6 +248,8 @@ type fakeSystem struct {
 	noCgroup string
 
 	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr, listErr error
+	// readLog, when set, is what a read of lease id's whole log answers.
+	readLog func(id, log string) (string, error)
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
 	// made: its answer was lost.
 	existing bool
@@ -889,7 +891,14 @@ func (f *fakeSystem) LogPage(_ context.Context, id, after string) (system.LogPag
 			return p, nil
 		}
 	}
-	return system.LogPage{Text: stamped(f.logs[id])}, nil
+	log := f.logs[id]
+	if f.readLog != nil {
+		var err error
+		if log, err = f.readLog(id, log); err != nil {
+			return system.LogPage{}, err
+		}
+	}
+	return system.LogPage{Text: stamped(log)}, nil
 }
 
 // stamped is log as qits-system's log page has it: each line led by

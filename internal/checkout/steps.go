@@ -1045,8 +1045,15 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if _, publish := automations.KindOfStep(run.Step); run.Phase == string(dsl.Automation) && publish && run.Owner == string(dsl.OwnerPlatform) {
 			// What the publish step made, for the automation's outcome; read
 			// before the lease ends and its container goes. Unread, the
-			// automation has no summary to prove, and says so.
-			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); logErr == nil && ok {
+			// step runs again (qits-5044): it makes its commit anew from the
+			// same worktree on the same fold and force-pushes it to the
+			// kind's own branch, and only the commit its last run names is
+			// taken in (automations.proven). A log that was read and holds no
+			// summary is the automation's failure.
+			if logErr != nil {
+				return s.lost(ctx, w, run, "its log cannot be read, so what it published is unknown: "+logErr.Error())
+			}
+			if sum, ok := automations.ParseSummary(tool.BoundLines(log, text(run.Nonce))); ok {
 				b, _ := json.Marshal(sum)
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, automations.SummaryPrefix, string(b), read.Cut))}); err != nil {
 					return false, err

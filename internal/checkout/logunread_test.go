@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -14,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // targetGone is qits-system's answer to a log read while the lease's
@@ -232,5 +234,64 @@ func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
 	if err != nil || p.Source != "STORED" || p.Text != tail {
 		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// qits-5044 (qplam-rr-127, step 272392): the preparer's container was
+// replaced after an automation's publish step ended and before its log was
+// read. The step runs again, a bounded number of times, and the branch stands
+// at the commit the last run names. A log that was read and holds no summary
+// is no reason to run it again.
+func TestAnAutomationsPublishStepWhoseLogIsGoneRunsAgain(t *testing.T) {
+	gone := fmt.Errorf("%w: EXEC_LOG_GONE", system.ErrNoLog)
+	for _, c := range []struct {
+		name     string
+		lost     int // how many of its runs lose their log
+		silent   bool
+		attempts int32
+		failure  string
+	}{
+		{"once", 1, false, 2, ""},
+		{"always", 100, false, checkout.DefaultMaxAttempts, "what it published is unknown"},
+		{"read", 0, true, 1, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.sys.run = true
+			f.s.Automations = rules{}
+			gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+			lost := map[string]bool{}
+			f.sys.readLog = func(id, log string) (string, error) {
+				isPublish := strings.Contains(log, automations.SummaryPrefix)
+				switch {
+				case isPublish && c.silent:
+					return "nothing\n", nil
+				case isPublish && (lost[id] || len(lost) < c.lost):
+					lost[id] = true
+					return "", gone
+				}
+				return log, nil
+			}
+			r := f.open(requests.Pending)
+			f.fold(r, requests.Folded, nil)
+			o := f.automation(r, "dependency-bump", "mkdir -p docs\necho '{}' > docs/entities.json\n")
+			s := f.run(f.step(r.ID, checkout.KindAutomation, "publish dependency-bump"))
+			if s.Attempt != c.attempts {
+				t.Fatalf("%d attempts: %s\n%s", s.Attempt, text(s.Detail), f.describe())
+			}
+			switch {
+			case c.failure != "":
+				if s.State != checkout.StepFailed || !strings.Contains(text(s.Detail), c.failure) || o.Failure == nil {
+					t.Fatalf("%s %s %+v", s.State, text(s.Detail), o)
+				}
+			case c.silent:
+				if s.State != checkout.StepSucceeded || o.Failure != nil || o.Summary != nil {
+					t.Fatalf("%s %+v", s.State, o)
+				}
+			case o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil ||
+				f.repo.Head(requests.AutomationBranch(r, "dependency-bump")) != *o.Summary.Commit:
+				t.Fatalf("%+v %+v", o.Failure, o.Summary)
+			}
+		})
 	}
 }
