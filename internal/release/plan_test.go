@@ -104,6 +104,15 @@ func TestPlan(t *testing.T) {
 	if p, err = release.Make(context.Background(), gh, in); err != nil || !p.Artifacts[2].WouldPublish {
 		t.Fatalf("%+v %v", p.Artifacts, err)
 	}
+	if p.Contracts {
+		t.Fatal("contracts found where none are declared")
+	}
+	// Contracts and no artifact, as qits-bootstrap-cli declares: said, so the
+	// publish phase is asked (qits-4840).
+	gh.files[".config/qits/release.yml"] = "archetype: cli\ncontracts:\n  application: qits-x\n  pacts:\n    qits-y: { packages: [maven] }\n"
+	if p, err = release.Make(context.Background(), gh, in); err != nil || len(p.Artifacts) != 0 || !p.Contracts {
+		t.Fatalf("%+v %v", p, err)
+	}
 	// No release.yml: no artifact.
 	delete(gh.files, ".config/qits/release.yml")
 	if p, err = release.Make(context.Background(), gh, in); err != nil || len(p.Artifacts) != 0 {

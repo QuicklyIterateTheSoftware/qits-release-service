@@ -1276,8 +1276,8 @@ func (s *Service) priorityOf(ctx context.Context, id string) (string, error) {
 func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	from := rel.Stage
 	p := planOf(rel)
-	out := PublishOutcome{State: PhasePassed, Detail: "Nothing to publish: release.yml declares no artifact."}
-	if len(p.Artifacts) > 0 {
+	out := PublishOutcome{State: PhasePassed, Detail: "Nothing to publish: release.yml declares neither artifacts nor contracts."}
+	if len(p.Artifacts) > 0 || p.Contracts {
 		var err error
 		if out, err = s.publishPhase().Publish(ctx, r, rel, p); err != nil {
 			if errors.Is(err, errMoved) || ctx.Err() != nil {
