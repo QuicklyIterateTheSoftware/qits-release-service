@@ -590,6 +590,13 @@ because a package manager fetches from what the lockfile names, not from the con
 - `pnpm-lock.yaml`, every document: every `resolution` (`integrity`, `tarball`, `directory`, or a
   git `repo`, which is never a registry) and every `version`. A package with integrity only comes
   from the configured registry, which the archetypes set.
+- **The sources' registry.** Where the step is told `QITS_GO_MODULE_PREFIX` (`qits.<the sources'
+  domain>`, a platform of another domain than the sources'), the npm lockfiles may also name
+  `https://registry.qits.<the sources' domain>/`, alone or mixed with the platform's own (qits-4826).
+  Nothing is fetched from it: the archetypes' and automations' `npm ci` sets
+  `replace-registry-host=always`, and reads from the platform's registry root, or from the node
+  mirror. A `pnpm-lock.yaml` may not name it, as pnpm replaces no host. A repository's own step that
+  runs `npm ci` has to do the same.
 - **An address** is a value with `://`, or a git form (`git+…`, `github:…`, `user@host.name:path`).
   A plain version, an `npm:` alias, a `link:` or a `file:` path is local.
 - **It fails closed.** These fail the step: `yarn.lock`, `bun.lock` and `bun.lockb` (it cannot read
@@ -603,7 +610,7 @@ because a package manager fetches from what the lockfile names, not from the con
 qits-release cannot read the worktree's files itself: they are on the volume. So the check runs
 as a 0-MB platform step in the volume, with no token: this service's own binary,
 `qits-release-service check-lockfile-origins`, in the image `QITS_RELEASE_TOOLS_IMAGE` (under
-`qits/build-images/`). It reads `QITS_WORKTREE` and `QITS_DOMAIN`, opens the worktree through an
+`qits/build-images/`). It reads `QITS_WORKTREE`, `QITS_DOMAIN` and `QITS_GO_MODULE_PREFIX`, opens the worktree through an
 `os.Root` so that no link reaches out of it, and exits 1 with the problems as its log. It runs
 before any build step (qits-3377). Without the image the fold fails at the check: it is never
 skipped.

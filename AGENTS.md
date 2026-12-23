@@ -63,4 +63,5 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - The module path is `qits.<QITS_DOMAIN>/qits-release-service`; the domain is never built into
   addresses, which come from the environment. The prefix of the platform's modules is
   `QITS_GO_MODULE_PREFIX`, `qits.<QITS_DOMAIN>` only by default: a module name never follows the
-  domain, and an address never follows the prefix.
+  domain, and an address never follows the prefix. The prefix's one other use is to recognise the
+  sources' registry, `registry.<prefix>`, in a `package-lock.json` (qits-4826): nothing is read from it.
