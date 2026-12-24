@@ -257,17 +257,34 @@ while IFS= read -r entry; do
       gsub(/\\"/, "\"", line)
       return line
     }
+    /"Module": \{/ { part = "module"; next }
+    /"Old": \{/ { part = "old"; next }
+    part != "" && /"Path": / {
+      named = decoded($0)
+      if (part == "module") print "module\t" named
+    }
+    part != "" && /^[[:space:]]*\}/ { part = ""; next }
     /"New": \{/ { inside = 1; path = ""; version = ""; next }
     inside && /"Path": / { path = decoded($0) }
     inside && /"Version": / { version = decoded($0) }
     inside && /^[[:space:]]*\}/ {
       inside = 0
+      if (version == "" && named ~ /-golden-masters$/) print "masters\t" named
       if (version == "") print "replace\t" path
       next
     }
     /"DiskPath": / { print "use\t" decoded($0) }')
   [ -n "$rows" ] || continue
   while IFS="$tab" read -r kind target; do
+    # RECORDINGS COME FROM A RELEASE (qits-5150): a consumer's pacts are built from the golden masters a
+    # provider released. A module of them in a checkout is a local override that was committed.
+    case "$kind $target" in
+      "module $internal/"*-golden-masters | "masters $internal/"*-golden-masters)
+        refuse "$file: ${target} is a directory of this checkout; golden masters come only from their" \
+          "provider's release. An override for local tests stays outside the repository (qits help guide)"
+        continue ;;
+      "module "* | "masters "*) continue ;;
+    esac
     case "$target" in
       *\\*)
         refuse "$file: $kind $target is a path this check cannot read"

@@ -621,6 +621,12 @@ because a package manager fetches from what the lockfile names, not from the con
   runs `npm ci` has to do the same.
 - **An address** is a value with `://`, or a git form (`git+…`, `github:…`, `user@host.name:path`).
   A plain version, an `npm:` alias, a `link:` or a `file:` path is local.
+- **No local override** (qits-5150). In an npm lockfile, a path out of the checkout fails the step
+  (`npm ci` would succeed with a link to nothing), and so does an `@qits/…-golden-masters` that is a
+  directory or tarball of the checkout. A `pnpm-lock.yaml`'s paths are not checked for this.
+  `check go module origins` does the same for Go: no `replace` or `use` leaves the checkout, and no
+  module of the checkout is a provider's golden masters. `GOWORK` and `GOFLAGS=-modfile` are refused
+  in a step's environment.
 - **It fails closed.** These fail the step: `yarn.lock`, `bun.lock` and `bun.lockb` (it cannot read
   them); a lockfile or directory it cannot read; a lockfile that does not parse, is cut off, is
   over 64 MB, or has a shape it does not know (an unknown `lockfileVersion` or resolution key, a
