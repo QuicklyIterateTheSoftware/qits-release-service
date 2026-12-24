@@ -678,7 +678,8 @@ type ReleasePreparersDto struct {
 // checks out code and runs the platform's own steps for every request there. An idle one is
 // RUNNING, holds 0 MB and has no commands.
 type ReleasePreparerDto struct {
-	// The target it runs on, or is pinned to while it waits.
+	// The target it runs on, or is pinned to while it waits; empty while it waits for a target
+	// qits-system does not name (gone, or not known just now).
 	TargetID string `json:"targetId"`
 	// The target's name as qits-system names it; null when the target is gone or not known.
 	TargetName *string `json:"targetName"`

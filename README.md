@@ -184,6 +184,12 @@ once on every request change:
    publish step that succeeded at the commit in an earlier move is skipped with that run's record,
    and an image built and pushed in an earlier move is taken as built (an export build, which
    writes onto the volume, builds again).
+   qits-system's answers name a node by its name (qits-4940); this service stores the node's id,
+   which a rename does not change, and finds it in `GET /targets`. An answer whose node has no name
+   there (a node that is gone or just renamed, or names qits-system cannot read) says nothing: a new
+   volume stays `COMMISSIONING` and its hold is asked again, which answers the same volume; a held
+   one is left where it is, and is held anew only after two answers that name another node; the
+   nodes' room counts as not read; and a step waits for the preparer.
    A request that waits on a full node moves to a node with room the same way (qits-3964,
    `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
    memory or a builder on its node, while another node can take that step now by qits-system's

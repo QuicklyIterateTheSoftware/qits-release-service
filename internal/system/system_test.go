@@ -64,7 +64,8 @@ const exited = `{"id":"l1","ownerRef":"step-1-1","state":"EXITED","targetId":"t1
 // Every call reaches its API with what it sends, and reads the answer.
 func TestTheClientCallsQitsSystem(t *testing.T) {
 	f := &fake{answer: map[string]func(http.ResponseWriter){
-		"PUT /system/api/work-volumes/rel-a-rr-1":    reply(201, `{"workKey":"rel-a-rr-1","targetId":"t1","volumeName":"vol-1"}`),
+		"PUT /system/api/work-volumes/rel-a-rr-1":    reply(201, `{"workKey":"rel-a-rr-1","targetId":"unread","targetName":"one","volumeName":"vol-1"}`),
+		"GET /system/api/targets":                    reply(200, `[{"id":"t0","name":"other"},{"id":"t1","name":"one"}]`),
 		"DELETE /system/api/work-volumes/rel-a-rr-1": reply(202, ``),
 		"POST /system/api/leases":                    reply(201, `{"id":"l1","ownerRef":"step-1-1","state":"QUEUED"}`),
 		"GET /system/api/leases": reply(200, `[{"id":"l0","ownerRef":"step-1-1","state":"ENDED"},`+
@@ -89,13 +90,13 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		t.Fatalf("%v %+v", err, l)
 	}
 	var sent leases.CreateLease
-	if err := json.Unmarshal([]byte(f.bodies[1]), &sent); err != nil {
+	if err := json.Unmarshal([]byte(f.bodies[2]), &sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent.SlotType != leases.SlotRelease || sent.WorkKey != "rel-a-rr-1" || sent.ReleaseMemory == nil || *sent.ReleaseMemory != 0 ||
 		sent.Spec.User != "build" || sent.Spec.Env["QITS_RELEASE_STEP"] != "true" || sent.ProjectID != "p1" ||
 		sent.Repository == nil || *sent.Repository != (leases.LeaseRepository{ProjectID: "p1", Name: "qits-x"}) {
-		t.Fatalf("sent %s", f.bodies[1])
+		t.Fatalf("sent %s", f.bodies[2])
 	}
 	found, ok, err := c.FindStep(ctx, "step-1-1")
 	if err != nil || !ok || found.ID != "l1" {
@@ -132,7 +133,7 @@ func TestTheClientCallsQitsSystem(t *testing.T) {
 		t.Fatalf("%v %+v", err, page)
 	}
 	want := []string{
-		"PUT /system/api/work-volumes/rel-a-rr-1?", "POST /system/api/leases?", "GET /system/api/leases?",
+		"PUT /system/api/work-volumes/rel-a-rr-1?", "GET /system/api/targets?", "POST /system/api/leases?", "GET /system/api/leases?",
 		"GET /system/api/leases?", "GET /system/api/leases?", "GET /system/api/leases/l1?", "GET /system/api/leases/gone?",
 		"DELETE /system/api/leases/l1?reason=superseded", "DELETE /system/api/leases/gone?reason=superseded",
 		"DELETE /system/api/work-volumes/rel-a-rr-1?", "DELETE /system/api/work-volumes/rel-gone?",
@@ -258,7 +259,8 @@ func TestAStepLeaseCarriesRequires(t *testing.T) {
 func TestAHoldCarriesRequires(t *testing.T) {
 	t.Run("sent", func(t *testing.T) {
 		f := &fake{answer: map[string]func(http.ResponseWriter){
-			"PUT /system/api/work-volumes/rel-a-rr-1": reply(201, `{"workKey":"rel-a-rr-1","targetId":"t1","volumeName":"vol-1"}`),
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(201, `{"workKey":"rel-a-rr-1","targetId":"unread","targetName":"one","volumeName":"vol-1"}`),
+			"GET /system/api/targets":                 reply(200, `[{"id":"t0","name":"other"},{"id":"t1","name":"one"}]`),
 		}}
 		c := f.serve(t)
 		if _, err := c.HoldVolume(ctx, "rel-a-rr-1", []string{"kvm"}); err != nil {
@@ -271,9 +273,9 @@ func TestAHoldCarriesRequires(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{
-			"PUT /system/api/work-volumes/rel-a-rr-1?requires=kvm",
-			"PUT /system/api/work-volumes/rel-a-rr-1?force=true&requires=kvm&targetId=t2",
-			"PUT /system/api/work-volumes/rel-a-rr-1?",
+			"PUT /system/api/work-volumes/rel-a-rr-1?requires=kvm", "GET /system/api/targets?",
+			"PUT /system/api/work-volumes/rel-a-rr-1?force=true&requires=kvm&targetId=t2", "GET /system/api/targets?",
+			"PUT /system/api/work-volumes/rel-a-rr-1?", "GET /system/api/targets?",
 		}
 		if strings.Join(f.asked, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("asked:\n%s", strings.Join(f.asked, "\n"))
@@ -335,14 +337,14 @@ func TestAHoldCarriesRequires(t *testing.T) {
 // qits-4173: Room says what each target reports.
 func TestRoomSaysWhatATargetReports(t *testing.T) {
 	f := &fake{answer: map[string]func(http.ResponseWriter){
-		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"id":"t1","name":"one","grantable":4000},{"id":"t2","name":"two","grantable":4000}]}`),
-		"GET /system/api/targets":          reply(200, `[{"id":"t1","connected":true,"capabilities":{"kvm":true}},{"id":"t2","connected":true,"capabilities":{"kvm":false}}]`),
+		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"name":"one","grantable":4000},{"name":"two","grantable":4000}]}`),
+		"GET /system/api/targets":          reply(200, `[{"id":"t2","name":"two","connected":true,"capabilities":{"kvm":false}},{"id":"t1","name":"one","connected":true,"capabilities":{"kvm":true}}]`),
 	}}
 	rooms, err := f.serve(t).Room(ctx, false)
 	if err != nil || len(rooms) != 2 {
 		t.Fatalf("%v %+v", err, rooms)
 	}
-	if !rooms[0].Reports([]string{"kvm"}) || rooms[1].Reports([]string{"kvm"}) || !rooms[1].Reports(nil) {
+	if !rooms[0].Reports([]string{"kvm"}) || rooms[0].TargetID != "t1" || rooms[1].TargetID != "t2" || rooms[1].Reports([]string{"kvm"}) || !rooms[1].Reports(nil) {
 		t.Fatalf("%+v", rooms)
 	}
 }
@@ -352,22 +354,54 @@ func TestRoomSaysWhatATargetReports(t *testing.T) {
 // full or busy is not.
 func TestRoomOfATargetThatIsAwayHasNoPlace(t *testing.T) {
 	f := &fake{answer: map[string]func(http.ResponseWriter){
-		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"id":"off","name":"off","grantable":0,"detail":"target off is not connected"},
-			{"id":"bad","name":"bad","grantable":0,"detail":"target bad is quarantined"},
-			{"id":"care","name":"care","grantable":0,"detail":"target care is in maintenance until 18:00Z (kernel upgrade)"},
-			{"id":"full","name":"full","grantable":0,"detail":"target full has 0 of 8000 MB of release memory free, not 1"}]}`),
-		"GET /system/api/targets": reply(200, `[{"id":"off","connected":false,"releaseMemory":{"requestsFree":2}},
-			{"id":"bad","connected":true,"quarantined":true,"releaseMemory":{"requestsFree":2}},
-			{"id":"care","connected":true,"releaseMemory":{"requestsFree":2}},
-			{"id":"full","connected":true,"releaseMemory":{"requestsFree":2}}]`),
+		"GET /system/api/targets/capacity": reply(200, `{"slotType":"RELEASE","targets":[{"id":"unread","name":"off","grantable":0,"detail":"target off is not connected"},
+			{"id":"unread","name":"bad","grantable":0,"detail":"target bad is quarantined"},
+			{"id":"unread","name":"care","grantable":0,"detail":"target care is in maintenance until 18:00Z (kernel upgrade)"},
+			{"id":"unread","name":"full","grantable":0,"detail":"target full has 0 of 8000 MB of release memory free, not 1"}]}`),
+		"GET /system/api/targets": reply(200, `[{"id":"t-off","name":"off","connected":false,"releaseMemory":{"requestsFree":2}},
+			{"id":"t-bad","name":"bad","connected":true,"quarantined":true,"releaseMemory":{"requestsFree":2}},
+			{"id":"t-care","name":"care","connected":true,"releaseMemory":{"requestsFree":2}},
+			{"id":"t-full","name":"full","connected":true,"releaseMemory":{"requestsFree":2}}]`),
 	}}
 	rooms, err := f.serve(t).Room(ctx, false)
 	if err != nil || len(rooms) != 4 {
 		t.Fatalf("%v %+v", err, rooms)
 	}
 	for _, r := range rooms {
-		if away := r.TargetID != "full"; (r.Away != "") != away || (r.RequestsFree == 0) != away {
+		if away := r.TargetID != "t-full"; (r.Away != "") != away || (r.RequestsFree == 0) != away {
 			t.Errorf("%+v", r)
+		}
+	}
+}
+
+// An answer that names no target, or one nobody lists, is an error to ask
+// again after, never a target or none (qits-4940).
+func TestATargetWithoutAName(t *testing.T) {
+	hold := func(volume string, targets func(http.ResponseWriter)) error {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"PUT /system/api/work-volumes/rel-a-rr-1": reply(200, volume), "GET /system/api/targets": targets}}
+		v, err := f.serve(t).HoldVolumeOn(ctx, "rel-a-rr-1", "t1", false, nil)
+		if v != (system.Volume{}) {
+			t.Errorf("%+v", v)
+		}
+		return err
+	}
+	listed := reply(200, `[{"id":"t1","name":"one"}]`)
+	for name, err := range map[string]error{
+		"null":         hold(`{"workKey":"rel-a-rr-1","targetId":"t1","targetName":null,"volumeName":"v"}`, listed),
+		"an older one": hold(`{"workKey":"rel-a-rr-1","targetId":"t1","volumeName":"v"}`, listed),
+		"renamed":      hold(`{"workKey":"rel-a-rr-1","targetId":"t1","targetName":"was","volumeName":"v"}`, listed),
+		"no list":      hold(`{"workKey":"rel-a-rr-1","targetId":"t1","targetName":"one","volumeName":"v"}`, reply(404, `{}`)),
+	} {
+		if !errors.Is(err, system.ErrUnnamed) || system.NoTarget(err) || system.Permanent(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, capacity := range []string{`{"id":"t1","name":"was"}`, `{"id":"t1"}`} {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"GET /system/api/targets/capacity": reply(200, `{"targets":[{"id":"t1","name":"one"},`+capacity+`]}`), "GET /system/api/targets": listed}}
+		if rooms, err := f.serve(t).Room(ctx, false); !errors.Is(err, system.ErrUnnamed) || rooms != nil {
+			t.Errorf("%s: %+v %v", capacity, rooms, err)
 		}
 	}
 }
@@ -379,10 +413,12 @@ func TestPreparers(t *testing.T) {
 		"GET /system/api/release-preparer": reply(200, `{"ownerApp":"qits-release","spec":{"image":"i","env":{"QITS_TOKEN":"<redacted>"}},"leases":[
 			{"id":"l1","role":"PREPARER","state":"RUNNING","targetId":"t1","pinTargetId":"t1","releaseMemory":320,"releaseMemoryRequested":640,
 			 "memoryLimitBytes":134217728,"startedAt":"2026-12-17T15:06:00Z"},
-			{"id":"l2","role":"PREPARER","state":"QUEUED","targetId":null,"pinTargetId":"t2","releaseMemory":128,"detail":"the target it is pinned to is gone"}]}`),
+			{"id":"l2","role":"PREPARER","state":"QUEUED","targetId":null,"pinTargetId":"unread","pinTargetName":"two","releaseMemory":128,"detail":"no room"},
+			{"id":"l3","role":"PREPARER","state":"QUEUED","targetId":null,"pinTargetId":"t3","pinTargetName":null,"detail":"the target it is pinned to is gone"}]}`),
+		"GET /system/api/targets": reply(200, `[{"id":"t2","name":"two"}]`),
 	}}
 	got, err := f.serve(t).Preparers(ctx)
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != 3 {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	a, b := got[0], got[1]
@@ -391,8 +427,12 @@ func TestPreparers(t *testing.T) {
 		t.Errorf("the running preparer %+v", a)
 	}
 	if b.LeaseID != "l2" || b.TargetID != "t2" || b.State != system.Queued || b.HeldMB != 0 || b.AskedMB != 128 || b.LimitMB != nil ||
-		b.StartedAt != nil || b.Detail != "the target it is pinned to is gone" {
+		b.StartedAt != nil || b.Detail != "no room" {
 		t.Errorf("the queued preparer %+v", b)
+	}
+	// One whose target has no name is still listed, on no target.
+	if c := got[2]; c.LeaseID != "l3" || c.TargetID != "" || c.State != system.Queued || c.Detail != "the target it is pinned to is gone" {
+		t.Errorf("the preparer without a target %+v", c)
 	}
 	down := &fake{answer: map[string]func(http.ResponseWriter){"GET /system/api/release-preparer": reply(503, `{}`)}}
 	if got, err := down.serve(t).Preparers(ctx); err == nil {

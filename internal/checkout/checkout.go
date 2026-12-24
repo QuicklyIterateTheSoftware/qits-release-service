@@ -752,6 +752,13 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 		detail := clip(targetsBusy(requires))
 		return true, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now())
 	}
+	if errors.Is(err, system.ErrUnnamed) {
+		// Held, but not known where (qits-4940): the hold is asked again and
+		// answers this same volume, and no step runs before.
+		s.log().Warn("a request's volume is held on a target qits-system did not name", "workKey", v.WorkKey, "error", err)
+		detail := clip("The volume is held, but its node is not known yet: " + err.Error())
+		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	}
 	if err != nil {
 		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)

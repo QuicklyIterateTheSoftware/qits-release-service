@@ -73,6 +73,7 @@ type Leases interface {
 	ExecLogPage(ctx context.Context, leaseID, execID string, cursor int64) (leases.ExecLogPage, error)
 	GetReleasePreparer(ctx context.Context) (leases.ReleasePreparer, error)
 	PutReleasePreparer(ctx context.Context, spec leases.LeaseSpec) (leases.ReleasePreparer, error)
+	ListTargets(ctx context.Context) ([]leases.Target, error)
 }
 
 // Target drives qits-system's leases.
@@ -275,7 +276,10 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 			}
 		}
 	}
-	l, ok := p.PreparerOn(targetID)
+	l, ok, err := t.preparerOn(ctx, p, targetID)
+	if err != nil {
+		return target.Container{}, err
+	}
 	if !ok {
 		return target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot,
 			Detail: "qits-system keeps no preparer on this target yet"}, nil
@@ -294,6 +298,47 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	t.preparers[l.ID] = true
 	t.mu.Unlock()
 	return containerOf(l, PreparerRoot), nil
+}
+
+// preparerOn is the preparer of p on targetID: the one that runs there, or
+// the one that waits, pinned there. One that waits is found by its target's
+// name. With a waiting preparer whose target has no name that can be read, a
+// target without another preparer is answered with an error, not with none
+// (system.ErrUnnamed): the caller asks again. This service makes no preparer
+// either way; qits-system keeps one on each target.
+func (t *Target) preparerOn(ctx context.Context, p leases.ReleasePreparer, targetID string) (leases.Lease, bool, error) {
+	name, read, unnamed := "", false, ""
+	for _, l := range p.Leases {
+		if l.TargetID != "" {
+			if l.TargetID == targetID {
+				return l, true, nil
+			}
+			continue
+		}
+		if l.PinTargetName == "" {
+			unnamed = l.ID
+			continue
+		}
+		if !read {
+			list, err := t.L.ListTargets(ctx)
+			if err != nil {
+				return leases.Lease{}, false, err
+			}
+			for _, on := range list {
+				if on.ID == targetID {
+					name = on.Name
+				}
+			}
+			read = true
+		}
+		if name == l.PinTargetName {
+			return l, true, nil
+		}
+	}
+	if unnamed != "" {
+		return leases.Lease{}, false, fmt.Errorf("the preparer %s waits: %w", unnamed, system.ErrUnnamed)
+	}
+	return leases.Lease{}, false, nil
 }
 
 // Start asks for a request's lease of 0 MB (qits-system limits it to its

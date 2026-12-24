@@ -340,7 +340,8 @@ func (c *Client) HoldVolume(ctx context.Context, workKey string, requires []stri
 
 // HoldVolumeOn holds the work volume on targetID (PUT
 // /work-volumes/{workKey}?targetId=, &force=true with force, &requires=
-// for each of requires); "" lets qits-system place it.
+// for each of requires); "" lets qits-system place it. The answer's target is
+// read by its name (ErrUnnamed without one).
 func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (Volume, error) {
 	hold := c.Leases.HoldWorkVolumeOnRequiring
 	if force && targetID != "" {
@@ -363,7 +364,14 @@ func (c *Client) HoldVolumeOn(ctx context.Context, workKey, targetID string, for
 	case err != nil:
 		return Volume{}, err
 	}
-	return Volume{WorkKey: v.WorkKey, TargetID: v.TargetID, VolumeName: v.VolumeName}, nil
+	// The volume is held now, wherever it is. With its target not named the
+	// answer is an error and the hold is asked again: that answers the same
+	// volume, and never makes a second one.
+	on, err := c.targetID(ctx, v.TargetName, "the work volume "+workKey+" is held")
+	if err != nil {
+		return Volume{}, err
+	}
+	return Volume{WorkKey: v.WorkKey, TargetID: on, VolumeName: v.VolumeName}, nil
 }
 
 // anyReports says whether a connected release target reports every
@@ -403,7 +411,10 @@ const maintenanceDetail = " is in maintenance "
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
 // is placed, as qits-system's allocator counts it; and how many more
 // requests each takes (GET /targets, releaseMemory.requestsFree), and
-// what each reports (its capabilities, qits-4173).
+// what each reports (its capabilities, qits-4173). The two answers are joined
+// by the targets' names. A target that only the first one has (renamed or
+// deleted between them) makes the whole read ErrUnnamed: left out, it would
+// read as gone, and a request on its way there would give it up.
 func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	slot := leases.SlotRelease
 	if imageBuild {
@@ -418,31 +429,37 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 		return nil, err
 	}
 	memory := make(map[string]leases.ReleaseMemory, len(targets))
+	ids := make(map[string]string, len(targets))
 	caps := make(map[string][]string, len(targets))
 	away := make(map[string]string, len(targets))
 	for _, t := range targets {
+		ids[t.Name] = t.ID
 		if t.ReleaseMemory != nil {
-			memory[t.ID] = *t.ReleaseMemory
+			memory[t.Name] = *t.ReleaseMemory
 		}
-		caps[t.ID] = reported(t.Capabilities)
+		caps[t.Name] = reported(t.Capabilities)
 		switch {
 		case !t.Connected:
-			away[t.ID] = "it is not connected"
+			away[t.Name] = "it is not connected"
 		case t.Quarantined:
-			away[t.ID] = "it is quarantined"
+			away[t.Name] = "it is quarantined"
 		}
 	}
 	out := make([]Room, 0, len(got.Targets))
 	for _, t := range got.Targets {
-		m, why := memory[t.ID], away[t.ID]
+		id := ids[t.Name]
+		if t.Name == "" || id == "" {
+			return nil, fmt.Errorf("the room of the targets: qits-system lists no target %q: %w", t.Name, ErrUnnamed)
+		}
+		m, why := memory[t.Name], away[t.Name]
 		if why == "" && strings.Contains(t.Detail, maintenanceDetail) {
 			why = t.Detail
 		}
 		if why != "" {
 			m.RequestsFree = 0
 		}
-		out = append(out, Room{TargetID: t.ID, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
-			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.ID], Away: why})
+		out = append(out, Room{TargetID: id, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
+			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.Name], Away: why})
 	}
 	return out, nil
 }

@@ -110,7 +110,7 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 		}
 		// While a preparer is replaced a target may have two: the commands
 		// are shown once, at the first, which the steps are sent to
-		// (leases.ReleasePreparer.PreparerOn).
+		// (systemtarget.Target.Preparer).
 		if cs, ok := commands[p.TargetID]; ok {
 			slices.SortStableFunc(cs, byTurn)
 			v.Commands = cs

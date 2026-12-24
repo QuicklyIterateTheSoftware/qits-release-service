@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,91 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 	// A done fold keeps its verdict: nothing of it runs again.
 	if w := f.worktree(id, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
+	}
+}
+
+// qits-4940: qits-system holds a volume and does not name its target. No step
+// runs before the target is known, the hold is asked again, and it stays the
+// one volume of the request.
+func TestAVolumeWhoseTargetIsNotNamedIsAskedForAgain(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	f.sys.unnamed = 2
+	r, _ := f.folded()
+	for want := 1; want >= 0; want-- {
+		f.pass()
+		v := f.view(r.ID).Volume
+		if v.State.String() != checkout.VolumeCommissioning || v.TargetName != nil || !strings.Contains(detail(v.Detail), "its node is not known yet") {
+			t.Fatalf("%+v %s", v, detail(v.Detail))
+		}
+		if n := len(f.sys.leaseList()); n != 0 {
+			t.Fatalf("%d leases", n)
+		}
+		if f.sys.unnamed != want {
+			t.Fatalf("%d", f.sys.unnamed)
+		}
+		c.add(10 * time.Minute)
+	}
+	f.pass()
+	v := f.view(r.ID).Volume
+	if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-1" {
+		t.Fatalf("%+v", v)
+	}
+	if len(f.sys.holds) != 1 || len(f.sys.releases) != 0 {
+		t.Fatalf("held %v, purged %v", f.sys.holds, f.sys.releases)
+	}
+
+	// A request that ends before its volume's target is known leaves none.
+	f.sys.unnamed = 1
+	gone, _ := f.folded()
+	f.pass()
+	key := f.view(gone.ID).Volume.WorkKey
+	if !slices.Contains(f.sys.holds, key) {
+		t.Fatalf("%v", f.sys.holds)
+	}
+	f.setState(gone.ID, requests.Withdrawn, nil)
+	c.add(10 * time.Minute)
+	f.pass()
+	if !slices.Contains(f.sys.releases, key) {
+		t.Fatalf("%s is left behind: %v", key, f.sys.releases)
+	}
+}
+
+// qits-4940: the periodic ask moves no request while the answer names no
+// target, nor for one answer that names another; a second one says it is so.
+func TestAHeldVolumeIsNotMovedOnAnUnclearAnswer(t *testing.T) {
+	f, _, id := pipelined(t, 2, "true")
+	c := f.clock()
+	f.until("the request is ready", f.all(id, checkout.Ready))
+	ask := func(unnamed, astray int) string {
+		t.Helper()
+		f.sys.mu.Lock()
+		f.sys.unnamed, f.sys.astray, f.sys.checks = unnamed, astray, nil
+		f.sys.mu.Unlock()
+		c.add(time.Minute)
+		f.pass()
+		f.sys.mu.Lock()
+		defer f.sys.mu.Unlock()
+		if len(f.sys.checks) == 0 {
+			t.Fatal("not asked")
+		}
+		return strings.Join(f.sys.releases, " ")
+	}
+	for _, unclear := range [][2]int{{1, 0}, {0, 1}, {0, 0}} {
+		if purged := ask(unclear[0], unclear[1]); purged != "" {
+			t.Fatalf("%v: purged %s", unclear, purged)
+		}
+	}
+	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
+		t.Fatalf("%+v", v)
+	}
+	ask(0, 2)
+	c.add(time.Minute)
+	f.pass()
+	f.sys.mu.Lock()
+	defer f.sys.mu.Unlock()
+	if len(f.sys.releases) != 1 {
+		t.Fatalf("a volume that is elsewhere is not held anew: %v", f.sys.releases)
 	}
 }
 

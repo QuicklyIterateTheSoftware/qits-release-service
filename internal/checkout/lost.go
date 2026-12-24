@@ -65,8 +65,8 @@ func (s *Service) checkDue(workKey string) bool {
 }
 
 // lostVolume asks qits-system whether it still holds v, and holds it anew
-// when it does not: lost says so. Another answer (qits-system not reachable,
-// the volume being purged) changes nothing; the next ask decides.
+// when it does not: lost says so. Another answer (qits-system not reachable
+// or not naming the target, the volume being purged) changes nothing; the next ask decides.
 func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost bool, err error) {
 	if v.State != VolumeHeld {
 		return false, nil
@@ -78,13 +78,19 @@ func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost b
 		return false, nil
 	}
 	got, err := s.System.HoldVolume(ctx, v.WorkKey, requires)
+	if err == nil && elsewhere(v, got) {
+		// Moving anew purges the volume, so one answer is not enough: its
+		// target was found by a name, and targets that swap names while they
+		// are read answer the wrong one, once (qits-4940).
+		got, err = s.System.HoldVolume(ctx, v.WorkKey, requires)
+	}
 	why := ""
 	switch {
 	case system.Lost(err):
 		why = err.Error()
 	case err != nil:
 		return false, nil
-	case v.TargetID != nil && got.TargetID != *v.TargetID || v.VolumeName != nil && got.VolumeName != *v.VolumeName:
+	case elsewhere(v, got):
 		// qits-system holds another volume for the key than this one: the
 		// one this request filled is gone.
 		why = "qits-system holds the work key on " + got.TargetID + " now, not on " + text(v.TargetID)
@@ -93,6 +99,11 @@ func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost b
 	}
 	s.log().Warn("a request's volume was lost with its node; it is held anew", "workKey", v.WorkKey, "target", text(v.TargetID), "why", why)
 	return true, s.moveAnew(ctx, v, lostNote+why)
+}
+
+// elsewhere says whether got is another volume than the one v filled.
+func elsewhere(v store.ReleaseVolume, got system.Volume) bool {
+	return v.TargetID != nil && got.TargetID != *v.TargetID || v.VolumeName != nil && got.VolumeName != *v.VolumeName
 }
 
 // lostRequest is lostVolume for the request of a step whose lease or

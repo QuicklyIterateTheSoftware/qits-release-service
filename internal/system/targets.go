@@ -2,6 +2,8 @@ package system
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -19,6 +21,33 @@ func (c *Client) TargetNames(ctx context.Context) (map[string]string, error) {
 		names[t.ID] = t.Name
 	}
 	return names, nil
+}
+
+// ErrUnnamed is an answer of qits-system that names no target this service
+// can find now: qits-system sends no name when the target is gone and when it
+// cannot read the names, and a target may be renamed between two reads. It
+// says nothing about where the thing is, so nobody decides on it: it is asked
+// again (qits-4940).
+var ErrUnnamed = errors.New("qits-system did not say on which target; it is asked again")
+
+// targetID is the id of the target with that name. The rows of this service
+// and the calls to qits-system hold the id, because it outlives a rename; the
+// answers of qits-system are read by the name. what is named in the error.
+func (c *Client) targetID(ctx context.Context, name, what string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("%s: %w", what, ErrUnnamed)
+	}
+	list, err := c.Leases.ListTargets(ctx)
+	if err != nil {
+		// Not wrapped: a refusal of this read is none of the call before it.
+		return "", fmt.Errorf("%s: %w: %v", what, ErrUnnamed, err)
+	}
+	for _, t := range list {
+		if t.Name == name && t.ID != "" {
+			return t.ID, nil
+		}
+	}
+	return "", fmt.Errorf("%s: qits-system lists no target %s: %w", what, name, ErrUnnamed)
 }
 
 // Use is one live lease of this service as the request reads place it
@@ -59,7 +88,7 @@ func (c *Client) Uses(ctx context.Context) ([]Use, error) {
 type Preparer struct {
 	LeaseID string
 	// TargetID is the target it runs on, or the one it is pinned to while it
-	// waits there.
+	// waits there; "" when qits-system does not say which that is.
 	TargetID string
 	State    string
 	Detail   string
@@ -84,7 +113,9 @@ func (c *Client) Preparers(ctx context.Context) ([]Preparer, error) {
 	for _, l := range got.Leases {
 		p := Preparer{LeaseID: l.ID, TargetID: l.TargetID, State: string(l.State), Detail: l.Detail, StartedAt: l.StartedAt}
 		if p.TargetID == "" {
-			p.TargetID = l.PinTargetID
+			// One that waits. It is listed without its target when that has no
+			// name: this read only shows it, and hides no preparer.
+			p.TargetID, _ = c.targetID(ctx, l.PinTargetName, "the preparer "+l.ID)
 		}
 		p.HeldMB, p.AskedMB = releaseMemory(l)
 		if l.MemoryLimitBytes != nil {
