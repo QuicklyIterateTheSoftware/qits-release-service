@@ -81,10 +81,9 @@ func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.Relea
 	}
 	reqs := make([]Requirement, 0, len(rows))
 	for _, row := range rows {
-		reqs = append(reqs, Requirement{ID: row.RequirementID, Reason: row.Reason, Admits: row.Admits,
-			ExcludesAuthors: row.ExcludesAuthors, Detail: row.Detail})
+		reqs = append(reqs, requirementOf(row))
 	}
-	st := standingOf(reqs, decisions, authors)
+	st := standingOf(sha, reqs, decisions, authors)
 	v.ApprovalRequired, v.ApprovalState = len(reqs) > 0, ptr(st.state)
 	for _, req := range reqs {
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail}

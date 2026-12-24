@@ -322,7 +322,7 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 	if err != nil {
 		return r, err
 	}
-	st := standingOf(f.reqs, decisions, authors)
+	st := standingOf(sha, f.reqs, decisions, authors)
 	if err := s.announceRequirements(ctx, q, r, f.reqs, st, authors, box); err != nil {
 		return r, err
 	}
@@ -427,9 +427,10 @@ type standing struct {
 	reqs      []Requirement
 }
 
-func standingOf(reqs []Requirement, decisions []store.ReleaseApproval, authors []string) standing {
+// standingOf judges the requirements of the fold at sha.
+func standingOf(sha string, reqs []Requirement, decisions []decided, authors []string) standing {
 	st := standing{satisfied: map[string]store.ReleaseApproval{}, declinedR: map[string]bool{}, reqs: reqs}
-	newest := map[string]store.ReleaseApproval{}
+	newest := map[string]decided{}
 	var order []string
 	for _, d := range decisions {
 		if _, seen := newest[d.Actor]; !seen {
@@ -440,7 +441,7 @@ func standingOf(reqs []Requirement, decisions []store.ReleaseApproval, authors [
 	for _, req := range reqs {
 		for _, actor := range order {
 			d := newest[actor]
-			if !qualifies(req, d.Roles, []string{d.Actor}, authors) {
+			if !qualifies(req, d.Roles, []string{d.Actor}, authors) || !d.covers(req, sha) {
 				continue
 			}
 			switch d.Decision {
@@ -454,7 +455,7 @@ func standingOf(reqs []Requirement, decisions []store.ReleaseApproval, authors [
 				}
 			case DecisionApproved:
 				if _, ok := st.satisfied[req.ID]; !ok {
-					st.satisfied[req.ID] = d
+					st.satisfied[req.ID] = d.ReleaseApproval
 				}
 			}
 		}

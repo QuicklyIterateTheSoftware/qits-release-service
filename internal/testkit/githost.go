@@ -47,6 +47,7 @@ type commit struct {
 	parents []string
 	message string
 	files   []string
+	content map[string]string // path → what it holds; a path not in it always holds the same
 }
 
 // override is a fixed answer to one read.
@@ -182,6 +183,19 @@ func (g *Githost) PushFiles(repo, branch string, files ...string) string {
 	defer g.mu.Unlock()
 	c := g.commits[repo][s]
 	c.files = files
+	g.commits[repo][s] = c
+	return s
+}
+
+// PushContent adds a commit on a branch that writes content to path, making
+// the branch off main when it is not there: another content is another blob
+// in the changes read.
+func (g *Githost) PushContent(repo, branch, path, content string) string {
+	s := g.PushFiles(repo, branch, path)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c := g.commits[repo][s]
+	c.content = map[string]string{path: content}
 	g.commits[repo][s] = c
 	return s
 }
@@ -562,7 +576,11 @@ func (g *Githost) changes(w http.ResponseWriter, r *http.Request) {
 		for _, f := range g.commits[repo][s].files {
 			if !seen[f] {
 				seen[f] = true
-				files = append(files, githost.FileChange{Path: f, ChangeType: "ADDED", NewMode: ptr("100644"), NewSha: ptr(sha(f))})
+				blob := sha(f)
+				if content, ok := g.commits[repo][s].content[f]; ok {
+					blob = sha(f, content)
+				}
+				files = append(files, githost.FileChange{Path: f, ChangeType: "ADDED", NewMode: ptr("100644"), NewSha: ptr(blob)})
 			}
 		}
 	}

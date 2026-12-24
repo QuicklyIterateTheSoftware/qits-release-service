@@ -155,16 +155,19 @@ func TestABlankBranchIsNotCovered(t *testing.T) {
 // does not lift their decline. Change this only together with the Java
 // rule, or when the owner rules the gap closed.
 func TestLiftsOwnDeclineComparesTheNameAloneAsJavaDoes(t *testing.T) {
-	declined := []store.ReleaseApproval{{Actor: "alice", Decision: DecisionApproved}, {Actor: "alice", Decision: DecisionDeclined}}
+	by := func(actor, decision string) decided {
+		return decided{ReleaseApproval: store.ReleaseApproval{Actor: actor, Decision: decision}}
+	}
+	declined := []decided{by("alice", DecisionApproved), by("alice", DecisionDeclined)}
 	a := approver{name: "alice", aliases: []string{"sub-1234"}}
 	if !liftsOwnDecline(declined, a.name) {
 		t.Fatal("the newest decision under the name is a decline, and approving lifts it")
 	}
-	if liftsOwnDecline(append(declined, store.ReleaseApproval{Actor: "alice", Decision: DecisionApproved}), a.name) {
+	if liftsOwnDecline(append(declined, by("alice", DecisionApproved)), a.name) {
 		t.Fatal("an approval after the decline is the newest decision")
 	}
 	// The gap: the decline was recorded under an alias of the same approver.
-	underAlias := []store.ReleaseApproval{{Actor: "sub-1234", Decision: DecisionDeclined}}
+	underAlias := []decided{by("sub-1234", DecisionDeclined)}
 	if liftsOwnDecline(underAlias, a.name) {
 		t.Fatal("the Java rule (ReleaseRequests.java:2993-2998) compares the name alone; an alias's decline is not lifted")
 	}
