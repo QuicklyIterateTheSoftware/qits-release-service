@@ -19,8 +19,8 @@ require (
 	qits.wohlben.eu/qits-integrations-golib v0.20261224.144612
 	qits.wohlben.eu/qits-maintenance-golden-masters v0.20261224.41105
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261224.134052
-	qits.wohlben.eu/qits-system-golden-masters v0.20261224.114408
-	qits.wohlben.eu/qits-system-golib v0.20261224.144120
+	qits.wohlben.eu/qits-system-golden-masters v0.20261224.145517
+	qits.wohlben.eu/qits-system-golib v0.20261224.150255
 	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
