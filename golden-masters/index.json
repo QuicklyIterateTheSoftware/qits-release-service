@@ -1960,6 +1960,66 @@
       ]
     },
     {
+      "name": "a merged release request",
+      "slug": "a-merged-release-request",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-merged-release-request/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestCommits",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/commits",
+          "status": 200,
+          "file": "a-merged-release-request/listReleaseRequestCommits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.commits[*].date"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "status": 200,
+          "file": "a-merged-release-request/listReleaseRequestChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a branch with no delivery",
       "slug": "a-branch-with-no-delivery",
       "params": {

@@ -61,6 +61,9 @@ const (
 	// A release that worked in its fold's worktree and prepared nothing
 	// again (qits-4251): its builds hold steps kept from the fold (qits-4253).
 	stateKept = "a finalized release request that kept the preparation of its fold"
+	// A request main has taken (qits-5176): it still answers the commits,
+	// sources and changes it merged.
+	stateMerged = "a merged release request"
 	// earlierSHA is stateRefolded's earlier fold.
 	earlierSHA        = "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1"
 	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
@@ -195,6 +198,9 @@ func (s *states) flows() map[string]func() params {
 			s.kept()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
+		stateMerged: func() params {
+			return params{"projectId": projectID, "repoId": repoID, "requestId": s.merged()}
+		},
 	}
 }
 
@@ -297,6 +303,27 @@ func (s *states) kept() {
 	}
 }
 
+// merged is a request whose one branch, two commits ahead of main, folded,
+// was released on its fold as 2026.1208.170000 and is in main: the fold is
+// the branch's tip, and main stands on it.
+func (s *states) merged() string {
+	const version = "2026.1208.170000"
+	s.repository(shortSlug)
+	s.env.Githost.SkipContained(true)
+	s.env.Githost.PushFiles(repoID, branchA, threadFile)
+	id, sha := s.open(branchA)
+	if _, err := s.env.Deps.Requests.Githost.Merge(context.Background(), repoID, githost.Merge{Target: "refs/heads/main", Sources: []string{sha}}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.exec(`update release_request set state = $2, version = $3, updated_at = $4, state_since = $4, fold_owed_at = null where id = $1`,
+		id, requests.Finalized, version, instant(600))
+	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, release_sha, tagged_at,
+		publish_state, deploy_state, merged_sha, merged_at, application, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $5, '{}', 1, $2, $6, $7, $7, $2, $8, $9, $10, $8)`,
+		id, sha, requests.ModeReal, requests.StageFinalized, version, instant(400), requests.PhasePassed, instant(600), repoName, instant(390))
+	return id
+}
+
 // upstreamHeld is a folded request whose upstream request, csl-rr-1 of
 // upstreamRepoID, is building; its gates are not read yet.
 func (s *states) upstreamHeld() params {
@@ -327,6 +354,8 @@ func requestPath(id string) string {
 // first commit and a file a thread can be anchored to: with shortSlug, or
 // without one ("").
 func (s *states) repository(slug string) {
+	// The githost is every state's: merged turns this on.
+	s.env.Githost.SkipContained(false)
 	s.env.Githost.AddRepository(testkit.Repo{ID: repoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: repoName, ShortSlug: slug})
 	s.env.Githost.SetFile(repoID, threadFile, "package app\n\nfunc Handle() {\n\tserve()\n}\n")
 }

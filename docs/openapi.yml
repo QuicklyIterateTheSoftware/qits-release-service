@@ -3868,7 +3868,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/changes:
     get:
       summary: The files this request's fold changed
-      description: "Diffed against the fold's base. Until this service records releases (qits-3379) the base is main as the fold took it: main's commit on the fold, or main's head where another source contains main. base names it, and baseTag is null. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. Over 2000 paths the answer is the first 2000 with truncated set, and total and detail name the total. A gitlink carries submodule: the repository the fold's .gitmodules names and its two pins."
+      description: "Diffed against the fold's base. The base is main as the fold took it: main's commit on the fold, or, where another source contains main, main's head while the request is open and the head the fold found once it ended, so a merged request keeps answering what it merged (qits-5176). A request from before that head was kept is read against the release before it. base names it (the empty tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 for an old request with no release before it), and baseTag is null. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. Over 2000 paths the answer is the first 2000 with truncated set, and total and detail name the total. A gitlink carries submodule: the repository the fold's .gitmodules names and its two pins."
       operationId: listReleaseRequestChanges
       x-qits-action:
         version: 1
@@ -4905,7 +4905,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/commits:
     get:
       summary: The commits this request's fold brought in
-      description: "The commits of base..fold, newest first, the fold commit leading and marked fold: true, against the same base …/changes lists. Until this service records releases (qits-3379) the base is main as the fold took it: main's commit on the fold, or main's head where another source contains main. sources are the fold's sources, each with the commit the fold took for it, and foldParents name the fold commit's parents after them. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold genuinely added nothing. Over 1000 commits the newest 1000 are listed and detail says so."
+      description: "The commits of base..fold, newest first, the fold commit leading and marked fold: true, against the same base …/changes lists. The base is main as the fold took it: main's commit on the fold, or, where another source contains main, main's head while the request is open and the head the fold found once it ended, so a merged request keeps answering what it merged (qits-5176). A request from before that head was kept is read against the release before it. sources are the fold's sources, each with the commit the fold took for it, and foldParents name the fold commit's parents after them. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, no release came before an old request to read it against, or the fold genuinely added nothing. Over 1000 commits the newest 1000 are listed and detail says so."
       operationId: listReleaseRequestCommits
       parameters:
         - name: project

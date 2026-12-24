@@ -42,6 +42,7 @@ type Githost struct {
 	tags      map[string]map[string]string // repo → tag → commit
 	committed map[string]map[string]string // commit → the files a commit API call wrote
 	page      int                          // files a changes read answers; 0: every file
+	contained bool                         // a merge leaves out a source another one contains
 }
 
 // commit is one commit of the fake's graph.
@@ -277,6 +278,15 @@ func (g *Githost) Conflict(repo, branch string, on bool) {
 	g.conflict[repo][branch] = on
 }
 
+// SkipContained makes a merge leave out a source another source contains,
+// as the githost does: main folded with a branch that starts at its head is
+// the branch's tip itself, and main is skipped. Off, every source is a parent.
+func (g *Githost) SkipContained(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.contained = on
+}
+
 // Down makes every merge answer 503, or not.
 func (g *Githost) Down(on bool) {
 	g.mu.Lock()
@@ -465,6 +475,7 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var heads []string
+	skipped := []string{}
 	for _, src := range m.Sources {
 		// A source is a branch ref, a tag ref, or a commit id, as the githost takes them.
 		name := strings.TrimPrefix(src, "refs/heads/")
@@ -488,6 +499,9 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 		}
 		heads = append(heads, s)
 	}
+	if g.contained {
+		heads, skipped = g.effective(repo, m.Sources, heads)
+	}
 	tip := heads[0]
 	outcome := githost.FastForward
 	parents := []string{}
@@ -500,9 +514,30 @@ func (g *Githost) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	g.branches[repo][target] = tip
 	answer(w, http.StatusOK, map[string]any{
-		"target": m.Target, "sha": tip, "outcome": outcome, "parents": parents, "skipped": []string{},
+		"target": m.Target, "sha": tip, "outcome": outcome, "parents": parents, "skipped": skipped,
 		"resolved": []string{}, "resolvedVersions": []string{}, "resolvedGitlinks": []string{},
 	})
+}
+
+// effective are the heads no other head contains, and the sources of the
+// others. The lock is held.
+func (g *Githost) effective(repo string, sources, heads []string) (kept, skipped []string) {
+	skipped = []string{}
+	for i, h := range heads {
+		in := false
+		for j, other := range heads {
+			// Of two sources at one commit the first stays.
+			if j != i && (h != other || j < i) && slices.Contains(g.rangeOf(repo, other, ""), h) {
+				in = true
+			}
+		}
+		if in {
+			skipped = append(skipped, sources[i])
+		} else {
+			kept = append(kept, h)
+		}
+	}
+	return kept, skipped
 }
 
 // rev resolves a commit or a branch of repo; "" when it is neither.
