@@ -82,7 +82,7 @@ func TestAStoppedRequestDoesNotWait(t *testing.T) {
 	if p := placeOf(rejected, queue.Facts{}, waiting, true); p.Group != queue.Stopped || *p.Reason != "Rejected: An automation failed." {
 		t.Errorf("rejected: %+v", p)
 	}
-	if p := placementOf(rejected, queue.Facts{}, waiting, true); p.Step != nil || p.Wait.String() != queue.WaitPush || *p.Detail != "Rejected: An automation failed." {
+	if p := placementOf(rejected, queue.Facts{}, waiting, true); p.Step != nil || p.Wait.String() != apigen.ReleasePlacementDtoWaitPush.String() || *p.Detail != "Rejected: An automation failed." {
 		t.Errorf("rejected: %+v", p)
 	}
 	if p := placeOf(rejected, queue.Facts{}, queue.Summary{}, false); p.Group != queue.Stopped {
@@ -146,18 +146,18 @@ func TestWaitKinds(t *testing.T) {
 		v    View
 		want string
 	}{
-		{View{State: Queued}, queue.WaitRequest},
-		{View{State: Pending}, queue.WaitFold},
-		{View{State: Conflicted}, queue.WaitSources},
-		{View{State: Rejected}, queue.WaitPush},
-		{View{State: Failed, Retryable: true}, queue.WaitRetry},
-		{View{State: Ready}, queue.WaitRelease},
-		{View{State: Released}, queue.WaitDeploy},
-		{View{State: Folded, ApprovalRequired: true}, queue.WaitApproval},
-		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindUpstream, State: GatePending}}}, queue.WaitUpstream},
-		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindBuild, State: GatePending}}}, queue.WaitBuild},
-		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindAutomations, State: GatePending}}}, queue.WaitGate},
-		{View{State: Folded}, queue.WaitTurn},
+		{View{State: Queued}, apigen.ReleasePlacementDtoWaitRequest.String()},
+		{View{State: Pending}, apigen.ReleasePlacementDtoWaitFold.String()},
+		{View{State: Conflicted}, apigen.ReleasePlacementDtoWaitSources.String()},
+		{View{State: Rejected}, apigen.ReleasePlacementDtoWaitPush.String()},
+		{View{State: Failed, Retryable: true}, apigen.ReleasePlacementDtoWaitRetry.String()},
+		{View{State: Ready}, apigen.ReleasePlacementDtoWaitRelease.String()},
+		{View{State: Released}, apigen.ReleasePlacementDtoWaitDeploy.String()},
+		{View{State: Folded, ApprovalRequired: true}, apigen.ReleasePlacementDtoWaitApproval.String()},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindUpstream, State: GatePending}}}, apigen.ReleasePlacementDtoWaitUpstream.String()},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindBuild, State: GatePending}}}, apigen.ReleasePlacementDtoWaitBuild.String()},
+		{View{State: Folded, QualityGates: []QualityGateView{{Kind: KindAutomations, State: GatePending}}}, apigen.ReleasePlacementDtoWaitGate.String()},
+		{View{State: Folded}, apigen.ReleasePlacementDtoWaitTurn.String()},
 	} {
 		if got := waitOf(c.v); got.Kind != c.want || got.Detail != waitReason(c.v) {
 			t.Errorf("%s: %+v, want kind %s", c.v.State, got, c.want)

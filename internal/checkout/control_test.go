@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -19,7 +20,7 @@ import (
 func TestCancelAStep(t *testing.T) {
 	f := newFixture(t)
 	r, sha := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	if s.LeaseID == nil {
 		t.Fatalf("the build holds no lease: %+v", s)
 	}
@@ -31,7 +32,7 @@ func TestCancelAStep(t *testing.T) {
 	if _, err := f.s.Cancel(f.ctx, r.ID, s.ID, "ann", ""); !errors.Is(err, checkout.ErrNotStopped) {
 		t.Fatalf("a lease that does not end: %v", err)
 	}
-	if run := f.run(s); run.State == checkout.StepFailed {
+	if run := f.run(s); run.State == apigen.ReleaseStepStateFailed.String() {
 		t.Fatalf("marked though its command may still run: %+v", run)
 	}
 	f.sys.endErr = nil
@@ -43,7 +44,7 @@ func TestCancelAStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.State != checkout.StepFailed || text(run.Failure) != checkout.FailCancelled || text(run.Detail) != "Cancelled by ann: it blocks a hotfix." {
+	if run.State != apigen.ReleaseStepStateFailed.String() || text(run.Failure) != checkout.FailCancelled || text(run.Detail) != "Cancelled by ann: it blocks a hotfix." {
 		t.Fatalf("cancelled step %+v", run)
 	}
 	f.sys.mu.Lock()
@@ -58,7 +59,7 @@ func TestCancelAStep(t *testing.T) {
 		!strings.Contains(kept.Text, "compiling\n") || !strings.Contains(kept.Text, "still compiling") || strings.Contains(kept.Text, "qits_tok_secret") {
 		t.Fatalf("a cancelled step's log: %+v %v", kept, err)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
 		t.Errorf("its worktree %+v", w)
 	}
 	f.pass()
@@ -139,7 +140,7 @@ func TestRerunASource(t *testing.T) {
 	f.fold(r, requests.Folded, nil)
 	f.pass()
 	f.pass()
-	src, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, checkout.KindSource).ID)
+	src, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindSource.String()).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestRerunASource(t *testing.T) {
 	if err := f.s.RerunSource(f.ctx, src); !errors.Is(err, checkout.ErrNotRerunnableStep) {
 		t.Fatalf("a running source: %v", err)
 	}
-	fold, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, checkout.KindFold).ID)
+	fold, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestRerunASource(t *testing.T) {
 	}
 	f.foldCheckedOut(r.ID)
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch"} {
-		f.exit(r.ID, checkout.KindSource, name, 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindSource.String(), name, 0, false)
 	}
 	f.pass()
 	src, _ = f.q.GetWorktree(f.ctx, src.ID)

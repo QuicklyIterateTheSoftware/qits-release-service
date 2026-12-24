@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -159,13 +160,13 @@ func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
 	}
 	f.until("build cli-tapes asks for an IMAGE_BUILD lease", func() bool {
 		for _, st := range f.steps(r.ID) {
-			if st.Step == automations.BuildStep("cli-tapes") && st.State.String() == checkout.StepLeased {
+			if st.Step == automations.BuildStep("cli-tapes") && st.State.String() == apigen.ReleaseStepStateLeased.String() {
 				return true
 			}
 		}
 		return false
 	})
-	bs := f.step(r.ID, checkout.KindAutomation, automations.BuildStep("cli-tapes"))
+	bs := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.BuildStep("cli-tapes"))
 	var found *system.StepLease
 	for _, sl := range f.sys.leaseList() {
 		if sl.ImageBuild != nil {
@@ -189,8 +190,8 @@ func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
 	if o.Failure != nil || o.Summary == nil {
 		t.Fatalf("unexpected outcome: %+v", o)
 	}
-	rs := f.step(r.ID, checkout.KindAutomation, automations.RunStep("cli-tapes"))
-	if rs.State.String() != checkout.StepSucceeded {
+	rs := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.RunStep("cli-tapes"))
+	if rs.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("run cli-tapes: %+v", rs)
 	}
 }
@@ -211,8 +212,8 @@ func TestUnrecognizedBuildkitAutomationIsOwed(t *testing.T) {
 		o.Failure.ExitCode != nil {
 		t.Fatalf("%+v", o.Failure)
 	}
-	s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("custom-buildkit"))
-	if s.State.String() != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.RunStep("custom-buildkit"))
+	if s.State.String() != apigen.ReleaseStepStateOwed.String() || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -233,7 +234,7 @@ func TestAnotherKindIsNotOwed(t *testing.T) {
 	if o.Failure == nil || o.Failure.Reason != "" || o.Failure.ExitCode == nil || *o.Failure.ExitCode != 3 {
 		t.Fatalf("%+v", o.Failure)
 	}
-	if s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("entity-exposure")); s.State.String() != checkout.StepFailed {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.RunStep("entity-exposure")); s.State.String() != apigen.ReleaseStepStateFailed.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -257,7 +258,7 @@ func TestOutcomeFollowsReplan(t *testing.T) {
 	}
 	f.pass()
 	// Simulate replan() bumping generation while recording replanned_from = gen.
-	w := f.worktree(r.ID, checkout.KindAutomation)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String())
 	if _, err := f.s.DB.Exec(f.ctx,
 		`update release_worktree set generation = $1, replanned_from = $2, planned = $2 where id = $3`,
 		gen+1, gen, w.ID); err != nil {
@@ -289,7 +290,7 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.pass()
-	w := f.worktree(r.ID, checkout.KindAutomation)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String())
 	var names []string
 	for _, s := range f.steps(r.ID) {
 		if s.WorktreeID == w.ID {
@@ -335,7 +336,7 @@ func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 		var names []string
 		wantPath := dsl.AutomationWorktree(kind)
 		for _, wt := range f.view(r.ID).Worktrees {
-			if wt.Kind.String() == checkout.KindAutomation && wt.Path == wantPath {
+			if wt.Kind.String() == apigen.ReleaseWorktreeKindAutomation.String() && wt.Path == wantPath {
 				for _, s := range f.steps(r.ID) {
 					if s.WorktreeID == wt.ID {
 						names = append(names, s.Phase+"/"+s.Step)
@@ -447,7 +448,7 @@ func TestAnAutomationCarriesOnWhenItsRequestMoves(t *testing.T) {
 		}
 		f.pass()
 	}
-	if w := f.worktree(r.ID, checkout.KindAutomation); w.Generation != gen+2 {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String()); w.Generation != gen+2 {
 		t.Fatalf("the worktree is at move %d, want %d", w.Generation, gen+2)
 	}
 	var o automations.Outcome
@@ -488,7 +489,7 @@ func TestARunLeftBeforeItsPlanSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := f.worktree(r.ID, checkout.KindAutomation)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String())
 	if err := f.q.SetWorktreeState(f.ctx, store.SetWorktreeStateParams{ID: w.ID, State: checkout.Left, Detail: new("Left: the request ended."), UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/apkversion"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -39,9 +40,6 @@ import (
 // puts each back to what it wrote (platform/checkout.sh, submodule.sh), and
 // it runs there only once the step dropped its token. The store
 // (/workspace/git) is read-only to the request's container.
-
-// KindRelease is a release's worktree.
-const KindRelease = "RELEASE"
 
 // ReleaseReads are the githost reads of the publish phase.
 // *githost.Client is one.
@@ -215,7 +213,7 @@ func (s *Service) Publish(ctx context.Context, r store.ReleaseRequest, rel store
 // may start, ImageFailed when it must never run, else ImageBuilding; why says
 // why. It reads only what the builder recorded, so a restart decides the same.
 func (s *Service) imageHold(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (state, why string, err error) {
-	if w.Kind != KindRelease || !isPublishArtifacts(run) || s.Releases == nil || !s.imageBuildsNeedWorktree() {
+	if w.Kind != apigen.ReleaseWorktreeKindRelease.String() || !isPublishArtifacts(run) || s.Releases == nil || !s.imageBuildsNeedWorktree() {
 		return "", "", nil
 	}
 	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
@@ -374,15 +372,15 @@ func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m p
 		}
 		what := run.Phase + "/" + run.Step
 		switch run.State {
-		case StepFailed, StepSuperseded:
+		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String():
 			excerpt := lastLines(text(run.LogTail), 10)
 			if excerpt == "" {
 				excerpt = text(run.Detail)
 			}
 			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(what + " failed: " + excerpt)}, nil
-		case StepOwed:
+		case apigen.ReleaseStepStateOwed.String():
 			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip(what + ": " + text(run.Detail))}, nil
-		case StepSucceeded, StepSkipped:
+		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateSkipped.String():
 			if isPublishArtifacts(run) {
 				if sum, ok := publish.ParseSummary(text(run.LogTail)); ok {
 					summary = &sum
@@ -590,7 +588,7 @@ func (s *Service) raw(ctx context.Context, repoID, sha, path string) ([]byte, er
 // package artifacts (maven, npm, go) and builds no image with an SBOM to
 // submit (qits-3934), so stage/publish artifacts can be skipped.
 func (s *Service) noPackageArtifacts(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
-	if w.Kind != KindRelease || s.Releases == nil {
+	if w.Kind != apigen.ReleaseWorktreeKindRelease.String() || s.Releases == nil {
 		return false, nil
 	}
 	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
@@ -625,7 +623,7 @@ const BootstrapRepository = "qits-build-images-oci"
 // no reason to stop it (failSoftly): the SBOMs are submitted whenever the
 // binary can, and the images are built either way (qits-3941).
 func (s *Service) bootstrapRelease(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
-	if w.Kind != KindRelease || s.Releases == nil || text(r.RepoName) != BootstrapRepository {
+	if w.Kind != apigen.ReleaseWorktreeKindRelease.String() || s.Releases == nil || text(r.RepoName) != BootstrapRepository {
 		return false, nil
 	}
 	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
@@ -757,7 +755,7 @@ func (s *Service) earlierImageSbomsOf(ctx context.Context, repoID string, earlie
 // steps.
 func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	w, err := s.queries().GetWorktree(ctx, run.WorktreeID)
-	if err != nil || w.Kind != KindRelease {
+	if err != nil || w.Kind != apigen.ReleaseWorktreeKindRelease.String() {
 		return nil, err
 	}
 	rel, err := s.queries().GetLatestRelease(ctx, r.ID)
@@ -830,7 +828,7 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 // worktree is left, so the next Publish moves it anew and every step runs
 // again (requests.Republisher).
 func (s *Service) Republish(ctx context.Context, requestID, version string) error {
-	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindRelease, Name: version})
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: version})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -875,7 +873,7 @@ func (s *Service) stagedOf(ctx context.Context, w store.ReleaseWorktree, run sto
 		return "", err
 	}
 	for _, st := range runs {
-		if st.Step == dsl.StageArtifactsStep && st.Phase == string(dsl.Publish) && st.Owner == string(dsl.OwnerPlatform) && st.State == StepSucceeded {
+		if st.Step == dsl.StageArtifactsStep && st.Phase == string(dsl.Publish) && st.Owner == string(dsl.OwnerPlatform) && st.State == apigen.ReleaseStepStateSucceeded.String() {
 			if staged, ok := publish.ParseStaged(text(st.LogTail)); ok {
 				raw, _ := json.Marshal(staged)
 				return string(raw), nil
@@ -886,7 +884,7 @@ func (s *Service) stagedOf(ctx context.Context, w store.ReleaseWorktree, run sto
 }
 
 // started are the states of a step that holds, or may hold, a lease.
-var started = []string{StepStarting, StepLeased, StepRunning, StepEnding}
+var started = []string{apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateEnding.String()}
 
 // SignWaitNote is the detail of a sign step that waits for the other
 // worktrees' steps to end (qits-4187).
@@ -906,7 +904,7 @@ func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w st
 	if err != nil {
 		return "", err
 	}
-	platformPublish := w.Kind == KindRelease && run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform)
+	platformPublish := w.Kind == apigen.ReleaseWorktreeKindRelease.String() && run.Phase == string(dsl.Publish) && run.Owner == string(dsl.OwnerPlatform)
 	stage := platformPublish && run.Step == dsl.StageArtifactsStep
 	// qits-4187: the sign step holds the platform's key in the request's
 	// container, so it starts only when no other step of the request runs.
@@ -930,7 +928,7 @@ func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w st
 			}
 			continue
 		}
-		if o.Kind != KindRelease {
+		if o.Kind != apigen.ReleaseWorktreeKindRelease.String() {
 			continue
 		}
 		runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: o.ID, Generation: o.Generation})
@@ -947,9 +945,9 @@ func (s *Service) volumeWindow(ctx context.Context, r store.ReleaseRequest, w st
 			}
 			switch st.Step {
 			case dsl.StageArtifactsStep:
-				staging = st.State == StepSucceeded || slices.Contains(started, st.State)
+				staging = st.State == apigen.ReleaseStepStateSucceeded.String() || slices.Contains(started, st.State)
 			case dsl.PublishArtifactsStep:
-				publishing = st.State == StepQueued || slices.Contains(started, st.State)
+				publishing = st.State == apigen.ReleaseStepStateQueued.String() || slices.Contains(started, st.State)
 			}
 		}
 		if staging && publishing {

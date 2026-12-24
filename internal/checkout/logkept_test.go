@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -34,7 +35,7 @@ func TestAFailedStepKeepsItsLogWhenTheGiveBackKillsItsContainer(t *testing.T) {
 	var test checkout.StepView
 	f.untilLong("the test step ended", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State.String() == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				test = s
 				return true
 			}

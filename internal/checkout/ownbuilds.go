@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -169,7 +170,7 @@ func ownPath(what, p string) error {
 // image); such a build takes the shared builder.
 func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	ib := l.ImageBuild
-	if ib == nil || l.WorkKey == "" || l.Place == PlacePreparer {
+	if ib == nil || l.WorkKey == "" || l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		return system.StepLease{}, errors.New("it is no image build of a request")
 	}
 	id := l.OwnerRef
@@ -269,7 +270,7 @@ func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	env[ownTimeout] = strconv.Itoa(timeout)
 	env["QITS_RELEASE_STEP"] = OwnBuildScript
 	out := l
-	out.OwnerRef, out.Env, out.ImageBuild, out.Place, out.SecretFiles = id, env, nil, PlaceContainer, false
+	out.OwnerRef, out.Env, out.ImageBuild, out.Place, out.SecretFiles = id, env, nil, apigen.ReleaseStepPlaceContainer.String(), false
 	return out, nil
 }
 

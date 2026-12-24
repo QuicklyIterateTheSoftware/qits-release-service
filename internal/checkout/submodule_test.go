@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
@@ -26,7 +27,7 @@ func gitmodules(paths ...string) string {
 func (f *fixture) foldIs(id, state string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind.String() == checkout.KindFold {
+			if w.Kind.String() == apigen.ReleaseWorktreeKindFold.String() {
 				return w.State.String() == state
 			}
 		}
@@ -53,7 +54,7 @@ func TestSubmodulesAreCheckedOutWithTokensOfTheirOwn(t *testing.T) {
 
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
 	var names []string
-	w := f.worktree(r.ID, checkout.KindFold)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	for _, s := range f.steps(r.ID) {
 		if s.WorktreeID == w.ID && s.Phase == "checkout" {
 			names = append(names, s.Step)
@@ -96,9 +97,9 @@ func TestASubmoduleOfNoRepositoryFails(t *testing.T) {
 	}
 	f.gh.setDown(false)
 	f.until("the fold fails", f.foldIs(r.ID, checkout.Failed))
-	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State.String() != checkout.StepFailed ||
-		!strings.Contains(f.logOf(r.ID, checkout.KindFold, "submodule webui"), "stranger, which is not a repository of this project") {
-		t.Fatalf("%+v\n%s", s, f.logOf(r.ID, checkout.KindFold, "submodule webui"))
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule webui"); s.State.String() != apigen.ReleaseStepStateFailed.String() ||
+		!strings.Contains(f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule webui"), "stranger, which is not a repository of this project") {
+		t.Fatalf("%+v\n%s", s, f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule webui"))
 	}
 	for _, asked := range f.creds.asked {
 		if asked["claims"].(map[string]string)["repository"] != "repo-1" {
@@ -122,7 +123,7 @@ func TestTooManySubmodules(t *testing.T) {
 	}
 	r, _ := f.folded()
 	f.pass()
-	w := f.worktree(r.ID, checkout.KindFold)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	var subs []string
 	for _, s := range f.steps(r.ID) {
 		if s.WorktreeID == w.ID && strings.HasPrefix(s.Step, "submodule ") {
@@ -147,8 +148,8 @@ func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepQueued || !strings.Contains(detail(s.Detail), "Waiting for the step's token") {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateQueued.String() || !strings.Contains(detail(s.Detail), "Waiting for the step's token") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	f.creds.mu.Lock()
@@ -164,7 +165,7 @@ func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 	f.creds.mu.Unlock()
 	f.sys.run = true
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
-	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State.String() != checkout.StepSucceeded {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule webui"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	repos := map[string]string{}
@@ -188,7 +189,7 @@ func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 // its log.
 func (f *fixture) subStep(id, name string) (checkout.StepView, string) {
 	f.t.Helper()
-	return f.step(id, checkout.KindFold, name), f.logOf(id, checkout.KindFold, name)
+	return f.step(id, apigen.ReleaseWorktreeKindFold.String(), name), f.logOf(id, apigen.ReleaseWorktreeKindFold.String(), name)
 }
 
 // A submodule the source branch adds is checked out in the same release
@@ -208,7 +209,7 @@ func TestANewSubmoduleIsCheckedOutAtOnce(t *testing.T) {
 	f.repo.Gitlink(r.FoldBranch, "b/added", added.Head("main"))
 	f.fold(r, requests.Folded, nil)
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
-	if s, _ := f.subStep(r.ID, "submodule b/added"); s.State.String() != checkout.StepSucceeded {
+	if s, _ := f.subStep(r.ID, "submodule b/added"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("the added submodule: %+v", s)
 	}
 	r2 := f.open(requests.Pending)
@@ -240,7 +241,7 @@ func TestSubmoduleReadsAreBounded(t *testing.T) {
 	if f.gh.submoduleReads > 40 {
 		t.Fatalf("%d submodule reads", f.gh.submoduleReads)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "submodule x/40"); s.State.String() != checkout.StepQueued {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule x/40"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
 		t.Fatalf("%+v", s)
 	}
 
@@ -248,7 +249,7 @@ func TestSubmoduleReadsAreBounded(t *testing.T) {
 	g.repo.Commit("main", ".gitmodules", strings.Repeat("# padding\n", 7000)+gitmodules("a", "b"))
 	r2, _ := g.folded()
 	g.pass()
-	if s := g.step(r2.ID, checkout.KindFold, "submodule (refused)"); s.State.String() != checkout.StepQueued {
+	if s := g.step(r2.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule (refused)"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -271,7 +272,7 @@ func TestProjectWrapperChecksOutNoSubmodules(t *testing.T) {
 	}
 	r, _ := f.folded()
 	f.pass()
-	w := f.worktree(r.ID, checkout.KindFold)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	for _, s := range f.steps(r.ID) {
 		if s.WorktreeID == w.ID && strings.HasPrefix(s.Step, "submodule ") {
 			t.Fatalf("wrapper repository unexpectedly planned submodule step: %+v", s)

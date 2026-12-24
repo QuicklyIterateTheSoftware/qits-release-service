@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 const jobsSpec = `openapi: 3.1.0
@@ -79,14 +81,14 @@ func TestReadHandWritten(t *testing.T) {
 func TestCover(t *testing.T) {
 	const app, provider = "qits-landing-app", "qits-jobs-service"
 	lacks := func(who, provider, op string) Entry {
-		e := Entry{Provider: provider, OperationID: op, MadeBy: app, LackedBy: who, Status: Unmatched}
+		e := Entry{Provider: provider, OperationID: op, MadeBy: app, LackedBy: who, Status: apigen.ParityStatusUnmatched.String()}
 		if who == app {
 			e.MadeBy = CLI
 		}
 		return e
 	}
 	excluded := lacks(CLI, provider, "deleteJob")
-	excluded.Status, excluded.Reason = Ignored, "the exclusion's reason"
+	excluded.Status, excluded.Reason = apigen.ParityStatusIgnored.String(), "the exclusion's reason"
 	r := Report{Entries: []Entry{
 		lacks(CLI, provider, "listJobs"), lacks(CLI, provider, "getJob"), lacks(CLI, provider, "renameJob"),
 		lacks(CLI, provider, "createJob"), excluded, lacks(app, provider, "listJobs"),

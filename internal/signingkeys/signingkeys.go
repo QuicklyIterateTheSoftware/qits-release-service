@@ -28,19 +28,11 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// KindAndroid is the one kind of key there is.
-const KindAndroid = "android"
-
-// Where a key came from.
+// The purposes each sealed value is bound to. A stored value opens only under the text it was sealed
+// with, so these stay as they are whatever the document calls the kind.
 const (
-	SourceGenerated = "generated"
-	SourceImported  = "imported"
-)
-
-// The purposes each sealed value is bound to.
-const (
-	purposeKeystore = "signing_key/" + KindAndroid + "/keystore"
-	purposePassword = "signing_key/" + KindAndroid + "/password"
+	purposeKeystore = "signing_key/ANDROID/keystore"
+	purposePassword = "signing_key/ANDROID/password"
 	purposeCheck    = "sealing_check"
 )
 
@@ -147,7 +139,7 @@ func (s *Service) Create(ctx context.Context, by string) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	k, stored, err := s.store(ctx, ks, SourceGenerated, by)
+	k, stored, err := s.store(ctx, ks, apigen.SigningKeyDtoSourceGenerated.String(), by)
 	if err != nil {
 		return Key{}, err
 	}
@@ -180,7 +172,7 @@ func (s *Service) Import(ctx context.Context, keystore []byte, password, by stri
 	} else if !errors.Is(err, ErrNoKey) {
 		return Key{}, false, err
 	}
-	k, stored, err := s.store(ctx, ks, SourceImported, by)
+	k, stored, err := s.store(ctx, ks, apigen.SigningKeyDtoSourceImported.String(), by)
 	if err != nil || stored {
 		return k, stored, err
 	}
@@ -219,7 +211,7 @@ func (s *Service) Export(ctx context.Context, confirm, by string) (Export, error
 			return Export{}, fmt.Errorf("the export could not be recorded: %w", err)
 		}
 	}
-	return Export{Keystore: base64.StdEncoding.EncodeToString(keystore), Password: password, Alias: enum.Of(apigen.ParseSigningKeyExportDtoAlias, Alias),
+	return Export{Keystore: base64.StdEncoding.EncodeToString(keystore), Password: password, Alias: enum.Of(apigen.ParseSigningKeyExportDtoAlias, apigen.SigningKeyExportDtoAliasQitsRelease.String()),
 		CertificateSha256: row.CertificateSha256}, nil
 }
 
@@ -258,7 +250,7 @@ func (s *Service) open(purpose string, sealed []byte) ([]byte, error) {
 }
 
 func (s *Service) row(ctx context.Context) (store.SigningKey, error) {
-	row, err := store.Open(s.DB).SigningKey(ctx, KindAndroid)
+	row, err := store.Open(s.DB).SigningKey(ctx, apigen.SigningKeyDtoKindAndroid.String())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.SigningKey{}, ErrNoKey
 	}
@@ -300,14 +292,14 @@ func (s *Service) store(ctx context.Context, ks Keystore, source, by string) (k 
 	if plain, err := s.open(purposeCheck, storedCheck); err != nil || !bytes.Equal(plain, checkValue) {
 		return Key{}, false, errors.New("the stored sealing check does not open under QITS_RELEASE_SEALING_KEY; nothing was stored")
 	}
-	row := store.InsertSigningKeyParams{Kind: KindAndroid, KeystoreSealedBase64: b64(keystore), PasswordSealedBase64: b64(password),
+	row := store.InsertSigningKeyParams{Kind: apigen.SigningKeyDtoKindAndroid.String(), KeystoreSealedBase64: b64(keystore), PasswordSealedBase64: b64(password),
 		CertificateSha256: ks.Fingerprint, Source: source, CreatedAt: at, CreatedBy: by}
 	n, err := q.InsertSigningKey(ctx, row)
 	if err != nil {
 		return Key{}, false, err
 	}
 	if n == 0 {
-		existing, err := q.SigningKey(ctx, KindAndroid)
+		existing, err := q.SigningKey(ctx, apigen.SigningKeyDtoKindAndroid.String())
 		if err != nil {
 			return Key{}, false, err
 		}
@@ -316,7 +308,7 @@ func (s *Service) store(ctx context.Context, ks Keystore, source, by string) (k 
 	if err := tx.Commit(ctx); err != nil {
 		return Key{}, false, err
 	}
-	k = Key{Kind: enum.Of(apigen.ParseSigningKeyDtoKind, KindAndroid), CertificateSha256: ks.Fingerprint, Source: enum.Of(apigen.ParseSigningKeyDtoSource, source), CreatedAt: at, CreatedBy: by}
+	k = Key{Kind: enum.Of(apigen.ParseSigningKeyDtoKind, apigen.SigningKeyDtoKindAndroid.String()), CertificateSha256: ks.Fingerprint, Source: enum.Of(apigen.ParseSigningKeyDtoSource, source), CreatedAt: at, CreatedBy: by}
 	if s.Events != nil {
 		// The key is stored: a failure is logged by the publisher, and the
 		// answer stands.

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -41,7 +42,7 @@ func TestParityActionsAPI(t *testing.T) {
 	r := a.Request
 	q := store.Open(env.Deps.DB)
 	b, _ := json.Marshal(parity.Report{Repository: "qits-ci-service", Counterpart: "qits-platform-access-monorepo", Entries: []parity.Entry{{
-		Provider: "qits-ci-service", OperationID: "getRun", MadeBy: "qits-ci-service", LackedBy: "qits-platform-access-monorepo", Status: parity.Unmatched}}})
+		Provider: "qits-ci-service", OperationID: "getRun", MadeBy: "qits-ci-service", LackedBy: "qits-platform-access-monorepo", Status: apigen.ParityStatusUnmatched.String()}}})
 	if err := q.PutReport(ctx, store.PutReportParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: parity.ReportKind, RepoID: "r1", Payload: b, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

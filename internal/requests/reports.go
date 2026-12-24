@@ -70,7 +70,7 @@ func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView,
 // parityCounts are a report's unmatched and ignored entries.
 func parityCounts(r parity.Report) (unmatched, ignored int32) {
 	for _, e := range r.Entries {
-		if e.Status == parity.Unmatched {
+		if e.Status == apigen.ParityStatusUnmatched.String() {
 			unmatched++
 		} else {
 			ignored++
@@ -89,18 +89,18 @@ func delta(base, now parity.Report) (added []apigen.ParityEntryDto, closed []api
 	}
 	for _, e := range now.Entries {
 		is[e.Key()] = e
-		if b, ok := was[e.Key()]; e.Status == parity.Unmatched && (!ok || b.Status != parity.Unmatched) {
+		if b, ok := was[e.Key()]; e.Status == apigen.ParityStatusUnmatched.String() && (!ok || b.Status != apigen.ParityStatusUnmatched.String()) {
 			added = append(added, parityEntryDto(e))
 		}
 	}
 	for _, e := range base.Entries {
-		if e.Status != parity.Unmatched {
+		if e.Status != apigen.ParityStatusUnmatched.String() {
 			continue
 		}
 		switch n, ok := is[e.Key()]; {
 		case !ok:
 			closed = append(closed, closedEntry(e, apigen.ParityClosedEntryDtoNowMatched))
-		case n.Status == parity.Ignored:
+		case n.Status == apigen.ParityStatusIgnored.String():
 			closed = append(closed, closedEntry(e, apigen.ParityClosedEntryDtoNowIgnored))
 		}
 	}
@@ -185,7 +185,7 @@ func (s *Service) ProjectParity(ctx context.Context, project, repository string,
 		}
 		r.Entries = []apigen.ParityEntryViewDto{}
 		for _, e := range r.entries {
-			if !unmatched || e.Status == parity.Unmatched {
+			if !unmatched || e.Status == apigen.ParityStatusUnmatched.String() {
 				r.Entries = append(r.Entries, e.answer())
 			}
 		}
@@ -271,7 +271,7 @@ func (s *Service) projectParity(ctx context.Context, project string) ([]reposito
 			if l, ok := lacking[e.Key()]; ok {
 				e.Status, e.Reason = l.Status, l.Reason
 			}
-			if e.Status == parity.Unmatched && matched(e) {
+			if e.Status == apigen.ParityStatusUnmatched.String() && matched(e) {
 				continue
 			}
 			ev := parityEntryView{Entry: e}
@@ -279,7 +279,7 @@ func (s *Service) projectParity(ctx context.Context, project string) ([]reposito
 				ev.actions = *a
 			}
 			rp.entries = append(rp.entries, ev)
-			if e.Status == parity.Unmatched {
+			if e.Status == apigen.ParityStatusUnmatched.String() {
 				rp.Unmatched++
 			} else {
 				rp.Ignored++

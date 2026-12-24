@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -68,7 +69,7 @@ func (s *Service) checkDue(workKey string) bool {
 // when it does not: lost says so. Another answer (qits-system not reachable
 // or not naming the target, the volume being purged) changes nothing; the next ask decides.
 func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost bool, err error) {
-	if v.State != VolumeHeld {
+	if v.State != apigen.ReleaseVolumeStateHeld.String() {
 		return false, nil
 	}
 	// qits-4173: a volume qits-system holds anew goes only on a target that
@@ -189,5 +190,5 @@ func (s *Service) published(ctx context.Context, w store.ReleaseWorktree, run st
 		detail = d
 	}
 	run.ExitCode, run.StartedAt = last.ExitCode, last.StartedAt
-	return true, s.finish(ctx, run, StepSkipped, detail)
+	return true, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), detail)
 }

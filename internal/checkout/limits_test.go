@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -46,7 +47,7 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 	f.pass()
 	f.pass()
 	// FAILED without a verdict: ended, and the step runs again.
-	first := f.step(r.ID, checkout.KindFold, "checkout")
+	first := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*first.LeaseID, system.Failed, nil, false)
 	f.pass()
 	if f.sys.ended[*first.LeaseID] != checkout.ReasonFailed || f.sys.endCount(*first.LeaseID) != 1 {
@@ -58,20 +59,20 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 		t.Fatalf("the failed lease was ended %d times", n)
 	}
 	// EXITED: its verdict is read, then it is ended, once.
-	second := f.step(r.ID, checkout.KindFold, "checkout")
+	second := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if second.Attempt != 2 || second.LeaseID == nil {
 		t.Fatalf("%+v", second)
 	}
-	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
 	f.pass()
 	if f.sys.ended[*second.LeaseID] != checkout.ReasonExited || f.sys.endCount(*second.LeaseID) != 1 {
 		t.Fatalf("the exited lease: %v", f.sys.ended)
 	}
 	// The end fails: the step succeeds all the same, and a later pass ends it.
-	next := f.step(r.ID, checkout.KindFold, "check lockfile origins")
+	next := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
 	f.sys.endErr = system.Unreachable("endLease")
-	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State.String() != checkout.StepSucceeded {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins", 0, false)
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.endCount(*next.LeaseID) != 0 {
@@ -100,9 +101,9 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f.pass()
 	f.foldCheckedOut(r.ID)
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-		f.exit(r.ID, checkout.KindSource, name, 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindSource.String(), name, 0, false)
 	}
-	dep := f.step(r.ID, checkout.KindSource, "fetch")
+	dep := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "fetch")
 	f.sys.set(*dep.LeaseID, system.Running, nil, false)
 	f.pass()
 	// The move's end fails; the lease then exits by itself.
@@ -113,7 +114,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f.sys.endErr = nil
 	f.sys.set(*dep.LeaseID, system.Exited, code(0), false)
 	f.pass()
-	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != checkout.StepSuperseded {
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != apigen.ReleaseStepStateSuperseded.String() {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
@@ -121,7 +122,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	}
 
 	// Withdrawn: the live steps end, then the leases left on the volume.
-	live := f.step(r.ID, checkout.KindSource, "checkout")
+	live := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout")
 	if live.LeaseID == nil {
 		t.Fatalf("%+v", live)
 	}
@@ -134,21 +135,21 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 		t.Fatalf("the live step's lease was not ended: %v", f.sys.ended)
 	}
 	for _, s := range f.steps(r.ID) {
-		if s.LeaseID != nil && s.State.String() == checkout.StepEnding {
+		if s.LeaseID != nil && s.State.String() == apigen.ReleaseStepStateEnding.String() {
 			f.sys.set(*s.LeaseID, system.Ended, nil, false)
 		}
 	}
 	f.pass()
 	f.s.Now = func() time.Time { return time.Now().UTC().Add(time.Hour) }
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "end the request's leases") {
+	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleasing.String() || !strings.Contains(detail(v.Detail), "end the request's leases") {
 		t.Fatalf("the volume went with a lease on it: %+v", v)
 	}
 	f.sys.listErr = nil
 	f.sys.endErr = system.Unreachable("endLease")
 	f.s.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing {
+	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleasing.String() {
 		t.Fatalf("the volume went with a lease on it: %+v", v)
 	}
 	f.sys.endErr = nil
@@ -157,7 +158,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	if f.sys.ended["left-1"] == "" {
 		t.Fatalf("the lease left on the volume was not ended: %v", f.sys.ended)
 	}
-	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased {
+	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleased.String() {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -170,10 +171,10 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
-	done := f.step(r.ID, checkout.KindFold, "checkout")
-	live := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if live.LeaseID == nil || live.State.String() != checkout.StepLeased {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
+	done := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	live := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
+	if live.LeaseID == nil || live.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", live)
 	}
 	f.sys.set(*live.LeaseID, system.Running, nil, false)
@@ -214,7 +215,7 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 			t.Fatalf("the sweep ended %s", id)
 		}
 	}
-	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State.String() != checkout.StepRunning {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins"); s.State.String() != apigen.ReleaseStepStateRunning.String() {
 		t.Fatalf("%+v", s)
 	}
 	// One whose end fails is ended on a later pass.
@@ -237,15 +238,15 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	// QUEUED past the start limit: no limit, while its token lasts.
 	c.add(20 * time.Minute)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateLeased.String() || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("a queued lease was timed out: %+v", s)
 	}
 	for attempt := 1; attempt <= checkout.MaxStartRetries+1; attempt++ {
-		s = f.step(r.ID, checkout.KindFold, "checkout")
+		s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 		if s.Attempt != int32(attempt) || s.LeaseID == nil {
 			t.Fatalf("attempt %d: %+v", attempt, s)
 		}
@@ -254,7 +255,7 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 		c.add(checkout.DefaultStartTimeout - time.Second)
 		f.restart()
 		f.pass()
-		if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != int32(attempt) || f.sys.endCount(*s.LeaseID) != 0 {
+		if got := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); got.Attempt != int32(attempt) || f.sys.endCount(*s.LeaseID) != 0 {
 			t.Fatalf("timed out early: %+v", got)
 		}
 		c.add(2 * time.Second)
@@ -264,8 +265,8 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 		}
 		f.pass()
 	}
-	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
 		f.failure(s.ID) != checkout.FailNotStarted || len(f.sys.leaseList()) != 3 {
 		t.Fatalf("%+v %s", s, f.failure(s.ID))
 	}
@@ -281,19 +282,19 @@ func TestAStartRetryIsNotALostAttempt(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
 	f.pass()
 	c.add(2 * time.Minute)
 	f.pass()
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if s.Attempt != 2 || s.LeaseID == nil {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.set(*s.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 1 times") {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "lost the step 1 times") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -306,7 +307,7 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.sys.logs[*s.LeaseID] = "cloning\nstill cloning\n"
 	f.pass()
@@ -314,13 +315,13 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	c.add(950 * time.Second)
 	f.restart()
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepRunning {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateRunning.String() {
 		t.Fatalf("%+v", s)
 	}
 	c.add(20 * time.Second)
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
 		!strings.Contains(detail(s.Detail), "still cloning") ||
 		f.failure(s.ID) != checkout.FailTimeout {
 		t.Fatalf("%+v", s)
@@ -328,7 +329,7 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	if f.sys.endCount(*s.LeaseID) != 1 {
 		t.Fatalf("its lease was not ended: %v", f.sys.ended)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -341,7 +342,7 @@ func TestARunLimitFromBeforeItWasStored(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.pass()
 	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set timeout_seconds = null where id = $1", s.ID); err != nil {
@@ -351,12 +352,12 @@ func TestARunLimitFromBeforeItWasStored(t *testing.T) {
 	f.gh.setDown(true)
 	c.add(2 * time.Hour)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepRunning {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateRunning.String() {
 		t.Fatalf("%+v", s)
 	}
 	f.gh.setDown(false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "limit of 900 s") {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "limit of 900 s") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -397,7 +398,7 @@ func TestAFetchTokenIsNotRenewedForever(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if len(f.creds.asked) != 1 || f.creds.asked[0]["expiresIn"] != checkout.ReadCredentialMaxLife {
 		t.Fatalf("%v", f.creds.asked)
 	}
@@ -425,7 +426,7 @@ func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if len(f.creds.asked) != 1 {
 		t.Fatalf("%v", f.creds.asked)
 	}
@@ -433,7 +434,7 @@ func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
 	// needs 1860 s of it to start and run.
 	c.add(3590 * time.Second)
 	f.pass()
-	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+	if got := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); got.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("asked again early: %+v", got)
 	}
 	c.add(20 * time.Second)
@@ -446,14 +447,14 @@ func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
 		t.Fatalf("the old token lives on: %v", f.creds.deleted)
 	}
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.Attempt != 2 || s.State.String() != checkout.StepLeased || len(f.creds.asked) != 2 {
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.Attempt != 2 || s.State.String() != apigen.ReleaseStepStateLeased.String() || len(f.creds.asked) != 2 {
 		t.Fatalf("%+v %d tokens", s, len(f.creds.asked))
 	}
 	// One lost lease still runs again as often as MaxAttempts says.
 	f.sys.set(*s.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.State.String() != checkout.StepFailed || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
+	if got := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); got.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -466,7 +467,7 @@ func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	c.add(3700 * time.Second)
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
 	f.pass()
@@ -474,12 +475,12 @@ func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
 		t.Fatalf("the granted lease was not ended: %v", f.sys.ended)
 	}
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*s.LeaseID, system.Granted, nil, false)
 	f.pass()
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.pass()
-	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State.String() != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
+	if got := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); got.Attempt != 2 || got.State.String() != apigen.ReleaseStepStateRunning.String() || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -493,11 +494,11 @@ func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.logs[*s.LeaseID] = "fetching\nfatal: the end\n"
 	f.sys.logErr = system.Unreachable("read the step log")
-	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() == checkout.StepFailed ||
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 1, false)
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() == apigen.ReleaseStepStateFailed.String() ||
 		!strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -509,8 +510,8 @@ func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
 	f.restart()
 	f.sys.logErr = nil
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "fatal: the end") || *s.ExitCode != 1 {
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "fatal: the end") || *s.ExitCode != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if f.sys.ended[*s.LeaseID] != checkout.ReasonExited || f.sys.endCount(*s.LeaseID) != 1 {
@@ -526,9 +527,9 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.logErr = system.Unreachable("read the step log")
-	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 1, false)
 	c.add(time.Minute)
 	f.pass()
 	if n := f.sys.endCount(*s.LeaseID); n != 0 {
@@ -536,8 +537,8 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 	}
 	c.add(70 * time.Second)
 	f.pass()
-	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
 		!strings.Contains(detail(s.Detail), "its lease was ended all the same") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -554,10 +555,10 @@ func TestASucceededStepsUnreadLogHoldsNothing(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.logErr = system.Unreachable("read the step log")
-	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSucceeded {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.endCount(*s.LeaseID) != 1 {

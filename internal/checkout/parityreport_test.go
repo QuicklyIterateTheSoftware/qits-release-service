@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -19,18 +20,18 @@ import (
 func parityLog() string {
 	r := parity.Report{Repository: "qits-landing-app", Counterpart: "qits-platform-access-monorepo", CounterpartAt: "release 2026.101.1",
 		Entries: []parity.Entry{{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: "qits-landing-app",
-			LackedBy: "qits-platform-access-monorepo", Status: parity.Unmatched, Pact: "pacts/qits-landing-app_qits-ci-service.json"}}}
+			LackedBy: "qits-platform-access-monorepo", Status: apigen.ParityStatusUnmatched.String(), Pact: "pacts/qits-landing-app_qits-ci-service.json"}}}
 	return strings.Join(r.Lines(""), "\n") + "\n"
 }
 
 // paritied lets the parity check exit with code having printed log.
 func (f *fixture) paritied(id, log string, code int) {
 	f.t.Helper()
-	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.PactParityStep))
+	lease := f.leaseOf(f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = f.sys.bind(lease, log)
 	f.sys.mu.Unlock()
-	f.exit(id, checkout.KindFold, dsl.PactParityStep, code, false)
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep, code, false)
 }
 
 // The parity check's report is stored at its fold commit whether the
@@ -40,7 +41,7 @@ func TestTheParityReportIsStoredWhateverTheVerdict(t *testing.T) {
 	for _, code := range []int{0, 1} {
 		f := newFixture(t)
 		r, sha := f.prepared()
-		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
 		f.paritied(r.ID, "reading the pacts\n"+parityLog(), code)
 		row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: r.ID, Sha: sha, Kind: checkout.ReportParity})
 		if err != nil {
@@ -51,23 +52,23 @@ func TestTheParityReportIsStoredWhateverTheVerdict(t *testing.T) {
 			got.Entries[0].OperationID != "getRun" || got.Unmatched() != 1 {
 			t.Fatalf("exit %d: %+v %+v %v", code, row, got, err)
 		}
-		want := checkout.StepSucceeded
+		want := apigen.ReleaseStepStateSucceeded.String()
 		if code != 0 {
-			want = checkout.StepFailed
+			want = apigen.ReleaseStepStateFailed.String()
 		}
-		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != want {
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep); s.State.String() != want {
 			t.Fatalf("exit %d: %+v", code, s)
 		}
 	}
 
 	f := newFixture(t)
 	r, sha := f.prepared()
-	f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
 	f.paritied(r.ID, "qits-release: qits-x declares no contracts.mirror, so pact parity is not checked\n", 0)
 	if rows, err := f.q.ListRequestReports(f.ctx, store.ListRequestReportsParams{RequestID: r.ID, Sha: sha}); err != nil || len(rows) != 0 {
 		t.Fatalf("%v %v", rows, err)
 	}
-	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != checkout.StepSucceeded {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -83,11 +84,11 @@ func TestTheParityReportNamesTheCommitOfEachEntry(t *testing.T) {
 		r := parity.Report{Repository: "qits-landing-app", Counterpart: "qits-platform-access-monorepo", CounterpartAt: "release 2026.101.1",
 			Entries: []parity.Entry{
 				{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: "qits-landing-app", LackedBy: "qits-platform-access-monorepo",
-					Status: parity.Unmatched, Pact: landingPact},
+					Status: apigen.ParityStatusUnmatched.String(), Pact: landingPact},
 				{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: "qits-platform-access-monorepo", LackedBy: "qits-landing-app",
-					Status: parity.Ignored, Reason: "the CLI only", Pact: cliPact},
+					Status: apigen.ParityStatusIgnored.String(), Reason: "the CLI only", Pact: cliPact},
 				{Provider: "qits-idp-service", OperationID: "whoAmI", MadeBy: "qits-landing-app", LackedBy: "qits-platform-access-monorepo",
-					Status: parity.Unmatched, Pact: "pacts/qits-landing-app_qits-idp-service.json"},
+					Status: apigen.ParityStatusUnmatched.String(), Pact: "pacts/qits-landing-app_qits-idp-service.json"},
 			}}
 		return strings.Join(r.Lines(""), "\n") + "\n"
 	}
@@ -115,7 +116,7 @@ func TestTheParityReportNamesTheCommitOfEachEntry(t *testing.T) {
 			Subject: "feat(qits-8, qits-9): retry a run", QualifiedIDs: []string{"qits-8", "qits-9"}}}},
 	}
 	f.gh.mu.Unlock()
-	f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
 	f.paritied(r.ID, log(), 1)
 	got := stored(f, r.ID, sha)
 	if in := got.Entries[0].Introduction; in == nil || in.Sha != "a1" || in.Subject != "feat(qits-7): show a run" || in.Author != "dev" ||
@@ -139,13 +140,13 @@ func TestTheParityReportNamesTheCommitOfEachEntry(t *testing.T) {
 
 	f = newFixture(t)
 	r, sha = f.prepared()
-	f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
-	lease := f.leaseOf(f.step(r.ID, checkout.KindFold, dsl.PactParityStep))
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
+	lease := f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = f.sys.bind(lease, log())
 	f.sys.mu.Unlock()
 	f.gh.setDown(true)
-	f.exit(r.ID, checkout.KindFold, dsl.PactParityStep, 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep, 0, false)
 	f.gh.setDown(false)
 	for _, e := range stored(f, r.ID, sha).Entries {
 		if e.Introduction != nil {
@@ -185,7 +186,7 @@ func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
 			{"qits-new-service", "listJobs"}, {"qits-bare-service", "listJobs"},
 		} {
 			r.Entries = append(r.Entries, parity.Entry{Provider: e.provider, OperationID: e.op, MadeBy: app, LackedBy: parity.CLI,
-				Status: parity.Unmatched, Pact: parity.PactPath(app, e.provider)})
+				Status: apigen.ParityStatusUnmatched.String(), Pact: parity.PactPath(app, e.provider)})
 		}
 		return strings.Join(r.Lines(""), "\n") + "\n"
 	}
@@ -235,12 +236,12 @@ func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
 		cli.Commit("main", parity.CommandsPath, jobsCommand)
 		cli.Tag("2026.101.1")
 		r, sha := f.prepared()
-		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
 		f.paritied(r.ID, log(app, parity.CLI), 0)
 		if got := stored(f, r.ID, sha); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
-		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != checkout.StepSucceeded {
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 			t.Errorf("%+v", s)
 		}
 	})
@@ -253,7 +254,7 @@ func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
 		f.pass()
 		f.pass()
 		f.through(r.ID, beforeBuild...)
-		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
 		f.paritied(r.ID, log(parity.CLI, app), 1)
 		if got := stored(f, r.ID, f.repo.Head(r.FoldBranch)); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
@@ -263,13 +264,13 @@ func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
 		f := newFixture(t)
 		services(f)
 		r, sha := f.prepared()
-		f.exit(r.ID, checkout.KindFold, "check application consistency", 0, false)
-		lease := f.leaseOf(f.step(r.ID, checkout.KindFold, dsl.PactParityStep))
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check application consistency", 0, false)
+		lease := f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep))
 		f.sys.mu.Lock()
 		f.sys.logs[lease] = f.sys.bind(lease, log(app, parity.CLI))
 		f.sys.mu.Unlock()
 		f.gh.setDown(true)
-		f.exit(r.ID, checkout.KindFold, dsl.PactParityStep, 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep, 0, false)
 		f.gh.setDown(false)
 		if got := stored(f, r.ID, sha); len(got) != 9 || got[0] != "qits-jobs-service listJobs unmatched" {
 			t.Errorf("%q", got)

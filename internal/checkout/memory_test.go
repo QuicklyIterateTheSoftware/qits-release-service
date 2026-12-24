@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -84,7 +85,7 @@ func TestTodaysTwentyTwoRequestsRunInTurnOnTenThousandMegabytes(t *testing.T) {
 	f.untilLong("all 22 requests are ready", func() bool {
 		for _, id := range ids {
 			for _, s := range f.steps(id) {
-				if s.State.String() == checkout.StepFailed {
+				if s.State.String() == apigen.ReleaseStepStateFailed.String() {
 					t.Fatalf("%s failed: %s", s.Step, detail(s.Detail))
 				}
 			}
@@ -129,7 +130,7 @@ func TestOnTheLaptopASixGigabyteStepRunsAndFourteenNeverFits(t *testing.T) {
 		return false
 	})
 	for _, s := range f.steps(r.ID) {
-		if s.Step == "huge" && s.State.String() == checkout.StepFailed {
+		if s.Step == "huge" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
 			t.Fatalf("the step that never fits failed instead of waiting: %+v", s)
 		}
 	}
@@ -181,7 +182,7 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 	f.pass()
 	f.pass()
 	v := f.view(first.ID).Volume
-	if v.State.String() != checkout.VolumeCommissioning || v.Attempts != 0 || !strings.Contains(detail(v.Detail), "waits for a place") {
+	if v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || v.Attempts != 0 || !strings.Contains(detail(v.Detail), "waits for a place") {
 		t.Fatalf("%+v", v)
 	}
 	want := []string{"rel-qx-rr-1", "rel-qx-rr-1"}
@@ -194,7 +195,7 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 		t.Fatalf("asked %v", f.sys.holds)
 	}
 	for _, id := range []string{first.ID, second.ID} {
-		if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || v.Detail != nil {
+		if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.Detail != nil {
 			t.Fatalf("%+v", v)
 		}
 	}
@@ -235,14 +236,14 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 		f.until("request "+r.ID+" starts", func() bool { return tgt.Starts() == i+1 })
 		if i == 0 {
 			f.until("the first request asks for its compile", func() bool {
-				return f.step(r.ID, checkout.KindFold, "compile").StartedAt != nil
+				return f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "compile").StartedAt != nil
 			})
 		}
 	}
 	untouched := func(id string) {
 		t.Helper()
 		for _, name := range []string{"compile", "test"} {
-			if s := f.step(id, checkout.KindFold, name); s.StartedAt != nil || s.State.String() == checkout.StepSucceeded {
+			if s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), name); s.StartedAt != nil || s.State.String() == apigen.ReleaseStepStateSucceeded.String() {
 				t.Fatalf("%s of a request that started later ran before the first ended: %+v", name, s)
 			}
 		}
@@ -305,7 +306,7 @@ func TestAStepLeaseCarriesItsRequestsPriority(t *testing.T) {
 	if got.Priority != 5 {
 		t.Fatalf("the lease of a BLOCKING request went at priority %d, not 5", got.Priority)
 	}
-	if f.view(id).Volume.State.String() != checkout.VolumeHeld {
+	if f.view(id).Volume.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 		t.Fatal("no volume")
 	}
 }
@@ -339,7 +340,7 @@ func TestABlockingRequestIsAdmittedFirst(t *testing.T) {
 	f.sys.holdErr = nil
 	f.pass()
 	for _, id := range append(lowest, blocking) {
-		if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld {
+		if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 			t.Fatalf("%+v", v)
 		}
 	}
@@ -403,14 +404,14 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 	// asks says whether request id's compile waits for its 6000 MB.
 	asks := func(id string) func() bool {
 		return func() bool {
-			return f.stepIs(id, "compile", checkout.StepLeased)() &&
-				strings.Contains(detail(f.step(id, checkout.KindFold, "compile").Detail), "waits for 6000 MB")
+			return f.stepIs(id, "compile", apigen.ReleaseStepStateLeased.String())() &&
+				strings.Contains(detail(f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile").Detail), "waits for 6000 MB")
 		}
 	}
 	// The first one runs before the others open: opened at once, another's
 	// compile could take the memory first.
 	first := f.opened("LOWEST")
-	f.until("the first LOWEST one runs a step", f.stepIs(first, "compile", checkout.StepRunning))
+	f.until("the first LOWEST one runs a step", f.stepIs(first, "compile", apigen.ReleaseStepStateRunning.String()))
 	second := f.opened("LOWEST")
 	f.until("the second LOWEST one asks for its compile", asks(second))
 	third := f.opened("LOWEST")
@@ -422,7 +423,7 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 	}
 	f.ranInOrder(first+" compile", blocking+" compile", blocking+" test")
 	// The compile that ran was never stopped.
-	if s := f.step(first, checkout.KindFold, "compile"); s.Attempt != 1 || s.State.String() != checkout.StepSucceeded {
+	if s := f.step(first, apigen.ReleaseWorktreeKindFold.String(), "compile"); s.Attempt != 1 || s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("the started step was stopped: %+v", s)
 	}
 	f.until("the BLOCKING one is ready", f.all(blocking, checkout.Ready))
@@ -602,7 +603,7 @@ func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for !f.all(r.ID, checkout.Ready)() {
 		for _, s := range f.steps(r.ID) {
-			if s.State.String() == checkout.StepFailed {
+			if s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				t.Fatalf("step %s failed: %s", s.Step, detail(s.Detail))
 			}
 		}
@@ -659,10 +660,10 @@ func TestCommandsWaitingInOneContainerDoNotResizeItInTurn(t *testing.T) {
 	waits := func(what string) func() bool {
 		return func() bool {
 			for _, w := range f.view(r.ID).Worktrees {
-				if w.Kind.String() == checkout.KindSource {
-					for _, kind := range []string{checkout.KindFold, checkout.KindSource} {
+				if w.Kind.String() == apigen.ReleaseWorktreeKindSource.String() {
+					for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
 						s := f.step(r.ID, kind, "fetch")
-						if s.State.String() != checkout.StepLeased || !strings.Contains(detail(s.Detail), what) {
+						if s.State.String() != apigen.ReleaseStepStateLeased.String() || !strings.Contains(detail(s.Detail), what) {
 							return false
 						}
 					}

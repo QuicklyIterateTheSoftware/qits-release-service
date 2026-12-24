@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/flaky"
@@ -62,7 +63,7 @@ func (s *Service) testsFailed(ctx context.Context, r store.ReleaseRequest, run s
 	}
 	again = sum.More == 0 && !sum.Cut && run.TestRetries < maxTestRetries
 	for _, f := range sum.Failures {
-		if f.Kind != failures.KindTest {
+		if f.Kind != apigen.ReleaseStepFailureDtoKindTest.String() {
 			again = false
 			continue
 		}

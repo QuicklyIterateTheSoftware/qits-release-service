@@ -52,7 +52,7 @@ func (s *Service) foldVerdict(ctx context.Context, row store.ListFoldWorktreesRo
 	if err != nil {
 		return err
 	}
-	plan, err := s.stepsOf(ctx, r, *w.WantedSha, KindFold)
+	plan, err := s.stepsOf(ctx, r, *w.WantedSha, apigen.ReleaseWorktreeKindFold.String())
 	if err != nil {
 		// Without its plan nothing says which steps must pass.
 		plan = nil
@@ -88,7 +88,7 @@ func (s *Service) foldVerdict(ctx context.Context, row store.ListFoldWorktreesRo
 // (CiBuildGate.java:60-66).
 func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps []store.ReleaseStepRun) (state string, reason *string, stepID *int64, detail *string) {
 	for i, run := range steps {
-		if run.State == StepFailed {
+		if run.State == apigen.ReleaseStepStateFailed.String() {
 			why := FailStep
 			if run.Failure != nil {
 				why = *run.Failure
@@ -116,16 +116,16 @@ func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps
 		switch {
 		case run.Sha != sha:
 			passed = false
-		case run.State == StepSucceeded:
-		case run.State == StepSkipped && (run.Phase == string(dsl.Dependencies) || isOriginCheck(run.Phase, run.Step) || step.Builtin == dsl.BuiltinCheckOutputs || (run.Phase == string(dsl.Build) && slices.Equal(step.CheckOutputs, []string{"cli-tapes"}))):
-		case run.State == StepOwed:
+		case run.State == apigen.ReleaseStepStateSucceeded.String():
+		case run.State == apigen.ReleaseStepStateSkipped.String() && (run.Phase == string(dsl.Dependencies) || isOriginCheck(run.Phase, run.Step) || step.Builtin == dsl.BuiltinCheckOutputs || (run.Phase == string(dsl.Build) && slices.Equal(step.CheckOutputs, []string{"cli-tapes"}))):
+		case run.State == apigen.ReleaseStepStateOwed.String():
 			passed = false
 			if owed == nil {
 				owed = &steps[i]
 			}
 		default:
 			passed = false
-			if run.Phase == string(dsl.Build) && run.State != StepQueued && run.State != StepSkipped {
+			if run.Phase == string(dsl.Build) && run.State != apigen.ReleaseStepStateQueued.String() && run.State != apigen.ReleaseStepStateSkipped.String() {
 				building = true
 			}
 		}
@@ -134,7 +134,7 @@ func verdictOf(w store.ReleaseWorktree, plan []dsl.PlanStep, planned bool, steps
 	case planned && passed && len(plan) > 0:
 		return requests.VerdictGreen, nil, nil, nil
 	case owed != nil && w.State == Ready:
-		why := StepOwed
+		why := apigen.ReleaseStepStateOwed.String()
 		if owed.Failure != nil {
 			why = *owed.Failure
 		}
@@ -168,7 +168,7 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if err != nil {
 		return err
 	}
-	w, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: KindFold, Name: r.FoldBranch})
+	w, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindFold.String(), Name: r.FoldBranch})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (w.WantedSha == nil || r.MergedSha == nil || *w.WantedSha != *r.MergedSha) {
 		return fmt.Errorf("%w: the fold is not checked out yet", ErrNotRerunnable)
 	}
@@ -228,7 +228,7 @@ const ReasonRerun = "a QA rerun found it waiting and never started; it is asked 
 // A worktree in a phase with no live step at all is stuck too.
 func (s *Service) stuck(live []store.ReleaseStepRun) bool {
 	for _, run := range live {
-		if run.StartedAt != nil || run.State != StepQueued && run.State != StepStarting && run.State != StepLeased ||
+		if run.StartedAt != nil || run.State != apigen.ReleaseStepStateQueued.String() && run.State != apigen.ReleaseStepStateStarting.String() && run.State != apigen.ReleaseStepStateLeased.String() ||
 			s.now().Sub(run.UpdatedAt) < stuckAfter {
 			return false
 		}
@@ -244,7 +244,7 @@ func (s *Service) stuck(live []store.ReleaseStepRun) bool {
 // qits-system is left to it: that one is followed from qits-system).
 func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live []store.ReleaseStepRun) error {
 	for _, run := range live {
-		if run.State == StepQueued {
+		if run.State == apigen.ReleaseStepStateQueued.String() {
 			continue
 		}
 		ours := run.WorktreeID == fold.ID
@@ -261,12 +261,12 @@ func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live 
 			}
 		}
 		if ours {
-			if err := s.finish(ctx, run, StepSuperseded, "Superseded: "+ReasonRerun+"."); err != nil {
+			if err := s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), "Superseded: "+ReasonRerun+"."); err != nil {
 				return err
 			}
 			continue
 		}
-		run.State, run.LeaseID, run.GrantedAt = StepStarting, nil, nil
+		run.State, run.LeaseID, run.GrantedAt = apigen.ReleaseStepStateStarting.String(), nil, nil
 		run.Detail = ptr("A QA rerun found its command waiting and never started; it is asked for again.")
 		if err := s.saveStep(ctx, run); err != nil {
 			return err
@@ -380,7 +380,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return stored()
 	}
 	if run.LeaseID == nil {
-		if run.State == StepQueued || run.State == StepStarting {
+		if run.State == apigen.ReleaseStepStateQueued.String() || run.State == apigen.ReleaseStepStateStarting.String() {
 			return LogPage{}, ErrNoLogYet
 		}
 		return stored()
@@ -406,7 +406,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return page, err
 	}
 	switch {
-	case errors.Is(err, system.ErrNoLog) && (run.State == StepLeased || run.State == StepStarting):
+	case errors.Is(err, system.ErrNoLog) && (run.State == apigen.ReleaseStepStateLeased.String() || run.State == apigen.ReleaseStepStateStarting.String()):
 		// Queued or granted at qits-system: no container yet. Not an error.
 		return LogPage{}, ErrNoLogYet
 	case errors.Is(err, system.ErrNoLog):

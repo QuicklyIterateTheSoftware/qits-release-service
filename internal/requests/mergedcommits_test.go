@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -148,7 +149,7 @@ func TestAFoldOfNothingSaysSo(t *testing.T) {
 	v := open(t, s, "main").Request
 	before := readAll(t, s, v.ID)
 	verdict(t, s, v, requests.VerdictGreen, "")
-	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, requests.ApprovalKindRequest, *v.MergedSha, nil, alice); err != nil {
+	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, apigen.ApprovalKindRequest.String(), *v.MergedSha, nil, alice); err != nil {
 		t.Fatal(err)
 	}
 	if got := get(t, s, v.ID); got.State != requests.Finalized {

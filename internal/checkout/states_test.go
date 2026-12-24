@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -74,7 +75,7 @@ func TestAPassReadsTheCommandsStatesAtOnceAndEachOnce(t *testing.T) {
 	}
 	f.untilLong("every fetch runs", func() bool {
 		for _, id := range ids {
-			if !f.stepIs(id, "fetch", checkout.StepRunning)() {
+			if !f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String())() {
 				return false
 			}
 		}

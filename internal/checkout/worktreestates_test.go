@@ -29,9 +29,9 @@ func TestARequestIsReadWhileItsAutomationRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.until("the automation runs", func() bool {
-		return f.worktree(r.ID, checkout.KindAutomation).State == apigen.ReleaseWorktreeDtoStateAutomation
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String()).State == apigen.ReleaseWorktreeDtoStateAutomation
 	})
-	body, err := json.Marshal(f.worktree(r.ID, checkout.KindAutomation))
+	body, err := json.Marshal(f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String()))
 	if err != nil {
 		t.Fatal(err)
 	}

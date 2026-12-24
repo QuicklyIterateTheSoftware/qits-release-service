@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -63,7 +64,7 @@ func growsAfterShrink(asks []int) int {
 // no fold worktree, or no such step, yet.
 func (f *fixture) foldStep(id, name string) (checkout.StepView, bool) {
 	for _, w := range f.view(id).Worktrees {
-		if w.Kind.String() == checkout.KindFold {
+		if w.Kind.String() == apigen.ReleaseWorktreeKindFold.String() {
 			for _, s := range f.steps(id) {
 				if s.WorktreeID == w.ID && s.Step == name {
 					return s, true
@@ -79,7 +80,7 @@ func (f *fixture) foldStep(id, name string) (checkout.StepView, bool) {
 // it." ("" when there is none).
 func (f *fixture) leasedUnsaid(id string) string {
 	for _, s := range f.steps(id) {
-		if s.State.String() == checkout.StepLeased && detail(s.Detail) == "" {
+		if s.State.String() == apigen.ReleaseStepStateLeased.String() && detail(s.Detail) == "" {
 			return s.Step
 		}
 	}
@@ -141,7 +142,7 @@ func TestThePreparerKeepsItsMemoryBetweenCommandsOnAFreeTarget(t *testing.T) {
 // target, down to what still runs.
 func TestKeptMemoryGoesBackOnTheNextPassOnceAnAskWaits(t *testing.T) {
 	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
-	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.until("the fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	// fetch declares 1 MB, and runs under the 1000 the step before it held.
 	c := requestContainers(tgt)[0]
 	if c.RequestedMB != 1000 || c.GrantedMB != 1000 {
@@ -177,12 +178,12 @@ func TestAFinishedCommandGivesItsMemoryBackWhileAnotherRequestWaits(t *testing.T
 		"  - name: a\n    memory: 2000\n    timeout: 60\n    script: 'while [ ! -f /workspace/go ]; do sleep 0.05; done'\n"+
 		"  - name: b\n    memory: 100\n    timeout: 60\n    script: 'while [ ! -f /workspace/go2 ]; do sleep 0.05; done'\n")
 	first, _ := f.folded()
-	f.until("a runs in the first request", f.stepIs(first.ID, "a", checkout.StepRunning))
+	f.until("a runs in the first request", f.stepIs(first.ID, "a", apigen.ReleaseStepStateRunning.String()))
 	tgt.Capacity = 3000
 	second, _ := f.folded()
 	f.untilLong("a of the second request waits for memory", func() bool {
 		s, ok := f.foldStep(second.ID, "a")
-		return ok && s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "MB of release memory")
+		return ok && s.State.String() == apigen.ReleaseStepStateLeased.String() && strings.Contains(detail(s.Detail), "MB of release memory")
 	})
 	firstKey, secondKey := f.view(first.ID).Volume.WorkKey, f.view(second.ID).Volume.WorkKey
 	touch := func(key, name string) {
@@ -191,11 +192,11 @@ func TestAFinishedCommandGivesItsMemoryBackWhileAnotherRequestWaits(t *testing.T
 		}
 	}
 	touch(firstKey, "go")
-	f.until("b runs in the first request", f.stepIs(first.ID, "b", checkout.StepRunning))
+	f.until("b runs in the first request", f.stepIs(first.ID, "b", apigen.ReleaseStepStateRunning.String()))
 	if c := containerOfKey(t, tgt, firstKey); c.RequestedMB != 100 {
 		t.Fatalf("the first request kept its memory while the second waited: %+v", c)
 	}
-	f.until("a runs in the second request", f.stepIs(second.ID, "a", checkout.StepRunning))
+	f.until("a runs in the second request", f.stepIs(second.ID, "a", apigen.ReleaseStepStateRunning.String()))
 	touch(firstKey, "go2")
 	touch(secondKey, "go")
 	touch(secondKey, "go2")
@@ -367,11 +368,11 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	g.mu.Lock()
 	g.hold = ""
 	g.mu.Unlock()
-	f.until("the build is asked for", f.stepIs(r.ID, "build", checkout.StepLeased))
+	f.until("the build is asked for", f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String()))
 	for range 5 {
 		f.pass()
 	}
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased ||
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.State.String() != apigen.ReleaseStepStateLeased.String() ||
 		!strings.Contains(detail(s.Detail), "1000 MB of release memory") {
 		t.Fatalf("the build did not wait for the shrink to be applied: %+v", s)
 	}
@@ -460,7 +461,7 @@ func TestAStepStartsUnderALimitItsRunnerKeepsAndABiggerOneWaitsForItsGrowth(t *t
 // memory for good. Its command asks again from what runs.
 func TestAContainerWaitingToGrowGivesBackWhatItKeepsOnceAnotherAskWaits(t *testing.T) {
 	f, tgt, id := pipelinedAfter(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
-	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.until("the fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	ctr := requestContainers(tgt)[0]
 	if ctr.GrantedMB != 1000 {
 		t.Fatalf("the container did not keep its memory: %+v", ctr)
@@ -471,7 +472,7 @@ func TestAContainerWaitingToGrowGivesBackWhatItKeepsOnceAnotherAskWaits(t *testi
 	spec := tgt.Specs()[0]
 	other := system.StepLease{OwnerRef: "step-999999-1", WorkKey: spec.WorkKey, ProjectID: spec.ProjectID,
 		Image: spec.Image, User: spec.User, Env: map[string]string{"QITS_RELEASE_STEP": "true"}, MemoryMB: 1500,
-		Place: checkout.PlaceContainer, TimeoutSeconds: 60}
+		Place: apigen.ReleaseStepPlaceContainer.String(), TimeoutSeconds: 60}
 	if l, err := checkout.Pipeline(f.s).StartStep(f.ctx, other); err != nil || l.State != system.Queued {
 		t.Fatalf("%+v %v", l, err)
 	}

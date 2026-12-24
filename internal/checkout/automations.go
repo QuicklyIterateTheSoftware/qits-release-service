@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -40,7 +41,7 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 	if !slices.Contains(requests.GateStates, r.State) {
 		return 0, fmt.Errorf("%s is %s; an automation runs on a landed fold", r.QualifiedID, r.State)
 	}
-	w, err := s.worktree(ctx, r.ID, KindAutomation, kind, dsl.AutomationWorktree(kind), r.FoldBranch)
+	w, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindAutomation.String(), kind, dsl.AutomationWorktree(kind), r.FoldBranch)
 	if err != nil {
 		return 0, err
 	}
@@ -64,7 +65,7 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 
 // Stop ends the live steps of the kind's worktree.
 func (s *Service) Stop(ctx context.Context, requestID, kind string) error {
-	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindAutomation, Name: kind})
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindAutomation.String(), Name: kind})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -81,7 +82,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 	if err != nil {
 		return automations.Outcome{}, err
 	}
-	w, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: KindAutomation, Name: kind})
+	w, err := q.GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindAutomation.String(), Name: kind})
 	if err != nil {
 		return automations.Outcome{}, err
 	}
@@ -110,7 +111,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 	var out automations.Outcome
 	for _, run := range runs {
 		switch run.State {
-		case StepFailed, StepSuperseded, StepOwed:
+		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String(), apigen.ReleaseStepStateOwed.String():
 			f := &automations.Failure{Step: run.Phase + "/" + run.Step, Excerpt: lastLines(text(run.LogTail), 20)}
 			if f.Excerpt == "" {
 				f.Excerpt = text(run.Detail)
@@ -122,7 +123,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 			if run.Failure != nil && *run.Failure == FailMemory {
 				f.Reason = FailMemory
 			}
-			if run.State == StepOwed && run.Failure != nil && *run.Failure == FailBuildkit {
+			if run.State == apigen.ReleaseStepStateOwed.String() && run.Failure != nil && *run.Failure == FailBuildkit {
 				// Owed a builder, not failed: the step never ran (qits-3750).
 				f.Reason = automations.OwedBuildkit
 			}
@@ -130,7 +131,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 				f.Image = step.Image
 			}
 			return automations.Outcome{Done: true, Failure: f}, nil
-		case StepSucceeded, StepSkipped:
+		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateSkipped.String():
 			if run.Phase == string(dsl.Automation) && run.Owner == string(dsl.OwnerPlatform) {
 				if _, publish := automations.KindOfStep(run.Step); publish {
 					if sum, ok := automations.ParseSummary(text(run.LogTail)); ok {

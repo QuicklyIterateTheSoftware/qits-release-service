@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -94,12 +95,12 @@ var (
 // parityEntry is an entry with its introduction; an empty reason leaves it
 // unmatched.
 func parityEntry(provider, operation, madeBy, lackedBy, reason, sha, subject, ticket string) parity.Entry {
-	e := parity.Entry{Provider: provider, OperationID: operation, MadeBy: madeBy, LackedBy: lackedBy, Status: parity.Unmatched,
+	e := parity.Entry{Provider: provider, OperationID: operation, MadeBy: madeBy, LackedBy: lackedBy, Status: apigen.ParityStatusUnmatched.String(),
 		Reason: reason, Pact: parity.PactPath(madeBy, provider),
 		Introduction: &parity.Introduction{Sha: sha, ShortSha: sha[:9], Subject: subject, Author: "A Person",
 			Date: "2026-12-01T10:00:00Z", Tickets: []string{ticket}}}
 	if reason != "" {
-		e.Status = parity.Ignored
+		e.Status = apigen.ParityStatusIgnored.String()
 	}
 	return e
 }
@@ -189,7 +190,7 @@ func (s *states) parityProject() {
 
 	s.exec(`insert into release_parity_action (project_id, provider, operation_id, made_by, kind, state, ticket, actor, created_at, updated_at)
 		values ($1, $2, $3, $4, $5, 'done', $6, $7, $8, $8)`,
-		projectID, entryMemory.Provider, entryMemory.OperationID, entryMemory.MadeBy, requests.ParityAdd, filedTicket, person, minutes(30))
+		projectID, entryMemory.Provider, entryMemory.OperationID, entryMemory.MadeBy, apigen.ParityActionDtoKindAdd.String(), filedTicket, person, minutes(30))
 }
 
 // releasedAt stores the real release of a request, tagged at tagged and

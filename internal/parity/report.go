@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 // The parity report (qits-3721): what the check compares, written down
@@ -26,12 +28,6 @@ const ReportPrefix = "qits-release-parity: "
 
 // ReportKind is the kind release_request_report stores the report under.
 const ReportKind = "parity"
-
-// The statuses of an entry.
-const (
-	Unmatched = "unmatched"
-	Ignored   = "ignored"
-)
 
 // Report is one fold's parity, as its step read it.
 type Report struct {
@@ -127,7 +123,7 @@ func (e Entry) Key() string { return e.Provider + " " + e.OperationID + " " + e.
 func (r Report) Unmatched() int {
 	n := 0
 	for _, e := range r.Entries {
-		if e.Status == Unmatched {
+		if e.Status == apigen.ParityStatusUnmatched.String() {
 			n++
 		}
 	}
@@ -172,9 +168,9 @@ func entriesOf(xMakes map[string][]string, x string, yMakes map[string][]string,
 			if contains(yMakes[provider], op) {
 				continue
 			}
-			e := Entry{Provider: provider, OperationID: op, MadeBy: x, LackedBy: y, Status: Unmatched, Pact: PactPath(x, provider)}
+			e := Entry{Provider: provider, OperationID: op, MadeBy: x, LackedBy: y, Status: apigen.ParityStatusUnmatched.String(), Pact: PactPath(x, provider)}
 			if reason, ok := yDeclares.reason(provider, op); ok {
-				e.Status, e.Reason = Ignored, reason
+				e.Status, e.Reason = apigen.ParityStatusIgnored.String(), reason
 			}
 			out = append(out, e)
 		}
@@ -254,7 +250,7 @@ func ParseReport(log string) (Report, bool) {
 			continue
 		}
 		var e Entry
-		if !strict(raw, &e) || e.Provider == "" || e.OperationID == "" || (e.Status != Unmatched && e.Status != Ignored) {
+		if !strict(raw, &e) || e.Provider == "" || e.OperationID == "" || (e.Status != apigen.ParityStatusUnmatched.String() && e.Status != apigen.ParityStatusIgnored.String()) {
 			return Report{}, false
 		}
 		r.Entries = append(r.Entries, e)

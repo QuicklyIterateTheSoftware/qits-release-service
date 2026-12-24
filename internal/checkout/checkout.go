@@ -56,21 +56,6 @@ type Githost interface {
 	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
 }
 
-// The volume states.
-const (
-	VolumeCommissioning = "COMMISSIONING"
-	VolumeHeld          = "HELD"
-	VolumeReleasing     = "RELEASING"
-	VolumeReleased      = "RELEASED"
-)
-
-// The worktree kinds.
-const (
-	KindFold       = "FOLD"
-	KindSource     = "SOURCE"
-	KindAutomation = "AUTOMATION"
-)
-
 // The worktree states, by the document's enum: one it lacks does not compile
 // (qits-5146).
 var (
@@ -91,20 +76,6 @@ var (
 	// Lent: the fold's directory is its release's (qits-4251). The worktree
 	// is done and keeps its commit until a new fold takes it back.
 	Lent = apigen.ReleaseWorktreeDtoStateLent.String()
-)
-
-// The step run states.
-const (
-	StepQueued     = "QUEUED"
-	StepStarting   = "STARTING"
-	StepLeased     = "LEASED"
-	StepRunning    = "RUNNING"
-	StepEnding     = "ENDING"
-	StepSucceeded  = "SUCCEEDED"
-	StepFailed     = "FAILED"
-	StepSkipped    = "SKIPPED"
-	StepSuperseded = "SUPERSEDED"
-	StepOwed       = "OWED"
 )
 
 // Defaults of the Service.
@@ -515,7 +486,7 @@ func (s *Service) volumes(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := s.setVolume(ctx, v, VolumeReleasing, nil, 0, s.now()); err != nil {
+		if err := s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), nil, 0, s.now()); err != nil {
 			if err := failed.add(ctx, "volume "+v.WorkKey, err); err != nil {
 				return err
 			}
@@ -533,7 +504,7 @@ func (s *Service) volumes(ctx context.Context) error {
 	// (qits-4378).
 	ranks := map[string]int{}
 	for _, v := range due {
-		if v.State == VolumeCommissioning {
+		if v.State == apigen.ReleaseVolumeStateCommissioning.String() {
 			if ranks[v.RequestID], err = s.rank(ctx, v.RequestID); err != nil {
 				return err
 			}
@@ -552,7 +523,7 @@ func (s *Service) volumes(ctx context.Context) error {
 	var waits [][]string
 	for _, v := range due {
 		switch v.State {
-		case VolumeCommissioning:
+		case apigen.ReleaseVolumeStateCommissioning.String():
 			if v.MoveTo == nil && waitsBehind(waits, nil) {
 				// Every release target is already busy this pass: record that
 				// this queued request is waiting for a place too (qits-4151).
@@ -573,7 +544,7 @@ func (s *Service) volumes(ctx context.Context) error {
 				requires, _ := s.requiresOf(ctx, v.RequestID)
 				waits = append(waits, requires)
 			}
-		case VolumeReleasing:
+		case apigen.ReleaseVolumeStateReleasing.String():
 			err = s.release(ctx, v)
 		}
 		if err != nil {
@@ -669,7 +640,7 @@ func (s *Service) requiresOf(ctx context.Context, requestID string) ([]string, e
 func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]string) (busy bool, err error) {
 	if !workKeyRule.MatchString(v.WorkKey) {
 		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
 	// A volume held before goes first (holdAnew, qits-3956).
 	if done, err := s.purgeOld(ctx, &v); err != nil || !done {
@@ -681,7 +652,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 	requires, err := s.requiresOf(ctx, v.RequestID)
 	if err != nil {
 		detail := clip("Waiting to read what .config/qits/release.yml requires; it is read again once the githost answers: " + err.Error())
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	to, full := text(v.MoveTo), false
 	if v.MoveTo == nil {
@@ -712,7 +683,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now())
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts, s.now())
 	}
 	if errors.Is(err, system.ErrCapabilityUnavailable) {
 		// Not a failure either: no connected target reports what the
@@ -724,7 +695,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 			return false, qerr
 		}
 		detail := clip(capabilityWait(err))
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now().Add(retryAfter))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now().Add(retryAfter))
 	}
 	if v.MoveTo != nil && system.Unavailable(err) && s.moveWaits(ctx, v) {
 		// qits-4373: the node is full, or its CPUs are busy, just now.
@@ -732,7 +703,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 			return false, qerr
 		}
 		detail := clip("The node the request moves to takes no more requests just now; it is asked again: " + err.Error())
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(purgeRetry))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts, s.now().Add(purgeRetry))
 	}
 	if v.MoveTo != nil && (system.Unavailable(err) || system.NoTarget(err)) {
 		// qits-3964: the node it moves to went away, or (qits-4022) holds
@@ -745,7 +716,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now())
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts, s.now())
 	}
 	if errors.Is(err, system.ErrTargetsBusy) {
 		// Not a failure: the request waits its turn, unprovisioned, and is
@@ -756,19 +727,19 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 			return true, qerr
 		}
 		detail := clip(targetsBusy(requires))
-		return true, s.setVolume(ctx, v, VolumeCommissioning, &detail, 0, s.now())
+		return true, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now())
 	}
 	if errors.Is(err, system.ErrUnnamed) {
 		// Held, but not known where (qits-4940): the hold is asked again and
 		// answers this same volume, and no step runs before.
 		s.log().Warn("a request's volume is held on a target qits-system did not name", "workKey", v.WorkKey, "error", err)
 		detail := clip("The volume is held, but its node is not known yet: " + err.Error())
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	if err != nil {
 		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
-		return false, s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName = &held.TargetID, &held.VolumeName
 	if v.MoveTo != nil {
@@ -791,7 +762,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 	if err := s.volumeQueueWait(ctx, v.RequestID, false); err != nil {
 		return false, err
 	}
-	return false, s.setVolume(ctx, v, VolumeHeld, nil, 0, s.now())
+	return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateHeld.String(), nil, 0, s.now())
 }
 
 // moveWaits says whether v goes on asking for the node it moves to, which
@@ -853,17 +824,17 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	}
 	if len(live) > 0 {
 		detail := "Waiting for the request's steps to end before the volume goes."
-		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts, s.now().Add(retryAfter))
+		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts, s.now().Add(retryAfter))
 	}
 	if s.pipe != nil {
 		if err := s.pipe.endRequest(ctx, v.RequestID); err != nil {
 			detail := clip("The request's container could not be ended; it is ended again: " + err.Error())
-			return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+			return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
 	if !s.endVolumeLeases(ctx, v.WorkKey) {
 		detail := "Waiting to end the request's leases before the volume goes; they are ended again."
-		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
 		detail := clip("qits-system did not let the volume go; it is asked again: " + err.Error())
@@ -880,10 +851,10 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 			// Its container still stops, as after almost every request.
 			s.log().Info("a request's volume is still in use; it is asked again", "workKey", v.WorkKey, "why", err.Error())
 		}
-		return s.setVolume(ctx, v, VolumeReleasing, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	s.forgetPins(v.RequestID)
-	return s.setVolume(ctx, v, VolumeReleased, nil, 0, s.now())
+	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleased.String(), nil, 0, s.now())
 }
 
 // setVolume stores the volume's state and announces a change.

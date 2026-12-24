@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -487,7 +488,7 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 		t.Fatal(err)
 	}
 	again := f.testStep(f.readyRequest())
-	if again.State.String() != checkout.StepSucceeded || again.Attempt != 2 || again.MemoryMb == nil || *again.MemoryMb != 6000 {
+	if again.State.String() != apigen.ReleaseStepStateSucceeded.String() || again.Attempt != 2 || again.MemoryMb == nil || *again.MemoryMb != 6000 {
 		t.Fatalf("the step out of heap runs once more at 6000 MB: %+v", again)
 	}
 	raised := f.testStep(f.readyRequest())
@@ -502,7 +503,7 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 		t.Fatal(err)
 	}
 	child := f.testStep(f.readyRequest())
-	if child.State.String() != checkout.StepSucceeded || child.Attempt != 2 || child.MemoryMb == nil || *child.MemoryMb != 6000 {
+	if child.State.String() != apigen.ReleaseStepStateSucceeded.String() || child.Attempt != 2 || child.MemoryMb == nil || *child.MemoryMb != 6000 {
 		t.Fatalf("the step whose child was killed runs once more at 6000 MB: %+v", child)
 	}
 
@@ -513,7 +514,7 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State.String() == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				return true
 			}
 		}
@@ -545,7 +546,7 @@ func (f *fixture) readyRequest() string {
 	r, _ := f.folded()
 	f.untilLong("the request is ready", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.State.String() == checkout.StepFailed {
+			if s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				f.t.Fatalf("%s failed: %s", s.Step, detail(s.Detail))
 			}
 		}
@@ -578,7 +579,7 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 		t.Fatal(err)
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
+	if killed.State.String() != apigen.ReleaseStepStateSucceeded.String() || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
 		t.Fatalf("the killed step runs once more at 6000 MB: %+v", killed)
 	}
 	raised := f.testStep(f.readyRequest())
@@ -618,7 +619,7 @@ func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
 		}
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 12000 {
+	if killed.State.String() != apigen.ReleaseStepStateSucceeded.String() || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 12000 {
 		t.Fatalf("the killed step runs once more at 12000 MB: %+v", killed)
 	}
 	var raises int
@@ -682,7 +683,7 @@ func TestALimitBoundStepProbesAndHoldsWhatItsProbeShowed(t *testing.T) {
 		t.Fatalf("the first run asks its declared 6000 MB: %v", s.MemoryMb)
 	}
 	probe := f.testStep(f.readyRequest())
-	if probe.State.String() != checkout.StepSucceeded || probe.Attempt != 1 || probe.MemoryMb == nil || *probe.MemoryMb != 4800 {
+	if probe.State.String() != apigen.ReleaseStepStateSucceeded.String() || probe.Attempt != 1 || probe.MemoryMb == nil || *probe.MemoryMb != 4800 {
 		t.Fatalf("a peak of 6000 MB under 6000 MB probes at 4800 MB: %+v", probe)
 	}
 	if n := f.probeRows(4800, false); n != 1 {
@@ -706,7 +707,7 @@ func TestAProbeKilledForItsMemoryRunsAgainAtItsDeclaredFigure(t *testing.T) {
 		t.Fatal(err)
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
+	if killed.State.String() != apigen.ReleaseStepStateSucceeded.String() || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
 		t.Fatalf("the probe killed at 4800 MB runs once more at 6000 MB: %+v", killed)
 	}
 	if n := f.probeRows(4800, true); n != 1 {
@@ -751,7 +752,7 @@ func TestARunThatFailedTeachesNothing(t *testing.T) {
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State.String() == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				return true
 			}
 		}
@@ -777,11 +778,11 @@ func TestAnOwnImageBuildAsksWhatItLearned(t *testing.T) {
 	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
 	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
 	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
-	first := f.step(f.readyRequest(), checkout.KindFold, "build image")
+	first := f.step(f.readyRequest(), apigen.ReleaseWorktreeKindFold.String(), "build image")
 	if first.MemoryMb == nil || *first.MemoryMb != 4000 {
 		t.Fatalf("its first build asks its declared 4000 MB: %v", first.MemoryMb)
 	}
-	second := f.step(f.readyRequest(), checkout.KindFold, "build image")
+	second := f.step(f.readyRequest(), apigen.ReleaseWorktreeKindFold.String(), "build image")
 	if second.MemoryMb == nil || *second.MemoryMb != 896 {
 		t.Fatalf("after a 600 MB build it asks 896 MB: %v", second.MemoryMb)
 	}

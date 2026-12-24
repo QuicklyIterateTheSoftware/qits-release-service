@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -20,7 +21,7 @@ const KeptNote = "Kept: prepared at fold "
 
 // keptRun says whether run was kept from the release's fold.
 func keptRun(run store.ReleaseStepRun) bool {
-	return run.State == StepSkipped && strings.HasPrefix(text(run.Detail), KeptNote)
+	return run.State == apigen.ReleaseStepStateSkipped.String() && strings.HasPrefix(text(run.Detail), KeptNote)
 }
 
 // keptOnRelease says whether a release in its fold's worktree may keep step
@@ -101,7 +102,7 @@ func (s *Service) keptFromFold(ctx context.Context, r store.ReleaseRequest, w st
 		}
 		// A SKIPPED step of a fold whose build is green was an origin check
 		// or a CLI fetch another worktree of the request passed.
-		if run.State != StepSucceeded && run.State != StepSkipped || done.Before(*since) {
+		if run.State != apigen.ReleaseStepStateSucceeded.String() && run.State != apigen.ReleaseStepStateSkipped.String() || done.Before(*since) {
 			continue
 		}
 		in := ""

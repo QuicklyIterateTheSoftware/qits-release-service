@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -68,11 +69,11 @@ func (f *tokenFixture) fetched() {
 	f.t.Helper()
 	f.open()
 	f.until("the checkout ends", func() bool {
-		s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-		return s.State.String() == checkout.StepSucceeded || s.State.String() == checkout.StepFailed
+		s := f.step(f.id, apigen.ReleaseWorktreeKindFold.String(), dsl.CheckoutStepName)
+		return s.State.String() == apigen.ReleaseStepStateSucceeded.String() || s.State.String() == apigen.ReleaseStepStateFailed.String()
 	})
-	s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-	if s.State.String() != checkout.StepSucceeded || s.Attempt != 1 {
+	s := f.step(f.id, apigen.ReleaseWorktreeKindFold.String(), dsl.CheckoutStepName)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || s.Attempt != 1 {
 		f.t.Fatalf("the checkout is %s after %d attempts: %s", s.State, s.Attempt, detail(s.Detail))
 	}
 	f.ranIn(f.id, dsl.CheckoutStepName)
@@ -146,11 +147,11 @@ func TestTwoProcessesHoldOneStep(t *testing.T) {
 		t.Run(first+" starts it", func(t *testing.T) {
 			f := newTokenFixture(t)
 			f.starved.Store(true)
-			f.until("the old process holds it", f.checkoutIs(checkout.StepLeased))
+			f.until("the old process holds it", f.checkoutIs(apigen.ReleaseStepStateLeased.String()))
 			old := f.s
 			f.restart()
-			f.until("the new process asks anew", f.checkoutIs(checkout.StepStarting))
-			f.until("the new process holds it", f.checkoutIs(checkout.StepLeased))
+			f.until("the new process asks anew", f.checkoutIs(apigen.ReleaseStepStateStarting.String()))
+			f.until("the new process holds it", f.checkoutIs(apigen.ReleaseStepStateLeased.String()))
 			fresh := f.s
 			f.starved.Store(false)
 			turns := []*checkout.Service{old, fresh}
@@ -173,7 +174,7 @@ func TestTwoProcessesHoldOneStep(t *testing.T) {
 func TestAProcessThatLostItsLockStartsNoReplacedToken(t *testing.T) {
 	f := newTokenFixture(t)
 	f.starved.Store(true)
-	f.until("the checkout is held", f.checkoutIs(checkout.StepLeased))
+	f.until("the checkout is held", f.checkoutIs(apigen.ReleaseStepStateLeased.String()))
 	old := f.s
 	// A pool of its own: a second process.
 	pool, err := db.Open(f.ctx, old.DB.Config())
@@ -231,8 +232,8 @@ func TestATokenStaysWhileItIsUnknownWhetherItsCommandRuns(t *testing.T) {
 	before := f.creds.liveCount()
 	f.broken.breakNext("State", 1)
 	f.pass()
-	s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-	if s.State.String() != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") || f.creds.liveCount() != before || len(f.creds.deleted) != 0 {
+	s := f.step(f.id, apigen.ReleaseWorktreeKindFold.String(), dsl.CheckoutStepName)
+	if s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "asked again") || f.creds.liveCount() != before || len(f.creds.deleted) != 0 {
 		t.Fatalf("%s %s, %d tokens, deleted %v", s.State, detail(s.Detail), f.creds.liveCount(), f.creds.deleted)
 	}
 	f.fetched()
@@ -251,7 +252,7 @@ func TestASupersededAskThatWasCutOffStopsItsCommand(t *testing.T) {
 	f.hooks(nil, nil, nil)
 	f.restart()
 	f.setState(f.id, "WITHDRAWN", nil)
-	f.until("the step is superseded", f.checkoutIs(checkout.StepSuperseded))
+	f.until("the step is superseded", f.checkoutIs(apigen.ReleaseStepStateSuperseded.String()))
 	ran := f.tgt.Ran()
 	st, err := f.tgt.State(f.ctx, ran[0].ContainerID, ran[0].ExecID)
 	if err != nil || st.State == target.ExecRunning {

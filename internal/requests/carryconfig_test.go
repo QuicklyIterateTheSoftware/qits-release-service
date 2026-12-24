@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -41,7 +42,7 @@ func green(t *testing.T, s *requests.Service, v requests.View) requests.View {
 
 func approveRequest(t *testing.T, s *requests.Service, v requests.View) requests.View {
 	t.Helper()
-	v, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, requests.ApprovalKindRequest, *v.MergedSha, nil, alice)
+	v, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, apigen.ApprovalKindRequest.String(), *v.MergedSha, nil, alice)
 	if err != nil || v.State != requests.Ready {
 		t.Fatalf("%v %s %q", err, v.State, text(v.Detail))
 	}

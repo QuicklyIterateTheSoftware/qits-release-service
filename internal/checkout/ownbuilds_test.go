@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -251,7 +252,7 @@ func TestAContainerWithoutABuilderSendsItsBuildsToTheSharedBuilder(t *testing.T)
 	if l.ImageBuild == nil || l.ImageBuild.Dockerfile != "Dockerfile" || l.MemoryMB != 4000 {
 		t.Fatalf("%+v", l)
 	}
-	s := f.step(r.ID, checkout.KindFold, "build image")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image")
 	id := f.sys.order[len(f.sys.order)-1]
 	f.sys.set(id, system.Exited, code(0), false)
 	f.until("build daemon takes the shared builder", func() bool { return len(f.imageLeases()) == 2 })

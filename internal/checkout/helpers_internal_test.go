@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -40,7 +41,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	w := store.ReleaseWorktree{Branch: "main", Path: "/workspace/fold"}
 	run := store.ReleaseStepRun{Sha: strings.Repeat("a", 40)}
 	step := dsl.PlanStep{Image: dsl.ImagePrefix + "go"}
-	l, err := s.lease(r, v, w, run, step, "o", PlaceContainer)
+	l, err := s.lease(r, v, w, run, step, "o", apigen.ReleaseStepPlaceContainer.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 		t.Fatalf("a project id that is no UUID reached the step: %v %q", l.Env, l.Repository)
 	}
 	uuid := store.ReleaseRequest{ProjectID: "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e", ProjectSlug: &slug, RepoName: &name}
-	if l, err := s.lease(uuid, v, w, run, step, "o", PlaceContainer); err != nil || l.Env["QITS_CI_PROJECT_ID"] != uuid.ProjectID {
+	if l, err := s.lease(uuid, v, w, run, step, "o", apigen.ReleaseStepPlaceContainer.String()); err != nil || l.Env["QITS_CI_PROJECT_ID"] != uuid.ProjectID {
 		t.Fatalf("%v %v", err, l.Env)
 	}
 	bad := "$(touch x)"
@@ -78,7 +79,7 @@ func TestLeaseRefusesHostileValues(t *testing.T) {
 	} {
 		r2, v2, w2, run2, step2 := r, v, w, run, step
 		change(&r2, &v2, &w2, &run2, &step2)
-		if _, err := s.lease(r2, v2, w2, run2, step2, "o", PlaceContainer); err == nil {
+		if _, err := s.lease(r2, v2, w2, run2, step2, "o", apigen.ReleaseStepPlaceContainer.String()); err == nil {
 			t.Errorf("%s: a hostile value was taken", what)
 		}
 	}
@@ -104,7 +105,7 @@ func TestTheConfinementSettingReachesTheCheckoutSteps(t *testing.T) {
 	} {
 		c.step.Image = dsl.ImagePrefix + "go"
 		s := &Service{Platform: NewPlatform("example.test"), GitUnconfined: c.off}
-		l, err := s.lease(r, v, w, run, c.step, "o", PlacePreparer)
+		l, err := s.lease(r, v, w, run, c.step, "o", apigen.ReleaseStepPlacePreparer.String())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,41 +159,41 @@ func TestPlaceOf(t *testing.T) {
 		step dsl.PlanStep
 		want string
 	}{
-		{dsl.PlanStep{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.DeployedPactsStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "run openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Checkout, Name: "c", Owner: dsl.OwnerRepository}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "b", Owner: dsl.OwnerArchetype}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: "p", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: "stage artifacts", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Checkout, Name: "checkout", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "publish openapi", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: dsl.DeployedPactsStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "run openapi", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "go modules", Owner: dsl.OwnerArchetype}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "npm packages", Owner: dsl.OwnerArchetype}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "d", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Checkout, Name: "c", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "b", Owner: dsl.OwnerArchetype}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: "p", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: "stage artifacts", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
 		// qits-4249: the publish steps that hold a credential.
-		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.SignApkStep, Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.SignApkStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
 		// qits-4252: the build's checks, by phase, name and owner alone;
 		// the reports stay (qits-4365).
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerPlatform}, PlacePreparer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerArchetype}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "check pact parity", Owner: dsl.OwnerRepository}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Automation, Name: "check pact parity", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check openapi", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "check golden-master coverage", Owner: dsl.OwnerPlatform}, PlaceContainer},
-		{dsl.PlanStep{Phase: dsl.Build, Name: "submit reports", Owner: dsl.OwnerPlatform}, PlaceContainer},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check pact parity", Owner: dsl.OwnerArchetype}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Dependencies, Name: "check pact parity", Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Automation, Name: "check pact parity", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check openapi", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "check golden-master coverage", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.PlanStep{Phase: dsl.Build, Name: "submit reports", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
 	} {
 		if got := placeOf(c.step); got != c.want {
 			t.Errorf("%s/%s by %s: %s, want %s", c.step.Phase, c.step.Name, c.step.Owner, got, c.want)
 		}
 		// A credentialed step is never planned anywhere else (places.of).
-		if credentialed(c.step) && c.want != PlacePreparer {
+		if credentialed(c.step) && c.want != apigen.ReleaseStepPlacePreparer.String() {
 			t.Errorf("%s/%s holds a credential and is planned in the %s", c.step.Phase, c.step.Name, c.want)
 		}
 	}
@@ -202,7 +203,7 @@ func TestPlaceOf(t *testing.T) {
 // today (qits-4252), but for a step that is handed a platform credential,
 // which runs in the preparer, and one of no job, in the container.
 func TestAStoredStepRunsWhereItsJobSays(t *testing.T) {
-	at := places{1: PlacePreparer, 2: PlaceContainer}
+	at := places{1: apigen.ReleaseStepPlacePreparer.String(), 2: apigen.ReleaseStepPlaceContainer.String()}
 	in, out := ptr(int64(1)), ptr(int64(2))
 	for _, c := range []struct {
 		phase dsl.Phase
@@ -211,26 +212,26 @@ func TestAStoredStepRunsWhereItsJobSays(t *testing.T) {
 		job   *int64
 		want  string
 	}{
-		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, in, PlacePreparer},
-		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, out, PlaceContainer},
-		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, out, PlaceContainer},
-		{dsl.Dependencies, "go modules", dsl.OwnerArchetype, in, PlacePreparer},
-		{dsl.Build, "b", dsl.OwnerRepository, nil, PlaceContainer},
-		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, nil, PlaceContainer},
+		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, in, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Build, dsl.PactParityStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, out, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.Dependencies, "go modules", dsl.OwnerArchetype, in, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Build, "b", dsl.OwnerRepository, nil, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.Checkout, migrationCheck, dsl.OwnerPlatform, nil, apigen.ReleaseStepPlaceContainer.String()},
 		// With a token or the key.
-		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Checkout, dsl.ReleaseMoveStepName, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, nil, PlacePreparer},
-		{dsl.Checkout, dsl.SubmoduleStepPrefix + "web", dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Checkout, automations.ReleaseCommitStepName, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Dependencies, dsl.DeployedPactsStep, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Automation, "publish openapi", dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Publish, dsl.FetchBaselinesStep, dsl.OwnerPlatform, out, PlacePreparer},
-		{dsl.Publish, dsl.SignApkStep, dsl.OwnerPlatform, out, PlacePreparer},
+		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Checkout, dsl.ReleaseMoveStepName, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Checkout, dsl.CheckoutStepName, dsl.OwnerPlatform, nil, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Checkout, dsl.SubmoduleStepPrefix + "web", dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Checkout, automations.ReleaseCommitStepName, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Dependencies, dsl.DeployedPactsStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Automation, "publish openapi", dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Publish, dsl.FetchBaselinesStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
+		{dsl.Publish, dsl.SignApkStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
 		// A repository's step of the same name is handed none.
-		{dsl.Publish, dsl.SignApkStep, dsl.OwnerRepository, out, PlaceContainer},
-		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerRepository, out, PlaceContainer},
+		{dsl.Publish, dsl.SignApkStep, dsl.OwnerRepository, out, apigen.ReleaseStepPlaceContainer.String()},
+		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerRepository, out, apigen.ReleaseStepPlaceContainer.String()},
 	} {
 		run := store.ReleaseStepRun{Phase: string(c.phase), Step: c.name, Owner: string(c.owner), JobID: c.job}
 		if got := at.of(run); got != c.want {
@@ -297,14 +298,14 @@ func TestCredentialInContainerRefusesARegistryOrGitToken(t *testing.T) {
 		l    system.StepLease
 		want bool
 	}{
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, RegistryAuthEnv: "{}"}}, true},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, GitTokenEnv: "t"}}, true},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, "QITS_TOKEN": "t"}}, true},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", RegistryAuthEnv: "{}"}}, true},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", GitTokenEnv: ""}}, true},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, ownWorktree: "fold"}}, false},
-		{system.StepLease{Place: PlacePreparer, Env: map[string]string{"QITS_TOKEN": "t", "QITS_TOKEN_SUBJECT": "s"}, SecretFiles: true}, false},
-		{system.StepLease{Place: PlaceContainer, Env: map[string]string{"QITS_RELEASE_STEP": "echo", "QITS_WORKTREE": "/workspace/fold"}}, false},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, RegistryAuthEnv: "{}"}}, true},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, GitTokenEnv: "t"}}, true},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, "QITS_TOKEN": "t"}}, true},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": "echo", RegistryAuthEnv: "{}"}}, true},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": "echo", GitTokenEnv: ""}}, true},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": OwnBuildScript, ownWorktree: "fold"}}, false},
+		{system.StepLease{Place: apigen.ReleaseStepPlacePreparer.String(), Env: map[string]string{"QITS_TOKEN": "t", "QITS_TOKEN_SUBJECT": "s"}, SecretFiles: true}, false},
+		{system.StepLease{Place: apigen.ReleaseStepPlaceContainer.String(), Env: map[string]string{"QITS_RELEASE_STEP": "echo", "QITS_WORKTREE": "/workspace/fold"}}, false},
 	} {
 		err := credentialInContainer(c.l)
 		if (err != nil) != c.want || err != nil && !strings.Contains(err.Error(), "CREDENTIAL_IN_CONTAINER") {

@@ -27,19 +27,6 @@ import (
 // Each entry and kind is done once: a second call answers the first one's
 // action and files nothing.
 
-// The kinds of a parity action.
-const (
-	ParityAdd    = "add"
-	ParityRemove = "remove"
-	ParityIgnore = "ignore"
-)
-
-// The states of a parity action.
-const (
-	parityPending = "pending"
-	parityDone    = "done"
-)
-
 // ParityClaimTTL is how long a pending action holds its entry: a second
 // call inside it is refused; past it the attempt is taken to have died and
 // the call takes the entry over.
@@ -100,11 +87,11 @@ func (s *Service) earlierAction(ctx context.Context, row store.ReleaseParityActi
 func setAction(a *apigen.ParityActionsDto, row store.ReleaseParityAction, repoName *string) {
 	v := actionOf(row, repoName).ParityActionDto
 	switch row.Kind {
-	case ParityAdd:
+	case apigen.ParityActionDtoKindAdd.String():
 		a.Add = &v
-	case ParityRemove:
+	case apigen.ParityActionDtoKindRemove.String():
 		a.Remove = &v
-	case ParityIgnore:
+	case apigen.ParityActionDtoKindIgnore.String():
 		a.Ignore = &v
 	}
 }
@@ -172,7 +159,7 @@ func (s *Service) claimParity(ctx context.Context, p store.ClaimParityActionPara
 	if err != nil {
 		return row, false, err
 	}
-	if got.State == parityDone {
+	if got.State == apigen.ParityActionDtoStateDone.String() {
 		return got, false, nil
 	}
 	if p.At.Sub(got.CreatedAt) < ParityClaimTTL {
@@ -207,8 +194,8 @@ func (s *Service) FileParityTicket(ctx context.Context, project string, ref Pari
 		return ParityAction{}, err
 	}
 	kind = strings.ToLower(kind)
-	if kind != ParityAdd && kind != ParityRemove {
-		return ParityAction{}, refuse(http.StatusBadRequest, "kind is %s or %s, not %q.", ParityAdd, ParityRemove, kind)
+	if kind != apigen.ParityActionDtoKindAdd.String() && kind != apigen.ParityActionDtoKindRemove.String() {
+		return ParityAction{}, refuse(http.StatusBadRequest, "kind is %s or %s, not %q.", apigen.ParityActionDtoKindAdd.String(), apigen.ParityActionDtoKindRemove.String(), kind)
 	}
 	if s.Work == nil {
 		return ParityAction{}, refuse(http.StatusServiceUnavailable, "This service files no tickets: it has no qits-projects client.")
@@ -256,7 +243,7 @@ func parityTicket(projectID, kind string, e parity.Entry, rp repositoryParity, a
 	}
 	fmt.Fprintf(&b, "- Filed from the parity view by %s.\n\n", actor)
 	t := projects.Ticket{Archetype: "TICKET", Project: projectID, TicketType: "IMPROVEMENT"}
-	if kind == ParityAdd {
+	if kind == apigen.ParityActionDtoKindAdd.String() {
 		t.Title = fmt.Sprintf("Make %s %s in %s (feature parity)", e.Provider, e.OperationID, e.LackedBy)
 		t.Impetus = fmt.Sprintf("%s asked from the parity view for %s to make %s %s, which %s makes.", actor, e.LackedBy, e.Provider, e.OperationID, e.MadeBy)
 		fmt.Fprintf(&b, "Make the operation in %s, the command or page that calls it and its pact interaction, so the parity report reads it matched.", e.LackedBy)
@@ -290,12 +277,12 @@ func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref Par
 		return ParityAction{}, err
 	}
 	claim := store.ClaimParityActionParams{ProjectID: projectID, Provider: e.Provider, OperationID: e.OperationID, MadeBy: e.MadeBy,
-		Kind: ParityIgnore, Reason: &reason, Actor: c.name(), At: now()}
-	if e.Status == parity.Ignored {
+		Kind: apigen.ParityActionDtoKindIgnore.String(), Reason: &reason, Actor: c.name(), At: now()}
+	if e.Status == apigen.ParityStatusIgnored.String() {
 		// Done already, through this door or by hand: answer this door's
 		// action when there is one.
 		row, err := s.queries().GetParityAction(ctx, store.GetParityActionParams{ProjectID: projectID, Provider: e.Provider,
-			OperationID: e.OperationID, MadeBy: e.MadeBy, Kind: ParityIgnore})
+			OperationID: e.OperationID, MadeBy: e.MadeBy, Kind: apigen.ParityActionDtoKindIgnore.String()})
 		if err == nil {
 			return s.earlierAction(ctx, row)
 		}
@@ -315,7 +302,7 @@ func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref Par
 	}
 	row, err = s.queries().FinishParityAction(ctx, store.FinishParityActionParams{RepoID: &done.repoID, Branch: &done.branch,
 		CommitSha: &done.commit, RequestID: &done.requestID, RequestQualifiedID: &done.request, At: now(), ProjectID: projectID,
-		Provider: e.Provider, OperationID: e.OperationID, MadeBy: e.MadeBy, Kind: ParityIgnore})
+		Provider: e.Provider, OperationID: e.OperationID, MadeBy: e.MadeBy, Kind: apigen.ParityActionDtoKindIgnore.String()})
 	if err != nil {
 		return ParityAction{}, fmt.Errorf("the exclusion is on %s in %s, but not recorded: %w", done.request, done.branch, err)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -30,7 +31,7 @@ var errFoldBusy = errors.New("the fold's worktree is not free")
 // directory. One made before qits-4251, or while the fold's could not be
 // lent, has a directory of its own and is prepared like any other.
 func lentRelease(w store.ReleaseWorktree) bool {
-	return w.Kind == KindRelease && w.Path == dsl.FoldWorktree
+	return w.Kind == apigen.ReleaseWorktreeKindRelease.String() && w.Path == dsl.FoldWorktree
 }
 
 // releaseWorktree reads or makes the worktree of rel, in its fold's
@@ -40,7 +41,7 @@ func lentRelease(w store.ReleaseWorktree) bool {
 // binary before qits-4251 leaves it (its volume held anew, say). Nothing
 // moves that fold on any more, so it is taken once no step of it runs.
 func (s *Service) releaseWorktree(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (store.ReleaseWorktree, error) {
-	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: KindRelease, Name: rel.Version})
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: rel.Version})
 	made := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) || made && !(lentRelease(w) && w.State == Left) {
 		return w, err
@@ -65,13 +66,13 @@ func (s *Service) releaseWorktree(ctx context.Context, r store.ReleaseRequest, r
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.log().Warn("the fold's worktree cannot be lent to its release, which gets one of its own", "request", r.QualifiedID, "version", rel.Version)
-		return s.worktree(ctx, r.ID, KindRelease, rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
+		return s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindRelease.String(), rel.Version, dsl.ReleaseWorktree(rel.Version), r.FoldBranch)
 	}
 	if err != nil {
 		return w, err
 	}
 	if !made {
-		if w, err = q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: KindRelease, Name: rel.Version,
+		if w, err = q.InsertWorktree(ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: rel.Version,
 			Path: dsl.FoldWorktree, Branch: r.FoldBranch, UpdatedAt: s.now()}); err != nil {
 			return w, err
 		}
@@ -96,7 +97,7 @@ func (s *Service) movedInPlace(ctx context.Context, w *store.ReleaseWorktree) (b
 		return false, err
 	}
 	for _, run := range runs {
-		if run.State == StepSucceeded && isReleaseMove(run) {
+		if run.State == apigen.ReleaseStepStateSucceeded.String() && isReleaseMove(run) {
 			return true, nil
 		}
 	}
@@ -145,7 +146,7 @@ func (s *Service) sharedHold(ctx context.Context, w store.ReleaseWorktree) (stri
 			return "", err
 		}
 		for _, run := range live {
-			if run.State != StepQueued {
+			if run.State != apigen.ReleaseStepStateQueued.String() {
 				return clip(fmt.Sprintf("Waits for %s/%s of %s to end: both run in the fold's worktree.", run.Phase, run.Step, o.Name)), nil
 			}
 		}

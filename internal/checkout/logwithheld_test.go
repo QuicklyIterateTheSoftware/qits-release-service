@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -45,14 +46,14 @@ func TestAWithheldLogOfAnEndedStepIsReadFromTheStore(t *testing.T) {
 		t.Run(fmt.Sprint(exit), func(t *testing.T) {
 			f := newFixture(t)
 			r, _ := f.building()
-			s := f.step(r.ID, checkout.KindFold, "build")
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 			lines := strings.Repeat(strings.Repeat("y", 1023)+"\n", 1536) // 1.5 MiB
 			f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
 				{Text: "one Bearer qits_tok_abc\n", Truncated: true, Next: "t1"},
 				{Text: lines, Truncated: true, Next: "t2"},
 				{Text: "the end\n"},
 			}}
-			f.exit(r.ID, checkout.KindFold, "build", exit, false)
+			f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", exit, false)
 			f.sys.logErr = errWithheld
 			want := "one Bearer <redacted>\n" + lines + "the end\n"
 			for _, after := range []string{"", "t1", "262078"} {
@@ -95,7 +96,7 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 	f.knownTests(r, "TestA")
 	f.red(r.ID, failedLog("TestA"))
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	if s.LeaseID == nil {
 		t.Fatalf("the second attempt has no lease: %+v", s)
 	}
@@ -110,8 +111,8 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 			t.Fatalf("after %q: %+v %v", after, p, err)
 		}
 	}
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepSucceeded {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
@@ -125,9 +126,9 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 func TestAWithheldLogNeverStored(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: ""}}}
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	f.sys.logErr = errWithheld
 	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "" {
 		t.Fatalf("a step that wrote nothing: %+v %v", p, err)
@@ -155,12 +156,12 @@ func (e endsMeanwhile) LogPage(context.Context, string, string) (system.LogPage,
 func TestAStepThatEndsWhileItsWithheldLogIsRead(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "done\n"}}}
 	sys := f.s.System
 	f.s.System = endsMeanwhile{sys, func() {
 		f.s.System = sys
-		f.exit(r.ID, checkout.KindFold, "build", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	}}
 	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "done\n" {
 		t.Fatalf("%+v %v", p, err)
@@ -175,7 +176,7 @@ func TestAWithheldLogOfAStepEndedByTheService(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "cloning\n"}}}
 	f.pass()
@@ -188,7 +189,7 @@ func TestAWithheldLogOfAStepEndedByTheService(t *testing.T) {
 
 	g := newFixture(t)
 	q, _ := g.building()
-	b := g.step(q.ID, checkout.KindFold, "build")
+	b := g.step(q.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	g.sys.logErr = errWithheld
 	if _, err := g.s.Cancel(g.ctx, q.ID, b.ID, "ann", ""); err != nil {
 		t.Fatal(err)

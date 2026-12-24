@@ -19,21 +19,12 @@ package failures
 
 import (
 	"encoding/json"
-	"qits.wohlben.eu/qits-release-service/internal/apigen"
-	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"regexp"
 	"strings"
 	"unicode/utf8"
-)
 
-// The kinds of a failure.
-const (
-	// KindTest is a failing test.
-	KindTest = "TEST"
-	// KindCompile is a compiler or vet error.
-	KindCompile = "COMPILE"
-	// KindError is a tool's own error line (go: ...).
-	KindError = "ERROR"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 )
 
 // Bounds: a summary is read on a request's page, not scrolled.
@@ -118,13 +109,13 @@ func heading(s Summary) string {
 		count[f.Kind]++
 	}
 	var parts []string
-	if n := count[KindTest]; n > 0 {
+	if n := count[apigen.ReleaseStepFailureDtoKindTest.String()]; n > 0 {
 		parts = append(parts, plural(n, "test failed", "tests failed"))
 	}
-	if n := count[KindCompile]; n > 0 {
+	if n := count[apigen.ReleaseStepFailureDtoKindCompile.String()]; n > 0 {
 		parts = append(parts, plural(n, "compiler error", "compiler errors"))
 	}
-	if n := count[KindError]; n > 0 {
+	if n := count[apigen.ReleaseStepFailureDtoKindError.String()]; n > 0 {
 		parts = append(parts, plural(n, "error", "errors"))
 	}
 	h := strings.Join(parts, ", ")
@@ -182,7 +173,7 @@ func Summarize(log string) Summary {
 	// Compiler errors count only when no test failed: a test run that
 	// failed does not compile what it did not reach, and a test log can
 	// quote a file and line in an assertion.
-	if !c.has(KindTest) {
+	if !c.has(apigen.ReleaseStepFailureDtoKindTest.String()) {
 		compilers(lines, &c)
 	}
 	return c.summary()
@@ -247,7 +238,7 @@ func (c *collector) add(kind, name string, lines []string) {
 		return
 	}
 	c.seen++
-	c.tests = c.tests || kind == KindTest
+	c.tests = c.tests || kind == apigen.ReleaseStepFailureDtoKindTest.String()
 	if len(c.failures) == MaxFailures {
 		// Counted, not kept (-1).
 		c.byName[name] = -1
@@ -258,7 +249,7 @@ func (c *collector) add(kind, name string, lines []string) {
 }
 
 func (c *collector) has(kind string) bool {
-	if kind == KindTest && c.tests {
+	if kind == apigen.ReleaseStepFailureDtoKindTest.String() && c.tests {
 		return true
 	}
 	for _, f := range c.failures {
@@ -330,12 +321,12 @@ func gotestsum(lines []string, c *collector) bool {
 			// The package failed outside a test: it did not build (the
 			// compiler errors say why), or its TestMain or init failed.
 			if !strings.Contains(strings.Join(b.body, "\n"), "[build failed]") {
-				c.add(KindTest, b.pkg, b.body)
+				c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg, b.body)
 			}
 			continue
 		}
 		if !parents[b.pkg+" "+b.name] {
-			c.add(KindTest, b.pkg+" "+b.name, goMessages(b.body))
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg+" "+b.name, goMessages(b.body))
 		}
 	}
 	return len(blocks) > 0
@@ -366,7 +357,7 @@ func goTest(lines []string, c *collector) {
 	}
 	for _, b := range blocks {
 		if !parents[b.name] {
-			c.add(KindTest, b.name, goMessages(b.body))
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.name, goMessages(b.body))
 		}
 	}
 }
@@ -424,7 +415,7 @@ func compilers(lines []string, c *collector) {
 		switch {
 		case tscError.MatchString(l):
 			m := tscError.FindStringSubmatch(l)
-			c.add(KindCompile, m[1]+":"+strings.Replace(m[2], ",", ":", 1)+m[3], []string{m[4] + ": " + m[5]})
+			c.add(apigen.ReleaseStepFailureDtoKindCompile.String(), m[1]+":"+strings.Replace(m[2], ",", ":", 1)+m[3], []string{m[4] + ": " + m[5]})
 		case esbuildError.MatchString(l):
 			m := esbuildError.FindStringSubmatch(l)
 			name := "build"
@@ -434,19 +425,19 @@ func compilers(lines []string, c *collector) {
 					break
 				}
 			}
-			c.add(KindCompile, name, []string{m[1]})
+			c.add(apigen.ReleaseStepFailureDtoKindCompile.String(), name, []string{m[1]})
 		case javacError.MatchString(l):
 			m := javacError.FindStringSubmatch(l)
 			msg := []string{m[4]}
 			for j := i + 1; j < len(lines) && j <= i+MaxLookAhead && javacDetail.MatchString(lines[j]); j++ {
 				msg = append(msg, javacDetail.FindStringSubmatch(lines[j])[1])
 			}
-			c.add(KindCompile, m[1]+":"+m[2]+":"+m[3], msg)
+			c.add(apigen.ReleaseStepFailureDtoKindCompile.String(), m[1]+":"+m[2]+":"+m[3], msg)
 		case goCompile.MatchString(l) && !strings.HasPrefix(l, " ") && !strings.HasPrefix(l, "\t"):
 			m := goCompile.FindStringSubmatch(l)
-			c.add(KindCompile, m[1], []string{m[2]})
+			c.add(apigen.ReleaseStepFailureDtoKindCompile.String(), m[1], []string{m[2]})
 		case goTool.MatchString(l) && !goToolNote.MatchString(l):
-			c.add(KindError, "go", []string{goTool.FindStringSubmatch(l)[1]})
+			c.add(apigen.ReleaseStepFailureDtoKindError.String(), "go", []string{goTool.FindStringSubmatch(l)[1]})
 		}
 	}
 }
@@ -503,7 +494,7 @@ func maven(lines []string, c *collector) {
 				msg = []string{"line " + m[2]}
 			}
 			listed[name] = true
-			c.add(KindTest, name, msg)
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, msg)
 		}
 	}
 	failedClasses := map[string]bool{}
@@ -525,7 +516,7 @@ func maven(lines []string, c *collector) {
 			}
 			body = append(body, lines[i])
 		}
-		c.add(KindTest, name, body)
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, body)
 		delete(failedClasses, classOf(m[1], m[2]))
 	}
 	// The classes the list names a test of: Class of Class.method.
@@ -539,7 +530,7 @@ func maven(lines []string, c *collector) {
 	for class := range failedClasses {
 		simple := class[strings.LastIndexByte(class, '.')+1:]
 		if !listedClasses[simple] && !c.hasPrefix(simple+".") {
-			c.add(KindTest, simple, []string{"the class failed before its tests ran"})
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), simple, []string{"the class failed before its tests ran"})
 		}
 	}
 }
@@ -615,7 +606,7 @@ func vitest(lines []string, c *collector) {
 			continue
 		}
 		found = true
-		c.add(KindTest, name, msg)
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, msg)
 	}
 	if found {
 		return
@@ -625,7 +616,7 @@ func vitest(lines []string, c *collector) {
 			return
 		}
 		if m := vitestCross.FindStringSubmatch(l); m != nil {
-			c.add(KindTest, m[1], nil)
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), m[1], nil)
 		}
 	}
 }
@@ -703,7 +694,7 @@ func jest(lines []string, c *collector) {
 				break
 			}
 		}
-		c.add(KindTest, m[1], body)
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), m[1], body)
 	}
 }
 
@@ -714,7 +705,7 @@ func playwright(lines []string, c *collector) {
 		if m == nil || !strings.Contains(m[1], " › ") {
 			continue
 		}
-		c.add(KindTest, m[1], jsErrorLines(lines[i+1:]))
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), m[1], jsErrorLines(lines[i+1:]))
 	}
 }
 

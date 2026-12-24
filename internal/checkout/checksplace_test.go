@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
-	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -70,7 +70,7 @@ func (f *fixture) heldChecks() (release func()) {
 func (f *fixture) foldPlaces(id string) (places []string, steps [][]string) {
 	f.t.Helper()
 	for _, j := range f.pipelines(id)[0].Jobs {
-		if j.Kind.String() != checkout.KindFold {
+		if j.Kind.String() != apigen.ReleaseWorktreeKindFold.String() {
 			continue
 		}
 		var names []string
@@ -85,7 +85,7 @@ func (f *fixture) foldPlaces(id string) (places []string, steps [][]string) {
 // runsOf are the commands of a step of the fold.
 func (f *fixture) runsOf(id, name string) []targettest.Ran {
 	f.t.Helper()
-	ref := fmt.Sprintf("step-%d-", f.step(id, checkout.KindFold, name).ID)
+	ref := fmt.Sprintf("step-%d-", f.step(id, apigen.ReleaseWorktreeKindFold.String(), name).ID)
 	var out []targettest.Ran
 	for _, r := range f.tgt.Ran() {
 		if strings.HasPrefix(r.ExecID, ref) {
@@ -101,12 +101,12 @@ func (f *fixture) runsOf(id, name string) []targettest.Ran {
 // it is from a check that ran in the container.
 func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T) {
 	report := map[string]string{}
-	for _, place := range []string{checkout.PlacePreparer, checkout.PlaceContainer} {
+	for _, place := range []string{apigen.ReleaseStepPlacePreparer.String(), apigen.ReleaseStepPlaceContainer.String()} {
 		f := newFixture(t)
 		tgt := f.usePipeline(2)
 		mirrored(f)
 		r, sha := f.folded()
-		if place == checkout.PlaceContainer {
+		if place == apigen.ReleaseStepPlaceContainer.String() {
 			// As the binary before the rule planned them.
 			f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
 			f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
@@ -122,12 +122,12 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 					t.Errorf("%s was handed a credential", name)
 				}
 			}
-			if s := f.step(r.ID, checkout.KindFold, name); s.MemoryMb == nil || *s.MemoryMb != 0 {
+			if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), name); s.MemoryMb == nil || *s.MemoryMb != 0 {
 				t.Errorf("%s asks %v MB", name, s.MemoryMb)
 			}
 		}
 		for _, name := range []string{"fetch", "build", dsl.ReportsStep} {
-			if got := f.ranIn(r.ID, name); got != checkout.PlaceContainer {
+			if got := f.ranIn(r.ID, name); got != apigen.ReleaseStepPlaceContainer.String() {
 				t.Errorf("%s ran in the %s", name, got)
 			}
 		}
@@ -135,12 +135,12 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 			t.Errorf("the request's containers: %+v", cs)
 		}
 		row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: r.ID, Sha: sha, Kind: checkout.ReportParity})
-		if err != nil || !strings.Contains(string(row.Payload), "getRun") || !strings.Contains(string(row.Payload), parity.Unmatched) {
+		if err != nil || !strings.Contains(string(row.Payload), "getRun") || !strings.Contains(string(row.Payload), apigen.ParityStatusUnmatched.String()) {
 			t.Fatalf("the report: %s %v", row.Payload, err)
 		}
 		report[place] = string(row.Payload)
 
-		if place == checkout.PlaceContainer {
+		if place == apigen.ReleaseStepPlaceContainer.String() {
 			continue
 		}
 		places, steps := f.foldPlaces(r.ID)
@@ -152,8 +152,8 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 			t.Fatalf("jobs: %v", steps)
 		}
 	}
-	if report[checkout.PlacePreparer] != report[checkout.PlaceContainer] {
-		t.Fatalf("the report differs:\n%s\n%s", report[checkout.PlacePreparer], report[checkout.PlaceContainer])
+	if report[apigen.ReleaseStepPlacePreparer.String()] != report[apigen.ReleaseStepPlaceContainer.String()] {
+		t.Fatalf("the report differs:\n%s\n%s", report[apigen.ReleaseStepPlacePreparer.String()], report[apigen.ReleaseStepPlaceContainer.String()])
 	}
 }
 
@@ -161,7 +161,7 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 // place it was planned in and its attempt (qits-4252): the replica of the
 // new version, and a restarted one, find it where its job says.
 func TestACheckInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
-	for _, place := range []string{checkout.PlaceContainer, checkout.PlacePreparer} {
+	for _, place := range []string{apigen.ReleaseStepPlaceContainer.String(), apigen.ReleaseStepPlacePreparer.String()} {
 		for _, back := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-back-%v", place, back), func(t *testing.T) {
 				f := newFixture(t)
@@ -171,19 +171,19 @@ func TestACheckInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
 				r, _ := f.folded()
 				f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
 				f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
-				f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepRunning))
+				f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, apigen.ReleaseStepStateRunning.String()))
 				old := f.s
 				f.restart()
 				f.pass()
 				f.pass()
 				release()
 				if back {
-					f.until("the new replica reads the check to its end", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepSucceeded))
+					f.until("the new replica reads the check to its end", f.stepIs(r.ID, dsl.PactParityStep, apigen.ReleaseStepStateSucceeded.String()))
 					f.s = old
 				}
 				f.until("the request is ready", f.all(r.ID, checkout.Ready))
 				for name, want := range map[string]string{dsl.ConsistencyStep: place, dsl.PactParityStep: place,
-					"fetch": checkout.PlaceContainer, "build": checkout.PlaceContainer, dsl.ReportsStep: checkout.PlaceContainer} {
+					"fetch": apigen.ReleaseStepPlaceContainer.String(), "build": apigen.ReleaseStepPlaceContainer.String(), dsl.ReportsStep: apigen.ReleaseStepPlaceContainer.String()} {
 					if got := f.ranIn(r.ID, name); got != want {
 						t.Errorf("%s ran in the %s, want the %s", name, got, want)
 					}
@@ -203,13 +203,13 @@ func TestAPreparerLostUnderACheckRunsOnlyTheCheckAgain(t *testing.T) {
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", checkedSteps)
 	r, _ := f.folded()
-	f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, checkout.StepRunning))
+	f.until("the check runs", f.stepIs(r.ID, dsl.PactParityStep, apigen.ReleaseStepStateRunning.String()))
 	lost := f.runsOf(r.ID, dsl.PactParityStep)[0].ContainerID
 	tgt.Lose(lost)
 	release()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	ran := f.runsOf(r.ID, dsl.PactParityStep)
-	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.Attempt != 2 || s.State.String() != checkout.StepSucceeded || len(ran) != 2 ||
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.PactParityStep); s.Attempt != 2 || s.State.String() != apigen.ReleaseStepStateSucceeded.String() || len(ran) != 2 ||
 		!ran[1].Preparer || ran[1].ContainerID == lost {
 		t.Fatalf("the check: %+v %+v", s, ran)
 	}
@@ -249,14 +249,14 @@ func TestACheckInThePreparerRefusesItsFoldBeforeTheBuild(t *testing.T) {
 			if took := time.Since(begun); took > 40*time.Second {
 				t.Errorf("it took %s", took)
 			}
-			s := f.step(r.ID, checkout.KindFold, dsl.ConsistencyStep)
-			if s.State.String() != checkout.StepFailed || s.Attempt != 1 || !strings.Contains(detail(s.Detail), c.says) || strings.Contains(detail(s.Detail), "not yours") {
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ConsistencyStep)
+			if s.State.String() != apigen.ReleaseStepStateFailed.String() || s.Attempt != 1 || !strings.Contains(detail(s.Detail), c.says) || strings.Contains(detail(s.Detail), "not yours") {
 				t.Fatalf("%+v: %s", s, detail(s.Detail))
 			}
 			if ran := f.runsOf(r.ID, dsl.ConsistencyStep); len(ran) != 1 || !ran[0].Preparer {
 				t.Errorf("the check ran: %+v", ran)
 			}
-			if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || len(f.runsOf(r.ID, "build")) != 0 {
+			if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSkipped.String() || len(f.runsOf(r.ID, "build")) != 0 {
 				t.Errorf("the build: %+v", b)
 			}
 		})

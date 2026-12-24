@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 )
@@ -62,8 +63,8 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State.String() != checkout.StepQueued || s.LeaseID != nil ||
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	if s.State.String() != apigen.ReleaseStepStateQueued.String() || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), "Waiting for the registry to name the digest of the step's image: registry down") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -72,7 +73,7 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	}
 	p.fail(nil)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", s)
 	}
 	if got := f.sys.leaseList()[0].Image; got != "registry.qits.example.org/"+ciSlot+"@sha256:"+old {
@@ -80,13 +81,13 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	}
 	// A new ci-slot is published while the request runs.
 	p.set(ciSlot, published)
-	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
 	if got := f.sys.leaseList()[1].Image; got != "registry.qits.example.org/"+tools+"@sha256:"+strings.Repeat("c", 64) {
 		t.Fatalf("tools image %s", got)
 	}
-	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
-	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
-	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check migration versions", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check go module origins", 0, false)
 	dep := f.sys.leaseList()[4]
 	if dep.Image != "registry.qits.example.org/"+ciSlot+"@sha256:"+old {
 		t.Fatalf("a later step of the request got another image: %s", dep.Image)
@@ -110,12 +111,12 @@ func TestAStepWhoseImageIsGoneFails(t *testing.T) {
 	f.pass()
 	f.pass()
 	p.fail(fmt.Errorf("%w: HEAD x answered 404", imagepins.ErrNoImage))
-	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
-	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its image is not in the registry") {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its image is not in the registry") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }

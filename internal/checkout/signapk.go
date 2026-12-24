@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
@@ -54,7 +55,7 @@ var apkPathRule = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_
 // apkPaths are the paths of the apk artifacts the release worktree's tag
 // declares, each checked. ok is false when w is not run's release.
 func (s *Service) apkPaths(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun) (paths []string, ok bool, err error) {
-	if w.Kind != KindRelease || s.Releases == nil {
+	if w.Kind != apigen.ReleaseWorktreeKindRelease.String() || s.Releases == nil {
 		return nil, false, nil
 	}
 	rel, err := s.queries().GetLatestRelease(ctx, r.ID)

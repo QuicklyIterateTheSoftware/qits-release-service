@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 // The command reads the gated side in the worktree and the counterpart in
@@ -60,7 +62,7 @@ func TestTheCommand(t *testing.T) {
 	write(filepath.Join(fold, PactPath(landingApp, "qits-ci-service")), pact("qits-ci-service", "listRuns", "getRun"))
 	code, out, errs := run()
 	// Drift is told and reported, never refused (qits-3721).
-	if r, ok := ParseReport(out); !ok || len(r.Entries) != 1 || r.Entries[0].OperationID != "getRun" || r.Entries[0].Status != Unmatched {
+	if r, ok := ParseReport(out); !ok || len(r.Entries) != 1 || r.Entries[0].OperationID != "getRun" || r.Entries[0].Status != apigen.ParityStatusUnmatched.String() {
 		t.Fatalf("the report: %v %+v in %q", ok, r, out)
 	}
 	if code != 0 || errs != "" || strings.Contains(out, "pact parity holds") ||

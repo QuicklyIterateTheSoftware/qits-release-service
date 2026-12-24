@@ -76,7 +76,7 @@ func androidReleaseUntil(t *testing.T, f *fixture, what string, done func(reques
 			return true
 		}
 		for _, s := range f.steps(r.ID) {
-			if s.LeaseID == nil || seen[*s.LeaseID] || s.State.String() != checkout.StepLeased && s.State.String() != checkout.StepStarting && s.State.String() != checkout.StepRunning {
+			if s.LeaseID == nil || seen[*s.LeaseID] || s.State.String() != apigen.ReleaseStepStateLeased.String() && s.State.String() != apigen.ReleaseStepStateStarting.String() && s.State.String() != apigen.ReleaseStepStateRunning.String() {
 				continue
 			}
 			if s.Phase == string(dsl.Publish) && s.Step == dsl.StageArtifactsStep {
@@ -207,22 +207,22 @@ func TestTheSignStepRunsAlone(t *testing.T) {
 		}
 		return why
 	}
-	src, rel := tree(checkout.KindSource, "src"), tree(checkout.KindRelease, relVersion)
-	deps := step(src, 1, "dependencies", "npm ci", "archetype", checkout.StepRunning)
-	sign := step(rel, 1, "publish", dsl.SignApkStep, "platform", checkout.StepQueued)
+	src, rel := tree(apigen.ReleaseWorktreeKindSource.String(), "src"), tree(apigen.ReleaseWorktreeKindRelease.String(), relVersion)
+	deps := step(src, 1, "dependencies", "npm ci", "archetype", apigen.ReleaseStepStateRunning.String())
+	sign := step(rel, 1, "publish", dsl.SignApkStep, "platform", apigen.ReleaseStepStateQueued.String())
 	if got := window(rel, sign); got != checkout.SignWaitNote {
 		t.Fatalf("the sign step beside a running step: %q", got)
 	}
-	setState(deps, checkout.StepSucceeded)
+	setState(deps, apigen.ReleaseStepStateSucceeded.String())
 	if got := window(rel, sign); got != "" {
 		t.Fatalf("the sign step alone waits: %q", got)
 	}
-	setState(sign, checkout.StepRunning)
-	later := step(src, 2, "build", "build", "archetype", checkout.StepQueued)
+	setState(sign, apigen.ReleaseStepStateRunning.String())
+	later := step(src, 2, "build", "build", "archetype", apigen.ReleaseStepStateQueued.String())
 	if got := window(src, later); !strings.Contains(got, "to sign its APK") {
 		t.Fatalf("a step beside the running sign step: %q", got)
 	}
-	setState(sign, checkout.StepSucceeded)
+	setState(sign, apigen.ReleaseStepStateSucceeded.String())
 	if got := window(src, later); got != "" {
 		t.Fatalf("the window stayed held after the sign step: %q", got)
 	}

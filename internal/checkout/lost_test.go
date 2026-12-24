@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -40,13 +41,13 @@ func (f *fixture) loseNode(id string) {
 // attempt, and no command runs twice.
 func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
-	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
-	before := f.worktree(id, checkout.KindFold).Generation
+	f.until("fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
+	before := f.worktree(id, apigen.ReleaseWorktreeKindFold.String()).Generation
 	f.loseNode(id)
 	f.until("the request is ready", f.all(id, checkout.Ready))
 
 	v := f.view(id).Volume
-	if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-2" {
+	if v.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.TargetName == nil || *v.TargetName != "target-2" {
 		t.Fatalf("the volume is not held on the online node: %+v", v)
 	}
 	f.sys.mu.Lock()
@@ -55,7 +56,7 @@ func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 	if releases != 1 || holds != 2 {
 		t.Fatalf("purged %d, held %d times", releases, holds)
 	}
-	w := f.worktree(id, checkout.KindFold)
+	w := f.worktree(id, apigen.ReleaseWorktreeKindFold.String())
 	if w.Generation <= before {
 		t.Fatalf("the fold did not move: %d", w.Generation)
 	}
@@ -67,11 +68,11 @@ func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 		// None counts the loss as an attempt. A check of the commit may be
 		// kept (it read the commit, not the volume); what fills the volume
 		// runs anew in the new one.
-		if s.Attempt > 1 || s.State.String() != checkout.StepSucceeded && s.State.String() != checkout.StepSkipped {
+		if s.Attempt > 1 || s.State.String() != apigen.ReleaseStepStateSucceeded.String() && s.State.String() != apigen.ReleaseStepStateSkipped.String() {
 			t.Fatalf("step %s: %s attempt %d %s\n%s", s.Step, s.State, s.Attempt, detail(s.Detail), f.describe())
 		}
 		if s.Step == "checkout" || s.Step == "fetch" || s.Step == "build" {
-			if s.State.String() != checkout.StepSucceeded || strings.HasPrefix(detail(s.Detail), "Kept") {
+			if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || strings.HasPrefix(detail(s.Detail), "Kept") {
 				t.Fatalf("step %s did not run anew: %s %s\n%s", s.Step, s.State, detail(s.Detail), f.describe())
 			}
 			ran++
@@ -101,12 +102,12 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 	c.add(time.Minute)
 	f.pass()
 	v := f.view(id).Volume
-	if v.State.String() == checkout.VolumeHeld && (v.TargetName == nil || *v.TargetName != "target-2") {
+	if v.State.String() == apigen.ReleaseVolumeStateHeld.String() && (v.TargetName == nil || *v.TargetName != "target-2") {
 		t.Fatalf("the lost volume is still taken as held: %+v", v)
 	}
 	f.until("held on target-2", f.heldOnTarget2(id))
 	// A done fold keeps its verdict: nothing of it runs again.
-	if w := f.worktree(id, checkout.KindFold); w.State.String() != checkout.Ready {
+	if w := f.worktree(id, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -122,7 +123,7 @@ func TestAVolumeWhoseTargetIsNotNamedIsAskedForAgain(t *testing.T) {
 	for want := 1; want >= 0; want-- {
 		f.pass()
 		v := f.view(r.ID).Volume
-		if v.State.String() != checkout.VolumeCommissioning || v.TargetName != nil || !strings.Contains(detail(v.Detail), "its node is not known yet") {
+		if v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || v.TargetName != nil || !strings.Contains(detail(v.Detail), "its node is not known yet") {
 			t.Fatalf("%+v %s", v, detail(v.Detail))
 		}
 		if n := len(f.sys.leaseList()); n != 0 {
@@ -135,7 +136,7 @@ func TestAVolumeWhoseTargetIsNotNamedIsAskedForAgain(t *testing.T) {
 	}
 	f.pass()
 	v := f.view(r.ID).Volume
-	if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-1" {
+	if v.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.TargetName == nil || *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
 	}
 	if len(f.sys.holds) != 1 || len(f.sys.releases) != 0 {
@@ -183,7 +184,7 @@ func TestAHeldVolumeIsNotMovedOnAnUnclearAnswer(t *testing.T) {
 			t.Fatalf("%v: purged %s", unclear, purged)
 		}
 	}
-	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
+	if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() || *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
 	}
 	ask(0, 2)
@@ -201,7 +202,7 @@ func TestAHeldVolumeIsNotMovedOnAnUnclearAnswer(t *testing.T) {
 func (f *fixture) heldOnTarget2(id string) func() bool {
 	return func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName == "target-2"
 	}
 }
 
@@ -233,7 +234,7 @@ func TestAPassedPublishIsNotRepeatedOnANewVolume(t *testing.T) {
 	if f.publishLeases() != publishes || len(f.imageLeases()) != images {
 		t.Fatalf("published %d→%d, images %d→%d\n%s", publishes, f.publishLeases(), images, len(f.imageLeases()), f.describe())
 	}
-	if st := f.publishStep(r); st.State.String() != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateSkipped.String() || !strings.Contains(detail(st.Detail), "published at this commit already") {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }
@@ -261,7 +262,7 @@ func TestABuiltImageIsNotBuiltAgainOnANewVolume(t *testing.T) {
 		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 			t.Fatal(err)
 		}
-		return f.publishStep(r).State.String() == checkout.StepRunning
+		return f.publishStep(r).State.String() == apigen.ReleaseStepStateRunning.String()
 	})
 	publishes, images := f.publishLeases(), len(f.imageLeases())
 	f.sys.lose(f.view(r.ID).Volume.WorkKey)
@@ -279,7 +280,7 @@ func TestABuiltImageIsNotBuiltAgainOnANewVolume(t *testing.T) {
 	if len(f.imageLeases()) != images || f.publishLeases() != publishes+1 {
 		t.Fatalf("images %d→%d, publishes %d→%d\n%s", images, len(f.imageLeases()), publishes, f.publishLeases(), f.describe())
 	}
-	if st := f.publishStep(r); st.State.String() != checkout.StepSucceeded || st.Attempt > 1 {
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateSucceeded.String() || st.Attempt > 1 {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }

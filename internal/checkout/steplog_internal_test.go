@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -116,10 +117,10 @@ func TestAFailedLogSaysWhatWasNotRead(t *testing.T) {
 // (qits-4009).
 func TestAWorktreesLabel(t *testing.T) {
 	for _, c := range []struct{ kind, name, want string }{
-		{KindAutomation, "cli-tapes", "CLI tapes"},
-		{KindAutomation, "no-such-kind", "no-such-kind"},
-		{KindFold, "rel/ci-rr-1/fold", "rel/ci-rr-1/fold"},
-		{KindRelease, "2026.1216.1", "2026.1216.1"},
+		{apigen.ReleaseWorktreeKindAutomation.String(), "cli-tapes", "CLI tapes"},
+		{apigen.ReleaseWorktreeKindAutomation.String(), "no-such-kind", "no-such-kind"},
+		{apigen.ReleaseWorktreeKindFold.String(), "rel/ci-rr-1/fold", "rel/ci-rr-1/fold"},
+		{apigen.ReleaseWorktreeKindRelease.String(), "2026.1216.1", "2026.1216.1"},
 	} {
 		if got := worktreeLabel(store.ReleaseWorktree{Kind: c.kind, Name: c.name}); got != c.want {
 			t.Errorf("%s %s: %q", c.kind, c.name, got)

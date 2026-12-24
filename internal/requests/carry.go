@@ -9,32 +9,27 @@ import (
 	"slices"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// The two kinds of approval (qits-4032). A SHA approval holds for the fold
-// it names and lapses when the request folds again, as every approval did
-// before. A REQUEST approval holds across every later fold of the same
+// approvalKind is the kind an approver asked for: SHA when it names none.
+// A SHA approval holds for the fold it names and lapses when the request
+// folds again. A REQUEST approval holds across every later fold of the same
 // release request, for as long as the ApprovalCarryPolicy keeps it; the
 // config-directory requirement asks for more (decided.covers). Only the
 // decision carries: the build verdict, the automations and every other gate
-// stay keyed to the fold sha and run again on each fold.
-const (
-	ApprovalKindSHA     = "SHA"
-	ApprovalKindRequest = "REQUEST"
-)
-
-// approvalKind is the kind an approver asked for: SHA when it names none.
+// stay keyed to the fold sha and run again on each fold (qits-4032).
 // A decline is always SHA: a decline judges a fold's content and a new fold
 // answers it (docs/openapi.yml, declineReleaseRequest), so it never carries.
 func approvalKind(kind, decision string) (string, error) {
 	switch k := strings.ToUpper(strings.TrimSpace(kind)); {
-	case k == "" || k == ApprovalKindSHA:
-		return ApprovalKindSHA, nil
-	case k == ApprovalKindRequest && decision == DecisionApproved:
-		return ApprovalKindRequest, nil
-	case k == ApprovalKindRequest:
+	case k == "" || k == apigen.ApprovalKindSha.String():
+		return apigen.ApprovalKindSha.String(), nil
+	case k == apigen.ApprovalKindRequest.String() && decision == DecisionApproved:
+		return apigen.ApprovalKindRequest.String(), nil
+	case k == apigen.ApprovalKindRequest.String():
 		return "", refuse(http.StatusBadRequest, "A decline holds for the fold it names only; it takes kind SHA or none, not REQUEST.")
 	}
 	return "", refuse(http.StatusBadRequest, "kind is SHA (this fold only) or REQUEST (every later fold of the request too), not %q.", kind)
@@ -126,7 +121,7 @@ func (s *Service) decisionsAt(ctx context.Context, q *store.Queries, r store.Rel
 	for _, row := range rows {
 		a := row.ReleaseApproval
 		if a.MergedSha != sha {
-			if a.Kind != ApprovalKindRequest {
+			if a.Kind != apigen.ApprovalKindRequest.String() {
 				continue
 			}
 			holds, err := policy.Holds(ctx, r, a, sha)

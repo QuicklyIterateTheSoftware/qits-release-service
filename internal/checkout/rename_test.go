@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -26,14 +27,14 @@ func (f *fixture) renamed(name string) {
 func TestARenameLeavesARunningBuildAlone(t *testing.T) {
 	f := newFixture(t)
 	r, sha := f.building()
-	build := f.step(r.ID, checkout.KindFold, "build")
+	build := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.set(*build.LeaseID, system.Running, nil, false)
 	f.pass()
 	f.renamed("qits-y")
 	leases := len(f.sys.leaseList())
 	f.pass()
 	f.pass()
-	if s := f.run(build); s.State != checkout.StepRunning || s.Attempt != 1 || *s.LeaseID != *build.LeaseID || len(f.sys.leaseList()) != leases {
+	if s := f.run(build); s.State != apigen.ReleaseStepStateRunning.String() || s.Attempt != 1 || *s.LeaseID != *build.LeaseID || len(f.sys.leaseList()) != leases {
 		t.Fatalf("the build after the rename: %+v, %d leases more", s, len(f.sys.leaseList())-leases)
 	}
 	f.built(r.ID)
@@ -69,7 +70,7 @@ func TestAPushAfterARenameIsCheckedOutByTheNewName(t *testing.T) {
 	f.repo.Commit("ticket/qits-1", "a.go", "package a // 2\n")
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"a.go": "package a // 2\n"})
 	f.until("the second checkout is ready", func() bool {
-		return f.worktree(r.ID, checkout.KindFold).Generation == 2 && f.all(r.ID, checkout.Ready)()
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 2 && f.all(r.ID, checkout.Ready)()
 	})
 	later := f.sys.leaseList()[before:]
 	if len(later) == 0 {

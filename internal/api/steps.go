@@ -125,19 +125,19 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 	var scope apigen.ReleaseStepRerunDtoScope
 	var detail string
 	switch w.Kind {
-	case checkout.KindFold:
+	case apigen.ReleaseWorktreeKindFold.String():
 		scope, detail = apigen.ReleaseStepRerunDtoScopeQa, "The fold's pipeline runs again; unchanged dependency steps are skipped."
 		if err := a.Checkout.Rerun(ctx, v.ID); errors.Is(err, checkout.ErrNotRerunnable) {
 			return none, conflict(why(err, checkout.ErrNotRerunnable))
 		} else if err != nil {
 			return none, err
 		}
-	case checkout.KindAutomation:
+	case apigen.ReleaseWorktreeKindAutomation.String():
 		scope, detail = apigen.ReleaseStepRerunDtoScopeAutomation, "The automation "+w.Name+" runs again."
 		if _, err := a.Requests.Regenerate(ctx, call.RepoID(), v.ID, w.Name, c); err != nil {
 			return none, err
 		}
-	case checkout.KindRelease, checkout.KindReleaseCommit:
+	case apigen.ReleaseWorktreeKindRelease.String(), apigen.ReleaseWorktreeKindReleaseCommit.String():
 		scope, detail = apigen.ReleaseStepRerunDtoScopePublish, "The release's publish phase runs again if it failed; one that runs or passed is left as it is."
 		if v.State == requests.Failed && v.Version == nil {
 			// The release failed before its tag (qits-3966): the release
@@ -147,7 +147,7 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 		if _, err := a.Requests.RerunPublish(ctx, call.RepoID(), v.ID, c); err != nil {
 			return none, err
 		}
-	case checkout.KindSource:
+	case apigen.ReleaseWorktreeKindSource.String():
 		scope, detail = apigen.ReleaseStepRerunDtoScopeSource, "The pipeline of "+w.Name+" runs again; unchanged dependency steps are skipped."
 		if err := a.Checkout.RerunSource(ctx, w); errors.Is(err, checkout.ErrNotRerunnableStep) {
 			return none, conflict(why(err, checkout.ErrNotRerunnableStep))

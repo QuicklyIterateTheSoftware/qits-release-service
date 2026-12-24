@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -78,7 +79,7 @@ func TestACommandsLogIsPagedToItsLastLine(t *testing.T) {
 func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
 		{Text: "one\n", Truncated: true, Next: "2026-12-08T10:00:00Z"},
 		{Text: "two\n", Truncated: true, Next: "2026-12-08T10:00:01.5Z"},
@@ -109,7 +110,7 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 	f.sys.logErr = nil
 	// It fails; once its container is gone, its stored tail is one page
 	// to the last line.
-	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 	f.sys.logErr = system.ErrNoLog
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
 	if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "three\n") {
@@ -125,7 +126,7 @@ func TestALeasesCursorAfterTheLeaseEndedReadsTheStoredTail(t *testing.T) {
 	for _, cursor := range []string{"262078", "2026-12-08T10:00:01.5Z"} {
 		f := newFixture(t)
 		r, _ := f.building()
-		s := f.step(r.ID, checkout.KindFold, "build")
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 		f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
 			{Text: "one\n", Truncated: true, Next: cursor},
 			{Text: "two\nfailed: exit 2\n", Next: ""},
@@ -134,7 +135,7 @@ func TestALeasesCursorAfterTheLeaseEndedReadsTheStoredTail(t *testing.T) {
 		if err != nil || p.Source.String() != "LEASE" || p.Next != cursor {
 			t.Fatalf("%+v %v", p, err)
 		}
-		f.exit(r.ID, checkout.KindFold, "build", 2, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 		f.sys.logErr = system.ErrNoLog
 		p, err = f.s.StepLog(f.ctx, r.ID, s.ID, cursor)
 		if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {

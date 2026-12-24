@@ -55,17 +55,8 @@ var Groups = []Group{Running, Next, Waiting, Stopped, Finished}
 // is STOPPED, not WAITING.
 var StoppedRequestStates = []string{"REJECTED", "CONFLICTED", "SOURCE_MISSING", "FAILED", "WITHDRAWN", "OBSOLETE", "FINALIZED"}
 
-// The step states, as internal/checkout names them.
-const (
-	stepQueued   = "QUEUED"
-	stepStarting = "STARTING"
-	stepLeased   = "LEASED"
-	stepRunning  = "RUNNING"
-	stepEnding   = "ENDING"
-)
-
 // LiveStates are the states of a step that has not ended.
-var LiveStates = []string{stepQueued, stepStarting, stepLeased, stepRunning, stepEnding}
+var LiveStates = []string{apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateEnding.String()}
 
 // EndedStates are the states of a step that ended.
 var EndedStates = []string{"SUCCEEDED", "FAILED", "SKIPPED", "SUPERSEDED", "OWED"}
@@ -120,14 +111,14 @@ func (d Durations) Expected(r Row) time.Duration {
 // GroupOf is the group of a step run.
 func GroupOf(s store.ReleaseStepRun) Group {
 	switch s.State {
-	case stepRunning, stepEnding:
+	case apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateEnding.String():
 		return Running
-	case stepStarting, stepLeased:
+	case apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String():
 		if s.GrantedAt != nil || s.StartedAt != nil {
 			return Running
 		}
 		return Next
-	case stepQueued:
+	case apigen.ReleaseStepStateQueued.String():
 		return Waiting
 	}
 	return Finished
@@ -249,7 +240,7 @@ func waitOf(r Row) *string {
 	if r.Step.Detail != nil && *r.Step.Detail != "" {
 		return r.Step.Detail
 	}
-	if r.Step.State == stepStarting {
+	if r.Step.State == apigen.ReleaseStepStateStarting.String() {
 		return ptr("Asking for its lease.")
 	}
 	return ptr("Waiting for a target with room for it.")

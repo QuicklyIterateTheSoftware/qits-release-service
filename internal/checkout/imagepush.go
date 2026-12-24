@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -153,7 +154,7 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 		},
 		// The token reaches it as a file the runner writes (qits-3510), in
 		// the preparer, never in a request's container (qits-4249).
-		Place: PlacePreparer, SecretFiles: true, TimeoutSeconds: imagePushTimeout,
+		Place: apigen.ReleaseStepPlacePreparer.String(), SecretFiles: true, TimeoutSeconds: imagePushTimeout,
 	}
 	if sb.DB != nil {
 		sources, err := store.Open(sb.DB).ListSources(ctx, b.RequestID)

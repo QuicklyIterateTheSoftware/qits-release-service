@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -40,8 +41,8 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// A report and no release: no main, no delta.
-	putParity(t, q, r1, entry("getRun", parity.Unmatched), entry("listRuns", parity.Unmatched), entry("retryRun", parity.Unmatched),
-		parity.Entry{Provider: "qits-ci-service", OperationID: "token", MadeBy: "qits-platform-access-monorepo", LackedBy: "qits-ci-service", Status: parity.Unmatched})
+	putParity(t, q, r1, entry("getRun", apigen.ParityStatusUnmatched.String()), entry("listRuns", apigen.ParityStatusUnmatched.String()), entry("retryRun", apigen.ParityStatusUnmatched.String()),
+		parity.Entry{Provider: "qits-ci-service", OperationID: "token", MadeBy: "qits-platform-access-monorepo", LackedBy: "qits-ci-service", Status: apigen.ParityStatusUnmatched.String()})
 	got, err = s.Reports(ctx, repo, r1.ID)
 	if err != nil || got.Parity == nil || got.Parity.Main != nil || got.Parity.Unmatched != 4 || len(got.Parity.Added) != 0 || len(got.Parity.Entries) != 4 {
 		t.Fatalf("%+v %v", got.Parity, err)
@@ -63,9 +64,9 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 		t.Fatalf("r1 against itself: %+v", got.Parity.Main)
 	}
 	r2 := open(t, s, branch(gh, "ticket/qits-2")).Request
-	ignored := entry("retryRun", parity.Ignored)
+	ignored := entry("retryRun", apigen.ParityStatusIgnored.String())
 	ignored.Reason = "retries are a terminal habit"
-	putParity(t, q, r2, entry("getRun", parity.Unmatched), ignored, entry("watchRun", parity.Unmatched))
+	putParity(t, q, r2, entry("getRun", apigen.ParityStatusUnmatched.String()), ignored, entry("watchRun", apigen.ParityStatusUnmatched.String()))
 	got, err = s.Reports(ctx, repo, r2.ID)
 	if err != nil || got.Parity == nil || got.Parity.Main == nil {
 		t.Fatalf("%+v %v", got, err)
@@ -104,7 +105,7 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 	}
 	// An open request is still measured against the newest release.
 	r3 := open(t, s, branch(gh, "ticket/qits-3")).Request
-	putParity(t, q, r3, entry("getRun", parity.Unmatched))
+	putParity(t, q, r3, entry("getRun", apigen.ParityStatusUnmatched.String()))
 	if got, _ = s.Reports(ctx, repo, r3.ID); got.Parity.Main == nil || got.Parity.Main.Version != "1.2.4" ||
 		len(got.Parity.Added) != 0 || len(got.Parity.Closed) != 1 || got.Parity.Closed[0].OperationID != "watchRun" {
 		t.Fatalf("r3 open: %+v", got.Parity)

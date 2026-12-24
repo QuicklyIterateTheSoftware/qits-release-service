@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/archetypes"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -56,12 +57,12 @@ func (f *fixture) drive(id, failing string) []string {
 	for range 200 {
 		f.pass()
 		moved := false
-		w := f.worktree(id, checkout.KindFold)
+		w := f.worktree(id, apigen.ReleaseWorktreeKindFold.String())
 		for _, s := range f.steps(id) {
 			if s.WorktreeID != w.ID || s.Generation != w.Generation || s.LeaseID == nil || seen[*s.LeaseID] {
 				continue
 			}
-			if s.State.String() != checkout.StepLeased && s.State.String() != checkout.StepStarting && s.State.String() != checkout.StepRunning {
+			if s.State.String() != apigen.ReleaseStepStateLeased.String() && s.State.String() != apigen.ReleaseStepStateStarting.String() && s.State.String() != apigen.ReleaseStepStateRunning.String() {
 				continue
 			}
 			seen[*s.LeaseID], moved = true, true
@@ -93,11 +94,11 @@ func (f *fixture) drive(id, failing string) []string {
 
 // settled says no step of the fold waits for a lease or a pass.
 func (f *fixture) settled(id string) bool {
-	w := f.worktree(id, checkout.KindFold)
+	w := f.worktree(id, apigen.ReleaseWorktreeKindFold.String())
 	for _, s := range f.steps(id) {
 		if s.WorktreeID == w.ID && s.Generation == w.Generation {
 			switch s.State.String() {
-			case checkout.StepQueued, checkout.StepStarting, checkout.StepLeased, checkout.StepRunning, checkout.StepEnding:
+			case apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateEnding.String():
 				return false
 			}
 		}

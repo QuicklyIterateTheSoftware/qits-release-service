@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/archetypes"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -50,7 +51,7 @@ func (s *Service) sync(ctx context.Context) error {
 // commit could not be read.
 func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bool, err error) {
 	q := s.queries()
-	fold, err := s.worktree(ctx, r.ID, KindFold, r.FoldBranch, dsl.FoldWorktree, r.FoldBranch)
+	fold, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindFold.String(), r.FoldBranch, dsl.FoldWorktree, r.FoldBranch)
 	if err != nil {
 		return false, err
 	}
@@ -90,7 +91,7 @@ func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bo
 			}
 			sha = b.SHA
 		}
-		w, err := s.worktree(ctx, r.ID, KindSource, src.Branch, dsl.SourceWorktree(src.Branch), src.Branch)
+		w, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindSource.String(), src.Branch, dsl.SourceWorktree(src.Branch), src.Branch)
 		if err != nil {
 			return false, err
 		}
@@ -105,7 +106,7 @@ func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bo
 	for _, w := range all {
 		switch {
 		case w.State == Left:
-		case w.Kind == KindSource && !slices.Contains(names, w.Name):
+		case w.Kind == apigen.ReleaseWorktreeKindSource.String() && !slices.Contains(names, w.Name):
 			err = s.leave(ctx, w, "the branch left the request")
 		}
 		if err != nil {
@@ -161,16 +162,16 @@ func (s *Service) supersede(ctx context.Context, w store.ReleaseWorktree, all bo
 		return err
 	}
 	for _, run := range live {
-		if !all && run.Generation >= w.Generation || run.State == StepEnding {
+		if !all && run.Generation >= w.Generation || run.State == apigen.ReleaseStepStateEnding.String() {
 			continue
 		}
 		switch {
-		case run.State == StepQueued:
-			err = s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+		case run.State == apigen.ReleaseStepStateQueued.String():
+			err = s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded)
 		case !all && run.Phase == string(dsl.Checkout):
 			// It finishes; the newer move waits for it.
 		default:
-			run.State, run.Detail = StepEnding, ptr(ReasonSuperseded)
+			run.State, run.Detail = apigen.ReleaseStepStateEnding.String(), ptr(ReasonSuperseded)
 			if run.LeaseID != nil {
 				if err := s.System.EndStep(ctx, *run.LeaseID, ReasonSuperseded); err != nil {
 					s.log().Warn("a superseded step's lease could not be ended yet", "lease", *run.LeaseID, "error", err)
@@ -221,9 +222,9 @@ func (s *Service) plan(ctx context.Context) error {
 // its retry's worktree never planned).
 func worktreeRunnable(kind string, r store.ReleaseRequest) bool {
 	switch kind {
-	case KindRelease:
+	case apigen.ReleaseWorktreeKindRelease.String():
 		return r.State == requests.Released || r.State == requests.Ready
-	case KindReleaseCommit:
+	case apigen.ReleaseWorktreeKindReleaseCommit.String():
 		return r.State == requests.Released || r.State == requests.Ready || r.State == requests.Failed && r.Retryable
 	default:
 		return slices.Contains(requests.GateStates, r.State)
@@ -243,7 +244,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	var steps []dsl.PlanStep
 	if !SafeBranch(w.Branch) {
 		err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
-	} else if w.Kind == KindReleaseCommit {
+	} else if w.Kind == apigen.ReleaseWorktreeKindReleaseCommit.String() {
 		// A release commit worktree runs its one step: no checkout, no
 		// dependencies; the step works in the store alone (qits-3545).
 		steps = s.releaseCommitSteps()
@@ -252,7 +253,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 		if err == nil && lentRelease(w) {
 			steps, err = withReleaseMove(steps)
 		}
-		if err == nil && w.Kind == KindAutomation {
+		if err == nil && w.Kind == apigen.ReleaseWorktreeKindAutomation.String() {
 			steps = filterAutomationBaseSteps(w.Name, steps)
 			var extra []dsl.PlanStep
 			extra, err = s.automationSteps(w.Name)
@@ -310,7 +311,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{
 			RequestID: w.RequestID, WorktreeID: w.ID, Generation: w.Generation, Position: int32(i),
 			Phase: string(step.Phase), Step: step.Name, Owner: string(step.Owner), Sha: *w.WantedSha,
-			Digest: dsl.StepDigest(step), State: StepQueued, CreatedAt: at, SourceDigest: source,
+			Digest: dsl.StepDigest(step), State: apigen.ReleaseStepStateQueued.String(), CreatedAt: at, SourceDigest: source,
 		})
 		if err != nil {
 			return err
@@ -320,7 +321,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		}
 		if keep[i] != "" {
 			kept++
-			if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: run.ID, State: StepSkipped, Attempt: run.Attempt,
+			if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: run.ID, State: apigen.ReleaseStepStateSkipped.String(), Attempt: run.Attempt,
 				Detail: &keep[i], FinishedAt: &at, UpdatedAt: at}); err != nil {
 				return err
 			}
@@ -346,7 +347,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		}
 		kept++
 		if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{
-			ID: run.ID, State: StepSucceeded, Attempt: run.Attempt, ExitCode: last.ExitCode, OomKilled: last.OomKilled,
+			ID: run.ID, State: apigen.ReleaseStepStateSucceeded.String(), Attempt: run.Attempt, ExitCode: last.ExitCode, OomKilled: last.OomKilled,
 			Detail:    ptr(fmt.Sprintf("Kept: it succeeded at this commit in move %d, doing what it does now; this service's plan changed, not the step.", last.Generation)),
 			StartedAt: last.StartedAt, FinishedAt: last.FinishedAt, UpdatedAt: at,
 		}); err != nil {
@@ -374,7 +375,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
 		}
-		if w.Kind == KindRelease || w.Kind == KindReleaseCommit {
+		if w.Kind == apigen.ReleaseWorktreeKindRelease.String() || w.Kind == apigen.ReleaseWorktreeKindReleaseCommit.String() {
 			s.releaseProgress()
 		}
 	}
@@ -388,12 +389,12 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 	if err != nil {
 		return nil, err
 	}
-	build := kind == KindFold
+	build := kind == apigen.ReleaseWorktreeKindFold.String()
 	var steps []dsl.PlanStep
 	for _, ph := range plan.Phases {
 		// A release's worktree runs the publish phase in place of the
 		// build: the fold's build already passed at this content.
-		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build || kind == KindRelease && ph.Phase == dsl.Publish {
+		if ph.Phase == dsl.Checkout || ph.Phase == dsl.Dependencies || build && ph.Phase == dsl.Build || kind == apigen.ReleaseWorktreeKindRelease.String() && ph.Phase == dsl.Publish {
 			for _, st := range ph.Steps {
 				// Only the fold's build verifies the deployed pacts: no other
 				// worktree mints a token for them.
@@ -404,7 +405,7 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 				// steps run as platform-owned IMAGE_BUILD leases (s.images) rather than
 				// in-container buildctl scripts (qits-3379). Platform-owned buildkit
 				// export steps (export sourcemaps, export daemon) still run here.
-				if kind == KindRelease && ph.Phase == dsl.Publish && st.Buildkit && st.Owner != dsl.OwnerPlatform && s.Builds != nil {
+				if kind == apigen.ReleaseWorktreeKindRelease.String() && ph.Phase == dsl.Publish && st.Buildkit && st.Owner != dsl.OwnerPlatform && s.Builds != nil {
 					continue
 				}
 				steps = append(steps, st)
@@ -513,7 +514,7 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
 		}
-		if w.Kind == KindRelease || w.Kind == KindReleaseCommit {
+		if w.Kind == apigen.ReleaseWorktreeKindRelease.String() || w.Kind == apigen.ReleaseWorktreeKindReleaseCommit.String() {
 			s.releaseProgress()
 		}
 	}

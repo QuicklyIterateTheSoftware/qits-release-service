@@ -14,6 +14,7 @@ import (
 
 	"software.sslmate.com/src/go-pkcs12"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -112,7 +113,7 @@ func TestGenerate(t *testing.T) {
 		!regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`).MatchString(ks.Fingerprint) {
 		t.Fatalf("fingerprint %q", ks.Fingerprint)
 	}
-	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+signingkeys.Alias {
+	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+apigen.SigningKeyExportDtoAliasQitsRelease.String() {
 		t.Fatalf("friendly names: %q", got)
 	}
 }
@@ -146,7 +147,7 @@ func TestCanonical(t *testing.T) {
 	if err != nil || ks.Fingerprint != a.Fingerprint || ks.Password != "their-password" {
 		t.Fatalf("%+v, %v", ks.Fingerprint, err)
 	}
-	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+signingkeys.Alias {
+	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+apigen.SigningKeyExportDtoAliasQitsRelease.String() {
 		t.Fatalf("friendly names: %q", got)
 	}
 	for name, c := range map[string]struct {
@@ -214,7 +215,7 @@ func TestGenerateOnceAndExport(t *testing.T) {
 		t.Fatalf("unseal before: %v", err)
 	}
 	k, err := s.Create(ctx, "admin")
-	if err != nil || k.Source.String() != signingkeys.SourceGenerated || k.CertificateSha256 != a.Fingerprint || k.CreatedBy != "admin" {
+	if err != nil || k.Source.String() != apigen.SigningKeyDtoSourceGenerated.String() || k.CertificateSha256 != a.Fingerprint || k.CreatedBy != "admin" {
 		t.Fatalf("create: %+v, %v", k, err)
 	}
 	if got, err := s.Get(ctx); err != nil || !same(got, k) {
@@ -273,7 +274,7 @@ func TestImport(t *testing.T) {
 	s, pub := service(t)
 	a, b := keys(t)
 	k, created, err := s.Import(ctx, a.PKCS12, a.Password, "admin")
-	if err != nil || !created || k.Source.String() != signingkeys.SourceImported || k.CertificateSha256 != a.Fingerprint {
+	if err != nil || !created || k.Source.String() != apigen.SigningKeyDtoSourceImported.String() || k.CertificateSha256 != a.Fingerprint {
 		t.Fatalf("import: %+v %v %v", k, created, err)
 	}
 	if len(pub.got) != 1 || pub.body[0].(events.SigningKeyCreated).Source != "imported" {

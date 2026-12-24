@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/release"
@@ -74,7 +75,7 @@ func TestTheReleaseCommitIsAStep(t *testing.T) {
 		gitserver.Git(t, f.repo.Bare(), "log", "-1", "--format=%s", head) != release.Message(relVersion, r.QualifiedID) {
 		t.Fatalf("the fold branch stands at %s", head)
 	}
-	w := f.worktree(r.ID, checkout.KindReleaseCommit)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindReleaseCommit.String())
 	if w.Path != "/workspace/rel/"+relVersion+"-commit" {
 		t.Fatalf("%+v", w)
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 )
 
@@ -22,11 +23,11 @@ func read(t *testing.T, name string) string {
 }
 
 func test(name string, lines ...string) failures.Failure {
-	return failures.Failure{Kind: failures.KindTest, Name: name, Lines: append([]string{}, lines...)}
+	return failures.Failure{Kind: apigen.ReleaseStepFailureDtoKindTest.String(), Name: name, Lines: append([]string{}, lines...)}
 }
 
 func compile(name string, lines ...string) failures.Failure {
-	return failures.Failure{Kind: failures.KindCompile, Name: name, Lines: append([]string{}, lines...)}
+	return failures.Failure{Kind: apigen.ReleaseStepFailureDtoKindCompile.String(), Name: name, Lines: append([]string{}, lines...)}
 }
 
 func check(t *testing.T, got failures.Summary, want ...failures.Failure) {
@@ -79,7 +80,7 @@ func TestGoCompile(t *testing.T) {
 
 func TestGoToolErrors(t *testing.T) {
 	log := "go: downloading example.org/x v1.0.0\ngo: updates to go.mod needed; to update it:\n\tgo mod tidy\n"
-	check(t, failures.Summarize(log), failures.Failure{Kind: failures.KindError, Name: "go",
+	check(t, failures.Summarize(log), failures.Failure{Kind: apigen.ReleaseStepFailureDtoKindError.String(), Name: "go",
 		Lines: []string{"updates to go.mod needed; to update it:"}})
 }
 

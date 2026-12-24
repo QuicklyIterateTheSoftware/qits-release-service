@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
@@ -36,7 +37,7 @@ var ErrNotStopped = errors.New("the step's command could not be stopped now")
 var cancelWait = 15 * time.Second
 
 // liveStates are the states of a step that has not ended.
-var liveStates = []string{StepQueued, StepStarting, StepLeased, StepRunning, StepEnding}
+var liveStates = []string{apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateEnding.String()}
 
 // Cancel stops a live step of a request: its command or lease ends, and
 // the step fails with FailCancelled, as any failed step does: the rest of
@@ -62,7 +63,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	switch {
 	case !slices.Contains(liveStates, run.State):
 		return run, fmt.Errorf("%w: it ended already (%s)", ErrNotCancellable, run.State)
-	case run.State == StepEnding:
+	case run.State == apigen.ReleaseStepStateEnding.String():
 		return run, fmt.Errorf("%w: it exited and its verdict is being read", ErrNotCancellable)
 	case publishes(run):
 		return run, fmt.Errorf("%w: %s/%s may have pushed part of its output; it is left to finish", ErrNotCancellable, run.Phase, run.Step)
@@ -161,7 +162,7 @@ func (s *Service) StepRun(ctx context.Context, requestID string, stepRunID int64
 // it moves once more, and every dependency step whose key files did not
 // change is skipped. Its pipeline must have ended (READY or FAILED).
 func (s *Service) RerunSource(ctx context.Context, w store.ReleaseWorktree) error {
-	if w.Kind != KindSource {
+	if w.Kind != apigen.ReleaseWorktreeKindSource.String() {
 		return fmt.Errorf("%w: %s is no source worktree", ErrNotRerunnableStep, w.Name)
 	}
 	if w.State != Ready && w.State != Failed {

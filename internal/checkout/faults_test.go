@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -29,21 +29,21 @@ var stages = map[string]func(f *fixture) string{
 	"an exited step": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
-		s := f.step(r.ID, checkout.KindFold, "checkout")
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 		f.sys.set(*s.LeaseID, system.Exited, code(0), false)
 		return r.ID
 	},
 	"a failed step": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
-		s := f.step(r.ID, checkout.KindFold, "checkout")
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 		f.sys.set(*s.LeaseID, system.Exited, code(1), false)
 		return r.ID
 	},
 	"a lost step": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
-		s := f.step(r.ID, checkout.KindFold, "checkout")
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 		f.sys.set(*s.LeaseID, system.Ended, nil, false)
 		return r.ID
 	},
@@ -57,15 +57,15 @@ var stages = map[string]func(f *fixture) string{
 		r, _ := f.folded()
 		f.pass()
 		for _, n := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-			f.exit(r.ID, checkout.KindFold, n, 0, false)
+			f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), n, 0, false)
 		}
-		f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch", 0, false)
 		f.through(r.ID, buildChecks...)
 		f.built(r.ID)
 		f.fold(f.request(r.ID), requests.Folded, map[string]string{"x": "1"})
 		f.pass()
 		for _, n := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-			f.exit(r.ID, checkout.KindFold, n, 0, false)
+			f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), n, 0, false)
 		}
 		return r.ID
 	},
@@ -88,13 +88,13 @@ var stages = map[string]func(f *fixture) string{
 	},
 	"a built fold": func(f *fixture) string {
 		r, _ := f.building()
-		f.exit(r.ID, checkout.KindFold, "build", 1, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 		return r.ID
 	},
 	"a spent token": func(f *fixture) string {
 		r, _ := f.folded()
 		f.pass()
-		f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
+		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
 		f.creds.deleteBad = true
 		f.pass()
 		f.creds.deleteBad = false

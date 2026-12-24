@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -111,7 +112,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 	}
 	busy := false
 	for _, run := range runs {
-		if run.State == StepQueued {
+		if run.State == apigen.ReleaseStepStateQueued.String() {
 			continue
 		}
 		active, err := s.follow(ctx, r, v, &w, run)
@@ -127,19 +128,19 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 	for _, run := range runs {
 		// A request asked to move starts no step until it moved (qits-3964):
 		// the move waits only for the step that ran when it was asked.
-		if busy || v.State != VolumeHeld || v.MoveAskedAt != nil || w.State == Left || !worktreeRunnable(w.Kind, r) {
+		if busy || v.State != apigen.ReleaseVolumeStateHeld.String() || v.MoveAskedAt != nil || w.State == Left || !worktreeRunnable(w.Kind, r) {
 			break
 		}
-		if run.State != StepQueued {
+		if run.State != apigen.ReleaseStepStateQueued.String() {
 			continue
 		}
 		if run.Generation < w.Generation {
-			if err := s.finish(ctx, run, StepSuperseded, ReasonSuperseded); err != nil {
+			if err := s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded); err != nil {
 				return err
 			}
 			continue
 		}
-		if run, err = q.GetStepRun(ctx, run.ID); err != nil || run.State != StepQueued {
+		if run, err = q.GetStepRun(ctx, run.ID); err != nil || run.State != apigen.ReleaseStepStateQueued.String() {
 			if err != nil {
 				return err
 			}
@@ -213,7 +214,7 @@ func (s *Service) storeHolder(ctx context.Context, run store.ReleaseStepRun) (*s
 		return nil, err
 	}
 	for _, other := range live {
-		if other.ID != run.ID && other.WorktreeID != run.WorktreeID && other.State != StepQueued && writesStore(other) {
+		if other.ID != run.ID && other.WorktreeID != run.WorktreeID && other.State != apigen.ReleaseStepStateQueued.String() && writesStore(other) {
 			return &other, nil
 		}
 	}
@@ -268,7 +269,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 				}
 				return false, s.fail(ctx, w, run, FailPlan, err.Error())
 			} else if skip {
-				return false, s.finish(ctx, run, StepSkipped, why)
+				return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), why)
 			}
 			// A buildkit step that is not a platform-owned IMAGE_BUILD (e.g. cli check tapes)
 			// stays owed, and the fold's verdict is BLOCKED.
@@ -279,7 +280,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			if step.Phase == dsl.Automation {
 				detail = automationBuildkitDetail
 			}
-			return false, s.finish(ctx, run, StepOwed, detail)
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateOwed.String(), detail)
 		}
 	}
 	if step.Phase == dsl.Build {
@@ -304,7 +305,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		if err != nil {
 			return false, err
 		}
-		return false, s.finish(ctx, run, StepSkipped, why)
+		return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), why)
 	}
 	if step.Builtin == dsl.BuiltinCheckOutputs {
 		fresh, err := s.freshOutputs(ctx, r.ID, run.Sha)
@@ -312,7 +313,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return false, err
 		}
 		if fresh[step.Kind] {
-			return false, s.finish(ctx, run, StepSkipped,
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(),
 				fmt.Sprintf("Skipped: the %s automation is already fresh at %s.", step.Kind, short(run.Sha)))
 		}
 	}
@@ -326,7 +327,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		case err != nil:
 			return false, s.fail(ctx, w, run, FailPlan, err.Error())
 		case state == ImageFailed:
-			return false, s.finish(ctx, run, StepSkipped, "Skipped: nothing of the version is published, as "+why+".")
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: nothing of the version is published, as "+why+".")
 		case state != "" && state != ImageBuilt:
 			changed, err := s.waitChanged(ctx, run, clip(imageWaitNote+why))
 			if err == nil && changed {
@@ -345,7 +346,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			}
 			return false, s.fail(ctx, w, run, FailPlan, err.Error())
 		} else if empty {
-			return false, s.finish(ctx, run, StepSkipped, "Skipped: the tag declares no package artifact to stage or publish.")
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: the tag declares no package artifact to stage or publish.")
 		}
 	}
 	if step.Owner == dsl.OwnerPlatform && step.Builtin == dsl.BuiltinPublishArtifacts && text(r.RepoName) == BootstrapRepository {
@@ -355,7 +356,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		if skipped, err := s.stageSkipped(ctx, *w, run); err != nil {
 			return false, err
 		} else if skipped {
-			return false, s.finish(ctx, run, StepSkipped, "Skipped: the stage step was skipped, so there is no record of what it staged to publish.")
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: the stage step was skipped, so there is no record of what it staged to publish.")
 		}
 	}
 	if isSignApk(step) {
@@ -368,7 +369,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		case err != nil:
 			return false, s.fail(ctx, w, run, FailPlan, err.Error())
 		case skip != "":
-			return false, s.finish(ctx, run, StepSkipped, skip)
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), skip)
 		case failure != "":
 			return false, s.fail(ctx, w, run, FailStep, failure)
 		}
@@ -567,7 +568,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return err
 	}
 	if getsToken(step) {
-		if run.State == StepStarting && run.CredentialID != nil {
+		if run.State == apigen.ReleaseStepStateStarting.String() && run.CredentialID != nil {
 			// An earlier ask was cut off, or its answer never came: the
 			// command it started is taken over with the token it has
 			// (qits-4732). While that cannot be read, the token stays.
@@ -594,7 +595,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 			issued, err = s.Credentials.Commission(ctx, CredentialKind, v.WorkKey+"-"+ownerRef, claims, gitRefsOf(r, step), life)
 		}
 		if err != nil {
-			run.State, run.Detail = StepQueued, ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
+			run.State, run.Detail = apigen.ReleaseStepStateQueued.String(), ptr(clip("Waiting for the step's token from qits-idp: "+err.Error()))
 			return s.saveStep(ctx, run)
 		}
 		replaced := run.CredentialID
@@ -629,7 +630,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	} else if slices.ContainsFunc(secretEnv, func(k string) bool { return l.Env[k] != "" }) {
 		return s.fail(ctx, w, run, FailPlan, "a step that declares no secrets was handed one")
 	}
-	run.State, run.OwnerRef, run.GrantedAt = StepStarting, &ownerRef, nil
+	run.State, run.OwnerRef, run.GrantedAt = apigen.ReleaseStepStateStarting.String(), &ownerRef, nil
 	run.TimeoutSeconds = ptr(int32(step.TimeoutSeconds))
 	if err := s.saveStep(ctx, run); err != nil {
 		return err
@@ -656,7 +657,7 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
 		}
-		run.State, run.LeaseID, run.Detail, run.WaitOn = StepLeased, &got.ID, nil, waitOn(got)
+		run.State, run.LeaseID, run.Detail, run.WaitOn = apigen.ReleaseStepStateLeased.String(), &got.ID, nil, waitOn(got)
 		// The answer is stored as follow stores it (qits-4219): a command
 		// that started at once is RUNNING, and a wait says what it waits
 		// for. Stored as LEASED with no detail, both read "Waiting for a
@@ -674,7 +675,7 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 				run.Detail = ptr(clip("Waiting: " + got.Detail))
 			}
 		case system.Running:
-			run.State, run.StartedAt = StepRunning, ptr(s.now())
+			run.State, run.StartedAt = apigen.ReleaseStepStateRunning.String(), ptr(s.now())
 		}
 		if commandRan(got) {
 			run.VolumeRefusedAt = nil
@@ -746,12 +747,12 @@ func (s *Service) placed(ctx context.Context, run *store.ReleaseStepRun, target 
 // follow follows a step that holds or asks for a lease. active says it
 // still does.
 func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
-	if run.State == StepEnding {
+	if run.State == apigen.ReleaseStepStateEnding.String() {
 		return s.ending(ctx, run)
 	}
 	if run.LeaseID == nil {
 		if run.Generation < w.Generation && run.Phase != string(dsl.Checkout) || w.State == Left {
-			run.State = StepEnding
+			run.State = apigen.ReleaseStepStateEnding.String()
 			return true, s.saveStep(ctx, run)
 		}
 		step, err := s.stepOf(ctx, r, run)
@@ -775,7 +776,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 			// attempt. Only a command that started counts (the store's
 			// started_at).
 			run.VolumeRefusedAt = s.volumeRefusedSince(run, run.Detail)
-			run.State, run.LeaseID = StepStarting, nil
+			run.State, run.LeaseID = apigen.ReleaseStepStateStarting.String(), nil
 			run.Detail = ptr("The service restarted before the step's command started; it is asked again.")
 			return true, s.saveStep(ctx, run)
 		}
@@ -801,10 +802,10 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if l.Detail != "" {
 			waits, on = ptr(clip("Waiting: "+l.Detail)), waitOn(l)
 		}
-		if run.State != StepLeased || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) ||
+		if run.State != apigen.ReleaseStepStateLeased.String() || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) ||
 			run.VolumeRefusedAt == nil && volumeRefusal(text(waits)) {
 			run.VolumeRefusedAt = s.volumeRefusedSince(run, waits)
-			run.State, run.GrantedAt, run.Detail, run.WaitOn = StepLeased, nil, waits, on
+			run.State, run.GrantedAt, run.Detail, run.WaitOn = apigen.ReleaseStepStateLeased.String(), nil, waits, on
 			if err := s.queueWait(ctx, run, inQueue(l.Detail)); err != nil {
 				return true, err
 			}
@@ -818,11 +819,11 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if l.Detail != "" {
 			waits = ptr(clip("Waiting: " + l.Detail))
 		}
-		if run.State != StepLeased || run.GrantedAt == nil || !sameText(run.Detail, waits) {
+		if run.State != apigen.ReleaseStepStateLeased.String() || run.GrantedAt == nil || !sameText(run.Detail, waits) {
 			if run.GrantedAt == nil && s.tokenTooShort(ctx, r, run) {
 				return s.renew(ctx, run, l)
 			}
-			run.State, run.Detail = StepLeased, waits
+			run.State, run.Detail = apigen.ReleaseStepStateLeased.String(), waits
 			if run.GrantedAt == nil {
 				run.GrantedAt = ptr(s.now())
 			}
@@ -833,8 +834,8 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		return true, nil
 	case system.Running:
-		if run.State != StepRunning {
-			run.State, run.StartedAt, run.Detail = StepRunning, ptr(s.now()), nil
+		if run.State != apigen.ReleaseStepStateRunning.String() {
+			run.State, run.StartedAt, run.Detail = apigen.ReleaseStepStateRunning.String(), ptr(s.now()), nil
 			return true, s.saveStep(ctx, run)
 		}
 		if limit := s.runLimit(ctx, r, run); limit > 0 && s.now().Sub(*run.StartedAt) > limit+runGrace {
@@ -862,14 +863,14 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, error) {
 	if run.LeaseID == nil {
 		if run.OwnerRef == nil {
-			return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded)
 		}
 		l, found, err := s.System.FindStep(ctx, *run.OwnerRef)
 		if err != nil {
 			return true, nil
 		}
 		if !found {
-			return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+			return false, s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded)
 		}
 		// Where it runs goes with it: its end is sent there.
 		if err := s.placed(ctx, &run, l.TargetID); err != nil {
@@ -890,7 +891,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 			s.end(ctx, l.ID, ReasonSuperseded)
 		}
 		run.ExitCode = int32Of(l.ExitCode)
-		return false, s.finish(ctx, run, StepSuperseded, ReasonSuperseded)
+		return false, s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded)
 	case l.State != system.Ending:
 		if err := s.System.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
 			s.log().Warn("a superseded step's lease could not be ended yet", "lease", l.ID, "error", err)
@@ -1107,7 +1108,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		} else if note != "" {
 			detail = note
 		}
-		if err := s.finish(ctx, run, StepSucceeded, detail); err != nil {
+		if err := s.finish(ctx, run, apigen.ReleaseStepStateSucceeded.String(), detail); err != nil {
 			return false, err
 		}
 		if dsl.IsCheckout(run.Phase, run.Step, run.Owner) {
@@ -1123,7 +1124,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// The fold's directory lacked a submodule the release kept: the move
 		// removed what was there, and the release is planned with nothing
 		// kept (lastNotPrepared).
-		if err := s.finish(ctx, run, StepFailed, "A submodule in the fold's worktree was not as its checkout left it; the release prepares its worktree again."); err != nil {
+		if err := s.finish(ctx, run, apigen.ReleaseStepStateFailed.String(), "A submodule in the fold's worktree was not as its checkout left it; the release prepares its worktree again."); err != nil {
 			return false, err
 		}
 		return true, s.replan(ctx, w, "the fold's worktree was not as its checkouts left it")
@@ -1298,7 +1299,7 @@ func (s *Service) lacksBorrowed(ctx context.Context, w *store.ReleaseWorktree, r
 
 // again queues run to run as a new attempt, under a new owner ref.
 func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
-	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = StepQueued, run.Attempt+1, nil, nil, nil, nil
+	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = apigen.ReleaseStepStateQueued.String(), run.Attempt+1, nil, nil, nil, nil
 	run.TokenExpiresAt, run.ExitedAt = nil, nil
 	return s.saveStep(ctx, run)
 }
@@ -1312,12 +1313,12 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 	} else if soft {
 		s.log().Warn("a bootstrap release's stage or publish step failed; its images are built without what it would have submitted",
 			"request", w.RequestID, "worktree", w.Name, "step", run.Step, "failure", failure, "why", why)
-		return s.finish(ctx, run, StepSkipped, BootstrapSkipNote+failure+": "+why)
+		return s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), BootstrapSkipNote+failure+": "+why)
 	}
 	if err := s.queries().SetStepFailure(ctx, store.SetStepFailureParams{ID: run.ID, Failure: &failure}); err != nil {
 		return err
 	}
-	if err := s.finish(ctx, run, StepFailed, why); err != nil {
+	if err := s.finish(ctx, run, apigen.ReleaseStepStateFailed.String(), why); err != nil {
 		return err
 	}
 	if run.Generation != w.Generation || w.State == Left {
@@ -1382,7 +1383,7 @@ func (s *Service) stageSkipped(ctx context.Context, w store.ReleaseWorktree, run
 	}
 	for _, st := range runs {
 		if st.Step == dsl.StageArtifactsStep && st.Phase == string(dsl.Publish) && st.Owner == string(dsl.OwnerPlatform) {
-			return st.State == StepSkipped, nil
+			return st.State == apigen.ReleaseStepStateSkipped.String(), nil
 		}
 	}
 	return false, nil
@@ -1459,7 +1460,7 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 // so through its environment, and it checks the worktree itself (qits-3976).
 // A release in its fold's worktree is the one exception (keptFromFold).
 func (s *Service) unchanged(ctx context.Context, r store.ReleaseRequest, w store.ReleaseWorktree, run store.ReleaseStepRun, step dsl.PlanStep) (bool, string, error) {
-	if isOriginCheck(run.Phase, run.Step) && w.Kind != KindRelease {
+	if isOriginCheck(run.Phase, run.Step) && w.Kind != apigen.ReleaseWorktreeKindRelease.String() {
 		_, err := s.queries().LastGoodStepOfRequestAtSha(ctx, store.LastGoodStepOfRequestAtShaParams{
 			RequestID: run.RequestID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Sha: run.Sha,
 		})
@@ -1553,11 +1554,11 @@ func (s *Service) stepOf(ctx context.Context, r store.ReleaseRequest, run store.
 	if w, err := s.queries().GetWorktree(ctx, run.WorktreeID); err == nil {
 		var extra []dsl.PlanStep
 		switch w.Kind {
-		case KindAutomation:
+		case apigen.ReleaseWorktreeKindAutomation.String():
 			extra, err = s.automationSteps(w.Name)
-		case KindReleaseCommit:
+		case apigen.ReleaseWorktreeKindReleaseCommit.String():
 			extra = s.releaseCommitSteps()
-		case KindRelease:
+		case apigen.ReleaseWorktreeKindRelease.String():
 			if move, ok := releaseMove(plan); ok {
 				extra = []dsl.PlanStep{move}
 			}

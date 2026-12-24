@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -59,5 +60,5 @@ func (s *Service) volumeQueueWait(ctx context.Context, requestID string, waiting
 // waitsForLease says whether run's lease is asked for and not granted:
 // only then can it wait in the queue.
 func waitsForLease(run store.ReleaseStepRun) bool {
-	return run.State == StepLeased && run.GrantedAt == nil && run.StartedAt == nil
+	return run.State == apigen.ReleaseStepStateLeased.String() && run.GrantedAt == nil && run.StartedAt == nil
 }

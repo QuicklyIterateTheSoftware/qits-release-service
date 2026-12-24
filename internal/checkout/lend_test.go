@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -111,9 +112,9 @@ func (f *fixture) preparation(id string) map[string]string {
 	f.t.Helper()
 	out := map[string]string{}
 	for _, name := range []string{"check lockfile origins", "check go module origins", "fetch"} {
-		s := f.step(id, checkout.KindRelease, name)
+		s := f.step(id, apigen.ReleaseWorktreeKindRelease.String(), name)
 		out[name] = s.State.String()
-		if s.State.String() == checkout.StepSkipped && (s.StartedAt != nil || s.LeaseID != nil || !strings.HasPrefix(detail(s.Detail), checkout.KeptNote)) {
+		if s.State.String() == apigen.ReleaseStepStateSkipped.String() && (s.StartedAt != nil || s.LeaseID != nil || !strings.HasPrefix(detail(s.Detail), checkout.KeptNote)) {
 			f.t.Fatalf("%s was not kept: %+v", name, s)
 		}
 	}
@@ -138,7 +139,7 @@ func (f *fixture) wantPrepared(id, state string) {
 func TestAnApprovedReleaseRunsInItsFoldsWorktree(t *testing.T) {
 	f := newFixture(t)
 	r, fold := f.lendable(nil)
-	foldTree := f.worktree(r.ID, checkout.KindFold)
+	foldTree := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	f.s.Gates.(*gates).approval = true // built, and waiting for a person
 	f.pass()
 	if pipes, _ := f.s.Pipelines(f.ctx, r.ID); len(pipes) != 1 || f.fetches() != 1 {
@@ -152,18 +153,18 @@ func TestAnApprovedReleaseRunsInItsFoldsWorktree(t *testing.T) {
 	}
 	f.passes(r, rel)
 
-	w := f.worktree(r.ID, checkout.KindRelease)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 	if w.Path != dsl.FoldWorktree || w.Generation != 1 || w.Sha == nil || *w.Sha != *rel.ReleaseSha {
 		t.Fatalf("the release's worktree: %+v", w)
 	}
-	if now := f.worktree(r.ID, checkout.KindFold); now.State.String() != checkout.Lent || now.Generation != foldTree.Generation || *now.WantedSha != fold {
+	if now := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); now.State.String() != checkout.Lent || now.Generation != foldTree.Generation || *now.WantedSha != fold {
 		t.Fatalf("the lent worktree moved: %+v", now)
 	}
 	if head := gitserver.Git(t, filepath.Join(f.sys.volume, "fold"), "rev-parse", "HEAD"); head != *rel.ReleaseSha {
 		t.Fatalf("the directory is at %s", head)
 	}
-	f.wantPrepared(r.ID, checkout.StepSkipped)
-	if s := f.step(r.ID, checkout.KindRelease, "check migration versions"); s.State.String() != checkout.StepSucceeded {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), "check migration versions"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	if f.fetches() != 1 {
@@ -176,7 +177,7 @@ func TestAnApprovedReleaseRunsInItsFoldsWorktree(t *testing.T) {
 		}
 	}
 	pipes, err := f.s.Pipelines(f.ctx, r.ID)
-	if err != nil || len(pipes) != 1 || pipes[0].FoldSha != fold || pipes[0].Jobs[len(pipes[0].Jobs)-1].Kind.String() != checkout.KindRelease {
+	if err != nil || len(pipes) != 1 || pipes[0].FoldSha != fold || pipes[0].Jobs[len(pipes[0].Jobs)-1].Kind.String() != apigen.ReleaseWorktreeKindRelease.String() {
 		t.Fatalf("%+v %v", pipes, err)
 	}
 
@@ -188,8 +189,8 @@ func TestAnApprovedReleaseRunsInItsFoldsWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSkipped)
-	if now := f.worktree(r.ID, checkout.KindRelease); now.Generation != 2 || now.Path != dsl.FoldWorktree || f.fetches() != 1 {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
+	if now := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); now.Generation != 2 || now.Path != dsl.FoldWorktree || f.fetches() != 1 {
 		t.Fatalf("%+v, %d fetches", now, f.fetches())
 	}
 }
@@ -213,7 +214,7 @@ func TestAReleaseFindsItsFoldPreparedInANewContainer(t *testing.T) {
 	f.s.Gates.(*gates).approval = false
 	r, rel := f.tagRelease(r, fold, f.repo.Commit(r.FoldBranch, "VERSION", relVersion+"\n"), "VERSION")
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSkipped)
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 	if cs := requestContainers(tgt); len(cs) != 2 || f.fetches() != 1 {
 		t.Fatalf("%d containers, %d fetches", len(cs), f.fetches())
 	}
@@ -242,7 +243,7 @@ func TestAFoldsPipelineThroughApprovalLossAndANewFold(t *testing.T) {
 
 	f.s.Gates.(*gates).approval = true
 	f.pass()
-	waiting := one("waiting for the approval", checkout.KindFold)
+	waiting := one("waiting for the approval", apigen.ReleaseWorktreeKindFold.String())
 
 	f.s.Gates.(*gates).approval = false
 	r, rel := f.tagRelease(r, fold, f.repo.Commit(r.FoldBranch, "VERSION", relVersion+"\n"), "VERSION")
@@ -251,34 +252,34 @@ func TestAFoldsPipelineThroughApprovalLossAndANewFold(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.until("the release is planned", func() bool {
-		return f.worktree(r.ID, checkout.KindRelease).Generation == 1 && len(f.pipelines(r.ID)[0].Jobs) > len(waiting.Jobs)
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).Generation == 1 && len(f.pipelines(r.ID)[0].Jobs) > len(waiting.Jobs)
 	})
-	approved := one("approved", checkout.KindRelease)
-	f.wantPrepared(r.ID, checkout.StepSkipped)
+	approved := one("approved", apigen.ReleaseWorktreeKindRelease.String())
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 
 	f.loseNode(r.ID)
 	c.add(time.Minute)
 	f.until("held on target-2", f.heldOnTarget2(r.ID))
 	f.until("the release prepared again", func() bool {
-		return f.worktree(r.ID, checkout.KindRelease).Generation > 1 && f.step(r.ID, checkout.KindRelease, "fetch").State.String() == checkout.StepSucceeded
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).Generation > 1 && f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), "fetch").State.String() == apigen.ReleaseStepStateSucceeded.String()
 	})
-	f.wantPrepared(r.ID, checkout.StepSucceeded)
-	if lost := one("on the new volume", checkout.KindRelease); len(lost.Jobs) <= len(approved.Jobs) {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSucceeded.String())
+	if lost := one("on the new volume", apigen.ReleaseWorktreeKindRelease.String()); len(lost.Jobs) <= len(approved.Jobs) {
 		t.Fatalf("no job added: %+v", lost.Jobs)
 	}
 
 	sha := f.fold(r, requests.Folded, map[string]string{"golib/y.go": "package x\n"})
 	f.until("the new fold is built", func() bool {
-		w := f.worktree(r.ID, checkout.KindFold)
+		w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 		return w.State.String() == checkout.Ready && *w.WantedSha == sha
 	})
-	left := f.worktree(r.ID, checkout.KindRelease)
+	left := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 	pipes := f.pipelines(r.ID)
 	if left.State.String() != checkout.Left || len(pipes) != 2 || pipes[0].FoldSha != sha || pipes[1].FoldSha != fold {
 		t.Fatalf("%+v %+v", left, pipes)
 	}
 	for _, j := range pipes[0].Jobs {
-		if j.Kind.String() != checkout.KindFold {
+		if j.Kind.String() != apigen.ReleaseWorktreeKindFold.String() {
 			t.Fatalf("the new fold's job: %+v", j)
 		}
 	}
@@ -305,7 +306,7 @@ func TestAFoldsPipelineThroughApprovalLossAndANewFold(t *testing.T) {
 		}
 		kinds[p.WorktreeID] = true
 	}
-	if !kinds[left.ID] || !kinds[f.worktree(r.ID, checkout.KindFold).ID] {
+	if !kinds[left.ID] || !kinds[f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).ID] {
 		t.Fatalf("events of the worktrees %v alone", kinds)
 	}
 }
@@ -317,7 +318,7 @@ func TestAReleaseTaggedOnItsFoldKeepsThePreparation(t *testing.T) {
 	r, fold := f.lendable(nil)
 	r, rel := f.tagRelease(r, fold, fold)
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSkipped)
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 }
 
 // What the release commit changes decides whether the preparation is kept.
@@ -331,10 +332,10 @@ func TestWhatAReleaseCommitChangesDecides(t *testing.T) {
 		planned              bool
 		want                 string
 	}{
-		{"a file the plan does not edit", "README.md", "a\n", "b\n", false, checkout.StepSucceeded},
-		{"a go.mod", "golib/go.mod", "", "module qits.example.org/qits-x\n\ngo 1.26\n", true, checkout.StepSucceeded},
-		{"the version in the lockfile", "package-lock.json", lock("1.0.0", "1.0.0"), lock("2.0.0", "1.0.0"), true, checkout.StepSkipped},
-		{"a package in the lockfile", "package-lock.json", lock("1.0.0", "1.0.0"), lock("2.0.0", "1.0.1"), true, checkout.StepSucceeded},
+		{"a file the plan does not edit", "README.md", "a\n", "b\n", false, apigen.ReleaseStepStateSucceeded.String()},
+		{"a go.mod", "golib/go.mod", "", "module qits.example.org/qits-x\n\ngo 1.26\n", true, apigen.ReleaseStepStateSucceeded.String()},
+		{"the version in the lockfile", "package-lock.json", lock("1.0.0", "1.0.0"), lock("2.0.0", "1.0.0"), true, apigen.ReleaseStepStateSkipped.String()},
+		{"a package in the lockfile", "package-lock.json", lock("1.0.0", "1.0.0"), lock("2.0.0", "1.0.1"), true, apigen.ReleaseStepStateSucceeded.String()},
 	} {
 		t.Run(strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
 			f := newFixture(t)
@@ -365,8 +366,8 @@ func TestAReleaseOnANewVolumePreparesAgain(t *testing.T) {
 	c.add(time.Minute)
 	f.until("held on target-2", f.heldOnTarget2(r.ID))
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSucceeded)
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Path != dsl.FoldWorktree {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSucceeded.String())
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Path != dsl.FoldWorktree {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -389,7 +390,7 @@ func TestANewFoldTakesTheDirectoryBack(t *testing.T) {
 		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 			t.Fatal(err)
 		}
-		if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Lent {
+		if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Lent {
 			t.Fatalf("%+v", w)
 		}
 	}
@@ -397,21 +398,21 @@ func TestANewFoldTakesTheDirectoryBack(t *testing.T) {
 	lend()
 	// The worktrees are lined up while the request is READY at the same
 	// fold: the lent one stays where the release moved it.
-	generation := f.worktree(r.ID, checkout.KindFold).Generation
+	generation := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation
 	f.relined(r.ID)
 	if v := f.view(r.ID).Volume; v.SyncedSha == nil || *v.SyncedSha != fold {
 		t.Fatalf("the worktrees were not lined up: %+v", v)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Lent || w.Generation != generation || f.worktree(r.ID, checkout.KindRelease).State.String() == checkout.Left {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Lent || w.Generation != generation || f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).State.String() == checkout.Left {
 		t.Fatalf("the lent worktree was moved: %+v", w)
 	}
 	f.until("a step of the release", func() bool {
-		return len(f.steps(r.ID)) > 0 && f.steps(r.ID)[0].WorktreeID == f.worktree(r.ID, checkout.KindRelease).ID
+		return len(f.steps(r.ID)) > 0 && f.steps(r.ID)[0].WorktreeID == f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID
 	})
 	if err := f.s.Rerun(f.ctx, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.worktree(r.ID, checkout.KindRelease); w.State.String() != checkout.Left {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.State.String() != checkout.Left {
 		t.Fatalf("%+v", w)
 	}
 	f.until("the fold is built again", f.foldIs(r.ID, checkout.Ready))
@@ -420,12 +421,12 @@ func TestANewFoldTakesTheDirectoryBack(t *testing.T) {
 
 	sha := f.fold(r, requests.Folded, map[string]string{"golib/y.go": "package x\n"})
 	f.until("the new fold is built", func() bool {
-		w := f.worktree(r.ID, checkout.KindFold)
+		w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 		return w.State.String() == checkout.Ready && *w.WantedSha == sha
 	})
-	left := f.worktree(r.ID, checkout.KindRelease)
+	left := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 	for _, s := range f.steps(r.ID) {
-		if s.WorktreeID == left.ID && (s.State.String() == checkout.StepQueued || s.State.String() == checkout.StepRunning) {
+		if s.WorktreeID == left.ID && (s.State.String() == apigen.ReleaseStepStateQueued.String() || s.State.String() == apigen.ReleaseStepStateRunning.String()) {
 			t.Fatalf("%+v", s)
 		}
 	}
@@ -443,8 +444,8 @@ func TestTwoWorktreesOfOneDirectoryTakeTurns(t *testing.T) {
 	f := newFixture(t)
 	r, fold := f.lendable(nil)
 	r, rel := f.tagRelease(r, fold, fold)
-	w := f.worktree(r.ID, checkout.KindFold)
-	run := f.step(r.ID, checkout.KindFold, "build")
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
+	run := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	set := func(state string) {
 		t.Helper()
 		if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set state = $1, lease_id = null, owner_ref = 'gone' where id = $2", state, run.ID); err != nil {
@@ -454,12 +455,12 @@ func TestTwoWorktreesOfOneDirectoryTakeTurns(t *testing.T) {
 	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 		t.Fatal(err)
 	}
-	set(checkout.StepRunning)
-	hold, err := checkout.SharedHold(f.s, f.ctx, store.ReleaseWorktree{ID: f.worktree(r.ID, checkout.KindRelease).ID, RequestID: r.ID, Path: w.Path})
+	set(apigen.ReleaseStepStateRunning.String())
+	hold, err := checkout.SharedHold(f.s, f.ctx, store.ReleaseWorktree{ID: f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID, RequestID: r.ID, Path: w.Path})
 	if err != nil || !strings.Contains(hold, "build/build") {
 		t.Fatalf("%q %v", hold, err)
 	}
-	set(checkout.StepSucceeded)
+	set(apigen.ReleaseStepStateSucceeded.String())
 	f.passes(r, rel)
 }
 
@@ -498,7 +499,7 @@ func (f *fixture) exec(sql string, args ...any) {
 // move, and the steps after it still to run over what the fold built.
 func (f *fixture) plannedByTheOldBinary(id string) {
 	f.t.Helper()
-	w := f.worktree(id, checkout.KindRelease)
+	w := f.worktree(id, apigen.ReleaseWorktreeKindRelease.String())
 	f.exec(`update release_step_run s set step = 'checkout', digest = o.digest from release_step_run o
 		where s.worktree_id = $1 and s.step = $2 and o.request_id = $3 and o.step = 'checkout'`, w.ID, dsl.ReleaseMoveStepName, id)
 	f.exec("update release_step_run set state = 'QUEUED', finished_at = null, exit_code = null, lease_id = null where worktree_id = $1 and phase = 'publish'", w.ID)
@@ -522,13 +523,13 @@ func TestALentReleaseWithoutItsMoveIsPlannedAgain(t *testing.T) {
 	f.passes(r, rel)
 	f.plannedByTheOldBinary(r.ID)
 	f.passes(r, rel)
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Generation != 2 {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Generation != 2 {
 		t.Fatalf("%+v\n%s", w, f.describe())
 	}
-	if s := f.step(r.ID, checkout.KindRelease, dsl.ReleaseMoveStepName); s.State.String() != checkout.StepSucceeded || s.Generation != 2 {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.ReleaseMoveStepName); s.State.String() != apigen.ReleaseStepStateSucceeded.String() || s.Generation != 2 {
 		t.Fatalf("%+v", s)
 	}
-	f.wantPrepared(r.ID, checkout.StepSkipped)
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 }
 
 // A deploy that changes what the checkout, the submodules' steps and the
@@ -550,7 +551,7 @@ func TestATaggedReleaseOutlivesADeployThatChangesTheCheckout(t *testing.T) {
 			state := func(step string) string {
 				for _, w := range f.view(r.ID).Worktrees {
 					for _, s := range f.steps(r.ID) {
-						if w.Kind.String() == checkout.KindRelease && s.WorktreeID == w.ID && s.Generation == w.Generation && s.Step == step {
+						if w.Kind.String() == apigen.ReleaseWorktreeKindRelease.String() && s.WorktreeID == w.ID && s.Generation == w.Generation && s.Step == step {
 							return s.State.String()
 						}
 					}
@@ -573,19 +574,19 @@ func TestATaggedReleaseOutlivesADeployThatChangesTheCheckout(t *testing.T) {
 				}
 				t.Fatalf("%s never reached %v\n%s", step, states, f.describe())
 			}
-			generation, submodule := int64(1), checkout.StepSkipped
+			generation, submodule := int64(1), apigen.ReleaseStepStateSkipped.String()
 			switch at {
 			case "before the release is planned":
-				submodule = checkout.StepSucceeded // the fold's did something else
+				submodule = apigen.ReleaseStepStateSucceeded.String() // the fold's did something else
 			case "before its move":
 				// As a pass that ended right after the plan leaves it.
 				f.passes(r, rel)
-				w := f.worktree(r.ID, checkout.KindRelease)
+				w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 				f.exec("update release_step_run set state = 'QUEUED', started_at = null, finished_at = null, exit_code = null, lease_id = null where worktree_id = $1 and state = 'SUCCEEDED'", w.ID)
 				f.exec("update release_worktree set state = $1 where id = $2", checkout.InCheckout, w.ID)
-				generation, submodule = 2, checkout.StepSucceeded
+				generation, submodule = 2, apigen.ReleaseStepStateSucceeded.String()
 			case "after its move":
-				reach(dsl.ReleaseMoveStepName, checkout.StepSucceeded)
+				reach(dsl.ReleaseMoveStepName, apigen.ReleaseStepStateSucceeded.String())
 			case "after it published":
 				f.passes(r, rel)
 			}
@@ -594,18 +595,18 @@ func TestATaggedReleaseOutlivesADeployThatChangesTheCheckout(t *testing.T) {
 			f.restart()
 			f.s.Releases = releases
 			f.passes(r, rel)
-			if w := f.worktree(r.ID, checkout.KindRelease); w.Generation != generation || w.State.String() != checkout.Ready {
+			if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Generation != generation || w.State.String() != checkout.Ready {
 				t.Fatalf("%+v\n%s", w, f.describe())
 			}
 			if got := state("submodule service/webui"); got != submodule {
 				t.Errorf("the submodule's step is %s, not %s\n%s", got, submodule, f.describe())
 			}
-			if got := state(dsl.ReleaseMoveStepName); got != checkout.StepSucceeded {
+			if got := state(dsl.ReleaseMoveStepName); got != apigen.ReleaseStepStateSucceeded.String() {
 				t.Errorf("the move is %s", got)
 			}
 			published := 0
 			for _, s := range f.steps(r.ID) {
-				if s.Step == dsl.PublishArtifactsStep && s.State.String() == checkout.StepSucceeded {
+				if s.Step == dsl.PublishArtifactsStep && s.State.String() == apigen.ReleaseStepStateSucceeded.String() {
 					published++
 				}
 			}
@@ -624,7 +625,7 @@ func TestNoImageIsBuiltBeforeTheMove(t *testing.T) {
 	f.until("the fold is built", f.foldIs(r.ID, checkout.Ready))
 	f.setState(r.ID, requests.Released, nil)
 	first := f.untilImageLease(r, rel, "")
-	w := f.worktree(r.ID, checkout.KindRelease)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 	f.exec(`update release_step_run s set step = 'checkout', digest = o.digest from release_step_run o
 		where s.worktree_id = $1 and s.step = $2 and o.request_id = $3 and o.step = 'checkout'`, w.ID, dsl.ReleaseMoveStepName, r.ID)
 	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
@@ -632,10 +633,10 @@ func TestNoImageIsBuiltBeforeTheMove(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 	f.untilImageLease(r, rel, first)
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Generation != 2 {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Generation != 2 {
 		t.Fatalf("%+v\n%s", w, f.describe())
 	}
-	if s := f.step(r.ID, checkout.KindRelease, dsl.ReleaseMoveStepName); s.State.String() != checkout.StepSucceeded {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.ReleaseMoveStepName); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -651,17 +652,17 @@ func TestATaggedReleaseTakesAFoldThatIsNotDone(t *testing.T) {
 	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
 		t.Fatal(err)
 	}
-	w := f.worktree(r.ID, checkout.KindFold)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	f.exec("update release_worktree set state = 'WAITING', generation = generation + 1 where id = $1", w.ID)
-	run := f.step(r.ID, checkout.KindFold, "build")
+	run := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.exec("update release_step_run set state = 'RUNNING' where id = $1", run.ID)
 	if out, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || out.State != requests.PhasePending || !strings.Contains(out.Detail, "waits for the fold's worktree") {
 		t.Fatalf("taken while a step of the fold runs: %+v %v", out, err)
 	}
 	f.exec("update release_step_run set state = 'SUCCEEDED' where id = $1", run.ID)
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSucceeded)
-	if now := f.worktree(r.ID, checkout.KindFold); now.State.String() != checkout.Lent {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSucceeded.String())
+	if now := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); now.State.String() != checkout.Lent {
 		t.Fatalf("%+v", now)
 	}
 }
@@ -687,13 +688,13 @@ func TestAReleaseWhoseFoldCannotBeLentHasItsOwnWorktree(t *testing.T) {
 	f := newFixture(t)
 	r, fold := f.lendable(nil)
 	r, rel := f.tagRelease(r, fold, fold)
-	f.exec("update release_worktree set state = 'FAILED' where id = $1", f.worktree(r.ID, checkout.KindFold).ID)
+	f.exec("update release_worktree set state = 'FAILED' where id = $1", f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).ID)
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSucceeded)
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Path != dsl.ReleaseWorktree(relVersion) {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSucceeded.String())
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Path != dsl.ReleaseWorktree(relVersion) {
 		t.Fatalf("%+v", w)
 	}
-	if now := f.worktree(r.ID, checkout.KindFold); now.State.String() != checkout.Failed {
+	if now := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); now.State.String() != checkout.Failed {
 		t.Fatalf("%+v", now)
 	}
 }
@@ -724,17 +725,17 @@ func TestAReleaseKeepsItsFoldsSubmodules(t *testing.T) {
 			}
 			r, rel := f.tagRelease(r, fold, fold)
 			f.passes(r, rel)
-			state, generation := checkout.StepSkipped, int64(1)
+			state, generation := apigen.ReleaseStepStateSkipped.String(), int64(1)
 			if broken {
-				state, generation = checkout.StepSucceeded, 2
+				state, generation = apigen.ReleaseStepStateSucceeded.String(), 2
 			}
 			for _, name := range []string{"submodule service/webui", "submodule service/webui/vendor/lib"} {
-				if s := f.step(r.ID, checkout.KindRelease, name); s.State.String() != state {
+				if s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name); s.State.String() != state {
 					t.Fatalf("%s: %+v\n%s", name, s, f.describe())
 				}
 			}
 			f.wantPrepared(r.ID, state)
-			if w := f.worktree(r.ID, checkout.KindRelease); int64(w.Generation) != generation {
+			if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); int64(w.Generation) != generation {
 				t.Fatalf("%+v", w)
 			}
 			if b, _ := os.ReadFile(filepath.Join(inner, "lib.txt")); string(b) != "lib\n" {
@@ -760,23 +761,23 @@ func TestAWaitingLentReleaseMovesToAnotherNode(t *testing.T) {
 		}
 		for _, s := range f.steps(r.ID) {
 			if s.Step == dsl.ReleaseMoveStepName {
-				return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+				return s.State.String() == apigen.ReleaseStepStateLeased.String() && strings.Contains(detail(s.Detail), "memory")
 			}
 		}
 		return false
 	})
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Path != dsl.FoldWorktree {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Path != dsl.FoldWorktree {
 		t.Fatalf("%+v", w)
 	}
-	f.wantPrepared(r.ID, checkout.StepSkipped)
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 	if _, err := f.s.Relocate(f.ctx, r.ID, "laptop", true, names{}); err != nil {
 		t.Fatal(err)
 	}
 	c.add(time.Minute)
 	f.until("held on the laptop", f.heldOnTarget2(r.ID))
 	f.passes(r, rel)
-	f.wantPrepared(r.ID, checkout.StepSucceeded)
-	if w := f.worktree(r.ID, checkout.KindRelease); w.Path != dsl.FoldWorktree {
+	f.wantPrepared(r.ID, apigen.ReleaseStepStateSucceeded.String())
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Path != dsl.FoldWorktree {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -816,10 +817,10 @@ func TestPackagesAreStagedFromTheLentDirectory(t *testing.T) {
 				_, err = os.Stat(filepath.Join(f.sys.volume, "state/release", relVersion, c.staged))
 				return err == nil
 			})
-			if w := f.worktree(r.ID, checkout.KindRelease); w.Path != dsl.FoldWorktree {
+			if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.Path != dsl.FoldWorktree {
 				t.Fatalf("%+v", w)
 			}
-			f.wantPrepared(r.ID, checkout.StepSkipped)
+			f.wantPrepared(r.ID, apigen.ReleaseStepStateSkipped.String())
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -71,7 +72,7 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		for i, id := range ids {
 			run, err := q.InsertStepRun(ctx, store.InsertStepRunParams{RequestID: "r", WorktreeID: w.ID, Generation: w.Generation,
 				Position: int32(i), Phase: string(steps[i].Phase), Step: steps[i].Name, Owner: string(steps[i].Owner), Sha: sha,
-				Digest: "d", State: checkout.StepQueued, CreatedAt: at})
+				Digest: "d", State: apigen.ReleaseStepStateQueued.String(), CreatedAt: at})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,19 +84,19 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 	}
 
 	r := setFold(fold1)
-	move(r, checkout.KindFold, "fold", fold1)
-	move(r, checkout.KindSource, "a", strings.Repeat("a", 40))
-	move(r, checkout.KindSource, "b", strings.Repeat("b", 40))
+	move(r, apigen.ReleaseWorktreeKindFold.String(), "fold", fold1)
+	move(r, apigen.ReleaseWorktreeKindSource.String(), "a", strings.Repeat("a", 40))
+	move(r, apigen.ReleaseWorktreeKindSource.String(), "b", strings.Repeat("b", 40))
 	for _, kind := range []string{"cli-tapes", "openapi", "baselines"} {
-		move(r, checkout.KindAutomation, kind, fold1)
+		move(r, apigen.ReleaseWorktreeKindAutomation.String(), kind, fold1)
 	}
-	move(r, checkout.KindFold, "fold", fold1) // a replan
+	move(r, apigen.ReleaseWorktreeKindFold.String(), "fold", fold1) // a replan
 	if _, err := q.InsertRelease(ctx, store.InsertReleaseParams{RequestID: "r", FoldSha: fold1, Mode: "REAL", Stage: "COMMITTING",
 		Version: "2026.1221.100000", Tag: "2026.1221.100000", Plan: []byte(`{}`), CreatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
-	move(r, checkout.KindReleaseCommit, "2026.1221.100000", fold1)
-	move(r, checkout.KindRelease, "2026.1221.100000", strings.Repeat("c", 40)) // the release commit
+	move(r, apigen.ReleaseWorktreeKindReleaseCommit.String(), "2026.1221.100000", fold1)
+	move(r, apigen.ReleaseWorktreeKindRelease.String(), "2026.1221.100000", strings.Repeat("c", 40)) // the release commit
 
 	pipes, err := (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
 	if err != nil {
@@ -121,15 +122,15 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		t.Fatalf("jobs\n got %v\nwant %v", got, want)
 	}
 	attempts := pipes[0].Attempts()
-	if len(attempts) != 9 || attempts[0].WorktreeKind.String() != checkout.KindRelease || attempts[8].WorktreeKind.String() != checkout.KindFold ||
+	if len(attempts) != 9 || attempts[0].WorktreeKind.String() != apigen.ReleaseWorktreeKindRelease.String() || attempts[8].WorktreeKind.String() != apigen.ReleaseWorktreeKindFold.String() ||
 		attempts[8].ID != pipes[0].Jobs[0].ID || len(attempts[8].Jobs) != 2 || attempts[0].Sha != strings.Repeat("c", 40) {
 		t.Fatalf("attempts: %+v", attempts)
 	}
 
 	// A new fold: a pipeline of its own; a source moved under it is its.
 	r = setFold(fold2)
-	move(r, checkout.KindFold, "fold", fold2)
-	move(r, checkout.KindSource, "a", strings.Repeat("d", 40))
+	move(r, apigen.ReleaseWorktreeKindFold.String(), "fold", fold2)
+	move(r, apigen.ReleaseWorktreeKindSource.String(), "a", strings.Repeat("d", 40))
 	pipes, err = (&checkout.Service{DB: pool}).Pipelines(ctx, "r")
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +139,7 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		pipes[1].FoldSha != fold1 || len(pipes[1].Jobs) != 18 {
 		t.Fatalf("pipelines: %+v", pipes)
 	}
-	if j := pipes[0].Jobs[2]; j.Kind.String() != checkout.KindSource || j.Position != 3 || j.Generation != 2 {
+	if j := pipes[0].Jobs[2]; j.Kind.String() != apigen.ReleaseWorktreeKindSource.String() || j.Position != 3 || j.Generation != 2 {
 		t.Fatalf("the source's job under the new fold: %+v", j)
 	}
 }
@@ -165,11 +166,11 @@ func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 		t.Fatalf("pipelines: %+v", pipes)
 	}
 	failed := pipes[0].Attempts()
-	w := f.worktree(r.ID, checkout.KindFold)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	if len(failed) != 1 {
 		t.Fatalf("attempts: %+v", failed)
 	}
-	if a := failed[0]; a.ID == 0 || a.WorktreeID != w.ID || a.WorktreeKind.String() != checkout.KindFold || a.WorktreeName != w.Name || a.WorktreeLabel != w.Name ||
+	if a := failed[0]; a.ID == 0 || a.WorktreeID != w.ID || a.WorktreeKind.String() != apigen.ReleaseWorktreeKindFold.String() || a.WorktreeName != w.Name || a.WorktreeLabel != w.Name ||
 		a.Generation != 2 || a.Sha != bad || a.CreatedAt.IsZero() {
 		t.Fatalf("attempt: %+v", a)
 	}
@@ -180,8 +181,8 @@ func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 	// Among moves with jobs it stands where it was planned: the fold's
 	// worktree is planned first, then the source's.
 	attempts := pipes[1].Attempts()
-	if len(attempts) != 2 || attempts[0].WorktreeKind.String() != checkout.KindSource || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
-		attempts[1].WorktreeKind.String() != checkout.KindFold || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
+	if len(attempts) != 2 || attempts[0].WorktreeKind.String() != apigen.ReleaseWorktreeKindSource.String() || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
+		attempts[1].WorktreeKind.String() != apigen.ReleaseWorktreeKindFold.String() || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
 		t.Fatalf("attempts: %+v", attempts)
 	}
 	// The pipeline's own answer names jobs alone.

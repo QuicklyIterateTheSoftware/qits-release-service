@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -113,11 +114,11 @@ func refoldOnce(t *testing.T, s *requests.Service, gh *testkit.Githost, v reques
 func TestASHAApprovalLapsesOnEveryRefold(t *testing.T) {
 	_, s, gh, v := carrying(t)
 	// The kind left out, named, and named in lower case are one.
-	kinds := []string{"", requests.ApprovalKindSHA, "sha"}
+	kinds := []string{"", apigen.ApprovalKindSha.String(), "sha"}
 	verdict(t, s, v, requests.VerdictGreen, "")
 	for i, r := range refolds {
 		got, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, kinds[i], *v.MergedSha, nil, alice)
-		if err != nil || got.State != requests.Ready || got.ApprovalRequirements[0].SatisfiedBy.Kind.String() != requests.ApprovalKindSHA {
+		if err != nil || got.State != requests.Ready || got.ApprovalRequirements[0].SatisfiedBy.Kind.String() != apigen.ApprovalKindSha.String() {
 			t.Fatalf("%s: %v %s %+v", r.name, err, got.State, got.ApprovalRequirements)
 		}
 		approvedAt := *got.MergedSha
@@ -132,7 +133,7 @@ func TestASHAApprovalLapsesOnEveryRefold(t *testing.T) {
 		t.Fatalf("%+v %v", all, err)
 	}
 	for _, a := range all {
-		if a.Kind.String() != requests.ApprovalKindSHA {
+		if a.Kind.String() != apigen.ApprovalKindSha.String() {
 			t.Fatalf("%+v", a)
 		}
 	}
@@ -153,12 +154,12 @@ func TestARequestApprovalHoldsAcrossEveryRefold(t *testing.T) {
 		v = refoldOnce(t, s, gh, v, r.by)
 		sb := v.ApprovalRequirements[0].SatisfiedBy
 		if v.State != requests.Ready || *v.ApprovalState != requests.ApprovalApproved || sb == nil ||
-			sb.Kind.String() != requests.ApprovalKindRequest || sb.MergedSha != first || sb.Approver != "alice" || text(v.ApprovedBy) != "alice" {
+			sb.Kind.String() != apigen.ApprovalKindRequest.String() || sb.MergedSha != first || sb.Approver != "alice" || text(v.ApprovedBy) != "alice" {
 			t.Fatalf("after a %s the REQUEST approval of %s did not hold at %s: %s %q %+v", r.name, first, *v.MergedSha, v.State, text(v.Detail), sb)
 		}
 	}
 	all, err := s.Approvals(ctx, repo, v.ID)
-	if err != nil || len(all) != 1 || all[0].Kind.String() != requests.ApprovalKindRequest || all[0].MergedSha != first {
+	if err != nil || len(all) != 1 || all[0].Kind.String() != apigen.ApprovalKindRequest.String() || all[0].MergedSha != first {
 		t.Fatalf("%+v %v", all, err)
 	}
 }
@@ -167,7 +168,7 @@ func TestARequestApprovalHoldsAcrossEveryRefold(t *testing.T) {
 // one holds, and the build and the automations run again either way.
 func TestBothKindsAcrossEachRefold(t *testing.T) {
 	for _, r := range refolds {
-		for _, kind := range []string{requests.ApprovalKindSHA, requests.ApprovalKindRequest} {
+		for _, kind := range []string{apigen.ApprovalKindSha.String(), apigen.ApprovalKindRequest.String()} {
 			t.Run(r.name+"/"+kind, func(t *testing.T) {
 				_, s, gh, v := carrying(t)
 				// Approved while the build runs: the decision does not wait for it.
@@ -177,8 +178,8 @@ func TestBothKindsAcrossEachRefold(t *testing.T) {
 					t.Fatalf("%v %s", err, v.State)
 				}
 				v = refoldOnce(t, s, gh, v, r.by)
-				want := map[string]string{requests.ApprovalKindSHA: requests.ApprovalWaiting, requests.ApprovalKindRequest: requests.ApprovalApproved}[kind]
-				wantState := map[string]string{requests.ApprovalKindSHA: requests.Folded, requests.ApprovalKindRequest: requests.Ready}[kind]
+				want := map[string]string{apigen.ApprovalKindSha.String(): requests.ApprovalWaiting, apigen.ApprovalKindRequest.String(): requests.ApprovalApproved}[kind]
+				wantState := map[string]string{apigen.ApprovalKindSha.String(): requests.Folded, apigen.ApprovalKindRequest.String(): requests.Ready}[kind]
 				if *v.ApprovalState != want || v.State != wantState {
 					t.Fatalf("%s %s %q", *v.ApprovalState, v.State, text(v.Detail))
 				}
@@ -223,7 +224,7 @@ func TestTheCarryPolicyAloneDecides(t *testing.T) {
 	s.ApprovalCarry = p
 	first := *v.MergedSha
 	verdict(t, s, v, requests.VerdictGreen, "")
-	v, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, requests.ApprovalKindRequest, first, nil, alice)
+	v, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, apigen.ApprovalKindRequest.String(), first, nil, alice)
 	if err != nil || v.State != requests.Ready || len(p.questions()) != 0 {
 		t.Fatalf("%v %s, asked %v", err, v.State, p.questions())
 	}
@@ -246,7 +247,7 @@ func TestTheCarryPolicyAloneDecides(t *testing.T) {
 	p2 := &policy{}
 	s2.ApprovalCarry = p2
 	verdict(t, s2, w, requests.VerdictGreen, "")
-	if _, err := s2.DecideKind(ctx, repo, w.ID, requests.DecisionApproved, requests.ApprovalKindSHA, *w.MergedSha, nil, alice); err != nil {
+	if _, err := s2.DecideKind(ctx, repo, w.ID, requests.DecisionApproved, apigen.ApprovalKindSha.String(), *w.MergedSha, nil, alice); err != nil {
 		t.Fatal(err)
 	}
 	refoldOnce(t, s2, gh2, w, byJoin("ticket/qits-2"))
@@ -261,12 +262,12 @@ func TestTheCarryPolicyAloneDecides(t *testing.T) {
 func TestADeclineIsPerFold(t *testing.T) {
 	_, s, gh, v := carrying(t)
 	sha := *v.MergedSha
-	_, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionDeclined, requests.ApprovalKindRequest, sha, nil, alice)
+	_, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionDeclined, apigen.ApprovalKindRequest.String(), sha, nil, alice)
 	refusal(t, err, http.StatusBadRequest, "decline")
 	_, err = s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, "FOLD", sha, nil, alice)
 	refusal(t, err, http.StatusBadRequest, "SHA")
 	verdict(t, s, v, requests.VerdictRunning, "")
-	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, requests.ApprovalKindRequest, sha, nil, alice); err != nil {
+	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, apigen.ApprovalKindRequest.String(), sha, nil, alice); err != nil {
 		t.Fatal(err)
 	}
 	v = refoldOnce(t, s, gh, v, byCommit("dependency-bump"))
@@ -276,7 +277,7 @@ func TestADeclineIsPerFold(t *testing.T) {
 	// A decline after a REQUEST approval, on a fold not built yet.
 	_, s, gh, v = carrying(t)
 	verdict(t, s, v, requests.VerdictRunning, "")
-	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, requests.ApprovalKindRequest, *v.MergedSha, nil, alice); err != nil {
+	if _, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, apigen.ApprovalKindRequest.String(), *v.MergedSha, nil, alice); err != nil {
 		t.Fatal(err)
 	}
 	v = byJoin("ticket/qits-2")(t, s, gh, v)
@@ -293,7 +294,7 @@ func TestADeclineIsPerFold(t *testing.T) {
 		t.Fatalf("the decline of %s held at %s: %s %q", declined, *v.MergedSha, v.State, text(v.Detail))
 	}
 	all, _ := s.Approvals(ctx, repo, v.ID)
-	if len(all) != 2 || all[0].Kind.String() != requests.ApprovalKindSHA || all[0].Decision != requests.DecisionDeclined || all[1].Kind.String() != requests.ApprovalKindRequest {
+	if len(all) != 2 || all[0].Kind.String() != apigen.ApprovalKindSha.String() || all[0].Decision != requests.DecisionDeclined || all[1].Kind.String() != apigen.ApprovalKindRequest.String() {
 		t.Fatalf("%+v", all)
 	}
 }

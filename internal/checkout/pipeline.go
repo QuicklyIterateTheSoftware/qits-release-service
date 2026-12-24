@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -175,7 +176,7 @@ func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Le
 	if err := credentialInContainer(l); err != nil {
 		return system.Lease{}, err
 	}
-	if l.Place == PlacePreparer && l.TargetID == "" && l.WorkKey != "" {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() && l.TargetID == "" && l.WorkKey != "" {
 		v, err := p.s.queries().GetVolumeByWorkKey(ctx, l.WorkKey)
 		if err != nil {
 			return system.Lease{}, err
@@ -205,7 +206,7 @@ var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", Registry
 // credentialEnv in its environment, or secret files the runner would
 // write.
 func credentialInContainer(l system.StepLease) error {
-	if l.Place == PlacePreparer {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		return nil
 	}
 	refused := l.SecretFiles
@@ -277,7 +278,7 @@ func (p *pipeline) containerFor(ctx context.Context, l system.StepLease, replace
 		busy := row.ContainerID != nil && len(p.need[*row.ContainerID]) > 0
 		if !busy && row.FoldGeneration >= gen {
 			for _, other := range p.pending {
-				if other.Place != PlacePreparer && other.WorkKey == l.WorkKey && other.Image == row.Image {
+				if other.Place != apigen.ReleaseStepPlacePreparer.String() && other.WorkKey == l.WorkKey && other.Image == row.Image {
 					busy = true
 					break
 				}
@@ -567,7 +568,7 @@ func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, er
 // another replica started counts too.
 func holdsContainer(live []store.ReleaseStepRun, at places) bool {
 	for _, st := range live {
-		if st.State != StepQueued && at.of(st) == PlaceContainer {
+		if st.State != apigen.ReleaseStepStateQueued.String() && at.of(st) == apigen.ReleaseStepPlaceContainer.String() {
 			return true
 		}
 	}
@@ -596,7 +597,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	out := system.Lease{ID: l.OwnerRef, OwnerRef: l.OwnerRef, WorkKey: l.WorkKey, SlotType: "RELEASE", State: system.Queued}
 	var c target.Container
 	var err error
-	if l.Place == PlacePreparer {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		if syncer, ok := p.t.(preparerSyncer); ok && syncer.PreparerPendingUpdate() {
 			if !p.preparerBusy() {
 				_ = syncer.SyncPreparer(ctx, false)
@@ -638,7 +639,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		out.State, out.Detail = system.Granted, downloads(c.Detail)
 		return out, nil
 	}
-	if l.Place != PlacePreparer {
+	if l.Place != apigen.ReleaseStepPlacePreparer.String() {
 		if err := p.recover(ctx, c.ID, l.WorkKey, false); err != nil {
 			return out, err
 		}
@@ -650,12 +651,12 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		p.mu.Unlock()
 		return again, nil
 	}
-	if l.Place == PlacePreparer && p.preparing(c.ID) >= p.execs {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() && p.preparing(c.ID) >= p.execs {
 		p.mu.Unlock()
 		out.Detail = fmt.Sprintf("the preparer runs %d commands; this one waits for its turn", p.execs)
 		return out, nil
 	}
-	if ref := p.prepping[l.WorkKey]; l.Place == PlacePreparer && ref != "" && ref != l.OwnerRef {
+	if ref := p.prepping[l.WorkKey]; l.Place == apigen.ReleaseStepPlacePreparer.String() && ref != "" && ref != l.OwnerRef {
 		p.mu.Unlock()
 		out.Detail = "the preparer runs another command of this request; this one waits for its turn"
 		return out, nil
@@ -702,7 +703,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 				fixed = true
 			case errors.As(err, &never):
 				out.Detail = clip(fmt.Sprintf("it needs %d MB of release memory, which never fits: %s", want, never.Detail))
-				if l.Place != PlacePreparer {
+				if l.Place != apigen.ReleaseStepPlacePreparer.String() {
 					// It never runs here: its request keeps nothing past what
 					// runs (keep, qits-4219).
 					p.giveBack(ctx, c)
@@ -767,7 +768,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	// environment (qits-3510).
 	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
 		Workdir: root, User: l.User, WorkKey: l.WorkKey, SecretFiles: l.SecretFiles}
-	if l.Place == PlacePreparer {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		e.MemoryMB = l.MemoryMB
 	}
 	if err := p.holdsToken(ctx, l); err != nil {
@@ -784,7 +785,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// The runner has not made the request's directory yet: this one
 		// waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
-		if l.Place == PlacePreparer && volumeRefusal(out.Detail) {
+		if l.Place == apigen.ReleaseStepPlacePreparer.String() && volumeRefusal(out.Detail) {
 			p.refuse(c.ID, out)
 		}
 		return out, nil
@@ -809,7 +810,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	delete(p.asked, l.OwnerRef)
 	delete(p.refused, l.OwnerRef)
 	p.started[l.OwnerRef] = c.ID
-	if l.Place == PlacePreparer {
+	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		p.prepping[l.WorkKey] = l.OwnerRef
 	}
 	if p.need[c.ID] == nil {
@@ -920,8 +921,8 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string, for
 		// A command's lease id is its owner ref; an IMAGE_BUILD lease's is
 		// qits-system's, and runs in no request container.
 		if run.LeaseID == nil || run.MemoryMb == nil || !stepOwnerRef.MatchString(*run.LeaseID) ||
-			run.State != StepLeased && run.State != StepRunning && run.State != StepEnding ||
-			at.of(run) != PlaceContainer {
+			run.State != apigen.ReleaseStepStateLeased.String() && run.State != apigen.ReleaseStepStateRunning.String() && run.State != apigen.ReleaseStepStateEnding.String() ||
+			at.of(run) != apigen.ReleaseStepPlaceContainer.String() {
 			continue
 		}
 		ref := *run.LeaseID
@@ -991,8 +992,8 @@ func (p *pipeline) recoverPreparer(ctx context.Context, c target.Container, forc
 	found := map[string]int{}
 	for _, run := range runs {
 		if run.LeaseID == nil || run.MemoryMb == nil || !stepOwnerRef.MatchString(*run.LeaseID) ||
-			run.State != StepLeased && run.State != StepRunning && run.State != StepEnding ||
-			at.of(run) != PlacePreparer || run.TargetID == nil || *run.TargetID != c.TargetID {
+			run.State != apigen.ReleaseStepStateLeased.String() && run.State != apigen.ReleaseStepStateRunning.String() && run.State != apigen.ReleaseStepStateEnding.String() ||
+			at.of(run) != apigen.ReleaseStepPlacePreparer.String() || run.TargetID == nil || *run.TargetID != c.TargetID {
 			continue
 		}
 		ref := *run.LeaseID
@@ -1334,7 +1335,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if at.of(run) == PlacePreparer {
+	if at.of(run) == apigen.ReleaseStepPlacePreparer.String() {
 		on := text(run.TargetID)
 		if on == "" && run.LeaseID == nil {
 			// Its ask was cut off before the answer was stored: the command
@@ -1431,7 +1432,7 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 		if m := stepOwnerRef.FindStringSubmatch(ref); m != nil {
 			var id int64
 			_, _ = fmt.Sscan(m[1], &id)
-			if run, rerr := p.s.queries().GetStepRun(ctx, id); rerr == nil && run.State == StepEnding {
+			if run, rerr := p.s.queries().GetStepRun(ctx, id); rerr == nil && run.State == apigen.ReleaseStepStateEnding.String() {
 				// A superseded/ending step whose command never started on the target
 				// is already gone: do not keep reporting its queued container forever.
 				return system.Lease{}, false, nil
@@ -1479,7 +1480,7 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	delete(p.builds, ref)
 	p.mu.Unlock()
 	if held {
-		if l.Place != PlacePreparer && strings.HasPrefix(reason, "its lease was granted and never started") {
+		if l.Place != apigen.ReleaseStepPlacePreparer.String() && strings.HasPrefix(reason, "its lease was granted and never started") {
 			if c, err := p.container(ctx, l); err == nil && c.State == target.Starting {
 				return p.endContainer(ctx, c.ID, reason)
 			}
@@ -1608,7 +1609,7 @@ const containerIdle = 2 * time.Minute
 func gated(live []store.ReleaseStepRun, stuck func(store.ReleaseStepRun) bool) bool {
 	next := map[int64]store.ReleaseStepRun{}
 	for _, st := range live {
-		if st.State != StepQueued {
+		if st.State != apigen.ReleaseStepStateQueued.String() {
 			return false
 		}
 		if stuck(st) {
@@ -1652,7 +1653,7 @@ func (p *pipeline) stuck(ctx context.Context, requestID string, v store.ReleaseV
 	}
 	return func(st store.ReleaseStepRun) bool {
 		w, ok := byID[st.WorktreeID]
-		return v.State != VolumeHeld || !ok || w.State == Left || st.Generation < w.Generation ||
+		return v.State != apigen.ReleaseVolumeStateHeld.String() || !ok || w.State == Left || st.Generation < w.Generation ||
 			!worktreeRunnable(w.Kind, r)
 	}, nil
 }
@@ -1679,7 +1680,7 @@ func (p *pipeline) preparers(ctx context.Context, cs []target.Container) {
 		}
 		peak, busy := runs, runs > 0
 		for _, l := range p.pending {
-			if l.Place == PlacePreparer && (l.TargetID == "" || l.TargetID == c.TargetID) {
+			if l.Place == apigen.ReleaseStepPlacePreparer.String() && (l.TargetID == "" || l.TargetID == c.TargetID) {
 				busy = true
 				if w := runs + commandMB(l.MemoryMB); w > peak {
 					peak = w
@@ -1867,7 +1868,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		}
 		peak := runs
 		for _, l := range p.pending {
-			if l.Place != PlacePreparer && l.WorkKey == v.WorkKey {
+			if l.Place != apigen.ReleaseStepPlacePreparer.String() && l.WorkKey == v.WorkKey {
 				if w := runs + commandMB(l.MemoryMB); w > peak {
 					peak = w
 				}
@@ -1954,7 +1955,7 @@ func (p *pipeline) idleEnd(ctx context.Context, row store.ReleaseContainer, v st
 	if err != nil {
 		return "", 0, err
 	}
-	if r.State == requests.Conflicted || r.State == requests.SourceMissing || v.State != VolumeHeld {
+	if r.State == requests.Conflicted || r.State == requests.SourceMissing || v.State != apigen.ReleaseVolumeStateHeld.String() {
 		return endFoldGone, containerIdle, nil
 	}
 	if r.State == requests.Folded && r.MergedSha != nil && p.s.Gates != nil {

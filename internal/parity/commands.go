@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 
 	"qits.wohlben.eu/qits-integrations-golib/actions"
 )
@@ -132,7 +133,7 @@ func (r *Report) Cover(specs map[string]map[string]SpecOperation, handWritten ma
 				continue
 			}
 			if op.NoAction != "" {
-				e.Status, e.Reason = Ignored, op.NoAction
+				e.Status, e.Reason = apigen.ParityStatusIgnored.String(), op.NoAction
 			}
 		}
 		kept = append(kept, e)

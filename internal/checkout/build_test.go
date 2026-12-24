@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
@@ -33,7 +34,7 @@ var buildChecks = []string{"check application consistency", "check pact parity"}
 func (f *fixture) through(id string, names ...string) {
 	f.t.Helper()
 	for _, n := range names {
-		f.exit(id, checkout.KindFold, n, 0, false)
+		f.exit(id, apigen.ReleaseWorktreeKindFold.String(), n, 0, false)
 	}
 }
 
@@ -44,8 +45,8 @@ var reportLog = reports.SummaryPrefix + `{"testResults":{"files":1,"tests":1,"fa
 // it started.
 func (f *fixture) built(id string) {
 	f.t.Helper()
-	f.exit(id, checkout.KindFold, "build", 0, false)
-	if s := f.step(id, checkout.KindFold, dsl.ReportsStep); s.LeaseID != nil && s.State.String() != checkout.StepSkipped {
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+	if s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep); s.LeaseID != nil && s.State.String() != apigen.ReleaseStepStateSkipped.String() {
 		f.reported(id, reportLog)
 	}
 }
@@ -53,11 +54,11 @@ func (f *fixture) built(id string) {
 // reported lets the report step exit 0 having printed log.
 func (f *fixture) reported(id, log string) {
 	f.t.Helper()
-	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.ReportsStep))
+	lease := f.leaseOf(f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = f.sys.bind(lease, log)
 	f.sys.mu.Unlock()
-	f.exit(id, checkout.KindFold, dsl.ReportsStep, 0, false)
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep, 0, false)
 }
 
 // noPacts is what a fetch of the deployed pacts that got none prints.
@@ -67,11 +68,11 @@ const noPacts = deployedpacts.CountPrefix + "0\n"
 // printed log.
 func (f *fixture) fetchedPacts(id, log string, c int) {
 	f.t.Helper()
-	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.DeployedPactsStep))
+	lease := f.leaseOf(f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = f.sys.bind(lease, log)
 	f.sys.mu.Unlock()
-	f.exit(id, checkout.KindFold, dsl.DeployedPactsStep, c, false)
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep, c, false)
 }
 
 // prepared folds a request and runs it up to its build phase.
@@ -95,7 +96,7 @@ func (f *fixture) building() (store.ReleaseRequest, string) {
 // started is the lease the fold's step asked for.
 func (f *fixture) started(id, name string) system.StepLease {
 	f.t.Helper()
-	s := f.run(f.step(id, checkout.KindFold, name))
+	s := f.run(f.step(id, apigen.ReleaseWorktreeKindFold.String(), name))
 	if s.OwnerRef == nil {
 		f.t.Fatalf("%s asked for no lease: %+v", name, s)
 	}
@@ -135,8 +136,8 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	c := f.clock()
 	a, shaA := f.building()
 	b, shaB := f.building()
-	la, lb := f.step(a.ID, checkout.KindFold, "build"), f.step(b.ID, checkout.KindFold, "build")
-	if la.State.String() != checkout.StepLeased || lb.State.String() != checkout.StepLeased {
+	la, lb := f.step(a.ID, apigen.ReleaseWorktreeKindFold.String(), "build"), f.step(b.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if la.State.String() != apigen.ReleaseStepStateLeased.String() || lb.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v %+v", la, lb)
 	}
 	for _, l := range f.sys.leaseList() {
@@ -149,7 +150,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	if la.MemoryMb == nil || *la.MemoryMb != 100 || la.TargetName == nil || *la.TargetName != "target-1" {
 		t.Fatalf("the build's placement: %v %v", la.MemoryMb, la.TargetName)
 	}
-	if co := f.step(a.ID, checkout.KindFold, "checkout"); co.MemoryMb == nil || *co.MemoryMb != 0 || co.TargetName == nil {
+	if co := f.step(a.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); co.MemoryMb == nil || *co.MemoryMb != 0 || co.TargetName == nil {
 		t.Fatalf("the checkout's placement: %+v", co)
 	}
 	// A lease qits-system places elsewhere later is read so.
@@ -157,7 +158,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	f.sys.leases[*la.LeaseID].TargetID = "target-2"
 	f.sys.mu.Unlock()
 	f.pass()
-	if s := f.step(a.ID, checkout.KindFold, "build"); s.TargetName == nil || *s.TargetName != "target-2" {
+	if s := f.step(a.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.TargetName == nil || *s.TargetName != "target-2" {
 		t.Fatalf("the build's target: %v", s.TargetName)
 	}
 	// One read shows it all: the volume, the worktrees and the steps.
@@ -170,7 +171,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 		c.add(time.Hour)
 		f.pass()
 	}
-	if s := f.step(a.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased || s.Attempt != 1 || *s.LeaseID != *la.LeaseID {
+	if s := f.step(a.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.State.String() != apigen.ReleaseStepStateLeased.String() || s.Attempt != 1 || *s.LeaseID != *la.LeaseID {
 		t.Fatalf("%+v", s)
 	}
 	if v := f.verdictOf(a.ID, shaA); v.State != requests.VerdictRunning {
@@ -182,7 +183,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	f.sys.set(*la.LeaseID, system.Running, nil, false)
 	f.sys.set(*lb.LeaseID, system.Running, nil, false)
 	f.pass()
-	if f.step(a.ID, checkout.KindFold, "build").State.String() != checkout.StepRunning || f.step(b.ID, checkout.KindFold, "build").State.String() != checkout.StepRunning {
+	if f.step(a.ID, apigen.ReleaseWorktreeKindFold.String(), "build").State.String() != apigen.ReleaseStepStateRunning.String() || f.step(b.ID, apigen.ReleaseWorktreeKindFold.String(), "build").State.String() != apigen.ReleaseStepStateRunning.String() {
 		t.Fatalf("the two builds do not run together:%s", f.describe())
 	}
 	f.built(a.ID)
@@ -199,7 +200,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 func TestAVerdictIsPerFold(t *testing.T) {
 	f := newFixture(t)
 	r, old := f.building()
-	build := f.step(r.ID, checkout.KindFold, "build")
+	build := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.set(*build.LeaseID, system.Running, nil, false)
 	f.pass()
 	if v := f.verdictOf(r.ID, old); v.State != requests.VerdictRunning {
@@ -213,7 +214,7 @@ func TestAVerdictIsPerFold(t *testing.T) {
 	}
 	f.sys.set(*build.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if s := f.run(build); s.State != checkout.StepSuperseded {
+	if s := f.run(build); s.State != apigen.ReleaseStepStateSuperseded.String() {
 		t.Fatalf("%+v", s)
 	}
 	if v := f.verdictOf(r.ID, old); v.State != requests.VerdictSuperseded {
@@ -222,7 +223,7 @@ func TestAVerdictIsPerFold(t *testing.T) {
 	before := len(f.sys.leaseList())
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
 	// The install is told its key did not change (qits-3976).
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State.String() != checkout.StepLeased || f.kept(s) != "1" {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateLeased.String() || f.kept(s) != "1" {
 		t.Fatalf("the install was not told its key is unchanged: %+v", s)
 	}
 	if n := len(f.sys.leaseList()) - before; n != 4 {
@@ -297,7 +298,7 @@ func TestApprovalOfAGreenFoldGoesOnAtOnce(t *testing.T) {
 	if got := f.request(r.ID); got.State != requests.Folded || !strings.Contains(*got.Detail, "Waiting for approval") {
 		t.Fatalf("%s %v", got.State, got.Detail)
 	}
-	leases, steps, w := len(f.sys.leaseList()), len(f.steps(r.ID)), f.worktree(r.ID, checkout.KindFold)
+	leases, steps, w := len(f.sys.leaseList()), len(f.steps(r.ID)), f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String())
 	person := requests.Caller{Principal: "alice", Subject: "alice", Roles: []string{"qits:admin"}, CredentialType: "cli"}
 	v, err := rs.Decide(f.ctx, "repo-1", r.ID, requests.DecisionApproved, sha, nil, person)
 	if err != nil || v.State != requests.Ready || len(h.ready) != 1 || h.ready[0] != r.QualifiedID {
@@ -309,7 +310,7 @@ func TestApprovalOfAGreenFoldGoesOnAtOnce(t *testing.T) {
 	if len(f.sys.leaseList()) != leases || len(f.steps(r.ID)) != steps {
 		t.Fatalf("steps ran after the approval:%s", f.describe())
 	}
-	if got := f.worktree(r.ID, checkout.KindFold); got.Generation != w.Generation || got.State.String() != checkout.Ready {
+	if got := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); got.Generation != w.Generation || got.State.String() != checkout.Ready {
 		t.Fatalf("%+v", got)
 	}
 	if got := f.request(r.ID); got.State != requests.Ready || len(h.ready) != 1 {
@@ -324,8 +325,8 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	g := f.s.Gates.(*gates)
 	g.hold = "an upstream release is in flight"
 	r, _ := f.prepared()
-	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State.String() != checkout.StepQueued || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+	if s.State.String() != apigen.ReleaseStepStateQueued.String() || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
 		t.Fatalf("%+v", s)
 	}
 	f.pass()
@@ -340,7 +341,7 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	g.mu.Unlock()
 	f.pass()
 	f.through(r.ID, buildChecks...)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", s)
 	}
 	if g.evaluated == 0 {
@@ -354,8 +355,8 @@ func TestAnImageBuildIsOwed(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    buildkit: true\n", 1))
 	r, sha := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
-	if s.State.String() != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if s.State.String() != apigen.ReleaseStepStateOwed.String() || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}
 	// The verdict waits for the steps after it, which still run.
@@ -374,11 +375,11 @@ func TestTheOriginCheckWithoutItsImage(t *testing.T) {
 	f.pass()
 	f.pass()
 	f.through(r.ID, "checkout")
-	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "QITS_RELEASE_TOOLS_IMAGE") {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "QITS_RELEASE_TOOLS_IMAGE") {
 		t.Fatalf("%+v", s)
 	}
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped {
+	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSkipped.String() {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailPlan {
@@ -393,8 +394,8 @@ func TestTheOriginCheckFails(t *testing.T) {
 	f.pass()
 	f.pass()
 	f.through(r.ID, "checkout")
-	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 1, false)
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || b.LeaseID != nil {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins", 1, false)
+	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSkipped.String() || b.LeaseID != nil {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
@@ -407,11 +408,11 @@ func TestTheOriginCheckFails(t *testing.T) {
 func TestABuildKilledForItsMemory(t *testing.T) {
 	f := newFixture(t)
 	r, sha := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.logs[*s.LeaseID] = "compiling\nAuthorization: Bearer qits_tok_secret123\nkilled\n"
-	f.exit(r.ID, checkout.KindFold, "build", 137, true)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 137, true)
 	run := f.run(s)
-	if run.State != checkout.StepFailed || *run.Failure != checkout.FailMemory || run.LogTail == nil ||
+	if run.State != apigen.ReleaseStepStateFailed.String() || *run.Failure != checkout.FailMemory || run.LogTail == nil ||
 		strings.Contains(*run.LogTail, "qits_tok_secret") || !strings.Contains(*run.LogTail, "killed") {
 		t.Fatalf("%+v %v", run, text(run.LogTail))
 	}
@@ -433,7 +434,7 @@ func TestABuildLeaseRefusedOrLost(t *testing.T) {
 	f.pass()
 	f.through(r.ID, beforeBuild[:4]...)
 	f.sys.startErr = system.Refusal("createLease", 400, "MEMORY_OVER_POOL")
-	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch", 0, false)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailLeaseRefused {
 		t.Fatalf("%+v", v)
 	}
@@ -441,7 +442,7 @@ func TestABuildLeaseRefusedOrLost(t *testing.T) {
 	g := newFixture(t)
 	q, sha2 := g.building()
 	for range checkout.DefaultMaxAttempts {
-		s := g.step(q.ID, checkout.KindFold, "build")
+		s := g.step(q.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 		g.sys.set(*s.LeaseID, system.Ended, nil, false)
 		g.pass()
 		g.pass()
@@ -467,7 +468,7 @@ func TestRerunTheBuild(t *testing.T) {
 	if err := f.s.Rerun(f.ctx, r.ID); !errors.Is(err, checkout.ErrNotRerunnable) {
 		t.Fatalf("a rerun while building: %v", err)
 	}
-	f.exit(r.ID, checkout.KindFold, "build", 1, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
 		t.Fatalf("%+v", v)
 	}
@@ -477,11 +478,11 @@ func TestRerunTheBuild(t *testing.T) {
 	f.pass()
 	f.through(r.ID, "checkout")
 	for _, name := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
-		if s := f.step(r.ID, checkout.KindFold, name); s.Generation != 2 || s.State.String() != checkout.StepSkipped {
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), name); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateSkipped.String() {
 			t.Fatalf("%s: %+v", name, s)
 		}
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State.String() != checkout.StepLeased || f.kept(s) != "1" {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateLeased.String() || f.kept(s) != "1" {
 		t.Fatalf("%+v", s)
 	}
 	f.through(r.ID, "fetch")
@@ -498,7 +499,7 @@ func TestRerunTheBuild(t *testing.T) {
 func TestAStepsLog(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	// LEASED, qits-system has no log yet: not an error.
 	f.sys.logErr = system.ErrNoLog
 	if _, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); !errors.Is(err, checkout.ErrNoLogYet) {
@@ -521,7 +522,7 @@ func TestAStepsLog(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 	// It fails: both pages are read into its tail before the lease ends.
-	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 	if run := f.run(s); !strings.Contains(text(run.LogTail), "one") || !strings.Contains(text(run.LogTail), "two") {
 		t.Fatalf("%q", text(run.LogTail))
 	}
@@ -547,11 +548,11 @@ func TestAStepsLog(t *testing.T) {
 	q, _ := g.folded()
 	g.pass()
 	g.pass()
-	queued := g.step(q.ID, checkout.KindFold, "fetch")
+	queued := g.step(q.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch")
 	if _, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); !errors.Is(err, checkout.ErrNoLogYet) {
 		t.Fatal(err)
 	}
-	g.exit(q.ID, checkout.KindFold, "checkout", 1, false)
+	g.exit(q.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 1, false)
 	if p, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "" {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -566,14 +567,14 @@ func TestAStepsLog(t *testing.T) {
 func TestALongLogKeepsItsTail(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	line := strings.Repeat("x", 99) + "\n"
 	var pages []system.LogPage
 	for i := range 40 {
 		pages = append(pages, system.LogPage{Text: strings.Repeat(line, 1000), Truncated: true, Next: fmt.Sprintf("t%d", i)})
 	}
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: pages}
-	f.exit(r.ID, checkout.KindFold, "build", 1, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 	tail := text(f.run(s).LogTail)
 	if len(tail) > 513<<10 || len(tail) < 500<<10 || !strings.HasPrefix(tail, "x") ||
 		!strings.Contains(tail, " lines cut here] …\n") || !strings.HasSuffix(tail, "the rest of the log, unread, cut here] …\n") {
@@ -617,13 +618,13 @@ func TestALongLogKeepsItsTail(t *testing.T) {
 func TestAPassedStepKeepsItsWholeLog(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
 		{Text: "one Bearer qits_tok_abc\n", Truncated: true, Next: "t1"},
 		{Text: "\x1b[32mtwo\x1b[0m\n", Next: "t2"},
 	}}
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepSucceeded {
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.logErr = system.ErrNoLog
@@ -669,7 +670,7 @@ func TestTheOutputCheckSteps(t *testing.T) {
 		lease.Env["QITS_TOKEN"] != "" || lease.MemoryMB != 0 {
 		t.Fatalf("%+v", lease)
 	}
-	f.exit(r.ID, checkout.KindFold, check, 1, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), check, 1, false)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
 		t.Fatalf("%+v", v)
 	}
@@ -704,9 +705,9 @@ func TestFreshAutomationSkipsOutputCheck(t *testing.T) {
 		}
 		f.built(r.ID)
 		f.until("check entity-diagram skipped", func() bool {
-			return f.step(r.ID, checkout.KindFold, check).State.String() == checkout.StepSkipped
+			return f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), check).State.String() == apigen.ReleaseStepStateSkipped.String()
 		})
-		st := f.step(r.ID, checkout.KindFold, check)
+		st := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), check)
 		if st.LeaseID != nil || !strings.Contains(detail(st.Detail), "already fresh") {
 			t.Fatalf("unexpected skipped check step: %+v", st)
 		}
@@ -765,7 +766,7 @@ func TestThePactParityCheckIsToldItsCounterpart(t *testing.T) {
 	r, _ = f.prepared()
 	f.gh.setDown(true)
 	f.through(r.ID, buildChecks[0])
-	s := f.step(r.ID, checkout.KindFold, "check pact parity")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check pact parity")
 	if s.LeaseID != nil || !strings.Contains(detail(s.Detail), "Waiting for the githost") {
 		t.Fatalf("%+v", s)
 	}
@@ -798,15 +799,15 @@ func (s *sender) Send(_ context.Context, _, _ string, sum reports.Summary) (stri
 func TestTheReportStep(t *testing.T) {
 	f := newFixture(t)
 	r, sha := f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	l := f.started(r.ID, dsl.ReportsStep)
 	if _, ok := l.Env["QITS_TOKEN"]; ok || l.MemoryMB != 0 || !strings.HasSuffix(l.Image, "/qits/build-images/release-tools:test") ||
 		!strings.Contains(l.Env["QITS_RELEASE_STEP"], "exec qits-release-service collect-reports") {
 		t.Fatalf("%+v", l)
 	}
 	f.reported(r.ID, reportLog)
-	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State.String() != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -817,19 +818,19 @@ func TestTheReportStep(t *testing.T) {
 	out := &sender{err: errors.New("qits-ci answered 503")}
 	f.s.Reports = out
 	r, _ = f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	f.reported(r.ID, "warming up\n"+reportLog)
-	if d := detail(f.step(r.ID, checkout.KindFold, dsl.ReportsStep).Detail); len(out.sent) != 1 || out.sent[0].TestResults.Tests != 1 ||
+	if d := detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep).Detail); len(out.sent) != 1 || out.sent[0].TestResults.Tests != 1 ||
 		!strings.HasSuffix(d, "; not sent: qits-ci answered 503") {
 		t.Fatalf("%v %q", out.sent, d)
 	}
 
 	f = newFixture(t)
 	r, sha = f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	f.reported(r.ID, "test-results: collected\n")
-	s = f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "printed no report summary") {
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "printed no report summary") {
 		t.Fatalf("%+v", s)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
@@ -859,7 +860,7 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	f.pass()
 	f.pass()
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
-	s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep)
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep)
 	l := f.started(r.ID, dsl.DeployedPactsStep)
 	if l.Env["QITS_TOKEN"] != gitserver.Token || l.MemoryMB != 0 || !strings.Contains(l.Env["QITS_RELEASE_STEP"], "deployed consumers' pacts") {
 		t.Fatalf("%+v", l)
@@ -929,17 +930,17 @@ func TestABuildStepIsToldWhetherThereWasEverADeployedPact(t *testing.T) {
 	// line that is not the step's own, does not.
 	f.fetchedPacts(fetching(), "could not list them\n", 1)
 	id = fetching()
-	lease := f.leaseOf(f.step(id, checkout.KindFold, dsl.DeployedPactsStep))
+	lease := f.leaseOf(f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = onePact + f.sys.bind(lease, noPacts)
 	f.sys.mu.Unlock()
-	f.exit(id, checkout.KindFold, dsl.DeployedPactsStep, 0, false)
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep, 0, false)
 	if got := told(id); got != "false" {
 		t.Fatalf("no pact yet, a forged line: %q", got)
 	}
 	id = fetching()
 	f.fetchedPacts(id, onePact, 1)
-	if s := f.step(id, checkout.KindFold, dsl.DeployedPactsStep); s.State.String() != checkout.StepFailed {
+	if s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep); s.State.String() != apigen.ReleaseStepStateFailed.String() {
 		t.Fatalf("%+v", s)
 	}
 	id = fetching()
@@ -968,13 +969,13 @@ func TestAFetchThatDoesNotSayWhatItFetchedRunsAgain(t *testing.T) {
 	f.pass()
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
 	f.fetchedPacts(r.ID, "fetched\n", 0)
-	s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep)
-	if s.State.String() == checkout.StepSucceeded || s.Attempt != 2 {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep)
+	if s.State.String() == apigen.ReleaseStepStateSucceeded.String() || s.Attempt != 2 {
 		t.Fatalf("%+v", s)
 	}
 	f.pass()
 	f.fetchedPacts(r.ID, noPacts, 0)
-	if s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep); s.State.String() != checkout.StepSucceeded {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -1029,8 +1030,8 @@ func TestTheProjectOnlyEverLetsAHostPass(t *testing.T) {
 				f.started(r.ID, buildChecks[0])
 				return
 			}
-			s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-			if s.State.String() != checkout.StepFailed || !strings.HasSuffix(detail(s.Detail), "would be refused at deploy: "+strings.Join(c.want, "; ")) {
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+			if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.HasSuffix(detail(s.Detail), "would be refused at deploy: "+strings.Join(c.want, "; ")) {
 				t.Fatalf("%+v", s)
 			}
 		})
@@ -1060,15 +1061,15 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 	f.s.HostClaims = hc
 	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
 	r, sha := f.prepared()
-	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State.String() != checkout.StepFailed || s.LeaseID != nil ||
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), ".config/qits/deployments.yml would be refused at deploy: "+refusal) {
 		t.Fatalf("%+v", s)
 	}
 	if len(hc.asked) == 0 || !strings.HasPrefix(hc.asked[0], "qits-x of ") || !strings.HasSuffix(hc.asked[0], "\n"+declaration) {
 		t.Fatalf("asked %q", hc.asked)
 	}
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || b.LeaseID != nil {
+	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSkipped.String() || b.LeaseID != nil {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
@@ -1080,8 +1081,8 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 	f.s.HostClaims = hc
 	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
 	r, _ = f.prepared()
-	s = f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State.String() == checkout.StepFailed || s.State.String() == checkout.StepSucceeded || s.LeaseID != nil ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+	if s.State.String() == apigen.ReleaseStepStateFailed.String() || s.State.String() == apigen.ReleaseStepStateSucceeded.String() || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), "Waiting for the host check") {
 		t.Fatalf("%+v", s)
 	}

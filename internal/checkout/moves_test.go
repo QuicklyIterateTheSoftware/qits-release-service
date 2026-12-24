@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -128,7 +129,7 @@ func TestTenRequestsWaitingOnAFullNodeMoveAndFinish(t *testing.T) {
 	on := map[string]int{}
 	for _, id := range ids {
 		v := f.view(id).Volume
-		if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName == "target-1" {
+		if v.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.TargetName == nil || *v.TargetName == "target-1" {
 			t.Fatalf("request %s did not move off the full node: %+v", id, v)
 		}
 		on[*v.TargetName]++
@@ -156,14 +157,14 @@ func TestARequestWithARunningStepIsNeverMoved(t *testing.T) {
 		"  - name: build\n    memory: 100\n    script: 'true'\n")
 	r, _ := f.folded()
 	id := r.ID
-	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.until("fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	// Its node fills up behind it, and the others are empty.
 	tgt.Take(3900)
 	for range 10 {
 		c.add(time.Minute)
 		f.pass()
 	}
-	if v := f.view(id).Volume; *v.TargetName != "target-1" || v.State.String() != checkout.VolumeHeld {
+	if v := f.view(id).Volume; *v.TargetName != "target-1" || v.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 		t.Fatalf("a request with a running step moved: %+v", v)
 	}
 	if _, err := f.s.Relocate(f.ctx, id, "laptop", false, names{}); !errors.Is(err, checkout.ErrStepRuns) {
@@ -173,7 +174,7 @@ func TestARequestWithARunningStepIsNeverMoved(t *testing.T) {
 	if err != nil || !got.Waits || got.From != "workstation" || got.To != "laptop" {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	fetch := f.step(id, checkout.KindFold, "fetch")
+	fetch := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "fetch")
 	f.pass()
 	if v := f.view(id).Volume; *v.TargetName != "target-1" {
 		t.Fatalf("moved before its step ended: %+v", v)
@@ -183,10 +184,10 @@ func TestARequestWithARunningStepIsNeverMoved(t *testing.T) {
 	}
 	f.until("held on the laptop", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-2"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && *v.TargetName == "target-2"
 	})
 	for _, s := range f.steps(id) {
-		if s.ID == fetch.ID && s.State.String() != checkout.StepSucceeded {
+		if s.ID == fetch.ID && s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 			t.Fatalf("the running step was stopped by the move: %+v", s)
 		}
 		if s.Generation == fetch.Generation && s.Step == "build" && s.StartedAt != nil {
@@ -233,10 +234,10 @@ func TestRelocateOnCommand(t *testing.T) {
 	f.pass()
 	f.until("moved", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName != "target-1"
 	})
 	// A done fold keeps its verdict.
-	if w := f.worktree(id, checkout.KindFold); w.State.String() != checkout.Ready {
+	if w := f.worktree(id, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 	f.sys.mu.Lock()
@@ -265,7 +266,7 @@ func TestAMoveToANodeGoneIsPlacedByQitsSystem(t *testing.T) {
 		v := f.view(r.ID).Volume
 		f.sys.mu.Lock()
 		defer f.sys.mu.Unlock()
-		return v.State.String() == checkout.VolumeHeld && len(f.sys.named) == 1 && len(f.sys.holds) >= 2
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && len(f.sys.named) == 1 && len(f.sys.holds) >= 2
 	})
 	if v := f.view(r.ID).Volume; *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
@@ -301,7 +302,7 @@ func TestAMoveDoesNotPublishAgain(t *testing.T) {
 	if f.publishLeases() != publishes || len(f.imageLeases()) != images {
 		t.Fatalf("published %d→%d, images %d→%d\n%s", publishes, f.publishLeases(), images, len(f.imageLeases()), f.describe())
 	}
-	if st := f.publishStep(r); st.State.String() != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateSkipped.String() || !strings.Contains(detail(st.Detail), "published at this commit already") {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }
@@ -347,7 +348,7 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 		"  - name: reports\n    memory: 1600\n    script: 'echo reports-ran'\n")
 	r, _ := f.folded()
 	id := r.ID
-	f.until("compile runs", f.stepIs(id, "compile", checkout.StepRunning))
+	f.until("compile runs", f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String()))
 	// The container keeps compile's 1500 MB for the unit tests (keep,
 	// qits-4219); the report step needs more, and grows it.
 	// The workstation fills up behind it; the other nodes are empty.
@@ -356,18 +357,18 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.until("the report step waits for memory", func() bool {
-		s := f.step(id, checkout.KindFold, "reports")
-		return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+		s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "reports")
+		return s.State.String() == apigen.ReleaseStepStateLeased.String() && strings.Contains(detail(s.Detail), "memory")
 	})
-	compile := f.step(id, checkout.KindFold, "compile")
-	if compile.State.String() != checkout.StepSucceeded || f.step(id, checkout.KindFold, "unit tests").State.String() != checkout.StepSucceeded {
+	compile := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile")
+	if compile.State.String() != apigen.ReleaseStepStateSucceeded.String() || f.step(id, apigen.ReleaseWorktreeKindFold.String(), "unit tests").State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("the build did not pass before the report step: %s", f.describe())
 	}
 	for range 30 {
 		c.add(20 * time.Second)
 		f.pass()
 	}
-	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
+	if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() || *v.TargetName != "target-1" {
 		t.Fatalf("a request whose build passed moved for its last step: %+v\n%s", v, f.describe())
 	}
 	tgt.Take(-3900)
@@ -376,11 +377,11 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 		t.Fatalf("moved: %+v", v)
 	}
 	for _, s := range f.steps(id) {
-		if s.State.String() == checkout.StepSuperseded || s.Attempt > 1 {
+		if s.State.String() == apigen.ReleaseStepStateSuperseded.String() || s.Attempt > 1 {
 			t.Fatalf("a step was thrown away or run again: %+v\n%s", s, f.describe())
 		}
 	}
-	if got := f.step(id, checkout.KindFold, "compile"); got.ID != compile.ID {
+	if got := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile"); got.ID != compile.ID {
 		t.Fatalf("compile was planned again: %+v", got)
 	}
 	for _, m := range []string{"compile-ran", "tests-ran", "reports-ran"} {
@@ -395,9 +396,9 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 func (f *fixture) compileWaits(id string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind.String() == checkout.KindFold {
-				s := f.step(id, checkout.KindFold, "compile")
-				return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+			if w.Kind.String() == apigen.ReleaseWorktreeKindFold.String() {
+				s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile")
+				return s.State.String() == apigen.ReleaseStepStateLeased.String() && strings.Contains(detail(s.Detail), "memory")
 			}
 		}
 		return false
@@ -432,7 +433,7 @@ func TestARequestMovesOnlyToANodeWithRoomForItsNextStep(t *testing.T) {
 	onRooms(f, tgt, 4000)
 	f.until("held on another node", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName != "target-1"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if n := ranScripts(tgt, "compile-ran"); n != 1 {
@@ -581,18 +582,18 @@ func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 	// It asks ws-proof for a minute and a half first (qits-4373).
 	f.untilMoving(c, "it waits for a place", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == apigen.ReleaseVolumeStateCommissioning.String() && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	})
 	for range 5 {
 		f.pass()
 	}
-	if v := f.view(id).Volume; v.State.String() != checkout.VolumeCommissioning || v.TargetName != nil {
+	if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || v.TargetName != nil {
 		t.Fatalf("held while every node is full: %+v", v)
 	}
 	f.sys.free("target-3")
 	f.until("held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-3"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	f.sys.mu.Lock()
@@ -607,7 +608,7 @@ func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 // waits unprovisioned until a place frees, then runs there and finishes.
 func TestALostRequestWaitsUnprovisionedWhileEveryOtherNodeIsFull(t *testing.T) {
 	f, _, id := pipelined(t, 2, "while [ ! -f /workspace/go ]; do sleep 0.05; done")
-	f.until("fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
+	f.until("fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	// The workstation goes offline (no place for anyone), the laptop is
 	// full, and ws-proof takes no request.
 	f.sys.bound(map[string]int{"target-1": 1, "target-2": 1, "target-3": 0})
@@ -616,7 +617,7 @@ func TestALostRequestWaitsUnprovisionedWhileEveryOtherNodeIsFull(t *testing.T) {
 	f.loseNode(id)
 	f.until("it waits for a place", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == apigen.ReleaseVolumeStateCommissioning.String() && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	})
 	for range 5 {
 		f.pass()
@@ -654,7 +655,7 @@ func TestAMoveByNameToAFullNodeNeedsForce(t *testing.T) {
 	}
 	f.until("held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-3"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if most := f.sys.mostHeldOn("target-3"); most != 2 {
@@ -719,7 +720,7 @@ func TestARequestThatResumesOntoItsFullNodeMovesToAFreePlace(t *testing.T) {
 	f, _, id, _, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 1})
 	f.until("it is held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if n := laptop(); n != 0 {
@@ -740,14 +741,14 @@ func TestARequestThatResumesOntoItsFullNodeMovesToAFreePlace(t *testing.T) {
 func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	f, _, id, full, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 0})
 	f.until("it waits for a place", f.waitsOnItsVolume(id))
-	gen := f.worktree(id, checkout.KindFold).Generation
+	gen := f.worktree(id, apigen.ReleaseWorktreeKindFold.String()).Generation
 	for range 5 {
 		f.pass()
 	}
 	// A request opened later takes no place before it.
 	later, _ := f.folded()
 	f.pass()
-	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-2" || laptop() != 0 {
+	if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() || *v.TargetName != "target-2" || laptop() != 0 {
 		t.Fatalf("it did not keep its volume and wait: %+v, %d containers", v, laptop())
 	}
 	full.Store(false)
@@ -755,7 +756,7 @@ func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	// qits-system does not count the request that waits; the fake does.
 	f.sys.bound(map[string]int{"target-1": 0, "target-2": 2, "target-3": 0})
 	f.pass()
-	if v := f.view(later.ID).Volume; v.State.String() != checkout.VolumeCommissioning {
+	if v := f.view(later.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() {
 		t.Fatalf("a later request took its place: %+v", v)
 	}
 	f.until("the request is ready", f.all(id, checkout.Ready))
@@ -765,7 +766,7 @@ func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	if n := laptop(); n == 0 {
 		t.Fatal("it never ran on the laptop once the place was free")
 	}
-	if g := f.worktree(id, checkout.KindFold).Generation; g != gen {
+	if g := f.worktree(id, apigen.ReleaseWorktreeKindFold.String()).Generation; g != gen {
 		t.Fatalf("its fold was prepared again: move %d, not %d", g, gen)
 	}
 	f.sys.mu.Lock()
@@ -808,7 +809,7 @@ func overBound(t *testing.T, places map[string]int) overBoundCase {
 	}
 	compiling := func() (running []string, waiting string) {
 		for _, id := range ids {
-			if f.stepIs(id, "compile", checkout.StepRunning)() {
+			if f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
 				running = append(running, id)
 			} else {
 				waiting = id
@@ -839,13 +840,13 @@ func TestARequestOverALoweredBoundMovesToAFreePlace(t *testing.T) {
 	tgt, running, waiting := f.tgt, f.running, f.waiting
 	f.untilMoving(f.c, "the waiting request is held on the laptop", func() bool {
 		v := f.view(waiting).Volume
-		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName == "target-2"
 	}, f.gate)
 	for _, id := range running {
-		if !f.stepIs(id, "compile", checkout.StepRunning)() {
+		if !f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
 			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
 		}
-		if v := f.view(id).Volume; *v.TargetName != "target-3" || v.State.String() != checkout.VolumeHeld {
+		if v := f.view(id).Volume; *v.TargetName != "target-3" || v.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 			t.Fatalf("a request with a running step moved: %+v", v)
 		}
 	}
@@ -881,7 +882,7 @@ func TestARequestOverALoweredBoundWaitsInTheQueue(t *testing.T) {
 	running, waiting := f.running, f.waiting
 	f.untilMoving(f.c, "it waits for a place", func() bool {
 		v := f.view(waiting).Volume
-		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == apigen.ReleaseVolumeStateCommissioning.String() && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	}, f.gate)
 	for range 5 {
 		f.c.add(20 * time.Second)
@@ -891,7 +892,7 @@ func TestARequestOverALoweredBoundWaitsInTheQueue(t *testing.T) {
 		t.Fatalf("held while every node is full: %+v", v)
 	}
 	for _, id := range running {
-		if !f.stepIs(id, "compile", checkout.StepRunning)() {
+		if !f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
 			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
 		}
 	}

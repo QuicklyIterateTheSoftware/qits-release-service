@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -843,7 +844,7 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	// Where the release's worktree is: its fold's directory (qits-4251), or
 	// one of its own. A builder that needs none has none yet.
 	relWorktree := dsl.ReleaseWorktree(rel.Version)
-	switch w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: KindRelease, Name: rel.Version}); {
+	switch w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: rel.Version}); {
 	case err == nil:
 		relWorktree = w.Path
 	case !errors.Is(err, pgx.ErrNoRows):

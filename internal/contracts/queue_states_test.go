@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
@@ -158,15 +159,15 @@ func (s *states) preparing() {
 		started                                any
 		detail                                 *string
 	}{
-		{queueRunning, 34, 32, 3, 341, 331, checkout.StepRunning, instant(95), nil},
-		{queueNext, 35, 33, 3, 351, 341, checkout.StepLeased, nil, ptr("Waiting: its container waits for 2000 MB of release memory")},
+		{queueRunning, 34, 32, 3, 341, 331, apigen.ReleaseStepStateRunning.String(), instant(95), nil},
+		{queueNext, 35, 33, 3, 351, 341, apigen.ReleaseStepStateLeased.String(), nil, ptr("Waiting: its container waits for 2000 MB of release memory")},
 	} {
 		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state,
 			updated_at) values ($1, $2, $3, $4, $5, $4, $6, 1, 1, $7, $8)`,
-			c.worktree, c.request, checkout.KindSource, sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.InBuild, at)
+			c.worktree, c.request, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.InBuild, at)
 		s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
 			values ($1, $2, $3, 'checkout in the preparer', $4, $5, 1, $6, $7, $8)`,
-			c.job, c.pipeline, c.position, checkout.PlacePreparer, c.worktree, sourceSHA, checkout.KindSource, at)
+			c.job, c.pipeline, c.position, apigen.ReleaseStepPlacePreparer.String(), c.worktree, sourceSHA, apigen.ReleaseWorktreeKindSource.String(), at)
 		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
 			state, lease_id, attempt, detail, created_at, started_at, updated_at, memory_mb, target_id, granted_at, job_id)
 			values ($1, $2, $3, 1, 0, $4, 'checkout', $5, $6, $7, $8, $9, 1, $10, $11, $12, $11, 320, $13, $12, $14)`,
@@ -182,7 +183,7 @@ func (s *states) stopped() {
 		detail: ptr(stoppedDetail), created: instant(-600), updated: instant(-300)})
 	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 		updated_at) values (51, $1, $2, $3, $4, $3, $5, 1, 1, $5, $6, $7)`,
-		stoppedRequest, checkout.KindFold, "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, checkout.InBuild, at)
+		stoppedRequest, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, checkout.InBuild, at)
 	step := func(id, position int, phase, name, state string, detail *string, started, finished, exitCode, target any) {
 		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
 			state, attempt, exit_code, detail, created_at, started_at, finished_at, updated_at, memory_mb, target_id, granted_at)
@@ -190,10 +191,10 @@ func (s *states) stopped() {
 			id, stoppedRequest, position, phase, name, string(dsl.OwnerArchetype), foldSHA, digest, state, exitCode, detail, at,
 			started, finished, target)
 	}
-	step(511, 0, string(dsl.Checkout), "checkout", checkout.StepSucceeded, nil, instant(0), instant(30), 0, targetID)
-	step(512, 1, string(dsl.Build), "npm test", checkout.StepQueued, ptr("the automations gate: Failed: Golden recordings (maven)"),
+	step(511, 0, string(dsl.Checkout), "checkout", apigen.ReleaseStepStateSucceeded.String(), nil, instant(0), instant(30), 0, targetID)
+	step(512, 1, string(dsl.Build), "npm test", apigen.ReleaseStepStateQueued.String(), ptr("the automations gate: Failed: Golden recordings (maven)"),
 		nil, nil, nil, nil)
-	step(513, 2, string(dsl.Build), "submit reports", checkout.StepQueued, nil, nil, nil, nil, nil)
+	step(513, 2, string(dsl.Build), "submit reports", apigen.ReleaseStepStateQueued.String(), nil, nil, nil, nil, nil)
 }
 
 // queue writes stateQueue.
@@ -214,7 +215,7 @@ func (s *states) queue() {
 			created: instant(-7200 + 60*number), updated: instant(-3600 + 60*number)})
 		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 			updated_at) values ($1, $2, $3, $4, $5, $4, $6, $7, $7, $6, $8, $9)`,
-			worktree, id, checkout.KindFold, "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, generation, wtState, at)
+			worktree, id, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, generation, wtState, at)
 		requestOf[worktree] = id
 		s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values ($1, $2, $3, $4)`, worktree, id, foldSHA, at)
 	}
@@ -223,7 +224,7 @@ func (s *states) queue() {
 	// where every recorded step fills it.
 	job := func(id, worktree, generation, position int, name, place string) {
 		s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
-			values ($1, $2, $3, $4, $5, $2, $6, $7, $8, $9)`, id, worktree, position, name, place, generation, foldSHA, checkout.KindFold, at)
+			values ($1, $2, $3, $4, $5, $2, $6, $7, $8, $9)`, id, worktree, position, name, place, generation, foldSHA, apigen.ReleaseWorktreeKindFold.String(), at)
 	}
 	fold(queueDone, 31, 1, requests.Finalized, 2, checkout.Ready)
 	fold(queueRunning, 32, 2, requests.Folded, 1, checkout.InBuild)
@@ -237,10 +238,10 @@ func (s *states) queue() {
 		s.exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
 			values ($1, $2, $3, $4, 1, 'LIVE', $5, $5)`, c.request, fmt.Sprintf("%s-c%d", key, i+1), c.container, "registry.example/qits/ci-slot@sha256:"+digest, at)
 	}
-	job(310, 31, 1, 1, "build in the container", checkout.PlaceContainer)
+	job(310, 31, 1, 1, "build in the container", apigen.ReleaseStepPlaceContainer.String())
 	for _, j := range []struct{ id, worktree, generation, position int }{{311, 31, 2, 2}, {321, 32, 1, 1}, {331, 33, 1, 1}} {
-		job(j.id, j.worktree, j.generation, j.position, "checkout in the preparer", checkout.PlacePreparer)
-		job(j.id+1, j.worktree, j.generation, j.position+1, "build in the container", checkout.PlaceContainer)
+		job(j.id, j.worktree, j.generation, j.position, "checkout in the preparer", apigen.ReleaseStepPlacePreparer.String())
+		job(j.id+1, j.worktree, j.generation, j.position+1, "build in the container", apigen.ReleaseStepPlaceContainer.String())
 	}
 	s.insertRequest(request{id: queueQueued, qualifiedID: shortSlug + "-rr-4", number: 4, state: requests.Queued,
 		created: instant(-60), updated: instant(-60)})
@@ -249,23 +250,23 @@ func (s *states) queue() {
 	runs := []run{
 		// csa-rr-1: its test failed once, then passed in 300 s: the time
 		// the others' tests are expected to take.
-		{id: 300, job: 310, worktree: 31, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepFailed,
+		{id: 300, job: 310, worktree: 31, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: apigen.ReleaseStepStateFailed.String(),
 			memoryMB: 6000, started: ptr(-4000), finished: ptr(-3900), exitCode: ptr(1), failure: ptr(checkout.FailStep),
 			detail: ptr("It exited with 1."), placed: true},
-		{id: 301, job: 311, worktree: 31, generation: 2, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 301, job: 311, worktree: 31, generation: 2, position: 0, phase: string(dsl.Checkout), name: "checkout", state: apigen.ReleaseStepStateSucceeded.String(),
 			started: ptr(-3500), finished: ptr(-3440), exitCode: ptr(0), placed: true},
-		{id: 302, job: 312, worktree: 31, generation: 2, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepSucceeded,
+		{id: 302, job: 312, worktree: 31, generation: 2, position: 1, phase: string(dsl.Build), name: "npm test", state: apigen.ReleaseStepStateSucceeded.String(),
 			memoryMB: 6000, started: ptr(-3400), finished: ptr(-3100), exitCode: ptr(0), placed: true},
 		// csa-rr-2: its test runs; its report waits for it.
-		{id: 311, job: 321, worktree: 32, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 311, job: 321, worktree: 32, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: apigen.ReleaseStepStateSucceeded.String(),
 			started: ptr(0), finished: ptr(30), exitCode: ptr(0), placed: true},
-		{id: runningStep, job: 322, worktree: 32, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepRunning,
+		{id: runningStep, job: 322, worktree: 32, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: apigen.ReleaseStepStateRunning.String(),
 			memoryMB: 6000, started: ptr(40), placed: true},
-		{id: 313, job: 322, worktree: 32, generation: 1, position: 2, phase: string(dsl.Build), name: "submit reports", state: checkout.StepQueued},
+		{id: 313, job: 322, worktree: 32, generation: 1, position: 2, phase: string(dsl.Build), name: "submit reports", state: apigen.ReleaseStepStateQueued.String()},
 		// csa-rr-3: its test waits for release memory on the same target.
-		{id: 321, job: 331, worktree: 33, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: checkout.StepSucceeded,
+		{id: 321, job: 331, worktree: 33, generation: 1, position: 0, phase: string(dsl.Checkout), name: "checkout", state: apigen.ReleaseStepStateSucceeded.String(),
 			started: ptr(10), finished: ptr(50), exitCode: ptr(0), placed: true},
-		{id: nextStep, job: 332, worktree: 33, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: checkout.StepLeased,
+		{id: nextStep, job: 332, worktree: 33, generation: 1, position: 1, phase: string(dsl.Build), name: "npm test", state: apigen.ReleaseStepStateLeased.String(),
 			memoryMB: 6000, detail: ptr(waiting), placed: true},
 	}
 	for _, r := range runs {
@@ -279,7 +280,7 @@ func (s *states) queue() {
 		if r.placed {
 			target = targetID
 		}
-		if r.state == checkout.StepRunning || r.state == checkout.StepLeased {
+		if r.state == apigen.ReleaseStepStateRunning.String() || r.state == apigen.ReleaseStepStateLeased.String() {
 			lease = fmt.Sprintf("00000000-0000-4000-8000-%012d", r.id)
 		}
 		created := instant(-7200)

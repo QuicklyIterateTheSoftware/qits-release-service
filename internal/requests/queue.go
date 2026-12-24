@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -132,15 +133,15 @@ func waitOf(v View) queue.Wait {
 	switch v.State {
 	case Queued:
 		if v.QueuedBehindQualifiedID != nil {
-			return w(queue.WaitRequest, "Queued behind "+*v.QueuedBehindQualifiedID+": it folds when that request ends or takes no more branches.")
+			return w(apigen.ReleasePlacementDtoWaitRequest.String(), "Queued behind "+*v.QueuedBehindQualifiedID+": it folds when that request ends or takes no more branches.")
 		}
-		return w(queue.WaitRequest, "Queued behind another request of its repository.")
+		return w(apigen.ReleasePlacementDtoWaitRequest.String(), "Queued behind another request of its repository.")
 	case Pending:
-		return w(queue.WaitFold, "Waits for its fold.")
+		return w(apigen.ReleasePlacementDtoWaitFold.String(), "Waits for its fold.")
 	case Conflicted:
-		return w(queue.WaitSources, detail("Its sources do not fold: ", "a source conflicts."))
+		return w(apigen.ReleasePlacementDtoWaitSources.String(), detail("Its sources do not fold: ", "a source conflicts."))
 	case SourceMissing:
-		return w(queue.WaitSources, detail("A source is missing: ", "a branch is not in the githost."))
+		return w(apigen.ReleasePlacementDtoWaitSources.String(), detail("A source is missing: ", "a branch is not in the githost."))
 	case Rejected:
 		if b := v.BuildVerdict; b != nil && b.State == VerdictRed {
 			why := "its build failed."
@@ -149,48 +150,48 @@ func waitOf(v View) queue.Wait {
 			} else if b.Reason != nil {
 				why = "its build failed: " + *b.Reason + "."
 			}
-			return w(queue.WaitPush, "Rejected: "+why+" A push or a rerun builds it again.")
+			return w(apigen.ReleasePlacementDtoWaitPush.String(), "Rejected: "+why+" A push or a rerun builds it again.")
 		}
-		return w(queue.WaitPush, detail("Rejected: ", "a gate failed."))
+		return w(apigen.ReleasePlacementDtoWaitPush.String(), detail("Rejected: ", "a gate failed."))
 	case Failed:
 		if v.Release != nil {
 			if text(v.Release.PublishState) == PhaseFailed {
-				return w(queue.WaitPush, "Failed: publish failed. Rerun PUBLISH or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitPush.String(), "Failed: publish failed. Rerun PUBLISH or open a successor to supersede it.")
 			}
 			if text(v.Release.DeployState) == PhaseFailed {
-				return w(queue.WaitDeploy, "Failed: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Failed: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
 			}
 		}
 		if v.Retryable {
-			return w(queue.WaitRetry, detail("The release failed and is tried again: ", "a later pass tries again."))
+			return w(apigen.ReleasePlacementDtoWaitRetry.String(), detail("The release failed and is tried again: ", "a later pass tries again."))
 		}
-		return w(queue.WaitPush, detail("The release failed: ", "a new fold tries again."))
+		return w(apigen.ReleasePlacementDtoWaitPush.String(), detail("The release failed: ", "a new fold tries again."))
 	case Ready:
-		return w(queue.WaitRelease, detail("Ready: ", "waits for its release, behind an earlier ready request of its repository if there is one."))
+		return w(apigen.ReleasePlacementDtoWaitRelease.String(), detail("Ready: ", "waits for its release, behind an earlier ready request of its repository if there is one."))
 	case Released:
 		if v.Release != nil {
 			if text(v.Release.PublishState) == PhaseFailed {
-				return w(queue.WaitPush, "Released: publish failed. Rerun PUBLISH or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitPush.String(), "Released: publish failed. Rerun PUBLISH or open a successor to supersede it.")
 			}
 			if text(v.Release.DeployState) == PhaseFailed {
-				return w(queue.WaitDeploy, "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
 			}
 		}
-		return w(queue.WaitDeploy, "Released: waits for its deploy and for main to take its tag.")
+		return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Released: waits for its deploy and for main to take its tag.")
 	}
 	// FOLDED: the first gate that has not passed.
 	if v.ApprovalRequired && (v.ApprovalState == nil || *v.ApprovalState != ApprovalApproved) {
-		return w(queue.WaitApproval, "Waits for approval by a person.")
+		return w(apigen.ReleasePlacementDtoWaitApproval.String(), "Waits for approval by a person.")
 	}
 	for _, g := range v.QualityGates {
-		kind := queue.WaitGate
+		kind := apigen.ReleasePlacementDtoWaitGate.String()
 		switch g.Kind {
 		case KindUpstream:
-			kind = queue.WaitUpstream
+			kind = apigen.ReleasePlacementDtoWaitUpstream.String()
 		case KindBuild:
-			kind = queue.WaitBuild
+			kind = apigen.ReleasePlacementDtoWaitBuild.String()
 		case KindApproval:
-			kind = queue.WaitApproval
+			kind = apigen.ReleasePlacementDtoWaitApproval.String()
 		}
 		if g.State == GatePending || g.State == GateUnknown {
 			if g.Detail != nil && *g.Detail != "" {
@@ -199,10 +200,10 @@ func waitOf(v View) queue.Wait {
 			return w(kind, "Waits for "+g.Label+".")
 		}
 		if g.State == GateFailed {
-			return w(queue.WaitGate, "Gate "+g.Label+" failed.")
+			return w(apigen.ReleasePlacementDtoWaitGate.String(), "Gate "+g.Label+" failed.")
 		}
 	}
-	return w(queue.WaitTurn, detail("", "Waits for its next step."))
+	return w(apigen.ReleasePlacementDtoWaitTurn.String(), detail("", "Waits for its next step."))
 }
 
 // placementOf is where an open request runs and what it does there

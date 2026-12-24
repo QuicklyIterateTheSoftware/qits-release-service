@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -49,22 +50,22 @@ func releaseAt(f *fixture, at string) (store.ReleaseRequest, store.ReleaseReleas
 		if name == at {
 			break
 		}
-		s := f.step(r.ID, checkout.KindRelease, name)
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name)
 		if name == dsl.StageArtifactsStep {
 			lease := f.leaseOf(s)
 			f.sys.mu.Lock()
 			f.sys.logs[lease] = f.sys.bind(lease, "qits-release-staged: {\"files\":{}}\n")
 			f.sys.mu.Unlock()
 		}
-		f.exit(r.ID, checkout.KindRelease, name, 0, false)
-		if s = f.step(r.ID, checkout.KindRelease, name); s.State.String() != checkout.StepSucceeded {
+		f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name, 0, false)
+		if s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 			f.t.Fatalf("%s: %+v %s", name, s, f.describe())
 		}
 	}
 	if at == dsl.PublishArtifactsStep {
 		publishing()
 	}
-	f.leaseOf(f.step(r.ID, checkout.KindRelease, at))
+	f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), at))
 	return r, rel
 }
 
@@ -75,24 +76,24 @@ func TestAnExitedPublishStepWaitsForItsLog(t *testing.T) {
 	f := newFixture(t)
 	c := f.clock()
 	r, rel := releaseAtPublish(f)
-	s := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
 	lease := f.leaseOf(s)
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = f.sys.bind(lease, "qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\""+relGo+"\",\"outcome\":\"published\"}]}\n")
 	f.sys.mu.Unlock()
 	f.sys.logErr = targetGone
-	f.exit(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep, 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep, 0, false)
 	c.add(5 * time.Minute)
 	f.pass()
-	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State.String() == checkout.StepSucceeded || s.State.String() == checkout.StepFailed || f.sys.endCount(lease) != 0 ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
+	if s.State.String() == apigen.ReleaseStepStateSucceeded.String() || s.State.String() == apigen.ReleaseStepStateFailed.String() || f.sys.endCount(lease) != 0 ||
 		!strings.Contains(detail(s.Detail), "its log is read again") {
 		t.Fatalf("settled within the patience: %+v %s", s, detail(s.Detail))
 	}
 	f.sys.logErr = nil
 	f.pass()
-	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State.String() != checkout.StepSucceeded || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
@@ -108,14 +109,14 @@ func TestAnExitedPublishStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	f := newFixture(t)
 	c := f.clock()
 	r, rel := releaseAtPublish(f)
-	s := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
 	lease := f.leaseOf(s)
 	f.sys.logErr = targetGone
-	f.exit(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep, 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep, 0, false)
 	c.add(11 * time.Minute)
 	f.pass()
-	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State.String() != checkout.StepSucceeded || s.ExitCode == nil || *s.ExitCode != 0 ||
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || s.ExitCode == nil || *s.ExitCode != 0 ||
 		!strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) || !strings.Contains(detail(s.Detail), "TARGET_UNAVAILABLE") ||
 		f.sys.endCount(lease) != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
@@ -127,7 +128,7 @@ func TestAnExitedPublishStepWhoseLogNeverComesSucceeds(t *testing.T) {
 		!strings.Contains(out.Detail, "go qits-x") || len(out.Published) != 0 {
 		t.Fatalf("%+v %v", out, err)
 	}
-	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, checkout.KindRelease).ID)
+	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +145,11 @@ func TestAFailedStepWithItsLogUnreadStillFails(t *testing.T) {
 	c := f.clock()
 	r, _ := releaseAtPublish(f)
 	f.sys.logErr = targetGone
-	f.exit(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep, 3, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep, 3, false)
 	c.add(3 * time.Minute)
 	f.pass()
-	s := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "it exited with 3") ||
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "it exited with 3") ||
 		!strings.Contains(detail(s.Detail), "its log cannot be read here") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -164,7 +165,7 @@ func TestPublishedOfAnUnreadLog(t *testing.T) {
 		checkout.LogUnreadNote+"gone", dsl.PublishArtifactsStep); err != nil {
 		t.Fatal(err)
 	}
-	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, checkout.KindRelease).ID)
+	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,11 +187,11 @@ func TestAnExitedStageStepWhoseLogNeverComesStagesAgain(t *testing.T) {
 	c := f.clock()
 	r, _ := releaseAt(f, dsl.StageArtifactsStep)
 	f.sys.logErr = targetGone
-	f.exit(r.ID, checkout.KindRelease, dsl.StageArtifactsStep, 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.StageArtifactsStep, 0, false)
 	c.add(11 * time.Minute)
 	f.pass()
-	s := f.run(f.step(r.ID, checkout.KindRelease, dsl.StageArtifactsStep))
-	if s.State == checkout.StepFailed || s.Attempt != 2 || !strings.Contains(text(s.Detail), "what it staged is unknown") {
+	s := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.StageArtifactsStep))
+	if s.State == apigen.ReleaseStepStateFailed.String() || s.Attempt != 2 || !strings.Contains(text(s.Detail), "what it staged is unknown") {
 		t.Fatalf("%+v %s", s, text(s.Detail))
 	}
 }
@@ -201,13 +202,13 @@ func TestAnExitedReportStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	f := newFixture(t)
 	c := f.clock()
 	r, sha := f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	f.sys.logErr = targetGone
-	f.exit(r.ID, checkout.KindFold, dsl.ReportsStep, 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep, 0, false)
 	c.add(11 * time.Minute)
 	f.pass()
-	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State.String() != checkout.StepSucceeded || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -222,12 +223,12 @@ func TestAnExitedReportStepWhoseLogNeverComesSucceeds(t *testing.T) {
 func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.logErr = fmt.Errorf("%w: command %s in lease c1: EXEC_LOG_GONE", system.ErrNoLog, *s.LeaseID)
-	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 	run := f.run(s)
 	tail := text(run.LogTail)
-	if run.State != checkout.StepFailed || !strings.HasPrefix(tail, checkout.UnreadLogPrefix) ||
+	if run.State != apigen.ReleaseStepStateFailed.String() || !strings.HasPrefix(tail, checkout.UnreadLogPrefix) ||
 		!strings.Contains(tail, *s.LeaseID) || !strings.Contains(tail, "EXEC_LOG_GONE") {
 		t.Fatalf("%+v %q", run, tail)
 	}
@@ -275,17 +276,17 @@ func TestAnAutomationsPublishStepWhoseLogIsGoneRunsAgain(t *testing.T) {
 			r := f.open(requests.Pending)
 			f.fold(r, requests.Folded, nil)
 			o := f.automation(r, "dependency-bump", "mkdir -p docs\necho '{}' > docs/entities.json\n")
-			s := f.run(f.step(r.ID, checkout.KindAutomation, "publish dependency-bump"))
+			s := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "publish dependency-bump"))
 			if s.Attempt != c.attempts {
 				t.Fatalf("%d attempts: %s\n%s", s.Attempt, text(s.Detail), f.describe())
 			}
 			switch {
 			case c.failure != "":
-				if s.State != checkout.StepFailed || !strings.Contains(text(s.Detail), c.failure) || o.Failure == nil {
+				if s.State != apigen.ReleaseStepStateFailed.String() || !strings.Contains(text(s.Detail), c.failure) || o.Failure == nil {
 					t.Fatalf("%s %s %+v", s.State, text(s.Detail), o)
 				}
 			case c.silent:
-				if s.State != checkout.StepSucceeded || o.Failure != nil || o.Summary != nil {
+				if s.State != apigen.ReleaseStepStateSucceeded.String() || o.Failure != nil || o.Summary != nil {
 					t.Fatalf("%s %+v", s.State, o)
 				}
 			case o.Failure != nil || o.Summary == nil || o.Summary.Commit == nil ||

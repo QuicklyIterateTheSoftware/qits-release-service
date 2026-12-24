@@ -64,45 +64,6 @@ type Wait struct {
 	Detail string
 }
 
-// The kinds of a wait.
-const (
-	// WaitMemory: release memory on its node.
-	WaitMemory = "MEMORY"
-	// WaitNode: a node to hold its volume, place its container or start its
-	// command.
-	WaitNode = "NODE"
-	// WaitBuilder: an image builder.
-	WaitBuilder = "BUILDER"
-	// WaitPreparer: its node's preparer.
-	WaitPreparer = "PREPARER"
-	// WaitTurn: its turn in the scheduler's queue.
-	WaitTurn = "TURN"
-	// WaitStep: the step before it in its own pipeline.
-	WaitStep = "STEP"
-	// WaitRequest: an earlier request of its repository it is queued behind.
-	WaitRequest = "REQUEST"
-	// WaitFold: its fold.
-	WaitFold = "FOLD"
-	// WaitSources: a source that conflicts or is missing.
-	WaitSources = "SOURCES"
-	// WaitBuild: its build, which has not started.
-	WaitBuild = "BUILD"
-	// WaitGate: a gate (automations) that has not passed, or failed.
-	WaitGate = "GATE"
-	// WaitUpstream: an upstream request in flight.
-	WaitUpstream = "UPSTREAM"
-	// WaitApproval: a person's approval.
-	WaitApproval = "APPROVAL"
-	// WaitRelease: its release, once ready.
-	WaitRelease = "RELEASE"
-	// WaitDeploy: its deploy, once released.
-	WaitDeploy = "DEPLOY"
-	// WaitPush: a push or a rerun, after its build failed or a gate rejected it.
-	WaitPush = "PUSH"
-	// WaitRetry: a release that failed and is tried again.
-	WaitRetry = "RETRY"
-)
-
 // Facts are what a placement is made from, for one request.
 type Facts struct {
 	Row store.ListRequestPlacementsRow
@@ -244,14 +205,14 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 		s := sum.Step.Step
 		p.StepRunID, p.Phase, p.Step = ptr(s.ID), ptr(s.Phase), ptr(s.Step)
 		wait = stepWait(f, sum, p.Node)
-	} else if wait.Kind == WaitBuild || wait.Kind == WaitTurn {
+	} else if wait.Kind == apigen.ReleasePlacementDtoWaitBuild.String() || wait.Kind == apigen.ReleasePlacementDtoWaitTurn.String() {
 		// No live step: a volume no node holds yet is what a build waits for.
 		if v := f.Row.VolumeState; v != nil && *v == "COMMISSIONING" {
 			detail := "Waits for a node to hold its work volume."
 			if d := f.Row.VolumeDetail; d != nil && *d != "" {
 				detail = "Waits for a node to hold its work volume: " + *d
 			}
-			wait = Wait{Kind: WaitNode, Detail: detail}
+			wait = Wait{Kind: apigen.ReleasePlacementDtoWaitNode.String(), Detail: detail}
 		}
 	}
 	p.Wait, p.WaitNode, p.Detail = enum.Ptr(apigen.ParseReleasePlacementDtoWait, ptr(wait.Kind)), wait.Node, ptr(wait.Detail)
@@ -296,13 +257,13 @@ func activeImageBuild(f Facts, node *string) (step string, since time.Time, wait
 				if c.Detail != "" {
 					detail = c.Detail
 				}
-				return step, time.Time{}, &Wait{Kind: cmp.Or(kindOf(c.Detail), WaitNode), Detail: detail}, true
+				return step, time.Time{}, &Wait{Kind: cmp.Or(kindOf(c.Detail), apigen.ReleasePlacementDtoWaitNode.String()), Detail: detail}, true
 			case c.RequestedMB > c.MemoryMB:
 				detail := fmt.Sprintf("Waiting for %d MB of release memory (holds %d MB).", c.RequestedMB, c.MemoryMB)
 				if c.Detail != "" {
 					detail = c.Detail
 				}
-				return step, time.Time{}, &Wait{Kind: WaitMemory, Node: node, Detail: detail}, true
+				return step, time.Time{}, &Wait{Kind: apigen.ReleasePlacementDtoWaitMemory.String(), Node: node, Detail: detail}, true
 			}
 		}
 		return step, b.UpdatedAt, nil, true
@@ -314,7 +275,7 @@ func activeImageBuild(f Facts, node *string) (step string, since time.Time, wait
 				if u.Detail != "" {
 					detail = "An image build waits for a builder: " + u.Detail
 				}
-				return step, time.Time{}, &Wait{Kind: WaitBuilder, Detail: detail}, true
+				return step, time.Time{}, &Wait{Kind: apigen.ReleasePlacementDtoWaitBuilder.String(), Detail: detail}, true
 			}
 		}
 		return step, b.UpdatedAt, nil, true
@@ -327,16 +288,16 @@ func stepWait(f Facts, sum Summary, node *string) Wait {
 	if sum.Group == Next && text(sum.Step.Step.WaitOn) == store.WaitOnNode {
 		// Its node refused or failed to start its command (qits-4386): the
 		// step's own row says so, whatever words the reason holds.
-		w.Kind = WaitNode
+		w.Kind = apigen.ReleasePlacementDtoWaitNode.String()
 		return w
 	}
 	if sum.Group == Next && strings.Contains(w.Detail, "downloads the image") {
-		w.Kind, w.Node = WaitNode, node
+		w.Kind, w.Node = apigen.ReleasePlacementDtoWaitNode.String(), node
 		return w
 	}
 	for _, b := range f.Builds {
 		if b.State == system.Queued {
-			w.Kind = WaitBuilder
+			w.Kind = apigen.ReleasePlacementDtoWaitBuilder.String()
 			if b.Detail != "" {
 				w.Detail = "An image build waits for a builder: " + b.Detail
 			}
@@ -347,24 +308,24 @@ func stepWait(f Facts, sum Summary, node *string) Wait {
 		switch {
 		case c.State == system.Queued:
 			// Its container waits for a node to place it on.
-			w.Kind = cmp.Or(kindOf(c.Detail), WaitNode)
+			w.Kind = cmp.Or(kindOf(c.Detail), apigen.ReleasePlacementDtoWaitNode.String())
 			return w
 		case c.RequestedMB > c.MemoryMB:
-			w.Kind, w.Node = WaitMemory, node
+			w.Kind, w.Node = apigen.ReleasePlacementDtoWaitMemory.String(), node
 			return w
 		}
 	}
 	if k := kindOf(w.Detail); k != "" {
 		w.Kind = k
-		if k == WaitMemory || k == WaitPreparer {
+		if k == apigen.ReleasePlacementDtoWaitMemory.String() || k == apigen.ReleasePlacementDtoWaitPreparer.String() {
 			w.Node = node
 		}
 		return w
 	}
 	if sum.Group == Next {
-		w.Kind = WaitTurn
+		w.Kind = apigen.ReleasePlacementDtoWaitTurn.String()
 	} else {
-		w.Kind = WaitStep
+		w.Kind = apigen.ReleasePlacementDtoWaitStep.String()
 	}
 	return w
 }
@@ -375,18 +336,18 @@ func kindOf(detail string) string {
 	d := strings.ToLower(detail)
 	switch {
 	case strings.Contains(d, "builder"), strings.Contains(d, "buildkit"), strings.Contains(d, "image build"):
-		return WaitBuilder
+		return apigen.ReleasePlacementDtoWaitBuilder.String()
 	case strings.Contains(d, "preparer"):
-		return WaitPreparer
+		return apigen.ReleasePlacementDtoWaitPreparer.String()
 	case strings.Contains(d, "memory"), strings.Contains(d, "mb free"), strings.Contains(d, "with room"):
-		return WaitMemory
+		return apigen.ReleasePlacementDtoWaitMemory.String()
 	case strings.Contains(d, "waits for a target"), strings.Contains(d, "not signed in"), strings.Contains(d, "not connected"),
 		strings.Contains(d, "quarantined"), strings.Contains(d, "release targets"),
 		// qits-system's EXEC_REFUSED: no node holds its work volume yet.
 		strings.Contains(d, "work volume"):
-		return WaitNode
+		return apigen.ReleasePlacementDtoWaitNode.String()
 	case strings.Contains(d, "the step before it"):
-		return WaitStep
+		return apigen.ReleasePlacementDtoWaitStep.String()
 	}
 	return ""
 }

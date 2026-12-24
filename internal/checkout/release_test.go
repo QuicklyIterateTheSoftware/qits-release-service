@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/apkversion"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -143,7 +144,7 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 	if out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Name != "qits-x" || !strings.Contains(out.Detail, "go qits-x "+relGo+": published") {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
-	w := f.worktree(r.ID, checkout.KindRelease)
+	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
 	if w.Path != "/workspace/rel/"+relVersion {
 		t.Fatalf("%+v", w)
 	}
@@ -151,7 +152,7 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 	// ends with the summary read from the lines bound to its nonce: the
 	// unbound summary line it printed is not kept (qits-3939).
 	var tail string
-	if err := f.s.DB.QueryRow(f.ctx, "select log_tail from release_step_run where worktree_id = $1 and step = 'publish artifacts' and state = $2 order by id desc limit 1", w.ID, checkout.StepSucceeded).Scan(&tail); err != nil {
+	if err := f.s.DB.QueryRow(f.ctx, "select log_tail from release_step_run where worktree_id = $1 and step = 'publish artifacts' and state = $2 order by id desc limit 1", w.ID, apigen.ReleaseStepStateSucceeded.String()).Scan(&tail); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(tail, "qits-x had no SBOM; submitted") || strings.Contains(tail, `{"artifacts":[]}`) ||
@@ -304,12 +305,12 @@ func TestTheVolumeIsHeldWhileARelease(t *testing.T) {
 		}
 		return run
 	}
-	fold, rel := tree(checkout.KindFold, "fold"), tree(checkout.KindRelease, relVersion)
-	build := step(fold, 1, "build", "build", "archetype", checkout.StepQueued)
-	stage := step(rel, 1, "publish", "stage artifacts", "platform", checkout.StepQueued)
-	pub := step(rel, 2, "publish", "publish artifacts", "platform", checkout.StepQueued)
-	step(rel, 0, "publish", "publish package", "archetype", checkout.StepSucceeded)
-	gone := tree(checkout.KindSource, "gone")
+	fold, rel := tree(apigen.ReleaseWorktreeKindFold.String(), "fold"), tree(apigen.ReleaseWorktreeKindRelease.String(), relVersion)
+	build := step(fold, 1, "build", "build", "archetype", apigen.ReleaseStepStateQueued.String())
+	stage := step(rel, 1, "publish", "stage artifacts", "platform", apigen.ReleaseStepStateQueued.String())
+	pub := step(rel, 2, "publish", "publish artifacts", "platform", apigen.ReleaseStepStateQueued.String())
+	step(rel, 0, "publish", "publish package", "archetype", apigen.ReleaseStepStateSucceeded.String())
+	gone := tree(apigen.ReleaseWorktreeKindSource.String(), "gone")
 	if _, err := f.s.DB.Exec(f.ctx, "update release_worktree set state = 'LEFT' where id = $1", gone.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -328,16 +329,16 @@ func TestTheVolumeIsHeldWhileARelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	setState(build, checkout.StepRunning)
+	setState(build, apigen.ReleaseStepStateRunning.String())
 	if !strings.Contains(window(rel, stage), "Waits for the steps of the other worktrees") {
 		t.Fatal("the stage step started beside another step")
 	}
-	setState(build, checkout.StepQueued)
-	setState(stage, checkout.StepSucceeded)
+	setState(build, apigen.ReleaseStepStateQueued.String())
+	setState(stage, apigen.ReleaseStepStateSucceeded.String())
 	if !strings.Contains(window(fold, build), "Waits for the release "+relVersion) {
 		t.Fatal("a step ran between the stage and the publish")
 	}
-	setState(pub, checkout.StepSucceeded)
+	setState(pub, apigen.ReleaseStepStateSucceeded.String())
 	if window(fold, build) != "" {
 		t.Fatal("the volume stayed held after the publish")
 	}
@@ -363,15 +364,15 @@ func TestTheVolumeIsHeldWhileARelease(t *testing.T) {
 			t.Fatalf("%s %q %v, want %s %q", got, why, err, state, detail)
 		}
 	}
-	setState(pub, checkout.StepRunning)
+	setState(pub, apigen.ReleaseStepStateRunning.String())
 	outcome(requests.PhasePending, "publish/publish artifacts is running")
-	setState(pub, checkout.StepSucceeded)
+	setState(pub, apigen.ReleaseStepStateSucceeded.String())
 	outcome(requests.PhaseFailed, "printed no summary")
 	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set state = 'FAILED', detail = 'the store refused' where id = $1", pub.ID); err != nil {
 		t.Fatal(err)
 	}
 	outcome(requests.PhaseFailed, "the store refused")
-	setState(pub, checkout.StepOwed)
+	setState(pub, apigen.ReleaseStepStateOwed.String())
 	outcome(requests.PhaseBlocked, "publish/publish artifacts")
 	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
 		t.Fatal(err)
@@ -935,7 +936,7 @@ func TestEarlierPublishAttemptsOnRecord(t *testing.T) {
 	sha := f.repo.Commit(r.FoldBranch, "f", "1\n")
 	at := time.Now().UTC()
 	tree := func(name string) store.ReleaseWorktree {
-		w, err := f.q.InsertWorktree(f.ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: checkout.KindRelease, Name: name, Path: "/workspace/" + name, Branch: r.FoldBranch, UpdatedAt: at})
+		w, err := f.q.InsertWorktree(f.ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: name, Path: "/workspace/" + name, Branch: r.FoldBranch, UpdatedAt: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -962,20 +963,20 @@ func TestEarlierPublishAttemptsOnRecord(t *testing.T) {
 
 	rel, other := tree(relVersion), tree("2026.1201.999999")
 	// Another version's completed publish is no record of this one's.
-	pub(other, checkout.StepSucceeded, &zero, "", "")
-	retry := pub(rel, checkout.StepQueued, nil, "", "")
+	pub(other, apigen.ReleaseStepStateSucceeded.String(), &zero, "", "")
+	retry := pub(rel, apigen.ReleaseStepStateQueued.String(), nil, "", "")
 	if e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry); err != nil || !e.Empty() {
 		t.Fatalf("a record where none is: %+v %v", e, err)
 	}
 	// A failed run's tail: only the line bound to its nonce counts.
-	pub(rel, checkout.StepFailed, &one, nonce, "2026-12-13T23:45:30Z "+nonce+" "+stored+"\n"+strings.Replace(stored, digest, "sha256:"+strings.Repeat("6", 64), 1)+"\n")
+	pub(rel, apigen.ReleaseStepStateFailed.String(), &one, nonce, "2026-12-13T23:45:30Z "+nonce+" "+stored+"\n"+strings.Replace(stored, digest, "sha256:"+strings.Repeat("6", 64), 1)+"\n")
 	e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry)
 	if err != nil || e.Completed || len(e.Stored) != 1 || e.Stored[0].Digest != digest || e.Stored[0].Name != "qits-demo-daemon" {
 		t.Fatalf("%+v %v", e, err)
 	}
 	// A run that exited 0 whose log went unread (the runner dropped) still
 	// completed the publish.
-	pub(rel, checkout.StepFailed, &zero, nonce, "")
+	pub(rel, apigen.ReleaseStepStateFailed.String(), &zero, nonce, "")
 	if e, err := checkout.EarlierPublishes(f.s, f.ctx, rel, retry); err != nil || !e.Completed || len(e.Stored) != 1 {
 		t.Fatalf("%+v %v", e, err)
 	}
@@ -1078,7 +1079,7 @@ func TestABootstrapReleaseSubmitsAnSbomForEachImage(t *testing.T) {
 	r, manifest, out, built := f.bootstrapRelease(t)
 	f.assertImagesBuilt(out, built)
 	for _, step := range []string{dsl.StageArtifactsStep, dsl.PublishArtifactsStep} {
-		if st := f.stateOf(r.ID, checkout.KindRelease, step); st != checkout.StepSucceeded {
+		if st := f.stateOf(r.ID, apigen.ReleaseWorktreeKindRelease.String(), step); st != apigen.ReleaseStepStateSucceeded.String() {
 			t.Fatalf("%s is %s, want it run\n%s", step, st, f.describe())
 		}
 	}
@@ -1106,10 +1107,10 @@ func TestABootstrapReleaseWhoseStageFailsStillBuildsItsImages(t *testing.T) {
 	f.bootstrapShim(t, "stage-artifacts")
 	r, _, out, built := f.bootstrapRelease(t)
 	f.assertImagesBuilt(out, built)
-	if st := f.step(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st.State.String() != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+	if st := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.StageArtifactsStep); st.State.String() != apigen.ReleaseStepStateSkipped.String() || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
 		t.Fatalf("stage-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
 	}
-	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st != checkout.StepSkipped {
+	if st := f.stateOf(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep); st != apigen.ReleaseStepStateSkipped.String() {
 		t.Fatalf("publish-artifacts is %s, want skipped\n%s", st, f.describe())
 	}
 }
@@ -1121,10 +1122,10 @@ func TestABootstrapReleaseWhosePublishFailsStillBuildsItsImages(t *testing.T) {
 	f.bootstrapShim(t, "publish-artifacts")
 	r, _, out, built := f.bootstrapRelease(t)
 	f.assertImagesBuilt(out, built)
-	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st != checkout.StepSucceeded {
+	if st := f.stateOf(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.StageArtifactsStep); st != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
 	}
-	if st := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st.State.String() != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+	if st := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep); st.State.String() != apigen.ReleaseStepStateSkipped.String() || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
 		t.Fatalf("publish-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
 	}
 }
@@ -1138,7 +1139,7 @@ func TestAnotherRepositorysFailedPublishStillFailsTheRelease(t *testing.T) {
 	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "publish artifacts failed") {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
-	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st != checkout.StepFailed {
+	if st := f.stateOf(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep); st != apigen.ReleaseStepStateFailed.String() {
 		t.Fatalf("publish-artifacts is %s\n%s", st, f.describe())
 	}
 }
@@ -1151,7 +1152,7 @@ func TestAnotherRepositorysFailedStageStillFailsTheRelease(t *testing.T) {
 	if out.State != requests.PhaseFailed {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
-	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st != checkout.StepFailed {
+	if st := f.stateOf(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.StageArtifactsStep); st != apigen.ReleaseStepStateFailed.String() {
 		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -28,7 +29,7 @@ func (f *fixture) workKey(id string) string { return f.view(id).Volume.WorkKey }
 // while the request keeps its volume.
 func (f *fixture) waitsOnItsVolume(id string) func() bool {
 	return func() bool {
-		if f.view(id).Volume.State.String() != checkout.VolumeHeld {
+		if f.view(id).Volume.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 			return false
 		}
 		for _, s := range f.steps(id) {
@@ -48,7 +49,7 @@ func (f *fixture) movesTo(c *clock, id, node string) time.Duration {
 	start := c.now()
 	for range 100 {
 		f.pass()
-		if v := f.view(id).Volume; v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1" {
+		if v := f.view(id).Volume; v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName != "target-1" {
 			if *v.TargetName != node {
 				f.t.Fatalf("it moved to %s, not %s", *v.TargetName, node)
 			}
@@ -83,12 +84,12 @@ func TestAMoveKeepsItsPlaceWhileTheOldVolumeIsPurged(t *testing.T) {
 	f.sys.ending, f.sys.purging = 3, 3
 	f.sys.mu.Unlock()
 	for range 40 {
-		if f.view(id).Volume.State.String() != checkout.VolumeHeld {
+		if f.view(id).Volume.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 			break
 		}
 		f.passFor(c, 5*time.Second, 5*time.Second)
 	}
-	if v := f.view(id).Volume; v.State.String() != checkout.VolumeCommissioning {
+	if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() {
 		t.Fatalf("it never moved: %+v", v)
 	}
 	one, _ := f.folded()
@@ -104,7 +105,7 @@ func TestAMoveKeepsItsPlaceWhileTheOldVolumeIsPurged(t *testing.T) {
 	// One of the two took the place it left; the other waits in the queue.
 	held := 0
 	for _, o := range []string{one.ID, two.ID} {
-		if v := f.view(o).Volume; v.State.String() == checkout.VolumeHeld {
+		if v := f.view(o).Volume; v.State.String() == apigen.ReleaseVolumeStateHeld.String() {
 			held++
 			if *v.TargetName != "target-1" {
 				t.Fatalf("a request opened later is on %s", *v.TargetName)
@@ -143,7 +144,7 @@ func TestAMoveDoesNotWaitBehindTheQueue(t *testing.T) {
 	if took := f.movesTo(c, r.ID, "target-2"); took > 15*time.Second {
 		t.Fatalf("the move took %s", took)
 	}
-	if v := f.view(older.ID).Volume; v.State.String() != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "waits for a place") {
+	if v := f.view(older.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || !strings.Contains(detail(v.Detail), "waits for a place") {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -193,7 +194,7 @@ func (f *fixture) passFor(c *clock, d, step time.Duration) {
 
 // heldOn is the node the request's volume is held on, "" while it is not.
 func (f *fixture) heldOn(id string) string {
-	if v := f.view(id).Volume; v != nil && v.State.String() == checkout.VolumeHeld && v.TargetName != nil {
+	if v := f.view(id).Volume; v != nil && v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil {
 		return *v.TargetName
 	}
 	return ""
@@ -248,7 +249,7 @@ func mover(t *testing.T, f *fixture, c *clock, places map[string]int) string {
 		t.Fatal(err)
 	}
 	f.passFor(c, 20*time.Second, 5*time.Second)
-	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeCommissioning {
+	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() {
 		t.Fatalf("it does not move: %+v", v)
 	}
 	return r.ID
@@ -423,7 +424,7 @@ func TestAMoveOutlastsABriefRefusal(t *testing.T) {
 	f.sys.bound(on(1, 0, 0))
 	f.sys.purges(0)
 	f.passFor(c, time.Minute, 5*time.Second)
-	if v := f.view(m).Volume; v.State.String() != checkout.VolumeCommissioning {
+	if v := f.view(m).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() {
 		t.Fatalf("it lost its node: %+v", v)
 	}
 	f.sys.bound(on(1, 1, 0))
@@ -516,7 +517,7 @@ func TestAMoveThatWaitsForItsStepKeepsNoPlace(t *testing.T) {
 			f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("while [ ! -e "+gate+" ]; do sleep 0.1; done"))
 			f.sys.bound(on(1, 0, 0))
 			r, _ := f.folded()
-			f.until("fetch runs", f.stepIs(r.ID, "fetch", checkout.StepRunning))
+			f.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
 			f.sys.bound(on(1, 1, 0))
 			if got, err := f.s.Relocate(f.ctx, r.ID, node, true, names{}); err != nil || !got.Waits {
 				t.Fatalf("%+v, %v", got, err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
@@ -90,7 +91,7 @@ func (p *pipeline) readStates(ctx context.Context) error {
 		return err
 	}
 	for _, run := range live {
-		if run.LeaseID == nil || run.State != StepLeased && run.State != StepRunning && run.State != StepEnding ||
+		if run.LeaseID == nil || run.State != apigen.ReleaseStepStateLeased.String() && run.State != apigen.ReleaseStepStateRunning.String() && run.State != apigen.ReleaseStepStateEnding.String() ||
 			!execRef(*run.LeaseID) {
 			continue
 		}

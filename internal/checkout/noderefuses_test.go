@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -73,7 +74,7 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 			r, _ := f.folded()
 			id := r.ID
 			f.until("compile waits for memory", f.compileWaits(id))
-			compile := f.step(id, checkout.KindFold, "compile")
+			compile := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile")
 			if on := f.waitOn(compile.ID); on != "" {
 				t.Fatalf("a wait for memory is on %q", on)
 			}
@@ -94,18 +95,18 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 				clk.add(20 * time.Second)
 				f.pass()
 			}
-			s := f.step(id, checkout.KindFold, "compile")
-			if s.ID != compile.ID || s.State.String() != checkout.StepLeased || !strings.HasPrefix(detail(s.Detail), "Waiting: "+c.starts) ||
+			s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile")
+			if s.ID != compile.ID || s.State.String() != apigen.ReleaseStepStateLeased.String() || !strings.HasPrefix(detail(s.Detail), "Waiting: "+c.starts) ||
 				!strings.Contains(detail(s.Detail), c.says) {
 				t.Fatalf("%+v: %s", s, detail(s.Detail))
 			}
-			if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
+			if v := f.view(id).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() || *v.TargetName != "target-1" {
 				t.Fatalf("moved for room it did not wait for: %+v\n%s", v, f.describe())
 			}
 
 			f.refuseCommand("", nil)
 			f.until("the request is ready", f.all(id, checkout.Ready))
-			if s := f.step(id, checkout.KindFold, "compile"); s.ID != compile.ID || s.Attempt != 1 {
+			if s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "compile"); s.ID != compile.ID || s.Attempt != 1 {
 				t.Fatalf("%+v", s)
 			}
 			if on := f.waitOn(compile.ID); on != "" {
@@ -128,7 +129,7 @@ func TestAStartRefusedForGoodOrLostIsNoWaitOnTheNode(t *testing.T) {
 		f.refuseCommand("", system.Refusal("start a command", 400, "BAD_REQUEST"))
 		f.until("a step fails", func() bool {
 			for _, s := range f.steps(id) {
-				if s.State.String() == checkout.StepFailed {
+				if s.State.String() == apigen.ReleaseStepStateFailed.String() {
 					return strings.Contains(detail(s.Detail), "qits-system refused the step's lease")
 				}
 			}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -111,7 +112,7 @@ func (f *fixture) assertHeld(r store.ReleaseRequest) {
 		st := f.publishStep(r)
 		return st.Detail != nil && strings.HasPrefix(*st.Detail, "Waiting for the release's images before publishing: ")
 	})
-	if st := f.publishStep(r); st.State.String() != checkout.StepQueued || st.LeaseID != nil || f.publishLeases() != 0 {
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateQueued.String() || st.LeaseID != nil || f.publishLeases() != 0 {
 		f.t.Fatalf("the publish step is not held: %+v, %d publish leases\n%s", st, f.publishLeases(), f.describe())
 	}
 }
@@ -134,11 +135,11 @@ func TestAFailedImageLeavesNothingPublished(t *testing.T) {
 	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "the image qits/x failed") || !strings.Contains(out.Detail, "Dockerfile RUN failed") {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
-	f.until("the publish step is skipped", func() bool { return f.publishStep(r).State.String() == checkout.StepSkipped })
+	f.until("the publish step is skipped", func() bool { return f.publishStep(r).State.String() == apigen.ReleaseStepStateSkipped.String() })
 	for range 3 {
 		f.pass()
 	}
-	if st := f.publishStep(r); st.State.String() != checkout.StepSkipped || st.StartedAt != nil || !strings.Contains(*st.Detail, "the image qits/x failed") || f.publishLeases() != 0 {
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateSkipped.String() || st.StartedAt != nil || !strings.Contains(*st.Detail, "the image qits/x failed") || f.publishLeases() != 0 {
 		t.Fatalf("the publish step ran or was asked for: %+v, %d publish leases\n%s", st, f.publishLeases(), f.describe())
 	}
 	if out, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil || out.State != requests.PhaseFailed {
@@ -174,12 +175,12 @@ func TestThePublishStepWaitsWhileAnImageBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range steps {
-		if s.Step == "stage artifacts" && s.State.String() != checkout.StepSucceeded {
+		if s.Step == "stage artifacts" && s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 			t.Fatalf("stage artifacts is %s\n%s", s.State, f.describe())
 		}
 	}
 	// The worktree is not READY while its publish step waits.
-	if w := f.worktree(r.ID, checkout.KindRelease); w.State.String() == checkout.Ready || w.State.String() == checkout.Failed {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()); w.State.String() == checkout.Ready || w.State.String() == checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }

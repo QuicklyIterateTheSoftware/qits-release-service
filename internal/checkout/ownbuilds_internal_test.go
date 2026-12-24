@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -32,7 +33,7 @@ func TestAnImageBuildLeaseBecomesACommandOfTheSameBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.OwnerRef != "imgr-0123456789abcdef-4000" || e.ImageBuild != nil || e.Place != PlaceContainer || e.MemoryMB != 4000 || e.SecretFiles {
+	if e.OwnerRef != "imgr-0123456789abcdef-4000" || e.ImageBuild != nil || e.Place != apigen.ReleaseStepPlaceContainer.String() || e.MemoryMB != 4000 || e.SecretFiles {
 		t.Fatalf("%+v", e)
 	}
 	if owner, mb, ok := imageRunOf(e.OwnerRef); !ok || owner != "img-0123456789abcdef" || mb != 4000 {
@@ -114,7 +115,7 @@ func TestABuildFromGitBuildsFromItsWorktreeInTheContainer(t *testing.T) {
 func TestAnImageBuildTheCommandCannotTakeIsRefused(t *testing.T) {
 	cases := map[string]func(*system.StepLease){
 		"no request":     func(l *system.StepLease) { l.WorkKey = "" },
-		"preparer":       func(l *system.StepLease) { l.Place = PlacePreparer },
+		"preparer":       func(l *system.StepLease) { l.Place = apigen.ReleaseStepPlacePreparer.String() },
 		"owner":          func(l *system.StepLease) { l.OwnerRef = "x-1" },
 		"step push":      func(l *system.StepLease) { l.OwnerRef = "step-12-1" },
 		"context":        func(l *system.StepLease) { l.ImageBuild.Context = "sub" },

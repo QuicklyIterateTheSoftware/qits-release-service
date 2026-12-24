@@ -84,7 +84,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: enum.Of(apigen.ParseReleaseStepState, r.State), Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMb: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OomKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMb: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OomKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == apigen.ReleaseStepStateFailed.String(), r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil
@@ -231,7 +231,7 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 // worktreeLabel is what a person calls a worktree: an automation's label,
 // else its name.
 func worktreeLabel(w store.ReleaseWorktree) string {
-	if w.Kind == KindAutomation {
+	if w.Kind == apigen.ReleaseWorktreeKindAutomation.String() {
 		if k, ok := automations.KindOf(w.Name); ok && k.Label != "" {
 			return k.Label
 		}

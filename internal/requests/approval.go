@@ -36,7 +36,7 @@ var decidable = []string{Queued, Pending, Folded, Conflicted, SourceMissing, Rej
 
 // Decide records a SHA approval or decline of the fold mergedSha names.
 func (s *Service) Decide(ctx context.Context, repoID, ref, decision, mergedSha string, note *string, c Caller) (View, error) {
-	return s.DecideKind(ctx, repoID, ref, decision, ApprovalKindSHA, mergedSha, note, c)
+	return s.DecideKind(ctx, repoID, ref, decision, apigen.ApprovalKindSha.String(), mergedSha, note, c)
 }
 
 // DecideKind records an approval or a decline of the fold mergedSha names,

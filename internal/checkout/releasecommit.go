@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/release"
@@ -19,9 +20,6 @@ import (
 // rel/<version>-commit, at the fold (automations.ReleaseCommitStep). Its
 // token may push the fold branch alone. The service then checks the branch
 // at the githost and cuts the tag (requests, commit).
-
-// KindReleaseCommit is a release commit's worktree, named by the version.
-const KindReleaseCommit = "RELEASE_COMMIT"
 
 // CommitRelease runs the release commit step of rel at its fold and says
 // how it stands (requests.ReleaseCommitter): PhasePending while it is
@@ -39,7 +37,7 @@ func (s *Service) CommitRelease(ctx context.Context, r store.ReleaseRequest, rel
 	if _, ok := release.TimeOf(rel.Version); !ok || !shaRule.MatchString(rel.FoldSha) {
 		return requests.CommitOutcome{State: requests.PhaseFailed, Detail: clip(fmt.Sprintf("%q at %q is no release a step commits", rel.Version, rel.FoldSha))}, nil
 	}
-	w, err := s.worktree(ctx, r.ID, KindReleaseCommit, rel.Version, dsl.ReleaseCommitWorktree(rel.Version), r.FoldBranch)
+	w, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindReleaseCommit.String(), rel.Version, dsl.ReleaseCommitWorktree(rel.Version), r.FoldBranch)
 	if err != nil {
 		return requests.CommitOutcome{}, err
 	}
@@ -65,13 +63,13 @@ func (s *Service) CommitRelease(ctx context.Context, r store.ReleaseRequest, rel
 	}
 	for _, run := range runs {
 		switch run.State {
-		case StepFailed, StepSuperseded, StepOwed:
+		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String(), apigen.ReleaseStepStateOwed.String():
 			excerpt := lastLines(text(run.LogTail), 10)
 			if excerpt == "" {
 				excerpt = text(run.Detail)
 			}
 			return failed(run.Phase + "/" + run.Step + " failed: " + excerpt)
-		case StepSucceeded, StepSkipped:
+		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateSkipped.String():
 		default:
 			return pending("The release commit step is " + strings.ToLower(run.State) + ".")
 		}
@@ -105,7 +103,7 @@ func (s *Service) releaseCommitEnv(ctx context.Context, r store.ReleaseRequest, 
 	}
 	var p release.Plan
 	_ = json.Unmarshal(rel.Plan, &p)
-	if w.Kind != KindReleaseCommit || rel.Version != w.Name || rel.FoldSha != run.Sha || len(p.Edits) == 0 {
+	if w.Kind != apigen.ReleaseWorktreeKindReleaseCommit.String() || rel.Version != w.Name || rel.FoldSha != run.Sha || len(p.Edits) == 0 {
 		return nil, fmt.Errorf("the release commit worktree %s is not the request's release %s at %s, with edits", w.Name, rel.Version, short(run.Sha))
 	}
 	edits, _ := json.Marshal(p.Edits)

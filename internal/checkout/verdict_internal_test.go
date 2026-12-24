@@ -3,6 +3,7 @@ package checkout
 import (
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -24,11 +25,11 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 	}
 	passed := func() []store.ReleaseStepRun {
 		return []store.ReleaseStepRun{
-			run(1, dsl.Checkout, "checkout", StepSucceeded),
-			run(2, dsl.Checkout, "check lockfile origins", StepSucceeded),
-			run(3, dsl.Dependencies, "fetch", StepSucceeded),
-			run(4, dsl.Build, "build", StepSucceeded),
-			run(5, dsl.Build, "check outputs", StepSucceeded),
+			run(1, dsl.Checkout, "checkout", apigen.ReleaseStepStateSucceeded.String()),
+			run(2, dsl.Checkout, "check lockfile origins", apigen.ReleaseStepStateSucceeded.String()),
+			run(3, dsl.Dependencies, "fetch", apigen.ReleaseStepStateSucceeded.String()),
+			run(4, dsl.Build, "build", apigen.ReleaseStepStateSucceeded.String()),
+			run(5, dsl.Build, "check outputs", apigen.ReleaseStepStateSucceeded.String()),
 		}
 	}
 	with := func(i int, f func(*store.ReleaseStepRun)) []store.ReleaseStepRun {
@@ -46,21 +47,23 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 		want    string
 	}{
 		{"every step passed", plan, true, Ready, passed(), requests.VerdictGreen},
-		{"a dependency step skipped as unchanged", plan, true, Ready, with(2, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictGreen},
-		{"a check-outputs step skipped as already fresh", plan, true, Ready, with(4, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictGreen},
-		{"a build step skipped", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = StepSkipped }), requests.VerdictWaiting},
-		{"an owed builtin with no failure", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = StepOwed }), requests.VerdictBlocked},
-		{"an owed lockfile origin check", plan, true, Ready, with(1, func(r *store.ReleaseStepRun) { r.State = StepOwed }), requests.VerdictBlocked},
-		{"an owed image build", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State, r.Failure = StepOwed, ptr(FailBuildkit) }), requests.VerdictBlocked},
+		{"a dependency step skipped as unchanged", plan, true, Ready, with(2, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateSkipped.String() }), requests.VerdictGreen},
+		{"a check-outputs step skipped as already fresh", plan, true, Ready, with(4, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateSkipped.String() }), requests.VerdictGreen},
+		{"a build step skipped", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateSkipped.String() }), requests.VerdictWaiting},
+		{"an owed builtin with no failure", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateOwed.String() }), requests.VerdictBlocked},
+		{"an owed lockfile origin check", plan, true, Ready, with(1, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateOwed.String() }), requests.VerdictBlocked},
+		{"an owed image build", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) {
+			r.State, r.Failure = apigen.ReleaseStepStateOwed.String(), ptr(FailBuildkit)
+		}), requests.VerdictBlocked},
 		{"a step passed for an older fold", plan, true, Ready, with(3, func(r *store.ReleaseStepRun) { r.Sha = older }), requests.VerdictWaiting},
 		{"a missing run", plan, true, Ready, passed()[:3], requests.VerdictWaiting},
 		{"a plan that cannot be read", nil, false, Ready, passed(), requests.VerdictWaiting},
 		{"no plan step", []dsl.PlanStep{}, true, Ready, nil, requests.VerdictWaiting},
 		{"no build step", plan[:3], true, Ready, passed()[:3], requests.VerdictGreen},
-		{"a running build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = StepRunning }), requests.VerdictRunning},
-		{"a queued build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = StepQueued }), requests.VerdictWaiting},
-		{"a superseded build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = StepSuperseded }), requests.VerdictRunning},
-		{"a failed step", plan, true, Failed, with(3, func(r *store.ReleaseStepRun) { r.State, r.Failure = StepFailed, &failure }), requests.VerdictRed},
+		{"a running build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateRunning.String() }), requests.VerdictRunning},
+		{"a queued build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateQueued.String() }), requests.VerdictWaiting},
+		{"a superseded build", plan, true, InBuild, with(3, func(r *store.ReleaseStepRun) { r.State = apigen.ReleaseStepStateSuperseded.String() }), requests.VerdictRunning},
+		{"a failed step", plan, true, Failed, with(3, func(r *store.ReleaseStepRun) { r.State, r.Failure = apigen.ReleaseStepStateFailed.String(), &failure }), requests.VerdictRed},
 		{"a failed worktree", plan, true, Failed, passed()[:1], requests.VerdictRed},
 	} {
 		w := store.ReleaseWorktree{State: c.ready, WantedSha: ptr(fold)}
@@ -68,7 +71,7 @@ func TestTheVerdictFailsClosed(t *testing.T) {
 		if state != c.want {
 			t.Errorf("%s: %s, want %s", c.name, state, c.want)
 		}
-		if c.name == "a failed step" && *reason != "MEMORY" || c.name == "an owed builtin with no failure" && *reason != StepOwed ||
+		if c.name == "a failed step" && *reason != "MEMORY" || c.name == "an owed builtin with no failure" && *reason != apigen.ReleaseStepStateOwed.String() ||
 			c.name == "an owed image build" && *reason != FailBuildkit {
 			t.Errorf("%s: reason %v", c.name, *reason)
 		}

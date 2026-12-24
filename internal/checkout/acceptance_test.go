@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -52,14 +53,14 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 
 	f.until("the first checkout is ready", f.all(r.ID, checkout.Ready))
 	v := f.view(r.ID)
-	if v.Volume == nil || v.Volume.State.String() != checkout.VolumeHeld || v.Volume.WorkKey != "rel-qx-rr-1" {
+	if v.Volume == nil || v.Volume.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.Volume.WorkKey != "rel-qx-rr-1" {
 		t.Fatalf("volume: %+v", v.Volume)
 	}
 	if len(v.Worktrees) != 2 {
 		t.Fatalf("worktrees: %+v", v.Worktrees)
 	}
 	stores := 0
-	for _, kind := range []string{checkout.KindFold, checkout.KindSource} {
+	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
 		log := f.logOf(r.ID, kind, "checkout")
 		if strings.Contains(log, "making the request's object store") {
 			stores++
@@ -71,7 +72,7 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	if stores != 1 {
 		t.Fatalf("the object store was made %d times", stores)
 	}
-	if f.stateOf(r.ID, checkout.KindFold, "check lockfile origins") != checkout.StepSucceeded {
+	if f.stateOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins") != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatal("the lockfile check did not pass")
 	}
 	for _, l := range f.sys.leaseList() {
@@ -85,21 +86,21 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	f.repo.Commit("ticket/qits-1", "a.go", "package a // 2\n")
 	sha2 := f.fold(r, requests.Folded, map[string]string{"a.go": "package a // 2\n"})
 	f.until("the second checkout is ready", func() bool {
-		return f.worktree(r.ID, checkout.KindFold).Generation == 2 && f.all(r.ID, checkout.Ready)()
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 2 && f.all(r.ID, checkout.Ready)()
 	})
-	for _, kind := range []string{checkout.KindFold, checkout.KindSource} {
+	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
 		log := f.logOf(r.ID, kind, "checkout")
 		if strings.Contains(log, "making the request's object store") || !strings.Contains(log, "fetching only what the object store lacks") {
 			t.Fatalf("the second %s checkout:\n%s", kind, log)
 		}
 		// Told its key did not change, it finds what it fetched in the
 		// worktree and fetches nothing (qits-3976).
-		if got, log := f.stateOf(r.ID, kind, "fetch"), f.logOf(r.ID, kind, "fetch"); got != checkout.StepSucceeded ||
+		if got, log := f.stateOf(r.ID, kind, "fetch"), f.logOf(r.ID, kind, "fetch"); got != apigen.ReleaseStepStateSucceeded.String() ||
 			!strings.Contains(log, "nothing is fetched") || strings.Contains(log, "downloading") {
 			t.Fatalf("the %s fetch with no dependency changed is %s:\n%s", kind, got, log)
 		}
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.Sha == nil || *w.Sha != sha2 {
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.Sha == nil || *w.Sha != sha2 {
 		t.Fatalf("the fold worktree is at %v, want %s", w.Sha, sha2)
 	}
 	b, err := os.ReadFile(f.sys.volume + "/fold/a.go")
@@ -111,14 +112,14 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	f.repo.Commit("ticket/qits-1", "deps.txt", "a\nb\nc\n")
 	f.fold(r, requests.Folded, map[string]string{"deps.txt": "a\nb\nc\n"})
 	f.until("the third checkout is ready", func() bool {
-		return f.worktree(r.ID, checkout.KindFold).Generation == 3 && f.all(r.ID, checkout.Ready)()
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 3 && f.all(r.ID, checkout.Ready)()
 	})
-	log := f.logOf(r.ID, checkout.KindFold, "fetch")
+	log := f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch")
 	if !strings.Contains(log, "cached a") || !strings.Contains(log, "cached b") ||
 		strings.Contains(log, "downloading a") || strings.Contains(log, "downloading b") {
 		t.Fatalf("the third fetch:\n%s", log)
 	}
-	if !strings.Contains(log+f.logOf(r.ID, checkout.KindSource, "fetch"), "downloading c") {
+	if !strings.Contains(log+f.logOf(r.ID, apigen.ReleaseWorktreeKindSource.String(), "fetch"), "downloading c") {
 		t.Fatalf("nothing downloaded c:\n%s", log)
 	}
 	noToken(t, f.sys.volume)
@@ -155,7 +156,7 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 	}
 	names := map[string]string{"version-bump": "screenshots", "screenshots": "version-bump"}
 	for _, w := range f.view(r.ID).Worktrees {
-		if w.Kind.String() != checkout.KindAutomation {
+		if w.Kind.String() != apigen.ReleaseWorktreeKindAutomation.String() {
 			continue
 		}
 		dir := strings.Replace(w.Path, "/workspace", f.sys.volume, 1)
@@ -195,7 +196,7 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 	}
 	f.until("the automations moved", func() bool {
 		for _, w := range f.view(r.ID).Worktrees {
-			if w.Kind.String() == checkout.KindAutomation && w.Generation != 2 {
+			if w.Kind.String() == apigen.ReleaseWorktreeKindAutomation.String() && w.Generation != 2 {
 				return false
 			}
 		}
@@ -242,16 +243,16 @@ build:
 `)
 	r, _ := f.folded()
 	f.until("the first checkout is ready", f.all(r.ID, checkout.Ready))
-	if log := f.logOf(r.ID, checkout.KindFold, "fetch"); !strings.Contains(log, "installing") {
+	if log := f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); !strings.Contains(log, "installing") {
 		t.Fatalf("the first install:\n%s", log)
 	}
 
 	// No key file changes, and everything is still there: nothing is installed.
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"a.txt": "a"})
 	f.until("the second checkout is ready", func() bool {
-		return f.worktree(r.ID, checkout.KindFold).Generation == 2 && f.all(r.ID, checkout.Ready)()
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 2 && f.all(r.ID, checkout.Ready)()
 	})
-	if log := f.logOf(r.ID, checkout.KindFold, "fetch"); strings.Contains(log, "installing") || !strings.Contains(log, "nothing is fetched") {
+	if log := f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); strings.Contains(log, "installing") || !strings.Contains(log, "nothing is fetched") {
 		t.Fatalf("the second install:\n%s", log)
 	}
 
@@ -261,9 +262,9 @@ build:
 	}
 	f.fold(f.request(r.ID), requests.Folded, map[string]string{"b.txt": "b"})
 	f.until("the third checkout is ready", func() bool {
-		return f.worktree(r.ID, checkout.KindFold).Generation == 3 && f.all(r.ID, checkout.Ready)()
+		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 3 && f.all(r.ID, checkout.Ready)()
 	})
-	log := f.logOf(r.ID, checkout.KindFold, "fetch")
+	log := f.logOf(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch")
 	if !strings.Contains(log, "installing") || !strings.Contains(log, "./node_modules/.bin") {
 		t.Fatalf("the third install:\n%s", log)
 	}

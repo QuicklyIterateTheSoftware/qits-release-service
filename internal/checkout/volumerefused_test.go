@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -50,7 +51,7 @@ func (v *refusedVolume) purges() int {
 }
 
 func (v *refusedVolume) says() string {
-	return detail(v.step(v.id, checkout.KindFold, "checkout").Detail)
+	return detail(v.step(v.id, apigen.ReleaseWorktreeKindFold.String(), "checkout").Detail)
 }
 
 const (
@@ -120,7 +121,7 @@ func TestAStepRefusedOnceThatWaitsForMemoryKeepsItsVolume(t *testing.T) {
 	if v.purges() != 0 || !strings.Contains(v.says(), saysMemory) {
 		t.Fatalf("%d purges:%s", v.purges(), v.describe())
 	}
-	run := v.step(v.id, checkout.KindFold, "checkout")
+	run := v.step(v.id, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if row, err := v.q.GetStepRun(v.ctx, run.ID); err != nil || row.VolumeRefusedAt == nil {
 		t.Fatalf("%+v %v", row, err)
 	}
@@ -150,7 +151,7 @@ func TestARefusedCommandIsTriedLessOften(t *testing.T) {
 		v.there.Store(true)
 		v.c.add(time.Second)
 		v.pass()
-		if s := v.step(v.id, checkout.KindFold, "checkout"); s.StartedAt == nil {
+		if s := v.step(v.id, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.StartedAt == nil {
 			t.Fatalf("not started on the next pass: %+v", s)
 		}
 	})
@@ -172,7 +173,7 @@ func TestARefusedCommandIsTriedLessOften(t *testing.T) {
 		v.there.Store(true)
 		v.c.add(checkout.RefusedPause - 27*time.Second)
 		v.pass()
-		if s := v.step(v.id, checkout.KindFold, "checkout"); s.StartedAt == nil {
+		if s := v.step(v.id, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.StartedAt == nil {
 			t.Fatalf("not started after the pause: %+v", s)
 		}
 	})

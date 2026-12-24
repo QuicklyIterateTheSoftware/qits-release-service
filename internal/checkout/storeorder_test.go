@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
@@ -14,11 +15,11 @@ import (
 // holds a lease first.
 func (f *fixture) checkouts(id string) (first, second checkout.StepView, firstKind, secondKind string) {
 	f.t.Helper()
-	fold, source := f.step(id, checkout.KindFold, "checkout"), f.step(id, checkout.KindSource, "checkout")
-	if source.State.String() != checkout.StepQueued {
-		return source, fold, checkout.KindSource, checkout.KindFold
+	fold, source := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "checkout"), f.step(id, apigen.ReleaseWorktreeKindSource.String(), "checkout")
+	if source.State.String() != apigen.ReleaseStepStateQueued.String() {
+		return source, fold, apigen.ReleaseWorktreeKindSource.String(), apigen.ReleaseWorktreeKindFold.String()
 	}
-	return fold, source, checkout.KindFold, checkout.KindSource
+	return fold, source, apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()
 }
 
 // A request runs one step that writes its object store at a time
@@ -34,7 +35,7 @@ func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 	f.pass()
 	f.pass()
 	first, second, firstKind, secondKind := f.checkouts(r.ID)
-	if first.State.String() != checkout.StepLeased || second.State.String() != checkout.StepQueued ||
+	if first.State.String() != apigen.ReleaseStepStateLeased.String() || second.State.String() != apigen.ReleaseStepStateQueued.String() ||
 		!strings.Contains(detail(second.Detail), `Waiting for "checkout" of another worktree, which writes the request's object store`) {
 		t.Fatalf("first %+v\nsecond %+v", first, second)
 	}
@@ -45,14 +46,14 @@ func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 	f.exit(r.ID, firstKind, "checkout", 0, false)
 	// The first worktree's checkout step ended; its read-only origin checks run
 	// concurrently with the second worktree's checkout step.
-	if s := f.step(r.ID, secondKind, "checkout"); s.State.String() != checkout.StepLeased {
+	if s := f.step(r.ID, secondKind, "checkout"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("the second checkout did not start once the first checkout step ended: %+v%s", s, f.describe())
 	}
 	for _, name := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, firstKind, name, 0, false)
 	}
 	// The first worktree's dependency step runs beside the second checkout.
-	if s := f.step(r.ID, firstKind, "fetch"); s.State.String() != checkout.StepLeased {
+	if s := f.step(r.ID, firstKind, "fetch"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -71,7 +72,7 @@ func TestTheNextCheckoutTakesOverWhenTheFirstFails(t *testing.T) {
 	if w := f.worktree(r.ID, firstKind); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
-	if s := f.step(r.ID, secondKind, "checkout"); s.State.String() != checkout.StepLeased {
+	if s := f.step(r.ID, secondKind, "checkout"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v%s", s, f.describe())
 	}
 }

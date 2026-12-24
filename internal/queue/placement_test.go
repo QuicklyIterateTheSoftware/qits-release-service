@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -53,7 +54,7 @@ func TestPlacementOfARunningRequest(t *testing.T) {
 	f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 6000}
 	r := running(row(4, "a", 10, 1, "test", "RUNNING", 40), 45, "t1")
 	p := queue.Compute([]queue.Row{r}, queue.Durations{}, at(100))
-	got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: queue.WaitTurn})
+	got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitTurn.String()})
 	if got.Node == nil || *got.Node != "laptop" || *got.TargetID != "t1" || got.Volume.String() != "HELD" {
 		t.Fatalf("placement %+v", got)
 	}
@@ -90,34 +91,34 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 			edit: func(f *queue.Facts) {
 				f.Row.ContainerID = ptr("c1")
 				f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 1000, RequestedMB: 6000}
-			}, kind: queue.WaitMemory, node: true},
+			}, kind: apigen.ReleasePlacementDtoWaitMemory.String(), node: true},
 		{name: "its container waits for a node", rows: []queue.Row{row(2, "a", 20, 1, "test", "LEASED", 90)},
 			edit: func(f *queue.Facts) {
 				f.Row.ContainerID = ptr("c1")
 				f.Container = &system.Use{ID: "c1", State: system.Queued, RequestedMB: 1000, Detail: "target laptop is not connected"}
-			}, kind: queue.WaitNode},
+			}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "an image build waits for a builder", rows: []queue.Row{next},
 			edit: func(f *queue.Facts) {
 				f.Builds = []system.Use{{ID: "b1", SlotType: "IMAGE_BUILD", State: system.Queued, Detail: "no builder is free"}}
-			}, kind: queue.WaitBuilder},
-		{name: "its step's lease waits for memory", rows: []queue.Row{next}, kind: queue.WaitMemory, node: true},
+			}, kind: apigen.ReleasePlacementDtoWaitBuilder.String()},
+		{name: "its step's lease waits for memory", rows: []queue.Row{next}, kind: apigen.ReleasePlacementDtoWaitMemory.String(), node: true},
 		{name: "its step waits for the preparer", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
-			"the preparer runs 2 commands; this one waits for its turn")}, kind: queue.WaitPreparer, node: true},
+			"the preparer runs 2 commands; this one waits for its turn")}, kind: apigen.ReleasePlacementDtoWaitPreparer.String(), node: true},
 		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the target cannot start the command yet; it waits: target: the command cannot start yet: "+
-				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: queue.WaitNode},
+				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "its node did not start its command, whatever the words say", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"Waiting: its node did not start the command: the builder's preparer has no memory for it"))},
 			edit: func(f *queue.Facts) {
 				f.Row.ContainerID = ptr("c1")
 				f.Container = &system.Use{ID: "c1", TargetID: "t1", State: system.Running, MemoryMB: 1000, RequestedMB: 6000}
-			}, kind: queue.WaitNode},
+			}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "its node's mirror does not serve yet", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
-			"Waiting: the target cannot start the command yet; it waits: the node mirror does not serve its artifacts, git yet"))}, kind: queue.WaitNode},
+			"Waiting: the target cannot start the command yet; it waits: the node mirror does not serve its artifacts, git yet"))}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "its node downloads the image of its container", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
-			"Waiting: its node downloads the image release-tools since 2026-12-22T15:30:13Z")}, kind: queue.WaitNode, node: true},
-		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: queue.WaitTurn},
-		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: queue.WaitStep},
+			"Waiting: its node downloads the image release-tools since 2026-12-22T15:30:13Z")}, kind: apigen.ReleasePlacementDtoWaitNode.String(), node: true},
+		{name: "its step waits for its turn", rows: []queue.Row{row(2, "a", 20, 1, "test", "STARTING", 90)}, kind: apigen.ReleasePlacementDtoWaitTurn.String()},
+		{name: "its step waits for the one before it", rows: []queue.Row{behind}, kind: apigen.ReleasePlacementDtoWaitStep.String()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,7 +127,7 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 				c.edit(&f)
 			}
 			p := queue.Compute(c.rows, queue.Durations{}, at(100))
-			got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: queue.WaitTurn})
+			got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitTurn.String()})
 			if got.Since != nil || got.Wait == nil || got.Step == nil || got.Detail == nil || *got.Detail == "" {
 				t.Fatalf("placement %+v", got)
 			}
@@ -145,12 +146,12 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
 	f := facts("")
 	f.Row.VolumeState, f.Row.VolumeDetail = ptr("COMMISSIONING"), ptr("every release target holds as many requests as it runs at once")
-	got := queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitBuild, Detail: "Waits for Build."})
-	if got.Wait.String() != queue.WaitNode || got.Node != nil || got.TargetID != nil || got.Step != nil {
+	got := queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitBuild.String(), Detail: "Waits for Build."})
+	if got.Wait.String() != apigen.ReleasePlacementDtoWaitNode.String() || got.Node != nil || got.TargetID != nil || got.Step != nil {
 		t.Fatalf("placement %+v", got)
 	}
-	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitApproval, Detail: "Waits for approval by a person."})
-	if got.Wait.String() != queue.WaitApproval || *got.Detail != "Waits for approval by a person." {
+	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitApproval.String(), Detail: "Waits for approval by a person."})
+	if got.Wait.String() != apigen.ReleasePlacementDtoWaitApproval.String() || *got.Detail != "Waits for approval by a person." {
 		t.Fatalf("placement %+v", got)
 	}
 }
@@ -174,7 +175,7 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 		if !ok || place.Group != queue.Running || place.Reason != nil {
 			t.Fatalf("place = %+v, ok = %t", place, ok)
 		}
-		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
 		if got.Wait != nil || got.Detail != nil || got.StepRunID != nil {
 			t.Fatalf("running image build waits or names a step run: %+v", got)
 		}
@@ -193,7 +194,7 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 		if !ok || place.Group != queue.Running {
 			t.Fatalf("place = %+v, ok = %t", place, ok)
 		}
-		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
 		if got.Wait != nil || got.Step == nil || *got.Step != "push image qits/app" || got.Since == nil || !got.Since.Equal(started) {
 			t.Fatalf("placement = %+v", got)
 		}
@@ -208,8 +209,8 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 		if !ok || place.Group != queue.Waiting || place.Reason == nil {
 			t.Fatalf("place = %+v, ok = %t", place, ok)
 		}
-		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
-		if got.Wait == nil || got.Wait.String() != queue.WaitMemory || got.WaitNode == nil || *got.WaitNode != "laptop" || got.Since != nil {
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
+		if got.Wait == nil || got.Wait.String() != apigen.ReleasePlacementDtoWaitMemory.String() || got.WaitNode == nil || *got.WaitNode != "laptop" || got.Since != nil {
 			t.Fatalf("placement = %+v", got)
 		}
 	})
@@ -222,8 +223,8 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 		if !ok || place.Group != queue.Waiting {
 			t.Fatalf("queued builder place = %+v, ok = %t", place, ok)
 		}
-		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
-		if got.Wait == nil || got.Wait.String() != queue.WaitBuilder || got.Since != nil {
+		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
+		if got.Wait == nil || got.Wait.String() != apigen.ReleasePlacementDtoWaitBuilder.String() || got.Since != nil {
 			t.Fatalf("queued builder placement = %+v", got)
 		}
 
@@ -232,7 +233,7 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 		if !ok || place.Group != queue.Running {
 			t.Fatalf("running builder place = %+v, ok = %t", place, ok)
 		}
-		got = queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
+		got = queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
 		if got.Wait != nil || got.Step == nil || *got.Step != "build image qits/app" || got.Since == nil {
 			t.Fatalf("running builder placement = %+v", got)
 		}

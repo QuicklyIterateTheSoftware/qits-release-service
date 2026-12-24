@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -25,7 +26,7 @@ func TestAStepsQueueWaitsAreStored(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	f.pass()
-	lease := f.leaseOf(f.step(r.ID, checkout.KindFold, "checkout"))
+	lease := f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"))
 	asked := c.now().Truncate(time.Microsecond)
 	// Asked for and queued: it waits for its turn, then for room.
 	c.add(30 * time.Minute)

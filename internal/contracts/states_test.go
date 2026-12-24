@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -129,7 +130,7 @@ func (s *states) handlers() map[string]func() params {
 		// getProjectReleaseRequest by the qualified id, with its placement
 		// (qits-3961).
 		stateBuilding: func() params {
-			s.building(checkout.StepRunning, 2048, true)
+			s.building(apigen.ReleaseStepStateRunning.String(), 2048, true)
 			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateAutomation: func() params {
@@ -137,7 +138,7 @@ func (s *states) handlers() map[string]func() params {
 			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateMemory: func() params {
-			s.building(checkout.StepLeased, 4096, false)
+			s.building(apigen.ReleaseStepStateLeased.String(), 4096, false)
 			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateBlocked: func() params {
@@ -297,12 +298,12 @@ func (s *states) volume(held bool) {
 	if held {
 		s.exec(`insert into release_volume (request_id, work_key, state, target_id, volume_name, synced_sha, attempts, due_at,
 			created_at, updated_at) values ($1, $2, $3, $4, $2, $5, 0, $6, $6, $6)`,
-			requestID, "rel-"+qualifiedID, checkout.VolumeHeld, targetID, foldSHA, at)
+			requestID, "rel-"+qualifiedID, apigen.ReleaseVolumeStateHeld.String(), targetID, foldSHA, at)
 		return
 	}
 	s.exec(`insert into release_volume (request_id, work_key, state, attempts, detail, due_at, created_at, updated_at)
 		values ($1, $2, $3, 2, $4, $5, $6, $6)`,
-		requestID, "rel-"+qualifiedID, checkout.VolumeCommissioning,
+		requestID, "rel-"+qualifiedID, apigen.ReleaseVolumeStateCommissioning.String(),
 		"qits-system did not hold the volume; it is asked again: no target has room for the volume", instant(60), at)
 }
 
@@ -311,10 +312,10 @@ func (s *states) volume(held bool) {
 func (s *states) worktrees(foldState string, foldDetail *string) {
 	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 		detail, updated_at) values ($1, $2, $3, $4, $5, $4, $6, 2, 2, $6, $7, $8, $9)`,
-		foldWorktree, requestID, checkout.KindFold, "rel/"+qualifiedID+"/fold", dsl.FoldWorktree, foldSHA, foldState, foldDetail, at)
+		foldWorktree, requestID, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qualifiedID+"/fold", dsl.FoldWorktree, foldSHA, foldState, foldDetail, at)
 	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 		updated_at) values ($1, $2, $3, $4, $5, $4, $6, 1, 1, $6, $7, $8)`,
-		sourceWorktree, requestID, checkout.KindSource, sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.Ready, at)
+		sourceWorktree, requestID, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.Ready, at)
 }
 
 // step is one run of a step of the fold's worktree.
@@ -355,12 +356,12 @@ func (s *states) steps(steps ...step) {
 			target = targetID
 		}
 		switch st.state {
-		case checkout.StepQueued, checkout.StepStarting, checkout.StepLeased, checkout.StepOwed:
+		case apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateOwed.String():
 		default:
 			started = instant(65)
 		}
 		switch st.state {
-		case checkout.StepSucceeded, checkout.StepFailed, checkout.StepSkipped:
+		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSkipped.String():
 			finished = instant(135)
 		}
 		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
@@ -378,12 +379,12 @@ func (s *states) steps(steps ...step) {
 func prepared() []step {
 	return []step{
 		{id: 103, position: 1, phase: string(dsl.Dependencies), name: "npm ci", owner: dsl.OwnerArchetype,
-			state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 		{id: 102, position: 0, phase: string(dsl.Checkout), name: "checkout", owner: dsl.OwnerPlatform,
-			state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 		// An earlier move's run of the same step.
 		{id: 90, position: 0, generation: 1, phase: string(dsl.Checkout), name: "checkout", owner: dsl.OwnerPlatform,
-			state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 	}
 }
 
@@ -424,9 +425,9 @@ func (s *states) green() {
 	s.worktrees(checkout.Ready, nil)
 	s.steps(append([]step{
 		{id: 105, position: 3, phase: string(dsl.Build), name: "submit reports", owner: dsl.OwnerPlatform,
-			state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 		{id: 104, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype,
-			state: checkout.StepSucceeded, memoryMB: ptr(2048), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(2048), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 	}, prepared()...)...)
 	s.gates(requests.GatePassed, "The build of {sha} passed.", requests.GatePassed, "No approval is required.")
 	s.verdict(requests.VerdictGreen, greenSeconds, nil, nil, nil)
@@ -443,7 +444,7 @@ func (s *states) failed() {
 	s.worktrees(checkout.Failed, ptr(verdictDetail))
 	s.steps(append([]step{
 		{id: failedStep, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype,
-			state: checkout.StepFailed, memoryMB: ptr(2048), placed: true, exitCode: ptr(137), oomKilled: ptr(true),
+			state: apigen.ReleaseStepStateFailed.String(), memoryMB: ptr(2048), placed: true, exitCode: ptr(137), oomKilled: ptr(true),
 			failure: ptr(checkout.FailMemory), detail: ptr(stepDetail), logTail: ptr(failedLog)},
 	}, prepared()...)...)
 	s.gates(requests.GateFailed, buildDetail, requests.GatePending, waitsForGates)
@@ -468,9 +469,9 @@ func (s *states) building(state string, memoryMB int, placed bool) {
 		{id: 104, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype,
 			state: state, memoryMB: ptr(memoryMB), leased: true, placed: placed},
 	}
-	if state == checkout.StepRunning {
+	if state == apigen.ReleaseStepStateRunning.String() {
 		steps = append([]step{{id: 105, position: 3, phase: string(dsl.Build), name: "submit reports", owner: dsl.OwnerPlatform,
-			state: checkout.StepQueued}}, steps...)
+			state: apigen.ReleaseStepStateQueued.String()}}, steps...)
 	}
 	s.steps(append(steps, prepared()...)...)
 	s.gates(requests.GatePending, "Building {sha}.", requests.GatePending, waitsForGates)
@@ -488,15 +489,15 @@ func (s *states) automation() {
 	s.worktrees(checkout.InBuild, nil)
 	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 		updated_at) values ($1, $2, $3, $4, $5, $6, $7, 1, 1, $7, $8, $9)`,
-		automationWorktree, requestID, checkout.KindAutomation, kind, dsl.AutomationWorktree(kind), branch, foldSHA, checkout.InAutomation, at)
+		automationWorktree, requestID, apigen.ReleaseWorktreeKindAutomation.String(), kind, dsl.AutomationWorktree(kind), branch, foldSHA, checkout.InAutomation, at)
 	s.steps(append([]step{
-		{id: 104, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype, state: checkout.StepQueued, memoryMB: ptr(2048)},
+		{id: 104, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype, state: apigen.ReleaseStepStateQueued.String(), memoryMB: ptr(2048)},
 		{id: 108, position: 2, generation: 1, worktree: automationWorktree, phase: string(dsl.Automation), name: "publish " + kind,
-			owner: dsl.OwnerPlatform, state: checkout.StepQueued},
+			owner: dsl.OwnerPlatform, state: apigen.ReleaseStepStateQueued.String()},
 		{id: 107, position: 1, generation: 1, worktree: automationWorktree, phase: string(dsl.Automation), name: "run " + kind,
-			owner: dsl.OwnerPlatform, state: checkout.StepRunning, memoryMB: ptr(6000), leased: true, placed: true},
+			owner: dsl.OwnerPlatform, state: apigen.ReleaseStepStateRunning.String(), memoryMB: ptr(6000), leased: true, placed: true},
 		{id: 106, position: 0, generation: 1, worktree: automationWorktree, phase: string(dsl.Checkout), name: "checkout",
-			owner: dsl.OwnerPlatform, state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+			owner: dsl.OwnerPlatform, state: apigen.ReleaseStepStateSucceeded.String(), memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
 	}, prepared()...)...)
 	s.gates(requests.GatePending, "Waiting for the build of {sha} to start.", requests.GatePending, waitsForGates)
 	s.exec(`update release_gate set state = $1, detail = $2 where request_id = $3 and kind = $4`,
@@ -513,7 +514,7 @@ func (s *states) blocked() {
 	s.worktrees(checkout.Ready, nil)
 	s.steps(append([]step{
 		{id: 104, position: 2, phase: string(dsl.Build), name: "build image", owner: dsl.OwnerArchetype,
-			state: checkout.StepOwed, failure: ptr(checkout.FailBuildkit), detail: ptr(stepDetail)},
+			state: apigen.ReleaseStepStateOwed.String(), failure: ptr(checkout.FailBuildkit), detail: ptr(stepDetail)},
 	}, prepared()...)...)
 	s.gates(requests.GatePending, "The build of {sha} is blocked: "+verdictDetail, requests.GatePending, waitsForGates)
 	s.verdict(requests.VerdictBlocked, 140, ptr(checkout.FailBuildkit), ptr(104), ptr(verdictDetail))

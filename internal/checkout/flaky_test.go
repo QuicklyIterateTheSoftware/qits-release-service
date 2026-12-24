@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
@@ -26,11 +26,11 @@ func failedLog(tests ...string) string {
 // red ends the build step's current attempt with exit 1 and log.
 func (f *fixture) red(id, log string) {
 	f.t.Helper()
-	lease := f.leaseOf(f.step(id, checkout.KindFold, "build"))
+	lease := f.leaseOf(f.step(id, apigen.ReleaseWorktreeKindFold.String(), "build"))
 	f.sys.mu.Lock()
 	f.sys.logs[lease] = log
 	f.sys.mu.Unlock()
-	f.exit(id, checkout.KindFold, "build", 1, false)
+	f.exit(id, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 	f.pass()
 }
 
@@ -87,15 +87,15 @@ func TestAFlakyTestDoesNotBlockAndGetsATicket(t *testing.T) {
 	r, sha := f.building()
 	f.knownTests(r, "TestA/b")
 	f.red(r.ID, failedLog("TestA/b"))
-	s := f.step(r.ID, checkout.KindFold, "build")
-	if s.State.String() == checkout.StepFailed || !strings.Contains(detail(s.Detail), "runs again on the same commit") && s.LeaseID == nil {
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if s.State.String() == apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "runs again on the same commit") && s.LeaseID == nil {
 		t.Fatalf("it does not run again: %+v %s", s, detail(s.Detail))
 	}
 	f.built(r.ID)
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
 		t.Fatalf("%+v", v)
 	}
-	if d := detail(f.step(r.ID, checkout.KindFold, "build").Detail); !strings.Contains(d, "failed before on the same commit") || !strings.Contains(d, "TestA/b (flaky)") {
+	if d := detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail); !strings.Contains(d, "failed before on the same commit") || !strings.Contains(d, "TestA/b (flaky)") {
 		t.Fatalf("the step does not show the failure: %s", d)
 	}
 	got := f.flaky()
@@ -178,7 +178,7 @@ func TestANewTestThatPassesTheSecondTimeIsNotCalledFlaky(t *testing.T) {
 	if err := f.s.FlakyPass(f.ctx); err != nil || len(b.filed) != 0 || len(f.flaky()) != 0 {
 		t.Fatalf("%v %+v %+v", err, b.filed, f.flaky())
 	}
-	if d := detail(f.step(r.ID, checkout.KindFold, "build").Detail); !strings.Contains(d, "TestNew (it never passed before") {
+	if d := detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail); !strings.Contains(d, "TestNew (it never passed before") {
 		t.Fatal(d)
 	}
 }
@@ -193,7 +193,7 @@ func TestATestThatFailsAgainRejects(t *testing.T) {
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || !strings.Contains(text(v.Detail), "TestA") {
 		t.Fatalf("%+v", v)
 	}
-	if s := f.run(f.step(r.ID, checkout.KindFold, "build")); s.Attempt != 2 || s.TestRetries != 1 {
+	if s := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")); s.Attempt != 2 || s.TestRetries != 1 {
 		t.Fatalf("attempt %d, %d test retries", s.Attempt, s.TestRetries)
 	}
 	if got := f.flaky(); len(got) != 0 {
@@ -213,7 +213,7 @@ func TestOtherFailuresRunOnceMore(t *testing.T) {
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
 		t.Fatalf("%+v", v)
 	}
-	if s := f.run(f.step(r.ID, checkout.KindFold, "build")); s.Attempt != 3 {
+	if s := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")); s.Attempt != 3 {
 		t.Fatalf("attempt %d", s.Attempt)
 	}
 }
@@ -227,7 +227,7 @@ func TestACompileErrorDoesNotRunAgain(t *testing.T) {
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
 		t.Fatalf("%+v", v)
 	}
-	if s := f.run(f.step(r.ID, checkout.KindFold, "build")); s.Attempt != 1 {
+	if s := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")); s.Attempt != 1 {
 		t.Fatalf("attempt %d", s.Attempt)
 	}
 }
@@ -236,9 +236,9 @@ func TestACompileErrorDoesNotRunAgain(t *testing.T) {
 func TestAGreenBuildMakesItsTestsKnown(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	f.exit(r.ID, checkout.KindFold, "build", 0, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	f.reported(r.ID, strings.Join(reports.PassedLines([]string{"x/internal/server.TestA", "x/internal/server.TestB"}), "\n")+"\n"+reportLog)
-	if s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep); s.State.String() != checkout.StepSucceeded {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 		t.Fatalf("%+v", s)
 	}
 	got, err := f.q.ListTestPasses(f.ctx, store.ListTestPassesParams{RepoID: r.RepoID, Before: time.Now().Add(time.Hour)})

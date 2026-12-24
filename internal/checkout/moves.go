@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -157,7 +158,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 	if err != nil {
 		return Relocation{}, err
 	}
-	if v.State != VolumeHeld || v.TargetID == nil {
+	if v.State != apigen.ReleaseVolumeStateHeld.String() || v.TargetID == nil {
 		return Relocation{}, fmt.Errorf("%w: its volume is %s, not held on a node", ErrNotMovable, strings.ToLower(v.State))
 	}
 	byID := map[string]string{}
@@ -256,8 +257,8 @@ func nameOf(names map[string]string, id string) string {
 func runningStep(live []store.ReleaseStepRun) *store.ReleaseStepRun {
 	for i, run := range live {
 		switch {
-		case run.State == StepRunning, run.State == StepEnding, run.StartedAt != nil,
-			run.State == StepLeased && run.GrantedAt != nil:
+		case run.State == apigen.ReleaseStepStateRunning.String(), run.State == apigen.ReleaseStepStateEnding.String(), run.StartedAt != nil,
+			run.State == apigen.ReleaseStepStateLeased.String() && run.GrantedAt != nil:
 			return &live[i]
 		}
 	}
@@ -281,7 +282,7 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 		return roomWait{}, false
 	}
 	for _, run := range live {
-		if run.State != StepLeased || run.WaitOn != nil || run.Detail == nil || !strings.HasPrefix(*run.Detail, "Waiting: ") {
+		if run.State != apigen.ReleaseStepStateLeased.String() || run.WaitOn != nil || run.Detail == nil || !strings.HasPrefix(*run.Detail, "Waiting: ") {
 			continue
 		}
 		d := strings.ToLower(*run.Detail)
@@ -346,7 +347,7 @@ func (s *Service) placesFree(ctx context.Context, rooms []system.Room, except st
 // volume goes, for placeHold; and before that only when the next pass
 // begins the move.
 func (s *Service) keepsPlace(ctx context.Context, v store.ReleaseVolume) (bool, error) {
-	if v.State != VolumeHeld {
+	if v.State != apigen.ReleaseVolumeStateHeld.String() {
 		began := moveBegan(v)
 		return began != nil && s.now().Sub(*began) < placeHold, nil
 	}
@@ -360,7 +361,7 @@ func (s *Service) keepsPlace(ctx context.Context, v store.ReleaseVolume) (bool, 
 // moveBegan is when the move v is on began, nil when it is on none: held
 // since its last move, its volume goes for another reason (holdAnew, lost).
 func moveBegan(v store.ReleaseVolume) *time.Time {
-	if v.State != VolumeCommissioning || v.MovedAt == nil || v.HeldAt != nil && v.MovedAt.Before(*v.HeldAt) {
+	if v.State != apigen.ReleaseVolumeStateCommissioning.String() || v.MovedAt == nil || v.HeldAt != nil && v.MovedAt.Before(*v.HeldAt) {
 		return nil
 	}
 	return v.MovedAt
@@ -632,7 +633,7 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 		if w.State == Ready || w.State == Failed {
 			var took time.Duration
 			for _, run := range runs {
-				if prepares := run.Phase == string(dsl.Checkout) || run.Phase == string(dsl.Dependencies); !prepares || run.State != StepSucceeded ||
+				if prepares := run.Phase == string(dsl.Checkout) || run.Phase == string(dsl.Dependencies); !prepares || run.State != apigen.ReleaseStepStateSucceeded.String() ||
 					run.StartedAt == nil || run.FinishedAt == nil || heldAt != nil && run.StartedAt.Before(*heldAt) {
 					continue
 				}
@@ -644,7 +645,7 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 		for _, run := range runs {
 			// A step a release kept from its fold (qits-4251) passed there:
 			// what it left is on this volume, and a move runs it again.
-			passed := run.State == StepSucceeded || keptRun(run)
+			passed := run.State == apigen.ReleaseStepStateSucceeded.String() || keptRun(run)
 			if passed && run.Owner != string(dsl.OwnerPlatform) {
 				out.kept = fmt.Sprintf("%s/%s in %s", run.Phase, run.Step, w.Name)
 				return out, nil

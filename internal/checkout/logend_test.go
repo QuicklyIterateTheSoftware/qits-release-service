@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -35,7 +35,7 @@ func TestTheEndOfAHugeLogIsReadBySeeking(t *testing.T) {
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State.String() == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
 				return true
 			}
 		}

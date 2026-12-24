@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -22,7 +23,7 @@ func TestAFailedBuildSaysWhichTestsFailed(t *testing.T) {
 		"    httpkit_test.go:227: the stalled download was not ended; Authorization: Bearer qits_tok_secret123", 1)
 	f := newFixture(t)
 	r, sha := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	// The same tests fail in the run after it too (qits-4741): a real failure.
 	f.red(r.ID, log)
 	f.red(r.ID, log)
@@ -56,9 +57,9 @@ func TestAFailedBuildSaysWhichTestsFailed(t *testing.T) {
 func TestAFailedBuildWithoutKnownFailuresKeepsItsLastLines(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
-	s := f.step(r.ID, checkout.KindFold, "build")
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
 	f.sys.logs[*s.LeaseID] = "preparing\nsomething broke\n"
-	f.exit(r.ID, checkout.KindFold, "build", 2, false)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 	run := f.run(s)
 	if d := text(run.Detail); !strings.Contains(d, "it exited with 2; its log ends:") || !strings.HasSuffix(d, " something broke") || run.Failures != nil {
 		t.Fatalf("%q %s", d, run.Failures)

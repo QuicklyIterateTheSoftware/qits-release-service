@@ -6,25 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-)
-
-// The places a step runs in (qits-3601).
-const (
-	// PlacePreparer is the target's standing preparer: the preparation of
-	// every request on the target. Checkout, submodules, the platform's
-	// checks, fetches and dependency steps, and each automation's publish
-	// run there: every step that writes the request's git store, and only
-	// platform code (qits-3510). So do the build's two checks of what the
-	// fold declares (preparerChecks).
-	PlacePreparer = "PREPARER"
-	// PlaceContainer is the request's own container: the repository's
-	// dependency steps and every step after the preparation (build, test,
-	// the reports, publish, automations), but for the steps placeOfStep
-	// names. It mounts the git store read-only.
-	PlaceContainer = "CONTAINER"
 )
 
 // placeOf says where a step is planned to run (owner ruling 2026-12-09:
@@ -63,25 +48,25 @@ func placeOf(step dsl.PlanStep) string {
 func placeOfStep(phase, name, owner string) string {
 	switch phase {
 	case string(dsl.Checkout):
-		return PlacePreparer
+		return apigen.ReleaseStepPlacePreparer.String()
 	case string(dsl.Dependencies):
 		if owner == string(dsl.OwnerPlatform) {
-			return PlacePreparer
+			return apigen.ReleaseStepPlacePreparer.String()
 		}
 	case string(dsl.Automation):
 		if _, publish := automations.KindOfStep(name); publish && owner == string(dsl.OwnerPlatform) {
-			return PlacePreparer
+			return apigen.ReleaseStepPlacePreparer.String()
 		}
 	case string(dsl.Build):
 		if owner == string(dsl.OwnerPlatform) && slices.Contains(preparerChecks, name) {
-			return PlacePreparer
+			return apigen.ReleaseStepPlacePreparer.String()
 		}
 	case string(dsl.Publish):
 		if owner == string(dsl.OwnerPlatform) && credentialStep(name) {
-			return PlacePreparer
+			return apigen.ReleaseStepPlacePreparer.String()
 		}
 	}
-	return PlaceContainer
+	return apigen.ReleaseStepPlaceContainer.String()
 }
 
 // preparerChecks are the build phase's platform checks that run in the
@@ -152,9 +137,9 @@ func placesOf(ctx context.Context, q *store.Queries, runs ...store.ReleaseStepRu
 func (p places) of(run store.ReleaseStepRun) string {
 	switch {
 	case credentialed(storedStep(run)):
-		return PlacePreparer
+		return apigen.ReleaseStepPlacePreparer.String()
 	case run.JobID == nil:
-		return PlaceContainer
+		return apigen.ReleaseStepPlaceContainer.String()
 	}
 	return p[*run.JobID]
 }
@@ -171,9 +156,9 @@ func (p places) of(run store.ReleaseStepRun) string {
 // commit.
 func foldOf(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, r store.ReleaseRequest) (string, error) {
 	switch w.Kind {
-	case KindFold, KindAutomation:
+	case apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String():
 		return *w.WantedSha, nil
-	case KindReleaseCommit, KindRelease:
+	case apigen.ReleaseWorktreeKindReleaseCommit.String(), apigen.ReleaseWorktreeKindRelease.String():
 		rels, err := q.ListReleasesOfRequest(ctx, w.RequestID)
 		if err != nil {
 			return "", err
@@ -221,7 +206,7 @@ func planJobs(ctx context.Context, q *store.Queries, w store.ReleaseWorktree, fo
 	for i, step := range steps {
 		place := placeOf(step)
 		if i == 0 || place != job.Place {
-			name := fmt.Sprintf("%s in the %s", step.Phase, map[string]string{PlacePreparer: "preparer", PlaceContainer: "container"}[place])
+			name := fmt.Sprintf("%s in the %s", step.Phase, map[string]string{apigen.ReleaseStepPlacePreparer.String(): "preparer", apigen.ReleaseStepPlaceContainer.String(): "container"}[place])
 			last++
 			if job, err = q.InsertJob(ctx, store.InsertJobParams{PipelineID: p.ID, Position: last, Name: name, Place: place,
 				WorktreeID: w.ID, Generation: w.Generation, Sha: *w.WantedSha, Kind: w.Kind, CreatedAt: at}); err != nil {

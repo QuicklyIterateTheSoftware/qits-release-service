@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 // The report names every operation one side makes and the other does not,
@@ -20,10 +22,10 @@ func TestTheReportListsBothDirectionsWithTheirExclusions(t *testing.T) {
 		t.Fatal("no report")
 	}
 	want := []Entry{
-		{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: landingApp, LackedBy: cliRepo, Status: Unmatched, Pact: "pacts/qits-landing-app_qits-ci-service.json"},
-		{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: cliRepo, LackedBy: landingApp, Status: Unmatched, Pact: "pacts/qits-platform-access-monorepo_qits-ci-service.json"},
-		{Provider: "qits-idp-service", OperationID: "token", MadeBy: cliRepo, LackedBy: landingApp, Status: Ignored, Reason: "the browser signs in through the edge", Pact: "pacts/qits-platform-access-monorepo_qits-idp-service.json"},
-		{Provider: "qits-system-service", OperationID: "listTargets", MadeBy: landingApp, LackedBy: cliRepo, Status: Ignored, Reason: "the CLI shows no targets", Pact: "pacts/qits-landing-app_qits-system-service.json"},
+		{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: landingApp, LackedBy: cliRepo, Status: apigen.ParityStatusUnmatched.String(), Pact: "pacts/qits-landing-app_qits-ci-service.json"},
+		{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: cliRepo, LackedBy: landingApp, Status: apigen.ParityStatusUnmatched.String(), Pact: "pacts/qits-platform-access-monorepo_qits-ci-service.json"},
+		{Provider: "qits-idp-service", OperationID: "token", MadeBy: cliRepo, LackedBy: landingApp, Status: apigen.ParityStatusIgnored.String(), Reason: "the browser signs in through the edge", Pact: "pacts/qits-platform-access-monorepo_qits-idp-service.json"},
+		{Provider: "qits-system-service", OperationID: "listTargets", MadeBy: landingApp, LackedBy: cliRepo, Status: apigen.ParityStatusIgnored.String(), Reason: "the CLI shows no targets", Pact: "pacts/qits-landing-app_qits-system-service.json"},
 	}
 	if !reflect.DeepEqual(r.Entries, want) {
 		t.Fatalf("entries:\n%+v\nwant\n%+v", r.Entries, want)
@@ -57,7 +59,7 @@ func TestTheReportRoundTripsThroughTheLog(t *testing.T) {
 		}
 		return strings.Join(out, "\n")
 	}
-	old := Report{Repository: landingApp, Counterpart: cliRepo, Entries: []Entry{{Provider: "x-service", OperationID: "stale", MadeBy: landingApp, Status: Unmatched}}}
+	old := Report{Repository: landingApp, Counterpart: cliRepo, Entries: []Entry{{Provider: "x-service", OperationID: "stale", MadeBy: landingApp, Status: apigen.ParityStatusUnmatched.String()}}}
 	log := strip(old.Lines("")) + "\nbuilding\n" + strip(lines) + "\n"
 	got, ok := ParseReport(log)
 	if !ok || !reflect.DeepEqual(got, r) {
@@ -83,9 +85,9 @@ func TestTheReportRoundTripsThroughTheLog(t *testing.T) {
 func TestAttributeNamesTheCommitOfEachEntry(t *testing.T) {
 	landingPact, cliPact := PactPath(landingApp, "qits-ci-service"), PactPath(cliRepo, "qits-ci-service")
 	r := Report{Repository: landingApp, Counterpart: cliRepo, Entries: []Entry{
-		{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: landingApp, LackedBy: cliRepo, Status: Unmatched, Pact: landingPact},
-		{Provider: "qits-ci-service", OperationID: "listRuns", MadeBy: landingApp, LackedBy: cliRepo, Status: Ignored, Reason: "r", Pact: landingPact},
-		{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: cliRepo, LackedBy: landingApp, Status: Unmatched, Pact: cliPact},
+		{Provider: "qits-ci-service", OperationID: "getRun", MadeBy: landingApp, LackedBy: cliRepo, Status: apigen.ParityStatusUnmatched.String(), Pact: landingPact},
+		{Provider: "qits-ci-service", OperationID: "listRuns", MadeBy: landingApp, LackedBy: cliRepo, Status: apigen.ParityStatusIgnored.String(), Reason: "r", Pact: landingPact},
+		{Provider: "qits-ci-service", OperationID: "retryRun", MadeBy: cliRepo, LackedBy: landingApp, Status: apigen.ParityStatusUnmatched.String(), Pact: cliPact},
 	}}
 	want := []PactOf{{MadeBy: landingApp, Pact: landingPact}, {MadeBy: cliRepo, Pact: cliPact}}
 	if got := r.Pacts(); !reflect.DeepEqual(got, want) {

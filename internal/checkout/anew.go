@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -114,7 +115,7 @@ func (s *Service) volumesAnew(ctx context.Context) error {
 // read from the detail: a step refused once that has waited for memory since
 // may well have its volume by now.
 func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
-	return run.State == StepLeased && run.StartedAt == nil && at.of(run) == PlacePreparer &&
+	return run.State == apigen.ReleaseStepStateLeased.String() && run.StartedAt == nil && at.of(run) == apigen.ReleaseStepPlacePreparer.String() &&
 		run.VolumeRefusedAt != nil && volumeRefusal(text(run.Detail)) &&
 		s.now().Sub(*run.VolumeRefusedAt) >= volumePatience
 }
@@ -191,7 +192,7 @@ func (s *Service) holdAnew(ctx context.Context, requestID string, live []store.R
 	if err != nil {
 		return err
 	}
-	if v.State != VolumeHeld || holdsContainer(live, at) {
+	if v.State != apigen.ReleaseVolumeStateHeld.String() || holdsContainer(live, at) {
 		return nil
 	}
 	s.log().Warn("the preparer cannot reach a request's volume; it is held anew", "workKey", v.WorkKey, "target", text(v.TargetID))
@@ -240,7 +241,7 @@ func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note stri
 	}
 	s.moved[requestID] = true
 	s.mu.Unlock()
-	return s.setVolume(ctx, v, VolumeCommissioning, ptr(clip(note)), 0, s.now())
+	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), ptr(clip(note)), 0, s.now())
 }
 
 // purgeOld lets a volume held before go, before it is held anew (holdAnew): a
@@ -259,20 +260,20 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 		// Superseded steps end first (holdAnew): nothing of the request may
 		// run while its volume goes. They end within a pass or two: asked
 		// again on the next pass.
-		if run.State != StepQueued {
+		if run.State != apigen.ReleaseStepStateQueued.String() {
 			detail := "Waiting for the request's steps to end before its volume is held anew."
-			return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts, s.now())
+			return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts, s.now())
 		}
 	}
 	if s.pipe != nil {
 		if err := s.pipe.endRequest(ctx, v.RequestID); err != nil {
 			detail := clip("The request's container could not be ended before its volume is held anew; it is ended again: " + err.Error())
-			return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+			return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
 	if !s.endVolumeLeases(ctx, v.WorkKey) {
 		detail := "Waiting to end the request's leases before its volume is held anew; they are ended again."
-		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	err = s.System.ReleaseVolume(ctx, v.WorkKey)
 	if system.InUse(err) {
@@ -281,14 +282,14 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 	}
 	if err != nil {
 		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
-		return false, s.setVolume(ctx, *v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+		return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName, v.Attempts = nil, nil, 0
 	detail := purgedNote
 	if v.MoveTo != nil {
 		detail += " It is held on " + *v.MoveTo + "."
 	}
-	return true, s.setVolume(ctx, *v, VolumeCommissioning, &detail, 0, s.now())
+	return true, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now())
 }
 
 // waitPurge stores that v waits for its old volume to go, and asks again
@@ -301,9 +302,9 @@ func (s *Service) waitPurge(ctx context.Context, v store.ReleaseVolume, detail s
 		if s.now().Sub(*began) >= placeHold {
 			again = purgeRetryLate
 		}
-		return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts, s.now().Add(again))
+		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts, s.now().Add(again))
 	}
-	return s.setVolume(ctx, v, VolumeCommissioning, &detail, v.Attempts+1, s.now().Add(min(backoff(v.Attempts+1), purgeRetryLate)))
+	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(min(backoff(v.Attempts+1), purgeRetryLate)))
 }
 
 // lateMove warns, once, that v's move to a node takes longer than placeHold,
