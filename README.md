@@ -917,7 +917,9 @@ Where the served APIs differ from Java:
   `internal/requests/changes.go`, decides it, for the approval requirements and the threads' anchors
   too.
 - `commits`: `sources` are the fold's sources with the commit the fold took for each, not each
-  ref's head now. A fold parent is `SOURCE` or `UNMATCHED`: every fold is rebuilt from the
+  ref's head now. A source another one contains has no `tipSha`: the fold took no commit for it. The
+  request's own `sources[].headSha` names the head the last fold found on every source, a contained
+  one too (qits-5178). A fold parent is `SOURCE` or `UNMATCHED`: every fold is rebuilt from the
   sources, so there is no `PREVIOUS_FOLD`. Past the githost's cap (1000) `detail` says the list is
   cut.
 - `changes` also carries `total`, and the diffs `truncated`, as the githost answers them.
@@ -1146,7 +1148,8 @@ from `internal/contracts`:
     the upstream's qualified id its one check), a request waiting for a
     person's approval, one with a review thread and one with that thread resolved (opened again),
     one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
-    request that still answers its commits and changes (qits-5176), and an unknown request id (the 404 of every request
+    request that still answers its commits and changes (qits-5176), a folded request with a branch
+    merged into another one and an automation's commit as its fold (qits-5178), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

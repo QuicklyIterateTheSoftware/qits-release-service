@@ -1,0 +1,140 @@
+{
+  "currentFoldSha": "0000000000000000000000000000000000000001",
+  "folds": [
+    {
+      "foldSha": "0000000000000000000000000000000000000001",
+      "current": true,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": null,
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "pipeline": null,
+      "pipelines": []
+    },
+    {
+      "foldSha": "0000000000000000000000000000000000000002",
+      "current": false,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": null,
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        }
+      ],
+      "pipeline": null,
+      "pipelines": []
+    },
+    {
+      "foldSha": "0000000000000000000000000000000000000003",
+      "current": false,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": null,
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        }
+      ],
+      "pipeline": null,
+      "pipelines": []
+    },
+    {
+      "foldSha": "0000000000000000000000000000000000000004",
+      "current": false,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": null,
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        }
+      ],
+      "pipeline": null,
+      "pipelines": []
+    },
+    {
+      "foldSha": "0000000000000000000000000000000000000005",
+      "current": false,
+      "foldedAt": "2026-01-01T00:00:00Z",
+      "buildVerdict": null,
+      "release": null,
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "SKIPPED",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "A later fold superseded this one before the phase ran."
+        }
+      ],
+      "pipeline": null,
+      "pipelines": []
+    }
+  ]
+}

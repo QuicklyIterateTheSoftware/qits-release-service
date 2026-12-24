@@ -1,0 +1,218 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "commits": [
+    {
+      "hash": "0000000000000000000000000000000000000001",
+      "shortHash": "33f0317",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "bump(qits-12, qits-13, qits-14): 1 dependencies",
+      "files": [
+        "package.json"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000002"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000002",
+      "shortHash": "74ac0ff",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "Release request csa-rr-1: ticket/qits-12, ticket/qits-13, ticket/qits-14",
+      "files": [],
+      "parents": [
+        "0000000000000000000000000000000000000003",
+        "0000000000000000000000000000000000000004"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000003",
+      "shortHash": "77f24c7",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "docs(qits-12): say where the opening hours are set",
+      "files": [
+        "README.md"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000005"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000004",
+      "shortHash": "24db3e2",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "feat(qits-13): show a booking in the restaurant's time zone",
+      "files": [
+        "src/bookings/view.go"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000006"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000005",
+      "shortHash": "a5d6d08",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "test(qits-12): cover a day with no opening hours",
+      "files": [
+        "src/hours/settings_test.go"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000007"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000006",
+      "shortHash": "f6e12c8",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "Merge branch 'ticket/qits-14' into ticket/qits-13",
+      "files": [],
+      "parents": [
+        "0000000000000000000000000000000000000008",
+        "0000000000000000000000000000000000000009"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000007",
+      "shortHash": "085cc0e",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "feat(qits-12): read the opening hours from the settings",
+      "files": [
+        "src/hours/settings.go"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000a"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000008",
+      "shortHash": "d2851ed",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "test(qits-13): two bookings of one table at one time",
+      "files": [
+        "src/bookings/store_test.go"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000b"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000009",
+      "shortHash": "5e13c7e",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "fix(qits-14): read the time zone of the restaurant",
+      "files": [
+        "src/clock/zone.go"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000a"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "000000000000000000000000000000000000000b",
+      "shortHash": "c06f686",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "feat(qits-13): refuse a booking outside the opening hours",
+      "files": [
+        "src/bookings/store.go",
+        "src/bookings/rules.go"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000c"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "000000000000000000000000000000000000000c",
+      "shortHash": "4d0068a",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "feat(qits-13): store a booking",
+      "files": [
+        "src/bookings/store.go"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000d"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "000000000000000000000000000000000000000d",
+      "shortHash": "bcab118",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "feat(qits-13): add the table of bookings",
+      "files": [
+        "migrations/V0007__bookings.sql"
+      ],
+      "parents": [
+        "000000000000000000000000000000000000000a"
+      ],
+      "fold": false
+    }
+  ],
+  "detail": null,
+  "foldParents": [],
+  "sources": [
+    {
+      "name": "main",
+      "kind": "BRANCH",
+      "ref": "refs/heads/main",
+      "tipSha": null
+    },
+    {
+      "name": "ticket/qits-12",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-12",
+      "tipSha": null
+    },
+    {
+      "name": "ticket/qits-13",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-13",
+      "tipSha": null
+    },
+    {
+      "name": "ticket/qits-14",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-14",
+      "tipSha": null
+    },
+    {
+      "name": "rel/csa-rr-1/auto/dependency-bump",
+      "kind": "BRANCH",
+      "ref": "refs/heads/rel/csa-rr-1/auto/dependency-bump",
+      "tipSha": "0000000000000000000000000000000000000001"
+    }
+  ]
+}
