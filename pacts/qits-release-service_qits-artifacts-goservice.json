@@ -1257,6 +1257,12 @@
         "headers": {
           "Content-Type": [
             "application/gzip"
+          ],
+          "X-Artifacts-Meta-git.repository.name": [
+            "contract-docs-repository"
+          ],
+          "X-Artifacts-Meta-qits.project.slug": [
+            "qits"
           ]
         },
         "matchingRules": {

@@ -57,10 +57,15 @@ const (
 // tag. A step reads it from EnvManifest; nothing in it comes from the
 // volume.
 type Manifest struct {
-	Version      string            `json:"version"`
-	GoVersion    string            `json:"goVersion"`
-	CommitSha    string            `json:"commitSha,omitempty"`
-	Repository   string            `json:"repository,omitempty"`
+	Version    string `json:"version"`
+	GoVersion  string `json:"goVersion"`
+	CommitSha  string `json:"commitSha,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	// ProjectSlug is the slug of the repository's project (qits-5116): a
+	// repository name is unique within its project only, so a docs site
+	// names both. "" when the request holds none; never the project's id. A
+	// publish step from before qits-5116 ignores it.
+	ProjectSlug  string            `json:"projectSlug,omitempty"`
 	Artifacts    []Artifact        `json:"artifacts"`
 	ContractDocs *ContractDocsSpec `json:"contractDocs,omitempty"`
 	// Images are the release's docker images with the SBOM the publish step

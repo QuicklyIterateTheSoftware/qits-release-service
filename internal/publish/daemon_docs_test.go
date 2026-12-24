@@ -43,6 +43,7 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	}
 	m.CommitSha = strings.Repeat("a", 40)
 	m.Repository = "qits-demo-repo"
+	m.ProjectSlug = "qits"
 	raw, _ := json.Marshal(m)
 	env := map[string]string{
 		EnvManifest:     string(raw),
@@ -90,6 +91,7 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 				"commit": r.Header.Get("X-Artifacts-Meta-git.commit.hash"),
 				"repo":   r.Header.Get("X-Artifacts-Meta-git.repository.name"),
 				"hash":   r.Header.Get("X-Artifacts-Meta-content.hash"),
+				"slug":   r.Header.Get("X-Artifacts-Meta-qits.project.slug"),
 			}
 			apidocsHash = docsMeta["hash"]
 			w.WriteHeader(http.StatusCreated)
@@ -137,7 +139,7 @@ func TestDaemonAndDocsStageCheckPublish(t *testing.T) {
 	if got := ParseStored(pubOut.String()); len(got) != 1 || got[0].Digest != binDigest || got[0].Name != "qits-demo-daemon" || got[0].Version != version {
 		t.Fatalf("the upload left no record: %+v (%s)", got, pubOut.String())
 	}
-	if docsMeta["commit"] != m.CommitSha || docsMeta["repo"] != m.Repository || !strings.HasPrefix(docsMeta["hash"], "sha256:") {
+	if docsMeta["commit"] != m.CommitSha || docsMeta["repo"] != m.Repository || docsMeta["slug"] != m.ProjectSlug || !strings.HasPrefix(docsMeta["hash"], "sha256:") {
 		t.Fatalf("unexpected docs metadata headers: %+v", docsMeta)
 	}
 

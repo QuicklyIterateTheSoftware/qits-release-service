@@ -57,8 +57,9 @@ func PactPublishDaemon(base, name, version string, bin []byte) (string, error) {
 
 // PactPublishDocs publishes tgz as the docs site at version and answers the
 // outcome.
-func PactPublishDocs(base, site, version string, tgz []byte) (string, error) {
-	p, err := pactRegistry(base).publishDocs(Artifact{ID: pactID, Type: TypeDocs, Name: site}, Manifest{Version: version},
+func PactPublishDocs(base, repo, project, site, version string, tgz []byte) (string, error) {
+	p, err := pactRegistry(base).publishDocs(Artifact{ID: pactID, Type: TypeDocs, Name: site},
+		Manifest{Version: version, Repository: repo, ProjectSlug: project},
 		map[string][]byte{pactID + ".tgz": tgz}, "", io.Discard)
 	return p.Outcome, err
 }

@@ -523,7 +523,7 @@ func (c cachedManifest) copy() (publish.Manifest, []publish.Blocked, []string, e
 // manifestKey names everything a bound manifest is made from: the release
 // commit, and what is told of it beside its files.
 func manifestKey(r store.ReleaseRequest, rel store.ReleaseRelease) string {
-	return strings.Join([]string{r.RepoID, text(rel.ReleaseSha), rel.Version, text(rel.GoVersion), text(r.RepoName)}, "\x00")
+	return strings.Join([]string{r.RepoID, text(rel.ReleaseSha), rel.Version, text(rel.GoVersion), text(r.RepoName), text(r.ProjectSlug)}, "\x00")
 }
 
 // onlyImagesBlocked says whether nothing but images blocks the release, so
@@ -549,6 +549,7 @@ func (s *Service) declared(ctx context.Context, r store.ReleaseRequest, rel stor
 		return publish.Manifest{}, nil, nil, fmt.Errorf("%w: the tree at %s: %v", errUnreachable, short(sha), err)
 	}
 	m, blocked, err := publish.DeclareWithRepo(content, tree, text(r.RepoName), rel.Version, text(rel.GoVersion), s.Platform.goModulePrefix())
+	m.ProjectSlug = strings.TrimSpace(text(r.ProjectSlug))
 	return m, blocked, tree, err
 }
 
