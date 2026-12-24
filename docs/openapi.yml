@@ -339,7 +339,7 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectId, projectSlug, repoId,
+      required: [id, requestId, requestQualifiedId, requestState, projectSlug, repoId,
         repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
         step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
         exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt,
@@ -349,8 +349,7 @@ components:
         requestId: {type: string}
         requestQualifiedId: {type: string}
         requestState: {type: string, description: "The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is one that does not move by itself (qits-3973)."}
-        projectId: {type: string}
-        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
+        projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repoId: {type: string}
         repository: {type: string, description: "The repository's name as its request has it; empty when it had none at the githost."}
         worktreeId: {type: integer, format: int64}
@@ -1225,7 +1224,7 @@ components:
     ParityActionDto:
       type: object
       description: "What was done about a parity entry. add and remove carry the ticket they filed; ignore carries the repository whose release.yml it changes (the one that lacks the operation), the maintenance branch and commit it wrote, and the release request that carries it, with its reason. state is pending while the outside call runs."
-      required: [kind, state, ticket, repoId, repoName, branch, commit, request, reason, actor, at]
+      required: [kind, state, ticket, repoName, branch, commit, request, reason, actor, at]
       properties:
         kind:
           type: string
@@ -1235,12 +1234,10 @@ components:
           enum: [pending, done]
         ticket:
           type: [string, "null"]
-        repoId:
-          type: [string, "null"]
         repoName:
           type: [string, "null"]
           description: >-
-            The name of the repository repoId names, as the request that carries the ignore has it.
+            The name of the repository an ignore changed, as the request that carries it has it.
             Null for add and remove, while the state is pending, and when that repository had no
             name at the githost.
         branch:
@@ -1639,11 +1636,9 @@ components:
         queuedNextQualifiedId:
           type: [string, "null"]
           description: "The qualified id of the request queuedNext names; null when that is."
-        supersededBy:
-          type: string
         supersededByQualifiedId:
           type: string
-          description: "The qualified id of the request supersededBy names; left out when that is."
+          description: "The qualified id of the later request that supersedes this one; left out when none does."
         featureFreeze:
           $ref: "#/components/schemas/FeatureFreezeDto"
         participants:
@@ -2081,12 +2076,10 @@ components:
           type: string
     SubmoduleChangesDto:
       type: object
-      required: [path, repositoryId, repositoryName, name, oldSha, newSha, commits, files, truncated, detail]
+      required: [path, repositoryName, name, oldSha, newSha, commits, files, truncated, detail]
       properties:
         path:
           type: string
-        repositoryId:
-          type: [string, "null"]
         repositoryName:
           type: [string, "null"]
           description: >-

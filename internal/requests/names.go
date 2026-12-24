@@ -31,9 +31,11 @@ const (
 	CurrentFold = "current"
 )
 
-// Projects lists the projects; *projects.Client is one.
+// Projects lists the projects and tells the id of one by its slug;
+// *projects.Client is one.
 type Projects interface {
 	Projects(ctx context.Context) ([]projects.Project, error)
+	ProjectID(ctx context.Context, slug string) (string, error)
 }
 
 // Named is what a call's path and query name, as the caller wrote it.
@@ -59,7 +61,9 @@ var (
 	qualifiedForm = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9-]{0,78}-rr-[0-9]{1,18}$`)
 )
 
-// ResolveProject is the id of the project with this id, slug or name.
+// ResolveProject is what the project with this id, slug or name is stored
+// under: its id, or its slug when no request or branch has the slug. The
+// stored rows and the githost are asked by either.
 //
 // The requests hold the ids and slugs. Only a name, or a project without a
 // request, asks qits-projects.
@@ -85,11 +89,9 @@ func (s *Service) ResolveProject(ctx context.Context, ref string) (string, error
 			return "", projectsUnavailable(ref)
 		}
 	}
-	// An id or a slug is one project's alone, so it wins over a name.
-	for _, p := range all {
-		if p.ID == ref || p.Slug == ref {
-			return p.ID, nil
-		}
+	// A slug is one project's alone, so it wins over a name.
+	if slices.ContainsFunc(all, func(p projects.Project) bool { return p.Slug == ref }) {
+		return ref, nil
 	}
 	var found []projects.Project
 	for _, p := range all {
@@ -99,7 +101,12 @@ func (s *Service) ResolveProject(ctx context.Context, ref string) (string, error
 	}
 	switch len(found) {
 	case 1:
-		return found[0].ID, nil
+		slug := found[0].Slug
+		id, err := s.queries().ProjectIDOf(ctx, slug)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return slug, nil
+		}
+		return id, err
 	case 0:
 		return "", unknown
 	}
@@ -116,7 +123,7 @@ func projectsUnavailable(ref string) error {
 }
 
 // ResolveRepository is the id of the repository with this name or id, in the
-// project with this id when it is not "".
+// project with this id or slug when it is not "".
 //
 // The githost says who has a name now: a request may have the old one until
 // the rename is heard, or has the last one of a deleted repository.

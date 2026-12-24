@@ -67,7 +67,7 @@ type ParityAction struct {
 // repository an ignore changed, nil when there is none.
 func actionOf(row store.ReleaseParityAction, repoName *string) ParityAction {
 	return ParityAction{ParityActionDto: apigen.ParityActionDto{Kind: enum.Of(apigen.ParseParityActionDtoKind, row.Kind),
-		State: enum.Of(apigen.ParseParityActionDtoState, row.State), Ticket: row.Ticket, RepoID: row.RepoID, RepoName: repoName, Branch: row.Branch, Commit: row.CommitSha,
+		State: enum.Of(apigen.ParseParityActionDtoState, row.State), Ticket: row.Ticket, RepoName: repoName, Branch: row.Branch, Commit: row.CommitSha,
 		Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}}
 }
 

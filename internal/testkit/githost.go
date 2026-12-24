@@ -154,10 +154,22 @@ func (g *Githost) Projects(context.Context) ([]projects.Project, error) {
 	for id, row := range g.repos {
 		if p := g.projects[id]; row.ProjectSlug != "" && !seen[p] {
 			seen[p] = true
-			out = append(out, projects.Project{ID: p, Slug: row.ProjectSlug, Name: row.ProjectSlug})
+			out = append(out, projects.Project{Slug: row.ProjectSlug, Name: row.ProjectSlug})
 		}
 	}
 	return out, nil
+}
+
+// ProjectID is the id of the project with this slug, as qits-projects has it.
+func (g *Githost) ProjectID(_ context.Context, slug string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id, row := range g.repos {
+		if row.ProjectSlug == slug {
+			return g.projects[id], nil
+		}
+	}
+	return "", projects.ErrNotFound
 }
 
 // SetArchived marks a repository archived or not.

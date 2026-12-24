@@ -460,7 +460,7 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   gates on it, not states), `FINALIZED` (main holds the tag), `FAILED` (the release did not
   happen; `retryable` says a later pass tries again at the same fold, and a new fold re-arms it, as
   for `REJECTED`) and `OBSOLETE` (a red `RELEASED` request whose publish or deployment failed,
-  superseded by a later request with `supersededBy` set, matching Java qits-1471). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
+  superseded by a later request, named by `supersededByQualifiedId`, matching Java qits-1471). A request keeps its volume while it is open or `RELEASED`, except a `REJECTED` one with
   nothing to run (qits-3998). `FINALIZED`, `OBSOLETE` and
   `WITHDRAWN` end it, and its refs go.
 - **The release row** (`release_release`, one per request and fold): mode (`REAL`),
@@ -959,7 +959,8 @@ before an operation runs, so each check of who may do what sees ids only: a name
 its id fails. The rules are in `internal/requests/names.go`:
 
 - **`{projectId}`**: the slug, the name or the id. The requests hold ids and slugs; for any other
-  name the service reads the projects of qits-projects (503 `PROJECTS_UNAVAILABLE` without it).
+  name the service reads the slugs and names of qits-projects (503 `PROJECTS_UNAVAILABLE` without
+  it). A project that no request or branch has goes on by its slug: its lists are empty.
 - **`{repoId}`**: the name or the id. The githost says who has a name now, because a request can
   still have the old one for some minutes, and that of a deleted repository for good. `-` is the
   repository of the request.
@@ -971,7 +972,8 @@ its id fails. The rules are in `internal/requests/names.go`:
 The githost's row of a repository names its project by the slug. The project's id, which a request is
 stored with and a caller's token names, comes from the repository's own requests and branches, else
 from qits-projects by that slug: the first request of a repository is 503 `PROJECTS_UNAVAILABLE`
-without it, and 409 when neither knows the project. A pushed branch is then not recorded, and a warning says so.
+without it, and 409 when neither knows the project. That is the one read of a project's id
+(`projects.Client.ProjectID`, qits-4962). A pushed branch is then not recorded, and a warning says so.
 
 A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
 the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.

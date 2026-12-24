@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
-	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -476,7 +475,6 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		if r.SupersededBy != nil {
-			v.SupersededBy = enum.Or(r.SupersededBy)
 			if name, ok := qualified[*r.SupersededBy]; ok {
 				v.SupersededByQualifiedID = name
 			}

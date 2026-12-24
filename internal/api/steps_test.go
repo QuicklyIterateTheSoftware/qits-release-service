@@ -70,7 +70,7 @@ func TestStepAPIs(t *testing.T) {
 	// - is any project, for a step that waits and for one that ended.
 	for _, n := range []string{"1", "2"} {
 		if code, body = sys.do("GET", "/release/api/projects/-/steps/"+n, ""); code != http.StatusOK || field(body, "step", "requestQualifiedId") != "ci-rr-1" ||
-			field(body, "step", "projectId") != "p1" {
+			field(body, "step", "projectSlug") != "qits" {
 			t.Fatalf("step %s of any project: %d %v", n, code, body)
 		}
 	}

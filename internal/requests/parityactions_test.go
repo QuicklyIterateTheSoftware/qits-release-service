@@ -193,7 +193,7 @@ func TestParityIgnore(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	const br = "maintenance/automations/parity-ignore/qits-ci-service/getRun"
-	if *a.Branch != br || *a.RepoID != cliRepo || a.RepoName == nil || *a.RepoName != "qits-platform-access-monorepo" || a.Request == nil || *a.Request != "plam-rr-1" || *a.Reason != "the CLI has no runs view" {
+	if *a.Branch != br || a.RepoName == nil || *a.RepoName != "qits-platform-access-monorepo" || a.Request == nil || *a.Request != "plam-rr-1" || *a.Reason != "the CLI has no runs view" {
 		t.Fatalf("%+v", a)
 	}
 	if gh.Head(cliRepo, br) != *a.Commit || gh.Head(cliRepo, "main") != mainBefore {

@@ -622,8 +622,7 @@ type ReleaseProjectStepRunDto struct {
 	// The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is
 	// one that does not move by itself (qits-3973).
 	RequestState string `json:"requestState"`
-	ProjectID    string `json:"projectId"`
-	// That project's slug; null when it is not known.
+	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
 	// The repository's name as its request has it; empty when it had none at the githost.
@@ -1667,10 +1666,9 @@ type ParityActionDto struct {
 	Kind   ParityActionDtoKind  `json:"kind"`
 	State  ParityActionDtoState `json:"state"`
 	Ticket *string              `json:"ticket"`
-	RepoID *string              `json:"repoId"`
-	// The name of the repository repoId names, as the request that carries the ignore has it.
-	// Null for add and remove, while the state is pending, and when that repository had no name
-	// at the githost.
+	// The name of the repository an ignore changed, as the request that carries it has it. Null
+	// for add and remove, while the state is pending, and when that repository had no name at the
+	// githost.
 	RepoName *string   `json:"repoName"`
 	Branch   *string   `json:"branch"`
 	Commit   *string   `json:"commit"`
@@ -1945,8 +1943,7 @@ type ReleaseRequestDto struct {
 	QueuedNext              *string `json:"queuedNext"`
 	// The qualified id of the request queuedNext names; null when that is.
 	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
-	SupersededBy          string  `json:"supersededBy,omitempty"`
-	// The qualified id of the request supersededBy names; left out when that is.
+	// The qualified id of the later request that supersedes this one; left out when none does.
 	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`
 	FeatureFreeze           FeatureFreezeDto `json:"featureFreeze"`
 	Participants            []string         `json:"participants"`
@@ -2372,8 +2369,7 @@ type SigningKeyExportDto struct {
 
 // SubmoduleChangesDto is the document's schema.
 type SubmoduleChangesDto struct {
-	Path         string  `json:"path"`
-	RepositoryID *string `json:"repositoryId"`
+	Path string `json:"path"`
 	// The submodule's repository in the request's project, by the name the githost has for it.
 	// Null when the path names no repository of the project; detail then says why.
 	RepositoryName *string `json:"repositoryName"`

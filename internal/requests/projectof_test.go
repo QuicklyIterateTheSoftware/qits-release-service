@@ -14,6 +14,7 @@ import (
 // listed is a qits-projects that counts how often it is asked.
 type listed struct {
 	all   []projects.Project
+	ids   map[string]string // by slug
 	err   error
 	asked int
 }
@@ -21,6 +22,14 @@ type listed struct {
 func (l *listed) Projects(context.Context) ([]projects.Project, error) {
 	l.asked++
 	return l.all, l.err
+}
+
+func (l *listed) ProjectID(_ context.Context, slug string) (string, error) {
+	l.asked++
+	if id := l.ids[slug]; id != "" || l.err != nil {
+		return id, l.err
+	}
+	return "", projects.ErrNotFound
 }
 
 // The githost names a repository's project by its slug. The id a request is
@@ -52,14 +61,15 @@ func TestTheProjectOfARepository(t *testing.T) {
 	_, err := s.Open(ctx, repo, branch(gh, "ticket/qits-1"), "", system)
 	refusal(t, err, http.StatusServiceUnavailable, "qits-projects could not be read to find the project qits")
 	at.err = nil
-	at.all = []projects.Project{{ID: "p9", Slug: "other", Name: "qits"}}
+	at.all = []projects.Project{{Slug: "other", Name: "qits"}}
+	at.ids = map[string]string{"other": "p9"}
 	_, err = s.Open(ctx, repo, "ticket/qits-1", "", system)
 	refusal(t, err, http.StatusConflict, "in the project qits, which qits-projects does not have")
 	if got := stored(); len(got) != 0 {
 		t.Fatalf("stored %v", got)
 	}
 
-	at.all = append(at.all, projects.Project{ID: "p1", Slug: "qits", Name: "Qits"})
+	at.ids["qits"] = "p1"
 	open(t, s, "ticket/qits-1")
 	if got := stored(); len(got) != 1 || got[0] != "p1" {
 		t.Fatalf("stored %v", got)

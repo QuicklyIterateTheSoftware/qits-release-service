@@ -33,7 +33,6 @@ type Ticket struct {
 
 // Project is a project, as far as a name needs it.
 type Project struct {
-	ID   string `json:"id"`
 	Slug string `json:"slug"`
 	Name string `json:"name"`
 }
@@ -58,6 +57,31 @@ func New(base string, tokens httpx.TokenSource) *Client {
 
 // Projects reads every project.
 func (c *Client) Projects(ctx context.Context) ([]Project, error) {
+	return listProjects[Project](ctx, c)
+}
+
+// ProjectID is the id of the project with this slug; ErrNotFound when no
+// project has it. It is the one place that reads a project's id: a caller's
+// token, a step's token and its lease name a project by it, and the githost names a
+// repository's project by its slug only (qits-4962).
+func (c *Client) ProjectID(ctx context.Context, slug string) (string, error) {
+	all, err := listProjects[struct{ ID, Slug string }](ctx, c)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range all {
+		if p.Slug != slug {
+			continue
+		}
+		if p.ID == "" {
+			return "", fmt.Errorf("projects: the project %s is listed without its id", slug)
+		}
+		return p.ID, nil
+	}
+	return "", ErrNotFound
+}
+
+func listProjects[T any](ctx context.Context, c *Client) ([]T, error) {
 	status, raw, err := c.do(ctx, http.MethodGet, "/projects/api/projects", nil)
 	if err != nil {
 		return nil, err
@@ -67,13 +91,13 @@ func (c *Client) Projects(ctx context.Context) ([]Project, error) {
 	}
 	var out struct {
 		Entries []struct {
-			Project Project `json:"project"`
+			Project T `json:"project"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("projects: a project list that is no JSON: %w", err)
 	}
-	all := make([]Project, 0, len(out.Entries))
+	all := make([]T, 0, len(out.Entries))
 	for _, e := range out.Entries {
 		all = append(all, e.Project)
 	}
