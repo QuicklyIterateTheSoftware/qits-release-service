@@ -58,7 +58,7 @@ join release_worktree w on w.id = s.worktree_id
 where (r.project_id = @project::text or r.project_slug = @project::text)
   and s.state = any(@states::text[])
   and (sqlc.narg(repository)::text is null or r.repo_id = sqlc.narg(repository)::text or r.repo_name = sqlc.narg(repository)::text)
-  and (sqlc.narg(request)::text is null or r.id = sqlc.narg(request)::text or r.qualified_id = sqlc.narg(request)::text)
+  and (sqlc.narg(request)::text is null or r.id = sqlc.narg(request)::text or lower(r.qualified_id) = lower(sqlc.narg(request)::text))
 order by coalesce(s.finished_at, s.updated_at) desc, s.id desc
 limit @max_rows::int;
 

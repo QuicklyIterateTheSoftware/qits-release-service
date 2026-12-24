@@ -125,7 +125,7 @@ func TestASubmoduleExpanded(t *testing.T) {
 	_, s, gh := setup(t)
 	open(t, s, branch(gh, "ticket/qits-1"))
 	gh.Answer(testkit.ReadSubmodule, http.StatusOK, githost.Submodule{
-		Path: "components/sub", RepositoryID: ptr("r2"), Name: ptr("sub"), OldSha: ptr("o"), NewSha: ptr("n"),
+		Path: "components/sub", RepositoryID: ptr("r2"), RepositoryName: ptr("qits-sub"), Name: ptr("sub"), OldSha: ptr("o"), NewSha: ptr("n"),
 		Commits:   []githost.Commit{{Hash: "n", ShortHash: "n", Author: "a", Message: "feat: two", Parents: []string{"o"}}},
 		Files:     []githost.FileChange{{Path: "README.md", ChangeType: "MODIFIED"}},
 		Truncated: true, Detail: ptr("This submodule release touches 2001 files; the first 2000 are listed"),
@@ -133,7 +133,7 @@ func TestASubmoduleExpanded(t *testing.T) {
 	gh.Answer(testkit.ReadSubmoduleDiff, http.StatusOK, githost.FileDiff{Path: "b.txt", ChangeType: "MODIFIED", Diff: "@@ -1 +1 @@\n"})
 	r := readAll(t, s, "ci-rr-1")
 	m := r.submodule
-	if *m.RepositoryID != "r2" || *m.Name != "sub" || *m.OldSha != "o" || *m.NewSha != "n" || !m.Truncated ||
+	if *m.RepositoryID != "r2" || *m.RepositoryName != "qits-sub" || *m.Name != "sub" || *m.OldSha != "o" || *m.NewSha != "n" || !m.Truncated ||
 		len(m.Commits) != 1 || *m.Commits[0].Author != "a" || m.Commits[0].Files == nil || len(m.Files) != 1 || m.Files[0].Submodule != nil {
 		t.Fatalf("%+v", m)
 	}

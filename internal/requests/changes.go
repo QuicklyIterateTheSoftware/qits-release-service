@@ -356,7 +356,7 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		return SubmoduleChanges{}, err
 	}
 	stopped := func(detail string) (SubmoduleChanges, error) {
-		return SubmoduleChanges{Path: path, Commits: []Commit{}, Files: []FileChange{}, Detail: &detail, RepositoryID: nil, Name: nil, OldSha: nil, NewSha: nil, Truncated: false}, nil
+		return SubmoduleChanges{Path: path, Commits: []Commit{}, Files: []FileChange{}, Detail: &detail, RepositoryID: nil, RepositoryName: nil, Name: nil, OldSha: nil, NewSha: nil, Truncated: false}, nil
 	}
 	if !f.folded() {
 		return stopped(notFolded)
@@ -373,7 +373,7 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		return SubmoduleChanges{}, failed(f.r, err)
 	}
 	out := SubmoduleChanges{
-		Path: sub.Path, RepositoryID: sub.RepositoryID, Name: sub.Name, OldSha: sub.OldSha, NewSha: sub.NewSha,
+		Path: sub.Path, RepositoryID: sub.RepositoryID, RepositoryName: sub.RepositoryName, Name: sub.Name, OldSha: sub.OldSha, NewSha: sub.NewSha,
 		Commits: make([]Commit, 0, len(sub.Commits)), Files: make([]FileChange, 0, len(sub.Files)),
 		Truncated: sub.Truncated, Detail: sub.Detail,
 	}

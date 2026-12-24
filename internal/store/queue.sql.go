@@ -242,7 +242,7 @@ join release_worktree w on w.id = s.worktree_id
 where (r.project_id = $1::text or r.project_slug = $1::text)
   and s.state = any($2::text[])
   and ($3::text is null or r.repo_id = $3::text or r.repo_name = $3::text)
-  and ($4::text is null or r.id = $4::text or r.qualified_id = $4::text)
+  and ($4::text is null or r.id = $4::text or lower(r.qualified_id) = lower($4::text))
 order by coalesce(s.finished_at, s.updated_at) desc, s.id desc
 limit $5::int
 `

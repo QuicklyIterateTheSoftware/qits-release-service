@@ -191,35 +191,45 @@ func (q *Queries) GetParityAction(ctx context.Context, arg GetParityActionParams
 }
 
 const listParityActions = `-- name: ListParityActions :many
-select project_id, provider, operation_id, made_by, kind, state, ticket, repo_id, branch, commit_sha, request_id, request_qualified_id, reason, actor, created_at, updated_at from release_parity_action where project_id = $1 order by provider, operation_id, made_by, kind
+select a.project_id, a.provider, a.operation_id, a.made_by, a.kind, a.state, a.ticket, a.repo_id, a.branch, a.commit_sha, a.request_id, a.request_qualified_id, a.reason, a.actor, a.created_at, a.updated_at, r.repo_name
+from release_parity_action a left join release_request r on r.id = a.request_id
+where a.project_id = $1 order by a.provider, a.operation_id, a.made_by, a.kind
 `
 
-func (q *Queries) ListParityActions(ctx context.Context, projectID string) ([]ReleaseParityAction, error) {
+type ListParityActionsRow struct {
+	ReleaseParityAction ReleaseParityAction
+	RepoName            *string
+}
+
+// The project's actions, with the name of the repository an ignore changed:
+// its request has it.
+func (q *Queries) ListParityActions(ctx context.Context, projectID string) ([]ListParityActionsRow, error) {
 	rows, err := q.db.Query(ctx, listParityActions, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReleaseParityAction
+	var items []ListParityActionsRow
 	for rows.Next() {
-		var i ReleaseParityAction
+		var i ListParityActionsRow
 		if err := rows.Scan(
-			&i.ProjectID,
-			&i.Provider,
-			&i.OperationID,
-			&i.MadeBy,
-			&i.Kind,
-			&i.State,
-			&i.Ticket,
-			&i.RepoID,
-			&i.Branch,
-			&i.CommitSha,
-			&i.RequestID,
-			&i.RequestQualifiedID,
-			&i.Reason,
-			&i.Actor,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.ReleaseParityAction.ProjectID,
+			&i.ReleaseParityAction.Provider,
+			&i.ReleaseParityAction.OperationID,
+			&i.ReleaseParityAction.MadeBy,
+			&i.ReleaseParityAction.Kind,
+			&i.ReleaseParityAction.State,
+			&i.ReleaseParityAction.Ticket,
+			&i.ReleaseParityAction.RepoID,
+			&i.ReleaseParityAction.Branch,
+			&i.ReleaseParityAction.CommitSha,
+			&i.ReleaseParityAction.RequestID,
+			&i.ReleaseParityAction.RequestQualifiedID,
+			&i.ReleaseParityAction.Reason,
+			&i.ReleaseParityAction.Actor,
+			&i.ReleaseParityAction.CreatedAt,
+			&i.ReleaseParityAction.UpdatedAt,
+			&i.RepoName,
 		); err != nil {
 			return nil, err
 		}

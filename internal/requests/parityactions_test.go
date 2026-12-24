@@ -193,7 +193,7 @@ func TestParityIgnore(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	const br = "maintenance/automations/parity-ignore/qits-ci-service/getRun"
-	if *a.Branch != br || *a.RepoID != cliRepo || a.Request == nil || *a.Request != "plam-rr-1" || *a.Reason != "the CLI has no runs view" {
+	if *a.Branch != br || *a.RepoID != cliRepo || a.RepoName == nil || *a.RepoName != "qits-platform-access-monorepo" || a.Request == nil || *a.Request != "plam-rr-1" || *a.Reason != "the CLI has no runs view" {
 		t.Fatalf("%+v", a)
 	}
 	if gh.Head(cliRepo, br) != *a.Commit || gh.Head(cliRepo, "main") != mainBefore {
@@ -213,10 +213,11 @@ func TestParityIgnore(t *testing.T) {
 		t.Fatalf("%+v %v", reqs, err)
 	}
 	again, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "another reason", person)
-	if err != nil || again.Created || *again.Commit != *a.Commit {
+	if err != nil || again.Created || *again.Commit != *a.Commit || again.RepoName == nil || *again.RepoName != *a.RepoName {
 		t.Fatalf("again: %+v %v", again, err)
 	}
-	if e := entryOf(t, s, "getRun"); e.Status.String() != parity.Unmatched || e.Actions.Ignore == nil || *e.Actions.Ignore.Request != "plam-rr-1" {
+	if e := entryOf(t, s, "getRun"); e.Status.String() != parity.Unmatched || e.Actions.Ignore == nil || *e.Actions.Ignore.Request != "plam-rr-1" ||
+		e.Actions.Ignore.RepoName == nil || *e.Actions.Ignore.RepoName != *a.RepoName {
 		t.Fatalf("before the release: %+v", e)
 	}
 
@@ -248,7 +249,7 @@ func TestParityIgnore(t *testing.T) {
 		t.Fatalf("after the release: %+v", e)
 	}
 	// An ignored entry answers its ignore.
-	if got, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "x", person); err != nil || got.Created || got.Commit == nil || *got.Commit != *a.Commit {
+	if got, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "x", person); err != nil || got.Created || got.Commit == nil || *got.Commit != *a.Commit || got.RepoName == nil || *got.RepoName != *a.RepoName {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

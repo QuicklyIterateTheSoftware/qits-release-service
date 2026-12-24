@@ -621,8 +621,9 @@ type ReleaseProjectStepRunDto struct {
 	RequestState string `json:"requestState"`
 	ProjectID    string `json:"projectId"`
 	// That project's slug; null when it is not known.
-	ProjectSlug  *string             `json:"projectSlug"`
-	RepoID       string              `json:"repoId"`
+	ProjectSlug *string `json:"projectSlug"`
+	RepoID      string  `json:"repoId"`
+	// The repository's name as its request has it; empty when it had none at the githost.
 	Repository   string              `json:"repository"`
 	WorktreeID   int64               `json:"worktreeId"`
 	WorktreeKind ReleaseWorktreeKind `json:"worktreeKind"`
@@ -1222,13 +1223,13 @@ type BranchDelivery struct {
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
-	// The repository's name
+	// The repository's name when the step was written; its id when it had none then.
 	Repository string `json:"repository"`
 	// PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE
 	Step string `json:"step"`
 	// The request carrying the branch; null on PUSHED
 	RequestID *string `json:"requestId"`
-	// That request's qualified id
+	// That request's qualified id; null exactly when requestId is
 	QualifiedID *string `json:"qualifiedId"`
 	// The request's fold at the step; null before its first fold
 	FoldSha *string `json:"foldSha"`
@@ -1531,7 +1532,9 @@ type ReleaseRequestReportsDto struct {
 
 // RepositoryParityDto is the document's schema.
 type RepositoryParityDto struct {
-	RepoID        string               `json:"repoId"`
+	RepoID string `json:"repoId"`
+	// The repository's name as the release that wrote the report has it; null when it had none at
+	// the githost.
 	RepoName      *string              `json:"repoName"`
 	Version       string               `json:"version"`
 	Sha           string               `json:"sha"`
@@ -1652,16 +1655,20 @@ func (e *ParityActionDtoState) UnmarshalText(text []byte) (err error) {
 // operation), the maintenance branch and commit it wrote, and the release request that
 // carries it, with its reason. state is pending while the outside call runs.
 type ParityActionDto struct {
-	Kind    ParityActionDtoKind  `json:"kind"`
-	State   ParityActionDtoState `json:"state"`
-	Ticket  *string              `json:"ticket"`
-	RepoID  *string              `json:"repoId"`
-	Branch  *string              `json:"branch"`
-	Commit  *string              `json:"commit"`
-	Request *string              `json:"request"`
-	Reason  *string              `json:"reason"`
-	Actor   string               `json:"actor"`
-	At      time.Time            `json:"at"`
+	Kind   ParityActionDtoKind  `json:"kind"`
+	State  ParityActionDtoState `json:"state"`
+	Ticket *string              `json:"ticket"`
+	RepoID *string              `json:"repoId"`
+	// The name of the repository repoId names, as the request that carries the ignore has it.
+	// Null for add and remove, while the state is pending, and when that repository had no name
+	// at the githost.
+	RepoName *string   `json:"repoName"`
+	Branch   *string   `json:"branch"`
+	Commit   *string   `json:"commit"`
+	Request  *string   `json:"request"`
+	Reason   *string   `json:"reason"`
+	Actor    string    `json:"actor"`
+	At       time.Time `json:"at"`
 }
 
 // ParityTicketRequest is the document's schema.
@@ -1911,21 +1918,25 @@ type ReleaseRequestDto struct {
 	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	// The slug of the repository's project; null for an old request that does not have it.
-	ProjectSlug             *string                       `json:"projectSlug"`
-	RepoID                  string                        `json:"repoId"`
-	RepoName                *string                       `json:"repoName"`
-	BackingBranch           string                        `json:"backingBranch"`
-	Sources                 []ReleaseRequestSourceDto     `json:"sources"`
-	Priority                string                        `json:"priority"`
-	MergedSha               *string                       `json:"mergedSha"`
-	State                   string                        `json:"state"`
-	Detail                  *string                       `json:"detail"`
-	Conflict                *MergeConflictDto             `json:"conflict"`
-	QueuedBehind            *string                       `json:"queuedBehind"`
-	QueuedBehindQualifiedID *string                       `json:"queuedBehindQualifiedId"`
-	QueuedNext              *string                       `json:"queuedNext"`
-	QueuedNextQualifiedID   *string                       `json:"queuedNextQualifiedId"`
-	SupersededBy            string                        `json:"supersededBy,omitempty"`
+	ProjectSlug *string `json:"projectSlug"`
+	RepoID      string  `json:"repoId"`
+	// The repository's name when the request opened; null when it had none at the githost.
+	RepoName      *string                   `json:"repoName"`
+	BackingBranch string                    `json:"backingBranch"`
+	Sources       []ReleaseRequestSourceDto `json:"sources"`
+	Priority      string                    `json:"priority"`
+	MergedSha     *string                   `json:"mergedSha"`
+	State         string                    `json:"state"`
+	Detail        *string                   `json:"detail"`
+	Conflict      *MergeConflictDto         `json:"conflict"`
+	QueuedBehind  *string                   `json:"queuedBehind"`
+	// The qualified id of the request queuedBehind names; null when that is.
+	QueuedBehindQualifiedID *string `json:"queuedBehindQualifiedId"`
+	QueuedNext              *string `json:"queuedNext"`
+	// The qualified id of the request queuedNext names; null when that is.
+	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
+	SupersededBy          string  `json:"supersededBy,omitempty"`
+	// The qualified id of the request supersededBy names; left out when that is.
 	SupersededByQualifiedID string                        `json:"supersededByQualifiedId,omitempty"`
 	FeatureFreeze           FeatureFreezeDto              `json:"featureFreeze"`
 	Participants            []string                      `json:"participants"`
@@ -2342,15 +2353,20 @@ type SigningKeyExportDto struct {
 
 // SubmoduleChangesDto is the document's schema.
 type SubmoduleChangesDto struct {
-	Path         string                `json:"path"`
-	RepositoryID *string               `json:"repositoryId"`
-	Name         *string               `json:"name"`
-	OldSha       *string               `json:"oldSha"`
-	NewSha       *string               `json:"newSha"`
-	Commits      []CommitDto           `json:"commits"`
-	Files        []CommitFileChangeDto `json:"files"`
-	Truncated    bool                  `json:"truncated"`
-	Detail       *string               `json:"detail"`
+	Path         string  `json:"path"`
+	RepositoryID *string `json:"repositoryId"`
+	// The submodule's repository in the request's project, by the name the githost has for it.
+	// Null when the path names no repository of the project; detail then says why.
+	RepositoryName *string `json:"repositoryName"`
+	// The submodule's name as the fold's .gitmodules has it, whether or not the project has such
+	// a repository.
+	Name      *string               `json:"name"`
+	OldSha    *string               `json:"oldSha"`
+	NewSha    *string               `json:"newSha"`
+	Commits   []CommitDto           `json:"commits"`
+	Files     []CommitFileChangeDto `json:"files"`
+	Truncated bool                  `json:"truncated"`
+	Detail    *string               `json:"detail"`
 }
 
 // SubmoduleRefDto is the document's schema.

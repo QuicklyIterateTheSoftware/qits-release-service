@@ -58,6 +58,12 @@ func TestStepAPIs(t *testing.T) {
 	if code != http.StatusOK || len(steps) != 3 || field(steps[0].(map[string]any), "queue", "group") != "WAITING" {
 		t.Fatalf("the project's steps: %d %v", code, body)
 	}
+	// The request by its qualified id in any case, for the step that waits and
+	// for those that ended, as on every other route.
+	code, body = sys.do("GET", "/release/api/projects/qits/steps?request=CI-RR-1", "")
+	if steps, _ := body["steps"].([]any); code != http.StatusOK || len(steps) != 3 {
+		t.Fatalf("the request's steps: %d %v", code, body)
+	}
 	if code, body = sys.do("GET", "/release/api/projects/p1/steps/1", ""); code != http.StatusOK || field(body, "step", "requestQualifiedId") != "ci-rr-1" {
 		t.Fatalf("one step: %d %v", code, body)
 	}

@@ -565,15 +565,18 @@ type FileDiff struct {
 // the submodule's own commits and files. Detail says where the githost's
 // chain stopped, if it did.
 type Submodule struct {
-	Path         string       `json:"path"`
-	RepositoryID *string      `json:"repositoryId"`
-	Name         *string      `json:"name"`
-	OldSha       *string      `json:"oldSha"`
-	NewSha       *string      `json:"newSha"`
-	Commits      []Commit     `json:"commits"`
-	Files        []FileChange `json:"files"`
-	Truncated    bool         `json:"truncated"`
-	Detail       *string      `json:"detail"`
+	Path         string  `json:"path"`
+	RepositoryID *string `json:"repositoryId"`
+	// RepositoryName is the name of the submodule's repository, Name what
+	// .gitmodules calls the submodule.
+	RepositoryName *string      `json:"repositoryName"`
+	Name           *string      `json:"name"`
+	OldSha         *string      `json:"oldSha"`
+	NewSha         *string      `json:"newSha"`
+	Commits        []Commit     `json:"commits"`
+	Files          []FileChange `json:"files"`
+	Truncated      bool         `json:"truncated"`
+	Detail         *string      `json:"detail"`
 }
 
 // Log reads the commits of base..tip; base is a commit. ErrNoSuchRev when

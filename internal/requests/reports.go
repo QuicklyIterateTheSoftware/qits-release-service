@@ -250,12 +250,13 @@ func (s *Service) projectParity(ctx context.Context, project string) ([]reposito
 		if err != nil {
 			return out, "", err
 		}
-		for _, a := range done {
+		for _, d := range done {
+			a := d.ReleaseParityAction
 			k := refKey(a.Provider, a.OperationID, a.MadeBy)
 			if actions[k] == nil {
 				actions[k] = &apigen.ParityActionsDto{Add: nil, Remove: nil, Ignore: nil}
 			}
-			setAction(actions[k], a)
+			setAction(actions[k], a, d.RepoName)
 		}
 	}
 	for i, row := range rows {

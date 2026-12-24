@@ -76,14 +76,29 @@ type ParityAction struct {
 	Created bool
 }
 
-func actionOf(row store.ReleaseParityAction) ParityAction {
+// actionOf is row as the API answers it; repoName is the name of the
+// repository an ignore changed, nil when there is none.
+func actionOf(row store.ReleaseParityAction, repoName *string) ParityAction {
 	return ParityAction{ParityActionDto: apigen.ParityActionDto{Kind: enum.Of(apigen.ParseParityActionDtoKind, row.Kind),
-		State: enum.Of(apigen.ParseParityActionDtoState, row.State), Ticket: row.Ticket, RepoID: row.RepoID, Branch: row.Branch, Commit: row.CommitSha,
+		State: enum.Of(apigen.ParseParityActionDtoState, row.State), Ticket: row.Ticket, RepoID: row.RepoID, RepoName: repoName, Branch: row.Branch, Commit: row.CommitSha,
 		Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}}
 }
 
-func setAction(a *apigen.ParityActionsDto, row store.ReleaseParityAction) {
-	v := actionOf(row).ParityActionDto
+// earlierAction is an action that was done before: the name of its
+// repository is its request's.
+func (s *Service) earlierAction(ctx context.Context, row store.ReleaseParityAction) (ParityAction, error) {
+	if row.RequestID == nil {
+		return actionOf(row, nil), nil
+	}
+	r, err := s.queries().GetRequest(ctx, *row.RequestID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return ParityAction{}, err
+	}
+	return actionOf(row, r.RepoName), nil
+}
+
+func setAction(a *apigen.ParityActionsDto, row store.ReleaseParityAction, repoName *string) {
+	v := actionOf(row, repoName).ParityActionDto
 	switch row.Kind {
 	case ParityAdd:
 		a.Add = &v
@@ -205,8 +220,11 @@ func (s *Service) FileParityTicket(ctx context.Context, project string, ref Pari
 	claim := store.ClaimParityActionParams{ProjectID: projectID, Provider: e.Provider, OperationID: e.OperationID, MadeBy: e.MadeBy,
 		Kind: kind, Actor: c.name(), At: now()}
 	row, claimed, err := s.claimParity(ctx, claim)
-	if err != nil || !claimed {
-		return actionOf(row), err
+	if err != nil {
+		return ParityAction{}, err
+	}
+	if !claimed {
+		return s.earlierAction(ctx, row)
 	}
 	id, err := s.Work.CreateTicket(ctx, parityTicket(projectID, kind, e.Entry, rp, c.name()))
 	if err != nil {
@@ -218,7 +236,7 @@ func (s *Service) FileParityTicket(ctx context.Context, project string, ref Pari
 	if err != nil {
 		return ParityAction{}, fmt.Errorf("ticket %s was filed, but not recorded: %w", id, err)
 	}
-	a := actionOf(row)
+	a := actionOf(row, nil)
 	a.Created = true
 	return a, nil
 }
@@ -279,13 +297,16 @@ func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref Par
 		row, err := s.queries().GetParityAction(ctx, store.GetParityActionParams{ProjectID: projectID, Provider: e.Provider,
 			OperationID: e.OperationID, MadeBy: e.MadeBy, Kind: ParityIgnore})
 		if err == nil {
-			return actionOf(row), nil
+			return s.earlierAction(ctx, row)
 		}
 		return ParityAction{}, refuse(http.StatusConflict, "%s already excludes %s %s: %s", e.LackedBy, e.Provider, e.OperationID, e.Reason)
 	}
 	row, claimed, err := s.claimParity(ctx, claim)
-	if err != nil || !claimed {
-		return actionOf(row), err
+	if err != nil {
+		return ParityAction{}, err
+	}
+	if !claimed {
+		return s.earlierAction(ctx, row)
 	}
 	done, err := s.ignore(ctx, projectID, e.Entry, reason, c.name())
 	if err != nil {
@@ -298,7 +319,7 @@ func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref Par
 	if err != nil {
 		return ParityAction{}, fmt.Errorf("the exclusion is on %s in %s, but not recorded: %w", done.request, done.branch, err)
 	}
-	a := actionOf(row)
+	a := actionOf(row, done.repoName)
 	a.Created = true
 	return a, nil
 }
@@ -306,6 +327,7 @@ func (s *Service) IgnoreParityEntry(ctx context.Context, project string, ref Par
 // ignored is what an ignore wrote.
 type ignored struct {
 	repoID, branch, commit, requestID, request string
+	repoName                                   *string
 }
 
 // ignore commits the exclusion and opens the request.
@@ -354,7 +376,7 @@ func (s *Service) ignore(ctx context.Context, projectID string, e parity.Entry, 
 	if err != nil {
 		return ignored{}, err
 	}
-	return ignored{repoID: repo.ID, branch: branch, commit: commit, requestID: a.Request.ID, request: a.Request.QualifiedID}, nil
+	return ignored{repoID: repo.ID, repoName: repo.Name, branch: branch, commit: commit, requestID: a.Request.ID, request: a.Request.QualifiedID}, nil
 }
 
 // ignoreCommit writes the exclusion on branch, a new ref on main's head;

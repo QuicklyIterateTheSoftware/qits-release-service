@@ -30,4 +30,8 @@ where project_id = @project_id and provider = @provider and operation_id = @oper
 returning *;
 
 -- name: ListParityActions :many
-select * from release_parity_action where project_id = @project_id order by provider, operation_id, made_by, kind;
+-- The project's actions, with the name of the repository an ignore changed:
+-- its request has it.
+select sqlc.embed(a), r.repo_name
+from release_parity_action a left join release_request r on r.id = a.request_id
+where a.project_id = @project_id order by a.provider, a.operation_id, a.made_by, a.kind;
