@@ -4,8 +4,10 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -45,30 +47,10 @@ const (
 // flat and always non-null so pacts bind its fields on every request of a
 // list. Once the attempt ended, ElapsedSeconds and ActiveStartedAt are null
 // and Steps is empty.
-type TimingView struct {
-	// ElapsedSeconds is the accumulated active work time in whole seconds
-	// before ActiveStartedAt (when running), or the total active work time
-	// so far (when paused in a queue or approval wait); null once ended.
-	ElapsedSeconds *int64 `json:"elapsedSeconds"`
-	// ActiveStartedAt is when the current uninterrupted active work segment
-	// began (RFC 3339 instant); null once ended or while paused in a queue
-	// wait, approval wait, queued behind another request, or on deploy hold.
-	ActiveStartedAt *string `json:"activeStartedAt"`
-	// Steps are the started steps of the current attempt, in execution
-	// order: completed steps carry DurationSeconds, and a currently running
-	// step carries StartedAt. Empty once ended or before any step started.
-	Steps []StepTimingView `json:"steps"`
-}
+type TimingView = apigen.ReleaseTimingDto
 
 // StepTimingView is one step run's timing in the current attempt (qits-4160).
-type StepTimingView struct {
-	StepRunID       int64   `json:"stepRunId"`
-	Phase           string  `json:"phase"`
-	Step            string  `json:"step"`
-	State           string  `json:"state"`
-	DurationSeconds *int64  `json:"durationSeconds"`
-	StartedAt       *string `json:"startedAt"`
-}
+type StepTimingView = apigen.ReleaseStepTimingDto
 
 // span is a closed time interval from From until To.
 type span struct{ From, To time.Time }
@@ -320,13 +302,13 @@ func releaseFailedAt(v View) (time.Time, bool) {
 			}
 		}
 	}
-	return parsed(&v.Release.UpdatedAt), true
+	return parsed(v.Release.UpdatedAt), true
 }
 
 // releaseSeconds is v's release time in seconds (releaseTiming), from v's
 // own fields and f; nil while its latest attempt runs.
 func releaseSeconds(v View, f timingFacts) *int64 {
-	start := attemptStart(parsed(&v.AttemptStartedAt), v.ID, f)
+	start := attemptStart(parsed(v.AttemptStartedAt), v.ID, f)
 	var finish time.Time
 	if v.State == Released || v.State == Finalized {
 		finish = parsed(v.MergedToMainAt)
@@ -348,7 +330,7 @@ func releaseSeconds(v View, f timingFacts) *int64 {
 		Busy:   resolveSpans(f.busy[v.ID], finish),
 	}
 	if v.ApprovalRequired && v.ApprovedAt != nil && v.BuildVerdict != nil {
-		ready, approved := parsed(&v.BuildVerdict.UpdatedAt), parsed(v.ApprovedAt)
+		ready, approved := parsed(v.BuildVerdict.UpdatedAt), parsed(v.ApprovedAt)
 		if !ready.IsZero() && !approved.IsZero() {
 			t.Person = &span{ready, approved}
 		}
@@ -416,7 +398,7 @@ func deployHoldPauseStart(v View, attemptStart, evalNow time.Time, steps []store
 		pauseAt = t
 	}
 	if pauseAt.IsZero() {
-		pauseAt = parsed(&v.Release.UpdatedAt)
+		pauseAt = parsed(v.Release.UpdatedAt)
 	}
 	if pauseAt.IsZero() || pauseAt.Before(attemptStart) {
 		pauseAt = attemptStart
@@ -431,13 +413,13 @@ func deployHoldPauseStart(v View, attemptStart, evalNow time.Time, steps []store
 // duration calculation (qits-4160). Returns an empty TimingView (null fields,
 // empty steps) once the attempt ended or stopped.
 func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
-	empty := TimingView{Steps: []StepTimingView{}}
+	empty := TimingView{Steps: []StepTimingView{}, ElapsedSeconds: nil, ActiveStartedAt: nil}
 	if v.ReleaseSeconds != nil {
 		return empty
 	}
 	if v.State == Queued {
 		zero := int64(0)
-		return TimingView{ElapsedSeconds: &zero, Steps: []StepTimingView{}}
+		return TimingView{ElapsedSeconds: &zero, Steps: []StepTimingView{}, ActiveStartedAt: nil}
 	}
 	if !inProgressState(v.State) {
 		return empty
@@ -445,7 +427,7 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 	if _, failed := releaseFailedAt(v); failed {
 		return empty
 	}
-	start := attemptStart(parsed(&v.AttemptStartedAt), v.ID, f)
+	start := attemptStart(parsed(v.AttemptStartedAt), v.ID, f)
 	if start.IsZero() {
 		return empty
 	}
@@ -460,7 +442,7 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 
 	waitingApproval := false
 	if v.ApprovalRequired && v.BuildVerdict != nil {
-		ready := parsed(&v.BuildVerdict.UpdatedAt)
+		ready := parsed(v.BuildVerdict.UpdatedAt)
 		if v.ApprovedAt != nil {
 			approved := parsed(v.ApprovedAt)
 			if !ready.IsZero() && !approved.IsZero() {
@@ -481,12 +463,12 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 	excluded := merged(left)
 	pausedNow := waitingApproval || waitingHold || openWaitCovers(f.queued[v.ID], f.busy[v.ID], evalNow)
 
-	out := TimingView{Steps: []StepTimingView{}}
+	out := TimingView{Steps: []StepTimingView{}, ElapsedSeconds: nil, ActiveStartedAt: nil}
 	if evalNow.Equal(start) {
 		zero := int64(0)
 		out.ElapsedSeconds = &zero
 		if !pausedNow {
-			out.ActiveStartedAt = ptr(events.Instant(start))
+			out.ActiveStartedAt = events.Raw(start)
 		}
 	} else {
 		active := subtract([]span{window}, excluded)
@@ -498,7 +480,7 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 			last := active[len(active)-1]
 			sec := roundSeconds(total(active[:len(active)-1]))
 			out.ElapsedSeconds = &sec
-			out.ActiveStartedAt = ptr(events.Instant(last.From))
+			out.ActiveStartedAt = events.Raw(last.From)
 		}
 	}
 
@@ -526,22 +508,24 @@ func liveTiming(v View, f timingFacts, clock time.Time) TimingView {
 				Step:            s.Step,
 				State:           s.State,
 				DurationSeconds: &dur,
+				StartedAt:       nil,
 			})
 		} else if isLiveRunningStep(s.State) {
 			from := *since
 			if from.Before(start) {
 				from = start
 			}
-			var startedAt *string
+			var startedAt apigen.Instant
 			if !paused {
-				startedAt = ptr(events.Instant(from))
+				startedAt = events.Raw(from)
 			}
 			out.Steps = append(out.Steps, StepTimingView{
-				StepRunID: s.ID,
-				Phase:     s.Phase,
-				Step:      s.Step,
-				State:     s.State,
-				StartedAt: startedAt,
+				StepRunID:       s.ID,
+				Phase:           s.Phase,
+				Step:            s.Step,
+				State:           s.State,
+				StartedAt:       startedAt,
+				DurationSeconds: nil,
 			})
 		}
 	}
@@ -602,11 +586,11 @@ func percentileSeconds(samples []int64, p float64) *int64 {
 
 // parsed reads an instant of a view; zero for none or one that does not
 // parse.
-func parsed(instant *string) time.Time {
+func parsed(instant apigen.Instant) time.Time {
 	if instant == nil {
 		return time.Time{}
 	}
-	at, err := time.Parse(time.RFC3339Nano, *instant)
+	at, err := time.Parse(time.RFC3339Nano, strings.Trim(string(instant), `"`))
 	if err != nil {
 		return time.Time{}
 	}

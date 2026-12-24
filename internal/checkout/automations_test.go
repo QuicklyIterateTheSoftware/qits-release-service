@@ -159,7 +159,7 @@ func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
 	}
 	f.until("build cli-tapes asks for an IMAGE_BUILD lease", func() bool {
 		for _, st := range f.steps(r.ID) {
-			if st.Step == automations.BuildStep("cli-tapes") && st.State == checkout.StepLeased {
+			if st.Step == automations.BuildStep("cli-tapes") && st.State.String() == checkout.StepLeased {
 				return true
 			}
 		}
@@ -190,7 +190,7 @@ func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
 		t.Fatalf("unexpected outcome: %+v", o)
 	}
 	rs := f.step(r.ID, checkout.KindAutomation, automations.RunStep("cli-tapes"))
-	if rs.State != checkout.StepSucceeded {
+	if rs.State.String() != checkout.StepSucceeded {
 		t.Fatalf("run cli-tapes: %+v", rs)
 	}
 }
@@ -212,7 +212,7 @@ func TestUnrecognizedBuildkitAutomationIsOwed(t *testing.T) {
 		t.Fatalf("%+v", o.Failure)
 	}
 	s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("custom-buildkit"))
-	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+	if s.State.String() != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -233,7 +233,7 @@ func TestAnotherKindIsNotOwed(t *testing.T) {
 	if o.Failure == nil || o.Failure.Reason != "" || o.Failure.ExitCode == nil || *o.Failure.ExitCode != 3 {
 		t.Fatalf("%+v", o.Failure)
 	}
-	if s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("entity-exposure")); s.State != checkout.StepFailed {
+	if s := f.step(r.ID, checkout.KindAutomation, automations.RunStep("entity-exposure")); s.State.String() != checkout.StepFailed {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -307,7 +307,7 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 	}
 	f.pass()
 	for _, wt := range f.view(r.ID).Worktrees {
-		if strings.Contains(wt.Path, "/auto/cli-tapes-") && (wt.State != checkout.Failed || !strings.Contains(detail(wt.Detail), "QITS_RELEASE_TOOLS_IMAGE")) {
+		if strings.Contains(wt.Path, "/auto/cli-tapes-") && (wt.State.String() != checkout.Failed || !strings.Contains(detail(wt.Detail), "QITS_RELEASE_TOOLS_IMAGE")) {
 			t.Fatalf("%+v", wt)
 		}
 	}
@@ -335,7 +335,7 @@ func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 		var names []string
 		wantPath := dsl.AutomationWorktree(kind)
 		for _, wt := range f.view(r.ID).Worktrees {
-			if wt.Kind == checkout.KindAutomation && wt.Path == wantPath {
+			if wt.Kind.String() == checkout.KindAutomation && wt.Path == wantPath {
 				for _, s := range f.steps(r.ID) {
 					if s.WorktreeID == wt.ID {
 						names = append(names, s.Phase+"/"+s.Step)

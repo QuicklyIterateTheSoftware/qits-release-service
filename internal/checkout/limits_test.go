@@ -71,7 +71,7 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 	next := f.step(r.ID, checkout.KindFold, "check lockfile origins")
 	f.sys.endErr = system.Unreachable("endLease")
 	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.endCount(*next.LeaseID) != 0 {
@@ -113,7 +113,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f.sys.endErr = nil
 	f.sys.set(*dep.LeaseID, system.Exited, code(0), false)
 	f.pass()
-	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepSuperseded {
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != checkout.StepSuperseded {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
@@ -134,21 +134,21 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 		t.Fatalf("the live step's lease was not ended: %v", f.sys.ended)
 	}
 	for _, s := range f.steps(r.ID) {
-		if s.LeaseID != nil && s.State == checkout.StepEnding {
+		if s.LeaseID != nil && s.State.String() == checkout.StepEnding {
 			f.sys.set(*s.LeaseID, system.Ended, nil, false)
 		}
 	}
 	f.pass()
 	f.s.Now = func() time.Time { return time.Now().UTC().Add(time.Hour) }
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "end the request's leases") {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "end the request's leases") {
 		t.Fatalf("the volume went with a lease on it: %+v", v)
 	}
 	f.sys.listErr = nil
 	f.sys.endErr = system.Unreachable("endLease")
 	f.s.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing {
 		t.Fatalf("the volume went with a lease on it: %+v", v)
 	}
 	f.sys.endErr = nil
@@ -157,7 +157,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	if f.sys.ended["left-1"] == "" {
 		t.Fatalf("the lease left on the volume was not ended: %v", f.sys.ended)
 	}
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -173,7 +173,7 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
 	done := f.step(r.ID, checkout.KindFold, "checkout")
 	live := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if live.LeaseID == nil || live.State != checkout.StepLeased {
+	if live.LeaseID == nil || live.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", live)
 	}
 	f.sys.set(*live.LeaseID, system.Running, nil, false)
@@ -214,7 +214,7 @@ func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
 			t.Fatalf("the sweep ended %s", id)
 		}
 	}
-	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State != checkout.StepRunning {
+	if s := f.step(r.ID, checkout.KindFold, "check lockfile origins"); s.State.String() != checkout.StepRunning {
 		t.Fatalf("%+v", s)
 	}
 	// One whose end fails is ended on a later pass.
@@ -241,7 +241,7 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 	// QUEUED past the start limit: no limit, while its token lasts.
 	c.add(20 * time.Minute)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased || s.Attempt != 1 || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("a queued lease was timed out: %+v", s)
 	}
 	for attempt := 1; attempt <= checkout.MaxStartRetries+1; attempt++ {
@@ -265,7 +265,7 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 		f.pass()
 	}
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
 		f.failure(s.ID) != checkout.FailNotStarted || len(f.sys.leaseList()) != 3 {
 		t.Fatalf("%+v %s", s, f.failure(s.ID))
 	}
@@ -293,7 +293,7 @@ func TestAStartRetryIsNotALostAttempt(t *testing.T) {
 	}
 	f.sys.set(*s.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 1 times") {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 1 times") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -314,13 +314,13 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	c.add(950 * time.Second)
 	f.restart()
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepRunning {
 		t.Fatalf("%+v", s)
 	}
 	c.add(20 * time.Second)
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 900 s") ||
 		!strings.Contains(detail(s.Detail), "still cloning") ||
 		f.failure(s.ID) != checkout.FailTimeout {
 		t.Fatalf("%+v", s)
@@ -328,7 +328,7 @@ func TestAStepThatRunsTooLong(t *testing.T) {
 	if f.sys.endCount(*s.LeaseID) != 1 {
 		t.Fatalf("its lease was not ended: %v", f.sys.ended)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -351,12 +351,12 @@ func TestARunLimitFromBeforeItWasStored(t *testing.T) {
 	f.gh.setDown(true)
 	c.add(2 * time.Hour)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepRunning {
 		t.Fatalf("%+v", s)
 	}
 	f.gh.setDown(false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "limit of 900 s") {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "limit of 900 s") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -447,13 +447,13 @@ func TestALeaseQueuedPastItsTokenIsAskedAgain(t *testing.T) {
 	}
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.Attempt != 2 || s.State != checkout.StepLeased || len(f.creds.asked) != 2 {
+	if s.Attempt != 2 || s.State.String() != checkout.StepLeased || len(f.creds.asked) != 2 {
 		t.Fatalf("%+v %d tokens", s, len(f.creds.asked))
 	}
 	// One lost lease still runs again as often as MaxAttempts says.
 	f.sys.set(*s.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.State != checkout.StepFailed || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.State.String() != checkout.StepFailed || !strings.Contains(detail(got.Detail), "lost the step 1 times") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -479,7 +479,7 @@ func TestAGrantedLeaseNeedsTokenLifeForItsRun(t *testing.T) {
 	f.pass()
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.pass()
-	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
+	if got := f.step(r.ID, checkout.KindFold, "checkout"); got.Attempt != 2 || got.State.String() != checkout.StepRunning || f.sys.endCount(*s.LeaseID) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -497,7 +497,7 @@ func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
 	f.sys.logs[*s.LeaseID] = "fetching\nfatal: the end\n"
 	f.sys.logErr = system.Unreachable("read the step log")
 	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State == checkout.StepFailed ||
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() == checkout.StepFailed ||
 		!strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -510,7 +510,7 @@ func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
 	f.sys.logErr = nil
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "fatal: the end") || *s.ExitCode != 1 {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "fatal: the end") || *s.ExitCode != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if f.sys.ended[*s.LeaseID] != checkout.ReasonExited || f.sys.endCount(*s.LeaseID) != 1 {
@@ -537,7 +537,7 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 	c.add(70 * time.Second)
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
 		!strings.Contains(detail(s.Detail), "its lease was ended all the same") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -557,7 +557,7 @@ func TestASucceededStepsUnreadLogHoldsNothing(t *testing.T) {
 	s := f.step(r.ID, checkout.KindFold, "checkout")
 	f.sys.logErr = system.Unreachable("read the step log")
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	if f.sys.endCount(*s.LeaseID) != 1 {

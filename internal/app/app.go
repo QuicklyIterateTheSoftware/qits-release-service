@@ -43,24 +43,12 @@ type Deps struct {
 	Auth   Guard
 	Bus    Bus
 	Log    *slog.Logger
-	// Requests runs the release requests. Without it every route answers
-	// 501, as the OpenAPI check needs nothing more.
+	// Requests runs the release requests.
 	Requests *requests.Service
 	// Checkout reads the requests' standing checkouts.
 	Checkout *checkout.Service
-	// SigningKeys keeps the Android signing key (qits-4180). Without it
-	// its doors answer 501.
+	// SigningKeys keeps the Android signing key (qits-4180).
 	SigningKeys *signingkeys.Service
-}
-
-// Problem is the error body, the Java services' ApiError: a message, and a
-// code where the refusal has a name.
-type Problem struct {
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
-	// Error is the code of a coded refusal, as the Java services' ApiError
-	// names it ({"message", "error"}).
-	Error string `json:"error,omitempty"`
 }
 
 // JSON writes v as a JSON response with status.

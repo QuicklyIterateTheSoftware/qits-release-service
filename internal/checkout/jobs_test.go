@@ -121,7 +121,7 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		t.Fatalf("jobs\n got %v\nwant %v", got, want)
 	}
 	attempts := pipes[0].Attempts()
-	if len(attempts) != 9 || attempts[0].WorktreeKind != checkout.KindRelease || attempts[8].WorktreeKind != checkout.KindFold ||
+	if len(attempts) != 9 || attempts[0].WorktreeKind.String() != checkout.KindRelease || attempts[8].WorktreeKind.String() != checkout.KindFold ||
 		attempts[8].ID != pipes[0].Jobs[0].ID || len(attempts[8].Jobs) != 2 || attempts[0].Sha != strings.Repeat("c", 40) {
 		t.Fatalf("attempts: %+v", attempts)
 	}
@@ -138,7 +138,7 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 		pipes[1].FoldSha != fold1 || len(pipes[1].Jobs) != 18 {
 		t.Fatalf("pipelines: %+v", pipes)
 	}
-	if j := pipes[0].Jobs[2]; j.Kind != checkout.KindSource || j.Position != 3 || j.Generation != 2 {
+	if j := pipes[0].Jobs[2]; j.Kind.String() != checkout.KindSource || j.Position != 3 || j.Generation != 2 {
 		t.Fatalf("the source's job under the new fold: %+v", j)
 	}
 }
@@ -169,7 +169,7 @@ func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 	if len(failed) != 1 {
 		t.Fatalf("attempts: %+v", failed)
 	}
-	if a := failed[0]; a.ID == 0 || a.WorktreeID != w.ID || a.WorktreeKind != checkout.KindFold || a.WorktreeName != w.Name || a.WorktreeLabel != w.Name ||
+	if a := failed[0]; a.ID == 0 || a.WorktreeID != w.ID || a.WorktreeKind.String() != checkout.KindFold || a.WorktreeName != w.Name || a.WorktreeLabel != w.Name ||
 		a.Generation != 2 || a.Sha != bad || a.CreatedAt.IsZero() {
 		t.Fatalf("attempt: %+v", a)
 	}
@@ -180,8 +180,8 @@ func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 	// Among moves with jobs it stands where it was planned: the fold's
 	// worktree is planned first, then the source's.
 	attempts := pipes[1].Attempts()
-	if len(attempts) != 2 || attempts[0].WorktreeKind != checkout.KindSource || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
-		attempts[1].WorktreeKind != checkout.KindFold || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
+	if len(attempts) != 2 || attempts[0].WorktreeKind.String() != checkout.KindSource || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
+		attempts[1].WorktreeKind.String() != checkout.KindFold || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
 		t.Fatalf("attempts: %+v", attempts)
 	}
 	// The pipeline's own answer names jobs alone.

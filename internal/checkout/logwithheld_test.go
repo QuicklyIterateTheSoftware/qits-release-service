@@ -23,7 +23,7 @@ func (f *fixture) allPages(id string, stepRun int64, after string) (string, int)
 	var all strings.Builder
 	for n := 1; n < 20; n++ {
 		p, err := f.s.StepLog(f.ctx, id, stepRun, after)
-		if err != nil || p.Source != "STORED" || p.Cut {
+		if err != nil || p.Source.String() != "STORED" || p.Cut {
 			f.t.Fatalf("page %d after %q: %s cut %v: %v", n, after, p.Source, p.Cut, err)
 		}
 		all.WriteString(p.Text)
@@ -111,11 +111,11 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 		}
 	}
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, "EXEC_LOG_WITHHELD") {
+	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, "EXEC_LOG_WITHHELD") {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -129,7 +129,7 @@ func TestAWithheldLogNeverStored(t *testing.T) {
 	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: ""}}}
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	f.sys.logErr = errWithheld
-	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || p.Text != "" {
+	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "" {
 		t.Fatalf("a step that wrote nothing: %+v %v", p, err)
 	}
 	if _, err := f.s.DB.Exec(f.ctx, `delete from release_step_log where step_run_id = $1`, s.ID); err != nil {
@@ -162,7 +162,7 @@ func TestAStepThatEndsWhileItsWithheldLogIsRead(t *testing.T) {
 		f.s.System = sys
 		f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	}}
-	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || p.Text != "done\n" {
+	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "done\n" {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

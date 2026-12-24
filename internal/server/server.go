@@ -3,7 +3,7 @@
 package server
 
 import (
-	"maps"
+	"log/slog"
 	"net/http"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -15,15 +15,15 @@ import (
 )
 
 // New builds the whole handler.
-func New(d *app.Deps, probes *health.Registry, tables ...api.Table) http.Handler {
+func New(d *app.Deps, probes *health.Registry) http.Handler {
 	mux := http.NewServeMux()
-	Register(mux, d, probes, tables...)
+	Register(mux, d, probes)
 	return httpx.Middleware(mux)
 }
 
 // Register registers every route of the service on mux: health and the
-// OpenAPI document under /release/q, and the route tables.
-func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.Table) {
+// OpenAPI document under /release/q, and the operations of docs/openapi.yml.
+func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 	q := http.NewServeMux()
 	probes.Register(q)
 	q.Handle("GET /q/openapi", apidocs.Handler(docs.OpenAPI))
@@ -33,34 +33,9 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/release/q/", http.StripPrefix("/release", q))
-	var handlers map[string]http.Handler
-	if d.Requests != nil {
-		handlers = api.Handlers(d.Requests, d.Checkout, d.Log)
+	log := d.Log
+	if log == nil {
+		log = slog.Default()
 	}
-	if d.SigningKeys != nil {
-		if handlers == nil {
-			handlers = map[string]http.Handler{}
-		}
-		maps.Copy(handlers, api.SigningKeyHandlers(d.SigningKeys, d.Log))
-	}
-	api.Register(mux, desks{d.Auth, d}, handlers, tables...)
-}
-
-// desks is the guard that also tells, behind the role check, which project is
-// the platform's own, so that its delivery desk is known (qits-5058).
-type desks struct {
-	app.Guard
-	d *app.Deps
-}
-
-func (g desks) Middleware(roles ...string) func(http.Handler) http.Handler {
-	checked := g.Guard.Middleware(roles...)
-	return func(next http.Handler) http.Handler {
-		return checked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if g.d.Requests != nil {
-				r = r.WithContext(g.d.Requests.WithPlatformProject(r.Context()))
-			}
-			next.ServeHTTP(w, r)
-		}))
-	}
+	api.Register(mux, d.Auth, api.API{Requests: d.Requests, Checkout: d.Checkout, Keys: d.SigningKeys, Log: log})
 }

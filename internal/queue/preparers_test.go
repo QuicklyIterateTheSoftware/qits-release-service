@@ -83,17 +83,17 @@ func TestPreparers(t *testing.T) {
 	if ids := commandIDs(busy.Commands); !slices.Equal(ids, []int64{8, 7, 6}) {
 		t.Errorf("the busy preparer's commands %v", ids)
 	}
-	if c := busy.Commands[0]; c.State != "RUNNING" || c.ProjectSlug == nil || *c.ProjectSlug != "q-slug" || c.Repository != "app-two" || c.RequestQualifiedID != "x-rr-1" ||
-		c.Phase != "build" || c.Step != "earlier start" || c.StartedAt == nil || !c.StartedAt.Equal(at(200)) || c.FinishedAt != nil || *c.MemoryMB != 320 {
+	if c := busy.Commands[0]; c.State.String() != "RUNNING" || c.ProjectSlug == nil || *c.ProjectSlug != "q-slug" || c.Repository != "app-two" || c.RequestQualifiedID != "x-rr-1" ||
+		c.Phase != "build" || c.Step != "earlier start" || c.StartedAt == nil || !c.StartedAt.Equal(at(200)) || c.FinishedAt != nil || *c.MemoryMb != 320 {
 		t.Errorf("a running command %+v", c)
 	}
-	if c := busy.Commands[2]; c.State != "WAITING" || c.StartedAt != nil || c.Detail == nil || !strings.Contains(*c.Detail, "waits for its turn") {
+	if c := busy.Commands[2]; c.State.String() != "WAITING" || c.StartedAt != nil || c.Detail == nil || !strings.Contains(*c.Detail, "waits for its turn") {
 		t.Errorf("a waiting command %+v", c)
 	}
-	if l := busy.LastCommand; l == nil || l.StepID != 2 || l.State != "FAILED" || l.FinishedAt == nil || !l.FinishedAt.Equal(at(90)) || *l.Detail != "It exited with 1." {
+	if l := busy.LastCommand; l == nil || l.StepID != 2 || l.State.String() != "FAILED" || l.FinishedAt == nil || !l.FinishedAt.Equal(at(90)) || *l.Detail != "It exited with 1." {
 		t.Errorf("the busy preparer's last command %+v", l)
 	}
-	if *busy.TargetName != "workstation" || busy.State != "RUNNING" || busy.MemoryHeldMB != 640 || busy.MemoryAskedMB != 960 || *busy.MemoryLimitMB != 640 || busy.Detail != nil {
+	if *busy.TargetName != "workstation" || busy.State != "RUNNING" || busy.MemoryHeldMb != 640 || busy.MemoryAskedMb != 960 || *busy.MemoryLimitMb != 640 || busy.Detail != nil {
 		t.Errorf("the busy preparer %+v", busy)
 	}
 	// The one that goes shows nothing of its successor's.

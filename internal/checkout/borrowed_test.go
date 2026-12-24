@@ -61,7 +61,7 @@ func TestAContainerThatLacksTheBorrowedObjectsIsMadeAgain(t *testing.T) {
 	f, id, made := lackingBorrowed(t, mount, func(node string, n int) bool { return n == 1 })
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	fetch := f.step(id, checkout.KindFold, "fetch")
-	if fetch.State != checkout.StepSucceeded || fetch.Attempt != 2 || made("target-2") != 2 || made("target-3") != 0 {
+	if fetch.State.String() != checkout.StepSucceeded || fetch.Attempt != 2 || made("target-2") != 2 || made("target-3") != 0 {
 		t.Fatalf("fetch %+v; containers on ws-proof %d, elsewhere %d", fetch, made("target-2"), made("target-3"))
 	}
 	if v := f.view(id).Volume; *v.TargetName != "target-2" {
@@ -78,7 +78,7 @@ func TestARequestWhoseNewContainerLacksTheBorrowedObjectsTooMoves(t *testing.T) 
 	if *v.TargetName != "target-3" || made("target-2") != 2 || made("target-3") == 0 {
 		t.Fatalf("%+v; containers on ws-proof %d, elsewhere %d", v, made("target-2"), made("target-3"))
 	}
-	if fetch := f.step(id, checkout.KindFold, "fetch"); fetch.State != checkout.StepSucceeded {
+	if fetch := f.step(id, checkout.KindFold, "fetch"); fetch.State.String() != checkout.StepSucceeded {
 		t.Fatalf("fetch %+v", fetch)
 	}
 	f.sys.mu.Lock()
@@ -93,9 +93,9 @@ func TestARequestWhoseNewContainerLacksTheBorrowedObjectsTooMoves(t *testing.T) 
 // over the move.
 func TestAStepWhoseContainersNeverSeeTheBorrowedObjectsFails(t *testing.T) {
 	f, id, made := lackingBorrowed(t, mount, func(string, int) bool { return true })
-	f.until("the fold fails", func() bool { return f.worktree(id, checkout.KindFold).State == checkout.Failed })
+	f.until("the fold fails", func() bool { return f.worktree(id, checkout.KindFold).State.String() == checkout.Failed })
 	fetch := f.step(id, checkout.KindFold, "fetch")
-	if fetch.State != checkout.StepFailed || !strings.Contains(detail(fetch.Detail), mount) || !strings.Contains(detail(fetch.Detail), "ran again 2 times") {
+	if fetch.State.String() != checkout.StepFailed || !strings.Contains(detail(fetch.Detail), mount) || !strings.Contains(detail(fetch.Detail), "ran again 2 times") {
 		t.Fatalf("fetch %+v %s", fetch, detail(fetch.Detail))
 	}
 	if made("target-2") != 2 || made("target-3") != 1 {
@@ -116,9 +116,9 @@ func TestAStepWhoseContainersNeverSeeTheBorrowedObjectsFails(t *testing.T) {
 // container.
 func TestAPathOutsideTheNodeMirrorIsNoMissingMount(t *testing.T) {
 	f, id, made := lackingBorrowed(t, "/elsewhere/r.git/objects", func(string, int) bool { return true })
-	f.until("the fold fails", func() bool { return f.worktree(id, checkout.KindFold).State == checkout.Failed })
+	f.until("the fold fails", func() bool { return f.worktree(id, checkout.KindFold).State.String() == checkout.Failed })
 	fetch := f.step(id, checkout.KindFold, "fetch")
-	if fetch.State != checkout.StepFailed || fetch.Attempt != 1 || !strings.Contains(detail(fetch.Detail), "exited with 76") || made("target-2") != 1 {
+	if fetch.State.String() != checkout.StepFailed || fetch.Attempt != 1 || !strings.Contains(detail(fetch.Detail), "exited with 76") || made("target-2") != 1 {
 		t.Fatalf("fetch %+v %s; containers %d", fetch, detail(fetch.Detail), made("target-2"))
 	}
 }

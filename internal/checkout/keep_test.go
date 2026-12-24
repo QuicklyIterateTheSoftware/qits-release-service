@@ -63,7 +63,7 @@ func growsAfterShrink(asks []int) int {
 // no fold worktree, or no such step, yet.
 func (f *fixture) foldStep(id, name string) (checkout.StepView, bool) {
 	for _, w := range f.view(id).Worktrees {
-		if w.Kind == checkout.KindFold {
+		if w.Kind.String() == checkout.KindFold {
 			for _, s := range f.steps(id) {
 				if s.WorktreeID == w.ID && s.Step == name {
 					return s, true
@@ -79,7 +79,7 @@ func (f *fixture) foldStep(id, name string) (checkout.StepView, bool) {
 // it." ("" when there is none).
 func (f *fixture) leasedUnsaid(id string) string {
 	for _, s := range f.steps(id) {
-		if s.State == checkout.StepLeased && detail(s.Detail) == "" {
+		if s.State.String() == checkout.StepLeased && detail(s.Detail) == "" {
 			return s.Step
 		}
 	}
@@ -182,7 +182,7 @@ func TestAFinishedCommandGivesItsMemoryBackWhileAnotherRequestWaits(t *testing.T
 	second, _ := f.folded()
 	f.untilLong("a of the second request waits for memory", func() bool {
 		s, ok := f.foldStep(second.ID, "a")
-		return ok && s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "MB of release memory")
+		return ok && s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "MB of release memory")
 	})
 	firstKey, secondKey := f.view(first.ID).Volume.WorkKey, f.view(second.ID).Volume.WorkKey
 	touch := func(key, name string) {
@@ -371,7 +371,7 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	for range 5 {
 		f.pass()
 	}
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased ||
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased ||
 		!strings.Contains(detail(s.Detail), "1000 MB of release memory") {
 		t.Fatalf("the build did not wait for the shrink to be applied: %+v", s)
 	}
@@ -383,8 +383,8 @@ func TestNoCommandStartsUnderAnUnappliedOrShrinkingLimit(t *testing.T) {
 	for _, s := range f.steps(r.ID) {
 		if s.LeaseID != nil {
 			mb := 0
-			if s.MemoryMB != nil {
-				mb = int(*s.MemoryMB)
+			if s.MemoryMb != nil {
+				mb = int(*s.MemoryMb)
 			}
 			if mb == 0 {
 				mb = dsl.FixedLimitMB

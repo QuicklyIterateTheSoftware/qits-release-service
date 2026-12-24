@@ -117,8 +117,10 @@ const cliRelease = "archetype: cli\n" +
 // parityWork is qits-projects' ticket filing: every ticket is newTicket.
 type parityWork struct{}
 
-func (parityWork) CreateTicket(context.Context, projects.Ticket) (string, error) { return newTicket, nil }
-func (parityWork) Comment(context.Context, string, string) error                 { return nil }
+func (parityWork) CreateTicket(context.Context, projects.Ticket) (string, error) {
+	return newTicket, nil
+}
+func (parityWork) Comment(context.Context, string, string) error { return nil }
 
 func (s *states) parityStates() map[string]func() params {
 	p := params{"projectId": projectID, "repoId": repoID, "requestId": appOpenID, "cliRepoId": cliRepoID}

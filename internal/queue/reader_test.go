@@ -130,7 +130,7 @@ func TestSteps(t *testing.T) {
 		t.Errorf("counts %+v", all.Counts)
 	}
 	inJob := func(s queue.StepView, id int64, place string) bool {
-		return s.JobID != nil && *s.JobID == id && s.Place != nil && *s.Place == place
+		return s.JobID != nil && *s.JobID == id && s.Place != nil && s.Place.String() == place
 	}
 	if !inJob(all.Steps[0], 72, "CONTAINER") || !inJob(all.Steps[4], 71, "PREPARER") {
 		t.Errorf("the steps' jobs %+v, %+v", all.Steps[0], all.Steps[4])
@@ -141,13 +141,13 @@ func TestSteps(t *testing.T) {
 		}
 	}
 	for id, want := range map[int64]string{1: "PREPARER", 3: "CONTAINER"} {
-		if one, err := r.Step(ctx, "p", id); err != nil || one.Place == nil || *one.Place != want {
+		if one, err := r.Step(ctx, "p", id); err != nil || one.Place == nil || one.Place.String() != want {
 			t.Errorf("one step's place %v, %v", one.Place, err)
 		}
 	}
 	run, next := all.Steps[0], all.Steps[1]
 	if run.Repository != "app-one" || run.RequestQualifiedID != "x-rr-1" || run.TargetName == nil || *run.TargetName != "workstation" ||
-		run.MemoryHeldMB != 6000 || *run.DurationSeconds != 100 || *run.ExpectedSeconds != 200 ||
+		run.MemoryHeldMb != 6000 || *run.DurationSeconds != 100 || *run.ExpectedSeconds != 200 ||
 		run.LogPath != "/release/api/repositories/r1/release-requests/a/steps/3/log" {
 		t.Errorf("running step %+v", run)
 	}
@@ -155,7 +155,7 @@ func TestSteps(t *testing.T) {
 	if f := run.Queue.PredictedFinishAt; f == nil || !f.Equal(at(700)) {
 		t.Errorf("running step's end %v", f)
 	}
-	if next.Queue.Position == nil || *next.Queue.Position != 1 || next.MemoryHeldMB != 0 ||
+	if next.Queue.Position == nil || *next.Queue.Position != 1 || next.MemoryHeldMb != 0 ||
 		*next.Queue.Reason != "Waiting: target ws has 4000 of 10000 MB free" {
 		t.Errorf("next step %+v", next)
 	}
@@ -165,7 +165,7 @@ func TestSteps(t *testing.T) {
 	}
 
 	// By the project's slug, a repository's name and the live groups.
-	live, err := r.Steps(ctx, "p-slug", queue.Filter{Repository: "app-two", Groups: []string{queue.Running, queue.Next, queue.Waiting}, Limit: 10})
+	live, err := r.Steps(ctx, "p-slug", queue.Filter{Repository: "app-two", Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,11 +217,11 @@ func TestSteps(t *testing.T) {
 		*s.Queue.Reason != "The request is REJECTED: An automation failed on abc1234: Golden recordings (maven)" {
 		t.Errorf("stopped step %+v %+v", s, s.Queue)
 	}
-	if live, err := r.Steps(ctx, "p", queue.Filter{Groups: []string{queue.Running, queue.Next, queue.Waiting}, Limit: 10}); err != nil ||
+	if live, err := r.Steps(ctx, "p", queue.Filter{Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10}); err != nil ||
 		!slices.Equal(stepIDs(live), []int64{3, 6, 4}) {
 		t.Errorf("live steps with a rejected request %v, %v", stepIDs(live), err)
 	}
-	if stopped, err := r.Steps(ctx, "p", queue.Filter{Groups: []string{queue.Stopped}, Limit: 10}); err != nil ||
+	if stopped, err := r.Steps(ctx, "p", queue.Filter{Groups: []queue.Group{queue.Stopped}, Limit: 10}); err != nil ||
 		!slices.Equal(stepIDs(stopped), []int64{8, 9}) || stopped.Counts != (queue.Counts{Stopped: 2}) {
 		t.Errorf("stopped steps %v %+v, %v", stepIDs(stopped), stopped.Counts, err)
 	}

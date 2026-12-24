@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -18,51 +20,13 @@ import (
 // command lines stay out of the answer.
 
 // PreparerView is one target's preparer as GET /preparers answers it.
-type PreparerView struct {
-	// TargetID is the target it runs on or is pinned to; TargetName its name
-	// at qits-system, nil when the target is gone or not known.
-	TargetID   string  `json:"targetId"`
-	TargetName *string `json:"targetName"`
-	LeaseID    string  `json:"leaseId"`
-	// State is the lease's state at qits-system, and Detail its reason.
-	State  string  `json:"state"`
-	Detail *string `json:"detail"`
-	// MemoryHeldMB is the release memory it holds now, 0 while idle;
-	// MemoryAskedMB what it waits for, 0 when none; MemoryLimitMB its
-	// container's limit, nil until its runner reported one.
-	MemoryHeldMB  int        `json:"memoryHeldMb"`
-	MemoryAskedMB int        `json:"memoryAskedMb"`
-	MemoryLimitMB *int       `json:"memoryLimitMb"`
-	StartedAt     *time.Time `json:"startedAt"`
-	// Commands are the steps that run there, oldest start first, then those
-	// that wait for their turn, oldest first.
-	Commands []PreparerCommand `json:"commands"`
-	// LastCommand is the last one that finished there, nil when none is
-	// among the newest lastCommandAmong step runs.
-	LastCommand *PreparerCommand `json:"lastCommand"`
-}
+type PreparerView = apigen.ReleasePreparerDto
 
 // PreparerCommand is one step in a preparer.
-type PreparerCommand struct {
-	StepID             int64   `json:"stepId"`
-	RequestQualifiedID string  `json:"requestQualifiedId"`
-	ProjectSlug        *string `json:"projectSlug"`
-	Repository         string  `json:"repository"`
-	Phase              string  `json:"phase"`
-	Step               string  `json:"step"`
-	// State is RUNNING or WAITING; for a finished one the state it ended in.
-	State  string  `json:"state"`
-	Detail *string `json:"detail"`
-	// StartedAt is nil while it waits, FinishedAt until it ended.
-	StartedAt  *time.Time `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	MemoryMB   *int32     `json:"memoryMb"`
-}
+type PreparerCommand = apigen.ReleasePreparerCommandDto
 
 // PreparersAnswer is the read of every preparer.
-type PreparersAnswer struct {
-	Preparers []PreparerView `json:"preparers"`
-}
+type PreparersAnswer = apigen.ReleasePreparersDto
 
 // Preparers reads the release preparers at qits-system.
 type Preparers interface {
@@ -133,13 +97,14 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 	lasts := map[string]*PreparerCommand{}
 	for _, c := range last {
 		lasts[*c.TargetID] = &PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
-			Phase: c.Phase, Step: c.Step, State: c.State, Detail: c.Detail, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, MemoryMB: c.MemoryMb}
+			Phase: c.Phase, Step: c.Step, State: enum.Of(apigen.ParseReleasePreparerCommandDtoState, c.State), Detail: c.Detail, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, MemoryMb: c.MemoryMb}
 	}
 	names := r.targetNames(ctx)
 	for _, p := range got {
 		v := PreparerView{TargetID: p.TargetID, LeaseID: p.LeaseID, State: p.State, Detail: text0(p.Detail),
-			MemoryHeldMB: p.HeldMB, MemoryAskedMB: p.AskedMB, MemoryLimitMB: p.LimitMB, StartedAt: p.StartedAt,
-			Commands: []PreparerCommand{}}
+			MemoryHeldMb: int32(p.HeldMB), MemoryAskedMb: int32(p.AskedMB), MemoryLimitMb: limitOf(p.LimitMB), StartedAt: p.StartedAt,
+			Commands:   []PreparerCommand{},
+			TargetName: nil, LastCommand: nil}
 		if n := names[p.TargetID]; n != "" {
 			v.TargetName = &n
 		}
@@ -164,6 +129,13 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 	return out, nil
 }
 
+func limitOf(mb *int) *int32 {
+	if mb == nil {
+		return nil
+	}
+	return ptr(int32(*mb))
+}
+
 func unnamed(v PreparerView) int {
 	if v.TargetName == nil {
 		return 1
@@ -175,9 +147,10 @@ func unnamed(v PreparerView) int {
 // reads group it (GroupOf).
 func liveCommand(c store.ListPreparerLiveCommandsRow) PreparerCommand {
 	v := PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
-		Phase: c.Phase, Step: c.Step, State: Waiting, Detail: c.Detail, MemoryMB: c.MemoryMb}
+		Phase: c.Phase, Step: c.Step, State: apigen.ReleasePreparerCommandDtoStateWaiting, Detail: c.Detail, MemoryMb: c.MemoryMb,
+		StartedAt: nil, FinishedAt: nil}
 	if GroupOf(store.ReleaseStepRun{State: c.State, GrantedAt: c.GrantedAt, StartedAt: c.StartedAt}) == Running {
-		v.State, v.StartedAt = Running, c.StartedAt
+		v.State, v.StartedAt = apigen.ReleasePreparerCommandDtoStateRunning, c.StartedAt
 		if v.StartedAt == nil {
 			v.StartedAt = c.GrantedAt
 		}
@@ -190,7 +163,7 @@ func liveCommand(c store.ListPreparerLiveCommandsRow) PreparerCommand {
 func byTurn(a, b PreparerCommand) int {
 	switch {
 	case a.State != b.State:
-		return cmp.Compare(a.State, b.State) // RUNNING before WAITING
+		return cmp.Compare(a.State.String(), b.State.String()) // RUNNING before WAITING
 	case a.StartedAt != nil && b.StartedAt != nil:
 		return a.StartedAt.Compare(*b.StartedAt)
 	}

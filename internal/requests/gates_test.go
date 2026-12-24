@@ -223,10 +223,10 @@ func TestApproval(t *testing.T) {
 	}
 	// Eligibility: a person may, an agent may not.
 	e, err := s.EligibilityOf(ctx, repo, v.ID, alice)
-	if err != nil || *e.Viewer != "alice" || !slices.Equal(e.HeldRoles, []string{"person"}) || !slices.Equal(e.EligibleRequirementIDs, []string{"manual-review"}) {
+	if err != nil || *e.Viewer != "alice" || !slices.Equal(e.HeldRoles, []string{"person"}) || !slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
 		t.Fatalf("%+v %v", e, err)
 	}
-	if e, _ := s.EligibilityOf(ctx, repo, v.ID, agent); !slices.Equal(e.HeldRoles, []string{"agent"}) || len(e.EligibleRequirementIDs) != 0 {
+	if e, _ := s.EligibilityOf(ctx, repo, v.ID, agent); !slices.Equal(e.HeldRoles, []string{"agent"}) || len(e.EligibleRequirementIds) != 0 {
 		t.Fatalf("%+v", e)
 	}
 	if e, _ := s.EligibilityOf(ctx, repo, v.ID, system); e.Viewer == nil || len(e.HeldRoles) != 0 {
@@ -999,12 +999,12 @@ func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
 		"a desk session": session, "no desk role": plain} {
 		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, c)
 		refusal(t, err, http.StatusForbidden, "verified approver")
-		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || len(e.HeldRoles)+len(e.EligibleRequirementIDs) != 0 {
+		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || len(e.HeldRoles)+len(e.EligibleRequirementIds) != 0 {
 			t.Fatalf("%s: %+v %v", name, e, err)
 		}
 	}
 	if e, err := s.EligibilityOf(ctx, "n1", v.ID, desk); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
-		!slices.Equal(e.EligibleRequirementIDs, []string{"manual-review"}) {
+		!slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
 		t.Fatalf("%+v %v", e, err)
 	}
 	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
@@ -1041,10 +1041,10 @@ func TestSameProjectGoldenMastersNeedsNoContractApproval(t *testing.T) {
 func TestAttemptTimingLifecycle(t *testing.T) {
 	_, s, gh, _ := gated(t)
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
-	if v.AttemptStartedAt == "" || v.AttemptFinishedAt != nil {
+	if v.AttemptStartedAt.String() == "" || v.AttemptFinishedAt != nil {
 		t.Fatalf("initial attempt timing: start=%q finish=%v", v.AttemptStartedAt, v.AttemptFinishedAt)
 	}
-	firstStart, err := time.Parse(time.RFC3339Nano, v.AttemptStartedAt)
+	firstStart, err := time.Parse(time.RFC3339Nano, written(v.AttemptStartedAt))
 	if err != nil {
 		t.Fatalf("parse initial start: %v", err)
 	}
@@ -1053,7 +1053,7 @@ func TestAttemptTimingLifecycle(t *testing.T) {
 	if v.State != requests.Rejected || v.AttemptFinishedAt == nil {
 		t.Fatalf("after rejection: state=%s finish=%v", v.State, v.AttemptFinishedAt)
 	}
-	rejectedAt, err := time.Parse(time.RFC3339Nano, *v.AttemptFinishedAt)
+	rejectedAt, err := time.Parse(time.RFC3339Nano, written(v.AttemptFinishedAt))
 	if err != nil || rejectedAt.Before(firstStart) {
 		t.Fatalf("rejectedAt=%v firstStart=%v err=%v", rejectedAt, firstStart, err)
 	}
@@ -1068,9 +1068,9 @@ func TestAttemptTimingLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v2.AttemptFinishedAt != nil {
-		t.Fatalf("expected attemptFinishedAt cleared after new commit, got %v", *v2.AttemptFinishedAt)
+		t.Fatalf("expected attemptFinishedAt cleared after new commit, got %s", v2.AttemptFinishedAt)
 	}
-	secondStart, err := time.Parse(time.RFC3339Nano, v2.AttemptStartedAt)
+	secondStart, err := time.Parse(time.RFC3339Nano, written(v2.AttemptStartedAt))
 	if err != nil || !secondStart.After(rejectedAt) {
 		t.Fatalf("secondStart=%v want > rejectedAt=%v (err=%v)", secondStart, rejectedAt, err)
 	}

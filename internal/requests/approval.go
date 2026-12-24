@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -242,16 +244,7 @@ func (s *Service) reconcile(ctx context.Context, q *store.Queries, r store.Relea
 
 // Eligibility is who reads and what they may decide (Java
 // ApprovalEligibilityDto).
-type Eligibility struct {
-	Viewer                 *string  `json:"viewer"`
-	HeldRoles              []string `json:"heldRoles"`
-	EligibleRequirementIDs []string `json:"eligibleRequirementIds"`
-	// UnresolvedThreads (new, qits-3639) are the request's unresolved
-	// review threads, one sentence each; while there is one, the live
-	// requirement threads-resolved is open, and it is eligible for a
-	// caller who may resolve every one of them.
-	UnresolvedThreads []string `json:"unresolvedThreads"`
-}
+type Eligibility = apigen.ApprovalEligibilityDto
 
 // EligibilityOf answers the caller's approval roles on the request and
 // the requirements of its fold it qualifies for, open or satisfied (Java
@@ -263,7 +256,7 @@ func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Calle
 	if err != nil {
 		return Eligibility{}, err
 	}
-	e := Eligibility{HeldRoles: []string{}, EligibleRequirementIDs: []string{}, UnresolvedThreads: []string{}}
+	e := Eligibility{HeldRoles: []string{}, EligibleRequirementIds: []string{}, UnresolvedThreads: []string{}, Viewer: nil}
 	if c.Principal != "" {
 		e.Viewer = ptr(c.Principal)
 	}
@@ -290,25 +283,14 @@ func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Calle
 	for _, row := range rows {
 		req := Requirement{ID: row.RequirementID, Admits: row.Admits, ExcludesAuthors: row.ExcludesAuthors}
 		if qualifies(req, e.HeldRoles, a.names(), authors) {
-			e.EligibleRequirementIDs = append(e.EligibleRequirementIDs, req.ID)
+			e.EligibleRequirementIds = append(e.EligibleRequirementIds, req.ID)
 		}
 	}
 	return e, nil
 }
 
 // ApprovalView is one decision (Java ReleaseRequestApprovalDto).
-type ApprovalView struct {
-	ID        string   `json:"id"`
-	MergedSha string   `json:"mergedSha"`
-	Decision  string   `json:"decision"`
-	Actor     string   `json:"actor"`
-	Note      *string  `json:"note"`
-	DecidedAt string   `json:"decidedAt"`
-	Roles     []string `json:"roles"`
-	// Kind (qits-4032) is SHA, for the fold mergedSha names only, or
-	// REQUEST, for every later fold of the request too.
-	Kind string `json:"kind"`
-}
+type ApprovalView = apigen.ReleaseRequestApprovalDto
 
 // Approvals answers the request's decisions, newest first.
 func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]ApprovalView, error) {
@@ -328,7 +310,7 @@ func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]Approval
 			roles = []string{rolePerson}
 		}
 		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, Note: a.Note,
-			DecidedAt: events.Instant(a.DecidedAt), Roles: roles, Kind: a.Kind})
+			DecidedAt: events.Raw(a.DecidedAt), Roles: roles, Kind: enum.Of(apigen.ParseApprovalKind, a.Kind)})
 	}
 	return out, nil
 }

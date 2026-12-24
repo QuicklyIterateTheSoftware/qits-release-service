@@ -69,10 +69,10 @@ func (f *tokenFixture) fetched() {
 	f.open()
 	f.until("the checkout ends", func() bool {
 		s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-		return s.State == checkout.StepSucceeded || s.State == checkout.StepFailed
+		return s.State.String() == checkout.StepSucceeded || s.State.String() == checkout.StepFailed
 	})
 	s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-	if s.State != checkout.StepSucceeded || s.Attempt != 1 {
+	if s.State.String() != checkout.StepSucceeded || s.Attempt != 1 {
 		f.t.Fatalf("the checkout is %s after %d attempts: %s", s.State, s.Attempt, detail(s.Detail))
 	}
 	f.ranIn(f.id, dsl.CheckoutStepName)
@@ -232,7 +232,7 @@ func TestATokenStaysWhileItIsUnknownWhetherItsCommandRuns(t *testing.T) {
 	f.broken.breakNext("State", 1)
 	f.pass()
 	s := f.step(f.id, checkout.KindFold, dsl.CheckoutStepName)
-	if s.State != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") || f.creds.liveCount() != before || len(f.creds.deleted) != 0 {
+	if s.State.String() != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") || f.creds.liveCount() != before || len(f.creds.deleted) != 0 {
 		t.Fatalf("%s %s, %d tokens, deleted %v", s.State, detail(s.Detail), f.creds.liveCount(), f.creds.deleted)
 	}
 	f.fetched()

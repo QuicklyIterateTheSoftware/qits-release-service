@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/release"
@@ -29,7 +30,7 @@ func (k *fakeKeys) Get(context.Context) (signingkeys.Key, error) {
 	if k.none {
 		return signingkeys.Key{}, signingkeys.ErrNoKey
 	}
-	return signingkeys.Key{Kind: signingkeys.KindAndroid, CertificateSha256: k.fingerprint}, nil
+	return signingkeys.Key{Kind: apigen.SigningKeyDtoKindAndroid, CertificateSha256: k.fingerprint}, nil
 }
 
 func (k *fakeKeys) Unseal(context.Context) ([]byte, string, string, error) {
@@ -75,7 +76,7 @@ func androidReleaseUntil(t *testing.T, f *fixture, what string, done func(reques
 			return true
 		}
 		for _, s := range f.steps(r.ID) {
-			if s.LeaseID == nil || seen[*s.LeaseID] || s.State != checkout.StepLeased && s.State != checkout.StepStarting && s.State != checkout.StepRunning {
+			if s.LeaseID == nil || seen[*s.LeaseID] || s.State.String() != checkout.StepLeased && s.State.String() != checkout.StepStarting && s.State.String() != checkout.StepRunning {
 				continue
 			}
 			if s.Phase == string(dsl.Publish) && s.Step == dsl.StageArtifactsStep {

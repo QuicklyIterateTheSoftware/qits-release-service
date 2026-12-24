@@ -487,12 +487,12 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 		t.Fatal(err)
 	}
 	again := f.testStep(f.readyRequest())
-	if again.State != checkout.StepSucceeded || again.Attempt != 2 || again.MemoryMB == nil || *again.MemoryMB != 6000 {
+	if again.State.String() != checkout.StepSucceeded || again.Attempt != 2 || again.MemoryMb == nil || *again.MemoryMb != 6000 {
 		t.Fatalf("the step out of heap runs once more at 6000 MB: %+v", again)
 	}
 	raised := f.testStep(f.readyRequest())
-	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 {
-		t.Fatalf("running out of heap raised what it learned above 896 MB: %v", raised.MemoryMB)
+	if raised.MemoryMb == nil || *raised.MemoryMb <= 896 {
+		t.Fatalf("running out of heap raised what it learned above 896 MB: %v", raised.MemoryMb)
 	}
 
 	// qits-4007: the kernel killed a child of the command (go test's
@@ -502,7 +502,7 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 		t.Fatal(err)
 	}
 	child := f.testStep(f.readyRequest())
-	if child.State != checkout.StepSucceeded || child.Attempt != 2 || child.MemoryMB == nil || *child.MemoryMB != 6000 {
+	if child.State.String() != checkout.StepSucceeded || child.Attempt != 2 || child.MemoryMb == nil || *child.MemoryMb != 6000 {
 		t.Fatalf("the step whose child was killed runs once more at 6000 MB: %+v", child)
 	}
 
@@ -513,14 +513,14 @@ func TestAStepOutOfHeapUnderItsLearnedFigureRunsAgainAtItsDeclaredOne(t *testing
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == checkout.StepFailed {
 				return true
 			}
 		}
 		return false
 	})
 	failed := f.testStep(r.ID)
-	if failed.Attempt != 1 || failed.MemoryMB == nil || *failed.MemoryMB == 6000 {
+	if failed.Attempt != 1 || failed.MemoryMb == nil || *failed.MemoryMb == 6000 {
 		t.Fatalf("a failed test runs again: %+v", failed)
 	}
 }
@@ -545,7 +545,7 @@ func (f *fixture) readyRequest() string {
 	r, _ := f.folded()
 	f.untilLong("the request is ready", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.State == checkout.StepFailed {
+			if s.State.String() == checkout.StepFailed {
 				f.t.Fatalf("%s failed: %s", s.Step, detail(s.Detail))
 			}
 		}
@@ -564,13 +564,13 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 	f.repo.Commit("main", ".config/qits/release-steps.yml", learnedSteps)
 
 	for i := range checkout.LearnMinRuns {
-		if s := f.testStep(f.readyRequest()); s.MemoryMB == nil || *s.MemoryMB != 6000 {
-			t.Fatalf("run %d without enough history asks its declared 6000 MB: %v", i+1, s.MemoryMB)
+		if s := f.testStep(f.readyRequest()); s.MemoryMb == nil || *s.MemoryMb != 6000 {
+			t.Fatalf("run %d without enough history asks its declared 6000 MB: %v", i+1, s.MemoryMb)
 		}
 	}
 	learned := f.testStep(f.readyRequest())
-	if learned.MemoryMB == nil || *learned.MemoryMB != 896 {
-		t.Fatalf("after %d runs of a 600 MB peak it asks 896 MB: %v", checkout.LearnMinRuns, learned.MemoryMB)
+	if learned.MemoryMb == nil || *learned.MemoryMb != 896 {
+		t.Fatalf("after %d runs of a 600 MB peak it asks 896 MB: %v", checkout.LearnMinRuns, learned.MemoryMb)
 	}
 
 	// Killed under its learned figure: it runs again at 6000, charged to no attempt.
@@ -578,12 +578,12 @@ func TestAStepAsksWhatItLearnedAndRunsAgainAtItsDeclaredFigureWhenKilled(t *test
 		t.Fatal(err)
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMB == nil || *killed.MemoryMB != 6000 {
+	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
 		t.Fatalf("the killed step runs once more at 6000 MB: %+v", killed)
 	}
 	raised := f.testStep(f.readyRequest())
-	if raised.MemoryMB == nil || *raised.MemoryMB <= 896 || *raised.MemoryMB >= 6000 {
-		t.Fatalf("the kill raised what it learned above 896 MB: %v", raised.MemoryMB)
+	if raised.MemoryMb == nil || *raised.MemoryMb <= 896 || *raised.MemoryMb >= 6000 {
+		t.Fatalf("the kill raised what it learned above 896 MB: %v", raised.MemoryMb)
 	}
 }
 
@@ -609,8 +609,8 @@ func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", raisingSteps)
 	f.readyRequest()
 	learned := f.testStep(f.readyRequest())
-	if learned.MemoryMB == nil || *learned.MemoryMB != 896 {
-		t.Fatalf("after a 600 MB peak it asks 896 MB: %v", learned.MemoryMB)
+	if learned.MemoryMb == nil || *learned.MemoryMb != 896 {
+		t.Fatalf("after a 600 MB peak it asks 896 MB: %v", learned.MemoryMb)
 	}
 	for _, name := range []string{"oom-once", "big-once"} {
 		if err := os.WriteFile(filepath.Join(cg, name), nil, 0o644); err != nil {
@@ -618,7 +618,7 @@ func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
 		}
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMB == nil || *killed.MemoryMB != 12000 {
+	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 12000 {
 		t.Fatalf("the killed step runs once more at 12000 MB: %+v", killed)
 	}
 	var raises int
@@ -633,8 +633,8 @@ func TestARunAgainAtTheDeclaredFigureRaisesWhatTheStepAsksNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	raised := f.testStep(f.readyRequest())
-	if raised.MemoryMB == nil || *raised.MemoryMB != 9920 {
-		t.Fatalf("the raise asks its 7900 MB peak and a quarter more, 9920 MB: %v", raised.MemoryMB)
+	if raised.MemoryMb == nil || *raised.MemoryMb != 9920 {
+		t.Fatalf("the raise asks its 7900 MB peak and a quarter more, 9920 MB: %v", raised.MemoryMb)
 	}
 	if raised.Attempt != 1 {
 		t.Fatalf("at 9920 MB it is not killed again: %+v", raised)
@@ -678,19 +678,19 @@ func (f *fixture) probeRows(limit int, oom bool) int {
 // one that exits 0 is recorded as a probe and the step holds its figure.
 func TestALimitBoundStepProbesAndHoldsWhatItsProbeShowed(t *testing.T) {
 	f, _ := probeFixture(t)
-	if s := f.testStep(f.readyRequest()); s.MemoryMB == nil || *s.MemoryMB != 6000 {
-		t.Fatalf("the first run asks its declared 6000 MB: %v", s.MemoryMB)
+	if s := f.testStep(f.readyRequest()); s.MemoryMb == nil || *s.MemoryMb != 6000 {
+		t.Fatalf("the first run asks its declared 6000 MB: %v", s.MemoryMb)
 	}
 	probe := f.testStep(f.readyRequest())
-	if probe.State != checkout.StepSucceeded || probe.Attempt != 1 || probe.MemoryMB == nil || *probe.MemoryMB != 4800 {
+	if probe.State.String() != checkout.StepSucceeded || probe.Attempt != 1 || probe.MemoryMb == nil || *probe.MemoryMb != 4800 {
 		t.Fatalf("a peak of 6000 MB under 6000 MB probes at 4800 MB: %+v", probe)
 	}
 	if n := f.probeRows(4800, false); n != 1 {
 		t.Fatalf("the probe at 4800 MB is recorded as one: %d", n)
 	}
 	held := f.testStep(f.readyRequest())
-	if held.MemoryMB == nil || *held.MemoryMB != 4800 {
-		t.Fatalf("after a probe that exited 0 at 4800 MB it asks 4800 MB: %v", held.MemoryMB)
+	if held.MemoryMb == nil || *held.MemoryMb != 4800 {
+		t.Fatalf("after a probe that exited 0 at 4800 MB it asks 4800 MB: %v", held.MemoryMb)
 	}
 	if n := f.probeRows(4800, false); n != 1 {
 		t.Fatalf("the run after the probe is no probe: %d", n)
@@ -706,7 +706,7 @@ func TestAProbeKilledForItsMemoryRunsAgainAtItsDeclaredFigure(t *testing.T) {
 		t.Fatal(err)
 	}
 	killed := f.testStep(f.readyRequest())
-	if killed.State != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMB == nil || *killed.MemoryMB != 6000 {
+	if killed.State.String() != checkout.StepSucceeded || killed.Attempt != 2 || killed.MemoryMb == nil || *killed.MemoryMb != 6000 {
 		t.Fatalf("the probe killed at 4800 MB runs once more at 6000 MB: %+v", killed)
 	}
 	if n := f.probeRows(4800, true); n != 1 {
@@ -715,7 +715,7 @@ func TestAProbeKilledForItsMemoryRunsAgainAtItsDeclaredFigure(t *testing.T) {
 	if n := f.probeRows(6000, false); n != 0 {
 		t.Fatalf("its run again at 6000 MB is a raise, no probe: %d", n)
 	}
-	if again := f.testStep(f.readyRequest()); again.MemoryMB == nil || *again.MemoryMB != 6000 || again.Attempt != 1 {
+	if again := f.testStep(f.readyRequest()); again.MemoryMb == nil || *again.MemoryMb != 6000 || again.Attempt != 1 {
 		t.Fatalf("after a killed probe it asks 6000 MB, no probe: %+v", again)
 	}
 }
@@ -751,7 +751,7 @@ func TestARunThatFailedTeachesNothing(t *testing.T) {
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == checkout.StepFailed {
 				return true
 			}
 		}
@@ -778,12 +778,12 @@ func TestAnOwnImageBuildAsksWhatItLearned(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
 	f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
 	first := f.step(f.readyRequest(), checkout.KindFold, "build image")
-	if first.MemoryMB == nil || *first.MemoryMB != 4000 {
-		t.Fatalf("its first build asks its declared 4000 MB: %v", first.MemoryMB)
+	if first.MemoryMb == nil || *first.MemoryMb != 4000 {
+		t.Fatalf("its first build asks its declared 4000 MB: %v", first.MemoryMb)
 	}
 	second := f.step(f.readyRequest(), checkout.KindFold, "build image")
-	if second.MemoryMB == nil || *second.MemoryMB != 896 {
-		t.Fatalf("after a 600 MB build it asks 896 MB: %v", second.MemoryMB)
+	if second.MemoryMb == nil || *second.MemoryMb != 896 {
+		t.Fatalf("after a 600 MB build it asks 896 MB: %v", second.MemoryMb)
 	}
 	if n := len(f.imageLeases()); n != 0 {
 		t.Fatalf("%d IMAGE_BUILD leases on the shared builder, want none", n)

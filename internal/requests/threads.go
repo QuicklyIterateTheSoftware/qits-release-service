@@ -8,11 +8,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/refs"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -57,48 +59,18 @@ var ruleThread = rule{}
 var endedStates = []string{Withdrawn, Finalized, Obsolete}
 
 // ThreadView is one thread as the API answers it.
-type ThreadView struct {
-	ID               string        `json:"id"`
-	StartedBy        string        `json:"startedBy"`
-	StartedAt        string        `json:"startedAt"`
-	Resolved         bool          `json:"resolved"`
-	ResolvedBy       *string       `json:"resolvedBy"`
-	ResolvedAt       *string       `json:"resolvedAt"`
-	Anchor           *AnchorView   `json:"anchor"`
-	Original         *OriginalView `json:"original"`
-	UnattendedTicket *string       `json:"unattendedTicket"`
-	Comments         []CommentView `json:"comments"`
-}
+type ThreadView = apigen.ReleaseThreadDto
 
 // AnchorView is where a thread stands now: on the fold sha, outdated once
 // its lines were edited.
-type AnchorView struct {
-	Path      string `json:"path"`
-	LineStart int    `json:"lineStart"`
-	LineEnd   int    `json:"lineEnd"`
-	Sha       string `json:"sha"`
-	Outdated  bool   `json:"outdated"`
-}
+type AnchorView = apigen.ReleaseThreadAnchorDto
 
 // OriginalView is the anchor as the thread was started on.
-type OriginalView struct {
-	Path      string `json:"path"`
-	LineStart int    `json:"lineStart"`
-	LineEnd   int    `json:"lineEnd"`
-	Sha       string `json:"sha"`
-}
+type OriginalView = apigen.ReleaseThreadOriginalDto
 
 // CommentView is one comment. Read says whether the caller had read it at
 // this revision before this answer.
-type CommentView struct {
-	ID        string  `json:"id"`
-	Author    string  `json:"author"`
-	Body      string  `json:"body"`
-	CreatedAt string  `json:"createdAt"`
-	EditedAt  *string `json:"editedAt"`
-	Revision  int     `json:"revision"`
-	Read      bool    `json:"read"`
-}
+type CommentView = apigen.ReleaseThreadCommentDto
 
 // AnchorAsked is the anchor a new thread asks for; LineEnd 0 is LineStart.
 type AnchorAsked struct {
@@ -785,21 +757,29 @@ func commentsOf(ctx context.Context, q *store.Queries, threads []store.ReleaseTh
 	return byThread, read, nil
 }
 
+func instantText(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	return ptr(events.Instant(*t))
+}
+
 func threadView(t store.ReleaseThread) ThreadView {
 	v := ThreadView{ID: t.ID, StartedBy: t.StartedBy, StartedAt: events.Instant(t.StartedAt), Resolved: t.Resolved, ResolvedBy: t.ResolvedBy,
-		ResolvedAt: instantOf(t.ResolvedAt), UnattendedTicket: t.UnattendedTicket, Comments: []CommentView{}}
+		ResolvedAt: instantText(t.ResolvedAt), UnattendedTicket: t.UnattendedTicket, Comments: []CommentView{},
+		Anchor: nil, Original: nil}
 	if a := anchorOf(t); a != nil {
-		v.Anchor = &AnchorView{Path: a.Path, LineStart: a.LineStart, LineEnd: a.LineEnd, Sha: text(t.AnchorSha), Outdated: a.Outdated}
+		v.Anchor = &AnchorView{Path: a.Path, LineStart: int64(a.LineStart), LineEnd: int64(a.LineEnd), Sha: text(t.AnchorSha), Outdated: a.Outdated}
 	}
 	if t.OriginalPath != nil && t.OriginalLineStart != nil && t.OriginalLineEnd != nil {
-		v.Original = &OriginalView{Path: *t.OriginalPath, LineStart: int(*t.OriginalLineStart), LineEnd: int(*t.OriginalLineEnd), Sha: text(t.OriginalSha)}
+		v.Original = &OriginalView{Path: *t.OriginalPath, LineStart: int64(*t.OriginalLineStart), LineEnd: int64(*t.OriginalLineEnd), Sha: text(t.OriginalSha)}
 	}
 	return v
 }
 
 func commentView(cm store.ReleaseThreadComment, read bool) CommentView {
-	return CommentView{ID: cm.ID, Author: cm.Author, Body: cm.Body, CreatedAt: events.Instant(cm.CreatedAt), EditedAt: instantOf(cm.EditedAt),
-		Revision: int(cm.Revision), Read: read}
+	return CommentView{ID: cm.ID, Author: cm.Author, Body: cm.Body, CreatedAt: events.Instant(cm.CreatedAt), EditedAt: instantText(cm.EditedAt),
+		Revision: int64(cm.Revision), Read: read}
 }
 
 // unresolvedOf reads the request's unresolved threads, each with the first
@@ -858,7 +838,8 @@ func threadsView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, 
 		return err
 	}
 	rv := RequirementView{ID: ReqThreadsResolved, Reason: "every review thread is resolved", Admits: []string{rolePerson, roleDeskA},
-		Detail: nonNil(open), Satisfied: len(open) == 0}
+		Detail: nonNil(open), Satisfied: len(open) == 0,
+		ExcludesAuthors: false, SatisfiedBy: nil}
 	if len(open) > 0 {
 		rv.Reason = unresolvedReason(len(open))
 		v.ApprovalRequired = true
@@ -887,6 +868,6 @@ func threadsEligibility(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			return nil
 		}
 	}
-	e.EligibleRequirementIDs = append(e.EligibleRequirementIDs, ReqThreadsResolved)
+	e.EligibleRequirementIds = append(e.EligibleRequirementIds, ReqThreadsResolved)
 	return nil
 }

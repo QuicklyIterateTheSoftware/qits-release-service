@@ -95,11 +95,11 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 				f.pass()
 			}
 			s := f.step(id, checkout.KindFold, "compile")
-			if s.ID != compile.ID || s.State != checkout.StepLeased || !strings.HasPrefix(detail(s.Detail), "Waiting: "+c.starts) ||
+			if s.ID != compile.ID || s.State.String() != checkout.StepLeased || !strings.HasPrefix(detail(s.Detail), "Waiting: "+c.starts) ||
 				!strings.Contains(detail(s.Detail), c.says) {
 				t.Fatalf("%+v: %s", s, detail(s.Detail))
 			}
-			if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetName != "target-1" {
+			if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
 				t.Fatalf("moved for room it did not wait for: %+v\n%s", v, f.describe())
 			}
 
@@ -128,7 +128,7 @@ func TestAStartRefusedForGoodOrLostIsNoWaitOnTheNode(t *testing.T) {
 		f.refuseCommand("", system.Refusal("start a command", 400, "BAD_REQUEST"))
 		f.until("a step fails", func() bool {
 			for _, s := range f.steps(id) {
-				if s.State == checkout.StepFailed {
+				if s.State.String() == checkout.StepFailed {
 					return strings.Contains(detail(s.Detail), "qits-system refused the step's lease")
 				}
 			}

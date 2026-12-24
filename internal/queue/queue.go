@@ -24,25 +24,29 @@ import (
 	"sort"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
+// Group is where a step or a request stands in the order the platform runs work.
+type Group = apigen.ReleaseQueueDtoGroup
+
 // The groups, in the order the lists answer them.
-const (
-	Running = "RUNNING"
-	Next    = "NEXT"
-	Waiting = "WAITING"
+var (
+	Running = apigen.ReleaseQueueDtoGroupRunning
+	Next    = apigen.ReleaseQueueDtoGroupNext
+	Waiting = apigen.ReleaseQueueDtoGroupWaiting
 	// Stopped is a step that has not started and does not move by itself:
 	// its request is in a StoppedRequestStates state, and no step before it
 	// in its pipeline runs or asks for its lease (qits-3973). A push folds
 	// the request again and makes new steps; a QA rerun or an approval
 	// moves the request on, and its steps with it.
-	Stopped  = "STOPPED"
-	Finished = "FINISHED"
+	Stopped  = apigen.ReleaseQueueDtoGroupStopped
+	Finished = apigen.ReleaseQueueDtoGroupFinished
 )
 
 // Groups are the groups in answer order.
-var Groups = []string{Running, Next, Waiting, Stopped, Finished}
+var Groups = []Group{Running, Next, Waiting, Stopped, Finished}
 
 // StoppedRequestStates are the request states a request does not leave by
 // itself (internal/requests): REJECTED, CONFLICTED and SOURCE_MISSING wait
@@ -67,15 +71,7 @@ var LiveStates = []string{stepQueued, stepStarting, stepLeased, stepRunning, ste
 var EndedStates = []string{"SUCCEEDED", "FAILED", "SKIPPED", "SUPERSEDED", "OWED"}
 
 // Place is where one step run or request stands.
-type Place struct {
-	Group string `json:"group"`
-	// Position counts from 1 among the NEXT ones of the project; nil else.
-	Position *int `json:"position"`
-	// Reason says why it does not run; nil while it runs and once it ended.
-	Reason            *string    `json:"reason"`
-	PredictedStartAt  *time.Time `json:"predictedStartAt"`
-	PredictedFinishAt *time.Time `json:"predictedFinishAt"`
-}
+type Place = apigen.ReleaseQueueDto
 
 // Row is one step run with its request and worktree.
 type Row struct {
@@ -122,7 +118,7 @@ func (d Durations) Expected(r Row) time.Duration {
 }
 
 // GroupOf is the group of a step run.
-func GroupOf(s store.ReleaseStepRun) string {
+func GroupOf(s store.ReleaseStepRun) Group {
 	switch s.State {
 	case stepRunning, stepEnding:
 		return Running
@@ -176,7 +172,7 @@ func Compute(rows []Row, d Durations, now time.Time) Plan {
 	// step that waits for room there starts when one of them ends.
 	frees := map[string][]time.Time{}
 	for _, r := range running {
-		p := Place{Group: Running}
+		p := Place{Group: Running, Position: nil, Reason: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 		if e := d.Expected(r); e > 0 {
 			p.PredictedFinishAt = ptr(maxTime(startOf(r).Add(e), now))
 		}
@@ -197,7 +193,7 @@ func Compute(rows []Row, d Durations, now time.Time) Plan {
 	})
 	onTarget := map[string]int{}
 	for i, r := range next {
-		p := Place{Group: Next, Position: ptr(i + 1), Reason: waitOf(r)}
+		p := Place{Group: Next, Position: ptr(int32(i + 1)), Reason: waitOf(r), PredictedStartAt: nil, PredictedFinishAt: nil}
 		if t := r.Step.TargetID; t != nil {
 			if k := onTarget[*t]; k < len(frees[*t]) {
 				p.PredictedStartAt = ptr(frees[*t][k])
@@ -222,7 +218,7 @@ func Compute(rows []Row, d Durations, now time.Time) Plan {
 				before = &ws[i]
 				continue
 			}
-			p := Place{Group: Waiting, Reason: waitingReason(r, before)}
+			p := Place{Group: Waiting, Reason: waitingReason(r, before), Position: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 			if before != nil {
 				if prev, ok := places[before.Step.ID]; ok && prev.PredictedFinishAt != nil {
 					p.PredictedStartAt = ptr(maxTime(*prev.PredictedFinishAt, now))
@@ -298,7 +294,7 @@ func (p Plan) WithStopped() Plan {
 			case pl.Group == Running || pl.Group == Next:
 				moving = true
 			case pl.Group == Waiting && !moving && slices.Contains(StoppedRequestStates, r.RequestState):
-				places[r.Step.ID] = Place{Group: Stopped, Reason: stoppedReason(r)}
+				places[r.Step.ID] = Place{Group: Stopped, Reason: stoppedReason(r), Position: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 			}
 		}
 	}
@@ -324,7 +320,9 @@ func stoppedReason(r Row) *string {
 }
 
 // EndedPlace is the place of an ended step.
-func EndedPlace() Place { return Place{Group: Finished} }
+func EndedPlace() Place {
+	return Place{Group: Finished, Position: nil, Reason: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
+}
 
 // Summary is the place of a request, from the places of its live steps.
 type Summary struct {
@@ -351,10 +349,10 @@ func (p Plan) Requests() map[string]Summary {
 		pl := p.Places[r.Step.ID]
 		s, seen := out[r.Step.RequestID]
 		if !seen {
-			s = Summary{Place: Place{Group: pl.Group, Reason: pl.Reason, PredictedStartAt: pl.PredictedStartAt}, Step: &p.Rows[i], Rank: len(out)}
+			s = Summary{Place: Place{Group: pl.Group, Reason: pl.Reason, PredictedStartAt: pl.PredictedStartAt, Position: nil, PredictedFinishAt: nil}, Step: &p.Rows[i], Rank: len(out)}
 			if pl.Group == Next {
 				next++
-				s.Position = ptr(next)
+				s.Position = ptr(int32(next))
 			}
 			if pl.Group != Running {
 				s.Reason = ptr(r.Step.Phase + "/" + r.Step.Step + ": " + text(pl.Reason))

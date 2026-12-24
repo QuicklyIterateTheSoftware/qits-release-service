@@ -137,7 +137,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 		if pl.WorktreeName == "" || pl.WorktreeLabel != pl.WorktreeName {
 			t.Fatalf("the worktree of %+v", pl)
 		}
-		kinds = append(kinds, pl.WorktreeKind)
+		kinds = append(kinds, pl.WorktreeKind.String())
 		places := []string{}
 		for i, j := range pl.Jobs {
 			if i > 0 && pl.Jobs[i-1].Place == j.Place {
@@ -146,13 +146,13 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			if j.WorktreeID != pl.WorktreeID || j.Generation != pl.Generation || j.Kind != pl.WorktreeKind || j.Sha != pl.Sha {
 				t.Fatalf("job %+v of move %+v", j, pl)
 			}
-			places = append(places, j.Place+" "+j.Name)
+			places = append(places, j.Place.String()+" "+j.Name)
 			if len(j.Steps) == 0 {
 				t.Fatalf("job %+v has no step", j)
 			}
 		}
 		want := "PREPARER checkout in the preparer,CONTAINER dependencies in the container"
-		if pl.WorktreeKind == checkout.KindFold {
+		if pl.WorktreeKind.String() == checkout.KindFold {
 			// Only the fold builds: its two checks in the preparer (qits-4252),
 			// then the rest.
 			want += ",PREPARER build in the preparer,CONTAINER build in the container"
@@ -231,8 +231,8 @@ func requestContainers(tgt *targettest.Fake) []target.Container { return tgt.Req
 func (f *fixture) stepIs(id, name, state string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
-				return f.step(id, checkout.KindFold, name).State == state
+			if w.Kind.String() == checkout.KindFold {
+				return f.step(id, checkout.KindFold, name).State.String() == state
 			}
 		}
 		return false
@@ -285,7 +285,7 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 	f.pass()
 	f.pass()
 	for _, s := range f.steps(id) {
-		if s.State == checkout.StepFailed || s.Attempt > 1 {
+		if s.State.String() == checkout.StepFailed || s.Attempt > 1 {
 			t.Fatalf("a step waiting for memory was timed out: %+v", s)
 		}
 	}
@@ -310,7 +310,7 @@ func TestAContainerWaitsForMemoryWithoutALimit(t *testing.T) {
 		}
 		return true
 	})
-	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded || b.Attempt != 1 {
+	if b := f.step(id, checkout.KindFold, "build"); b.State.String() != checkout.StepSucceeded || b.Attempt != 1 {
 		t.Fatalf("%+v", b)
 	}
 	// Idle, then work again: the container is no longer idle.
@@ -420,14 +420,14 @@ func TestAStepSaysThatItsNodeDownloadsTheImage(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, "true")
 	tgt.Hold = true
 	f.until("the first step waits for its container", func() bool {
-		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, firstInContainer).State == checkout.StepLeased
+		return len(tgt.Containers()) > 1 && f.step(id, checkout.KindFold, firstInContainer).State.String() == checkout.StepLeased
 	})
 	tgt.Says("pulling registry.x/qits/build-images/release-tools@sha256:51 since 2026-12-22T15:30:13Z")
 	want := "Waiting: its node downloads the image release-tools since 2026-12-22T15:30:13Z"
 	f.until("the step names the download", func() bool {
 		return detail(f.step(id, checkout.KindFold, firstInContainer).Detail) == want
 	})
-	if s := f.step(id, checkout.KindFold, firstInContainer); s.State != checkout.StepLeased {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	tgt.Says("")
@@ -461,13 +461,13 @@ func TestAQueuedContainerIsNotTimedOut(t *testing.T) {
 	})
 	c.add(checkout.DefaultStartTimeout * 3)
 	f.pass()
-	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State == checkout.StepFailed || tgt.Starts() != 1 {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State.String() == checkout.StepFailed || tgt.Starts() != 1 {
 		t.Fatalf("a queued container was timed out: %+v", s)
 	}
 	// A restart forgets the held command; the step still waits.
 	f.restart()
 	f.pass()
-	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State == checkout.StepFailed {
+	if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != 1 || s.State.String() == checkout.StepFailed {
 		t.Fatalf("%+v", s)
 	}
 	tgt.Release()
@@ -488,7 +488,7 @@ func TestAContainerThatNeverStarts(t *testing.T) {
 		c.add(checkout.DefaultStartTimeout - time.Second)
 		f.restart()
 		f.pass()
-		if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != int32(attempt) || s.State == checkout.StepFailed {
+		if s := f.step(id, checkout.KindFold, firstInContainer); s.Attempt != int32(attempt) || s.State.String() == checkout.StepFailed {
 			t.Fatalf("timed out early: %+v", s)
 		}
 		c.add(2 * time.Second)
@@ -496,7 +496,7 @@ func TestAContainerThatNeverStarts(t *testing.T) {
 		f.pass()
 	}
 	s := f.step(id, checkout.KindFold, firstInContainer)
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") {
 		t.Fatalf("%+v", s)
 	}
 	if tgt.Starts() != checkout.MaxStartRetries+1 {
@@ -522,7 +522,7 @@ func TestAContainerStepPastItsLimitIsCancelled(t *testing.T) {
 	c.add(61*time.Second + time.Minute + time.Second)
 	f.pass()
 	s := f.step(id, checkout.KindFold, "fetch")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 60 s") ||
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "ran longer than its limit of 60 s") ||
 		!strings.Contains(detail(s.Detail), "started") {
 		t.Fatalf("%s: %+v", detail(s.Detail), s)
 	}
@@ -548,7 +548,7 @@ func TestARestartFollowsARunningContainerStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.until("the request is ready", f.all(id, checkout.Ready))
-	if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != 1 || s.State != checkout.StepSucceeded {
+	if s := f.step(id, checkout.KindFold, "fetch"); s.Attempt != 1 || s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	if tgt.Starts() != 1 {
@@ -689,7 +689,7 @@ func (f *fixture) containerEnds(id string) []string {
 func (f *fixture) waitsAt(id, hold string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
+			if w.Kind.String() == checkout.KindFold {
 				return strings.Contains(detail(f.step(id, checkout.KindFold, firstOfBuild).Detail), hold)
 			}
 		}
@@ -735,7 +735,7 @@ func TestAContainerEndsForAnApprovalNotGivenYet(t *testing.T) {
 	g2.setState(id2, requests.Withdrawn, nil)
 	g2.until("the volume goes", func() bool {
 		v := g2.view(id2).Volume
-		return v != nil && v.State == checkout.VolumeReleased
+		return v != nil && v.State.String() == checkout.VolumeReleased
 	})
 	for _, ct := range requestContainers(tgt2) {
 		if ct.State != target.Ended {
@@ -838,7 +838,7 @@ func TestADoneRequestKeepsItsContainerUntilItEnds(t *testing.T) {
 	f.setState(id, requests.Withdrawn, nil)
 	f.until("the volume goes", func() bool {
 		v := f.view(id).Volume
-		return v != nil && v.State == checkout.VolumeReleased
+		return v != nil && v.State.String() == checkout.VolumeReleased
 	})
 	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "the request ended" {
 		t.Fatalf("ends: %q", ends)
@@ -904,14 +904,14 @@ func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
 		t.Fatalf("a container with a running step was ended: %+v", cs)
 	}
-	if s := f.step(id, checkout.KindFold, "fetch"); s.State != checkout.StepRunning || s.Attempt != 1 {
+	if s := f.step(id, checkout.KindFold, "fetch"); s.State.String() != checkout.StepRunning || s.Attempt != 1 {
 		t.Fatalf("the running step was cut: %+v", s)
 	}
 	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.until("the fetch is done", f.stepIs(id, "fetch", checkout.StepSucceeded))
-	if s := f.step(id, checkout.KindFold, "build"); s.State != checkout.StepQueued {
+	if s := f.step(id, checkout.KindFold, "build"); s.State.String() != checkout.StepQueued {
 		t.Fatalf("a conflicted request started a step: %+v", s)
 	}
 
@@ -928,7 +928,7 @@ func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "its fold can no longer be built" {
 		t.Fatalf("ends: %q", ends)
 	}
-	if v := f.view(id).Volume; v == nil || v.State != checkout.VolumeHeld {
+	if v := f.view(id).Volume; v == nil || v.State.String() != checkout.VolumeHeld {
 		t.Fatalf("the volume went with the container: %+v", v)
 	}
 
@@ -976,7 +976,7 @@ func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
 		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"other:1\n", 1))
 	r, _ := f.folded()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", b)
 	}
 	cs := requestContainers(tgt)
@@ -1014,7 +1014,7 @@ func TestATargetThatDoesNotAnswerIsAskedAgain(t *testing.T) {
 			t.Fatalf("%+v", ct)
 		}
 	}
-	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
+	if b := f.step(id, checkout.KindFold, "build"); b.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -1056,7 +1056,7 @@ func TestASupersededPipelineStepEndsItsCommand(t *testing.T) {
 	f.until("the fetch is superseded", func() bool {
 		for _, s := range f.steps(id) {
 			if s.ID == run.ID {
-				return s.State == checkout.StepSuperseded
+				return s.State.String() == checkout.StepSuperseded
 			}
 		}
 		return false
@@ -1414,7 +1414,7 @@ func TestAnEndingStepOnAQueuedContainerFinishesAfterRestart(t *testing.T) {
 	f.until("move 1 ending step becomes SUPERSEDED even while container stays QUEUED", func() bool {
 		for _, s := range f.steps(id) {
 			if s.Step == firstInContainer && s.Generation == 1 {
-				return s.State == checkout.StepSuperseded
+				return s.State.String() == checkout.StepSuperseded
 			}
 		}
 		return false
@@ -1448,7 +1448,7 @@ func (f *fixture) overlap(id string) {
 	f.t.Helper()
 	f.until("the old replica runs the fetch", func() bool {
 		for _, s := range f.steps(id) {
-			if s.Step == "fetch" && s.State == checkout.StepRunning {
+			if s.Step == "fetch" && s.State.String() == checkout.StepRunning {
 				return true
 			}
 		}
@@ -1461,7 +1461,7 @@ func (f *fixture) overlap(id string) {
 	}
 	f.until("the new replica reads the fetch to its end", func() bool {
 		for _, s := range f.steps(id) {
-			if s.Step == "fetch" && s.State != checkout.StepSucceeded {
+			if s.Step == "fetch" && s.State.String() != checkout.StepSucceeded {
 				return false
 			}
 		}
@@ -1483,7 +1483,7 @@ func TestAReplicaGivesBackThePreparerTurnAnotherReplicaSawEnd(t *testing.T) {
 	f.overlap(r.ID)
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	for _, name := range []string{"fetch more", "fetch the rest"} {
-		if s := f.step(r.ID, checkout.KindFold, name); s.State != checkout.StepSucceeded || s.Attempt != 1 {
+		if s := f.step(r.ID, checkout.KindFold, name); s.State.String() != checkout.StepSucceeded || s.Attempt != 1 {
 			t.Fatalf("%s: %+v", name, s)
 		}
 	}
@@ -1494,7 +1494,7 @@ func TestAReplicaGivesBackThePreparerTurnAnotherReplicaSawEnd(t *testing.T) {
 func (f *fixture) ranIn(id, name string) string {
 	f.t.Helper()
 	s := f.step(id, checkout.KindFold, name)
-	if s.State != checkout.StepSucceeded || s.Attempt != 1 {
+	if s.State.String() != checkout.StepSucceeded || s.Attempt != 1 {
 		f.t.Errorf("%s: %s after %d attempts: %s", name, s.State, s.Attempt, detail(s.Detail))
 	}
 	place := "nowhere"
@@ -1592,7 +1592,7 @@ func TestAQARerunResetsAFoldStuckInItsPhase(t *testing.T) {
 	if s := f.step(r.ID, checkout.KindFold, "checkout"); !strings.Contains(detail(s.Detail), "the target runs as many commands") {
 		t.Fatalf("the wait is not said on the step: %+v", s)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InCheckout {
 		t.Fatalf("%+v", w)
 	}
 	if err := f.s.Rerun(f.ctx, r.ID); !errors.Is(err, checkout.ErrNotRerunnable) {
@@ -1606,7 +1606,7 @@ func TestAQARerunResetsAFoldStuckInItsPhase(t *testing.T) {
 	f.broken.fail["RunBusy"] = 0
 	f.broken.mu.Unlock()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.Generation != 2 || s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -1756,7 +1756,7 @@ func TestRequestContainersNeverStarveThePreparer(t *testing.T) {
 	f.restart()
 	checkedOut := func() bool {
 		for _, id := range ids {
-			if s := f.step(id, checkout.KindFold, "checkout"); s.Generation != 2 || s.State != checkout.StepSucceeded {
+			if s := f.step(id, checkout.KindFold, "checkout"); s.Generation != 2 || s.State.String() != checkout.StepSucceeded {
 				return false
 			}
 		}
@@ -1847,11 +1847,11 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 	id := r.ID
 	refused := func() bool {
 		s := f.step(id, checkout.KindFold, "checkout")
-		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "is not held on this target")
+		return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "is not held on this target")
 	}
 	f.until("the fold's checkout is refused", func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
+			if w.Kind.String() == checkout.KindFold {
 				return refused()
 			}
 		}
@@ -1865,7 +1865,7 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 	if !refused() {
 		t.Fatalf("the checkout is not refused after the restart:%s", f.describe())
 	}
-	if purged("rel-qx-rr-1") || f.worktree(id, checkout.KindFold).State != checkout.InCheckout {
+	if purged("rel-qx-rr-1") || f.worktree(id, checkout.KindFold).State.String() != checkout.InCheckout {
 		t.Fatalf("held anew before its patience: %v", f.sys.releases)
 	}
 	c.add(checkout.VolumePatience + time.Second)
@@ -1876,7 +1876,7 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 	if len(releases) != 1 || len(holds) != 2 {
 		t.Fatalf("purges %v, holds %v", releases, holds)
 	}
-	if v := f.view(id).Volume; v == nil || v.State != checkout.VolumeHeld {
+	if v := f.view(id).Volume; v == nil || v.State.String() != checkout.VolumeHeld {
 		t.Fatalf("%+v", v)
 	}
 	seen := map[string]bool{}
@@ -1886,7 +1886,7 @@ func TestAVolumeThePreparerCannotReachIsHeldAnew(t *testing.T) {
 		}
 		seen[ran.ContainerID+"/"+ran.ExecID] = true
 	}
-	if b := f.step(id, checkout.KindFold, "build"); b.State != checkout.StepSucceeded {
+	if b := f.step(id, checkout.KindFold, "build"); b.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -1908,11 +1908,11 @@ func TestACommandWaitingForTheNodeMirrorNeverHoldsTheVolumeAnew(t *testing.T) {
 	id := r.ID
 	waiting := func() bool {
 		s := f.step(id, checkout.KindFold, "checkout")
-		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "node mirror")
+		return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "node mirror")
 	}
 	f.until("the fold's checkout waits for the node mirror", func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
+			if w.Kind.String() == checkout.KindFold {
 				return waiting()
 			}
 		}
@@ -2062,12 +2062,12 @@ func TestWithoutAPendingApprovalTheReleaseRunsInTheBuildsContainer(t *testing.T)
 			t.Fatal(err)
 		}
 		for _, w := range f.view(r.ID).Worktrees {
-			if w.Kind != checkout.KindRelease {
+			if w.Kind.String() != checkout.KindRelease {
 				continue
 			}
 			for _, st := range f.steps(r.ID) {
 				if st.WorktreeID == w.ID && st.Step == dsl.StageArtifactsStep {
-					return st.State == checkout.StepSucceeded
+					return st.State.String() == checkout.StepSucceeded
 				}
 			}
 		}

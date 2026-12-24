@@ -4,12 +4,16 @@
 # pipelines and logs, the review threads). Paths, operations, roles and
 # schemas are Java's where Java has them, so a consumer only swaps the base. contracts.CheckOpenAPI
 # (internal/contracts) holds it to the routes; qits-ci's golden-master coverage gate (qits-1940)
-# holds golden-masters/ to its operations. Branch deliveries still answer 501 until qits-3379.
+# holds golden-masters/ to its operations.
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the service is
+# made of, is generated from it. Properties stand in the order they are sent, and required says that a
+# field is always there.
 openapi: 3.1.0
 components:
   schemas:
     ReleaseThreadsDto:
       type: object
+      required: [threads]
       properties:
         threads:
           type: array
@@ -17,6 +21,8 @@ components:
             $ref: "#/components/schemas/ReleaseThreadDto"
     ReleaseThreadDto:
       type: object
+      required: [id, startedBy, startedAt, resolved, resolvedBy, resolvedAt, anchor, original,
+        unattendedTicket, comments]
       properties:
         id:
           type: string
@@ -36,7 +42,7 @@ components:
             - type: "null"
         original:
           oneOf:
-            - $ref: "#/components/schemas/ReleaseThreadAnchorDto"
+            - $ref: "#/components/schemas/ReleaseThreadOriginalDto"
             - type: "null"
         unattendedTicket:
           type: [string, "null"]
@@ -46,6 +52,7 @@ components:
             $ref: "#/components/schemas/ReleaseThreadCommentDto"
     ReleaseThreadAnchorDto:
       type: object
+      required: [path, lineStart, lineEnd, sha, outdated]
       properties:
         path:
           type: string
@@ -57,8 +64,21 @@ components:
           type: string
         outdated:
           type: boolean
+    ReleaseThreadOriginalDto:
+      type: object
+      required: [path, lineStart, lineEnd, sha]
+      properties:
+        path:
+          type: string
+        lineStart:
+          type: integer
+        lineEnd:
+          type: integer
+        sha:
+          type: string
     ReleaseThreadCommentDto:
       type: object
+      required: [id, author, body, createdAt, editedAt, revision, read]
       properties:
         id:
           type: string
@@ -74,6 +94,20 @@ components:
           type: integer
         read:
           type: boolean
+    StartReleaseThreadAnchor:
+      type: object
+      required:
+        - path
+        - lineStart
+      properties:
+        path:
+          type: string
+        lineStart:
+          type: integer
+          minimum: 1
+        lineEnd:
+          type: integer
+          minimum: 1
     StartReleaseThread:
       type: object
       required:
@@ -82,19 +116,9 @@ components:
         body:
           type: string
         anchor:
-          type: object
-          required:
-            - path
-            - lineStart
-          properties:
-            path:
-              type: string
-            lineStart:
-              type: integer
-              minimum: 1
-            lineEnd:
-              type: integer
-              minimum: 1
+          oneOf:
+            - $ref: "#/components/schemas/StartReleaseThreadAnchor"
+            - type: "null"
     ReleaseThreadCommentWrite:
       type: object
       required:
@@ -108,39 +132,106 @@ components:
         - resolved
       properties:
         resolved:
+          # Refused in words when it is missing.
+          x-qits-raw: true
           type: boolean
+    ReleaseVolumeState:
+      type: string
+      enum: [COMMISSIONING, HELD, RELEASING, RELEASED]
+    ReleaseVolumeDto:
+      type: object
+      required: [workKey, state, targetName, syncedSha, attempts, detail, updatedAt]
+      properties:
+        workKey: {type: string}
+        state:
+          $ref: "#/components/schemas/ReleaseVolumeState"
+        targetName: {type: [string, "null"], description: "The name of the node that holds it; null before one does, and when the name is not known."}
+        syncedSha: {type: [string, "null"]}
+        attempts: {type: integer, format: int32}
+        detail: {type: [string, "null"]}
+        updatedAt: {type: string, format: date-time}
+    ReleaseWorktreeKind:
+      type: string
+      enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT]
+      description: "What a worktree of the request is for."
+    ReleaseWorktreeDto:
+      type: object
+      required: [id, kind, name, path, branch, generation, wantedSha, sha, state, detail, updatedAt]
+      properties:
+        id: {type: integer, format: int64}
+        kind:
+          $ref: "#/components/schemas/ReleaseWorktreeKind"
+        name: {type: string}
+        path: {type: string}
+        branch: {type: string}
+        generation: {type: integer, format: int64}
+        wantedSha: {type: [string, "null"]}
+        sha: {type: [string, "null"]}
+        state:
+          type: string
+          enum: [WAITING, CHECKOUT, DEPENDENCIES, BUILD, READY, FAILED, LEFT, LENT]
+        detail: {type: [string, "null"]}
+        updatedAt: {type: string, format: date-time}
     ReleaseCheckoutDto:
       type: object
       required: [volume, worktrees]
       properties:
         volume:
-          type: [object, "null"]
-          required: [workKey, state, attempts, updatedAt]
-          properties:
-            workKey: {type: string}
-            state: {type: string, enum: [COMMISSIONING, HELD, RELEASING, RELEASED]}
-            targetName: {type: [string, "null"], description: "The name of the node that holds it; null before one does, and when the name is not known."}
-            syncedSha: {type: [string, "null"]}
-            attempts: {type: integer, format: int32}
-            detail: {type: [string, "null"]}
-            updatedAt: {type: string, format: date-time}
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseVolumeDto"
+            - type: "null"
         worktrees:
           type: array
           items:
-            type: object
-            required: [id, kind, name, path, branch, generation, state, updatedAt]
-            properties:
-              id: {type: integer, format: int64}
-              kind: {type: string, enum: [FOLD, SOURCE, AUTOMATION]}
-              name: {type: string}
-              path: {type: string}
-              branch: {type: string}
-              generation: {type: integer, format: int64}
-              wantedSha: {type: [string, "null"]}
-              sha: {type: [string, "null"]}
-              state: {type: string, enum: [WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, LENT]}
-              detail: {type: [string, "null"]}
-              updatedAt: {type: string, format: date-time}
+            $ref: "#/components/schemas/ReleaseWorktreeDto"
+    ReleaseRequestAutomationDto:
+      type: object
+      required: [kind, label, state, detail, bumpId, runIds, branch, resultSha, updatedAt, failure,
+        reason]
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        state:
+          type: string
+        detail:
+          type: [string, "null"]
+        bumpId:
+          type: [string, "null"]
+        runIds:
+          type: array
+          items:
+            type: string
+        branch:
+          type: [string, "null"]
+        resultSha:
+          type: [string, "null"]
+        updatedAt:
+          type: string
+        failure:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseAutomationFailureDto"
+            - type: "null"
+        reason:
+          type: [string, "null"]
+    ReleaseAutomationFailureDto:
+      type: object
+      description: "The step that failed."
+      required: [step, image, exitCode, excerpt]
+      properties:
+        step:
+          type: string
+        image:
+          type: string
+        exitCode:
+          type: [integer, "null"]
+          format: int32
+        excerpt:
+          type: string
+        reason:
+          type: string
+          description: "MEMORY when the kernel killed it for its memory; absent otherwise."
     ReleaseAutomationsDto:
       type: object
       required: [requestQualifiedId, foldSha, automations]
@@ -151,39 +242,15 @@ components:
         automations:
           type: array
           items:
-            type: object
-            required: [kind, label, state, updatedAt]
-            properties:
-              kind:
-                type: string
-              label:
-                type: string
-              state:
-                type: string
-              detail:
-                type: [string, "null"]
-              bumpId:
-                type: [string, "null"]
-              runIds:
-                type: array
-                items:
-                  type: string
-              branch:
-                type: [string, "null"]
-              resultSha:
-                type: [string, "null"]
-              updatedAt:
-                type: string
-              failure:
-                type: [object, "null"]
-              reason:
-                type: [string, "null"]
+            $ref: "#/components/schemas/ReleaseRequestAutomationDto"
     ReleaseQueueDto:
       description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval), STOPPED (it does not move by itself: a request that is REJECTED, CONFLICTED, SOURCE_MISSING or FAILED and not tried again, qits-4976; or a step, qits-3973, that has not started, whose request does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended — and before which nothing of its pipeline runs or asks for its lease; reason names the request's state and detail. A push folds the request again and makes new steps; a QA rerun or an approval moves it on), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then STOPPED, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
       type: object
       required: [group, position, reason, predictedStartAt, predictedFinishAt]
       properties:
-        group: {type: string, enum: [RUNNING, NEXT, WAITING, STOPPED, FINISHED]}
+        group:
+          type: string
+          enum: [RUNNING, NEXT, WAITING, STOPPED, FINISHED]
         position: {type: [integer, "null"], format: int32}
         reason: {type: [string, "null"], description: "Why it is not running: the lease's wait (for example 'target workstation has 4000 of 10000 MB free'), the step it waits for, or the request's gate. Null while it runs and once it ended."}
         predictedStartAt: {type: [string, "null"], format: date-time}
@@ -191,11 +258,16 @@ components:
     ReleasePlacementDto:
       description: "Where an open release request runs and what it does there (qits-3961). Flat: every field a value or null; every field is null once the request ended. The node is the qits-system target that holds its work volume, else the one its running step or container runs on. While a step runs, wait is null and phase, step and since name it; while the request waits, wait is the kind of what it waits for and detail says it, and phase and step name the step that waits, if one does. wait: MEMORY (release memory on waitNode, or on any node when it is null), NODE (a node to hold its volume, place its container or start its command), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried again)."
       type: object
-      required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb, stepRunId, phase, step, since, wait, waitNode, detail]
+      required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb,
+        stepRunId, phase, step, since, wait, waitNode, detail]
       properties:
         targetId: {type: [string, "null"]}
         node: {type: [string, "null"], description: "The target's name at qits-system; null when not placed or not known."}
-        volume: {type: [string, "null"], enum: [COMMISSIONING, HELD, RELEASING, RELEASED, null], description: "Its work volume's state; null while it has none."}
+        volume:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseVolumeState"
+            - type: "null"
+          description: "Its work volume's state; null while it has none."
         containerId: {type: [string, "null"], description: "Its live container's lease at qits-system."}
         containerState: {type: [string, "null"], description: "That lease's state (QUEUED, GRANTED, RUNNING, ENDING, …); null when it has none or qits-system did not answer."}
         memoryMb: {type: [integer, "null"], format: int32, description: "The release memory its container holds now."}
@@ -204,9 +276,21 @@ components:
         phase: {type: [string, "null"]}
         step: {type: [string, "null"]}
         since: {type: [string, "null"], format: date-time, description: "When the running step started."}
-        wait: {type: [string, "null"], enum: [MEMORY, NODE, BUILDER, PREPARER, TURN, STEP, REQUEST, FOLD, SOURCES, BUILD, GATE, UPSTREAM, APPROVAL, RELEASE, DEPLOY, PUSH, RETRY, null]}
+        wait:
+          type: [string, "null"]
+          enum: [MEMORY, NODE, BUILDER, PREPARER, TURN, STEP, REQUEST, FOLD, SOURCES, BUILD, GATE, UPSTREAM, APPROVAL, RELEASE, DEPLOY, PUSH, RETRY, null]
         waitNode: {type: [string, "null"]}
         detail: {type: [string, "null"]}
+    ReleaseStepCountsDto:
+      type: object
+      description: "How many steps of each group the filters match; finished counts only the rows answered (limit). stopped (qits-3973) counts the STOPPED steps, which waiting leaves out."
+      required: [running, next, waiting, stopped, finished]
+      properties:
+        running: {type: integer, format: int32}
+        next: {type: integer, format: int32}
+        waiting: {type: integer, format: int32}
+        stopped: {type: integer, format: int32}
+        finished: {type: integer, format: int32}
     ReleaseProjectStepRunsDto:
       type: object
       required: [steps, counts]
@@ -216,15 +300,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseProjectStepRunDto"
         counts:
-          type: object
-          required: [running, next, waiting, stopped, finished]
-          description: "How many steps of each group the filters match; finished counts only the rows answered (limit). stopped (qits-3973) counts the STOPPED steps, which waiting leaves out."
-          properties:
-            running: {type: integer, format: int32}
-            next: {type: integer, format: int32}
-            waiting: {type: integer, format: int32}
-            stopped: {type: integer, format: int32}
-            finished: {type: integer, format: int32}
+          $ref: "#/components/schemas/ReleaseStepCountsDto"
     ReleaseProjectStepRunAnswerDto:
       type: object
       required: [step]
@@ -263,7 +339,11 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectId, repoId, repository, worktreeId, worktreeKind, worktree, generation, position, phase, step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb, exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt, durationSeconds, expectedSeconds, logPath, jobId, place]
+      required: [id, requestId, requestQualifiedId, requestState, projectId, projectSlug, repoId,
+        repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
+        step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
+        exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt,
+        durationSeconds, expectedSeconds, logPath]
       properties:
         id: {type: integer, format: int64}
         requestId: {type: string}
@@ -274,15 +354,23 @@ components:
         repoId: {type: string}
         repository: {type: string}
         worktreeId: {type: integer, format: int64}
-        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT]}
+        worktreeKind:
+          $ref: "#/components/schemas/ReleaseWorktreeKind"
         worktree: {type: string, description: "The worktree's name: the fold or source branch, the automation's kind, the release's version."}
+        jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-4253), as getReleaseRequestBuilds' jobs[].id; null for a step planned before jobs were."}
+        place:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseStepPlace"
+            - type: "null"
+          description: "Where the step's job was planned to run, as stored with it: PREPARER, the target's standing preparer, or CONTAINER, the request's own container; null for a step planned before jobs were."
         generation: {type: integer, format: int64}
         position: {type: integer, format: int32}
         phase: {type: string}
         step: {type: string}
         owner: {type: string}
         sha: {type: string}
-        state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
+        state:
+          $ref: "#/components/schemas/ReleaseStepState"
         attempt: {type: integer, format: int32}
         queue:
           $ref: "#/components/schemas/ReleaseQueueDto"
@@ -305,8 +393,6 @@ components:
         durationSeconds: {type: [integer, "null"], format: int64}
         expectedSeconds: {type: [integer, "null"], format: int64}
         logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
-        jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-4253), as getReleaseRequestBuilds' jobs[].id; null for a step planned before jobs were."}
-        place: {type: [string, "null"], enum: [PREPARER, CONTAINER, null], description: "Where the step's job was planned to run, as stored with it: PREPARER, the target's standing preparer, or CONTAINER, the request's own container; null for a step planned before jobs were."}
     ReleasePreparersDto:
       type: object
       required: [preparers]
@@ -318,7 +404,8 @@ components:
     ReleasePreparerDto:
       description: "One target's standing release preparer (qits-4253): the container that checks out code and runs the platform's own steps for every request there. An idle one is RUNNING, holds 0 MB and has no commands."
       type: object
-      required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb, memoryLimitMb, startedAt, commands, lastCommand]
+      required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
+        memoryLimitMb, startedAt, commands, lastCommand]
       properties:
         targetId: {type: string, description: "The target it runs on, or is pinned to while it waits."}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when the target is gone or not known."}
@@ -342,7 +429,8 @@ components:
     ReleasePreparerCommandDto:
       description: "One step of a release request in a preparer (qits-4253). It never carries the step's environment or command line."
       type: object
-      required: [stepId, requestQualifiedId, repository, phase, step, state, detail, startedAt, finishedAt, memoryMb]
+      required: [stepId, requestQualifiedId, projectSlug, repository, phase, step, state, detail,
+        startedAt, finishedAt, memoryMb]
       properties:
         stepId: {type: integer, format: int64, description: "The step run's id (getProjectReleaseStep)."}
         requestQualifiedId: {type: string}
@@ -350,7 +438,10 @@ components:
         repository: {type: string}
         phase: {type: string}
         step: {type: string}
-        state: {type: string, enum: [RUNNING, WAITING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED], description: "In commands RUNNING or WAITING; in lastCommand the state the step ended in."}
+        state:
+          type: string
+          enum: [RUNNING, WAITING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]
+          description: "In commands RUNNING or WAITING; in lastCommand the state the step ended in."
         detail: {type: [string, "null"], description: "Why it waits, or how it ended."}
         startedAt: {type: [string, "null"], format: date-time, description: "null while it waits."}
         finishedAt: {type: [string, "null"], format: date-time, description: "null in commands."}
@@ -386,10 +477,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseStepRunDto"
+    ReleaseStepState:
+      type: string
+      enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]
+    ReleaseStepPlace:
+      type: string
+      enum: [PREPARER, CONTAINER]
     ReleaseStepRunDto:
       description: "One step run. memoryMb is the release memory its lease asks for (0 for a checkout or dependency step) and targetName the name of the target qits-system placed the lease on; both are null until the step asks for its lease, or is placed, and the name also when it is not known."
       type: object
-      required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt, createdAt]
+      required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt,
+        leaseId, jobId, memoryMb, targetName, exitCode, oomKilled, detail, failures, createdAt,
+        startedAt, finishedAt]
       properties:
         id: {type: integer, format: int64}
         worktreeId: {type: integer, format: int64}
@@ -399,7 +498,8 @@ components:
         step: {type: string}
         owner: {type: string}
         sha: {type: string}
-        state: {type: string, enum: [QUEUED, STARTING, LEASED, RUNNING, ENDING, SUCCEEDED, FAILED, SKIPPED, SUPERSEDED, OWED]}
+        state:
+          $ref: "#/components/schemas/ReleaseStepState"
         attempt: {type: integer, format: int32}
         leaseId: {type: [string, "null"]}
         jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-3601); null for a step planned before jobs were."}
@@ -440,11 +540,14 @@ components:
     ReleaseCheckoutPipelineDto:
       description: "One build attempt: the jobs of one move of a worktree (its generation), in order, as getReleaseRequestBuilds' folds[].pipelines answers them. Its id is its first job's (qits-4251; before, a pipeline's own). A move that planned no step, as one whose plan does not compose, has no jobs and an id of its own."
       type: object
-      required: [id, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, createdAt, jobs]
+      required: [id, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha,
+        createdAt, jobs]
       properties:
         id: {type: integer, format: int64}
         worktreeId: {type: integer, format: int64}
-        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The kind of the worktree this move is of (qits-4009)."}
+        worktreeKind:
+          $ref: "#/components/schemas/ReleaseWorktreeKind"
+          description: "The kind of the worktree this move is of (qits-4009)."
         worktreeName: {type: string, description: "The worktree's name: the fold's branch, a source's branch, an automation's kind (cli-tapes), a release's version (qits-4009)."}
         worktreeLabel: {type: string, description: "What a person calls the worktree: an automation's label (CLI tapes), else its name (qits-4009)."}
         generation: {type: integer, format: int64}
@@ -476,8 +579,9 @@ components:
           type: boolean
           description: "The request's fold now; the others are history."
         foldedAt:
-          type: [string, "null"]
-          format: date-time
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
           description: "When the request last landed on this commit; null when the fold's record is gone."
         buildVerdict:
           description: "The fold's build verdict; null when it has none. An earlier fold's open verdict ends SUPERSEDED."
@@ -506,19 +610,25 @@ components:
     ReleaseCheckoutJobDto:
       description: "A run of consecutive steps in one place: PREPARER, the target's standing preparer (the platform's steps, which may hold a credential), or CONTAINER, the request's own container (every step that runs repository code; no credential)."
       type: object
-      required: [id, position, name, place, worktreeId, worktreeKind, worktreeName, worktreeLabel, generation, sha, kind, createdAt, steps]
+      required: [id, position, name, place, worktreeId, worktreeKind, worktreeName, worktreeLabel,
+        generation, sha, kind, createdAt, steps]
       properties:
         id: {type: integer, format: int64}
         position: {type: integer, format: int32, description: "Its place in its pipeline, from 1; a later move's jobs come after."}
         name: {type: string}
-        place: {type: string, enum: [PREPARER, CONTAINER]}
+        place:
+          $ref: "#/components/schemas/ReleaseStepPlace"
         worktreeId: {type: integer, format: int64, description: "The worktree whose move the job is of (qits-4251)."}
-        worktreeKind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The worktree's kind."}
+        worktreeKind:
+          $ref: "#/components/schemas/ReleaseWorktreeKind"
+          description: "The worktree's kind."
         worktreeName: {type: string, description: "The worktree's name: the fold's branch, a source's branch, an automation's kind (cli-tapes), a release's version."}
         worktreeLabel: {type: string, description: "What a person calls the worktree: an automation's label (CLI tapes), else its name."}
         generation: {type: integer, format: int64, description: "The worktree's move the job is of."}
         sha: {type: string, description: "The commit the move runs at: the fold commit, a source's head, the release commit."}
-        kind: {type: string, enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT], description: "The worktree's kind when the move was planned."}
+        kind:
+          $ref: "#/components/schemas/ReleaseWorktreeKind"
+          description: "The worktree's kind when the move was planned."
         createdAt: {type: string, format: date-time, description: "When the move was planned."}
         steps:
           type: array
@@ -535,6 +645,19 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/ReleaseStepRunDto"
+    ApiError:
+      type: object
+      description: "What is refused, and a code where the refusal has a name."
+      required: [message]
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
+        error:
+          type: string
+          description: "The code of a refusal the Java services named this way."
     AddReleaseRequestSource:
       type: object
       required:
@@ -549,9 +672,10 @@ components:
           type: string
     ApprovalEligibilityDto:
       type: object
+      required: [viewer, heldRoles, eligibleRequirementIds, unresolvedThreads]
       properties:
         viewer:
-          type: string
+          type: [string, "null"]
         heldRoles:
           type: array
           items:
@@ -566,6 +690,7 @@ components:
             type: string
     ApprovalRequirementDto:
       type: object
+      required: [id, reason, admits, excludesAuthors, detail, satisfied, satisfiedBy]
       properties:
         id:
           type: string
@@ -599,8 +724,10 @@ components:
           pattern: \S
         note:
           description: "Why, in a sentence, for the record."
-          type: string
+          type: [string, "null"]
         kind:
+          # Read in the service's own words: in any case, and refused with them.
+          x-qits-raw: true
           $ref: "#/components/schemas/ApprovalKind"
     ApprovalKind:
       type: string
@@ -609,9 +736,17 @@ components:
         - REQUEST
       default: SHA
       description: "What an approval holds for (qits-4032). SHA, the default when absent: the fold mergedSha names only; the request folds again (a join, a dependency bump, an automation commit) and the approval lapses. REQUEST: that fold and every later fold of the same release request, for as long as the service's approval carry policy keeps it (today it always does). Only the approval decision carries: the build, the automations and every other gate run again on each fold. A decline is always SHA."
+    AutomationRun:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: "The id of the kind's row at the fold."
     BranchDeliveries:
       description: Where one branch stands in each repository of the project asked for, or of every project.
       type: object
+      required: [branch, everywhere, deliveries]
       properties:
         branch:
           type: string
@@ -629,6 +764,8 @@ components:
     BranchDelivery:
       type: object
       description: The last delivery step one branch reached in one repository.
+      required: [projectSlug, repoId, repository, step, requestId, qualifiedId, foldSha, runId,
+        version, changedAt]
       properties:
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repoId:
@@ -667,20 +804,20 @@ components:
         changedAt:
           $ref: "#/components/schemas/Instant"
           description: When the step was written
-          type: string
     CommitDto:
       type: object
+      required: [hash, shortHash, author, email, date, message, files, parents, fold]
       properties:
         hash:
           type: string
         shortHash:
           type: string
         author:
-          type: string
+          type: [string, "null"]
         email:
-          type: string
+          type: [string, "null"]
         date:
-          type: string
+          type: [string, "null"]
         message:
           type: string
         files:
@@ -695,6 +832,7 @@ components:
           type: boolean
     CommitFileChangeDto:
       type: object
+      required: [path, oldPath, changeType, oldMode, newMode, oldSha, newSha, submodule]
       properties:
         path:
           type: string
@@ -716,6 +854,7 @@ components:
             - type: "null"
     CommitFileDiffDto:
       type: object
+      required: [path, changeType, diff, truncated]
       properties:
         path:
           type: string
@@ -727,6 +866,7 @@ components:
           type: boolean
     ConflictedPath:
       type: object
+      required: [path, head, headSha, reason, kind, base, ours, theirs]
       properties:
         path:
           type: string
@@ -739,11 +879,11 @@ components:
         kind:
           type: string
         base:
-          type: string
+          type: [string, "null"]
         ours:
-          type: string
+          type: [string, "null"]
         theirs:
-          type: string
+          type: [string, "null"]
     CreateReleaseRequest:
       type: object
       required:
@@ -756,6 +896,13 @@ components:
         priority:
           description: "LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING. Left out: MEDIUM."
           type: string
+        changes:
+          # Read by the dependency bump, which refuses a wrong one in its words.
+          x-qits-raw: true
+          description: "The dependency bump qits-maintenance asks for: what it moves, one entry each. Only its maintenance/* branches take it."
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseBumpChange"
     DeclineReleaseRequest:
       type: object
       required:
@@ -767,8 +914,10 @@ components:
           pattern: \S
         note:
           description: "Why, in a sentence, for the record. It becomes the request's detail, the first thing whoever answers the decline reads."
-          type: string
+          type: [string, "null"]
         kind:
+          # Read in the service's own words: in any case, and refused with them.
+          x-qits-raw: true
           type: string
           enum:
             - SHA
@@ -776,6 +925,7 @@ components:
           description: "A decline holds for the fold it names only (qits-4032): SHA or absent; REQUEST is a 400."
     FeatureFreezeDto:
       type: object
+      required: [features, threshold, frozen, source]
       properties:
         features:
           type: integer
@@ -789,6 +939,7 @@ components:
           type: string
     FoldParentDto:
       type: object
+      required: [sha, role, source, ref]
       properties:
         sha:
           type: string
@@ -800,6 +951,7 @@ components:
           type: [string, "null"]
     FoldSourceDto:
       type: object
+      required: [name, kind, ref, tipSha]
       properties:
         name:
           type: string
@@ -810,12 +962,15 @@ components:
         tipSha:
           type: [string, "null"]
     Instant:
+      # Written as Java does: 0, 3, 6 or 9 digits of the second (events.Instant).
+      x-qits-raw: true
       type: string
       format: date-time
       examples:
         - 2022-03-10T16:15:50Z
     MergeConflictDto:
       type: object
+      required: [target, conflicts]
       properties:
         target:
           type: string
@@ -839,6 +994,7 @@ components:
           pattern: \S
     MoveReleaseRequestSourceResponse:
       type: object
+      required: [from, to]
       properties:
         from:
           $ref: "#/components/schemas/ReleaseRequestDto"
@@ -855,9 +1011,10 @@ components:
           pattern: \S
         note:
           description: "Why, in a sentence, for the record."
-          type: string
+          type: [string, "null"]
     PlacementDto:
       type: object
+      required: [outcome, queued, detail]
       properties:
         outcome:
           type: string
@@ -868,6 +1025,7 @@ components:
     ProjectReleaseRequest:
       description: "One release request, as getReleaseRequest answers it."
       type: object
+      required: [request, checkout]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
@@ -875,6 +1033,7 @@ components:
           $ref: "#/components/schemas/ReleaseRequestCheckoutDto"
     ReleaseArtifactDto:
       type: object
+      required: [type, name, version]
       properties:
         type:
           type: string
@@ -882,6 +1041,9 @@ components:
           type: string
         version:
           type: string
+    ParityStatus:
+      type: string
+      enum: [unmatched, ignored]
     ParityEntryDto:
       type: object
       required: [provider, operationId, madeBy, lackedBy, status, reason, pact]
@@ -895,8 +1057,7 @@ components:
         lackedBy:
           type: string
         status:
-          type: string
-          enum: [unmatched, ignored]
+          $ref: "#/components/schemas/ParityStatus"
         reason:
           type: string
           description: "The exclusion's reason for an ignored entry; empty for an unmatched one."
@@ -936,8 +1097,7 @@ components:
         lackedBy:
           type: string
         status:
-          type: string
-          enum: [unmatched, ignored]
+          $ref: "#/components/schemas/ParityStatus"
         reason:
           type: string
         pact:
@@ -949,6 +1109,7 @@ components:
           enum: [matched, ignored]
     ParityBaselineDto:
       type: object
+      required: [version, sha, unmatched]
       properties:
         version:
           type: string
@@ -959,6 +1120,8 @@ components:
           format: int32
     ParityReportDto:
       type: object
+      required: [repository, counterpart, counterpartAt, entries, unmatched, ignored, main, added,
+        closed]
       properties:
         repository:
           type: string
@@ -966,14 +1129,14 @@ components:
           type: string
         counterpartAt:
           type: string
-        failures:
-          type: array
-          items:
-            type: string
         entries:
           type: array
           items:
             $ref: "#/components/schemas/ParityEntryDto"
+        failures:
+          type: array
+          items:
+            type: string
         unmatched:
           type: integer
           format: int32
@@ -994,6 +1157,7 @@ components:
             $ref: "#/components/schemas/ParityClosedEntryDto"
     ReleaseRequestReportsDto:
       type: object
+      required: [sha, parity]
       properties:
         sha:
           type: [string, "null"]
@@ -1003,6 +1167,8 @@ components:
             - type: "null"
     RepositoryParityDto:
       type: object
+      required: [repoId, repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
+        entries]
       properties:
         repoId:
           type: string
@@ -1038,6 +1204,7 @@ components:
     ParityActionsDto:
       type: object
       description: "An entry's actions by kind, each null until done."
+      required: [add, remove, ignore]
       properties:
         add:
           oneOf:
@@ -1054,7 +1221,7 @@ components:
     ParityActionDto:
       type: object
       description: "What was done about a parity entry. add and remove carry the ticket they filed; ignore carries the repository whose release.yml it changes (the one that lacks the operation), the maintenance branch and commit it wrote, and the release request that carries it, with its reason. state is pending while the outside call runs."
-      required: [kind, state, actor, at]
+      required: [kind, state, ticket, repoId, branch, commit, request, reason, actor, at]
       properties:
         kind:
           type: string
@@ -1093,6 +1260,8 @@ components:
           description: "The app that makes the operation, by repository name."
           type: string
         kind:
+          # Read in the service's own words: in any case, and refused with them.
+          x-qits-raw: true
           description: "add: make the operation in the app that lacks it. remove: stop making it in the app that makes it. In any case."
           type: string
           enum: [add, remove]
@@ -1115,6 +1284,7 @@ components:
           maxLength: 500
     ProjectFlakyTestsDto:
       type: object
+      required: [tests]
       properties:
         tests:
           type: array
@@ -1122,6 +1292,8 @@ components:
             $ref: "#/components/schemas/FlakyTestDto"
     FlakyTestDto:
       type: object
+      required: [repoName, name, failures, firstFailedAt, lastFailedAt, sha, requestQualifiedId,
+        step, lines, ticket]
       properties:
         repoName:
           type: [string, "null"]
@@ -1131,9 +1303,11 @@ components:
           type: integer
           format: int32
         firstFailedAt:
-          $ref: "#/components/schemas/Instant"
+          type: string
+          format: date-time
         lastFailedAt:
-          $ref: "#/components/schemas/Instant"
+          type: string
+          format: date-time
         sha:
           type: string
         requestQualifiedId:
@@ -1148,6 +1322,7 @@ components:
           type: [string, "null"]
     ProjectParityDto:
       type: object
+      required: [repositories, entries]
       properties:
         repositories:
           type: array
@@ -1160,6 +1335,7 @@ components:
             $ref: "#/components/schemas/ParityEntryViewDto"
     ReleaseArtifactsDto:
       type: object
+      required: [version, releasedSha, deployable, artifacts, detail]
       properties:
         version:
           type: [string, "null"]
@@ -1173,42 +1349,46 @@ components:
             $ref: "#/components/schemas/ReleaseArtifactDto"
         detail:
           type: [string, "null"]
-    ReleaseAutomationDto:
+    ReleaseBumpChange:
       type: object
+      required: [ecosystem, manifestPath, name, to]
       properties:
-        kind:
+        ecosystem:
           type: string
-        label:
+        manifestPath:
           type: string
-        state:
+        name:
           type: string
-        foldSha:
+        from:
+          type: [string, "null"]
+        to:
           type: string
-        runId:
+        commitSha:
+          type: [string, "null"]
+        upstreamRepository:
+          type: [string, "null"]
+        versions:
+          type: array
+          items:
+            type: string
+        location:
           type: string
-        branch:
-          type: string
-        detail:
-          type: string
-        updatedAt:
-          $ref: "#/components/schemas/Instant"
-        failure:
-          $ref: "#/components/schemas/ReleaseAutomationFailureDto"
-    ReleaseAutomationFailureDto:
+        changelog:
+          $ref: "#/components/schemas/ReleaseChangelogDto"
+    ReleaseChangelogDto:
       type: object
+      description: "The published changelogs a change pulls in."
+      required: [repository, versions]
       properties:
-        stepIndex:
-          type: integer
-          format: int32
-        image:
+        repository:
           type: string
-        exitCode:
-          type: integer
-          format: int32
-        excerpt:
-          type: string
+        versions:
+          type: array
+          items:
+            type: string
     ReleaseDependencyChangeDto:
       type: object
+      required: [commitSha, ecosystem, manifestPath, name, from, to, upstreamRepository, versions]
       properties:
         commitSha:
           type: [string, "null"]
@@ -1227,42 +1407,15 @@ components:
         versions:
           type: array
           items:
-            $ref: "#/components/schemas/ReleaseDependencyVersionDto"
-    ReleaseDependencyTicketDto:
-      type: object
-      properties:
-        qualifiedId:
+            type: string
+        location:
           type: string
-        title:
-          type: string
-        projectSlug:
-          type: string
-    ReleaseDependencyVersionDto:
-      type: object
-      properties:
-        version:
-          type: string
-        releaseRequestQualifiedId:
-          type: string
-        releaseRequestProjectSlug:
-          type: string
-        ticketsRead:
-          type: boolean
-        tickets:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReleaseDependencyTicketDto"
-    ReleaseGateDto:
-      type: object
-      properties:
-        kind:
-          type: string
-        state:
-          type: string
-        detail:
-          type: string
+          description: "Where in its manifest the dependency stands; absent when the ask did not say."
+        changelog:
+          $ref: "#/components/schemas/ReleaseChangelogDto"
     ReleasePhaseDto:
       type: object
+      required: [phase, state, runId, startedAt, finishedAt, detail]
       properties:
         phase:
           type: string
@@ -1282,6 +1435,7 @@ components:
           type: [string, "null"]
     ReleasePipelineDto:
       type: object
+      required: [phases, gates]
       properties:
         phases:
           type: array
@@ -1294,6 +1448,7 @@ components:
           deprecated: true
     ReleasePipelineGateDto:
       type: object
+      required: [between, kind, state, detail]
       properties:
         between:
           type: string
@@ -1303,13 +1458,9 @@ components:
           type: string
         detail:
           type: [string, "null"]
-    ReleasePreRunDto:
-      type: object
-      properties:
-        state:
-          type: string
     ReleaseQualityGateDto:
       type: object
+      required: [kind, label, position, state, detail, checks, runId, link, failures]
       properties:
         kind:
           type: string
@@ -1354,6 +1505,7 @@ components:
             type: string
     ReleaseRequestApprovalDto:
       type: object
+      required: [id, mergedSha, decision, actor, note, decidedAt, roles, kind]
       properties:
         id:
           type: string
@@ -1375,6 +1527,7 @@ components:
           $ref: "#/components/schemas/ApprovalKind"
     ReleaseRequestChangesDto:
       type: object
+      required: [mergedSha, base, baseTag, files, truncated, total, detail]
       properties:
         mergedSha:
           type: [string, "null"]
@@ -1395,6 +1548,7 @@ components:
           type: [string, "null"]
     ReleaseRequestCommitsDto:
       type: object
+      required: [mergedSha, commits, detail, foldParents, sources]
       properties:
         mergedSha:
           type: [string, "null"]
@@ -1414,6 +1568,7 @@ components:
             $ref: "#/components/schemas/FoldSourceDto"
     ReleaseRequestDependencyChangesDto:
       type: object
+      required: [mergedSha, dependencies, detail]
       properties:
         mergedSha:
           type: [string, "null"]
@@ -1425,6 +1580,14 @@ components:
           type: [string, "null"]
     ReleaseRequestDto:
       type: object
+      required: [id, qualifiedId, projectSlug, repoId, repoName, backingBranch, sources, priority,
+        mergedSha, state, detail, conflict, queuedBehind, queuedBehindQualifiedId, queuedNext,
+        queuedNextQualifiedId, featureFreeze, participants, sourceMoves, createdAt, updatedAt,
+        attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
+        qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedAt,
+        approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
+        deployHold, deployHoldBy, deployHoldAt, deployHoldReason, release, pipeline, queue,
+        placement, now]
       properties:
         id:
           type: string
@@ -1449,59 +1612,34 @@ components:
           type: [string, "null"]
         state:
           type: string
-        unattended:
-          type: boolean
-        gateTicketId:
-          type: string
         detail:
           type: [string, "null"]
-        buildVerdict:
-          oneOf:
-            - $ref: "#/components/schemas/ReleaseBuildVerdictDto"
-            - type: "null"
-        approvalRequired:
-          type: boolean
-        approvalState:
-          type: [string, "null"]
-        approvedBy:
-          type: [string, "null"]
-        approvedAt:
-          oneOf:
-            - $ref: "#/components/schemas/Instant"
-            - type: "null"
-        approvalNote:
-          type: [string, "null"]
-        approvalRequirements:
-          type: array
-          items:
-            $ref: "#/components/schemas/ApprovalRequirementDto"
-        gates:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReleaseGateDto"
-          deprecated: true
-        automations:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReleaseAutomationDto"
         conflict:
           oneOf:
             - $ref: "#/components/schemas/MergeConflictDto"
             - type: "null"
-        version:
+        queuedBehind:
+          type: [string, "null"]
+        queuedBehindQualifiedId:
+          type: [string, "null"]
+        queuedNext:
+          type: [string, "null"]
+        queuedNextQualifiedId:
           type: [string, "null"]
         supersededBy:
           type: string
         supersededByQualifiedId:
           type: string
-        releasedSha:
-          type: [string, "null"]
-        mergedToMainAt:
-          oneOf:
-            - $ref: "#/components/schemas/Instant"
-            - type: "null"
-        retryable:
-          type: boolean
+        featureFreeze:
+          $ref: "#/components/schemas/FeatureFreezeDto"
+        participants:
+          type: array
+          items:
+            type: string
+        sourceMoves:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestSourceMoveDto"
         createdAt:
           $ref: "#/components/schemas/Instant"
         updatedAt:
@@ -1529,38 +1667,40 @@ components:
             releaseSeconds. Null when the repository has no completed releases yet.
         timing:
           $ref: "#/components/schemas/ReleaseTimingDto"
-        pipeline:
-          oneOf:
-            - $ref: "#/components/schemas/ReleasePipelineDto"
-            - type: "null"
         qualityGates:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseQualityGateDto"
-        preRun:
-          $ref: "#/components/schemas/ReleasePreRunDto"
-        queuedBehind:
+        buildVerdict:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseBuildVerdictDto"
+            - type: "null"
+        approvalRequired:
+          type: boolean
+        approvalState:
           type: [string, "null"]
-        queuedBehindQualifiedId:
+        approvedBy:
           type: [string, "null"]
-        queuedNext:
+        approvedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+        approvalNote:
           type: [string, "null"]
-        queuedNextQualifiedId:
-          type: [string, "null"]
-        featureFreeze:
-          $ref: "#/components/schemas/FeatureFreezeDto"
-        participants:
+        approvalRequirements:
           type: array
           items:
-            type: string
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReleaseRequestItemDto"
-        sourceMoves:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReleaseRequestSourceMoveDto"
+            $ref: "#/components/schemas/ApprovalRequirementDto"
+        version:
+          type: [string, "null"]
+        releasedSha:
+          type: [string, "null"]
+        mergedToMainAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+        retryable:
+          type: boolean
         deployHold:
           type: boolean
         deployHoldBy:
@@ -1574,6 +1714,10 @@ components:
         release:
           oneOf:
             - $ref: "#/components/schemas/ReleaseDto"
+            - type: "null"
+        pipeline:
+          oneOf:
+            - $ref: "#/components/schemas/ReleasePipelineDto"
             - type: "null"
         queue:
           $ref: "#/components/schemas/ReleaseQueueDto"
@@ -1630,7 +1774,9 @@ components:
     ReleaseDto:
       description: "The release of the request's current fold (new; Java has no such field): its fold, mode, stage and plan, the tag and the commit it made, and how far publish, deploy and the merge to main got. Null until the current fold has a release: an earlier fold's release is in getReleaseRequestBuilds (qits-3929)."
       type: object
-      required: [foldSha, mode, stage, version, tag, plan, attempts, createdAt, updatedAt]
+      required: [foldSha, mode, stage, version, goVersion, tag, plan, attempts, releaseSha,
+        taggedAt, publishState, publishDetail, deployState, deployDetail, mergedSha, mergedAt,
+        detail, createdAt, updatedAt]
       properties:
         foldSha: {type: string}
         mode: {type: string}
@@ -1641,20 +1787,20 @@ components:
         plan: {description: "The release plan, as the release step wrote it."}
         attempts: {type: integer, format: int32}
         releaseSha: {type: [string, "null"]}
-        taggedAt: {type: [string, "null"], format: date-time}
+        taggedAt: {oneOf: [{$ref: "#/components/schemas/Instant"}, {type: "null"}]}
         publishState: {type: [string, "null"]}
         publishDetail: {type: [string, "null"]}
         deployState: {type: [string, "null"]}
         deployDetail: {type: [string, "null"]}
         mergedSha: {type: [string, "null"]}
-        mergedAt: {type: [string, "null"], format: date-time}
+        mergedAt: {oneOf: [{$ref: "#/components/schemas/Instant"}, {type: "null"}]}
         detail: {type: [string, "null"]}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
+        createdAt: {$ref: "#/components/schemas/Instant"}
+        updatedAt: {$ref: "#/components/schemas/Instant"}
     ReleaseBuildVerdictDto:
       description: "The build verdict of the request's fold (new; Java reads qits-ci's): the fold commit, GREEN or RED, why, the step run that decided it, and when it was last set. Null until the fold has a verdict."
       type: object
-      required: [sha, state, updatedAt]
+      required: [sha, state, reason, stepRunId, detail, failures, updatedAt]
       properties:
         sha:
           type: string
@@ -1674,17 +1820,9 @@ components:
             $ref: "#/components/schemas/ReleaseStepFailureDto"
         updatedAt:
           $ref: "#/components/schemas/Instant"
-    ReleaseRequestItemDto:
-      type: object
-      properties:
-        source:
-          type: string
-        label:
-          type: string
-        workItem:
-          $ref: "#/components/schemas/ReleaseRequestWorkItemDto"
     ReleaseRequestSourceDto:
       type: object
+      required: [kind, name, ref, implicit, priority, addedBy, feature, explicitJoin, headSha]
       properties:
         kind:
           type: string
@@ -1697,7 +1835,7 @@ components:
         priority:
           type: string
         addedBy:
-          type: string
+          type: [string, "null"]
         feature:
           type: boolean
         explicitJoin:
@@ -1707,6 +1845,7 @@ components:
           description: "The branch's commit in the last fold that used it (new; Java's DTO has none)."
     ReleaseRequestSourceMoveDto:
       type: object
+      required: [branch, fromQualifiedId, toQualifiedId, movedBy, reason, movedAt]
       properties:
         branch:
           type: string
@@ -1715,20 +1854,14 @@ components:
         toQualifiedId:
           type: string
         movedBy:
-          type: string
+          type: [string, "null"]
         reason:
           type: string
         movedAt:
           $ref: "#/components/schemas/Instant"
-    ReleaseRequestWorkItemDto:
-      type: object
-      properties:
-        qualifiedId:
-          type: string
-        title:
-          type: string
     Response12:
       type: object
+      required: [requests]
       properties:
         requests:
           type: array
@@ -1736,31 +1869,37 @@ components:
             $ref: "#/components/schemas/ReleaseRequestDto"
     Response13:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response14:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response15:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response16:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response17:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response18:
       type: object
+      required: [requests]
       properties:
         requests:
           type: array
@@ -1768,6 +1907,7 @@ components:
             $ref: "#/components/schemas/ReleaseRequestDto"
     Response19:
       type: object
+      required: [request, checkout]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
@@ -1775,25 +1915,28 @@ components:
           $ref: "#/components/schemas/ReleaseRequestCheckoutDto"
     Response20:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response21:
       type: object
+      required: [request, placement]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
         placement:
           $ref: "#/components/schemas/PlacementDto"
           description: "Where the branch landed (epic qits-1580, the soft feature freeze). Once the repository's active request holds as many counted sources as the threshold in force, it is frozen. Counted are branches naming a work item (epics, tasks, tickets of any type); main, maintenance/* and release/* never count. The threshold is the repository's own feature_freeze in .config/qits/release-requests.yml, else the project's release_requests.feature_freeze, else 3, and 0 turns it off. While it is frozen, every branch new to the repository's requests (a feature, a bug fix or a maintenance bump) lands in the one request queued behind it, minted if absent, which folds nothing and runs no gate until the active request has released or been withdrawn. A branch already a source of an unreleased request answers PRESENT where it is. outcome is CREATED, JOINED or PRESENT, queued says the answering request is queued, and detail is one sentence saying where the branch went. When the git host answers that a branch this ask added is not in the repository (qits-2365), detail ends by saying so and what the request does about it: it folds the branch on its push, or rejects it once the missing-source grace is over. The branch is placed all the same."
-          type: object
     Response22:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
     Response23:
       type: object
+      required: [approvals]
       properties:
         approvals:
           type: array
@@ -1801,20 +1944,22 @@ components:
             $ref: "#/components/schemas/ReleaseRequestApprovalDto"
     Response24:
       type: object
+      required: [eligibility]
       properties:
         eligibility:
           $ref: "#/components/schemas/ApprovalEligibilityDto"
     Response25:
       type: object
+      required: [request, placement]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
         placement:
           $ref: "#/components/schemas/PlacementDto"
           description: "Where the branch landed (epic qits-1580). An explicit join overrides the soft feature freeze: a request frozen at its threshold admits any branch named onto it here (a feature, a bug fix or a maintenance branch), and the new source carries explicitJoin true, with a detail saying it joined a frozen request explicitly. From RELEASED on no join is accepted: the 409 says the request is released and names the repository's next unreleased request by qualified id, if there is one. When the git host answers that a branch this ask added is not in the repository (qits-2365), detail ends by saying so and what the request does about it: it folds the branch on its push, or rejects it once the missing-source grace is over. The branch is placed all the same."
-          type: object
     SatisfiedBy:
       type: object
+      required: [approver, roles, at, kind, mergedSha]
       properties:
         approver:
           type: string
@@ -1841,6 +1986,7 @@ components:
           description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy."
     SetReleaseRequestDeployHoldResponse:
       type: object
+      required: [request]
       properties:
         request:
           $ref: "#/components/schemas/ReleaseRequestDto"
@@ -1861,6 +2007,7 @@ components:
     SigningKeyDto:
       type: object
       description: "The platform's signing key of one kind, never the key itself (qits-4180)."
+      required: [kind, certificateSha256, source, createdAt, createdBy]
       properties:
         kind:
           type: string
@@ -1874,7 +2021,8 @@ components:
           type: string
           enum: [generated, imported]
         createdAt:
-          $ref: "#/components/schemas/Instant"
+          type: string
+          format: date-time
         createdBy:
           type: string
           description: The principal name of the admin who generated or imported it.
@@ -1898,6 +2046,7 @@ components:
           description: The stored key's certificateSha256 (case does not matter); it is the confirmation.
     SigningKeyExportDto:
       type: object
+      required: [keystore, password, alias, certificateSha256]
       properties:
         keystore:
           type: string
@@ -1911,16 +2060,9 @@ components:
           enum: [qits-release]
         certificateSha256:
           type: string
-    SigningKeyProblem:
-      type: object
-      properties:
-        message:
-          type: string
-        code:
-          type: string
-          description: "sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch or invalid-keystore"
     SubmoduleChangesDto:
       type: object
+      required: [path, repositoryId, name, oldSha, newSha, commits, files, truncated, detail]
       properties:
         path:
           type: string
@@ -1946,6 +2088,7 @@ components:
           type: [string, "null"]
     SubmoduleRefDto:
       type: object
+      required: [name, oldSha, newSha, detail]
       properties:
         name:
           type: [string, "null"]
@@ -2013,8 +2156,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
-        "501":
-          description: Not Implemented
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Branch Deliveries Controller
       security:
@@ -2057,6 +2222,10 @@ paths:
           description: Not Allowed
         "503":
           description: "PREPARERS_UNAVAILABLE: qits-system could not be read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Preparers
       security:
@@ -2134,10 +2303,32 @@ paths:
                 $ref: "#/components/schemas/ReleaseProjectStepRunsDto"
         "400":
           description: A state or limit this API does not know
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2179,6 +2370,22 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_STEP_RUN: no such step run in the project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2260,6 +2467,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2292,6 +2523,24 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2339,6 +2588,24 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2399,6 +2666,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2458,16 +2749,42 @@ paths:
                 $ref: "#/components/schemas/ParityActionDto"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "502":
           description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2527,18 +2844,42 @@ paths:
                 $ref: "#/components/schemas/ParityActionDto"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
           description: Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "502":
           description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2575,6 +2916,22 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Project Release Requests Controller
       security:
@@ -2617,6 +2974,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2683,10 +3064,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also the delivery desk; an agent for a branch not in its git_refs, or outside its own project for main"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2732,6 +3137,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2791,6 +3218,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2836,6 +3285,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2908,8 +3379,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a caller that is neither a person's own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the platform's, outside its own project; a caller that meets none of the open requirements"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -2969,6 +3466,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3031,6 +3550,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3076,6 +3617,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3143,8 +3706,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3208,14 +3797,39 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  id:
-                    type: string
+                $ref: "#/components/schemas/AutomationRun"
         "401":
           description: Not Authorized
         "403":
           description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3277,6 +3891,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3343,6 +3979,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3409,6 +4069,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3454,6 +4138,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3499,6 +4205,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3561,6 +4289,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3606,6 +4356,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3681,12 +4453,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: The step ended already, or is a publish step
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: The checkout is busy; ask again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3756,10 +4550,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Its pipeline still runs, the step is of an older move, or the request is queued or ended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3828,14 +4646,36 @@ paths:
                 $ref: "#/components/schemas/ReleaseRequestRelocationDto"
         "400":
           description: A body that is no JSON, or NO_SUCH_NODE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project, and force with a node named by a caller that is no person (qits-4022)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: STEP_RUNS, REQUEST_NOT_MOVABLE or NO_ROOM
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3897,16 +4737,38 @@ paths:
                 $ref: "#/components/schemas/ReleaseStepLogPageDto"
         "400":
           description: after is no cursor of the step's log
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_STEP_RUN: the request has no such step run"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "410":
           description: "LOG_GONE: the step ended, its log is withheld for good and none was kept"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: "LOG_UNAVAILABLE: qits-system cannot be read, or withholds the log of a step that still runs; the message says which"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -3981,6 +4843,30 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4026,6 +4912,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4096,8 +5004,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a caller that is neither a person's own sign-in nor a workspace agent; an agent outside its own project; a caller that meets none of the requirements. The delivery desk does not decline"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4159,6 +5093,28 @@ paths:
           description: Not Allowed
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4232,10 +5188,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4307,8 +5287,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, when the request carries no branch in its git_refs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4380,12 +5386,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also the delivery desk; an agent for a branch not in its git_refs, or outside its own project for main"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4456,8 +5484,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project; an agent for a branch not in its git_refs, unless it is qits:desk-admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4523,8 +5577,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4575,8 +5655,28 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4624,12 +5724,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4684,12 +5806,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4769,10 +5913,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also anyone but the comment's author; an agent, or a desk that is not the platform's, outside its own project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4860,10 +6028,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also anyone but a person, the platform's delivery desk or the thread's starter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; or, without a code, something else the call names"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4933,10 +6125,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -4992,7 +6208,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/WithdrawReleaseRequest"
-        required: true
+        required: false
       responses:
         "200":
           description: OK
@@ -5004,10 +6220,34 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed; also a desk that is not the platform's, outside its own project; an agent there, unless every branch on the request but main is in its git_refs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Release Request Controller
       security:
@@ -5050,7 +6290,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Signing Keys
       security:
@@ -5096,13 +6342,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: "sealing-key-missing"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Signing Keys
       security:
@@ -5138,7 +6384,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
@@ -5148,13 +6394,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: "sealing-key-missing"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Signing Keys
       security:
@@ -5184,7 +6430,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
@@ -5194,13 +6440,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: "sealing-key-missing"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SigningKeyProblem"
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Signing Keys
       security:

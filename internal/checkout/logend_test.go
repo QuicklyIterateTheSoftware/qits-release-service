@@ -35,7 +35,7 @@ func TestTheEndOfAHugeLogIsReadBySeeking(t *testing.T) {
 	r, _ := f.folded()
 	f.untilLong("the step failed", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == checkout.StepFailed {
 				return true
 			}
 		}

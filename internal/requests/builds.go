@@ -6,83 +6,54 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// Builds is a request's history by fold (qits-3929): every commit the
-// request folded onto, newest first, each with its build verdict, its
-// release (one per fold; its attempts count the tries), its phases as they
-// ended for that fold, its pipeline and its build attempts. The request's
-// own view shows the current fold alone; this is where the earlier ones
-// stay readable. P is a fold's pipeline and A a build attempt as the
-// standing checkout answers them.
-type Builds[P, A any] struct {
-	// CurrentFoldSha is the request's fold now (its mergedSha): the first
-	// fold, marked current. Null before the request first folded.
-	CurrentFoldSha *string           `json:"currentFoldSha"`
-	Folds          []FoldBuild[P, A] `json:"folds"`
+// FoldPipeline is the pipeline of one fold as the standing checkout answers
+// it, and its build attempts, newest first.
+type FoldPipeline struct {
+	Pipeline apigen.ReleaseFoldPipelineDto
+	Attempts []apigen.ReleaseCheckoutPipelineDto
 }
 
-// FoldBuild is one fold of a request and what ran for it.
-type FoldBuild[P, A any] struct {
-	FoldSha string `json:"foldSha"`
-	// Current is the request's fold now; the others are history.
-	Current bool `json:"current"`
-	// FoldedAt is when the request last landed on this commit; null when
-	// the fold's record is gone.
-	FoldedAt     *string      `json:"foldedAt"`
-	BuildVerdict *VerdictView `json:"buildVerdict"`
-	// Release is the fold's release, null when it never had one.
-	Release *ReleaseView `json:"release"`
-	// Phases are QA, PUBLISH and (when the release deploys) DEPLOY for
-	// this fold: the current fold's are the request's pipeline phases; an
-	// earlier fold's phase that never ran is SKIPPED, one cut short
-	// CANCELLED.
-	Phases []PhaseView `json:"phases"`
-	// Pipeline is the fold's one pipeline (qits-4251): every move of a
-	// worktree of the fold added its jobs to it. Null when nothing ran.
-	Pipeline *P `json:"pipeline"`
-	// Pipelines are the fold's build attempts, newest first: the jobs of
-	// one move of a worktree each, the release's own included. They stay
-	// as they were until landing and the CLI read Pipeline (qits-4253).
-	Pipelines []A `json:"pipelines"`
-}
-
-// ReadBuilds answers request ref's history by fold. pipelines are its
-// pipelines, one per fold, placed by foldOf; attemptsOf answers a
-// pipeline's build attempts, newest first.
-func ReadBuilds[P, A any](ctx context.Context, s *Service, repoID, ref string, pipelines func(ctx context.Context, requestID string) ([]P, error),
-	foldOf func(P) string, attemptsOf func(P) []A) (Builds[P, A], error) {
+// Builds answers request ref's history by fold (qits-3929): every commit the
+// request folded onto, newest first, each with its build verdict, its release
+// (one per fold; its attempts count the tries), its phases as they ended for
+// that fold, its pipeline and its build attempts. The request's own view shows
+// the current fold alone; this is where the earlier ones stay readable.
+// pipelines answers the request's pipelines, one per fold.
+func (s *Service) Builds(ctx context.Context, repoID, ref string, pipelines func(ctx context.Context, requestID string) ([]FoldPipeline, error)) (apigen.ReleaseRequestBuildsDto, error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, false)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	current := views[0]
 	landed, err := q.ListLandedFolds(ctx, r.ID)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	releases, err := q.ListReleasesOfRequest(ctx, r.ID)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	verdicts, err := q.ListVerdictsOfRequest(ctx, r.ID)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	pipes, err := pipelines(ctx, r.ID)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 	runs, err := q.ListStepRuns(ctx, r.ID)
 	if err != nil {
-		return Builds[P, A]{}, err
+		return apigen.ReleaseRequestBuildsDto{}, err
 	}
 
 	type fold struct {
@@ -90,7 +61,7 @@ func ReadBuilds[P, A any](ctx context.Context, s *Service, repoID, ref string, p
 		landed   *time.Time // the newest landing
 		release  *store.ReleaseRelease
 		verdict  *store.ReleaseBuildVerdict
-		pipeline *P
+		pipeline *FoldPipeline
 	}
 	bySha := map[string]*fold{}
 	var folds []*fold
@@ -147,15 +118,16 @@ func ReadBuilds[P, A any](ctx context.Context, s *Service, repoID, ref string, p
 	for i := range pipes {
 		// A pipeline names its fold (qits-4251); one of a fold the request
 		// keeps no other record of is a fold of its own, the oldest.
-		of(foldOf(pipes[i])).pipeline = &pipes[i]
+		of(pipes[i].Pipeline.FoldSha).pipeline = &pipes[i]
 	}
 
-	out := Builds[P, A]{CurrentFoldSha: r.MergedSha, Folds: make([]FoldBuild[P, A], 0, len(folds))}
+	out := apigen.ReleaseRequestBuildsDto{CurrentFoldSha: r.MergedSha, Folds: make([]apigen.ReleaseFoldBuildDto, 0, len(folds))}
 	for _, f := range folds {
-		fb := FoldBuild[P, A]{FoldSha: f.sha, FoldedAt: instantOf(f.landed), Phases: []PhaseView{}, Pipeline: f.pipeline, Pipelines: []A{}}
+		fb := apigen.ReleaseFoldBuildDto{FoldSha: f.sha, FoldedAt: instantOf(f.landed), Phases: []PhaseView{}, Pipelines: []apigen.ReleaseCheckoutPipelineDto{}, Current: false, BuildVerdict: nil, Release: nil, Pipeline: nil}
 		if f.pipeline != nil {
-			if a := attemptsOf(*f.pipeline); a != nil {
-				fb.Pipelines = a
+			fb.Pipeline = &f.pipeline.Pipeline
+			if f.pipeline.Attempts != nil {
+				fb.Pipelines = f.pipeline.Attempts
 			}
 		}
 		if f.verdict != nil {
@@ -179,7 +151,7 @@ func ReadBuilds[P, A any](ctx context.Context, s *Service, repoID, ref string, p
 
 func verdictViewOf(v store.ReleaseBuildVerdict) *VerdictView {
 	return &VerdictView{Sha: v.Sha, State: v.State, Reason: v.Reason, StepRunID: v.StepRunID, Detail: v.Detail,
-		UpdatedAt: events.Instant(v.UpdatedAt)}
+		Failures: []apigen.ReleaseStepFailureDto{}, UpdatedAt: events.Raw(v.UpdatedAt)}
 }
 
 // earlierPhases are the phases of an earlier fold as they ended: the

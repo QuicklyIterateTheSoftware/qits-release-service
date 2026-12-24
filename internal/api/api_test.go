@@ -1,10 +1,7 @@
 package api_test
 
 import (
-	"encoding/json"
-	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -12,20 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-release-service/internal/api"
-	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
-
-// The number of routes per Java controller. A route added or lost in a
-// table fails here first.
-var wantCounts = map[string]int{
-	"ReleaseRequestController":         38, // 23 of Java, 2 of qits-3376, 1 of qits-3377, 1 of qits-3378 (maintenance's automations read), 1 of qits-3601, 5 of qits-3639 (review threads), 1 of qits-3929 (builds), 2 of qits-3953 (a step's cancel and rerun), 1 of qits-3964 (relocate), 1 of qits-3721 (reports)
-	"ProjectReleaseRequestsController": 9,  // 2 of Java, 2 of qits-3953 (the project's steps), 1 of qits-4011 (last releases), 3 of qits-3721 (parity and its two actions), 1 of qits-4741 (flaky tests)
-	"BranchDeliveriesController":       1,
-	"Preparers":                        1, // qits-4253
-	"SigningKeys":                      4, // qits-4180: get, generate, import, export
-}
 
 // known are every role the Java controllers name; other is one they never
 // admit.
@@ -34,52 +21,38 @@ var (
 	other = "qits:runner"
 )
 
-// Every Java route is here, and the new reads: the standing checkout's
-// (qits-3376) and review threads' (qits-3639).
-func TestTablesHoldEveryJavaRoute(t *testing.T) {
-	total := 0
-	for _, table := range api.Tables {
-		want, ok := wantCounts[table.Name]
-		if !ok {
-			t.Errorf("table %q is not expected", table.Name)
-		}
-		if len(table.Routes) != want {
-			t.Errorf("%s: %d routes, want %d", table.Name, len(table.Routes), want)
-		}
-		total += len(table.Routes)
-	}
-	if len(api.Tables) != len(wantCounts) || total != 53 {
-		t.Errorf("%d tables and %d routes, want %d and 53", len(api.Tables), total, len(wantCounts))
-	}
+// recorder is a Mux that keeps the patterns registered on it.
+type recorder struct{ patterns []string }
+
+func (r *recorder) Handle(p string, _ http.Handler) { r.patterns = append(r.patterns, p) }
+func (r *recorder) HandleFunc(p string, _ func(http.ResponseWriter, *http.Request)) {
+	r.patterns = append(r.patterns, p)
 }
 
-var task = regexp.MustCompile(`^qits-(33(7[5-9]|8[0-2])|3601|3639|3721|3929|3953|3964|4180|4253|4741)$`)
-
-// Every route has a feature of the epic, roles the Java controllers know, a
-// pattern no other route has, and a path under /release/api.
-func TestRoutesAreWellFormed(t *testing.T) {
-	seen := map[string]bool{}
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			if !task.MatchString(r.Task) {
-				t.Errorf("%s: task %q", r.Pattern(), r.Task)
-			}
-			if r.Method == "" || len(r.Roles) == 0 {
-				t.Errorf("%s: a method and roles are required", r.Pattern())
-			}
-			for _, role := range r.Roles {
-				if !slices.Contains(known, role) {
-					t.Errorf("%s: unknown role %q", r.Pattern(), role)
-				}
-			}
-			if seen[r.Pattern()] {
-				t.Errorf("%s twice", r.Pattern())
-			}
-			seen[r.Pattern()] = true
-			if !strings.HasPrefix(r.Path, api.Prefix+"/") {
-				t.Errorf("%s: outside %s", r.Pattern(), api.Prefix)
+// Every operation of docs/openapi.yml is a route, once, with roles the Java
+// controllers know and a path under /release/api; and no route is another.
+func TestRoutesAreTheOperations(t *testing.T) {
+	var rec recorder
+	api.Register(&rec, testkit.NewIdp(t).Validator(), api.API{Log: slog.Default()})
+	var routes []string
+	for _, r := range api.Routes {
+		routes = append(routes, r.Pattern())
+		if r.Method == "" || len(r.Roles) == 0 {
+			t.Errorf("%s: a method and roles are required", r.Pattern())
+		}
+		for _, role := range r.Roles {
+			if !slices.Contains(known, role) {
+				t.Errorf("%s: unknown role %q", r.Pattern(), role)
 			}
 		}
+		if !strings.HasPrefix(r.Path, api.Prefix+"/") {
+			t.Errorf("%s: outside %s", r.Pattern(), api.Prefix)
+		}
+	}
+	slices.Sort(routes)
+	slices.Sort(rec.patterns)
+	if !slices.Equal(routes, rec.patterns) {
+		t.Errorf("the routes %v\nare not the operations %v", routes, rec.patterns)
 	}
 }
 
@@ -88,51 +61,20 @@ func path(r api.Route) string {
 	return regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(r.Path, "1")
 }
 
-// implemented answers in place of each implemented route, so the role
-// checks are tested apart from what the routes do.
+// implemented answers in place of each operation, so the role checks are tested
+// apart from what the operations do.
 const implemented = http.StatusTeapot
-
-// stubs are the implemented routes, each answering implemented.
-func stubs() map[string]http.Handler {
-	out := map[string]http.Handler{}
-	for pattern := range allHandlers() {
-		out[pattern] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(implemented) })
-	}
-	return out
-}
-
-// Every route in api.Tables is implemented.
-func TestHandlersAreTheTasksRoutes(t *testing.T) {
-	handlers := allHandlers()
-	n := 0
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			_, ok := handlers[r.Pattern()]
-			if !ok {
-				t.Errorf("%s: not implemented", r.Pattern())
-			}
-			if ok {
-				n++
-			}
-		}
-	}
-	if n != len(handlers) {
-		t.Errorf("%d handlers match no route", len(handlers)-n)
-	}
-}
-
-// allHandlers are the request routes' and the signing key's (qits-4180).
-func allHandlers() map[string]http.Handler {
-	out := api.Handlers(nil, nil, slog.Default())
-	maps.Copy(out, api.SigningKeyHandlers(nil, slog.Default()))
-	return out
-}
 
 func serve(t *testing.T) (*testkit.Idp, *httptest.Server) {
 	t.Helper()
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), stubs(), api.Tables...)
+	gate := api.Roles(idp.Validator(), func(apicall.Operation, http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(implemented) })
+	})
+	for _, r := range api.Routes {
+		mux.Handle(r.Pattern(), gate(r.Operation, nil))
+	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return idp, srv
@@ -140,14 +82,14 @@ func serve(t *testing.T) (*testkit.Idp, *httptest.Server) {
 
 // Every route checks the caller as its Java controller does: no bearer 401,
 // a role it does not name 403, each role it names and qits:system reach the
-// route: an implemented one's handler, or 501 with a body naming its task.
+// operation.
 func TestEveryRouteChecksItsRoles(t *testing.T) {
 	idp, srv := serve(t)
 	bearers := map[string]string{other: idp.Mint(t, other)}
 	for _, role := range known {
 		bearers[role] = idp.Mint(t, role)
 	}
-	do := func(t *testing.T, r api.Route, bearer string) (int, []byte) {
+	do := func(t *testing.T, r api.Route, bearer string) int {
 		t.Helper()
 		req, _ := http.NewRequest(r.Method, srv.URL+path(r), nil)
 		if bearer != "" {
@@ -157,43 +99,27 @@ func TestEveryRouteChecksItsRoles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
-		body, _ := io.ReadAll(res.Body)
-		return res.StatusCode, body
+		res.Body.Close()
+		return res.StatusCode
 	}
-	handlers := stubs()
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			_, done := handlers[r.Pattern()]
-			t.Run(r.Pattern(), func(t *testing.T) {
-				if code, _ := do(t, r, ""); code != http.StatusUnauthorized {
-					t.Errorf("no bearer: %d", code)
+	for _, r := range api.Routes {
+		t.Run(r.Pattern(), func(t *testing.T) {
+			if code := do(t, r, ""); code != http.StatusUnauthorized {
+				t.Errorf("no bearer: %d", code)
+			}
+			if code := do(t, r, "not-a-jwt"); code != http.StatusUnauthorized {
+				t.Errorf("a bad bearer: %d", code)
+			}
+			for _, role := range append([]string{other}, known...) {
+				want := http.StatusForbidden
+				if role == api.System || slices.Contains(r.Roles, role) {
+					want = implemented
 				}
-				if code, _ := do(t, r, "not-a-jwt"); code != http.StatusUnauthorized {
-					t.Errorf("a bad bearer: %d", code)
+				if code := do(t, r, bearers[role]); code != want {
+					t.Errorf("%s: %d, want %d", role, code, want)
 				}
-				for _, role := range append([]string{other}, known...) {
-					code, body := do(t, r, bearers[role])
-					if role != api.System && !slices.Contains(r.Roles, role) {
-						if code != http.StatusForbidden {
-							t.Errorf("%s: %d, want 403", role, code)
-						}
-						continue
-					}
-					if done {
-						if code != implemented {
-							t.Errorf("%s: %d, want the handler", role, code)
-						}
-						continue
-					}
-					var p app.Problem
-					if code != http.StatusNotImplemented || json.Unmarshal(body, &p) != nil ||
-						p.Code != "NOT_IMPLEMENTED" || !strings.Contains(p.Message, r.Task) {
-						t.Errorf("%s: %d %s", role, code, body)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 

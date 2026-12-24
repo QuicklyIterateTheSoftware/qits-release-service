@@ -31,7 +31,7 @@ func (f *fixture) stateOf(id, kind, step string) string {
 	w := f.worktree(id, kind)
 	for _, s := range f.steps(id) {
 		if s.WorktreeID == w.ID && s.Generation == w.Generation && s.Step == step {
-			return s.State
+			return s.State.String()
 		}
 	}
 	return ""
@@ -52,7 +52,7 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 
 	f.until("the first checkout is ready", f.all(r.ID, checkout.Ready))
 	v := f.view(r.ID)
-	if v.Volume == nil || v.Volume.State != checkout.VolumeHeld || v.Volume.WorkKey != "rel-qx-rr-1" {
+	if v.Volume == nil || v.Volume.State.String() != checkout.VolumeHeld || v.Volume.WorkKey != "rel-qx-rr-1" {
 		t.Fatalf("volume: %+v", v.Volume)
 	}
 	if len(v.Worktrees) != 2 {
@@ -155,7 +155,7 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 	}
 	names := map[string]string{"version-bump": "screenshots", "screenshots": "version-bump"}
 	for _, w := range f.view(r.ID).Worktrees {
-		if w.Kind != checkout.KindAutomation {
+		if w.Kind.String() != checkout.KindAutomation {
 			continue
 		}
 		dir := strings.Replace(w.Path, "/workspace", f.sys.volume, 1)
@@ -195,7 +195,7 @@ func TestTwoAutomationsRunAtTheSameTimeInWorktreesOfTheirOwn(t *testing.T) {
 	}
 	f.until("the automations moved", func() bool {
 		for _, w := range f.view(r.ID).Worktrees {
-			if w.Kind == checkout.KindAutomation && w.Generation != 2 {
+			if w.Kind.String() == checkout.KindAutomation && w.Generation != 2 {
 				return false
 			}
 		}

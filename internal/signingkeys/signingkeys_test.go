@@ -214,7 +214,7 @@ func TestGenerateOnceAndExport(t *testing.T) {
 		t.Fatalf("unseal before: %v", err)
 	}
 	k, err := s.Create(ctx, "admin")
-	if err != nil || k.Source != signingkeys.SourceGenerated || k.CertificateSha256 != a.Fingerprint || k.CreatedBy != "admin" {
+	if err != nil || k.Source.String() != signingkeys.SourceGenerated || k.CertificateSha256 != a.Fingerprint || k.CreatedBy != "admin" {
 		t.Fatalf("create: %+v, %v", k, err)
 	}
 	if got, err := s.Get(ctx); err != nil || !same(got, k) {
@@ -248,7 +248,7 @@ func TestGenerateOnceAndExport(t *testing.T) {
 	for range 2 {
 		e, err := s.Export(ctx, strings.ToLower(a.Fingerprint), "admin")
 		if err != nil || e.Keystore != base64.StdEncoding.EncodeToString(a.PKCS12) || e.Password != a.Password ||
-			e.Alias != "qits-release" || e.CertificateSha256 != a.Fingerprint {
+			e.Alias.String() != "qits-release" || e.CertificateSha256 != a.Fingerprint {
 			t.Fatalf("export: %+v, %v", e, err)
 		}
 	}
@@ -273,7 +273,7 @@ func TestImport(t *testing.T) {
 	s, pub := service(t)
 	a, b := keys(t)
 	k, created, err := s.Import(ctx, a.PKCS12, a.Password, "admin")
-	if err != nil || !created || k.Source != signingkeys.SourceImported || k.CertificateSha256 != a.Fingerprint {
+	if err != nil || !created || k.Source.String() != signingkeys.SourceImported || k.CertificateSha256 != a.Fingerprint {
 		t.Fatalf("import: %+v %v %v", k, created, err)
 	}
 	if len(pub.got) != 1 || pub.body[0].(events.SigningKeyCreated).Source != "imported" {

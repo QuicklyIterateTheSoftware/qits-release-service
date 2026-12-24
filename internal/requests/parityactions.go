@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -69,44 +71,19 @@ type ParityEntryRef struct {
 
 // ParityAction is what was done about one entry.
 type ParityAction struct {
-	Kind  string `json:"kind"`
-	State string `json:"state"`
-	// Ticket is the qualified id of the ticket add and remove filed.
-	Ticket *string `json:"ticket"`
-	// An ignore's commit: the repository (id) whose release.yml it
-	// changes, the branch and commit, and the request that carries it.
-	RepoID  *string `json:"repoId"`
-	Branch  *string `json:"branch"`
-	Commit  *string `json:"commit"`
-	Request *string `json:"request"`
-	// Reason is an ignore's reason.
-	Reason *string   `json:"reason"`
-	Actor  string    `json:"actor"`
-	At     time.Time `json:"at"`
+	apigen.ParityActionDto
 	// Created says this call did it, rather than answering an earlier one.
-	Created bool `json:"-"`
-}
-
-// ParityActions are an entry's actions by kind, each null until done.
-type ParityActions struct {
-	Add    *ParityAction `json:"add"`
-	Remove *ParityAction `json:"remove"`
-	Ignore *ParityAction `json:"ignore"`
-}
-
-// ParityEntryView is one entry of the project's parity with its actions.
-type ParityEntryView struct {
-	parity.Entry
-	Actions ParityActions `json:"actions"`
+	Created bool
 }
 
 func actionOf(row store.ReleaseParityAction) ParityAction {
-	return ParityAction{Kind: row.Kind, State: row.State, Ticket: row.Ticket, RepoID: row.RepoID, Branch: row.Branch, Commit: row.CommitSha,
-		Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}
+	return ParityAction{ParityActionDto: apigen.ParityActionDto{Kind: enum.Of(apigen.ParseParityActionDtoKind, row.Kind),
+		State: enum.Of(apigen.ParseParityActionDtoState, row.State), Ticket: row.Ticket, RepoID: row.RepoID, Branch: row.Branch, Commit: row.CommitSha,
+		Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}}
 }
 
-func (a *ParityActions) set(row store.ReleaseParityAction) {
-	v := actionOf(row)
+func setAction(a *apigen.ParityActionsDto, row store.ReleaseParityAction) {
+	v := actionOf(row).ParityActionDto
 	switch row.Kind {
 	case ParityAdd:
 		a.Add = &v
@@ -124,22 +101,22 @@ func refKey(provider, operation, madeBy string) string {
 // parityEntry finds ref among the project's parity and answers it, its
 // repository's row and the project's id; 404 when the parity has no such
 // entry.
-func (s *Service) parityEntry(ctx context.Context, project string, ref ParityEntryRef) (ParityEntryView, RepositoryParity, string, error) {
+func (s *Service) parityEntry(ctx context.Context, project string, ref ParityEntryRef) (parityEntryView, repositoryParity, string, error) {
 	if ref.Provider == "" || ref.OperationID == "" || ref.MadeBy == "" {
-		return ParityEntryView{}, RepositoryParity{}, "", refuse(http.StatusBadRequest, "An entry is named by its provider, operationId and madeBy.")
+		return parityEntryView{}, repositoryParity{}, "", refuse(http.StatusBadRequest, "An entry is named by its provider, operationId and madeBy.")
 	}
-	view, projectID, err := s.projectParity(ctx, project)
+	repositories, projectID, err := s.projectParity(ctx, project)
 	if err != nil {
-		return ParityEntryView{}, RepositoryParity{}, "", err
+		return parityEntryView{}, repositoryParity{}, "", err
 	}
-	for _, rp := range view.Repositories {
-		for _, e := range rp.Entries {
+	for _, rp := range repositories {
+		for _, e := range rp.entries {
 			if e.Provider == ref.Provider && e.OperationID == ref.OperationID && e.MadeBy == ref.MadeBy {
 				return e, rp, projectID, nil
 			}
 		}
 	}
-	return ParityEntryView{}, RepositoryParity{}, "", refuse(http.StatusNotFound,
+	return parityEntryView{}, repositoryParity{}, "", refuse(http.StatusNotFound,
 		"The parity of project %s has no entry %s %s made by %s.", project, ref.Provider, ref.OperationID, ref.MadeBy)
 }
 
@@ -247,7 +224,7 @@ func (s *Service) FileParityTicket(ctx context.Context, project string, ref Pari
 }
 
 // parityTicket is the ticket of an add or a remove.
-func parityTicket(projectID, kind string, e parity.Entry, rp RepositoryParity, actor string) projects.Ticket {
+func parityTicket(projectID, kind string, e parity.Entry, rp repositoryParity, actor string) projects.Ticket {
 	op := fmt.Sprintf("`%s` `%s`", e.Provider, e.OperationID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Feature parity (qits-3721): **%s** makes %s and **%s** does not.\n\n", e.MadeBy, op, e.LackedBy)

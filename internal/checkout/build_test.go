@@ -45,7 +45,7 @@ var reportLog = reports.SummaryPrefix + `{"testResults":{"files":1,"tests":1,"fa
 func (f *fixture) built(id string) {
 	f.t.Helper()
 	f.exit(id, checkout.KindFold, "build", 0, false)
-	if s := f.step(id, checkout.KindFold, dsl.ReportsStep); s.LeaseID != nil && s.State != checkout.StepSkipped {
+	if s := f.step(id, checkout.KindFold, dsl.ReportsStep); s.LeaseID != nil && s.State.String() != checkout.StepSkipped {
 		f.reported(id, reportLog)
 	}
 }
@@ -136,7 +136,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	a, shaA := f.building()
 	b, shaB := f.building()
 	la, lb := f.step(a.ID, checkout.KindFold, "build"), f.step(b.ID, checkout.KindFold, "build")
-	if la.State != checkout.StepLeased || lb.State != checkout.StepLeased {
+	if la.State.String() != checkout.StepLeased || lb.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v %+v", la, lb)
 	}
 	for _, l := range f.sys.leaseList() {
@@ -146,10 +146,10 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	}
 	// The step run says what its lease asks and where it was placed; a
 	// checkout step asks 0 MB.
-	if la.MemoryMB == nil || *la.MemoryMB != 100 || la.TargetName == nil || *la.TargetName != "target-1" {
-		t.Fatalf("the build's placement: %v %v", la.MemoryMB, la.TargetName)
+	if la.MemoryMb == nil || *la.MemoryMb != 100 || la.TargetName == nil || *la.TargetName != "target-1" {
+		t.Fatalf("the build's placement: %v %v", la.MemoryMb, la.TargetName)
 	}
-	if co := f.step(a.ID, checkout.KindFold, "checkout"); co.MemoryMB == nil || *co.MemoryMB != 0 || co.TargetName == nil {
+	if co := f.step(a.ID, checkout.KindFold, "checkout"); co.MemoryMb == nil || *co.MemoryMb != 0 || co.TargetName == nil {
 		t.Fatalf("the checkout's placement: %+v", co)
 	}
 	// A lease qits-system places elsewhere later is read so.
@@ -170,7 +170,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 		c.add(time.Hour)
 		f.pass()
 	}
-	if s := f.step(a.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased || s.Attempt != 1 || *s.LeaseID != *la.LeaseID {
+	if s := f.step(a.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased || s.Attempt != 1 || *s.LeaseID != *la.LeaseID {
 		t.Fatalf("%+v", s)
 	}
 	if v := f.verdictOf(a.ID, shaA); v.State != requests.VerdictRunning {
@@ -182,7 +182,7 @@ func TestABuildWaitsForMemoryNotForASlot(t *testing.T) {
 	f.sys.set(*la.LeaseID, system.Running, nil, false)
 	f.sys.set(*lb.LeaseID, system.Running, nil, false)
 	f.pass()
-	if f.step(a.ID, checkout.KindFold, "build").State != checkout.StepRunning || f.step(b.ID, checkout.KindFold, "build").State != checkout.StepRunning {
+	if f.step(a.ID, checkout.KindFold, "build").State.String() != checkout.StepRunning || f.step(b.ID, checkout.KindFold, "build").State.String() != checkout.StepRunning {
 		t.Fatalf("the two builds do not run together:%s", f.describe())
 	}
 	f.built(a.ID)
@@ -222,7 +222,7 @@ func TestAVerdictIsPerFold(t *testing.T) {
 	before := len(f.sys.leaseList())
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
 	// The install is told its key did not change (qits-3976).
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepLeased || f.kept(s) != "1" {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State.String() != checkout.StepLeased || f.kept(s) != "1" {
 		t.Fatalf("the install was not told its key is unchanged: %+v", s)
 	}
 	if n := len(f.sys.leaseList()) - before; n != 4 {
@@ -309,7 +309,7 @@ func TestApprovalOfAGreenFoldGoesOnAtOnce(t *testing.T) {
 	if len(f.sys.leaseList()) != leases || len(f.steps(r.ID)) != steps {
 		t.Fatalf("steps ran after the approval:%s", f.describe())
 	}
-	if got := f.worktree(r.ID, checkout.KindFold); got.Generation != w.Generation || got.State != checkout.Ready {
+	if got := f.worktree(r.ID, checkout.KindFold); got.Generation != w.Generation || got.State.String() != checkout.Ready {
 		t.Fatalf("%+v", got)
 	}
 	if got := f.request(r.ID); got.State != requests.Ready || len(h.ready) != 1 {
@@ -325,7 +325,7 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	g.hold = "an upstream release is in flight"
 	r, _ := f.prepared()
 	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State != checkout.StepQueued || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
+	if s.State.String() != checkout.StepQueued || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "an upstream release") {
 		t.Fatalf("%+v", s)
 	}
 	f.pass()
@@ -340,7 +340,7 @@ func TestTheBuildWaitsForItsGates(t *testing.T) {
 	g.mu.Unlock()
 	f.pass()
 	f.through(r.ID, buildChecks...)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	if g.evaluated == 0 {
@@ -355,7 +355,7 @@ func TestAnImageBuildIsOwed(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    buildkit: true\n", 1))
 	r, sha := f.building()
 	s := f.step(r.ID, checkout.KindFold, "build")
-	if s.State != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
+	if s.State.String() != checkout.StepOwed || s.LeaseID != nil || !strings.Contains(detail(s.Detail), "BuildKit") {
 		t.Fatalf("%+v", s)
 	}
 	// The verdict waits for the steps after it, which still run.
@@ -375,10 +375,10 @@ func TestTheOriginCheckWithoutItsImage(t *testing.T) {
 	f.pass()
 	f.through(r.ID, "checkout")
 	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "QITS_RELEASE_TOOLS_IMAGE") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "QITS_RELEASE_TOOLS_IMAGE") {
 		t.Fatalf("%+v", s)
 	}
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped {
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailPlan {
@@ -394,7 +394,7 @@ func TestTheOriginCheckFails(t *testing.T) {
 	f.pass()
 	f.through(r.ID, "checkout")
 	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 1, false)
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || b.LeaseID != nil {
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || b.LeaseID != nil {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
@@ -477,11 +477,11 @@ func TestRerunTheBuild(t *testing.T) {
 	f.pass()
 	f.through(r.ID, "checkout")
 	for _, name := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
-		if s := f.step(r.ID, checkout.KindFold, name); s.Generation != 2 || s.State != checkout.StepSkipped {
+		if s := f.step(r.ID, checkout.KindFold, name); s.Generation != 2 || s.State.String() != checkout.StepSkipped {
 			t.Fatalf("%s: %+v", name, s)
 		}
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State != checkout.StepLeased || f.kept(s) != "1" {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.Generation != 2 || s.State.String() != checkout.StepLeased || f.kept(s) != "1" {
 		t.Fatalf("%+v", s)
 	}
 	f.through(r.ID, "fetch")
@@ -514,7 +514,7 @@ func TestAStepsLog(t *testing.T) {
 		{Text: "two\n", Next: "t2"},
 	}}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source != "LEASE" || p.Text != "one [redacted]\n" && strings.Contains(p.Text, "qits_tok_") || !p.Truncated || p.Next != "t1" {
+	if err != nil || p.Source.String() != "LEASE" || p.Text != "one [redacted]\n" && strings.Contains(p.Text, "qits_tok_") || !p.Truncated || p.Next != "t1" {
 		t.Fatalf("%+v %v", p, err)
 	}
 	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Text != "two\n" || p.Truncated {
@@ -526,12 +526,12 @@ func TestAStepsLog(t *testing.T) {
 		t.Fatalf("%q", text(run.LogTail))
 	}
 	f.sys.logErr = system.ErrNoLog
-	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source != "STORED" || !strings.Contains(p.Text, "two") {
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || !strings.Contains(p.Text, "two") {
 		t.Fatalf("%+v %v", p, err)
 	}
 	// Asked with the lease's cursor, it is still the stored tail, whole,
 	// and the end of the log (qits-4003).
-	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Source != "STORED" || p.Next != "" || !strings.Contains(p.Text, "two") {
+	if p, err = f.s.StepLog(f.ctx, r.ID, s.ID, "t1"); err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.Contains(p.Text, "two") {
 		t.Fatalf("the stored tail after the lease's cursor: %+v %v", p, err)
 	}
 	// A step that never got a lease: queued has nothing yet, skipped
@@ -552,7 +552,7 @@ func TestAStepsLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.exit(q.ID, checkout.KindFold, "checkout", 1, false)
-	if p, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); err != nil || p.Source != "STORED" || p.Text != "" {
+	if p, err := g.s.StepLog(g.ctx, q.ID, queued.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "" {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -596,7 +596,7 @@ func TestALongLogKeepsItsTail(t *testing.T) {
 	after := ""
 	for range 10 {
 		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, after)
-		if err != nil || p.Source != "STORED" || !p.Cut {
+		if err != nil || p.Source.String() != "STORED" || !p.Cut {
 			t.Fatalf("%+v %v", p.Cut, err)
 		}
 		all.WriteString(p.Text)
@@ -623,12 +623,12 @@ func TestAPassedStepKeepsItsWholeLog(t *testing.T) {
 		{Text: "\x1b[32mtwo\x1b[0m\n", Next: "t2"},
 	}}
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "build"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "build"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.logErr = system.ErrNoLog
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source != "STORED" || p.Cut || p.Truncated || p.Next != "" ||
+	if err != nil || p.Source.String() != "STORED" || p.Cut || p.Truncated || p.Next != "" ||
 		p.Text != "one Bearer <redacted>\n\x1b[32mtwo\x1b[0m\n" {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -704,7 +704,7 @@ func TestFreshAutomationSkipsOutputCheck(t *testing.T) {
 		}
 		f.built(r.ID)
 		f.until("check entity-diagram skipped", func() bool {
-			return f.step(r.ID, checkout.KindFold, check).State == checkout.StepSkipped
+			return f.step(r.ID, checkout.KindFold, check).State.String() == checkout.StepSkipped
 		})
 		st := f.step(r.ID, checkout.KindFold, check)
 		if st.LeaseID != nil || !strings.Contains(detail(st.Detail), "already fresh") {
@@ -806,7 +806,7 @@ func TestTheReportStep(t *testing.T) {
 	}
 	f.reported(r.ID, reportLog)
 	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
+	if s.State.String() != checkout.StepSucceeded || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -829,7 +829,7 @@ func TestTheReportStep(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	f.reported(r.ID, "test-results: collected\n")
 	s = f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "printed no report summary") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "printed no report summary") {
 		t.Fatalf("%+v", s)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
@@ -939,7 +939,7 @@ func TestABuildStepIsToldWhetherThereWasEverADeployedPact(t *testing.T) {
 	}
 	id = fetching()
 	f.fetchedPacts(id, onePact, 1)
-	if s := f.step(id, checkout.KindFold, dsl.DeployedPactsStep); s.State != checkout.StepFailed {
+	if s := f.step(id, checkout.KindFold, dsl.DeployedPactsStep); s.State.String() != checkout.StepFailed {
 		t.Fatalf("%+v", s)
 	}
 	id = fetching()
@@ -969,12 +969,12 @@ func TestAFetchThatDoesNotSayWhatItFetchedRunsAgain(t *testing.T) {
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
 	f.fetchedPacts(r.ID, "fetched\n", 0)
 	s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep)
-	if s.State == checkout.StepSucceeded || s.Attempt != 2 {
+	if s.State.String() == checkout.StepSucceeded || s.Attempt != 2 {
 		t.Fatalf("%+v", s)
 	}
 	f.pass()
 	f.fetchedPacts(r.ID, noPacts, 0)
-	if s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, dsl.DeployedPactsStep); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -1030,7 +1030,7 @@ func TestTheProjectOnlyEverLetsAHostPass(t *testing.T) {
 				return
 			}
 			s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-			if s.State != checkout.StepFailed || !strings.HasSuffix(detail(s.Detail), "would be refused at deploy: "+strings.Join(c.want, "; ")) {
+			if s.State.String() != checkout.StepFailed || !strings.HasSuffix(detail(s.Detail), "would be refused at deploy: "+strings.Join(c.want, "; ")) {
 				t.Fatalf("%+v", s)
 			}
 		})
@@ -1061,14 +1061,14 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
 	r, sha := f.prepared()
 	s := f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State != checkout.StepFailed || s.LeaseID != nil ||
+	if s.State.String() != checkout.StepFailed || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), ".config/qits/deployments.yml would be refused at deploy: "+refusal) {
 		t.Fatalf("%+v", s)
 	}
 	if len(hc.asked) == 0 || !strings.HasPrefix(hc.asked[0], "qits-x of ") || !strings.HasSuffix(hc.asked[0], "\n"+declaration) {
 		t.Fatalf("asked %q", hc.asked)
 	}
-	if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || b.LeaseID != nil {
+	if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || b.LeaseID != nil {
 		t.Fatalf("%+v", b)
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
@@ -1081,7 +1081,7 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/deployments.yml", declaration)
 	r, _ = f.prepared()
 	s = f.step(r.ID, checkout.KindFold, buildChecks[0])
-	if s.State == checkout.StepFailed || s.State == checkout.StepSucceeded || s.LeaseID != nil ||
+	if s.State.String() == checkout.StepFailed || s.State.String() == checkout.StepSucceeded || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), "Waiting for the host check") {
 		t.Fatalf("%+v", s)
 	}

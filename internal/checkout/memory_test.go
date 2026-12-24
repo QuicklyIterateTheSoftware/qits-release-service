@@ -84,7 +84,7 @@ func TestTodaysTwentyTwoRequestsRunInTurnOnTenThousandMegabytes(t *testing.T) {
 	f.untilLong("all 22 requests are ready", func() bool {
 		for _, id := range ids {
 			for _, s := range f.steps(id) {
-				if s.State == checkout.StepFailed {
+				if s.State.String() == checkout.StepFailed {
 					t.Fatalf("%s failed: %s", s.Step, detail(s.Detail))
 				}
 			}
@@ -129,7 +129,7 @@ func TestOnTheLaptopASixGigabyteStepRunsAndFourteenNeverFits(t *testing.T) {
 		return false
 	})
 	for _, s := range f.steps(r.ID) {
-		if s.Step == "huge" && s.State == checkout.StepFailed {
+		if s.Step == "huge" && s.State.String() == checkout.StepFailed {
 			t.Fatalf("the step that never fits failed instead of waiting: %+v", s)
 		}
 	}
@@ -181,7 +181,7 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 	f.pass()
 	f.pass()
 	v := f.view(first.ID).Volume
-	if v.State != checkout.VolumeCommissioning || v.Attempts != 0 || !strings.Contains(detail(v.Detail), "waits for a place") {
+	if v.State.String() != checkout.VolumeCommissioning || v.Attempts != 0 || !strings.Contains(detail(v.Detail), "waits for a place") {
 		t.Fatalf("%+v", v)
 	}
 	want := []string{"rel-qx-rr-1", "rel-qx-rr-1"}
@@ -194,7 +194,7 @@ func TestAVolumeWaitsWhileEveryTargetIsBusyOldestFirst(t *testing.T) {
 		t.Fatalf("asked %v", f.sys.holds)
 	}
 	for _, id := range []string{first.ID, second.ID} {
-		if v := f.view(id).Volume; v.State != checkout.VolumeHeld || v.Detail != nil {
+		if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || v.Detail != nil {
 			t.Fatalf("%+v", v)
 		}
 	}
@@ -242,7 +242,7 @@ func TestARequestThatStartedFirstRunsToItsEndFirst(t *testing.T) {
 	untouched := func(id string) {
 		t.Helper()
 		for _, name := range []string{"compile", "test"} {
-			if s := f.step(id, checkout.KindFold, name); s.StartedAt != nil || s.State == checkout.StepSucceeded {
+			if s := f.step(id, checkout.KindFold, name); s.StartedAt != nil || s.State.String() == checkout.StepSucceeded {
 				t.Fatalf("%s of a request that started later ran before the first ended: %+v", name, s)
 			}
 		}
@@ -305,7 +305,7 @@ func TestAStepLeaseCarriesItsRequestsPriority(t *testing.T) {
 	if got.Priority != 5 {
 		t.Fatalf("the lease of a BLOCKING request went at priority %d, not 5", got.Priority)
 	}
-	if f.view(id).Volume.State != checkout.VolumeHeld {
+	if f.view(id).Volume.State.String() != checkout.VolumeHeld {
 		t.Fatal("no volume")
 	}
 }
@@ -339,7 +339,7 @@ func TestABlockingRequestIsAdmittedFirst(t *testing.T) {
 	f.sys.holdErr = nil
 	f.pass()
 	for _, id := range append(lowest, blocking) {
-		if v := f.view(id).Volume; v.State != checkout.VolumeHeld {
+		if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld {
 			t.Fatalf("%+v", v)
 		}
 	}
@@ -422,7 +422,7 @@ func TestABlockingRequestGoesBeforeLowerOnesButNeverStopsAStartedOne(t *testing.
 	}
 	f.ranInOrder(first+" compile", blocking+" compile", blocking+" test")
 	// The compile that ran was never stopped.
-	if s := f.step(first, checkout.KindFold, "compile"); s.Attempt != 1 || s.State != checkout.StepSucceeded {
+	if s := f.step(first, checkout.KindFold, "compile"); s.Attempt != 1 || s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("the started step was stopped: %+v", s)
 	}
 	f.until("the BLOCKING one is ready", f.all(blocking, checkout.Ready))
@@ -602,7 +602,7 @@ func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for !f.all(r.ID, checkout.Ready)() {
 		for _, s := range f.steps(r.ID) {
-			if s.State == checkout.StepFailed {
+			if s.State.String() == checkout.StepFailed {
 				t.Fatalf("step %s failed: %s", s.Step, detail(s.Detail))
 			}
 		}
@@ -659,10 +659,10 @@ func TestCommandsWaitingInOneContainerDoNotResizeItInTurn(t *testing.T) {
 	waits := func(what string) func() bool {
 		return func() bool {
 			for _, w := range f.view(r.ID).Worktrees {
-				if w.Kind == checkout.KindSource {
+				if w.Kind.String() == checkout.KindSource {
 					for _, kind := range []string{checkout.KindFold, checkout.KindSource} {
 						s := f.step(r.ID, kind, "fetch")
-						if s.State != checkout.StepLeased || !strings.Contains(detail(s.Detail), what) {
+						if s.State.String() != checkout.StepLeased || !strings.Contains(detail(s.Detail), what) {
 							return false
 						}
 					}

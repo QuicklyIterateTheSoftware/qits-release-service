@@ -19,8 +19,10 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   2026-12-21, qits-4314): `V0049` imports the old requests as `legacy` rows, ended, with their refs
   marked deleted. A legacy row is history only: a query that finds work, a repository's last
   release or a timing sample leaves it out (`not legacy`), and its number is not unique.
-- **Roles are the route table's.** A route's roles are in `internal/api`, one table per Java
-  controller. Implementing a route replaces its 501 handler; it never changes its roles.
+- **Roles are the route table's.** An operation's roles are in `internal/api` (`Routes`), by the Java
+  controllers.
+- **The API is generated.** `docs/openapi.yml` first, then `openapigen generate` (README, "Routes");
+  never edit `internal/apigen`.
 - **No open mode.** A missing setting stops the start (owner ruling): no bypass flag, not for dev
   and not for tests. Tests sign tokens with the fake idp in `internal/testkit`.
 - **Contracts are the library's.** Declare them in `.config/qits/release.yml` and call

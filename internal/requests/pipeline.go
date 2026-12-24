@@ -2,9 +2,11 @@ package requests
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -36,29 +38,14 @@ const (
 // PipelineView is the request's release pipeline (Java ReleasePipelineDto):
 // its phases (QA, PUBLISH, and DEPLOY when the release deploys) and the
 // gates placed between them.
-type PipelineView struct {
-	Phases []PhaseView        `json:"phases"`
-	Gates  []PipelineGateView `json:"gates"`
-}
+type PipelineView = apigen.ReleasePipelineDto
 
 // PhaseView is one phase of a release pipeline (Java ReleasePhaseDto).
-type PhaseView struct {
-	Phase      string  `json:"phase"`
-	State      string  `json:"state"`
-	RunID      *string `json:"runId"`
-	StartedAt  *string `json:"startedAt"`
-	FinishedAt *string `json:"finishedAt"`
-	Detail     *string `json:"detail"`
-}
+type PhaseView = apigen.ReleasePhaseDto
 
 // PipelineGateView is one gate placed between two phases (Java
 // ReleasePipelineGateDto).
-type PipelineGateView struct {
-	Between string  `json:"between"`
-	Kind    string  `json:"kind"`
-	State   string  `json:"state"`
-	Detail  *string `json:"detail"`
-}
+type PipelineGateView = apigen.ReleasePipelineGateDto
 
 // pipelineView populates v.Pipeline and appends post-tag quality gates
 // (publish, and deployment when the release deploys) to v.QualityGates.
@@ -151,6 +138,7 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 		State:      PipelinePending,
 		StartedAt:  instantOf(started),
 		FinishedAt: instantOf(finished),
+		RunID:      nil, Detail: nil,
 	}
 
 	if v.BuildVerdict == nil || v.BuildVerdict.State == VerdictWaiting {
@@ -216,14 +204,14 @@ func buildAttempt(runs []store.ReleaseStepRun, sha string) moveKey {
 
 func publishPhaseAndGate(rel *store.ReleaseRelease, runs []store.ReleaseStepRun) (PhaseView, *QualityGateView) {
 	if rel == nil {
-		return PhaseView{Phase: PhasePublish, State: PipelinePending}, nil
+		return PhaseView{Phase: PhasePublish, State: PipelinePending, RunID: nil, StartedAt: nil, FinishedAt: nil, Detail: nil}, nil
 	}
 	if rel.TaggedAt == nil {
 		state := PipelinePending
 		if rel.Stage == StageFailed {
 			state = PipelineFailed
 		}
-		return PhaseView{Phase: PhasePublish, State: state, Detail: rel.Detail}, nil
+		return PhaseView{Phase: PhasePublish, State: state, Detail: rel.Detail, RunID: nil, StartedAt: nil, FinishedAt: nil}, nil
 	}
 
 	var started, finished *time.Time
@@ -287,6 +275,7 @@ func publishPhaseAndGate(rel *store.ReleaseRelease, runs []store.ReleaseStepRun)
 		StartedAt:  instantOf(started),
 		FinishedAt: instantOf(finished),
 		Detail:     detail,
+		RunID:      nil,
 	}
 	gate := &QualityGateView{
 		Kind:     KindPublish,
@@ -295,6 +284,7 @@ func publishPhaseAndGate(rel *store.ReleaseRelease, runs []store.ReleaseStepRun)
 		State:    gateState,
 		Detail:   detail,
 		Checks:   []string{},
+		RunID:    nil, Link: nil, Failures: []apigen.ReleaseStepFailureDto{},
 	}
 	return phase, gate
 }
@@ -318,6 +308,7 @@ func deploymentGate(rel store.ReleaseRelease) QualityGateView {
 		State:    state,
 		Detail:   rel.DeployDetail,
 		Checks:   []string{},
+		RunID:    nil, Link: nil, Failures: []apigen.ReleaseStepFailureDto{},
 	}
 }
 
@@ -331,13 +322,13 @@ func (s *Service) deployPhase(ctx context.Context, r store.ReleaseRequest, rel s
 		if text(rel.DeployState) == PhasePassed || text(rel.DeployState) == PhaseFailed {
 			return fallback
 		}
-		return PhaseView{Phase: PhaseDeploy, State: PipelineUnknown, Detail: rel.DeployDetail}
+		return PhaseView{Phase: PhaseDeploy, State: PipelineUnknown, Detail: rel.DeployDetail, RunID: nil, StartedAt: nil, FinishedAt: nil}
 	}
 	if len(reqs) == 0 {
 		if text(rel.DeployState) == PhasePassed {
 			return fallback
 		}
-		return PhaseView{Phase: PhaseDeploy, State: PipelinePending, Detail: rel.DeployDetail}
+		return PhaseView{Phase: PhaseDeploy, State: PipelinePending, Detail: rel.DeployDetail, RunID: nil, StartedAt: nil, FinishedAt: nil}
 	}
 	newest := reqs[0]
 	wentLive := text(rel.DeployState) == PhasePassed
@@ -371,12 +362,22 @@ func (s *Service) deployPhase(ctx context.Context, r store.ReleaseRequest, rel s
 		runID = ptr(newest.ID)
 	}
 	return PhaseView{
-		Phase:     PhaseDeploy,
-		State:     state,
-		RunID:     runID,
-		StartedAt: newest.CreatedAt,
-		Detail:    detail,
+		Phase:      PhaseDeploy,
+		State:      state,
+		RunID:      runID,
+		StartedAt:  sent(newest.CreatedAt),
+		Detail:     detail,
+		FinishedAt: nil,
 	}
+}
+
+// sent is an instant as another service wrote it, for the document's Instant.
+func sent(instant *string) apigen.Instant {
+	if instant == nil {
+		return nil
+	}
+	text, _ := json.Marshal(*instant)
+	return text
 }
 
 func deployPhaseFromRelease(rel store.ReleaseRelease) PhaseView {
@@ -391,15 +392,16 @@ func deployPhaseFromRelease(rel store.ReleaseRelease) PhaseView {
 			state = PipelineRunning
 		}
 	}
-	var finished *string
+	var finished apigen.Instant
 	if state == PipelineSuccess || state == PipelineFailed {
-		finished = ptr(events.Instant(rel.UpdatedAt))
+		finished = events.Raw(rel.UpdatedAt)
 	}
 	return PhaseView{
 		Phase:      PhaseDeploy,
 		State:      state,
 		FinishedAt: finished,
 		Detail:     rel.DeployDetail,
+		RunID:      nil, StartedAt: nil,
 	}
 }
 
@@ -436,7 +438,8 @@ func toPipelineGate(g QualityGateView) (PipelineGateView, bool) {
 	case KindDeployment:
 		return PipelineGateView{Between: BetweenDeployFinalized, Kind: "DEPLOYMENT", State: g.State, Detail: g.Detail}, true
 	default:
-		return PipelineGateView{}, false
+		var none PipelineGateView
+		return none, false
 	}
 }
 

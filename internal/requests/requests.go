@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
@@ -186,6 +187,11 @@ type Problem struct {
 }
 
 func (p *Problem) Error() string { return p.Message }
+
+// Answer is p as the API answers it, beside its status.
+func (p *Problem) Answer() apigen.APIError {
+	return apigen.APIError{Message: p.Message, Code: p.Code, Error: p.ErrorCode}
+}
 
 // The codes of a 404 that says the thing asked for is not there. Callers end what they hold for it
 // on them, so a 404 for any other reason must not carry one (qits-4385).

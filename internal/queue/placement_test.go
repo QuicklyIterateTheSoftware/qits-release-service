@@ -54,10 +54,10 @@ func TestPlacementOfARunningRequest(t *testing.T) {
 	r := running(row(4, "a", 10, 1, "test", "RUNNING", 40), 45, "t1")
 	p := queue.Compute([]queue.Row{r}, queue.Durations{}, at(100))
 	got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: queue.WaitTurn})
-	if got.Node == nil || *got.Node != "laptop" || *got.TargetID != "t1" || *got.Volume != "HELD" {
+	if got.Node == nil || *got.Node != "laptop" || *got.TargetID != "t1" || got.Volume.String() != "HELD" {
 		t.Fatalf("placement %+v", got)
 	}
-	if *got.ContainerID != "c1" || *got.ContainerState != system.Running || *got.MemoryMB != 6000 || got.RequestedMB != nil {
+	if *got.ContainerID != "c1" || *got.ContainerState != system.Running || *got.MemoryMb != 6000 || got.RequestedMb != nil {
 		t.Fatalf("container %+v", got)
 	}
 	if *got.StepRunID != 4 || *got.Phase != "build" || *got.Step != "test" || !got.Since.Equal(at(45)) {
@@ -130,7 +130,7 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 			if got.Since != nil || got.Wait == nil || got.Step == nil || got.Detail == nil || *got.Detail == "" {
 				t.Fatalf("placement %+v", got)
 			}
-			if *got.Wait != c.kind {
+			if got.Wait.String() != c.kind {
 				t.Fatalf("wait %s, want %s: %s", *got.Wait, c.kind, *got.Detail)
 			}
 			if c.node != (got.WaitNode != nil) || c.node && *got.WaitNode != "laptop" {
@@ -146,11 +146,11 @@ func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
 	f := facts("")
 	f.Row.VolumeState, f.Row.VolumeDetail = ptr("COMMISSIONING"), ptr("every release target holds as many requests as it runs at once")
 	got := queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitBuild, Detail: "Waits for Build."})
-	if *got.Wait != queue.WaitNode || got.Node != nil || got.TargetID != nil || got.Step != nil {
+	if got.Wait.String() != queue.WaitNode || got.Node != nil || got.TargetID != nil || got.Step != nil {
 		t.Fatalf("placement %+v", got)
 	}
 	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: queue.WaitApproval, Detail: "Waits for approval by a person."})
-	if *got.Wait != queue.WaitApproval || *got.Detail != "Waits for approval by a person." {
+	if got.Wait.String() != queue.WaitApproval || *got.Detail != "Waits for approval by a person." {
 		t.Fatalf("placement %+v", got)
 	}
 }
@@ -209,7 +209,7 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 			t.Fatalf("place = %+v, ok = %t", place, ok)
 		}
 		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
-		if got.Wait == nil || *got.Wait != queue.WaitMemory || got.WaitNode == nil || *got.WaitNode != "laptop" || got.Since != nil {
+		if got.Wait == nil || got.Wait.String() != queue.WaitMemory || got.WaitNode == nil || *got.WaitNode != "laptop" || got.Since != nil {
 			t.Fatalf("placement = %+v", got)
 		}
 	})
@@ -223,7 +223,7 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 			t.Fatalf("queued builder place = %+v, ok = %t", place, ok)
 		}
 		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: queue.WaitDeploy})
-		if got.Wait == nil || *got.Wait != queue.WaitBuilder || got.Since != nil {
+		if got.Wait == nil || got.Wait.String() != queue.WaitBuilder || got.Since != nil {
 			t.Fatalf("queued builder placement = %+v", got)
 		}
 

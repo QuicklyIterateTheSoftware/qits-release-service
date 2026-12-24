@@ -57,7 +57,7 @@ func releaseAt(f *fixture, at string) (store.ReleaseRequest, store.ReleaseReleas
 			f.sys.mu.Unlock()
 		}
 		f.exit(r.ID, checkout.KindRelease, name, 0, false)
-		if s = f.step(r.ID, checkout.KindRelease, name); s.State != checkout.StepSucceeded {
+		if s = f.step(r.ID, checkout.KindRelease, name); s.State.String() != checkout.StepSucceeded {
 			f.t.Fatalf("%s: %+v %s", name, s, f.describe())
 		}
 	}
@@ -85,14 +85,14 @@ func TestAnExitedPublishStepWaitsForItsLog(t *testing.T) {
 	c.add(5 * time.Minute)
 	f.pass()
 	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State == checkout.StepSucceeded || s.State == checkout.StepFailed || f.sys.endCount(lease) != 0 ||
+	if s.State.String() == checkout.StepSucceeded || s.State.String() == checkout.StepFailed || f.sys.endCount(lease) != 0 ||
 		!strings.Contains(detail(s.Detail), "its log is read again") {
 		t.Fatalf("settled within the patience: %+v %s", s, detail(s.Detail))
 	}
 	f.sys.logErr = nil
 	f.pass()
 	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State != checkout.StepSucceeded || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
+	if s.State.String() != checkout.StepSucceeded || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
@@ -115,7 +115,7 @@ func TestAnExitedPublishStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	c.add(11 * time.Minute)
 	f.pass()
 	s = f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State != checkout.StepSucceeded || s.ExitCode == nil || *s.ExitCode != 0 ||
+	if s.State.String() != checkout.StepSucceeded || s.ExitCode == nil || *s.ExitCode != 0 ||
 		!strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) || !strings.Contains(detail(s.Detail), "TARGET_UNAVAILABLE") ||
 		f.sys.endCount(lease) != 1 {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
@@ -148,7 +148,7 @@ func TestAFailedStepWithItsLogUnreadStillFails(t *testing.T) {
 	c.add(3 * time.Minute)
 	f.pass()
 	s := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep)
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "it exited with 3") ||
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "it exited with 3") ||
 		!strings.Contains(detail(s.Detail), "its log cannot be read here") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -207,7 +207,7 @@ func TestAnExitedReportStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	c.add(11 * time.Minute)
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep)
-	if s.State != checkout.StepSucceeded || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) {
+	if s.State.String() != checkout.StepSucceeded || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
@@ -232,7 +232,7 @@ func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 		t.Fatalf("%+v %q", run, tail)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source != "STORED" || p.Text != tail {
+	if err != nil || p.Source.String() != "STORED" || p.Text != tail {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

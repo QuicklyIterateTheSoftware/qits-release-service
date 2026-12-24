@@ -101,7 +101,7 @@ func TestARequestThatRequiresKvmWaitsForATargetThatReportsIt(t *testing.T) {
 	f.pass()
 	v := f.view(r.ID).Volume
 	want := "No connected release target reports kvm, which .config/qits/release.yml requires; this one waits for one."
-	if v == nil || v.State != checkout.VolumeCommissioning || v.Detail == nil || *v.Detail != want {
+	if v == nil || v.State.String() != checkout.VolumeCommissioning || v.Detail == nil || *v.Detail != want {
 		t.Fatalf("%+v %s", v, detail(v.Detail))
 	}
 	if !slices.Equal(f.sys.requiresOf(v.WorkKey), []string{"kvm"}) {
@@ -117,7 +117,7 @@ func TestARequestThatRequiresKvmWaitsForATargetThatReportsIt(t *testing.T) {
 	}
 	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
 	c.add(time.Minute)
-	f.until("the volume is held", func() bool { return f.view(r.ID).Volume.State == checkout.VolumeHeld })
+	f.until("the volume is held", func() bool { return f.view(r.ID).Volume.State.String() == checkout.VolumeHeld })
 	if got := f.view(r.ID).Volume.TargetName; got == nil || *got != "target-2" {
 		t.Fatalf("held on %v", got)
 	}
@@ -135,10 +135,10 @@ func TestARequestWaitingForKvmHoldsNoOtherUp(t *testing.T) {
 	plain, _ := f.folded()
 	f.pass()
 	f.pass()
-	if v := f.view(kvm.ID).Volume; v.State != checkout.VolumeCommissioning {
+	if v := f.view(kvm.ID).Volume; v.State.String() != checkout.VolumeCommissioning {
 		t.Fatalf("%+v", v)
 	}
-	if v := f.view(plain.ID).Volume; v.State != checkout.VolumeHeld {
+	if v := f.view(plain.ID).Volume; v.State.String() != checkout.VolumeHeld {
 		t.Fatalf("%+v %s", v, detail(v.Detail))
 	}
 }
@@ -171,7 +171,7 @@ func TestARequestThatRequiresKvmMovesOnlyToANodeThatReportsIt(t *testing.T) {
 	}
 	f.until("moved", func() bool {
 		v := f.view(r.ID).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
 	})
 	if !slices.Equal(f.sys.requiresOf(f.view(r.ID).Volume.WorkKey), []string{"kvm"}) {
 		t.Fatal("the move's hold asked no requires")
@@ -207,7 +207,7 @@ func TestARequestWaitingForAFullKvmNodeHoldsOnlyThatNodeUp(t *testing.T) {
 		t.Fatalf("the request behind is on %q: %+v", at, f.view(plain[0]).Volume)
 	}
 	want := "Every release target that reports kvm runs as many requests as it can at once; this one waits for a place."
-	if v := f.view(kvm).Volume; v.State != checkout.VolumeCommissioning || detail(v.Detail) != want {
+	if v := f.view(kvm).Volume; v.State.String() != checkout.VolumeCommissioning || detail(v.Detail) != want {
 		t.Fatalf("%+v %s", v, detail(v.Detail))
 	}
 	if at := f.heldOn(plain[1]); at != "" {

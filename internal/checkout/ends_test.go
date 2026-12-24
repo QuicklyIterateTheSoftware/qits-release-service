@@ -26,7 +26,7 @@ func leftLeases(f *fixture, key string) []string {
 func (f *fixture) untilReleased(c *clock, id string) {
 	f.t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
-	for f.view(id).Volume.State != checkout.VolumeReleased {
+	for f.view(id).Volume.State.String() != checkout.VolumeReleased {
 		if time.Now().After(deadline) {
 			ls, _ := f.sys.OwnLeases(f.ctx)
 			f.t.Fatalf("the volume never went: %s\nleases: %+v\n%s", detail(f.view(id).Volume.Detail), ls, f.describe())
@@ -80,7 +80,7 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 		f.pass()
 		c.add(time.Minute)
 	}
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeHeld {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeHeld {
 		t.Fatalf("a rejected request let its volume go while its step ran: %+v", v)
 	}
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
@@ -95,7 +95,7 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 			t.Fatalf("lease %s was not ended: %v", id, f.sys.ended)
 		}
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("the rejected request's fold lost its verdict: %+v", w)
 	}
 	// Nothing of it runs: the volume stays gone.
@@ -103,7 +103,7 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 		f.pass()
 		c.add(time.Minute)
 	}
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased {
 		t.Fatalf("%+v", v)
 	}
 	// A rerun owes it a volume again, held anew, and the build runs there.
@@ -113,7 +113,7 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 	}
 	f.until("held anew", func() bool {
 		v := f.view(r.ID).Volume
-		return v.State == checkout.VolumeHeld && len(f.sys.holds) > holds
+		return v.State.String() == checkout.VolumeHeld && len(f.sys.holds) > holds
 	})
 	f.until("the fold is ready again", f.all(r.ID, checkout.Ready))
 	runs := 0

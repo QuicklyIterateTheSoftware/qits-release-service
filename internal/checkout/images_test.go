@@ -63,7 +63,7 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	f.pass()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepQueued || s.LeaseID != nil ||
+	if s.State.String() != checkout.StepQueued || s.LeaseID != nil ||
 		!strings.Contains(detail(s.Detail), "Waiting for the registry to name the digest of the step's image: registry down") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
@@ -72,7 +72,7 @@ func TestAStepLeaseNamesItsImageByDigest(t *testing.T) {
 	}
 	p.fail(nil)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	if got := f.sys.leaseList()[0].Image; got != "registry.qits.example.org/"+ciSlot+"@sha256:"+old {
@@ -112,10 +112,10 @@ func TestAStepWhoseImageIsGoneFails(t *testing.T) {
 	p.fail(fmt.Errorf("%w: HEAD x answered 404", imagepins.ErrNoImage))
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
 	s := f.step(r.ID, checkout.KindFold, "check lockfile origins")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its image is not in the registry") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "its image is not in the registry") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
-	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
@@ -67,7 +66,7 @@ func TestOnlyACallerWhoLeftIsNoError(t *testing.T) {
 	admin := idp.Mint(t, "qits:admin")
 	build := func(pool *db.Pool, log *slog.Logger) http.Handler {
 		return server.New(&app.Deps{DB: pool, Auth: idp.Validator(), Log: log, Requests: &requests.Service{DB: pool, Log: log}},
-			&health.Registry{}, api.Tables...)
+			&health.Registry{})
 	}
 	for _, c := range []struct{ method, path, bearer, body, msg string }{
 		{"GET", base, admin, "", "a release request API failed"},

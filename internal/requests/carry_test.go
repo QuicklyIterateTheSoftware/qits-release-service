@@ -117,7 +117,7 @@ func TestASHAApprovalLapsesOnEveryRefold(t *testing.T) {
 	verdict(t, s, v, requests.VerdictGreen, "")
 	for i, r := range refolds {
 		got, err := s.DecideKind(ctx, repo, v.ID, requests.DecisionApproved, kinds[i], *v.MergedSha, nil, alice)
-		if err != nil || got.State != requests.Ready || got.ApprovalRequirements[0].SatisfiedBy.Kind != requests.ApprovalKindSHA {
+		if err != nil || got.State != requests.Ready || got.ApprovalRequirements[0].SatisfiedBy.Kind.String() != requests.ApprovalKindSHA {
 			t.Fatalf("%s: %v %s %+v", r.name, err, got.State, got.ApprovalRequirements)
 		}
 		approvedAt := *got.MergedSha
@@ -132,7 +132,7 @@ func TestASHAApprovalLapsesOnEveryRefold(t *testing.T) {
 		t.Fatalf("%+v %v", all, err)
 	}
 	for _, a := range all {
-		if a.Kind != requests.ApprovalKindSHA {
+		if a.Kind.String() != requests.ApprovalKindSHA {
 			t.Fatalf("%+v", a)
 		}
 	}
@@ -153,12 +153,12 @@ func TestARequestApprovalHoldsAcrossEveryRefold(t *testing.T) {
 		v = refoldOnce(t, s, gh, v, r.by)
 		sb := v.ApprovalRequirements[0].SatisfiedBy
 		if v.State != requests.Ready || *v.ApprovalState != requests.ApprovalApproved || sb == nil ||
-			sb.Kind != requests.ApprovalKindRequest || sb.MergedSha != first || sb.Approver != "alice" || text(v.ApprovedBy) != "alice" {
+			sb.Kind.String() != requests.ApprovalKindRequest || sb.MergedSha != first || sb.Approver != "alice" || text(v.ApprovedBy) != "alice" {
 			t.Fatalf("after a %s the REQUEST approval of %s did not hold at %s: %s %q %+v", r.name, first, *v.MergedSha, v.State, text(v.Detail), sb)
 		}
 	}
 	all, err := s.Approvals(ctx, repo, v.ID)
-	if err != nil || len(all) != 1 || all[0].Kind != requests.ApprovalKindRequest || all[0].MergedSha != first {
+	if err != nil || len(all) != 1 || all[0].Kind.String() != requests.ApprovalKindRequest || all[0].MergedSha != first {
 		t.Fatalf("%+v %v", all, err)
 	}
 }
@@ -293,7 +293,7 @@ func TestADeclineIsPerFold(t *testing.T) {
 		t.Fatalf("the decline of %s held at %s: %s %q", declined, *v.MergedSha, v.State, text(v.Detail))
 	}
 	all, _ := s.Approvals(ctx, repo, v.ID)
-	if len(all) != 2 || all[0].Kind != requests.ApprovalKindSHA || all[0].Decision != requests.DecisionDeclined || all[1].Kind != requests.ApprovalKindRequest {
+	if len(all) != 2 || all[0].Kind.String() != requests.ApprovalKindSHA || all[0].Decision != requests.DecisionDeclined || all[1].Kind.String() != requests.ApprovalKindRequest {
 		t.Fatalf("%+v", all)
 	}
 }

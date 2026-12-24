@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -22,64 +24,13 @@ import (
 // job it belongs to and Place where that job was planned to run (PREPARER,
 // CONTAINER), as stored, so a later rule of places rewrites no history
 // (qits-4253); both are nil for a step older than jobs.
-type StepView struct {
-	ID                 int64   `json:"id"`
-	RequestID          string  `json:"requestId"`
-	RequestQualifiedID string  `json:"requestQualifiedId"`
-	RequestState       string  `json:"requestState"`
-	ProjectID          string  `json:"projectId"`
-	ProjectSlug        *string `json:"projectSlug"`
-	RepoID             string  `json:"repoId"`
-	Repository         string  `json:"repository"`
-	WorktreeID         int64   `json:"worktreeId"`
-	WorktreeKind       string  `json:"worktreeKind"`
-	Worktree           string  `json:"worktree"`
-	JobID              *int64  `json:"jobId"`
-	Place              *string `json:"place"`
-	Generation         int64   `json:"generation"`
-	Position           int32   `json:"position"`
-	Phase              string  `json:"phase"`
-	Step               string  `json:"step"`
-	Owner              string  `json:"owner"`
-	Sha                string  `json:"sha"`
-	State              string  `json:"state"`
-	Attempt            int32   `json:"attempt"`
-	Queue              Place   `json:"queue"`
-	TargetID           *string `json:"targetId"`
-	TargetName         *string `json:"targetName"`
-	MemoryMB           *int32  `json:"memoryMb"`
-	MemoryHeldMB       int32   `json:"memoryHeldMb"`
-	ExitCode           *int32  `json:"exitCode"`
-	OOMKilled          *bool   `json:"oomKilled"`
-	Failure            *string `json:"failure"`
-	Detail             *string `json:"detail"`
-	// Failures are what failed in a FAILED step, read from its log
-	// (qits-4026); empty otherwise.
-	Failures        failures.List `json:"failures"`
-	QueuedAt        time.Time     `json:"queuedAt"`
-	StartedAt       *time.Time    `json:"startedAt"`
-	FinishedAt      *time.Time    `json:"finishedAt"`
-	DurationSeconds *int64        `json:"durationSeconds"`
-	ExpectedSeconds *int64        `json:"expectedSeconds"`
-	LogPath         string        `json:"logPath"`
-}
+type StepView = apigen.ReleaseProjectStepRunDto
 
 // Counts are how many steps of each group an answer holds.
-type Counts struct {
-	Running int `json:"running"`
-	Next    int `json:"next"`
-	Waiting int `json:"waiting"`
-	// Stopped are the steps of requests that do not move by themselves
-	// (qits-3973), apart from Waiting.
-	Stopped  int `json:"stopped"`
-	Finished int `json:"finished"`
-}
+type Counts = apigen.ReleaseStepCountsDto
 
 // Answer is the project-wide read of the step runs.
-type Answer struct {
-	Steps  []StepView `json:"steps"`
-	Counts Counts     `json:"counts"`
-}
+type Answer = apigen.ReleaseProjectStepRunsDto
 
 // TargetNames names the targets by id (qits-system's targets).
 type TargetNames interface {
@@ -127,7 +78,8 @@ const (
 // Filter narrows the project-wide read.
 type Filter struct {
 	// Groups and States keep the steps in one of them; both empty keep all.
-	Groups, States []string
+	Groups []Group
+	States []string
 	// Repository is a repository's id or name; Request a request's id or
 	// qualified id. Empty keeps all.
 	Repository, Request string
@@ -143,12 +95,13 @@ func ParseFilter(state, repository, request, limit string) (Filter, error) {
 	f := Filter{Repository: strings.TrimSpace(repository), Request: strings.TrimSpace(request), Limit: DefaultLimit}
 	for _, w := range strings.Split(state, ",") {
 		w = strings.ToUpper(strings.TrimSpace(w))
+		group, err := apigen.ParseReleaseQueueDtoGroup(w)
 		switch {
 		case w == "":
 		case w == "LIVE":
 			f.Groups = append(f.Groups, Running, Next, Waiting)
-		case slices.Contains(Groups, w):
-			f.Groups = append(f.Groups, w)
+		case err == nil:
+			f.Groups = append(f.Groups, group)
 		case slices.Contains(LiveStates, w) || slices.Contains(EndedStates, w):
 			f.States = append(f.States, w)
 		default:
@@ -167,7 +120,7 @@ func ParseFilter(state, repository, request, limit string) (Filter, error) {
 }
 
 // keeps says whether the filter keeps a step of group g in state s.
-func (f Filter) keeps(g, s string) bool {
+func (f Filter) keeps(g Group, s string) bool {
 	if len(f.Groups) == 0 && len(f.States) == 0 {
 		return true
 	}
@@ -244,14 +197,14 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 	}
 	plan = plan.WithStopped()
 	names := r.targetNames(ctx)
-	out := Answer{Steps: []StepView{}}
+	out := Answer{Steps: []StepView{}, Counts: apigen.ReleaseStepCountsDto{Running: 0, Next: 0, Waiting: 0, Stopped: 0, Finished: 0}}
 	for _, row := range plan.Rows {
 		p := plan.Places[row.Step.ID]
 		if !f.matches(row) || !f.keeps(p.Group, row.Step.State) {
 			continue
 		}
 		out.Steps = append(out.Steps, viewOf(row, p, d, names, now))
-		out.count(p.Group)
+		count(&out, p.Group)
 	}
 	if states := f.endedStates(); len(states) > 0 {
 		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Project: project, States: states,
@@ -270,13 +223,13 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 		}
 		for _, row := range rows {
 			out.Steps = append(out.Steps, viewOf(row, EndedPlace(), de, names, now))
-			out.count(Finished)
+			count(&out, Finished)
 		}
 	}
 	return out, nil
 }
 
-func (a *Answer) count(g string) {
+func count(a *Answer, g Group) {
 	switch g {
 	case Running:
 		a.Counts.Running++
@@ -328,19 +281,20 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 	}
 	// It ended between the two reads (or is past the plan's limit): its
 	// group alone.
-	return viewOf(row, Place{Group: GroupOf(row.Step)}, d, r.targetNames(ctx), now), nil
+	return viewOf(row, Place{Group: GroupOf(row.Step), Position: nil, Reason: nil, PredictedStartAt: nil, PredictedFinishAt: nil}, d, r.targetNames(ctx), now), nil
 }
 
 // viewOf is the view of one row at its place.
 func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time) StepView {
 	s := r.Step
 	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: r.RequestState, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug,
-		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: r.WorktreeKind, Worktree: r.WorktreeName,
-		JobID: s.JobID, Place: r.JobPlace,
-		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: s.State,
-		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMB: s.MemoryMb, ExitCode: s.ExitCode, OOMKilled: s.OomKilled,
+		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, r.WorktreeKind), Worktree: r.WorktreeName,
+		JobID: s.JobID, Place: enum.Ptr(apigen.ParseReleaseStepPlace, r.JobPlace),
+		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: enum.Of(apigen.ParseReleaseStepState, s.State),
+		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMb: s.MemoryMb, ExitCode: s.ExitCode, OomKilled: s.OomKilled,
 		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
-		LogPath: fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID)}
+		LogPath:    fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID),
+		TargetName: nil, MemoryHeldMb: 0, DurationSeconds: nil, ExpectedSeconds: nil}
 	if s.TargetID != nil {
 		if n, ok := names[*s.TargetID]; ok && n != "" {
 			v.TargetName = &n
@@ -349,7 +303,7 @@ func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time)
 	// A running step holds the memory its lease asked for; one that waits
 	// or ended holds none.
 	if p.Group == Running && s.MemoryMb != nil {
-		v.MemoryHeldMB = *s.MemoryMb
+		v.MemoryHeldMb = *s.MemoryMb
 	}
 	if s.StartedAt != nil {
 		end := now

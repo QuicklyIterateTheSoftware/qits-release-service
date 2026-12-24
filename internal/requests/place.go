@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -24,22 +25,18 @@ const (
 )
 
 // Placement says where a branch landed and why.
-type Placement struct {
-	Outcome string `json:"outcome"`
-	Queued  bool   `json:"queued"`
-	Detail  string `json:"detail"`
-}
+type Placement = apigen.PlacementDto
 
 // Asked is a request and where the branch landed in it.
 type Asked struct {
-	Request   View      `json:"request"`
-	Placement Placement `json:"placement"`
+	Request   View
+	Placement Placement
 }
 
 // Moved is the request a source left and the one it joined.
 type Moved struct {
-	From View `json:"from"`
-	To   View `json:"to"`
+	From View
+	To   View
 }
 
 // NoShortSlug is the code of the 409 for a repository with no short slug.
@@ -136,7 +133,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 					return err
 				}
 			}
-			placement = Placement{Present, r.QueuedBehind != nil, fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
+			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
 			return s.participate(ctx, q, r.ID, c.principal())
 		}
 		// A queue left waiting for a request that concluded is promoted
@@ -155,7 +152,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				return err
 			}
 			target = r.ID
-			placement = Placement{Created, false, fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
+			placement = Placement{Outcome: Created, Queued: false, Detail: fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
 			if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
 				return err
 			}
@@ -178,7 +175,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			if freeze.Threshold > 0 {
 				state = fmt.Sprintf("%d of %d counted branches", plus, freeze.Threshold)
 			}
-			placement = Placement{Joined, false, fmt.Sprintf("%s joined %s, the active release request (%s)", branch, active.QualifiedID, state)}
+			placement = Placement{Outcome: Joined, Queued: false, Detail: fmt.Sprintf("%s joined %s, the active release request (%s)", branch, active.QualifiedID, state)}
 			if err := s.addSource(ctx, q, *active, branch, priority, c.principal(), feature, false, &box); err != nil {
 				return err
 			}
@@ -188,7 +185,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		for _, r := range rows {
 			if r.QueuedBehind != nil && *r.QueuedBehind == active.ID {
 				target = r.ID
-				placement = Placement{Joined, true, fmt.Sprintf("%s; %s joined %s, queued behind it", frozen, branch, r.QualifiedID)}
+				placement = Placement{Outcome: Joined, Queued: true, Detail: fmt.Sprintf("%s; %s joined %s, queued behind it", frozen, branch, r.QualifiedID)}
 				if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
 					return err
 				}
@@ -200,7 +197,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			return err
 		}
 		target = r.ID
-		placement = Placement{Created, true, fmt.Sprintf("%s; %s opened %s, queued behind it", frozen, branch, r.QualifiedID)}
+		placement = Placement{Outcome: Created, Queued: true, Detail: fmt.Sprintf("%s; %s opened %s, queued behind it", frozen, branch, r.QualifiedID)}
 		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
 			return err
 		}
@@ -274,7 +271,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 					return err
 				}
 			}
-			placement = Placement{Present, r.QueuedBehind != nil, fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
+			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
 			return s.participate(ctx, q, r.ID, c.principal())
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -291,7 +288,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 			return err
 		}
 		explicit := r.QueuedBehind == nil && freeze.freezes(int(counted))
-		placement = Placement{Joined, r.QueuedBehind != nil, fmt.Sprintf("%s joined %s", branch, r.QualifiedID)}
+		placement = Placement{Outcome: Joined, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s joined %s", branch, r.QualifiedID)}
 		if explicit {
 			placement.Detail = fmt.Sprintf("%s joined %s explicitly, past its feature freeze: it is frozen at %d of %d counted branches, and a join that names a frozen request is admitted",
 				branch, r.QualifiedID, counted, freeze.Threshold)

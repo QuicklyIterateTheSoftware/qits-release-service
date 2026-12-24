@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -88,7 +89,7 @@ func TestARefoldedRequestShowsItsCurrentFold(t *testing.T) {
 	verdict(t, s, got, requests.VerdictRunning, "")
 	got = get(t, s, v.ID)
 	qa := phaseOf(t, got, requests.PhaseQA)
-	if qa == nil || qa.State != requests.PipelineRunning || qa.StartedAt == nil || *qa.StartedAt != "2026-12-14T10:10:00Z" || qa.FinishedAt != nil {
+	if qa == nil || qa.State != requests.PipelineRunning || qa.StartedAt == nil || written(qa.StartedAt) != "2026-12-14T10:10:00Z" || qa.FinishedAt != nil {
 		t.Fatalf("QA of the current attempt: %+v", qa)
 	}
 
@@ -96,20 +97,17 @@ func TestARefoldedRequestShowsItsCurrentFold(t *testing.T) {
 	// its pipeline (qits-4251) and the pipeline's build attempts. A
 	// pipeline of a fold the request keeps no record of is a fold of its
 	// own, the last.
-	type attempt struct{ sha string }
-	type pipeline struct {
-		fold     string
-		attempts []attempt
+	type attempt = apigen.ReleaseCheckoutPipelineDto
+	pipeline := func(fold string, attempts ...attempt) requests.FoldPipeline {
+		return requests.FoldPipeline{Pipeline: apigen.ReleaseFoldPipelineDto{FoldSha: fold}, Attempts: attempts}
 	}
 	stray := "feedfacefeedfacefeedfacefeedfacefeedface"
-	pipes := []pipeline{
-		{fold: stray, attempts: []attempt{{stray}}},
-		{fold: newSha, attempts: []attempt{{newSha}, {"cafecafe"}}},
-		{fold: oldSha, attempts: []attempt{{oldSha}}},
+	pipes := []requests.FoldPipeline{
+		pipeline(stray, attempt{Sha: stray}),
+		pipeline(newSha, attempt{Sha: newSha}, attempt{Sha: "cafecafe"}),
+		pipeline(oldSha, attempt{Sha: oldSha}),
 	}
-	b, err := requests.ReadBuilds(ctx, s, repo, v.QualifiedID,
-		func(_ context.Context, id string) ([]pipeline, error) { return pipes, nil },
-		func(p pipeline) string { return p.fold }, func(p pipeline) []attempt { return p.attempts })
+	b, err := s.Builds(ctx, repo, v.QualifiedID, func(context.Context, string) ([]requests.FoldPipeline, error) { return pipes, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +115,8 @@ func TestARefoldedRequestShowsItsCurrentFold(t *testing.T) {
 		t.Fatalf("%v %+v", b.CurrentFoldSha, b.Folds)
 	}
 	cur, old := b.Folds[0], b.Folds[1]
-	if cur.FoldSha != newSha || !cur.Current || cur.Release != nil || cur.FoldedAt == nil || cur.Pipeline == nil || cur.Pipeline.fold != newSha ||
-		len(cur.Pipelines) != 2 || cur.Pipelines[0].sha != newSha || cur.Pipelines[1].sha != "cafecafe" {
+	if cur.FoldSha != newSha || !cur.Current || cur.Release != nil || cur.FoldedAt == nil || cur.Pipeline == nil || cur.Pipeline.FoldSha != newSha ||
+		len(cur.Pipelines) != 2 || cur.Pipelines[0].Sha != newSha || cur.Pipelines[1].Sha != "cafecafe" {
 		t.Fatalf("the current fold: %+v", cur)
 	}
 	if f := b.Folds[2]; f.FoldSha != stray || f.Current || f.Pipeline == nil || len(f.Pipelines) != 1 || f.FoldedAt != nil {
@@ -128,7 +126,7 @@ func TestARefoldedRequestShowsItsCurrentFold(t *testing.T) {
 		t.Fatalf("the current fold's phases: %+v", cur.Phases)
 	}
 	if old.FoldSha != oldSha || old.Current || old.Release == nil || old.Release.Stage != requests.StageFailed || old.FoldedAt == nil ||
-		old.BuildVerdict == nil || old.BuildVerdict.State != requests.VerdictGreen || old.Pipeline == nil || len(old.Pipelines) != 1 || old.Pipelines[0].sha != oldSha {
+		old.BuildVerdict == nil || old.BuildVerdict.State != requests.VerdictGreen || old.Pipeline == nil || len(old.Pipelines) != 1 || old.Pipelines[0].Sha != oldSha {
 		t.Fatalf("the earlier fold: %+v", old)
 	}
 	if len(old.Phases) != 2 || old.Phases[0].State != requests.PipelineSuccess || old.Phases[1].State != requests.PipelineFailed {

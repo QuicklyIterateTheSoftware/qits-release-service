@@ -90,13 +90,13 @@ func factsForView(v View, f queue.Facts) queue.Facts {
 // from its state and gates.
 func placeOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Place {
 	if !slices.Contains(ListedOpenStates, v.State) {
-		return queue.Place{Group: queue.Finished}
+		return queue.Place{Group: queue.Finished, Position: nil, Reason: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 	}
 	if live && sum.Group == queue.Running {
 		return sum.Place
 	}
 	if stopped(v, sum, live) {
-		return queue.Place{Group: queue.Stopped, Reason: ptr(waitReason(v))}
+		return queue.Place{Group: queue.Stopped, Reason: ptr(waitReason(v)), Position: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 	}
 	if p, ok := queue.ImageBuildPlace(factsForView(v, f)); ok {
 		return p
@@ -104,7 +104,7 @@ func placeOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Place {
 	if live {
 		return sum.Place
 	}
-	return queue.Place{Group: queue.Waiting, Reason: ptr(waitReason(v))}
+	return queue.Place{Group: queue.Waiting, Reason: ptr(waitReason(v)), Position: nil, PredictedStartAt: nil, PredictedFinishAt: nil}
 }
 
 // stopped says that the request does not move by itself (qits-4976): its
@@ -219,7 +219,7 @@ func placementOf(v View, f queue.Facts, sum queue.Summary, live bool) queue.Plac
 
 // queueOrder sorts views in execution order.
 func queueOrder(views []View) {
-	group := func(g string) int { return slices.Index(queue.Groups, g) }
+	group := func(g queue.Group) int { return slices.Index(queue.Groups, g) }
 	slices.SortStableFunc(views, func(a, b View) int {
 		if c := cmp.Compare(group(a.Queue.Group), group(b.Queue.Group)); c != 0 {
 			return c

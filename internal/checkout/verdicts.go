@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -276,22 +277,7 @@ func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live 
 }
 
 // LogPage is one page of a step's log as the read API answers it.
-type LogPage struct {
-	StepRunID int64  `json:"stepRunId"`
-	Text      string `json:"text"`
-	// Truncated says more of the log follows this page now; Next names it.
-	Truncated bool   `json:"truncated"`
-	Next      string `json:"next"`
-	// Source is LEASE (read from qits-system now) or STORED (what was kept
-	// when the step ended, after its container went). A STORED log pages
-	// by storedCursor; its first page answers any other cursor, never the
-	// continuation of a LEASE page: a reader that paged the lease reads it
-	// from its start, which may repeat lines it already has (qits-4003).
-	Source string `json:"source"`
-	// Cut says a STORED log had lines left out, each place marked by a
-	// line of its own (qits-3944, qits-4008).
-	Cut bool `json:"cut"`
-}
+type LogPage = apigen.ReleaseStepLogPageDto
 
 // storedPageBytes is the most a page of a stored log holds.
 const storedPageBytes = 1 << 20
@@ -325,7 +311,7 @@ func storedPage(id int64, text string, cut bool, from int) LogPage {
 			}
 		}
 	}
-	p := LogPage{StepRunID: id, Text: text[from:end], Source: "STORED", Cut: cut}
+	p := LogPage{StepRunID: id, Text: text[from:end], Source: apigen.ReleaseStepLogPageDtoSourceStored, Cut: cut, Truncated: false, Next: ""}
 	if end < len(text) {
 		p.Truncated, p.Next = true, storedCursor+strconv.Itoa(end)
 	}
@@ -380,7 +366,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		case !errors.Is(err, pgx.ErrNoRows):
 			return LogPage{}, false, err
 		case run.LogTail == nil:
-			return LogPage{StepRunID: run.ID, Source: "STORED"}, false, nil
+			return LogPage{StepRunID: run.ID, Source: apigen.ReleaseStepLogPageDtoSourceStored, Text: "", Truncated: false, Next: "", Cut: false}, false, nil
 		}
 		// A step that ended before qits-4008: the tail kept when it failed.
 		return storedPage(run.ID, *run.LogTail, logCut(*run.LogTail), from), true, nil
@@ -440,5 +426,5 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
 		}
 	}
-	return LogPage{StepRunID: run.ID, Text: redact(p.Text), Truncated: p.Truncated, Next: p.Next, Source: "LEASE"}, nil
+	return LogPage{StepRunID: run.ID, Text: redact(p.Text), Truncated: p.Truncated, Next: p.Next, Source: apigen.ReleaseStepLogPageDtoSourceLease, Cut: false}, nil
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -171,29 +172,10 @@ func (a StoredAutomations) entities(ctx context.Context, r store.ReleaseRequest,
 }
 
 // AutomationView is one kind at the request's fold, as Java answers it.
-type AutomationView struct {
-	Kind   string  `json:"kind"`
-	Label  string  `json:"label"`
-	State  string  `json:"state"`
-	Detail *string `json:"detail"`
-	// BumpID is null: Java named qits-maintenance's bump job here, which
-	// asks this service for the bump without naming it; no consumer
-	// (the CLI, the landing app) reads it.
-	BumpID    *string              `json:"bumpId"`
-	RunIDs    []string             `json:"runIds"`
-	Branch    *string              `json:"branch"`
-	ResultSha *string              `json:"resultSha"`
-	UpdatedAt string               `json:"updatedAt"`
-	Failure   *automations.Failure `json:"failure"`
-	Reason    *string              `json:"reason"`
-}
+type AutomationView = apigen.ReleaseRequestAutomationDto
 
 // AutomationsView is the request's kinds at its fold.
-type AutomationsView struct {
-	RequestQualifiedID string           `json:"requestQualifiedId"`
-	FoldSha            *string          `json:"foldSha"`
-	Automations        []AutomationView `json:"automations"`
-}
+type AutomationsView = apigen.ReleaseAutomationsDto
 
 // AutomationList lists the kinds of the request's fold.
 func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (AutomationsView, error) {
@@ -224,15 +206,16 @@ func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (Autom
 	waiver, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: *r.MergedSha})
 	waived := err == nil
 	for _, row := range rows {
-		v := AutomationView{Kind: row.Kind, Label: labelOf(row.Kind), State: row.State, Detail: row.Detail, RunIDs: append([]string{}, runs[row.Kind]...),
-			ResultSha: row.ResultSha, UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		v := AutomationView{Kind: row.Kind, Label: labelOf(row.Kind), State: row.State, Detail: row.Detail, RunIds: append([]string{}, runs[row.Kind]...),
+			ResultSha: row.ResultSha, UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			BumpID: nil, Branch: nil, Failure: nil, Reason: nil}
 		if row.ResultSha != nil {
 			v.Branch = ptr(strings.TrimPrefix(strings.TrimSuffix(r.FoldBranch, "/fold"), "") + "/auto/" + row.Kind)
 		}
 		if len(row.Failure) > 0 {
 			var f automations.Failure
 			if json.Unmarshal(row.Failure, &f) == nil {
-				v.Failure = &f
+				v.Failure = &apigen.ReleaseAutomationFailureDto{Step: f.Step, Image: f.Image, ExitCode: f.ExitCode, Excerpt: f.Excerpt, Reason: f.Reason}
 				if f.Reason != "" {
 					v.Reason = ptr(f.Reason)
 				}
@@ -367,24 +350,20 @@ type DependencyChange struct {
 
 // DependencyChanges are what the bump qits-maintenance asked for applies
 // at the request's fold.
-func (s *Service) DependencyChanges(ctx context.Context, repoID, ref string) (any, error) {
+func (s *Service) DependencyChanges(ctx context.Context, repoID, ref string) (apigen.ReleaseRequestDependencyChangesDto, error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
+	out := apigen.ReleaseRequestDependencyChangesDto{MergedSha: r.MergedSha, Dependencies: []apigen.ReleaseDependencyChangeDto{}, Detail: nil}
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := struct {
-		MergedSha    *string            `json:"mergedSha"`
-		Dependencies []DependencyChange `json:"dependencies"`
-		Detail       *string            `json:"detail"`
-	}{MergedSha: r.MergedSha, Dependencies: []DependencyChange{}}
 	bump, err := q.GetDependencyBump(ctx, r.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		out.Detail = ptr("qits-maintenance asked for no dependency bump on this request.")
 		return out, nil
 	}
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	var changes []DependencyChange
 	_ = json.Unmarshal(bump.Changes, &changes)
@@ -403,7 +382,12 @@ func (s *Service) DependencyChanges(ctx context.Context, repoID, ref string) (an
 		if c.Versions == nil {
 			c.Versions = []string{}
 		}
-		out.Dependencies = append(out.Dependencies, c)
+		d := apigen.ReleaseDependencyChangeDto{CommitSha: c.CommitSha, Ecosystem: c.Ecosystem, ManifestPath: c.ManifestPath, Name: c.Name,
+			From: c.From, To: c.To, UpstreamRepository: c.UpstreamRepository, Versions: c.Versions, Location: text(c.Location)}
+		if c.Changelog != nil {
+			d.Changelog = &apigen.ReleaseChangelogDto{Repository: c.Changelog.Repository, Versions: c.Changelog.Versions}
+		}
+		out.Dependencies = append(out.Dependencies, d)
 	}
 	return out, nil
 }

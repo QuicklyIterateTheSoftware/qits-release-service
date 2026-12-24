@@ -55,7 +55,7 @@ func TestTheParityReportIsStoredWhateverTheVerdict(t *testing.T) {
 		if code != 0 {
 			want = checkout.StepFailed
 		}
-		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State != want {
+		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != want {
 			t.Fatalf("exit %d: %+v", code, s)
 		}
 	}
@@ -67,7 +67,7 @@ func TestTheParityReportIsStoredWhateverTheVerdict(t *testing.T) {
 	if rows, err := f.q.ListRequestReports(f.ctx, store.ListRequestReportsParams{RequestID: r.ID, Sha: sha}); err != nil || len(rows) != 0 {
 		t.Fatalf("%v %v", rows, err)
 	}
-	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -240,7 +240,7 @@ func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
 		if got := stored(f, r.ID, sha); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
-		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State != checkout.StepSucceeded {
+		if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.State.String() != checkout.StepSucceeded {
 			t.Errorf("%+v", s)
 		}
 	})

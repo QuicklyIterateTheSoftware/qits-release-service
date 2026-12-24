@@ -4,13 +4,15 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // at is 2026-12-16 at hh:mm:ss UTC.
 func at(hh, mm, ss int) time.Time { return time.Date(2026, 12, 16, hh, mm, ss, 0, time.UTC) }
 
-func instant(t time.Time) *string { s := t.Format(time.RFC3339Nano); return &s }
+func instant(t time.Time) apigen.Instant { return events.Raw(t) }
 
 func closed(from, to time.Time) openSpan { return openSpan{From: from, To: &to} }
 
@@ -29,7 +31,7 @@ func secondsOf(t *testing.T, got *int64) int64 {
 // their turn; the rest, about 9 minutes, was step work and provisioning. Only
 // those count.
 func TestAReleaseTimeLeavesOutTheQueue(t *testing.T) {
-	v := View{ID: "qpubs-rr-9", State: Finalized, AttemptStartedAt: *instant(at(11, 27, 54)), MergedToMainAt: instant(at(12, 11, 54))}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qpubs-rr-9", State: Finalized, AttemptStartedAt: instant(at(11, 27, 54)), MergedToMainAt: instant(at(12, 11, 54))}}
 	f := timingFacts{
 		folded: map[string]time.Time{v.ID: at(11, 27, 56)},
 		queued: map[string][]openSpan{v.ID: {
@@ -56,7 +58,7 @@ func TestAReleaseTimeLeavesOutTheQueue(t *testing.T) {
 // A step that waits in the queue while another step of the request works
 // costs time: the request is not idle.
 func TestAQueueWaitDuringWorkCounts(t *testing.T) {
-	v := View{ID: "r", State: Finalized, AttemptStartedAt: *instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 20, 0))}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 20, 0))}}
 	f := timingFacts{
 		queued: map[string][]openSpan{v.ID: {closed(at(10, 5, 0), at(10, 15, 0)), closed(at(10, 12, 0), at(10, 16, 0))}},
 		busy:   map[string][]openSpan{v.ID: {closed(at(10, 4, 0), at(10, 10, 0))}},
@@ -72,7 +74,7 @@ func TestAQueueWaitDuringWorkCounts(t *testing.T) {
 // 10:30 (an automation's output, a push, main moved) only that attempt
 // counts, and the first attempt's queue waits with it.
 func TestOnlyTheLatestAttemptCounts(t *testing.T) {
-	v := View{ID: "r", State: Finalized, AttemptStartedAt: *instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 38, 0))}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 38, 0))}}
 	f := timingFacts{
 		folded: map[string]time.Time{v.ID: at(10, 30, 0)},
 		queued: map[string][]openSpan{v.ID: {closed(at(10, 5, 0), at(10, 25, 0)), closed(at(10, 31, 0), at(10, 33, 0))}},
@@ -87,7 +89,7 @@ func TestOnlyTheLatestAttemptCounts(t *testing.T) {
 		t.Fatalf("%ds, want %ds", got, 3*60)
 	}
 	// A retry moves the attempt's own start.
-	v.AttemptStartedAt = *instant(at(10, 36, 0))
+	v.AttemptStartedAt = instant(at(10, 36, 0))
 	if got := secondsOf(t, releaseSeconds(v, f)); got != 2*60 {
 		t.Fatalf("%ds, want %ds", got, 2*60)
 	}
@@ -96,8 +98,8 @@ func TestOnlyTheLatestAttemptCounts(t *testing.T) {
 // qworo-rr-30 (2026-12-15): its publish phase was run again in the morning
 // after it sat overnight; the night is in an earlier attempt.
 func TestARerunAfterANightCountsFromTheRerun(t *testing.T) {
-	v := View{ID: "qworo-rr-30", State: Finalized, AttemptStartedAt: "2026-12-15T21:47:32.852811Z", MergedToMainAt: instant(at(11, 12, 19)),
-		ApprovalRequired: true, ApprovedAt: ptr("2026-12-15T23:20:36.316718Z"), BuildVerdict: &VerdictView{UpdatedAt: "2026-12-15T21:49:25.455592Z"}}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qworo-rr-30", State: Finalized, AttemptStartedAt: apigen.Instant(`"2026-12-15T21:47:32.852811Z"`), MergedToMainAt: instant(at(11, 12, 19)),
+		ApprovalRequired: true, ApprovedAt: apigen.Instant(`"2026-12-15T23:20:36.316718Z"`), BuildVerdict: &VerdictView{UpdatedAt: apigen.Instant(`"2026-12-15T21:49:25.455592Z"`)}}}
 	f := timingFacts{folded: map[string]time.Time{v.ID: time.Date(2026, 12, 15, 21, 47, 33, 0, time.UTC)}, rerun: map[string]time.Time{v.ID: at(11, 9, 24)}}
 	if got := secondsOf(t, releaseSeconds(v, f)); got != 175 {
 		t.Fatalf("%ds, want 175s", got)
@@ -107,8 +109,8 @@ func TestARerunAfterANightCountsFromTheRerun(t *testing.T) {
 // The wait for a person's approval is left out, as before, and not twice
 // where a queue wait overlaps it.
 func TestAnApprovalWaitIsLeftOut(t *testing.T) {
-	v := View{ID: "r", State: Finalized, AttemptStartedAt: *instant(at(10, 0, 0)), MergedToMainAt: instant(at(11, 0, 0)),
-		ApprovalRequired: true, ApprovedAt: instant(at(10, 40, 0)), BuildVerdict: &VerdictView{UpdatedAt: *instant(at(10, 10, 0))}}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(11, 0, 0)),
+		ApprovalRequired: true, ApprovedAt: instant(at(10, 40, 0)), BuildVerdict: &VerdictView{UpdatedAt: instant(at(10, 10, 0))}}}
 	f := timingFacts{queued: map[string][]openSpan{v.ID: {closed(at(10, 35, 0), at(10, 45, 0))}}}
 	// 10:10-10:45 left out.
 	if got := secondsOf(t, releaseSeconds(v, f)); got != 25*60 {
@@ -119,7 +121,7 @@ func TestAnApprovalWaitIsLeftOut(t *testing.T) {
 // A request whose attempt runs has no release time; a rejected one has
 // the time until it was rejected.
 func TestAReleaseTimeOnlyOnceTheAttemptEnded(t *testing.T) {
-	v := View{ID: "r", State: Folded, AttemptStartedAt: *instant(at(10, 0, 0))}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Folded, AttemptStartedAt: instant(at(10, 0, 0))}}
 	if got := releaseSeconds(v, timingFacts{}); got != nil {
 		t.Fatalf("a running attempt has %d", *got)
 	}
@@ -153,7 +155,7 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	// 10:00:00..10:02:00 active (checkout step 10:00:05..10:01:55, 110s)
 	// 10:02:00..10:05:00 queue wait (paused!)
 	// 10:05:00..10:07:00 active (build step running from 10:05:00)
-	v := View{ID: "r", State: Folded, AttemptStartedAt: *instant(at(10, 0, 0))}
+	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Folded, AttemptStartedAt: instant(at(10, 0, 0))}}
 	oldStart, oldEnd := at(9, 50, 0), at(9, 55, 0)
 	step1Start, step1End := at(10, 0, 5), at(10, 1, 55)
 	step2Start := at(10, 5, 0)
@@ -172,7 +174,7 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 		t.Fatalf("paused elapsed=%v, want 120", paused.ElapsedSeconds)
 	}
 	if paused.ActiveStartedAt != nil {
-		t.Fatalf("paused activeStartedAt=%v, want nil", *paused.ActiveStartedAt)
+		t.Fatalf("paused activeStartedAt=%s, want nil", paused.ActiveStartedAt)
 	}
 	if len(paused.Steps) != 1 || paused.Steps[0].StepRunID != 2 || *paused.Steps[0].DurationSeconds != 110 || paused.Steps[0].StartedAt != nil {
 		t.Fatalf("paused steps=%+v", paused.Steps)
@@ -187,10 +189,10 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	if running.ElapsedSeconds == nil || *running.ElapsedSeconds != 120 {
 		t.Fatalf("running elapsed=%v, want 120", running.ElapsedSeconds)
 	}
-	if running.ActiveStartedAt == nil || *running.ActiveStartedAt != *instant(at(10, 5, 0)) {
-		t.Fatalf("running activeStartedAt=%v, want %s", running.ActiveStartedAt, *instant(at(10, 5, 0)))
+	if running.ActiveStartedAt == nil || string(running.ActiveStartedAt) != string(instant(at(10, 5, 0))) {
+		t.Fatalf("running activeStartedAt=%s, want %s", running.ActiveStartedAt, instant(at(10, 5, 0)))
 	}
-	if len(running.Steps) != 2 || running.Steps[1].StepRunID != 3 || running.Steps[1].DurationSeconds != nil || running.Steps[1].StartedAt == nil || *running.Steps[1].StartedAt != *instant(at(10, 5, 0)) {
+	if len(running.Steps) != 2 || running.Steps[1].StepRunID != 3 || running.Steps[1].DurationSeconds != nil || running.Steps[1].StartedAt == nil || string(running.Steps[1].StartedAt) != string(instant(at(10, 5, 0))) {
 		t.Fatalf("running steps=%+v", running.Steps)
 	}
 
@@ -200,17 +202,17 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 		busy:   map[string][]openSpan{"r": {opened(at(10, 5, 0))}},
 		steps:  map[string][]store.TimingStepsOfRow{"r": steps},
 	}, at(10, 6, 30))
-	if overlapping.ActiveStartedAt == nil || *overlapping.ActiveStartedAt != *instant(at(10, 5, 0)) {
-		t.Fatalf("overlapping activeStartedAt=%v, want %s", overlapping.ActiveStartedAt, *instant(at(10, 5, 0)))
+	if overlapping.ActiveStartedAt == nil || string(overlapping.ActiveStartedAt) != string(instant(at(10, 5, 0))) {
+		t.Fatalf("overlapping activeStartedAt=%s, want %s", overlapping.ActiveStartedAt, instant(at(10, 5, 0)))
 	}
 
 	// Waiting on approval from 10:07:00, observed at 10:15:00: paused at 120+120=240s.
 	vApproval := View{
 		ID:               "r",
 		State:            Folded,
-		AttemptStartedAt: *instant(at(10, 0, 0)),
+		AttemptStartedAt: instant(at(10, 0, 0)),
 		ApprovalRequired: true,
-		BuildVerdict:     &VerdictView{State: VerdictGreen, UpdatedAt: *instant(at(10, 7, 0))},
+		BuildVerdict:     &VerdictView{State: VerdictGreen, UpdatedAt: instant(at(10, 7, 0))},
 	}
 	waitingApproval := liveTiming(vApproval, timingFacts{
 		queued: map[string][]openSpan{"r": {closed(at(10, 2, 0), at(10, 5, 0))}},
@@ -219,7 +221,7 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 		t.Fatalf("approval wait elapsed=%v, want 240", waitingApproval.ElapsedSeconds)
 	}
 	if waitingApproval.ActiveStartedAt != nil {
-		t.Fatalf("approval wait activeStartedAt=%v, want nil", *waitingApproval.ActiveStartedAt)
+		t.Fatalf("approval wait activeStartedAt=%s, want nil", waitingApproval.ActiveStartedAt)
 	}
 
 	// Approved at 10:20:00, now RELEASED and deploying at 10:21:00: elapsed=240, activeStartedAt=10:20:00.
@@ -232,15 +234,15 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	if deploying.ElapsedSeconds == nil || *deploying.ElapsedSeconds != 240 {
 		t.Fatalf("deploying elapsed=%v, want 240", deploying.ElapsedSeconds)
 	}
-	if deploying.ActiveStartedAt == nil || *deploying.ActiveStartedAt != *instant(at(10, 20, 0)) {
-		t.Fatalf("deploying activeStartedAt=%v, want %s", deploying.ActiveStartedAt, *instant(at(10, 20, 0)))
+	if deploying.ActiveStartedAt == nil || string(deploying.ActiveStartedAt) != string(instant(at(10, 20, 0))) {
+		t.Fatalf("deploying activeStartedAt=%s, want %s", deploying.ActiveStartedAt, instant(at(10, 20, 0)))
 	}
 
 	// Deploy hold in RELEASED/DEPLOYING pauses the timer.
 	vHeld := vDeploying
 	vHeld.DeployHold = true
 	vHeld.DeployHoldAt = instant(at(10, 20, 30))
-	vHeld.Release = &ReleaseView{Stage: StageDeploying, UpdatedAt: *instant(at(10, 20, 30))}
+	vHeld.Release = &ReleaseView{Stage: StageDeploying, UpdatedAt: instant(at(10, 20, 30))}
 	held := liveTiming(vHeld, timingFacts{
 		queued: map[string][]openSpan{"r": {closed(at(10, 2, 0), at(10, 5, 0))}},
 	}, at(10, 25, 0))
@@ -248,11 +250,11 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 		t.Fatalf("deploy hold elapsed=%v, want 270", held.ElapsedSeconds)
 	}
 	if held.ActiveStartedAt != nil {
-		t.Fatalf("deploy hold activeStartedAt=%v, want nil", *held.ActiveStartedAt)
+		t.Fatalf("deploy hold activeStartedAt=%s, want nil", held.ActiveStartedAt)
 	}
 
 	// QUEUED behind another request: paused at 0s.
-	queuedReq := liveTiming(View{ID: "q", State: Queued, AttemptStartedAt: *instant(at(10, 0, 0))}, timingFacts{}, at(10, 10, 0))
+	queuedReq := liveTiming(View{ID: "q", State: Queued, AttemptStartedAt: instant(at(10, 0, 0))}, timingFacts{}, at(10, 10, 0))
 	if queuedReq.ElapsedSeconds == nil || *queuedReq.ElapsedSeconds != 0 || queuedReq.ActiveStartedAt != nil {
 		t.Fatalf("queued request timing=%+v", queuedReq)
 	}
@@ -269,8 +271,8 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	vPubFail := View{
 		ID:               "pf",
 		State:            Released,
-		AttemptStartedAt: *instant(at(10, 0, 0)),
-		Release:          &ReleaseView{Stage: StagePublishing, PublishState: ptr(PhaseFailed), UpdatedAt: *instant(at(10, 6, 0))},
+		AttemptStartedAt: instant(at(10, 0, 0)),
+		Release:          &ReleaseView{Stage: StagePublishing, PublishState: ptr(PhaseFailed), UpdatedAt: instant(at(10, 6, 0))},
 		Pipeline:         &PipelineView{Phases: []PhaseView{{Phase: PhasePublish, State: PipelineFailed, FinishedAt: instant(at(10, 4, 0))}}},
 	}
 	if got := secondsOf(t, releaseSeconds(vPubFail, timingFacts{})); got != 240 {
@@ -285,8 +287,8 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	vDepFail := View{
 		ID:               "df",
 		State:            Released,
-		AttemptStartedAt: *instant(at(10, 0, 0)),
-		Release:          &ReleaseView{Stage: StageDeploying, DeployState: ptr(PhaseFailed), UpdatedAt: *instant(at(10, 5, 0))},
+		AttemptStartedAt: instant(at(10, 0, 0)),
+		Release:          &ReleaseView{Stage: StageDeploying, DeployState: ptr(PhaseFailed), UpdatedAt: instant(at(10, 5, 0))},
 	}
 	if got := secondsOf(t, releaseSeconds(vDepFail, timingFacts{})); got != 300 {
 		t.Fatalf("deploy-failed releaseSeconds=%d, want 300", got)

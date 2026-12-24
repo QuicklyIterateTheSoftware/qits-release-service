@@ -13,6 +13,7 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -434,6 +435,9 @@ type BranchDeliveryChanged struct {
 	ChangedAt           string  `json:"changedAt"`
 	AddedBy             *string `json:"addedBy,omitempty"`
 }
+
+// Raw is t as Instant writes it, in JSON: the document's Instant.
+func Raw(t time.Time) json.RawMessage { return json.RawMessage(`"` + Instant(t) + `"`) }
 
 // Instant writes t as Java's Instant.toString does: UTC, and the fraction
 // in groups of three digits, none when it is zero.

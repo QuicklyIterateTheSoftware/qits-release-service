@@ -1,433 +1,457 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/calls"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
 
-// Handlers are the implemented routes, by pattern: those of qits-3375,
-// whose bodies and answers are the Java API's, and the standing checkout's
-// reads of qits-3376, which are new.
-func Handlers(s *requests.Service, c *checkout.Service, log *slog.Logger) map[string]http.Handler {
-	h := handlers{s, c, log}
-	m := map[string]http.Handler{
-		"POST " + request:                                                           h.serve(h.open),
-		"GET " + request:                                                            h.serve(h.list),
-		"GET " + request + "/{requestId}":                                           h.serve(h.get),
-		"POST " + request + "/{requestId}/sources":                                  h.serve(h.join),
-		"POST " + request + "/{requestId}/sources/priority":                         h.serve(h.priority),
-		"POST " + request + "/{requestId}/sources/move":                             h.serve(h.move),
-		"POST " + request + "/{requestId}/withdraw":                                 h.serve(h.withdraw),
-		"GET " + request + "/{requestId}/commits":                                   h.serve(h.commits),
-		"GET " + request + "/{requestId}/changes":                                   h.serve(h.changes),
-		"GET " + request + "/{requestId}/changes/diff":                              h.serve(h.diff),
-		"GET " + request + "/{requestId}/changes/submodule":                         h.serve(h.submodule),
-		"GET " + request + "/{requestId}/changes/submodule/diff":                    h.serve(h.submoduleDiff),
-		"GET " + request + "/{requestId}/checkout":                                  h.serve(h.checkout),
-		"GET " + request + "/{requestId}/steps":                                     h.serve(h.steps),
-		"GET " + request + "/{requestId}/pipelines":                                 h.serve(h.pipelines),
-		"GET " + request + "/{requestId}/builds":                                    h.serve(h.builds),
-		"GET " + request + "/{requestId}/steps/{stepRunId}/log":                     h.serve(h.stepLog),
-		"POST " + request + "/{requestId}/approve":                                  h.serve(h.decide(requests.DecisionApproved)),
-		"POST " + request + "/{requestId}/decline":                                  h.serve(h.decide(requests.DecisionDeclined)),
-		"GET " + request + "/{requestId}/approval-eligibility":                      h.serve(h.eligibility),
-		"GET " + request + "/{requestId}/approvals":                                 h.serve(h.approvals),
-		"POST " + request + "/{requestId}/pipeline/{phase}/rerun":                   h.serve(h.rerun),
-		"PUT " + request + "/{requestId}/deploy-hold":                               h.serve(h.deployHold),
-		"GET " + request + "/{requestId}/artifacts":                                 h.serve(h.artifacts),
-		"GET " + request + "/{requestId}/reports":                                   h.serve(h.reports),
-		"POST " + request + "/{requestId}/upstream-overrides":                       h.serve(h.override),
-		"GET " + request + "/{requestId}/automations":                               h.serve(h.automations),
-		"POST " + request + "/{requestId}/automations/{kind}/runs":                  h.serve(h.regenerate),
-		"POST " + request + "/{requestId}/automations/waivers":                      h.serve(h.waive),
-		"GET " + request + "/{requestId}/dependency-changes":                        h.serve(h.dependencyChanges),
-		"GET " + request + "/{requestId}/threads":                                   h.serve(h.threads),
-		"POST " + request + "/{requestId}/threads":                                  h.serve(h.startThread),
-		"POST " + request + "/{requestId}/threads/{threadId}/comments":              h.serve(h.reply),
-		"PATCH " + request + "/{requestId}/threads/{threadId}/comments/{commentId}": h.serve(h.editComment),
-		"PUT " + request + "/{requestId}/threads/{threadId}/resolved":               h.serve(h.resolved),
-		"GET " + Prefix + "/projects/{projectId}/release-requests":                  h.serve(h.projectList),
-		"GET " + Prefix + "/projects/{projectId}/release-requests/{ref}":            h.serve(h.projectGet),
-		"GET " + Prefix + "/projects/{projectId}/last-releases":                     h.serve(h.projectLastReleases),
-		"GET " + Prefix + "/projects/{projectId}/parity":                            h.serve(h.projectParity),
-		"GET " + Prefix + "/projects/{projectId}/flaky-tests":                       h.serve(h.projectFlakyTests),
-		"POST " + Prefix + "/projects/{projectId}/parity/tickets":                   h.serve(h.parityTicket),
-		"POST " + Prefix + "/projects/{projectId}/parity/ignores":                   h.serve(h.parityIgnore),
-		"GET " + Prefix + "/branch-deliveries":                                      h.serve(h.branchDeliveries),
-	}
-	h.stepRoutes(m)
-	h.moveRoutes(m)
-	return m
+// API is the operations of docs/openapi.yml: those of qits-3375, whose bodies
+// and answers are the Java API's, and the ones that came since.
+type API struct {
+	Requests *requests.Service
+	Checkout *checkout.Service
+	Keys     *signingkeys.Service
+	Log      *slog.Logger
 }
 
-type handlers struct {
-	s   *requests.Service
-	c   *checkout.Service
-	log *slog.Logger
+// one is the Java envelope of a request.
+func one(v requests.View) struct {
+	Request apigen.ReleaseRequestDto `json:"request"`
+} {
+	return struct {
+		Request apigen.ReleaseRequestDto `json:"request"`
+	}{v.ReleaseRequestDto}
 }
 
-// One answer each, in the Java envelopes.
-type (
-	one struct {
-		Request requests.View `json:"request"`
-	}
-	many struct {
-		Requests []requests.View `json:"requests"`
-	}
-	asked struct {
-		Request   requests.View      `json:"request"`
-		Placement requests.Placement `json:"placement"`
-	}
-)
-
-// branchBody is the body of open and join: the branch and an optional
-// priority. Priority's body names it too.
-type branchBody struct {
-	Branch   string `json:"branch"`
-	Priority string `json:"priority"`
-	// Changes, on open only: the dependency bump qits-maintenance asks for.
-	Changes json.RawMessage `json:"changes"`
+// many is the Java envelope of requests.
+func many(v []requests.View) struct {
+	Requests []apigen.ReleaseRequestDto `json:"requests"`
+} {
+	return struct {
+		Requests []apigen.ReleaseRequestDto `json:"requests"`
+	}{requests.Answers(v)}
 }
 
-type moveBody struct {
-	Branch string `json:"branch"`
-	Reason string `json:"reason"`
-}
-
-type withdrawBody struct {
-	Reason string `json:"reason"`
-}
-
-func (h handlers) open(r *http.Request) (int, any, error) {
-	var b branchBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+func (a API) createReleaseRequest(ctx context.Context, call apigen.CreateReleaseRequestCall) (none apigen.CreateReleaseRequestAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
 	}
+	var asked requests.Asked
+	// changes is the dependency bump qits-maintenance asks for.
 	if len(b.Changes) > 0 && string(b.Changes) != "null" {
-		a, err := h.s.AskBump(r.Context(), r.PathValue("repoId"), b.Branch, b.Priority, b.Changes, requests.CallerFrom(r.Context()))
-		return http.StatusOK, asked{a.Request, a.Placement}, err
+		asked, err = a.Requests.AskBump(ctx, call.RepoID(), b.Branch, b.Priority, b.Changes, requests.CallerFrom(ctx))
+	} else {
+		asked, err = a.Requests.Open(ctx, call.RepoID(), b.Branch, b.Priority, requests.CallerFrom(ctx))
 	}
-	a, err := h.s.Open(r.Context(), r.PathValue("repoId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
-	return http.StatusOK, asked{a.Request, a.Placement}, err
-}
-
-func (h handlers) join(r *http.Request) (int, any, error) {
-	var b branchBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
-	}
-	a, err := h.s.Join(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
-	return http.StatusOK, asked{a.Request, a.Placement}, err
-}
-
-func (h handlers) priority(r *http.Request) (int, any, error) {
-	var b branchBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
-	}
-	v, err := h.s.SetPriority(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Priority, requests.CallerFrom(r.Context()))
-	return http.StatusOK, one{v}, err
-}
-
-func (h handlers) move(r *http.Request) (int, any, error) {
-	var b moveBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
-	}
-	m, err := h.s.Move(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Branch, b.Reason, requests.CallerFrom(r.Context()))
-	return http.StatusOK, m, err
-}
-
-func (h handlers) withdraw(r *http.Request) (int, any, error) {
-	var b withdrawBody
-	if err := decode(r, &b, false); err != nil {
-		return 0, nil, err
-	}
-	v, err := h.s.Withdraw(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Reason, requests.CallerFrom(r.Context()))
-	return http.StatusOK, one{v}, err
-}
-
-func (h handlers) list(r *http.Request) (int, any, error) {
-	v, err := h.s.List(r.Context(), r.PathValue("repoId"), r.URL.Query().Get("state"))
-	return http.StatusOK, many{v}, err
-}
-
-func (h handlers) get(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return h.watched(r, v, err)
-}
-
-// watchedBody is GET on one request: Java's envelope, and beside it the
-// request's standing checkout (new), so one read follows the whole request.
-type watchedBody struct {
-	Request  requests.View  `json:"request"`
-	Checkout checkout.Watch `json:"checkout"`
-}
-
-// watched answers v with its standing checkout.
-func (h handlers) watched(r *http.Request, v requests.View, err error) (int, any, error) {
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	w, err := h.c.Watch(r.Context(), v.ID)
-	return http.StatusOK, watchedBody{v, w}, err
+	return apigen.CreateReleaseRequest200(apigen.Response21{Request: asked.Request.ReleaseRequestDto, Placement: asked.Placement}), nil
 }
 
-func (h handlers) commits(r *http.Request) (int, any, error) {
-	c, err := h.s.CommitsOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, c, err
-}
-
-func (h handlers) changes(r *http.Request) (int, any, error) {
-	c, err := h.s.ChangesOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, c, err
-}
-
-func (h handlers) diff(r *http.Request) (int, any, error) {
-	d, err := h.s.DiffOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.URL.Query().Get("path"))
-	return http.StatusOK, d, err
-}
-
-func (h handlers) submodule(r *http.Request) (int, any, error) {
-	q := r.URL.Query()
-	c, err := h.s.SubmoduleOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), q.Get("path"))
-	return http.StatusOK, c, err
-}
-
-func (h handlers) submoduleDiff(r *http.Request) (int, any, error) {
-	q := r.URL.Query()
-	d, err := h.s.SubmoduleDiffOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), q.Get("path"), q.Get("file"))
-	return http.StatusOK, d, err
-}
-
-// checkout answers the request's volume and worktrees, read with the
-// request's own caller rules.
-func (h handlers) checkout(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+func (a API) addReleaseRequestSource(ctx context.Context, call apigen.AddReleaseRequestSourceCall) (none apigen.AddReleaseRequestSourceAnswer, _ error) {
+	b, err := calls.Body(call.Body)
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	c, err := h.c.Read(r.Context(), v.ID)
-	return http.StatusOK, c, err
-}
-
-// steps answers the request's step runs, newest first.
-func (h handlers) steps(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+	v, err := a.Requests.Join(ctx, call.RepoID(), call.RequestID(), b.Branch, b.Priority, requests.CallerFrom(ctx))
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	steps, err := h.c.Steps(r.Context(), v.ID)
-	return http.StatusOK, stepsBody{steps}, err
+	return apigen.AddReleaseRequestSource200(apigen.Response25{Request: v.Request.ReleaseRequestDto, Placement: v.Placement}), nil
 }
 
-// pipelines answers the request's pipelines, newest first, each with its
-// jobs and their steps.
-func (h handlers) pipelines(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+func (a API) setReleaseSourcePriority(ctx context.Context, call apigen.SetReleaseSourcePriorityCall) (none apigen.SetReleaseSourcePriorityAnswer, _ error) {
+	b, err := calls.Body(call.Body)
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	p, err := h.c.Pipelines(r.Context(), v.ID)
-	return http.StatusOK, pipelinesBody{p}, err
+	v, err := a.Requests.SetPriority(ctx, call.RepoID(), call.RequestID(), b.Branch, b.Priority, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.SetReleaseSourcePriority200(one(v)), nil
 }
 
-// builds answers the request's history by fold, newest first: each fold's
-// verdict, release, phases and pipelines (qits-3929).
-func (h handlers) builds(r *http.Request) (int, any, error) {
-	b, err := requests.ReadBuilds(r.Context(), h.s, r.PathValue("repoId"), r.PathValue("requestId"), h.c.Pipelines,
-		func(p checkout.PipelineView) string { return p.FoldSha }, checkout.PipelineView.Attempts)
-	return http.StatusOK, b, err
+func (a API) moveReleaseRequestSource(ctx context.Context, call apigen.MoveReleaseRequestSourceCall) (none apigen.MoveReleaseRequestSourceAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.Move(ctx, call.RepoID(), call.RequestID(), b.Branch, b.Reason, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.MoveReleaseRequestSource200(apigen.MoveReleaseRequestSourceResponse{From: v.From.ReleaseRequestDto, To: v.To.ReleaseRequestDto}), nil
 }
 
-// decisionBody is the body of approve and decline (Java ApprovalDecisionRequest).
-type decisionBody struct {
-	MergedSha string  `json:"mergedSha"`
-	Note      *string `json:"note"`
-	// Kind (qits-4032): SHA (the default) or REQUEST; a decline takes SHA only.
-	Kind string `json:"kind"`
+func (a API) withdrawReleaseRequest(ctx context.Context, call apigen.WithdrawReleaseRequestCall) (none apigen.WithdrawReleaseRequestAnswer, _ error) {
+	b, err := calls.OptionalBody(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.Withdraw(ctx, call.RepoID(), call.RequestID(), b.Reason, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.WithdrawReleaseRequest200(one(v)), nil
 }
 
-// decide approves or declines the fold mergedSha names.
-func (h handlers) decide(decision string) func(*http.Request) (int, any, error) {
-	return func(r *http.Request) (int, any, error) {
-		var b decisionBody
-		if err := decode(r, &b, false); err != nil {
-			return 0, nil, err
+func (a API) listRepositoryReleaseRequests(ctx context.Context, call apigen.ListRepositoryReleaseRequestsCall) (none apigen.ListRepositoryReleaseRequestsAnswer, _ error) {
+	v, err := a.Requests.List(ctx, call.RepoID(), call.State())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListRepositoryReleaseRequests200(many(v)), nil
+}
+
+// getReleaseRequest answers Java's envelope, and beside it the request's standing
+// checkout (new), so one read follows the whole request.
+func (a API) getReleaseRequest(ctx context.Context, call apigen.GetReleaseRequestCall) (none apigen.GetReleaseRequestAnswer, _ error) {
+	v, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	w, err := a.Checkout.Watch(ctx, v.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequest200(apigen.Response19{Request: v.ReleaseRequestDto, Checkout: w}), nil
+}
+
+// getProjectReleaseRequest is getReleaseRequest by the project and a reference.
+func (a API) getProjectReleaseRequest(ctx context.Context, call apigen.GetProjectReleaseRequestCall) (none apigen.GetProjectReleaseRequestAnswer, _ error) {
+	v, err := a.Requests.GetInProject(ctx, call.ProjectID(), call.Ref())
+	if err != nil {
+		return none, err
+	}
+	w, err := a.Checkout.Watch(ctx, v.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetProjectReleaseRequest200(apigen.ProjectReleaseRequest{Request: v.ReleaseRequestDto, Checkout: w}), nil
+}
+
+func (a API) listReleaseRequestCommits(ctx context.Context, call apigen.ListReleaseRequestCommitsCall) (none apigen.ListReleaseRequestCommitsAnswer, _ error) {
+	v, err := a.Requests.CommitsOf(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestCommits200(v), nil
+}
+
+func (a API) listReleaseRequestChanges(ctx context.Context, call apigen.ListReleaseRequestChangesCall) (none apigen.ListReleaseRequestChangesAnswer, _ error) {
+	v, err := a.Requests.ChangesOf(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestChanges200(v), nil
+}
+
+func (a API) getReleaseRequestChangeDiff(ctx context.Context, call apigen.GetReleaseRequestChangeDiffCall) (none apigen.GetReleaseRequestChangeDiffAnswer, _ error) {
+	v, err := a.Requests.DiffOf(ctx, call.RepoID(), call.RequestID(), call.Path())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestChangeDiff200(v), nil
+}
+
+func (a API) getReleaseRequestSubmoduleChanges(ctx context.Context, call apigen.GetReleaseRequestSubmoduleChangesCall) (none apigen.GetReleaseRequestSubmoduleChangesAnswer, _ error) {
+	v, err := a.Requests.SubmoduleOf(ctx, call.RepoID(), call.RequestID(), call.Path())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestSubmoduleChanges200(v), nil
+}
+
+func (a API) getReleaseRequestSubmoduleChangeDiff(ctx context.Context, call apigen.GetReleaseRequestSubmoduleChangeDiffCall) (none apigen.GetReleaseRequestSubmoduleChangeDiffAnswer, _ error) {
+	v, err := a.Requests.SubmoduleDiffOf(ctx, call.RepoID(), call.RequestID(), call.Path(), call.File())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestSubmoduleChangeDiff200(v), nil
+}
+
+// getReleaseRequestCheckout answers the request's volume and worktrees, read with
+// the request's own caller rules.
+func (a API) getReleaseRequestCheckout(ctx context.Context, call apigen.GetReleaseRequestCheckoutCall) (none apigen.GetReleaseRequestCheckoutAnswer, _ error) {
+	r, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Checkout.Read(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestCheckout200(v), nil
+}
+
+// getReleaseRequestSteps answers the request's step runs, newest first.
+func (a API) getReleaseRequestSteps(ctx context.Context, call apigen.GetReleaseRequestStepsCall) (none apigen.GetReleaseRequestStepsAnswer, _ error) {
+	r, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Checkout.Steps(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestSteps200(apigen.ReleaseStepRunsDto{Steps: v}), nil
+}
+
+// getReleaseRequestPipelines answers the request's pipelines, newest first, each
+// with its jobs and their steps.
+func (a API) getReleaseRequestPipelines(ctx context.Context, call apigen.GetReleaseRequestPipelinesCall) (none apigen.GetReleaseRequestPipelinesAnswer, _ error) {
+	r, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	pipelines, err := a.Checkout.Pipelines(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	out := apigen.ReleaseCheckoutPipelinesDto{Pipelines: make([]apigen.ReleaseFoldPipelineDto, len(pipelines))}
+	for i, p := range pipelines {
+		out.Pipelines[i] = p.ReleaseFoldPipelineDto
+	}
+	return apigen.GetReleaseRequestPipelines200(out), nil
+}
+
+// getReleaseRequestBuilds answers the request's history by fold, newest first:
+// each fold's verdict, release, phases and pipelines (qits-3929).
+func (a API) getReleaseRequestBuilds(ctx context.Context, call apigen.GetReleaseRequestBuildsCall) (none apigen.GetReleaseRequestBuildsAnswer, _ error) {
+	v, err := a.Requests.Builds(ctx, call.RepoID(), call.RequestID(), func(ctx context.Context, requestID string) ([]requests.FoldPipeline, error) {
+		pipelines, err := a.Checkout.Pipelines(ctx, requestID)
+		out := make([]requests.FoldPipeline, len(pipelines))
+		for i, p := range pipelines {
+			out[i] = requests.FoldPipeline{Pipeline: p.ReleaseFoldPipelineDto, Attempts: p.Attempts()}
 		}
-		v, err := h.s.DecideKind(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), decision, b.Kind, b.MergedSha, b.Note,
-			requests.CallerFrom(r.Context()))
-		return http.StatusOK, one{v}, err
+		return out, err
+	})
+	if err != nil {
+		return none, err
 	}
+	return apigen.GetReleaseRequestBuilds200(v), nil
 }
 
-func (h handlers) eligibility(r *http.Request) (int, any, error) {
-	e, err := h.s.EligibilityOf(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
-	return http.StatusOK, struct {
-		Eligibility requests.Eligibility `json:"eligibility"`
-	}{e}, err
-}
-
-func (h handlers) approvals(r *http.Request) (int, any, error) {
-	a, err := h.s.Approvals(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, struct {
-		Approvals []requests.ApprovalView `json:"approvals"`
-	}{a}, err
-}
-
-type overrideBody struct {
-	UpstreamRequestID string  `json:"upstreamRequestId"`
-	Note              *string `json:"note"`
-}
-
-func (h handlers) override(r *http.Request) (int, any, error) {
-	var b overrideBody
-	if err := decode(r, &b, false); err != nil {
-		return 0, nil, err
+func (a API) approveReleaseRequest(ctx context.Context, call apigen.ApproveReleaseRequestCall) (none apigen.ApproveReleaseRequestAnswer, _ error) {
+	b, err := calls.MemberlessBody(call.Body)
+	if err != nil {
+		return none, err
 	}
-	v, err := h.s.Override(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.UpstreamRequestID, b.Note, requests.CallerFrom(r.Context()))
-	return http.StatusOK, one{v}, err
-}
-
-// automations lists the kinds of the request's fold (Java's maintenance
-// GET .../automations).
-func (h handlers) automations(r *http.Request) (int, any, error) {
-	v, err := h.s.AutomationList(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, v, err
-}
-
-// regenerate owes one kind a run again: 202 with the kind's row id.
-func (h handlers) regenerate(r *http.Request) (int, any, error) {
-	id, err := h.s.Regenerate(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("kind"), requests.CallerFrom(r.Context()))
-	return http.StatusAccepted, struct {
-		ID string `json:"id"`
-	}{id}, err
-}
-
-type waiverBody struct {
-	FoldSha string `json:"foldSha"`
-	Reason  string `json:"reason"`
-}
-
-func (h handlers) waive(r *http.Request) (int, any, error) {
-	var b waiverBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+	v, err := a.decide(ctx, call.RepoID(), call.RequestID(), requests.DecisionApproved, b.Kind, b.MergedSha, b.Note)
+	if err != nil {
+		return none, err
 	}
-	v, err := h.s.Waive(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.FoldSha, b.Reason, requests.CallerFrom(r.Context()))
-	return http.StatusOK, one{v}, err
+	return apigen.ApproveReleaseRequest200(one(v)), nil
 }
 
-func (h handlers) dependencyChanges(r *http.Request) (int, any, error) {
-	v, err := h.s.DependencyChanges(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, v, err
+func (a API) declineReleaseRequest(ctx context.Context, call apigen.DeclineReleaseRequestCall) (none apigen.DeclineReleaseRequestAnswer, _ error) {
+	b, err := calls.MemberlessBody(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.decide(ctx, call.RepoID(), call.RequestID(), requests.DecisionDeclined, b.Kind, b.MergedSha, b.Note)
+	if err != nil {
+		return none, err
+	}
+	return apigen.DeclineReleaseRequest200(one(v)), nil
 }
 
-// rerun runs a phase of the request's fold again (Java
+// decide approves or declines the fold mergedSha names. kind (qits-4032) is SHA
+// (the default) or REQUEST; a decline takes SHA only.
+func (a API) decide(ctx context.Context, repoID, ref, decision string, kind json.RawMessage, mergedSha string, note *string) (requests.View, error) {
+	k, err := calls.Member[string](kind, "decisionBody", "kind")
+	if err != nil {
+		return requests.View{}, err
+	}
+	return a.Requests.DecideKind(ctx, repoID, ref, decision, enum.Or(k), mergedSha, note, requests.CallerFrom(ctx))
+}
+
+func (a API) getReleaseRequestApprovalEligibility(ctx context.Context, call apigen.GetReleaseRequestApprovalEligibilityCall) (none apigen.GetReleaseRequestApprovalEligibilityAnswer, _ error) {
+	v, err := a.Requests.EligibilityOf(ctx, call.RepoID(), call.RequestID(), requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestApprovalEligibility200(apigen.Response24{Eligibility: v}), nil
+}
+
+func (a API) listReleaseRequestApprovals(ctx context.Context, call apigen.ListReleaseRequestApprovalsCall) (none apigen.ListReleaseRequestApprovalsAnswer, _ error) {
+	v, err := a.Requests.Approvals(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestApprovals200(apigen.Response23{Approvals: v}), nil
+}
+
+func (a API) overrideReleaseRequestUpstream(ctx context.Context, call apigen.OverrideReleaseRequestUpstreamCall) (none apigen.OverrideReleaseRequestUpstreamAnswer, _ error) {
+	b, err := calls.MemberlessBody(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.Override(ctx, call.RepoID(), call.RequestID(), b.UpstreamRequestID, b.Note, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.OverrideReleaseRequestUpstream200(one(v)), nil
+}
+
+// listReleaseRequestAutomations lists the kinds of the request's fold (Java's
+// maintenance GET .../automations).
+func (a API) listReleaseRequestAutomations(ctx context.Context, call apigen.ListReleaseRequestAutomationsCall) (none apigen.ListReleaseRequestAutomationsAnswer, _ error) {
+	v, err := a.Requests.AutomationList(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestAutomations200(v), nil
+}
+
+// rerunReleaseRequestAutomation owes one kind a run again: 202 with the kind's row id.
+func (a API) rerunReleaseRequestAutomation(ctx context.Context, call apigen.RerunReleaseRequestAutomationCall) (none apigen.RerunReleaseRequestAutomationAnswer, _ error) {
+	v, err := a.Requests.Regenerate(ctx, call.RepoID(), call.RequestID(), call.Kind(), requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.RerunReleaseRequestAutomation202(apigen.AutomationRun{ID: v}), nil
+}
+
+func (a API) waiveReleaseRequestAutomations(ctx context.Context, call apigen.WaiveReleaseRequestAutomationsCall) (none apigen.WaiveReleaseRequestAutomationsAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.Waive(ctx, call.RepoID(), call.RequestID(), b.FoldSha, b.Reason, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.WaiveReleaseRequestAutomations200(one(v)), nil
+}
+
+func (a API) listReleaseRequestDependencyChanges(ctx context.Context, call apigen.ListReleaseRequestDependencyChangesCall) (none apigen.ListReleaseRequestDependencyChangesAnswer, _ error) {
+	v, err := a.Requests.DependencyChanges(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestDependencyChanges200(v), nil
+}
+
+// rerunReleasePipelinePhase runs a phase of the request's fold again (Java
 // ReleaseRequests.java:3640-3725). QA asks the fold's failed automations
 // again and runs the fold's build again on its standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
 // re-arms a failed deployment verdict.
-func (h handlers) rerun(r *http.Request) (int, any, error) {
-	v, err := h.s.MayRerun(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
+func (a API) rerunReleasePipelinePhase(ctx context.Context, call apigen.RerunReleasePipelinePhaseCall) (none apigen.RerunReleasePipelinePhaseAnswer, _ error) {
+	v, err := a.Requests.MayRerun(ctx, call.RepoID(), call.RequestID(), requests.CallerFrom(ctx))
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
 	if v.State == requests.Queued || v.QueuedBehind != nil {
-		return 0, nil, &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is queued behind %s: nothing is folded for it yet, so nothing of it can be run again.", v.QualifiedID, text(v.QueuedBehindQualifiedID))}
+		return none, &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is queued behind %s: nothing is folded for it yet, so nothing of it can be run again.", v.QualifiedID, text(v.QueuedBehindQualifiedID))}
 	}
-	switch strings.ToUpper(strings.TrimSpace(r.PathValue("phase"))) {
+	switch strings.ToUpper(strings.TrimSpace(call.Phase())) {
 	case "QA":
 	case "PUBLISH":
-		v, err := h.s.RerunPublish(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
-		return http.StatusOK, one{v}, err
+		v, err := a.Requests.RerunPublish(ctx, call.RepoID(), v.ID, requests.CallerFrom(ctx))
+		if err != nil {
+			return none, err
+		}
+		return apigen.RerunReleasePipelinePhase200(one(v)), nil
 	case "DEPLOY":
-		v, err := h.s.RerunDeploy(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
-		return http.StatusOK, one{v}, err
+		v, err := a.Requests.RerunDeploy(ctx, call.RepoID(), v.ID, requests.CallerFrom(ctx))
+		if err != nil {
+			return none, err
+		}
+		return apigen.RerunReleasePipelinePhase200(one(v)), nil
 	default:
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("Unknown pipeline phase '%s': expected QA, PUBLISH or DEPLOY — the three phases of a release.", r.PathValue("phase"))}
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("Unknown pipeline phase '%s': expected QA, PUBLISH or DEPLOY — the three phases of a release.", call.Phase())}
 	}
 	// The fold's failed automations are asked again first (qits-4060): a
 	// kind that failed before any step ran (a refused bump) rejects the
 	// request with no build to run again, and is retried only here.
-	again, err := h.s.RerunAutomations(r.Context(), r.PathValue("repoId"), v.ID, requests.CallerFrom(r.Context()))
+	again, err := a.Requests.RerunAutomations(ctx, call.RepoID(), v.ID, requests.CallerFrom(ctx))
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
 	// A fold worktree that cannot move again now (not checked out, its
 	// build waiting on the automations gate) refuses the rerun only when no
 	// automation was asked again: that build starts once the gate passes.
-	if err := h.c.Rerun(r.Context(), v.ID); errors.Is(err, checkout.ErrNotRerunnable) && again == 0 {
-		return 0, nil, &requests.Problem{Status: http.StatusConflict, Message: "The build of " + v.QualifiedID + " cannot run again now: " + err.Error() + "."}
+	if err := a.Checkout.Rerun(ctx, v.ID); errors.Is(err, checkout.ErrNotRerunnable) && again == 0 {
+		return none, &requests.Problem{Status: http.StatusConflict, Message: "The build of " + v.QualifiedID + " cannot run again now: " + err.Error() + "."}
 	} else if err != nil && !errors.Is(err, checkout.ErrNotRerunnable) {
-		return 0, nil, err
+		return none, err
 	}
-	v, err = h.s.Get(r.Context(), r.PathValue("repoId"), v.ID)
-	return http.StatusOK, one{v}, err
+	v, err = a.Requests.Get(ctx, call.RepoID(), v.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.RerunReleasePipelinePhase200(one(v)), nil
 }
 
-// stepLog answers one page of a step run's log, redacted.
-func (h handlers) stepLog(r *http.Request) (int, any, error) {
-	v, err := h.s.Get(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
+// getReleaseRequestStepLog answers one page of a step run's log, redacted.
+func (a API) getReleaseRequestStepLog(ctx context.Context, call apigen.GetReleaseRequestStepLogCall) (none apigen.GetReleaseRequestStepLogAnswer, _ error) {
+	v, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	id, err := strconv.ParseInt(r.PathValue("stepRunId"), 10, 64)
+	id, err := call.StepRunID()
 	if err != nil {
-		return 0, nil, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", r.PathValue("stepRunId"), v.QualifiedID)
+		return none, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", calls.PathText(ctx, "stepRunId"), v.QualifiedID)
 	}
 	// after is the next of the page before, as that page answered it: a
 	// byte offset for a command's log, an RFC 3339 instant for a lease's
 	// own (qits-3990).
-	after := r.URL.Query().Get("after")
+	after := call.After()
 	if after != "" && !logCursor(after) {
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	}
-	wait, ok := logWait(r.URL.Query().Get("wait"))
+	wait, ok := logWait(calls.QueryText(ctx, "wait"))
 	if !ok {
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badWait}
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: badWait}
 	}
 	// With wait, an empty page of a live step is held until it writes
 	// lines, its container goes or the wait ends (qits-4008): a reader
 	// follows the log by asking again with each next.
 	until := time.Now().Add(wait)
-	p, err := h.c.StepLog(r.Context(), v.ID, id, after)
+	p, err := a.Checkout.StepLog(ctx, v.ID, id, after)
 	for emptyLive(p, err) && time.Now().Before(until) {
 		select {
-		case <-r.Context().Done():
-			return 0, nil, r.Context().Err()
+		case <-ctx.Done():
+			return none, ctx.Err()
 		case <-time.After(min(logWaitPoll, time.Until(until))):
 		}
-		p, err = h.c.StepLog(r.Context(), v.ID, id, after)
+		p, err = a.Checkout.StepLog(ctx, v.ID, id, after)
 	}
 	switch {
 	case errors.Is(err, checkout.ErrBadCursor):
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: badCursor}
 	case errors.Is(err, checkout.ErrNoStep):
-		return 0, nil, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", r.PathValue("stepRunId"), v.QualifiedID)
+		return none, requests.Missing(requests.NoSuchStepRun, "No step run %s in %s.", calls.PathText(ctx, "stepRunId"), v.QualifiedID)
 	case errors.Is(err, checkout.ErrNoLogYet):
 		// Waiting for its lease or its container: an empty page, no error.
-		return http.StatusOK, checkout.LogPage{StepRunID: id, Next: after, Source: "LEASE"}, nil
+		return apigen.GetReleaseRequestStepLog200(checkout.LogPage{StepRunID: id, Next: after, Source: apigen.ReleaseStepLogPageDtoSourceLease, Text: "", Truncated: false, Cut: false}), nil
 	case errors.Is(err, checkout.ErrLogWithheld):
-		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: logWithheld}
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: logWithheld}
 	case errors.Is(err, checkout.ErrLogLost):
-		return 0, nil, &requests.Problem{Status: http.StatusGone, Code: "LOG_GONE", Message: logLost}
+		return none, &requests.Problem{Status: http.StatusGone, Code: "LOG_GONE", Message: logLost}
 	case err != nil:
-		h.log.Warn("a step's log could not be read", "step", id, "error", err)
-		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: "The step's log cannot be read from qits-system now; ask again shortly."}
+		a.Log.Warn("a step's log could not be read", "step", id, "error", err)
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: "The step's log cannot be read from qits-system now; ask again shortly."}
 	}
-	return http.StatusOK, p, nil
+	return apigen.GetReleaseRequestStepLog200(p), nil
 }
 
 // badCursor refuses an after that is no cursor of the step's log.
@@ -470,7 +494,7 @@ func emptyLive(p checkout.LogPage, err error) bool {
 	if errors.Is(err, checkout.ErrNoLogYet) {
 		return true
 	}
-	return err == nil && p.Source == "LEASE" && p.Text == "" && !p.Truncated
+	return err == nil && p.Source == apigen.ReleaseStepLogPageDtoSourceLease && p.Text == "" && !p.Truncated
 }
 
 // logCursor says whether after has the form of a step log's cursor: a
@@ -493,48 +517,40 @@ func text(p *string) string {
 	return *p
 }
 
-type pipelinesBody struct {
-	Pipelines []checkout.PipelineView `json:"pipelines"`
-}
-
-type stepsBody struct {
-	Steps []checkout.StepView `json:"steps"`
-}
-
-func (h handlers) projectList(r *http.Request) (int, any, error) {
-	q := r.URL.Query()
-	l := requests.ProjectList{State: q.Get("state")}
+func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListProjectReleaseRequestsCall) (none apigen.ListProjectReleaseRequestsAnswer, _ error) {
+	l := requests.ProjectList{State: call.State(), Last: false, Repository: "", Limit: 0}
 	var err error
-	if l.Last, err = flag(r, "last"); err != nil {
-		return 0, nil, err
+	if l.Last, err = flag(ctx, "last"); err != nil {
+		return none, err
 	}
-	if raw := q.Get("limit"); raw != "" {
+	if raw := calls.QueryText(ctx, "limit"); raw != "" {
 		if l.Limit, err = strconv.Atoi(raw); err != nil || l.Limit < 1 {
-			return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a number from 1, not %q.", raw)}
+			return none, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a number from 1, not %q.", raw)}
 		}
 	}
-	if name := q.Get("repository"); name != "" {
-		if l.Repository, err = h.s.ResolveRepository(r.Context(), r.PathValue("projectId"), name); err != nil {
-			return 0, nil, err
+	if name := call.Repository(); name != "" {
+		if l.Repository, err = a.Requests.ResolveRepository(ctx, call.ProjectID(), name); err != nil {
+			return none, err
 		}
 	}
-	v, err := h.s.ListProject(r.Context(), r.PathValue("projectId"), l)
-	return http.StatusOK, many{v}, err
+	v, err := a.Requests.ListProject(ctx, call.ProjectID(), l)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListProjectReleaseRequests200(many(v)), nil
 }
 
-func (h handlers) projectLastReleases(r *http.Request) (int, any, error) {
-	v, err := h.s.LastReleases(r.Context(), r.PathValue("projectId"))
-	return http.StatusOK, many{v}, err
-}
-
-func (h handlers) projectGet(r *http.Request) (int, any, error) {
-	v, err := h.s.GetInProject(r.Context(), r.PathValue("projectId"), r.PathValue("ref"))
-	return h.watched(r, v, err)
+func (a API) listProjectLastReleases(ctx context.Context, call apigen.ListProjectLastReleasesCall) (none apigen.ListProjectLastReleasesAnswer, _ error) {
+	v, err := a.Requests.LastReleases(ctx, call.ProjectID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListProjectLastReleases200(many(v)), nil
 }
 
 // flag reads a query parameter that is true or false; left out it is false.
-func flag(r *http.Request, name string) (bool, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get(name))
+func flag(ctx context.Context, name string) (bool, error) {
+	raw := strings.TrimSpace(calls.QueryText(ctx, name))
 	if raw == "" {
 		return false, nil
 	}
@@ -545,243 +561,190 @@ func flag(r *http.Request, name string) (bool, error) {
 	return b, nil
 }
 
-// named puts the ids in the place of the names in the path, so that every
-// handler, and every check of who may do what, reads ids only.
-func (h handlers) named(r *http.Request) error {
-	ctx := r.Context()
-	if project := r.PathValue("projectId"); project == requests.AnyProject && r.PathValue("stepRunId") != "" {
-		// A step run's id is unique on the platform (qits-5074).
-		r.SetPathValue("projectId", "")
-	} else if project != "" {
-		id, err := h.s.ResolveProject(ctx, project)
-		if err != nil {
-			return err
-		}
-		r.SetPathValue("projectId", id)
-	}
-	if repository := r.PathValue("repoId"); repository != "" {
-		repoID, requestID, err := h.s.Resolve(ctx, requests.Named{Project: r.URL.Query().Get("project"), Repository: repository,
-			Request: r.PathValue("requestId"), Step: r.PathValue("stepRunId")})
-		if err != nil {
-			return err
-		}
-		r.SetPathValue("repoId", repoID)
-		r.SetPathValue("requestId", requestID)
-	}
-	return nil
-}
-
-// serve writes what fn answers: its body, or its refusal as a Problem.
-func (h handlers) serve(fn func(*http.Request) (int, any, error)) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var status int
-		var body any
-		err := h.named(r)
-		if err == nil {
-			status, body, err = fn(r)
-		}
-		if err == nil {
-			app.JSON(w, status, body)
-			return
-		}
-		var p *requests.Problem
-		switch {
-		case errors.As(err, &p):
-			app.JSON(w, p.Status, app.Problem{Message: p.Message, Code: p.Code, Error: p.ErrorCode})
-		case errors.Is(err, requests.ErrGithost):
-			h.log.Warn("the githost could not be read", "path", r.URL.Path, "error", err)
-			app.JSON(w, http.StatusServiceUnavailable, app.Problem{Message: "The githost could not be read; ask again shortly.", Code: "GITHOST_UNAVAILABLE"})
-		default:
-			level := slog.LevelError
-			if httpx.CallerGone(r, err) {
-				level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
-			}
-			h.log.Log(r.Context(), level, "a release request API failed", "path", r.URL.Path, "error", err)
-			app.JSON(w, http.StatusInternalServerError, app.Problem{Message: "The request failed; see the service's log."})
-		}
-	})
-}
-
-// decode reads a JSON body into v. A required body may not be empty.
-func decode(r *http.Request, v any, required bool) error {
-	err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
-	if errors.Is(err, io.EOF) && !required {
-		return nil
-	}
-	if err != nil {
-		return &requests.Problem{Status: http.StatusBadRequest, Message: "The body is not the JSON this API reads: " + err.Error()}
-	}
-	return nil
-}
-
-// holdBody is Java's DeployHoldRequest.
-type holdBody struct {
-	Hold   *bool  `json:"hold"`
-	Reason string `json:"reason"`
-}
-
-// deployHold sets or lifts the request's deploy hold (Java
+// setReleaseRequestDeployHold sets or lifts the request's deploy hold (Java
 // ReleaseRequests.setDeployHold).
-func (h handlers) deployHold(r *http.Request) (int, any, error) {
-	var b holdBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+func (a API) setReleaseRequestDeployHold(ctx context.Context, call apigen.SetReleaseRequestDeployHoldCall) (none apigen.SetReleaseRequestDeployHoldAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
 	}
-	v, err := h.s.SetDeployHold(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Hold, b.Reason, requests.CallerFrom(r.Context()))
-	return http.StatusOK, one{v}, err
+	v, err := a.Requests.SetDeployHold(ctx, call.RepoID(), call.RequestID(), b.Hold, b.Reason, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.SetReleaseRequestDeployHold200(apigen.SetReleaseRequestDeployHoldResponse(one(v))), nil
 }
 
-// artifacts answers what the request's release declares (Java
+// getReleaseRequestArtifacts answers what the request's release declares (Java
 // ReleaseArtifactsDto).
-func (h handlers) artifacts(r *http.Request) (int, any, error) {
-	v, err := h.s.Artifacts(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, v, err
+func (a API) getReleaseRequestArtifacts(ctx context.Context, call apigen.GetReleaseRequestArtifactsCall) (none apigen.GetReleaseRequestArtifactsAnswer, _ error) {
+	v, err := a.Requests.Artifacts(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestArtifacts200(v), nil
 }
 
-// reports answers the reports of the request's current fold (qits-3721).
-func (h handlers) reports(r *http.Request) (int, any, error) {
-	v, err := h.s.Reports(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"))
-	return http.StatusOK, v, err
+// getReleaseRequestReports answers the reports of the request's current fold (qits-3721).
+func (a API) getReleaseRequestReports(ctx context.Context, call apigen.GetReleaseRequestReportsCall) (none apigen.GetReleaseRequestReportsAnswer, _ error) {
+	v, err := a.Requests.Reports(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestReports200(v), nil
 }
 
-// projectFlakyTests answers the project's flaky tests, the newest failure
+// listProjectFlakyTests answers the project's flaky tests, the newest failure
 // first (qits-4741).
-func (h handlers) projectFlakyTests(r *http.Request) (int, any, error) {
-	v, err := h.s.ProjectFlakyTests(r.Context(), r.PathValue("projectId"))
-	return http.StatusOK, v, err
-}
-
-// projectParity answers each repository's pact parity at its newest
-// release (qits-3721).
-func (h handlers) projectParity(r *http.Request) (int, any, error) {
-	unmatched, err := flag(r, "unmatched")
+func (a API) listProjectFlakyTests(ctx context.Context, call apigen.ListProjectFlakyTestsCall) (none apigen.ListProjectFlakyTestsAnswer, _ error) {
+	v, err := a.Requests.ProjectFlakyTests(ctx, call.ProjectID())
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	v, err := h.s.ProjectParity(r.Context(), r.PathValue("projectId"), r.URL.Query().Get("repository"), unmatched)
-	return http.StatusOK, v, err
+	return apigen.ListProjectFlakyTests200(v), nil
 }
 
-// The parity view's actions (qits-3721).
-type (
-	parityTicketBody struct {
-		requests.ParityEntryRef
-		Kind string `json:"kind"`
-	}
-	parityIgnoreBody struct {
-		requests.ParityEntryRef
-		Reason string `json:"reason"`
-	}
-)
-
-// actionAnswer is 201 for an action this call did, 200 for one done before.
-func actionAnswer(a requests.ParityAction, err error) (int, any, error) {
-	if a.Created {
-		return http.StatusCreated, a, err
-	}
-	return http.StatusOK, a, err
-}
-
-// parityTicket files an add or remove ticket for an entry of the project's
-// parity.
-func (h handlers) parityTicket(r *http.Request) (int, any, error) {
-	if err := h.s.AdmitParity(r.Context(), r.PathValue("projectId"), requests.CallerFrom(r.Context())); err != nil {
-		return 0, nil, err
-	}
-	var b parityTicketBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
-	}
-	return actionAnswer(h.s.FileParityTicket(r.Context(), r.PathValue("projectId"), b.ParityEntryRef, b.Kind, requests.CallerFrom(r.Context())))
-}
-
-// parityIgnore commits an entry's exclusion and puts it on a request.
-func (h handlers) parityIgnore(r *http.Request) (int, any, error) {
-	if err := h.s.AdmitParity(r.Context(), r.PathValue("projectId"), requests.CallerFrom(r.Context())); err != nil {
-		return 0, nil, err
-	}
-	var b parityIgnoreBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
-	}
-	return actionAnswer(h.s.IgnoreParityEntry(r.Context(), r.PathValue("projectId"), b.ParityEntryRef, b.Reason, requests.CallerFrom(r.Context())))
-}
-
-// The review threads (qits-3639): new, no Java controller serves them.
-type (
-	threadBody struct {
-		Body   string                `json:"body"`
-		Anchor *requests.AnchorAsked `json:"anchor"`
-	}
-	commentBody struct {
-		Body string `json:"body"`
-	}
-	resolvedBody struct {
-		Resolved *bool `json:"resolved"`
-	}
-	threadsAnswer struct {
-		Threads []requests.ThreadView `json:"threads"`
-	}
-)
-
-// threads lists the threads, unread comments only unless includeRead=true,
-// and marks what it lists read for the caller.
-func (h handlers) threads(r *http.Request) (int, any, error) {
-	include, err := flag(r, "includeRead")
+// getProjectParity answers each repository's pact parity at its newest release
+// (qits-3721).
+func (a API) getProjectParity(ctx context.Context, call apigen.GetProjectParityCall) (none apigen.GetProjectParityAnswer, _ error) {
+	unmatched, err := flag(ctx, "unmatched")
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	t, err := h.s.Threads(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), include, requests.CallerFrom(r.Context()))
-	return http.StatusOK, threadsAnswer{t}, err
+	v, err := a.Requests.ProjectParity(ctx, call.ProjectID(), call.Repository(), unmatched)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetProjectParity200(v), nil
 }
 
-func (h handlers) startThread(r *http.Request) (int, any, error) {
-	var b threadBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+// fileParityTicket files an add or remove ticket for an entry of the project's
+// parity (qits-3721).
+func (a API) fileParityTicket(ctx context.Context, call apigen.FileParityTicketCall) (none apigen.FileParityTicketAnswer, _ error) {
+	if err := a.Requests.AdmitParity(ctx, call.ProjectID(), requests.CallerFrom(ctx)); err != nil {
+		return none, err
 	}
-	t, err := h.s.StartThread(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), b.Body, b.Anchor, requests.CallerFrom(r.Context()))
-	return http.StatusCreated, t, err
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	kind, err := calls.Member[string](b.Kind, "parityTicketBody", "kind")
+	if err != nil {
+		return none, err
+	}
+	entry := requests.ParityEntryRef{Provider: b.Provider, OperationID: b.OperationID, MadeBy: b.MadeBy}
+	v, err := a.Requests.FileParityTicket(ctx, call.ProjectID(), entry, enum.Or(kind), requests.CallerFrom(ctx))
+	switch {
+	case err != nil:
+		return none, err
+	case v.Created: // by this call; 200 is one done before
+		return apigen.FileParityTicket201(v.ParityActionDto), nil
+	}
+	return apigen.FileParityTicket200(v.ParityActionDto), nil
 }
 
-func (h handlers) reply(r *http.Request) (int, any, error) {
-	var b commentBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+// ignoreParityEntry commits an entry's exclusion and puts it on a request.
+func (a API) ignoreParityEntry(ctx context.Context, call apigen.IgnoreParityEntryCall) (none apigen.IgnoreParityEntryAnswer, _ error) {
+	if err := a.Requests.AdmitParity(ctx, call.ProjectID(), requests.CallerFrom(ctx)); err != nil {
+		return none, err
 	}
-	c, err := h.s.Reply(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), b.Body, requests.CallerFrom(r.Context()))
-	return http.StatusCreated, c, err
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	entry := requests.ParityEntryRef{Provider: b.Provider, OperationID: b.OperationID, MadeBy: b.MadeBy}
+	v, err := a.Requests.IgnoreParityEntry(ctx, call.ProjectID(), entry, b.Reason, requests.CallerFrom(ctx))
+	switch {
+	case err != nil:
+		return none, err
+	case v.Created: // by this call; 200 is one done before
+		return apigen.IgnoreParityEntry201(v.ParityActionDto), nil
+	}
+	return apigen.IgnoreParityEntry200(v.ParityActionDto), nil
 }
 
-func (h handlers) editComment(r *http.Request) (int, any, error) {
-	var b commentBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+// listReleaseRequestThreads lists the threads, unread comments only unless
+// includeRead=true, and marks what it lists read for the caller. The review threads
+// (qits-3639) are new: no Java controller serves them.
+func (a API) listReleaseRequestThreads(ctx context.Context, call apigen.ListReleaseRequestThreadsCall) (none apigen.ListReleaseRequestThreadsAnswer, _ error) {
+	include, err := flag(ctx, "includeRead")
+	if err != nil {
+		return none, err
 	}
-	c, err := h.s.EditComment(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), r.PathValue("commentId"),
-		b.Body, requests.CallerFrom(r.Context()))
-	return http.StatusOK, c, err
+	v, err := a.Requests.Threads(ctx, call.RepoID(), call.RequestID(), include, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestThreads200(apigen.ReleaseThreadsDto{Threads: v}), nil
 }
 
-func (h handlers) resolved(r *http.Request) (int, any, error) {
-	var b resolvedBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+func (a API) startReleaseRequestThread(ctx context.Context, call apigen.StartReleaseRequestThreadCall) (none apigen.StartReleaseRequestThreadAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
 	}
-	t, err := h.s.SetResolved(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), r.PathValue("threadId"), b.Resolved,
-		requests.CallerFrom(r.Context()))
-	return http.StatusOK, t, err
+	var anchor *requests.AnchorAsked
+	if b.Anchor != nil {
+		anchor = &requests.AnchorAsked{Path: b.Anchor.Path, LineStart: int(b.Anchor.LineStart), LineEnd: int(enum.Or(b.Anchor.LineEnd))}
+	}
+	v, err := a.Requests.StartThread(ctx, call.RepoID(), call.RequestID(), b.Body, anchor, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.StartReleaseRequestThread201(v), nil
 }
 
-func (h handlers) branchDeliveries(r *http.Request) (int, any, error) {
-	q := r.URL.Query()
-	project := q.Get("project")
+func (a API) addReleaseRequestThreadComment(ctx context.Context, call apigen.AddReleaseRequestThreadCommentCall) (none apigen.AddReleaseRequestThreadCommentAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.Reply(ctx, call.RepoID(), call.RequestID(), call.ThreadID(), b.Body, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.AddReleaseRequestThreadComment201(v), nil
+}
+
+func (a API) editReleaseRequestThreadComment(ctx context.Context, call apigen.EditReleaseRequestThreadCommentCall) (none apigen.EditReleaseRequestThreadCommentAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.EditComment(ctx, call.RepoID(), call.RequestID(), call.ThreadID(), call.CommentID(), b.Body, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.EditReleaseRequestThreadComment200(v), nil
+}
+
+func (a API) setReleaseRequestThreadResolved(ctx context.Context, call apigen.SetReleaseRequestThreadResolvedCall) (none apigen.SetReleaseRequestThreadResolvedAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
+	}
+	resolved, err := calls.Member[bool](b.Resolved, "resolvedBody", "resolved")
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.SetResolved(ctx, call.RepoID(), call.RequestID(), call.ThreadID(), resolved, requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.SetReleaseRequestThreadResolved200(v), nil
+}
+
+func (a API) getBranchDeliveries(ctx context.Context, call apigen.GetBranchDeliveriesCall) (none apigen.GetBranchDeliveriesAnswer, _ error) {
+	project := call.Project()
 	if project != "" {
 		var err error
-		if project, err = h.s.ResolveProject(r.Context(), project); err != nil {
-			return 0, nil, err
+		if project, err = a.Requests.ResolveProject(ctx, project); err != nil {
+			return none, err
 		}
 	}
-	v, err := h.s.BranchDeliveries(r.Context(), q.Get("branch"), q.Get("repository"), project)
-	return http.StatusOK, v, err
+	v, err := a.Requests.BranchDeliveries(ctx, call.Branch(), call.Repository(), project)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetBranchDeliveries200(v), nil
 }

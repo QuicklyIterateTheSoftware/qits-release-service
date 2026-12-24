@@ -10,102 +10,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
-	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// View is one request as the API answers it: the Java ReleaseRequestDto's
-// names for what this model has. The gate, approval, automation and release
-// fields come with their features.
+// View is one request: what the API answers of it, and what this service
+// keeps to itself.
 type View struct {
-	ID          string `json:"id"`
-	QualifiedID string `json:"qualifiedId"`
+	apigen.ReleaseRequestDto
 	// ProjectID is for this service only: the answer names the project by its
 	// slug.
-	ProjectID               string        `json:"-"`
-	ProjectSlug             *string       `json:"projectSlug"`
-	RepoID                  string        `json:"repoId"`
-	RepoName                *string       `json:"repoName"`
-	BackingBranch           string        `json:"backingBranch"`
-	Sources                 []SourceView  `json:"sources"`
-	Priority                string        `json:"priority"`
-	MergedSha               *string       `json:"mergedSha"`
-	State                   string        `json:"state"`
-	Detail                  *string       `json:"detail"`
-	Conflict                *conflictView `json:"conflict"`
-	QueuedBehind            *string       `json:"queuedBehind"`
-	QueuedBehindQualifiedID *string       `json:"queuedBehindQualifiedId"`
-	QueuedNext              *string       `json:"queuedNext"`
-	QueuedNextQualifiedID   *string       `json:"queuedNextQualifiedId"`
-	SupersededBy            *string       `json:"supersededBy,omitempty"`
-	SupersededByQualifiedID *string       `json:"supersededByQualifiedId,omitempty"`
-	FeatureFreeze           FreezeView    `json:"featureFreeze"`
-	Participants            []string      `json:"participants"`
-	SourceMoves             []MoveView    `json:"sourceMoves"`
-	CreatedAt               string        `json:"createdAt"`
-	UpdatedAt               string        `json:"updatedAt"`
-	AttemptStartedAt        string        `json:"attemptStartedAt"`
-	AttemptFinishedAt       *string       `json:"attemptFinishedAt"`
-	// ReleaseSeconds is the release time of the latest attempt in seconds
-	// (qits-3996, releaseTiming): from its latest trigger (a fold that
-	// landed, a rerun, a retry) until main took the release, or until the
-	// attempt ended; queue waits and approval waits left out. Null while the
-	// attempt runs.
-	ReleaseSeconds *int64 `json:"releaseSeconds"`
-	// P95ReleaseSeconds is the repository's historical p95 release duration
-	// in whole seconds (qits-4160), computed from up to the newest 25
-	// finalized releases using the same non-wait attempt timing. Null when
-	// the repository has no completed releases.
-	P95ReleaseSeconds *int64 `json:"p95ReleaseSeconds"`
-	// Timing is the live timing of an in-progress attempt for client-side
-	// duration calculation without re-fetching (qits-4160): accumulated
-	// active work seconds so far (excluding queue and approval waits), the
-	// start of the current active work segment (null when ended or paused),
-	// and per-step elapsed durations.
-	Timing TimingView `json:"timing"`
-
-	// The fold's gates and approval (qits-3377), the Java DTO's names.
-	QualityGates         []QualityGateView `json:"qualityGates"`
-	BuildVerdict         *VerdictView      `json:"buildVerdict"`
-	ApprovalRequired     bool              `json:"approvalRequired"`
-	ApprovalState        *string           `json:"approvalState"`
-	ApprovedBy           *string           `json:"approvedBy"`
-	ApprovedAt           *string           `json:"approvedAt"`
-	ApprovalNote         *string           `json:"approvalNote"`
-	ApprovalRequirements []RequirementView `json:"approvalRequirements"`
-
-	// The release (qits-3379), the Java DTO's names: the version once
-	// tagged, the tagged commit, when main took it, whether a failed
-	// release is tried again, and the deploy hold.
-	Version          *string `json:"version"`
-	ReleasedSha      *string `json:"releasedSha"`
-	MergedToMainAt   *string `json:"mergedToMainAt"`
-	Retryable        bool    `json:"retryable"`
-	DeployHold       bool    `json:"deployHold"`
-	DeployHoldBy     *string `json:"deployHoldBy"`
-	DeployHoldAt     *string `json:"deployHoldAt"`
-	DeployHoldReason *string `json:"deployHoldReason"`
-	// Release is the release of the request's current fold (new): its
-	// mode, stage and plan, null until that fold has one (an earlier
-	// fold's release is in GET …/builds). A shadow release shows here what
-	// it would have done.
-	Release *ReleaseView `json:"release"`
-	// Pipeline is the phases of the request's current fold (QA, PUBLISH,
-	// and DEPLOY when the release deploys) and the gates between them
-	// (Java ReleasePipelineDto).
-	Pipeline *PipelineView `json:"pipeline"`
-	// Queue is where the request stands in the order the platform runs
-	// work (qits-3953); the lists answer in that order.
-	Queue queue.Place `json:"queue"`
-	// Placement is where an open request runs and what it does there: its
-	// node, its container and the step it runs now or what it waits for
-	// (qits-3961); every field null once it ended.
-	Placement queue.Placement `json:"placement"`
-	// Now is Placement in one line, else the queue's reason; null once it ended.
-	Now *string `json:"now"`
-
+	ProjectID string
 	// created and updated order the lists.
 	created, updated time.Time
 	// rank is the request's place among those with live steps; live says
@@ -114,28 +32,17 @@ type View struct {
 	live bool
 }
 
-// ReleaseView is one release of a fold (release_release).
-type ReleaseView struct {
-	FoldSha       string          `json:"foldSha"`
-	Mode          string          `json:"mode"`
-	Stage         string          `json:"stage"`
-	Version       string          `json:"version"`
-	GoVersion     *string         `json:"goVersion"`
-	Tag           string          `json:"tag"`
-	Plan          json.RawMessage `json:"plan"`
-	Attempts      int32           `json:"attempts"`
-	ReleaseSha    *string         `json:"releaseSha"`
-	TaggedAt      *string         `json:"taggedAt"`
-	PublishState  *string         `json:"publishState"`
-	PublishDetail *string         `json:"publishDetail"`
-	DeployState   *string         `json:"deployState"`
-	DeployDetail  *string         `json:"deployDetail"`
-	MergedSha     *string         `json:"mergedSha"`
-	MergedAt      *string         `json:"mergedAt"`
-	Detail        *string         `json:"detail"`
-	CreatedAt     string          `json:"createdAt"`
-	UpdatedAt     string          `json:"updatedAt"`
+// Answers are views as the API answers them.
+func Answers(views []View) []apigen.ReleaseRequestDto {
+	out := make([]apigen.ReleaseRequestDto, len(views))
+	for i, v := range views {
+		out[i] = v.ReleaseRequestDto
+	}
+	return out
 }
+
+// ReleaseView is one release of a fold (release_release).
+type ReleaseView = apigen.ReleaseDto
 
 // releaseView adds the request's release fields and the release of its
 // current fold, returning the release row (or nil when the fold has none
@@ -178,120 +85,46 @@ func releaseViewOf(rel store.ReleaseRelease) *ReleaseView {
 		Tag: rel.Tag, Plan: json.RawMessage(rel.Plan), Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: instantOf(rel.TaggedAt),
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
 		MergedSha: rel.MergedSha, MergedAt: instantOf(rel.MergedAt), Detail: rel.Detail,
-		CreatedAt: events.Instant(rel.CreatedAt), UpdatedAt: events.Instant(rel.UpdatedAt)}
+		CreatedAt: events.Raw(rel.CreatedAt), UpdatedAt: events.Raw(rel.UpdatedAt)}
 }
 
-func instantOf(t *time.Time) *string {
+// instantOf is *t as the document's Instant; null for nil.
+func instantOf(t *time.Time) apigen.Instant {
 	if t == nil {
 		return nil
 	}
-	return ptr(events.Instant(*t))
+	return events.Raw(*t)
 }
 
 // QualityGateView is one gate of the fold (Java ReleaseQualityGateDto).
 // The build's steps are the standing checkout's: GET …/steps reads them.
-type QualityGateView struct {
-	Kind     string   `json:"kind"`
-	Label    string   `json:"label"`
-	Position string   `json:"position"`
-	State    string   `json:"state"`
-	Detail   *string  `json:"detail"`
-	Checks   []string `json:"checks"`
-	RunID    *string  `json:"runId"`
-	Link     *string  `json:"link"`
-	// Failures are what failed in the step that turned a BUILD gate red,
-	// read from its log: the failing tests or the compiler errors
-	// (qits-4026). Empty for every other gate, and when the log names none.
-	Failures failures.List `json:"failures"`
-}
+type QualityGateView = apigen.ReleaseQualityGateDto
 
 // VerdictView is the build verdict of the fold (new; Java reads qits-ci's).
-type VerdictView struct {
-	Sha       string  `json:"sha"`
-	State     string  `json:"state"`
-	Reason    *string `json:"reason"`
-	StepRunID *int64  `json:"stepRunId"`
-	Detail    *string `json:"detail"`
-	// Failures are what failed in the step StepRunID names, when the
-	// verdict is RED (qits-4026).
-	Failures  failures.List `json:"failures"`
-	UpdatedAt string        `json:"updatedAt"`
-}
+type VerdictView = apigen.ReleaseBuildVerdictDto
 
 // RequirementView is one approval requirement of the fold (Java
 // ApprovalRequirementDto).
-type RequirementView struct {
-	ID              string         `json:"id"`
-	Reason          string         `json:"reason"`
-	Admits          []string       `json:"admits"`
-	ExcludesAuthors bool           `json:"excludesAuthors"`
-	Detail          []string       `json:"detail"`
-	Satisfied       bool           `json:"satisfied"`
-	SatisfiedBy     *SatisfiedView `json:"satisfiedBy"`
-}
+type RequirementView = apigen.ApprovalRequirementDto
 
 // SatisfiedView is the approval that satisfied a requirement.
-type SatisfiedView struct {
-	Approver string   `json:"approver"`
-	Roles    []string `json:"roles"`
-	At       string   `json:"at"`
-	// Kind and MergedSha (qits-4032) are the approval's kind and the fold
-	// it was given at: a REQUEST approval carried from an earlier fold names
-	// that fold, not the current one.
-	Kind      string `json:"kind"`
-	MergedSha string `json:"mergedSha"`
-}
+type SatisfiedView = apigen.SatisfiedBy
 
 // SourceView is one source: either a named branch or an implicit
 // RELEASED_TAG for an unfinalized release of the repository.
-type SourceView struct {
-	Kind         string  `json:"kind"`
-	Name         string  `json:"name"`
-	Ref          string  `json:"ref"`
-	Implicit     bool    `json:"implicit"`
-	Priority     string  `json:"priority"`
-	AddedBy      *string `json:"addedBy"`
-	Feature      bool    `json:"feature"`
-	ExplicitJoin bool    `json:"explicitJoin"`
-	// HeadSha is the branch's commit in the last fold that used it.
-	HeadSha *string `json:"headSha"`
-}
+type SourceView = apigen.ReleaseRequestSourceDto
 
 // FreezeView is the feature freeze of the request's repository.
-type FreezeView struct {
-	Features  int    `json:"features"`
-	Threshold int    `json:"threshold"`
-	Frozen    bool   `json:"frozen"`
-	Source    string `json:"source"`
-}
+type FreezeView = apigen.FeatureFreezeDto
 
 // MoveView is one source moved into or out of the request.
-type MoveView struct {
-	Branch          string  `json:"branch"`
-	FromQualifiedID string  `json:"fromQualifiedId"`
-	ToQualifiedID   string  `json:"toQualifiedId"`
-	MovedBy         *string `json:"movedBy"`
-	Reason          string  `json:"reason"`
-	MovedAt         string  `json:"movedAt"`
-}
+type MoveView = apigen.ReleaseRequestSourceMoveDto
 
 // conflictView is the githost's merge-conflict answer, as the Java
 // MergeConflictDto names it.
-type conflictView struct {
-	Target    string           `json:"target"`
-	Conflicts []conflictedPath `json:"conflicts"`
-}
+type conflictView = apigen.MergeConflictDto
 
-type conflictedPath struct {
-	Path    string  `json:"path"`
-	Head    string  `json:"head"`
-	HeadSha string  `json:"headSha"`
-	Reason  string  `json:"reason"`
-	Kind    string  `json:"kind"`
-	Base    *string `json:"base"`
-	Ours    *string `json:"ours"`
-	Theirs  *string `json:"theirs"`
-}
+type conflictedPath = apigen.ConflictedPath
 
 // Get reads one request of the repository by its id or qualified id.
 func (s *Service) Get(ctx context.Context, repoID, ref string) (View, error) {
@@ -584,8 +417,8 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			BackingBranch: r.FoldBranch, MergedSha: r.MergedSha, State: r.State, Detail: r.Detail,
 			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]), SourceMoves: []MoveView{},
-			CreatedAt: events.Instant(r.CreatedAt), UpdatedAt: events.Instant(r.UpdatedAt),
-			AttemptStartedAt: events.Instant(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
+			CreatedAt: events.Raw(r.CreatedAt), UpdatedAt: events.Raw(r.UpdatedAt),
+			AttemptStartedAt: events.Raw(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
 		}
 		if r.QueuedBehind != nil {
 			if name, ok := qualified[*r.QueuedBehind]; ok {
@@ -593,9 +426,9 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		if r.SupersededBy != nil {
-			v.SupersededBy = r.SupersededBy
+			v.SupersededBy = enum.Or(r.SupersededBy)
 			if name, ok := qualified[*r.SupersededBy]; ok {
-				v.SupersededByQualifiedID = &name
+				v.SupersededByQualifiedID = name
 			}
 		}
 		if n, ok := nextOf[r.ID]; ok {
@@ -615,6 +448,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			v.Sources = append(v.Sources, SourceView{
 				Kind: "BRANCH", Name: src.Branch, Ref: "refs/heads/" + src.Branch, Priority: src.Priority,
 				AddedBy: src.AddedBy, Feature: src.Feature, ExplicitJoin: src.ExplicitJoin, HeadSha: src.HeadSha,
+				Implicit: false,
 			})
 			if src.Feature {
 				features++
@@ -629,6 +463,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 					v.Sources = append(v.Sources, SourceView{
 						Kind: "RELEASED_TAG", Name: t.Tag, Ref: "refs/tags/" + t.Tag,
 						Implicit: true, Priority: DefaultPriority, HeadSha: t.ReleaseSha,
+						AddedBy: nil, Feature: false, ExplicitJoin: false,
 					})
 				}
 			}
@@ -639,14 +474,14 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			f = Freeze{DefaultFreeze, FromPlatform}
 		}
 		v.FeatureFreeze = FreezeView{
-			Features: features, Threshold: f.Threshold, Source: f.Source,
+			Features: int32(features), Threshold: int32(f.Threshold), Source: f.Source,
 			Frozen: r.QueuedBehind == nil && isOpen(r) && r.State != Queued && f.freezes(features),
 		}
 		for _, m := range moves {
 			if m.FromRequest == r.ID || m.ToRequest == r.ID {
 				v.SourceMoves = append(v.SourceMoves, MoveView{
 					Branch: m.Branch, FromQualifiedID: m.FromQualifiedID, ToQualifiedID: m.ToQualifiedID,
-					MovedBy: m.MovedBy, Reason: m.Reason, MovedAt: events.Instant(m.MovedAt),
+					MovedBy: m.MovedBy, Reason: m.Reason, MovedAt: events.Raw(m.MovedAt),
 				})
 			}
 		}
@@ -673,7 +508,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		v.Queue, v.created, v.updated = placeOf(v, rf, sum, live), r.CreatedAt, r.UpdatedAt
 		v.rank, v.live = sum.Rank, live && sum.Group == v.Queue.Group && v.Queue.Group != queue.Finished
 		v.Placement = placementOf(v, rf, sum, live)
-		if v.Now = v.Placement.Now(); v.Now == nil {
+		if v.Now = queue.Now(v.Placement); v.Now == nil {
 			v.Now = v.Queue.Reason
 		}
 		out = append(out, v)

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -17,46 +18,7 @@ import (
 // information: it never gates the request.
 
 // ReportsView is a request's reports at its current fold.
-type ReportsView struct {
-	// Sha is the fold commit the reports are of; null before a fold.
-	Sha *string `json:"sha"`
-	// Parity is the fold's pact parity report, null when its check printed
-	// none (the repository declares no contracts.mirror, or the check did
-	// not run at this fold yet).
-	Parity *ParityView `json:"parity"`
-}
-
-// ParityView is one parity report with what it changes against main.
-type ParityView struct {
-	parity.Report
-	Unmatched int `json:"unmatched"`
-	Ignored   int `json:"ignored"`
-	// Main is the report of the release the delta is against: the
-	// repository's newest release for an open request, and for one that
-	// released, the newest release before its own (the one its fold was
-	// built on), so its history stays true. Null when no such release has
-	// one, and then Added and Closed are empty.
-	Main *ParityBaseline `json:"main"`
-	// Added are the entries unmatched here and not unmatched at main.
-	Added []parity.Entry `json:"added"`
-	// Closed are the entries unmatched at main and not unmatched here.
-	Closed []ClosedEntry `json:"closed"`
-}
-
-// ParityBaseline names the release a delta is against.
-type ParityBaseline struct {
-	Version   string `json:"version"`
-	Sha       string `json:"sha"`
-	Unmatched int    `json:"unmatched"`
-}
-
-// ClosedEntry is an entry of main's report that this fold closes, and how.
-type ClosedEntry struct {
-	parity.Entry
-	// Now is "matched" (the other side makes it now, or this side no
-	// longer does) or "ignored" (it is excluded now).
-	Now string `json:"now"`
-}
+type ReportsView = apigen.ReleaseRequestReportsDto
 
 // Reports answers the reports of the request's current fold.
 func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView, error) {
@@ -65,7 +27,7 @@ func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView,
 	if err != nil {
 		return ReportsView{}, err
 	}
-	out := ReportsView{Sha: r.MergedSha}
+	out := ReportsView{Sha: r.MergedSha, Parity: nil}
 	if r.MergedSha == nil {
 		return out, nil
 	}
@@ -80,7 +42,12 @@ func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView,
 	if err := json.Unmarshal(row.Payload, &report); err != nil {
 		return out, err
 	}
-	view := ParityView{Report: report, Added: []parity.Entry{}, Closed: []ClosedEntry{}}
+	view := apigen.ParityReportDto{Repository: report.Repository, Counterpart: report.Counterpart, CounterpartAt: report.CounterpartAt,
+		Entries: []apigen.ParityEntryDto{}, Failures: report.Failures, Added: []apigen.ParityEntryDto{}, Closed: []apigen.ParityClosedEntryDto{},
+		Unmatched: 0, Ignored: 0, Main: nil}
+	for _, e := range report.Entries {
+		view.Entries = append(view.Entries, parityEntryDto(e))
+	}
 	view.Unmatched, view.Ignored = parityCounts(report)
 	main, err := q.GetReleasedReport(ctx, store.GetReleasedReportParams{RepoID: r.RepoID, Kind: parity.ReportKind, NotRequest: r.ID})
 	switch {
@@ -93,7 +60,7 @@ func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView,
 			return out, err
 		}
 		n, _ := parityCounts(base)
-		view.Main = &ParityBaseline{Version: main.Version, Sha: main.Sha, Unmatched: n}
+		view.Main = &apigen.ParityBaselineDto{Version: main.Version, Sha: main.Sha, Unmatched: n}
 		view.Added, view.Closed = delta(base, report)
 	}
 	out.Parity = &view
@@ -101,7 +68,7 @@ func (s *Service) Reports(ctx context.Context, repoID, ref string) (ReportsView,
 }
 
 // parityCounts are a report's unmatched and ignored entries.
-func parityCounts(r parity.Report) (unmatched, ignored int) {
+func parityCounts(r parity.Report) (unmatched, ignored int32) {
 	for _, e := range r.Entries {
 		if e.Status == parity.Unmatched {
 			unmatched++
@@ -114,8 +81,8 @@ func parityCounts(r parity.Report) (unmatched, ignored int) {
 
 // delta is what now adds to base's unmatched entries, and which of them it
 // closes, each in now's and base's order.
-func delta(base, now parity.Report) (added []parity.Entry, closed []ClosedEntry) {
-	added, closed = []parity.Entry{}, []ClosedEntry{}
+func delta(base, now parity.Report) (added []apigen.ParityEntryDto, closed []apigen.ParityClosedEntryDto) {
+	added, closed = []apigen.ParityEntryDto{}, []apigen.ParityClosedEntryDto{}
 	was, is := map[string]parity.Entry{}, map[string]parity.Entry{}
 	for _, e := range base.Entries {
 		was[e.Key()] = e
@@ -123,7 +90,7 @@ func delta(base, now parity.Report) (added []parity.Entry, closed []ClosedEntry)
 	for _, e := range now.Entries {
 		is[e.Key()] = e
 		if b, ok := was[e.Key()]; e.Status == parity.Unmatched && (!ok || b.Status != parity.Unmatched) {
-			added = append(added, e)
+			added = append(added, parityEntryDto(e))
 		}
 	}
 	for _, e := range base.Entries {
@@ -132,36 +99,56 @@ func delta(base, now parity.Report) (added []parity.Entry, closed []ClosedEntry)
 		}
 		switch n, ok := is[e.Key()]; {
 		case !ok:
-			closed = append(closed, ClosedEntry{Entry: e, Now: "matched"})
+			closed = append(closed, closedEntry(e, apigen.ParityClosedEntryDtoNowMatched))
 		case n.Status == parity.Ignored:
-			closed = append(closed, ClosedEntry{Entry: e, Now: "ignored"})
+			closed = append(closed, closedEntry(e, apigen.ParityClosedEntryDtoNowIgnored))
 		}
 	}
 	return added, closed
 }
 
-// ProjectParityView is the current parity of a project's mirrored
-// consumers: each one's report at its newest release.
-type ProjectParityView struct {
-	Repositories []RepositoryParity `json:"repositories"`
-	// Entries are the entries of every repository above in one list.
-	Entries []ParityEntryView `json:"entries"`
+// parityEntryDto is an entry as the API answers it.
+func parityEntryDto(e parity.Entry) apigen.ParityEntryDto {
+	return apigen.ParityEntryDto{Provider: e.Provider, OperationID: e.OperationID, MadeBy: e.MadeBy, LackedBy: e.LackedBy,
+		Status: enum.Of(apigen.ParseParityStatus, e.Status), Reason: e.Reason, Pact: e.Pact, Introduction: introductionOf(e)}
 }
 
-// RepositoryParity is one repository's parity at its newest release: the
-// operations it makes that its counterpart does not (Entries, whose
+func introductionOf(e parity.Entry) *apigen.ParityIntroductionDto {
+	if e.Introduction == nil {
+		return nil
+	}
+	in := apigen.ParityIntroductionDto(*e.Introduction)
+	return &in
+}
+
+// closedEntry is an entry of main's report that the fold closes: matched (the
+// other side makes it now, or this side no longer does) or ignored (it is
+// excluded now).
+func closedEntry(e parity.Entry, now apigen.ParityClosedEntryDtoNow) apigen.ParityClosedEntryDto {
+	d := parityEntryDto(e)
+	return apigen.ParityClosedEntryDto{Provider: d.Provider, OperationID: d.OperationID, MadeBy: d.MadeBy, LackedBy: d.LackedBy,
+		Status: d.Status, Reason: d.Reason, Pact: d.Pact, Introduction: d.Introduction, Now: now}
+}
+
+// repositoryParity is one repository's parity at its newest release: the
+// operations it makes that its counterpart does not (entries, whose
 // MadeBy is this repository), each with what was done about it from the
 // parity view (qits-3721 actions).
-type RepositoryParity struct {
-	RepoID        string            `json:"repoId"`
-	RepoName      *string           `json:"repoName"`
-	Version       string            `json:"version"`
-	Sha           string            `json:"sha"`
-	Counterpart   string            `json:"counterpart"`
-	CounterpartAt string            `json:"counterpartAt"`
-	Unmatched     int               `json:"unmatched"`
-	Ignored       int               `json:"ignored"`
-	Entries       []ParityEntryView `json:"entries"`
+type repositoryParity struct {
+	apigen.RepositoryParityDto
+	entries []parityEntryView
+}
+
+// parityEntryView is one entry of the project's parity with its actions.
+type parityEntryView struct {
+	parity.Entry
+	actions apigen.ParityActionsDto
+}
+
+func (e parityEntryView) answer() apigen.ParityEntryViewDto {
+	d := parityEntryDto(e.Entry)
+	return apigen.ParityEntryViewDto{Provider: d.Provider, OperationID: d.OperationID, MadeBy: d.MadeBy, LackedBy: d.LackedBy,
+		Status: d.Status, Reason: d.Reason, Pact: d.Pact, Introduction: d.Introduction, Actions: e.actions}
 }
 
 // ProjectParity answers each repository's parity at its newest release,
@@ -186,37 +173,37 @@ type RepositoryParity struct {
 //
 // repository (an id, or a name in any case) keeps one repository; unmatched
 // leaves the ignored entries out, and the counts as they are.
-func (s *Service) ProjectParity(ctx context.Context, project, repository string, unmatched bool) (ProjectParityView, error) {
-	v, _, err := s.projectParity(ctx, project)
+func (s *Service) ProjectParity(ctx context.Context, project, repository string, unmatched bool) (apigen.ProjectParityDto, error) {
+	repositories, _, err := s.projectParity(ctx, project)
 	if err != nil {
-		return v, err
+		return apigen.ProjectParityDto{}, err
 	}
-	if repository != "" {
-		v.Repositories = slices.DeleteFunc(v.Repositories, func(r RepositoryParity) bool {
-			return r.RepoID != repository && !strings.EqualFold(text(r.RepoName), repository)
-		})
-	}
-	if unmatched {
-		for i, r := range v.Repositories {
-			v.Repositories[i].Entries = slices.DeleteFunc(r.Entries, func(e ParityEntryView) bool { return e.Status != parity.Unmatched })
+	out := apigen.ProjectParityDto{Repositories: []apigen.RepositoryParityDto{}, Entries: []apigen.ParityEntryViewDto{}}
+	for _, r := range repositories {
+		if repository != "" && r.RepoID != repository && !strings.EqualFold(text(r.RepoName), repository) {
+			continue
 		}
+		r.Entries = []apigen.ParityEntryViewDto{}
+		for _, e := range r.entries {
+			if !unmatched || e.Status == parity.Unmatched {
+				r.Entries = append(r.Entries, e.answer())
+			}
+		}
+		out.Repositories = append(out.Repositories, r.RepositoryParityDto)
+		out.Entries = append(out.Entries, r.Entries...)
 	}
-	v.Entries = []ParityEntryView{}
-	for _, r := range v.Repositories {
-		v.Entries = append(v.Entries, r.Entries...)
-	}
-	return v, nil
+	return out, nil
 }
 
 // projectParity is ProjectParity, and the project's id ("" when no
 // repository of it has a report).
-func (s *Service) projectParity(ctx context.Context, project string) (ProjectParityView, string, error) {
+func (s *Service) projectParity(ctx context.Context, project string) ([]repositoryParity, string, error) {
 	q := s.queries()
 	rows, err := q.ListProjectReleasedReports(ctx, store.ListProjectReleasedReportsParams{Project: project, Kind: parity.ReportKind})
 	if err != nil {
-		return ProjectParityView{}, "", err
+		return nil, "", err
 	}
-	out := ProjectParityView{Repositories: []RepositoryParity{}}
+	var out []repositoryParity
 	reports := make([]parity.Report, len(rows))
 	// lacking holds each entry as the report of the side that lacks it
 	// reads it.
@@ -257,7 +244,7 @@ func (s *Service) projectParity(ctx context.Context, project string) (ProjectPar
 		_, named := lacking[e.Key()]
 		return !named && version[e.MadeBy] != "" && against[e.LackedBy] == e.MadeBy+" "+version[e.MadeBy]
 	}
-	actions := map[string]*ParityActions{}
+	actions := map[string]*apigen.ParityActionsDto{}
 	if projectID != "" {
 		done, err := q.ListParityActions(ctx, projectID)
 		if err != nil {
@@ -266,15 +253,16 @@ func (s *Service) projectParity(ctx context.Context, project string) (ProjectPar
 		for _, a := range done {
 			k := refKey(a.Provider, a.OperationID, a.MadeBy)
 			if actions[k] == nil {
-				actions[k] = &ParityActions{}
+				actions[k] = &apigen.ParityActionsDto{Add: nil, Remove: nil, Ignore: nil}
 			}
-			actions[k].set(a)
+			setAction(actions[k], a)
 		}
 	}
 	for i, row := range rows {
 		report := reports[i]
-		rp := RepositoryParity{RepoID: row.RepoID, RepoName: row.RepoName, Version: row.Version, Sha: row.Sha,
-			Counterpart: report.Counterpart, CounterpartAt: report.CounterpartAt, Entries: []ParityEntryView{}}
+		var rp repositoryParity
+		rp.RepoID, rp.RepoName, rp.Version, rp.Sha = row.RepoID, row.RepoName, row.Version, row.Sha
+		rp.Counterpart, rp.CounterpartAt = report.Counterpart, report.CounterpartAt
 		for _, e := range report.Entries {
 			if e.MadeBy != report.Repository {
 				continue
@@ -285,18 +273,18 @@ func (s *Service) projectParity(ctx context.Context, project string) (ProjectPar
 			if e.Status == parity.Unmatched && matched(e) {
 				continue
 			}
-			ev := ParityEntryView{Entry: e}
+			ev := parityEntryView{Entry: e}
 			if a := actions[refKey(e.Provider, e.OperationID, e.MadeBy)]; a != nil {
-				ev.Actions = *a
+				ev.actions = *a
 			}
-			rp.Entries = append(rp.Entries, ev)
+			rp.entries = append(rp.entries, ev)
 			if e.Status == parity.Unmatched {
 				rp.Unmatched++
 			} else {
 				rp.Ignored++
 			}
 		}
-		out.Repositories = append(out.Repositories, rp)
+		out = append(out, rp)
 	}
 	return out, projectID, nil
 }

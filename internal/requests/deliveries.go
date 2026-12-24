@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -38,26 +39,11 @@ const (
 
 // BranchDeliveriesView is the response of GET /release/api/branch-deliveries,
 // matching Java's BranchDeliveriesController.Answer field for field.
-type BranchDeliveriesView struct {
-	Branch     string              `json:"branch"`
-	Everywhere *string             `json:"everywhere"`
-	Deliveries []BranchDeliveryRow `json:"deliveries"`
-}
+type BranchDeliveriesView = apigen.BranchDeliveries
 
 // BranchDeliveryRow is one repository's row in BranchDeliveriesView. Every
 // field is always present; null values serialize as JSON null.
-type BranchDeliveryRow struct {
-	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
-	Repository  string  `json:"repository"`
-	Step        string  `json:"step"`
-	RequestID   *string `json:"requestId"`
-	QualifiedID *string `json:"qualifiedId"`
-	FoldSha     *string `json:"foldSha"`
-	RunID       *string `json:"runId"`
-	Version     *string `json:"version"`
-	ChangedAt   string  `json:"changedAt"`
-}
+type BranchDeliveryRow = apigen.BranchDelivery
 
 // trackedBranch reports whether branch is tracked in branch_delivery: never
 // the repository's default branch, never a release/ or rel/ backing branch,
@@ -422,7 +408,7 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 			FoldSha:     row.FoldSha,
 			RunID:       row.RunID,
 			Version:     row.Version,
-			ChangedAt:   events.Instant(row.ChangedAt),
+			ChangedAt:   events.Raw(row.ChangedAt),
 		})
 	}
 	return BranchDeliveriesView{

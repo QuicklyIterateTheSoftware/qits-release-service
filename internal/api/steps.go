@@ -5,9 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/calls"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -17,177 +18,169 @@ import (
 // what runs, what runs next and what waits, across a project's requests;
 // the parity of the removed `qits ci runs`, `run`, `cancel` and `retry`.
 
-func (h handlers) stepRoutes(m map[string]http.Handler) {
-	m["GET "+Prefix+"/projects/{projectId}/steps"] = h.serve(h.projectSteps)
-	m["GET "+Prefix+"/projects/{projectId}/steps/{stepRunId}"] = h.serve(h.projectStep)
-	m["GET "+Prefix+"/preparers"] = h.serve(h.preparers)
-	m["POST "+request+"/{requestId}/steps/{stepRunId}/cancel"] = h.serve(h.cancelStep)
-	m["POST "+request+"/{requestId}/steps/{stepRunId}/rerun"] = h.serve(h.rerunStep)
-}
-
-func (h handlers) projectSteps(r *http.Request) (int, any, error) {
-	q := r.URL.Query()
-	f, err := queue.ParseFilter(q.Get("state"), q.Get("repository"), q.Get("request"), q.Get("limit"))
+func (a API) listProjectReleaseSteps(ctx context.Context, call apigen.ListProjectReleaseStepsCall) (none apigen.ListProjectReleaseStepsAnswer, _ error) {
+	f, err := queue.ParseFilter(call.State(), call.Repository(), call.Request(), calls.QueryText(ctx, "limit"))
 	if err != nil {
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Message: err.Error() + "."}
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: err.Error() + "."}
 	}
-	a, err := h.s.QueueReader().Steps(r.Context(), r.PathValue("projectId"), f)
-	return http.StatusOK, a, err
-}
-
-type stepAnswer struct {
-	Step queue.StepView `json:"step"`
-}
-
-func (h handlers) projectStep(r *http.Request) (int, any, error) {
-	id, err := strconv.ParseInt(r.PathValue("stepRunId"), 10, 64)
+	v, err := a.Requests.QueueReader().Steps(ctx, call.ProjectID(), f)
 	if err != nil {
-		return 0, nil, noStep(r)
+		return none, err
 	}
-	v, err := h.s.QueueReader().Step(r.Context(), r.PathValue("projectId"), id)
+	return apigen.ListProjectReleaseSteps200(v), nil
+}
+
+func (a API) getProjectReleaseStep(ctx context.Context, call apigen.GetProjectReleaseStepCall) (none apigen.GetProjectReleaseStepAnswer, _ error) {
+	id, err := call.StepRunID()
+	if err != nil {
+		return none, noStep(ctx)
+	}
+	v, err := a.Requests.QueueReader().Step(ctx, call.ProjectID(), id)
 	if errors.Is(err, queue.ErrNoStep) {
-		return 0, nil, noStep(r)
+		return none, noStep(ctx)
 	}
-	return http.StatusOK, stepAnswer{v}, err
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetProjectReleaseStep200(apigen.ReleaseProjectStepRunAnswerDto{Step: v}), nil
 }
 
-func noStep(r *http.Request) error {
-	return requests.Missing(requests.NoSuchStepRun, "No step run %s here.", r.PathValue("stepRunId"))
+func noStep(ctx context.Context) error {
+	return requests.Missing(requests.NoSuchStepRun, "No step run %s here.", calls.PathText(ctx, "stepRunId"))
 }
 
-// preparers answers the targets' release preparers and what each runs. When
+// getReleasePreparers answers the targets' release preparers and what each runs. When
 // qits-system cannot be read it is 503, never an empty list, which would say
 // that there are none.
-func (h handlers) preparers(r *http.Request) (int, any, error) {
-	a, err := h.s.QueueReader().ReadPreparers(r.Context())
+func (a API) getReleasePreparers(ctx context.Context, _ apigen.GetReleasePreparersCall) (none apigen.GetReleasePreparersAnswer, _ error) {
+	v, err := a.Requests.QueueReader().ReadPreparers(ctx)
 	if errors.Is(err, queue.ErrNoPreparers) {
-		h.log.Warn("the release preparers could not be read", "error", err)
-		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read from qits-system; ask again shortly."}
+		a.Log.Warn("the release preparers could not be read", "error", err)
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read from qits-system; ask again shortly."}
 	}
-	return http.StatusOK, a, err
-}
-
-type cancelBody struct {
-	Reason string `json:"reason"`
-}
-
-// cancelStep stops a live step; the caller's name and reason are kept in
-// its detail.
-func (h handlers) cancelStep(r *http.Request) (int, any, error) {
-	var b cancelBody
-	if err := decode(r, &b, false); err != nil {
-		return 0, nil, err
-	}
-	v, id, err := h.stepOf(r, h.s.MaySteer)
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
-	c := requests.CallerFrom(r.Context())
-	_, err = h.c.Cancel(r.Context(), v.ID, id, c.Principal, b.Reason)
+	return apigen.GetReleasePreparers200(v), nil
+}
+
+// cancelReleaseRequestStep stops a live step; the caller's name and reason are kept in
+// its detail.
+func (a API) cancelReleaseRequestStep(ctx context.Context, call apigen.CancelReleaseRequestStepCall) (none apigen.CancelReleaseRequestStepAnswer, _ error) {
+	b, err := calls.OptionalBody(call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, id, err := a.stepOf(ctx, call, a.Requests.MaySteer)
+	if err != nil {
+		return none, err
+	}
+	c := requests.CallerFrom(ctx)
+	_, err = a.Checkout.Cancel(ctx, v.ID, id, c.Principal, b.Reason)
 	switch {
 	case errors.Is(err, checkout.ErrNoStep):
-		return 0, nil, noStep(r)
+		return none, noStep(ctx)
 	case errors.Is(err, checkout.ErrNotCancellable):
-		return 0, nil, &requests.Problem{Status: http.StatusConflict, Code: "STEP_NOT_CANCELLABLE", Message: "Step " + r.PathValue("stepRunId") + " of " + v.QualifiedID + " is not cancelled: " + why(err, checkout.ErrNotCancellable) + "."}
+		return none, &requests.Problem{Status: http.StatusConflict, Code: "STEP_NOT_CANCELLABLE", Message: "Step " + calls.PathText(ctx, "stepRunId") + " of " + v.QualifiedID + " is not cancelled: " + why(err, checkout.ErrNotCancellable) + "."}
 	case errors.Is(err, checkout.ErrBusy), errors.Is(err, checkout.ErrNotStopped):
-		h.log.Warn("a step could not be cancelled now", "step", id, "error", err)
-		return 0, nil, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "STEP_CANCEL_BUSY", Message: "Step " + r.PathValue("stepRunId") + " is not cancelled yet: " + err.Error() + "; ask again."}
+		a.Log.Warn("a step could not be cancelled now", "step", id, "error", err)
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "STEP_CANCEL_BUSY", Message: "Step " + calls.PathText(ctx, "stepRunId") + " is not cancelled yet: " + err.Error() + "; ask again."}
 	case err != nil:
-		return 0, nil, err
+		return none, err
 	}
-	s, err := h.s.QueueReader().Step(r.Context(), v.ProjectID, id)
-	return http.StatusOK, stepAnswer{s}, err
-}
-
-// The scopes of a step's rerun.
-const (
-	scopeQA         = "QA"
-	scopeAutomation = "AUTOMATION"
-	scopePublish    = "PUBLISH"
-	scopeSource     = "SOURCE"
-)
-
-type rerunAnswer struct {
-	Step   queue.StepView `json:"step"`
-	Scope  string         `json:"scope"`
-	Detail string         `json:"detail"`
-}
-
-// rerunStep runs the pipeline that holds the step again: a step never
-// runs alone, since the steps before it make what it reads.
-func (h handlers) rerunStep(r *http.Request) (int, any, error) {
-	v, id, err := h.stepOf(r, h.s.MayRerun)
+	s, err := a.Requests.QueueReader().Step(ctx, v.ProjectID, id)
 	if err != nil {
-		return 0, nil, err
+		return none, err
+	}
+	return apigen.CancelReleaseRequestStep200(apigen.ReleaseProjectStepRunAnswerDto{Step: s}), nil
+}
+
+// rerunReleaseRequestStep runs the pipeline that holds the step again: a step never
+// runs alone, since the steps before it make what it reads.
+func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunReleaseRequestStepCall) (none apigen.RerunReleaseRequestStepAnswer, _ error) {
+	v, id, err := a.stepOf(ctx, call, a.Requests.MayRerun)
+	if err != nil {
+		return none, err
 	}
 	conflict := func(why string) error {
-		return &requests.Problem{Status: http.StatusConflict, Code: "STEP_NOT_RERUNNABLE", Message: "Step " + r.PathValue("stepRunId") + " of " + v.QualifiedID + " cannot run again now: " + why + "."}
+		return &requests.Problem{Status: http.StatusConflict, Code: "STEP_NOT_RERUNNABLE", Message: "Step " + calls.PathText(ctx, "stepRunId") + " of " + v.QualifiedID + " cannot run again now: " + why + "."}
 	}
 	if v.State == requests.Queued || v.QueuedBehind != nil {
-		return 0, nil, conflict("its request is queued behind another one and folds nothing yet")
+		return none, conflict("its request is queued behind another one and folds nothing yet")
 	}
 	if !slices.Contains(requests.ListedOpenStates, v.State) {
-		return 0, nil, conflict("its request ended (" + v.State + ")")
+		return none, conflict("its request ended (" + v.State + ")")
 	}
-	run, w, err := h.c.StepRun(r.Context(), v.ID, id)
+	run, w, err := a.Checkout.StepRun(ctx, v.ID, id)
 	if errors.Is(err, checkout.ErrNoStep) {
-		return 0, nil, noStep(r)
+		return none, noStep(ctx)
 	}
 	if err != nil {
-		return 0, nil, err
+		return none, err
 	}
 	if run.Generation < w.Generation {
-		return 0, nil, conflict("it belongs to an older move of its worktree; the newer one runs instead")
+		return none, conflict("it belongs to an older move of its worktree; the newer one runs instead")
 	}
-	c := requests.CallerFrom(r.Context())
-	var scope, detail string
+	c := requests.CallerFrom(ctx)
+	var scope apigen.ReleaseStepRerunDtoScope
+	var detail string
 	switch w.Kind {
 	case checkout.KindFold:
-		scope, detail = scopeQA, "The fold's pipeline runs again; unchanged dependency steps are skipped."
-		if err := h.c.Rerun(r.Context(), v.ID); errors.Is(err, checkout.ErrNotRerunnable) {
-			return 0, nil, conflict(why(err, checkout.ErrNotRerunnable))
+		scope, detail = apigen.ReleaseStepRerunDtoScopeQa, "The fold's pipeline runs again; unchanged dependency steps are skipped."
+		if err := a.Checkout.Rerun(ctx, v.ID); errors.Is(err, checkout.ErrNotRerunnable) {
+			return none, conflict(why(err, checkout.ErrNotRerunnable))
 		} else if err != nil {
-			return 0, nil, err
+			return none, err
 		}
 	case checkout.KindAutomation:
-		scope, detail = scopeAutomation, "The automation "+w.Name+" runs again."
-		if _, err := h.s.Regenerate(r.Context(), r.PathValue("repoId"), v.ID, w.Name, c); err != nil {
-			return 0, nil, err
+		scope, detail = apigen.ReleaseStepRerunDtoScopeAutomation, "The automation "+w.Name+" runs again."
+		if _, err := a.Requests.Regenerate(ctx, call.RepoID(), v.ID, w.Name, c); err != nil {
+			return none, err
 		}
 	case checkout.KindRelease, checkout.KindReleaseCommit:
-		scope, detail = scopePublish, "The release's publish phase runs again if it failed; one that runs or passed is left as it is."
+		scope, detail = apigen.ReleaseStepRerunDtoScopePublish, "The release's publish phase runs again if it failed; one that runs or passed is left as it is."
 		if v.State == requests.Failed && v.Version == nil {
 			// The release failed before its tag (qits-3966): the release
 			// commit and the tag are tried again.
 			detail = "The release is tried again: the request is READY again, and its release commit and tag run anew."
 		}
-		if _, err := h.s.RerunPublish(r.Context(), r.PathValue("repoId"), v.ID, c); err != nil {
-			return 0, nil, err
+		if _, err := a.Requests.RerunPublish(ctx, call.RepoID(), v.ID, c); err != nil {
+			return none, err
 		}
 	case checkout.KindSource:
-		scope, detail = scopeSource, "The pipeline of "+w.Name+" runs again; unchanged dependency steps are skipped."
-		if err := h.c.RerunSource(r.Context(), w); errors.Is(err, checkout.ErrNotRerunnableStep) {
-			return 0, nil, conflict(why(err, checkout.ErrNotRerunnableStep))
+		scope, detail = apigen.ReleaseStepRerunDtoScopeSource, "The pipeline of "+w.Name+" runs again; unchanged dependency steps are skipped."
+		if err := a.Checkout.RerunSource(ctx, w); errors.Is(err, checkout.ErrNotRerunnableStep) {
+			return none, conflict(why(err, checkout.ErrNotRerunnableStep))
 		} else if err != nil {
-			return 0, nil, err
+			return none, err
 		}
 	default:
-		return 0, nil, conflict("its worktree kind " + w.Kind + " has no rerun")
+		return none, conflict("its worktree kind " + w.Kind + " has no rerun")
 	}
-	s, err := h.s.QueueReader().Step(r.Context(), v.ProjectID, id)
-	return http.StatusOK, rerunAnswer{s, scope, detail}, err
+	s, err := a.Requests.QueueReader().Step(ctx, v.ProjectID, id)
+	if err != nil {
+		return none, err
+	}
+	return apigen.RerunReleaseRequestStep200(apigen.ReleaseStepRerunDto{Step: s, Scope: scope, Detail: detail}), nil
+}
+
+// stepCall is the call of a step write.
+type stepCall interface {
+	RepoID() string
+	RequestID() string
+	StepRunID() (int64, error)
 }
 
 // stepOf resolves the request of a step write and admits the caller by
 // may, the write's rule; it answers the step run's id.
-func (h handlers) stepOf(r *http.Request, may func(ctx context.Context, repoID, ref string, c requests.Caller) (requests.View, error)) (requests.View, int64, error) {
-	v, err := may(r.Context(), r.PathValue("repoId"), r.PathValue("requestId"), requests.CallerFrom(r.Context()))
+func (a API) stepOf(ctx context.Context, call stepCall, may func(ctx context.Context, repoID, ref string, c requests.Caller) (requests.View, error)) (requests.View, int64, error) {
+	v, err := may(ctx, call.RepoID(), call.RequestID(), requests.CallerFrom(ctx))
 	if err != nil {
 		return v, 0, err
 	}
-	id, err := strconv.ParseInt(r.PathValue("stepRunId"), 10, 64)
+	id, err := call.StepRunID()
 	if err != nil {
-		return v, 0, noStep(r)
+		return v, 0, noStep(ctx)
 	}
 	return v, id, nil
 }

@@ -4,88 +4,32 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // View is a request's standing checkout: its volume and its worktrees.
-type View struct {
-	// Volume is nil until the request is owed one.
-	Volume    *VolumeView    `json:"volume"`
-	Worktrees []WorktreeView `json:"worktrees"`
-}
+type View = apigen.ReleaseCheckoutDto
 
 // VolumeView is the request's volume.
-type VolumeView struct {
-	WorkKey string `json:"workKey"`
-	State   string `json:"state"`
-	// TargetName is the name of the target that holds it; null before one
-	// does, and when the name is not known.
-	TargetName *string   `json:"targetName"`
-	SyncedSha  *string   `json:"syncedSha"`
-	Attempts   int32     `json:"attempts"`
-	Detail     *string   `json:"detail"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-}
+type VolumeView = apigen.ReleaseVolumeDto
 
 // WorktreeView is one worktree of the volume.
-type WorktreeView struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
-	Branch     string    `json:"branch"`
-	Generation int64     `json:"generation"`
-	WantedSha  *string   `json:"wantedSha"`
-	Sha        *string   `json:"sha"`
-	State      string    `json:"state"`
-	Detail     *string   `json:"detail"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-}
+type WorktreeView = apigen.ReleaseWorktreeDto
 
 // StepView is one run of a step.
-type StepView struct {
-	ID         int64   `json:"id"`
-	WorktreeID int64   `json:"worktreeId"`
-	Generation int64   `json:"generation"`
-	Position   int32   `json:"position"`
-	Phase      string  `json:"phase"`
-	Step       string  `json:"step"`
-	Owner      string  `json:"owner"`
-	Sha        string  `json:"sha"`
-	State      string  `json:"state"`
-	Attempt    int32   `json:"attempt"`
-	LeaseID    *string `json:"leaseId"`
-	// JobID is the job the step belongs to (qits-3601); null for a step
-	// planned before jobs were.
-	JobID *int64 `json:"jobId"`
-	// MemoryMB is the release memory the lease asks for (0: a checkout or
-	// dependency step); TargetName the name of the target qits-system placed
-	// it on. Both are null until the step asks for its lease, or is placed;
-	// the name also when it is not known.
-	MemoryMB   *int32  `json:"memoryMb"`
-	TargetName *string `json:"targetName"`
-	ExitCode   *int32  `json:"exitCode"`
-	OOMKilled  *bool   `json:"oomKilled"`
-	Detail     *string `json:"detail"`
-	// Failures are what failed in a FAILED step, read from its log: the
-	// failing tests or the compiler errors (qits-4026). Empty otherwise,
-	// and where the log names none: the detail then ends with its last lines.
-	Failures   failures.List `json:"failures"`
-	CreatedAt  time.Time     `json:"createdAt"`
-	StartedAt  *time.Time    `json:"startedAt"`
-	FinishedAt *time.Time    `json:"finishedAt"`
-}
+type StepView = apigen.ReleaseStepRunDto
 
 // Read answers the standing checkout of a request.
 func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 	q := s.queries()
-	view := View{Worktrees: []WorktreeView{}}
+	view := View{Worktrees: []WorktreeView{}, Volume: nil}
 	v, err := q.GetVolume(ctx, requestID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -96,7 +40,7 @@ func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 		if v.TargetID != nil {
 			names = s.targetNames(ctx)
 		}
-		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: v.State, TargetName: targetNamed(names, v.TargetID), SyncedSha: v.SyncedSha,
+		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: enum.Of(apigen.ParseReleaseVolumeState, v.State), TargetName: targetNamed(names, v.TargetID), SyncedSha: v.SyncedSha,
 			Attempts: v.Attempts, Detail: v.Detail, UpdatedAt: v.UpdatedAt}
 	}
 	worktrees, err := q.ListWorktrees(ctx, requestID)
@@ -104,8 +48,8 @@ func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 		return view, err
 	}
 	for _, w := range worktrees {
-		view.Worktrees = append(view.Worktrees, WorktreeView{ID: w.ID, Kind: w.Kind, Name: w.Name, Path: w.Path, Branch: w.Branch,
-			Generation: w.Generation, WantedSha: w.WantedSha, Sha: w.Sha, State: w.State, Detail: w.Detail, UpdatedAt: w.UpdatedAt})
+		view.Worktrees = append(view.Worktrees, WorktreeView{ID: w.ID, Kind: enum.Of(apigen.ParseReleaseWorktreeKind, w.Kind), Name: w.Name, Path: w.Path, Branch: w.Branch,
+			Generation: w.Generation, WantedSha: w.WantedSha, Sha: w.Sha, State: enum.Of(apigen.ParseReleaseWorktreeDtoState, w.State), Detail: w.Detail, UpdatedAt: w.UpdatedAt})
 	}
 	return view, nil
 }
@@ -139,8 +83,8 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	steps := make([]StepView, 0, len(runs))
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
-			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMB: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: enum.Of(apigen.ParseReleaseStepState, r.State), Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
+			MemoryMb: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OomKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil
@@ -150,10 +94,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 // person can follow a request with one read: the volume, the worktrees and
 // every step run, newest first, each with its state, lease, memory and
 // target. The fold's verdict is the request's own buildVerdict.
-type Watch struct {
-	View
-	Steps []StepView `json:"steps"`
-}
+type Watch = apigen.ReleaseRequestCheckoutDto
 
 // Watch answers the standing checkout of a request and its step runs.
 func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
@@ -165,7 +106,7 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 	if err != nil {
 		return Watch{}, err
 	}
-	return Watch{View: view, Steps: steps}, nil
+	return Watch{Volume: view.Volume, Worktrees: view.Worktrees, Steps: steps}, nil
 }
 
 // PipelineView is the pipeline of one fold of a request (qits-4251): every
@@ -173,13 +114,7 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 // release commit and release, a replan, a volume held anew) appended its
 // jobs to it, in order.
 type PipelineView struct {
-	ID      int64  `json:"id"`
-	FoldSha string `json:"foldSha"`
-	// CliVersion is the qits CLI the steps of an older pipeline used; null
-	// on every new one, as no step uses it (qits-4717).
-	CliVersion *string   `json:"cliVersion"`
-	CreatedAt  time.Time `json:"createdAt"`
-	Jobs       []JobView `json:"jobs"`
+	apigen.ReleaseFoldPipelineDto
 	// jobless are the moves that planned no step, oldest first: read as
 	// attempts alone (Attempts).
 	jobless []AttemptView
@@ -190,21 +125,7 @@ type PipelineView struct {
 // container. It names its move (qits-4251): the worktree, its kind, name
 // and label (qits-4009), the generation, the commit it runs at, and the
 // worktree's kind when it was planned.
-type JobView struct {
-	ID            int64      `json:"id"`
-	Position      int32      `json:"position"`
-	Name          string     `json:"name"`
-	Place         string     `json:"place"`
-	WorktreeID    int64      `json:"worktreeId"`
-	WorktreeKind  string     `json:"worktreeKind"`
-	WorktreeName  string     `json:"worktreeName"`
-	WorktreeLabel string     `json:"worktreeLabel"`
-	Generation    int64      `json:"generation"`
-	Sha           string     `json:"sha"`
-	Kind          string     `json:"kind"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	Steps         []StepView `json:"steps"`
-}
+type JobView = apigen.ReleaseCheckoutJobDto
 
 // AttemptView is one build attempt of a fold: the jobs of one move of a
 // worktree, as GET …/builds answered a pipeline before a fold had one
@@ -212,17 +133,7 @@ type JobView struct {
 // step (its plan does not compose, its branch is no safe name) has no jobs
 // and an id of its own, which no job shares. It stays until landing and the
 // CLI read folds[].pipeline (qits-4253).
-type AttemptView struct {
-	ID            int64     `json:"id"`
-	WorktreeID    int64     `json:"worktreeId"`
-	WorktreeKind  string    `json:"worktreeKind"`
-	WorktreeName  string    `json:"worktreeName"`
-	WorktreeLabel string    `json:"worktreeLabel"`
-	Generation    int64     `json:"generation"`
-	Sha           string    `json:"sha"`
-	CreatedAt     time.Time `json:"createdAt"`
-	Jobs          []JobView `json:"jobs"`
-}
+type AttemptView = apigen.ReleaseCheckoutPipelineDto
 
 // Attempts are p's build attempts, newest first: its jobs by worktree
 // move, each move's jobs in order, and the moves without a job where they
@@ -296,14 +207,14 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 			st = []StepView{}
 		}
 		w := byWorktree[j.WorktreeID]
-		byPipe[j.PipelineID] = append(byPipe[j.PipelineID], JobView{ID: j.ID, Position: j.Position, Name: j.Name, Place: j.Place,
-			WorktreeID: j.WorktreeID, WorktreeKind: w.Kind, WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w),
-			Generation: j.Generation, Sha: j.Sha, Kind: j.Kind, CreatedAt: j.CreatedAt, Steps: st})
+		byPipe[j.PipelineID] = append(byPipe[j.PipelineID], JobView{ID: j.ID, Position: j.Position, Name: j.Name, Place: enum.Of(apigen.ParseReleaseStepPlace, j.Place),
+			WorktreeID: j.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, w.Kind), WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w),
+			Generation: j.Generation, Sha: j.Sha, Kind: enum.Of(apigen.ParseReleaseWorktreeKind, j.Kind), CreatedAt: j.CreatedAt, Steps: st})
 	}
 	movesOf := map[int64][]AttemptView{}
 	for _, m := range jobless {
 		w := byWorktree[m.WorktreeID]
-		movesOf[m.PipelineID] = append(movesOf[m.PipelineID], AttemptView{ID: m.ID, WorktreeID: m.WorktreeID, WorktreeKind: w.Kind,
+		movesOf[m.PipelineID] = append(movesOf[m.PipelineID], AttemptView{ID: m.ID, WorktreeID: m.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, w.Kind),
 			WorktreeName: w.Name, WorktreeLabel: worktreeLabel(w), Generation: m.Generation, Sha: m.Sha, CreatedAt: m.CreatedAt, Jobs: []JobView{}})
 	}
 	out := make([]PipelineView, 0, len(pipes))
@@ -312,7 +223,7 @@ func (s *Service) Pipelines(ctx context.Context, requestID string) ([]PipelineVi
 		if js == nil {
 			js = []JobView{}
 		}
-		out = append(out, PipelineView{ID: p.ID, FoldSha: p.FoldSha, CliVersion: p.CliVersion, CreatedAt: p.CreatedAt, Jobs: js, jobless: movesOf[p.ID]})
+		out = append(out, PipelineView{apigen.ReleaseFoldPipelineDto{ID: p.ID, FoldSha: p.FoldSha, CliVersion: p.CliVersion, CreatedAt: p.CreatedAt, Jobs: js}, movesOf[p.ID]})
 	}
 	return out, nil
 }

@@ -283,7 +283,7 @@ func TestTheAutomationsList(t *testing.T) {
 		t.Fatalf("%+v", tapes)
 	}
 	// The kind's step runs at the fold, oldest first; no bump job is named.
-	if strings.Join(diagram.RunIDs, " ") != ids[0]+" "+ids[1] || len(tapes.RunIDs) != 0 || diagram.BumpID != nil {
+	if strings.Join(diagram.RunIds, " ") != ids[0]+" "+ids[1] || len(tapes.RunIds) != 0 || diagram.BumpID != nil {
 		t.Fatalf("%+v", diagram)
 	}
 	if diagram.Branch == nil || *diagram.Branch != "rel/"+v.QualifiedID+"/auto/entity-diagram" {

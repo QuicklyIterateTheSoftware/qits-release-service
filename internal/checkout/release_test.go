@@ -1106,7 +1106,7 @@ func TestABootstrapReleaseWhoseStageFailsStillBuildsItsImages(t *testing.T) {
 	f.bootstrapShim(t, "stage-artifacts")
 	r, _, out, built := f.bootstrapRelease(t)
 	f.assertImagesBuilt(out, built)
-	if st := f.step(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st.State != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+	if st := f.step(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st.State.String() != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
 		t.Fatalf("stage-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
 	}
 	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st != checkout.StepSkipped {
@@ -1124,7 +1124,7 @@ func TestABootstrapReleaseWhosePublishFailsStillBuildsItsImages(t *testing.T) {
 	if st := f.stateOf(r.ID, checkout.KindRelease, dsl.StageArtifactsStep); st != checkout.StepSucceeded {
 		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
 	}
-	if st := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st.State != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
+	if st := f.step(r.ID, checkout.KindRelease, dsl.PublishArtifactsStep); st.State.String() != checkout.StepSkipped || !strings.HasPrefix(detail(st.Detail), checkout.BootstrapSkipNote) {
 		t.Fatalf("publish-artifacts is %s (%s), want skipped softly\n%s", st.State, detail(st.Detail), f.describe())
 	}
 }

@@ -34,7 +34,7 @@ func TestAFailedStepKeepsItsLogWhenTheGiveBackKillsItsContainer(t *testing.T) {
 	var test checkout.StepView
 	f.untilLong("the test step ended", func() bool {
 		for _, s := range f.steps(r.ID) {
-			if s.Step == "test" && s.State == checkout.StepFailed {
+			if s.Step == "test" && s.State.String() == checkout.StepFailed {
 				test = s
 				return true
 			}

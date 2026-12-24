@@ -19,6 +19,8 @@ package failures
 
 import (
 	"encoding/json"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -734,22 +736,15 @@ func Read(raw []byte) Summary {
 	return s
 }
 
-// List is failures as a view carries them: never null on the wire.
-type List []Failure
-
-// MarshalJSON writes an empty list as [], not null.
-func (l List) MarshalJSON() ([]byte, error) {
-	if l == nil {
-		return []byte("[]"), nil
-	}
-	return json.Marshal([]Failure(l))
-}
-
 // Of is what failed in a step run, for its views: the stored summary's
 // failures when the run failed, else none.
-func Of(failed bool, raw []byte) List {
+func Of(failed bool, raw []byte) []apigen.ReleaseStepFailureDto {
+	out := []apigen.ReleaseStepFailureDto{}
 	if !failed {
-		return List{}
+		return out
 	}
-	return List(Read(raw).Failures)
+	for _, f := range Read(raw).Failures {
+		out = append(out, apigen.ReleaseStepFailureDto{Kind: enum.Of(apigen.ParseReleaseStepFailureDtoKind, f.Kind), Name: f.Name, Lines: f.Lines})
+	}
+	return out
 }

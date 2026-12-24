@@ -373,7 +373,7 @@ func TestOutcomes(t *testing.T) {
 	w := newWorld(t)
 	w.fold(sha1Fold, map[string]string{"pom.xml": pom, ".config/qits/release.yml": release, "tapes/prepare.sh": "", "go.mod": "", "docs/database/a.md": diagramMarker + " -->"})
 	w.pass()
-	code := 137
+	code := int32(137)
 	commit := strings.Repeat("c", 40)
 	w.run.outcomes = map[string]Outcome{
 		"cli-tapes":               {Done: true, Failure: &Failure{Step: "automation/run cli-tapes", ExitCode: &code, Reason: "MEMORY"}},

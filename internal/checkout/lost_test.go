@@ -45,7 +45,7 @@ func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 	f.until("the request is ready", f.all(id, checkout.Ready))
 
 	v := f.view(id).Volume
-	if v.State != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-2" {
+	if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-2" {
 		t.Fatalf("the volume is not held on the online node: %+v", v)
 	}
 	f.sys.mu.Lock()
@@ -66,11 +66,11 @@ func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 		// None counts the loss as an attempt. A check of the commit may be
 		// kept (it read the commit, not the volume); what fills the volume
 		// runs anew in the new one.
-		if s.Attempt > 1 || s.State != checkout.StepSucceeded && s.State != checkout.StepSkipped {
+		if s.Attempt > 1 || s.State.String() != checkout.StepSucceeded && s.State.String() != checkout.StepSkipped {
 			t.Fatalf("step %s: %s attempt %d %s\n%s", s.Step, s.State, s.Attempt, detail(s.Detail), f.describe())
 		}
 		if s.Step == "checkout" || s.Step == "fetch" || s.Step == "build" {
-			if s.State != checkout.StepSucceeded || strings.HasPrefix(detail(s.Detail), "Kept") {
+			if s.State.String() != checkout.StepSucceeded || strings.HasPrefix(detail(s.Detail), "Kept") {
 				t.Fatalf("step %s did not run anew: %s %s\n%s", s.Step, s.State, detail(s.Detail), f.describe())
 			}
 			ran++
@@ -100,12 +100,12 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 	c.add(time.Minute)
 	f.pass()
 	v := f.view(id).Volume
-	if v.State == checkout.VolumeHeld && (v.TargetName == nil || *v.TargetName != "target-2") {
+	if v.State.String() == checkout.VolumeHeld && (v.TargetName == nil || *v.TargetName != "target-2") {
 		t.Fatalf("the lost volume is still taken as held: %+v", v)
 	}
 	f.until("held on target-2", f.heldOnTarget2(id))
 	// A done fold keeps its verdict: nothing of it runs again.
-	if w := f.worktree(id, checkout.KindFold); w.State != checkout.Ready {
+	if w := f.worktree(id, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -115,7 +115,7 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 func (f *fixture) heldOnTarget2(id string) func() bool {
 	return func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
 	}
 }
 
@@ -147,7 +147,7 @@ func TestAPassedPublishIsNotRepeatedOnANewVolume(t *testing.T) {
 	if f.publishLeases() != publishes || len(f.imageLeases()) != images {
 		t.Fatalf("published %d→%d, images %d→%d\n%s", publishes, f.publishLeases(), images, len(f.imageLeases()), f.describe())
 	}
-	if st := f.publishStep(r); st.State != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
+	if st := f.publishStep(r); st.State.String() != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }
@@ -175,7 +175,7 @@ func TestABuiltImageIsNotBuiltAgainOnANewVolume(t *testing.T) {
 		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
 			t.Fatal(err)
 		}
-		return f.publishStep(r).State == checkout.StepRunning
+		return f.publishStep(r).State.String() == checkout.StepRunning
 	})
 	publishes, images := f.publishLeases(), len(f.imageLeases())
 	f.sys.lose(f.view(r.ID).Volume.WorkKey)
@@ -193,7 +193,7 @@ func TestABuiltImageIsNotBuiltAgainOnANewVolume(t *testing.T) {
 	if len(f.imageLeases()) != images || f.publishLeases() != publishes+1 {
 		t.Fatalf("images %d→%d, publishes %d→%d\n%s", images, len(f.imageLeases()), publishes, f.publishLeases(), f.describe())
 	}
-	if st := f.publishStep(r); st.State != checkout.StepSucceeded || st.Attempt > 1 {
+	if st := f.publishStep(r); st.State.String() != checkout.StepSucceeded || st.Attempt > 1 {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }

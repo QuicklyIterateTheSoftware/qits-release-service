@@ -26,7 +26,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
-	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
@@ -291,10 +290,10 @@ func Start(t testing.TB) *Env {
 	}
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 	return &Env{
 		URL: srv.URL, Deps: d, Idp: idp, Bus: bus, Githost: gh,
-		Register: func(mux app.Mux) { server.Register(mux, d, &probes, api.Tables...) },
+		Register: func(mux app.Mux) { server.Register(mux, d, &probes) },
 	}
 }

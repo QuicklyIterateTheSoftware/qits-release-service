@@ -88,7 +88,7 @@ func TestAFlakyTestDoesNotBlockAndGetsATicket(t *testing.T) {
 	f.knownTests(r, "TestA/b")
 	f.red(r.ID, failedLog("TestA/b"))
 	s := f.step(r.ID, checkout.KindFold, "build")
-	if s.State == checkout.StepFailed || !strings.Contains(detail(s.Detail), "runs again on the same commit") && s.LeaseID == nil {
+	if s.State.String() == checkout.StepFailed || !strings.Contains(detail(s.Detail), "runs again on the same commit") && s.LeaseID == nil {
 		t.Fatalf("it does not run again: %+v %s", s, detail(s.Detail))
 	}
 	f.built(r.ID)
@@ -238,7 +238,7 @@ func TestAGreenBuildMakesItsTestsKnown(t *testing.T) {
 	r, _ := f.building()
 	f.exit(r.ID, checkout.KindFold, "build", 0, false)
 	f.reported(r.ID, strings.Join(reports.PassedLines([]string{"x/internal/server.TestA", "x/internal/server.TestB"}), "\n")+"\n"+reportLog)
-	if s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, dsl.ReportsStep); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	got, err := f.q.ListTestPasses(f.ctx, store.ListTestPassesParams{RepoID: r.RepoID, Before: time.Now().Add(time.Hour)})

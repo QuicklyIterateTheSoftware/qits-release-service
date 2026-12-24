@@ -70,14 +70,14 @@ func (f *fixture) heldChecks() (release func()) {
 func (f *fixture) foldPlaces(id string) (places []string, steps [][]string) {
 	f.t.Helper()
 	for _, j := range f.pipelines(id)[0].Jobs {
-		if j.Kind != checkout.KindFold {
+		if j.Kind.String() != checkout.KindFold {
 			continue
 		}
 		var names []string
 		for _, s := range j.Steps {
 			names = append(names, s.Step)
 		}
-		places, steps = append(places, j.Place), append(steps, names)
+		places, steps = append(places, j.Place.String()), append(steps, names)
 	}
 	return places, steps
 }
@@ -122,8 +122,8 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 					t.Errorf("%s was handed a credential", name)
 				}
 			}
-			if s := f.step(r.ID, checkout.KindFold, name); s.MemoryMB == nil || *s.MemoryMB != 0 {
-				t.Errorf("%s asks %v MB", name, s.MemoryMB)
+			if s := f.step(r.ID, checkout.KindFold, name); s.MemoryMb == nil || *s.MemoryMb != 0 {
+				t.Errorf("%s asks %v MB", name, s.MemoryMb)
 			}
 		}
 		for _, name := range []string{"fetch", "build", dsl.ReportsStep} {
@@ -209,7 +209,7 @@ func TestAPreparerLostUnderACheckRunsOnlyTheCheckAgain(t *testing.T) {
 	release()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	ran := f.runsOf(r.ID, dsl.PactParityStep)
-	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.Attempt != 2 || s.State != checkout.StepSucceeded || len(ran) != 2 ||
+	if s := f.step(r.ID, checkout.KindFold, dsl.PactParityStep); s.Attempt != 2 || s.State.String() != checkout.StepSucceeded || len(ran) != 2 ||
 		!ran[1].Preparer || ran[1].ContainerID == lost {
 		t.Fatalf("the check: %+v %+v", s, ran)
 	}
@@ -250,13 +250,13 @@ func TestACheckInThePreparerRefusesItsFoldBeforeTheBuild(t *testing.T) {
 				t.Errorf("it took %s", took)
 			}
 			s := f.step(r.ID, checkout.KindFold, dsl.ConsistencyStep)
-			if s.State != checkout.StepFailed || s.Attempt != 1 || !strings.Contains(detail(s.Detail), c.says) || strings.Contains(detail(s.Detail), "not yours") {
+			if s.State.String() != checkout.StepFailed || s.Attempt != 1 || !strings.Contains(detail(s.Detail), c.says) || strings.Contains(detail(s.Detail), "not yours") {
 				t.Fatalf("%+v: %s", s, detail(s.Detail))
 			}
 			if ran := f.runsOf(r.ID, dsl.ConsistencyStep); len(ran) != 1 || !ran[0].Preparer {
 				t.Errorf("the check ran: %+v", ran)
 			}
-			if b := f.step(r.ID, checkout.KindFold, "build"); b.State != checkout.StepSkipped || len(f.runsOf(r.ID, "build")) != 0 {
+			if b := f.step(r.ID, checkout.KindFold, "build"); b.State.String() != checkout.StepSkipped || len(f.runsOf(r.ID, "build")) != 0 {
 				t.Errorf("the build: %+v", b)
 			}
 		})

@@ -128,7 +128,7 @@ func TestTenRequestsWaitingOnAFullNodeMoveAndFinish(t *testing.T) {
 	on := map[string]int{}
 	for _, id := range ids {
 		v := f.view(id).Volume
-		if v.State != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName == "target-1" {
+		if v.State.String() != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName == "target-1" {
 			t.Fatalf("request %s did not move off the full node: %+v", id, v)
 		}
 		on[*v.TargetName]++
@@ -163,7 +163,7 @@ func TestARequestWithARunningStepIsNeverMoved(t *testing.T) {
 		c.add(time.Minute)
 		f.pass()
 	}
-	if v := f.view(id).Volume; *v.TargetName != "target-1" || v.State != checkout.VolumeHeld {
+	if v := f.view(id).Volume; *v.TargetName != "target-1" || v.State.String() != checkout.VolumeHeld {
 		t.Fatalf("a request with a running step moved: %+v", v)
 	}
 	if _, err := f.s.Relocate(f.ctx, id, "laptop", false, names{}); !errors.Is(err, checkout.ErrStepRuns) {
@@ -183,10 +183,10 @@ func TestARequestWithARunningStepIsNeverMoved(t *testing.T) {
 	}
 	f.until("held on the laptop", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && *v.TargetName == "target-2"
+		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-2"
 	})
 	for _, s := range f.steps(id) {
-		if s.ID == fetch.ID && s.State != checkout.StepSucceeded {
+		if s.ID == fetch.ID && s.State.String() != checkout.StepSucceeded {
 			t.Fatalf("the running step was stopped by the move: %+v", s)
 		}
 		if s.Generation == fetch.Generation && s.Step == "build" && s.StartedAt != nil {
@@ -233,10 +233,10 @@ func TestRelocateOnCommand(t *testing.T) {
 	f.pass()
 	f.until("moved", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
 	})
 	// A done fold keeps its verdict.
-	if w := f.worktree(id, checkout.KindFold); w.State != checkout.Ready {
+	if w := f.worktree(id, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 	f.sys.mu.Lock()
@@ -265,7 +265,7 @@ func TestAMoveToANodeGoneIsPlacedByQitsSystem(t *testing.T) {
 		v := f.view(r.ID).Volume
 		f.sys.mu.Lock()
 		defer f.sys.mu.Unlock()
-		return v.State == checkout.VolumeHeld && len(f.sys.named) == 1 && len(f.sys.holds) >= 2
+		return v.State.String() == checkout.VolumeHeld && len(f.sys.named) == 1 && len(f.sys.holds) >= 2
 	})
 	if v := f.view(r.ID).Volume; *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
@@ -301,7 +301,7 @@ func TestAMoveDoesNotPublishAgain(t *testing.T) {
 	if f.publishLeases() != publishes || len(f.imageLeases()) != images {
 		t.Fatalf("published %d→%d, images %d→%d\n%s", publishes, f.publishLeases(), images, len(f.imageLeases()), f.describe())
 	}
-	if st := f.publishStep(r); st.State != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
+	if st := f.publishStep(r); st.State.String() != checkout.StepSkipped || !strings.Contains(detail(st.Detail), "published at this commit already") {
 		t.Fatalf("%+v\n%s", st, f.describe())
 	}
 }
@@ -357,17 +357,17 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 	}
 	f.until("the report step waits for memory", func() bool {
 		s := f.step(id, checkout.KindFold, "reports")
-		return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+		return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
 	})
 	compile := f.step(id, checkout.KindFold, "compile")
-	if compile.State != checkout.StepSucceeded || f.step(id, checkout.KindFold, "unit tests").State != checkout.StepSucceeded {
+	if compile.State.String() != checkout.StepSucceeded || f.step(id, checkout.KindFold, "unit tests").State.String() != checkout.StepSucceeded {
 		t.Fatalf("the build did not pass before the report step: %s", f.describe())
 	}
 	for range 30 {
 		c.add(20 * time.Second)
 		f.pass()
 	}
-	if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetName != "target-1" {
+	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-1" {
 		t.Fatalf("a request whose build passed moved for its last step: %+v\n%s", v, f.describe())
 	}
 	tgt.Take(-3900)
@@ -376,7 +376,7 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 		t.Fatalf("moved: %+v", v)
 	}
 	for _, s := range f.steps(id) {
-		if s.State == checkout.StepSuperseded || s.Attempt > 1 {
+		if s.State.String() == checkout.StepSuperseded || s.Attempt > 1 {
 			t.Fatalf("a step was thrown away or run again: %+v\n%s", s, f.describe())
 		}
 	}
@@ -395,9 +395,9 @@ func TestARequestThatPassedItsBuildStaysForItsLastStep(t *testing.T) {
 func (f *fixture) compileWaits(id string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
+			if w.Kind.String() == checkout.KindFold {
 				s := f.step(id, checkout.KindFold, "compile")
-				return s.State == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
+				return s.State.String() == checkout.StepLeased && strings.Contains(detail(s.Detail), "memory")
 			}
 		}
 		return false
@@ -432,7 +432,7 @@ func TestARequestMovesOnlyToANodeWithRoomForItsNextStep(t *testing.T) {
 	onRooms(f, tgt, 4000)
 	f.until("held on another node", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if n := ranScripts(tgt, "compile-ran"); n != 1 {
@@ -581,18 +581,18 @@ func TestAMoveToANodeThatFilledUpWaitsUnprovisionedForAPlace(t *testing.T) {
 	// It asks ws-proof for a minute and a half first (qits-4373).
 	f.untilMoving(c, "it waits for a place", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	})
 	for range 5 {
 		f.pass()
 	}
-	if v := f.view(id).Volume; v.State != checkout.VolumeCommissioning || v.TargetName != nil {
+	if v := f.view(id).Volume; v.State.String() != checkout.VolumeCommissioning || v.TargetName != nil {
 		t.Fatalf("held while every node is full: %+v", v)
 	}
 	f.sys.free("target-3")
 	f.until("held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && *v.TargetName == "target-3"
+		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	f.sys.mu.Lock()
@@ -616,7 +616,7 @@ func TestALostRequestWaitsUnprovisionedWhileEveryOtherNodeIsFull(t *testing.T) {
 	f.loseNode(id)
 	f.until("it waits for a place", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	})
 	for range 5 {
 		f.pass()
@@ -654,7 +654,7 @@ func TestAMoveByNameToAFullNodeNeedsForce(t *testing.T) {
 	}
 	f.until("held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && *v.TargetName == "target-3"
+		return v.State.String() == checkout.VolumeHeld && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if most := f.sys.mostHeldOn("target-3"); most != 2 {
@@ -719,7 +719,7 @@ func TestARequestThatResumesOntoItsFullNodeMovesToAFreePlace(t *testing.T) {
 	f, _, id, _, laptop := resumed(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 1})
 	f.until("it is held on ws-proof", func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
 	})
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	if n := laptop(); n != 0 {
@@ -747,7 +747,7 @@ func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	// A request opened later takes no place before it.
 	later, _ := f.folded()
 	f.pass()
-	if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetName != "target-2" || laptop() != 0 {
+	if v := f.view(id).Volume; v.State.String() != checkout.VolumeHeld || *v.TargetName != "target-2" || laptop() != 0 {
 		t.Fatalf("it did not keep its volume and wait: %+v, %d containers", v, laptop())
 	}
 	full.Store(false)
@@ -755,7 +755,7 @@ func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	// qits-system does not count the request that waits; the fake does.
 	f.sys.bound(map[string]int{"target-1": 0, "target-2": 2, "target-3": 0})
 	f.pass()
-	if v := f.view(later.ID).Volume; v.State != checkout.VolumeCommissioning {
+	if v := f.view(later.ID).Volume; v.State.String() != checkout.VolumeCommissioning {
 		t.Fatalf("a later request took its place: %+v", v)
 	}
 	f.until("the request is ready", f.all(id, checkout.Ready))
@@ -839,13 +839,13 @@ func TestARequestOverALoweredBoundMovesToAFreePlace(t *testing.T) {
 	tgt, running, waiting := f.tgt, f.running, f.waiting
 	f.untilMoving(f.c, "the waiting request is held on the laptop", func() bool {
 		v := f.view(waiting).Volume
-		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
+		return v.State.String() == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
 	}, f.gate)
 	for _, id := range running {
 		if !f.stepIs(id, "compile", checkout.StepRunning)() {
 			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
 		}
-		if v := f.view(id).Volume; *v.TargetName != "target-3" || v.State != checkout.VolumeHeld {
+		if v := f.view(id).Volume; *v.TargetName != "target-3" || v.State.String() != checkout.VolumeHeld {
 			t.Fatalf("a request with a running step moved: %+v", v)
 		}
 	}
@@ -881,7 +881,7 @@ func TestARequestOverALoweredBoundWaitsInTheQueue(t *testing.T) {
 	running, waiting := f.running, f.waiting
 	f.untilMoving(f.c, "it waits for a place", func() bool {
 		v := f.view(waiting).Volume
-		return v.State == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
+		return v.State.String() == checkout.VolumeCommissioning && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
 	}, f.gate)
 	for range 5 {
 		f.c.add(20 * time.Second)

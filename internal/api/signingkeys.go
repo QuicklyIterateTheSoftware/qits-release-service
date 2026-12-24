@@ -1,102 +1,71 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
-	"log/slog"
 	"net/http"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/calls"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
 
 // The signing key's doors (qits-4180, epic qits-2397) have no Java
-// equivalent. Reading what key there is takes the request reads' roles;
-// making, importing and exporting it are a person's admin sign-in only:
-// qits:admin-agent, the desk and agents are refused, as an agent must never
-// hold the key.
+// equivalent.
 
-const taskSigningKeys = "qits-4180"
-
-const signingKey = Prefix + "/signing-keys/" + signingkeys.KindAndroid
-
-// keyAdmins: the signing key's writes and its export.
-var keyAdmins = []string{Admin}
-
-var signingKeysTable = Table{"SigningKeys", []Route{
-	{Method: "GET", Path: signingKey, Roles: callers, Task: taskSigningKeys},
-	{Method: "POST", Path: signingKey, Roles: keyAdmins, Task: taskSigningKeys},
-	{Method: "PUT", Path: signingKey + "/keystore", Roles: keyAdmins, Task: taskSigningKeys},
-	{Method: "POST", Path: signingKey + "/export", Roles: keyAdmins, Task: taskSigningKeys},
-}}
-
-// SigningKeyHandlers are the signing key's doors, by pattern.
-func SigningKeyHandlers(k *signingkeys.Service, log *slog.Logger) map[string]http.Handler {
-	h := keyHandlers{k}
-	serve := func(fn func(*http.Request) (int, any, error)) http.Handler {
-		return handlers{log: log}.serve(func(r *http.Request) (int, any, error) {
-			status, body, err := fn(r)
-			return status, body, keyProblem(err)
-		})
+func (a API) getSigningKey(ctx context.Context, _ apigen.GetSigningKeyCall) (none apigen.GetSigningKeyAnswer, _ error) {
+	k, err := a.Keys.Get(ctx)
+	if err != nil {
+		return none, keyProblem(err)
 	}
-	return map[string]http.Handler{
-		"GET " + signingKey:               serve(h.get),
-		"POST " + signingKey:              serve(h.create),
-		"PUT " + signingKey + "/keystore": serve(h.importKey),
-		"POST " + signingKey + "/export":  serve(h.export),
+	return apigen.GetSigningKey200(k), nil
+}
+
+func (a API) createSigningKey(ctx context.Context, _ apigen.CreateSigningKeyCall) (none apigen.CreateSigningKeyAnswer, _ error) {
+	k, err := a.Keys.Create(ctx, requests.CallerFrom(ctx).Principal)
+	if err != nil {
+		return none, keyProblem(err)
 	}
+	return apigen.CreateSigningKey201(k), nil
 }
 
-type keyHandlers struct{ k *signingkeys.Service }
-
-type importBody struct {
-	// Keystore is the PKCS#12 keystore, base64.
-	Keystore string `json:"keystore"`
-	Password string `json:"password"`
-}
-
-type exportBody struct {
-	// Confirm is the stored key's certificateSha256: the confirmation.
-	Confirm string `json:"confirm"`
-}
-
-func (h keyHandlers) get(r *http.Request) (int, any, error) {
-	k, err := h.k.Get(r.Context())
-	return http.StatusOK, k, err
-}
-
-func (h keyHandlers) create(r *http.Request) (int, any, error) {
-	k, err := h.k.Create(r.Context(), requests.CallerFrom(r.Context()).Principal)
-	return http.StatusCreated, k, err
-}
-
-func (h keyHandlers) importKey(r *http.Request) (int, any, error) {
-	var b importBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+func (a API) importSigningKey(ctx context.Context, call apigen.ImportSigningKeyCall) (none apigen.ImportSigningKeyAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
 	}
+	// The PKCS#12 keystore, base64.
 	keystore, err := base64.StdEncoding.DecodeString(b.Keystore)
 	if err != nil {
 		keystore, err = base64.RawStdEncoding.DecodeString(b.Keystore)
 	}
 	if err != nil || len(keystore) == 0 {
-		return 0, nil, &requests.Problem{Status: http.StatusBadRequest, Code: "invalid-keystore",
+		return none, &requests.Problem{Status: http.StatusBadRequest, Code: "invalid-keystore",
 			Message: "keystore is not a PKCS#12 keystore in base64."}
 	}
-	k, created, err := h.k.Import(r.Context(), keystore, b.Password, requests.CallerFrom(r.Context()).Principal)
-	if created {
-		return http.StatusCreated, k, err
+	k, created, err := a.Keys.Import(ctx, keystore, b.Password, requests.CallerFrom(ctx).Principal)
+	switch {
+	case err != nil:
+		return none, keyProblem(err)
+	case created:
+		return apigen.ImportSigningKey201(k), nil
 	}
-	return http.StatusOK, k, err
+	return apigen.ImportSigningKey200(k), nil
 }
 
-func (h keyHandlers) export(r *http.Request) (int, any, error) {
-	var b exportBody
-	if err := decode(r, &b, true); err != nil {
-		return 0, nil, err
+// exportSigningKey takes the stored key's certificateSha256 as the confirmation.
+func (a API) exportSigningKey(ctx context.Context, call apigen.ExportSigningKeyCall) (none apigen.ExportSigningKeyAnswer, _ error) {
+	b, err := calls.Body(call.Body)
+	if err != nil {
+		return none, err
 	}
-	e, err := h.k.Export(r.Context(), b.Confirm, requests.CallerFrom(r.Context()).Principal)
-	return http.StatusOK, e, err
+	e, err := a.Keys.Export(ctx, b.Confirm, requests.CallerFrom(ctx).Principal)
+	if err != nil {
+		return none, keyProblem(err)
+	}
+	return apigen.ExportSigningKey200(e), nil
 }
 
 // keyProblem answers the signing key's refusals with their codes.

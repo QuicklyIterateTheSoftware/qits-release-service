@@ -41,7 +41,7 @@ func TestACommandsLogIsPagedToItsLastLine(t *testing.T) {
 	after, pages := "", 0
 	for ; pages < 100; pages++ {
 		p, err := f.s.StepLog(f.ctx, id, s.ID, after)
-		if err != nil || p.Source != "LEASE" {
+		if err != nil || p.Source.String() != "LEASE" {
 			t.Fatalf("page %d after %q: %+v %v", pages, after, p, err)
 		}
 		got.WriteString(p.Text)
@@ -88,7 +88,7 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 	after := ""
 	for range 10 {
 		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, after)
-		if err != nil || p.Source != "LEASE" {
+		if err != nil || p.Source.String() != "LEASE" {
 			t.Fatalf("after %q: %+v %v", after, p, err)
 		}
 		got.WriteString(p.Text)
@@ -112,7 +112,7 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "build", 2, false)
 	f.sys.logErr = system.ErrNoLog
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "three\n") {
+	if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "three\n") {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -131,13 +131,13 @@ func TestALeasesCursorAfterTheLeaseEndedReadsTheStoredTail(t *testing.T) {
 			{Text: "two\nfailed: exit 2\n", Next: ""},
 		}}
 		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-		if err != nil || p.Source != "LEASE" || p.Next != cursor {
+		if err != nil || p.Source.String() != "LEASE" || p.Next != cursor {
 			t.Fatalf("%+v %v", p, err)
 		}
 		f.exit(r.ID, checkout.KindFold, "build", 2, false)
 		f.sys.logErr = system.ErrNoLog
 		p, err = f.s.StepLog(f.ctx, r.ID, s.ID, cursor)
-		if err != nil || p.Source != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {
+		if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {
 			t.Fatalf("after %q: %+v %v", cursor, p, err)
 		}
 	}

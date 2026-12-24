@@ -11,7 +11,7 @@ moved and withdrawn, and the githost folds its sources. Each open request keeps 
 worktree per fold, source and automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
-output in. Of the release's routes (qits-3379) only `branch-deliveries` still answers 501.
+output in.
 
 It deploys as the application `qits-release` at `release.qits.<domain>`, API base `/release/api`.
 
@@ -840,8 +840,17 @@ is refused. An export may be done again: a one-time download is a trap.
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
 `/release/api` in place of `/projects/api`, so a consumer only swaps the base. `internal/api` holds
-them as one table per Java controller, each route with the roles of its `@RolesAllowed` and the
-feature that implements it.
+who may call each operation, by the Java controllers, with the roles of its `@RolesAllowed`, and
+serves them.
+
+`openapigen` makes `internal/apigen`, the types and the routes, from `docs/openapi.yml`. Run it after
+a change there and commit what it writes:
+`go run qits.wohlben.eu/qits-integrations-golib/openapigen generate`. The release's gate runs its
+`check`. A status, a field or an enum value the document lacks does not compile. A refusal of a status
+the operation does not name there is a 500, and so is an answer with a stored word its enum lacks: a new
+one goes into the document first (`internal/calls`). The routes that are no operation stand in
+`openapigen.yaml`. A member the document marks `x-qits-raw` is checked by its operation, in the
+operation's own words.
 
 | Routes | Count | Feature |
 |---|---|---|
@@ -850,7 +859,7 @@ feature that implements it.
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH runs a failed publish phase again, DEPLOY re-arms a failed deployment verdict, both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
-| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` (served); `…/branch-deliveries` (501: it needs a delivery ledger) | 3 | qits-3379 |
+| `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` `…/branch-deliveries` | 3 | qits-3379, served |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
@@ -862,8 +871,7 @@ feature that implements it.
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
-roles 403, and the idp out of reach 503. A route not served yet then answers 501:
-`{"message": "Not implemented yet: qits-3377 brings this route.", "code": "NOT_IMPLEMENTED"}`.
+roles 403, and the idp out of reach 503.
 
 Where the served APIs differ from Java:
 
@@ -898,8 +906,8 @@ Where the served APIs differ from Java:
 
 ## Names in the place of ids
 
-A path takes a name where it takes an id (qits-4393). `handlers.named` puts the ids in its place
-before a handler runs, so each check of who may do what sees ids only: a name passes no check that
+A path takes a name where it takes an id (qits-4393). `API.named` puts the ids in its place
+before an operation runs, so each check of who may do what sees ids only: a name passes no check that
 its id fails. The rules are in `internal/requests/names.go`:
 
 - **`{projectId}`**: the slug, the name or the id. The requests hold ids and slugs; for any other
@@ -1071,8 +1079,6 @@ from `internal/contracts`:
   document, moved to `/release/api`, and the reads that are new here. Served at
   `/release/q/openapi`. `TestOpenAPI` holds it to the routes, and qits-ci's golden-master coverage
   gate (qits-1940) holds `golden-masters/` to its operations: every one has a golden master.
-  `GET /release/api/branch-deliveries` still answers 501 until qits-3379, and its golden master
-  says so.
 
 - **The golden masters**, `golden-masters/` (`contracts.golden-masters`, published as the Maven
   `eu.wohlben.qits:qits-release-golden-masters`, the npm `@qits/release-golden-masters` and the Go

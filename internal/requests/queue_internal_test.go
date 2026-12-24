@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -23,8 +24,8 @@ func viewIDs(views []View) []string {
 // scheduler's order, then what waits (those with live steps first, then the
 // oldest), then the ended ones, newest first: never by update time alone.
 func TestQueueOrder(t *testing.T) {
-	v := func(id, group string, live bool, rank, created, updated int) View {
-		return View{ID: id, Queue: queue.Place{Group: group}, live: live, rank: rank,
+	v := func(id string, group queue.Group, live bool, rank, created, updated int) View {
+		return View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: id, Queue: queue.Place{Group: group}}, live: live, rank: rank,
 			created: base.Add(time.Duration(created) * time.Minute), updated: base.Add(time.Duration(updated) * time.Minute)}
 	}
 	views := []View{
@@ -48,7 +49,7 @@ func TestQueueOrder(t *testing.T) {
 // A request with no live step is placed by its state; an ended one is
 // FINISHED and has no reason.
 func TestPlaceOf(t *testing.T) {
-	sum := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(2), Reason: ptr("build/test: Waiting")}}
+	sum := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(int32(2)), Reason: ptr("build/test: Waiting")}}
 	if p := placeOf(View{State: Folded}, queue.Facts{}, sum, true); p.Group != queue.Next || *p.Position != 2 {
 		t.Errorf("live: %+v", p)
 	}
@@ -81,13 +82,13 @@ func TestAStoppedRequestDoesNotWait(t *testing.T) {
 	if p := placeOf(rejected, queue.Facts{}, waiting, true); p.Group != queue.Stopped || *p.Reason != "Rejected: An automation failed." {
 		t.Errorf("rejected: %+v", p)
 	}
-	if p := placementOf(rejected, queue.Facts{}, waiting, true); p.Step != nil || *p.Wait != queue.WaitPush || *p.Detail != "Rejected: An automation failed." {
+	if p := placementOf(rejected, queue.Facts{}, waiting, true); p.Step != nil || p.Wait.String() != queue.WaitPush || *p.Detail != "Rejected: An automation failed." {
 		t.Errorf("rejected: %+v", p)
 	}
 	if p := placeOf(rejected, queue.Facts{}, queue.Summary{}, false); p.Group != queue.Stopped {
 		t.Errorf("no live step: %+v", p)
 	}
-	next := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(1)}, Step: &row}
+	next := queue.Summary{Place: queue.Place{Group: queue.Next, Position: ptr(int32(1))}, Step: &row}
 	if p := placeOf(rejected, queue.Facts{}, next, true); p.Group != queue.Next {
 		t.Errorf("a step asks for its lease: %+v", p)
 	}

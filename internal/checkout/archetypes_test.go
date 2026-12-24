@@ -61,7 +61,7 @@ func (f *fixture) drive(id, failing string) []string {
 			if s.WorktreeID != w.ID || s.Generation != w.Generation || s.LeaseID == nil || seen[*s.LeaseID] {
 				continue
 			}
-			if s.State != checkout.StepLeased && s.State != checkout.StepStarting && s.State != checkout.StepRunning {
+			if s.State.String() != checkout.StepLeased && s.State.String() != checkout.StepStarting && s.State.String() != checkout.StepRunning {
 				continue
 			}
 			seen[*s.LeaseID], moved = true, true
@@ -96,7 +96,7 @@ func (f *fixture) settled(id string) bool {
 	w := f.worktree(id, checkout.KindFold)
 	for _, s := range f.steps(id) {
 		if s.WorktreeID == w.ID && s.Generation == w.Generation {
-			switch s.State {
+			switch s.State.String() {
 			case checkout.StepQueued, checkout.StepStarting, checkout.StepLeased, checkout.StepRunning, checkout.StepEnding:
 				return false
 			}

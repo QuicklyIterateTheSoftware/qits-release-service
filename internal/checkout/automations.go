@@ -119,7 +119,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 				f.Excerpt = text(run.Detail)
 			}
 			if run.ExitCode != nil {
-				code := int(*run.ExitCode)
+				code := *run.ExitCode
 				f.ExitCode = &code
 			}
 			if run.Failure != nil && *run.Failure == FailMemory {

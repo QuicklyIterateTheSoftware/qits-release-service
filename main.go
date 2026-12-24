@@ -32,7 +32,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
-	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/app"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
@@ -340,7 +339,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	probes.AddReadiness("database", pool.Ping)
 	probes.AddReadiness("eventstream database", esdb.Ping)
 
-	handler := ingress.Wrap(server.New(d, &probes, api.Tables...), ingressOptions(cfg, certificate, validator, tokens, log))
+	handler := ingress.Wrap(server.New(d, &probes), ingressOptions(cfg, certificate, validator, tokens, log))
 	plain, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

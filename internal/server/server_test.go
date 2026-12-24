@@ -34,15 +34,14 @@ func get(t *testing.T, url, bearer string) (int, string) {
 	return res.StatusCode, string(b)
 }
 
-// Without the request service every route answers 501 behind the guard;
-// health and the OpenAPI document are open.
+// The API is behind the guard; health and the OpenAPI document are open.
 func TestServer(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	d := &app.Deps{Auth: idp.Validator(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	var probes health.Registry
 	ready := errors.New("database down")
 	probes.AddReadiness("database", func(context.Context) error { return ready })
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 	base := srv.URL + "/release"
 
@@ -69,10 +68,6 @@ func TestServer(t *testing.T) {
 	if status, _ := get(t, list, idp.Mint(t, "qits:nobody")); status != http.StatusForbidden {
 		t.Errorf("wrong role: %d", status)
 	}
-	status, body = get(t, list, idp.Mint(t, "qits:admin"))
-	if status != http.StatusNotImplemented || !strings.Contains(body, `"code":"NOT_IMPLEMENTED"`) {
-		t.Errorf("without the request service: %d %s", status, body)
-	}
 	if status, _ := get(t, srv.URL+"/release/nothing", ""); status != http.StatusNotFound {
 		t.Errorf("an unknown path: %d", status)
 	}
@@ -86,16 +81,13 @@ func (r *recorder) HandleFunc(p string, _ func(http.ResponseWriter, *http.Reques
 	r.patterns = append(r.patterns, p)
 }
 
-// Register puts every route of every table, and the /release/q tree, on the
+// Register puts every operation, and the /release/q tree, on the
 // mux it is given: what the OpenAPI check reads.
 func TestRegister(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	var rec recorder
-	server.Register(&rec, &app.Deps{Auth: idp.Validator()}, &health.Registry{}, api.Tables...)
-	want := 1
-	for _, tbl := range api.Tables {
-		want += len(tbl.Routes)
-	}
+	server.Register(&rec, &app.Deps{Auth: idp.Validator()}, &health.Registry{})
+	want := 1 + len(api.Routes)
 	if len(rec.patterns) != want || rec.patterns[0] != "/release/q/" {
 		t.Errorf("%d patterns, want %d: %v", len(rec.patterns), want, rec.patterns[:3])
 	}
@@ -103,15 +95,15 @@ func TestRegister(t *testing.T) {
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-// With the request service the served routes answer; the rest stay 501.
+// The served routes answer.
 func TestServerServes(t *testing.T) {
 	env := testkit.Start(t)
 	admin := env.Idp.Mint(t, "qits:admin")
 	status, body := get(t, env.URL+"/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests", admin)
-	if status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
+	if status != http.StatusOK {
 		t.Errorf("a served route: %d %s", status, body)
 	}
-	if status, body := get(t, env.URL+"/release/api/branch-deliveries?branch=x", admin); status != http.StatusOK || strings.Contains(body, "NOT_IMPLEMENTED") {
+	if status, body := get(t, env.URL+"/release/api/branch-deliveries?branch=x", admin); status != http.StatusOK {
 		t.Errorf("branch-deliveries route: %d %s", status, body)
 	}
 }
@@ -146,12 +138,14 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	body := `{"branch":"ticket/qits-2","mergedSha":"` + *a.Request.MergedSha + `","upstreamRequestId":"` + a.Request.ID +
 		`","reason":"r","priority":"HIGH","note":"n","toRequestId":"new","foldSha":"` + *a.Request.MergedSha + `","hold":true}`
 	n := 0
-	for pattern := range api.Handlers(nil, nil, slog.Default()) {
-		method, path, _ := strings.Cut(pattern, " ")
-		if method == http.MethodGet {
+	writes := map[string]bool{}
+	for _, r := range api.Routes {
+		pattern, method, path := r.Pattern(), r.Method, r.Path
+		if method == http.MethodGet || strings.Contains(path, "/signing-keys/") {
 			continue
 		}
 		n++
+		writes[pattern] = true
 		// Each phase of the rerun is its own write: QA, PUBLISH, DEPLOY.
 		for _, phase := range []string{"QA", "PUBLISH", "DEPLOY"} {
 			path := strings.NewReplacer("{repoId}", "r1", "{requestId}", a.Request.ID, "{projectId}", "p1", "{phase}", phase, "{kind}", "entity-diagram").Replace(path)
@@ -184,7 +178,7 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	// the project's parity (p1, the request's project): file a ticket,
 	// ignore an entry.
 	for pattern := range guestMay {
-		if _, served := api.Handlers(nil, nil, slog.Default())[pattern]; !served {
+		if !writes[pattern] {
 			t.Errorf("%s is no write route", pattern)
 		}
 	}

@@ -1514,7 +1514,7 @@ func (f *fixture) view(id string) checkout.View {
 func (f *fixture) worktree(id, kind string) checkout.WorktreeView {
 	f.t.Helper()
 	for _, w := range f.view(id).Worktrees {
-		if w.Kind == kind {
+		if w.Kind.String() == kind {
 			return w
 		}
 	}
@@ -1540,7 +1540,7 @@ func (f *fixture) all(id, state string) func() bool {
 			return false
 		}
 		for _, w := range v.Worktrees {
-			if w.State != state {
+			if w.State.String() != state {
 				return false
 			}
 		}

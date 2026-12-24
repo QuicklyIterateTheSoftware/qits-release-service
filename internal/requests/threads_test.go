@@ -241,10 +241,10 @@ func TestAnUnresolvedThreadBlocksApproval(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 	e, err := s.EligibilityOf(ctx, repo, v.ID, alice)
-	if err != nil || !slices.Contains(e.EligibleRequirementIDs, requests.ReqThreadsResolved) || len(e.UnresolvedThreads) != 1 {
+	if err != nil || !slices.Contains(e.EligibleRequirementIds, requests.ReqThreadsResolved) || len(e.UnresolvedThreads) != 1 {
 		t.Fatalf("%+v %v", e, err)
 	}
-	if e, _ := s.EligibilityOf(ctx, repo, v.ID, wsOther); slices.Contains(e.EligibleRequirementIDs, requests.ReqThreadsResolved) {
+	if e, _ := s.EligibilityOf(ctx, repo, v.ID, wsOther); slices.Contains(e.EligibleRequirementIds, requests.ReqThreadsResolved) {
 		t.Fatalf("%+v", e)
 	}
 

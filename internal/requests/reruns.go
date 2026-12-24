@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
@@ -328,20 +329,10 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 
 // ArtifactsView is Java's ReleaseArtifactsDto: what a request's release
 // declares, at its version.
-type ArtifactsView struct {
-	Version     *string        `json:"version"`
-	ReleasedSha *string        `json:"releasedSha"`
-	Deployable  bool           `json:"deployable"`
-	Artifacts   []ArtifactView `json:"artifacts"`
-	Detail      *string        `json:"detail"`
-}
+type ArtifactsView = apigen.ReleaseArtifactsDto
 
 // ArtifactView is one artifact of ArtifactsView.
-type ArtifactView struct {
-	Type    string `json:"type"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
+type ArtifactView = apigen.ReleaseArtifactDto
 
 // Artifacts answers what the request's release declares (Java
 // ReleaseRequests.artifacts): "Not released yet" before the tag; then the
@@ -352,7 +343,7 @@ func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsV
 	if err != nil {
 		return ArtifactsView{}, err
 	}
-	out := ArtifactsView{Artifacts: []ArtifactView{}}
+	out := ArtifactsView{Artifacts: []ArtifactView{}, Version: nil, ReleasedSha: nil, Deployable: false, Detail: nil}
 	rel, err := currentRelease(ctx, s.queries(), r)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (rel.ReleaseSha == nil || r.Version == nil) {
 		out.Detail = ptr("Not released yet")

@@ -26,8 +26,8 @@ func gitmodules(paths ...string) string {
 func (f *fixture) foldIs(id, state string) func() bool {
 	return func() bool {
 		for _, w := range f.view(id).Worktrees {
-			if w.Kind == checkout.KindFold {
-				return w.State == state
+			if w.Kind.String() == checkout.KindFold {
+				return w.State.String() == state
 			}
 		}
 		return false
@@ -96,7 +96,7 @@ func TestASubmoduleOfNoRepositoryFails(t *testing.T) {
 	}
 	f.gh.setDown(false)
 	f.until("the fold fails", f.foldIs(r.ID, checkout.Failed))
-	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State != checkout.StepFailed ||
+	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State.String() != checkout.StepFailed ||
 		!strings.Contains(f.logOf(r.ID, checkout.KindFold, "submodule webui"), "stranger, which is not a repository of this project") {
 		t.Fatalf("%+v\n%s", s, f.logOf(r.ID, checkout.KindFold, "submodule webui"))
 	}
@@ -148,7 +148,7 @@ func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 	f.pass()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "Waiting for the step's token") {
+	if s.State.String() != checkout.StepQueued || !strings.Contains(detail(s.Detail), "Waiting for the step's token") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	f.creds.mu.Lock()
@@ -164,7 +164,7 @@ func TestAFetchTokenNeverFallsBackToTheProject(t *testing.T) {
 	f.creds.mu.Unlock()
 	f.sys.run = true
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
-	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "submodule webui"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	repos := map[string]string{}
@@ -208,7 +208,7 @@ func TestANewSubmoduleIsCheckedOutAtOnce(t *testing.T) {
 	f.repo.Gitlink(r.FoldBranch, "b/added", added.Head("main"))
 	f.fold(r, requests.Folded, nil)
 	f.until("the fold is ready", f.foldIs(r.ID, checkout.Ready))
-	if s, _ := f.subStep(r.ID, "submodule b/added"); s.State != checkout.StepSucceeded {
+	if s, _ := f.subStep(r.ID, "submodule b/added"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("the added submodule: %+v", s)
 	}
 	r2 := f.open(requests.Pending)
@@ -240,7 +240,7 @@ func TestSubmoduleReadsAreBounded(t *testing.T) {
 	if f.gh.submoduleReads > 40 {
 		t.Fatalf("%d submodule reads", f.gh.submoduleReads)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "submodule x/40"); s.State != checkout.StepQueued {
+	if s := f.step(r.ID, checkout.KindFold, "submodule x/40"); s.State.String() != checkout.StepQueued {
 		t.Fatalf("%+v", s)
 	}
 
@@ -248,7 +248,7 @@ func TestSubmoduleReadsAreBounded(t *testing.T) {
 	g.repo.Commit("main", ".gitmodules", strings.Repeat("# padding\n", 7000)+gitmodules("a", "b"))
 	r2, _ := g.folded()
 	g.pass()
-	if s := g.step(r2.ID, checkout.KindFold, "submodule (refused)"); s.State != checkout.StepQueued {
+	if s := g.step(r2.ID, checkout.KindFold, "submodule (refused)"); s.State.String() != checkout.StepQueued {
 		t.Fatalf("%+v", s)
 	}
 }

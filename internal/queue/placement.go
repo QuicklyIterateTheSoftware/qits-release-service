@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -25,49 +27,16 @@ import (
 // While a step runs, Wait is null and Phase, Step and Since name that
 // step. While the request waits, Wait is the kind of what it waits for and
 // Detail says it; Phase and Step name the step that waits, if one does.
-type Placement struct {
-	// TargetID is the target that holds its work volume, else the one its
-	// running step or its container runs on; nil while none does.
-	TargetID *string `json:"targetId"`
-	// Node is that target's name at qits-system; nil when not known.
-	Node *string `json:"node"`
-	// Volume is its work volume's state: COMMISSIONING, HELD, RELEASING or
-	// RELEASED; nil while it has none.
-	Volume *string `json:"volume"`
-	// ContainerID is its live container (a lease at qits-system), and
-	// ContainerState that lease's state (QUEUED, GRANTED, RUNNING, ENDING,
-	// …); nil while it has none, the state also when qits-system did not
-	// answer.
-	ContainerID    *string `json:"containerId"`
-	ContainerState *string `json:"containerState"`
-	// MemoryMB is the release memory its container holds now; RequestedMB
-	// what it waits for (a queued container's whole ask, or a running one's
-	// growth); nil when it has no container or waits for none.
-	MemoryMB    *int `json:"memoryMb"`
-	RequestedMB *int `json:"requestedMb"`
-	// StepRunID, Phase and Step are the step that runs, or the step that
-	// waits; Since when the running one started.
-	StepRunID *int64     `json:"stepRunId"`
-	Phase     *string    `json:"phase"`
-	Step      *string    `json:"step"`
-	Since     *time.Time `json:"since"`
-	// Wait is the kind of what it waits for (the Wait* constants); nil
-	// while a step runs and once it ended. WaitNode is the node it waits
-	// on, for memory there.
-	Wait     *string `json:"wait"`
-	WaitNode *string `json:"waitNode"`
-	// Detail says what it waits for.
-	Detail *string `json:"detail"`
-}
+type Placement = apigen.ReleasePlacementDto
 
-// Now is Placement in one line for a table: "build/build image" while a step
+// Now is p in one line for a table: "build/build image" while a step
 // runs, else "MEMORY on ws-proof: ..." for what it waits for; nil when it does
 // neither.
-func (p Placement) Now() *string {
+func Now(p Placement) *string {
 	line := ""
 	switch {
 	case p.Wait != nil:
-		line = *p.Wait
+		line = p.Wait.String()
 		if p.WaitNode != nil {
 			line += " on " + *p.WaitNode
 		}
@@ -220,13 +189,16 @@ func (r *Reader) Facts(ctx context.Context, q *store.Queries, ids []string) (map
 }
 
 // Ended is the placement of an ended request: all null.
-func Ended() Placement { return Placement{} }
+func Ended() Placement {
+	var none Placement
+	return none
+}
 
 // PlacementOf is the placement of an open request: from its live steps'
 // summary when it has any (live), else from what the request itself waits
 // for (wait).
 func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
-	p := Placement{Volume: f.Row.VolumeState}
+	p := Placement{Volume: enum.Ptr(apigen.ParseReleaseVolumeState, f.Row.VolumeState), TargetID: nil, Node: nil, ContainerID: nil, ContainerState: nil, MemoryMb: nil, RequestedMb: nil, StepRunID: nil, Phase: nil, Step: nil, Since: nil, Wait: nil, WaitNode: nil, Detail: nil}
 	switch {
 	case f.Row.VolumeTargetID != nil:
 		p.TargetID = f.Row.VolumeTargetID
@@ -243,9 +215,9 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 	if f.Row.ContainerID != nil {
 		p.ContainerID = f.Row.ContainerID
 		if u := f.Container; u != nil {
-			p.ContainerState, p.MemoryMB = ptr(u.State), ptr(u.MemoryMB)
+			p.ContainerState, p.MemoryMb = ptr(u.State), ptr(int32(u.MemoryMB))
 			if u.RequestedMB > 0 {
-				p.RequestedMB = ptr(u.RequestedMB)
+				p.RequestedMb = ptr(int32(u.RequestedMB))
 			}
 		}
 	}
@@ -265,7 +237,7 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 			p.Since = &since
 			return p
 		}
-		p.Wait, p.WaitNode, p.Detail = ptr(imgWait.Kind), imgWait.Node, ptr(imgWait.Detail)
+		p.Wait, p.WaitNode, p.Detail = enum.Ptr(apigen.ParseReleasePlacementDtoWait, ptr(imgWait.Kind)), imgWait.Node, ptr(imgWait.Detail)
 		return p
 	}
 	if live && sum.Step != nil {
@@ -282,7 +254,7 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 			wait = Wait{Kind: WaitNode, Detail: detail}
 		}
 	}
-	p.Wait, p.WaitNode, p.Detail = ptr(wait.Kind), wait.Node, ptr(wait.Detail)
+	p.Wait, p.WaitNode, p.Detail = enum.Ptr(apigen.ParseReleasePlacementDtoWait, ptr(wait.Kind)), wait.Node, ptr(wait.Detail)
 	return p
 }
 
@@ -291,12 +263,13 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 func ImageBuildPlace(f Facts) (Place, bool) {
 	_, _, imgWait, ok := activeImageBuild(f, nil)
 	if !ok {
-		return Place{}, false
+		var none Place
+		return none, false
 	}
 	if imgWait == nil {
-		return Place{Group: Running}, true
+		return Place{Group: Running, Position: nil, Reason: nil, PredictedStartAt: nil, PredictedFinishAt: nil}, true
 	}
-	return Place{Group: Waiting, Reason: ptr(imgWait.Detail)}, true
+	return Place{Group: Waiting, Reason: ptr(imgWait.Detail), Position: nil, PredictedStartAt: nil, PredictedFinishAt: nil}, true
 }
 
 // activeImageBuild describes a release image currently BUILDING for a request.

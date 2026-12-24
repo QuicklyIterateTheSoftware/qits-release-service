@@ -121,7 +121,7 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	v := f.view(r.ID).Volume
-	if v.State != checkout.VolumeCommissioning || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "asked again") {
+	if v.State.String() != checkout.VolumeCommissioning || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "asked again") {
 		t.Fatalf("%+v", v)
 	}
 	if len(f.view(r.ID).Worktrees) != 0 {
@@ -140,10 +140,10 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	c.add(time.Hour)
 	f.pass()
 	v = f.view(r.ID).Volume
-	if v.State != checkout.VolumeHeld || v.Attempts != 0 || v.Detail != nil || *v.TargetName != "target-1" {
+	if v.State.String() != checkout.VolumeHeld || v.Attempts != 0 || v.Detail != nil || *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Path != "/workspace/fold" {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InCheckout || w.Path != "/workspace/fold" {
 		t.Fatalf("%+v", w)
 	}
 	if !strings.Contains(strings.Join(f.bus.names(), ","), events.NameCheckoutChanged) {
@@ -159,7 +159,7 @@ func TestAWorkKeyQitsSystemWouldRefuseIsNotAskedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "not one qits-system takes") || len(f.sys.holds) != 0 {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "not one qits-system takes") || len(f.sys.holds) != 0 {
 		t.Fatalf("%+v %v", v, f.sys.holds)
 	}
 }
@@ -178,34 +178,34 @@ func TestTheVolumeGoesWhenTheRequestEnds(t *testing.T) {
 	f.setState(r.ID, requests.Withdrawn, nil)
 	f.sys.releaseErr = system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "steps to end") {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing || !strings.Contains(detail(v.Detail), "steps to end") {
 		t.Fatalf("%+v", v)
 	}
 	if f.sys.ended[lease] != checkout.ReasonSuperseded {
 		t.Fatalf("the running step's lease was not ended: %v", f.sys.ended)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Left {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Left {
 		t.Fatalf("%+v", w)
 	}
 	// The lease ends; the step is superseded; the volume is asked to go.
 	f.sys.set(lease, system.Ended, nil, false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSuperseded {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSuperseded {
 		t.Fatalf("%+v", s)
 	}
 	c.add(11 * time.Second)
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "WORK_VOLUME_IN_USE") {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "WORK_VOLUME_IN_USE") {
 		t.Fatalf("%+v", v)
 	}
 	f.sys.releaseErr = nil
 	c.add(time.Hour)
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased || len(f.sys.releases) != 2 {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased || len(f.sys.releases) != 2 {
 		t.Fatalf("%+v %v", v, f.sys.releases)
 	}
 	for _, s := range f.steps(r.ID) {
-		if s.State == checkout.StepQueued || s.State == checkout.StepLeased {
+		if s.State.String() == checkout.StepQueued || s.State.String() == checkout.StepLeased {
 			t.Fatalf("a step lives on: %+v", s)
 		}
 	}
@@ -242,7 +242,7 @@ func TestAVolumeInUseIsAWarningOnlyAfterMinutes(t *testing.T) {
 			for i, err := range tc.errs {
 				f.sys.releaseErr = err
 				f.pass()
-				if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleasing || v.Attempts != int32(i+1) || len(f.sys.releases) != i+1 {
+				if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleasing || v.Attempts != int32(i+1) || len(f.sys.releases) != i+1 {
 					t.Fatalf("try %d: %+v, asked %d times", i+1, v, len(f.sys.releases))
 				}
 				if got := w.count("level=WARN"); got != tc.want[i] {
@@ -264,7 +264,7 @@ func TestAVolumeInUseIsAWarningOnlyAfterMinutes(t *testing.T) {
 			}
 			f.sys.releaseErr = nil
 			f.pass()
-			if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased || v.Attempts != 0 || v.Detail != nil {
+			if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased || v.Attempts != 0 || v.Detail != nil {
 				t.Fatalf("%+v", v)
 			}
 		})
@@ -279,7 +279,7 @@ func TestARequestThatEndsBeforeItsVolumeLetsItGo(t *testing.T) {
 	f.pass()
 	f.setState(r.ID, requests.Withdrawn, nil)
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeReleased {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeReleased {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -293,7 +293,7 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	f.pass()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepLeased || s.Attempt != 1 {
+	if s.State.String() != checkout.StepLeased || s.Attempt != 1 {
 		t.Fatalf("%+v", s)
 	}
 	l := f.sys.leaseList()
@@ -323,13 +323,13 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	f.pass()
 	f.sys.set(*s.LeaseID, system.Running, nil, false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepRunning || s.StartedAt == nil {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepRunning || s.StartedAt == nil {
 		t.Fatalf("%+v", s)
 	}
 	f.pass()
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepSucceeded || *s.ExitCode != 0 || *s.OOMKilled || s.FinishedAt == nil || f.sys.ended[*s.LeaseID] != checkout.ReasonExited {
+	if s.State.String() != checkout.StepSucceeded || *s.ExitCode != 0 || *s.OomKilled || s.FinishedAt == nil || f.sys.ended[*s.LeaseID] != checkout.ReasonExited {
 		t.Fatalf("%+v", s)
 	}
 	if w := f.worktree(r.ID, checkout.KindFold); w.Sha == nil || *w.Sha != sha {
@@ -348,12 +348,12 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	}
 	f.exit(r.ID, checkout.KindFold, "check lockfile origins", 0, false)
 	m := f.step(r.ID, checkout.KindFold, "check migration versions")
-	if m.State != checkout.StepLeased {
+	if m.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", m)
 	}
 	f.exit(r.ID, checkout.KindFold, "check migration versions", 0, false)
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InDependencies {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InDependencies {
 		t.Fatalf("%+v", w)
 	}
 	if _, ok := f.sys.leaseList()[2].Env["QITS_TOKEN"]; ok {
@@ -366,7 +366,7 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 	// The fold builds. Its first check is a 0-MB platform step in the tools
 	// image, with no token.
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InBuild {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InBuild {
 		t.Fatalf("%+v", w)
 	}
 	c := f.sys.leaseList()[5]
@@ -381,7 +381,7 @@ func TestAStepFollowsItsLeaseToItsVerdict(t *testing.T) {
 		t.Fatalf("the build step: %d MB, env %v", build.MemoryMB, build.Env["QITS_TOKEN"] != "")
 	}
 	f.built(r.ID)
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -415,22 +415,22 @@ func TestAFailedStepFailsItsWorktree(t *testing.T) {
 			f.sys.logErr = c.logErr
 			f.exit(r.ID, checkout.KindFold, "checkout", c.exit, c.oom)
 			s = f.step(r.ID, checkout.KindFold, "checkout")
-			if s.State != checkout.StepFailed || *s.ExitCode != int32(c.exit) || *s.OOMKilled != c.oom || !strings.Contains(detail(s.Detail), c.want) ||
+			if s.State.String() != checkout.StepFailed || *s.ExitCode != int32(c.exit) || *s.OomKilled != c.oom || !strings.Contains(detail(s.Detail), c.want) ||
 				strings.Contains(detail(s.Detail), gitserver.Token) {
 				t.Fatalf("%+v %s", s, detail(s.Detail))
 			}
 			w := f.worktree(r.ID, checkout.KindFold)
-			if w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "checkout/checkout failed") {
+			if w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "checkout/checkout failed") {
 				t.Fatalf("%+v", w)
 			}
 			f.noSecrets(r.ID)
-			if d := f.step(r.ID, checkout.KindFold, "fetch"); d.State != checkout.StepSkipped {
+			if d := f.step(r.ID, checkout.KindFold, "fetch"); d.State.String() != checkout.StepSkipped {
 				t.Fatalf("%+v", d)
 			}
 			// A new fold moves the failed worktree on.
 			f.fold(f.request(r.ID), requests.Folded, nil)
 			f.pass()
-			if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Generation != 2 {
+			if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InCheckout || w.Generation != 2 {
 				t.Fatalf("%+v", w)
 			}
 		})
@@ -480,14 +480,14 @@ func TestALeaseRefusedOrUnanswered(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") {
+	if s.State.String() != checkout.StepStarting || !strings.Contains(detail(s.Detail), "asked again") {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.startErr = nil
 	f.sys.existing = true
 	f.pass()
 	s = f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepLeased || len(f.sys.leaseList()) != 1 || f.sys.get(*s.LeaseID).OwnerRef != "step-"+itoa(s.ID)+"-1" {
+	if s.State.String() != checkout.StepLeased || len(f.sys.leaseList()) != 1 || f.sys.get(*s.LeaseID).OwnerRef != "step-"+itoa(s.ID)+"-1" {
 		t.Fatalf("%+v %v", s, f.sys.leaseList())
 	}
 
@@ -496,10 +496,10 @@ func TestALeaseRefusedOrUnanswered(t *testing.T) {
 	r, _ = g.folded()
 	g.pass()
 	s = g.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "refused the step's lease") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "refused the step's lease") {
 		t.Fatalf("%+v", s)
 	}
-	if w := g.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+	if w := g.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 
@@ -508,7 +508,7 @@ func TestALeaseRefusedOrUnanswered(t *testing.T) {
 	h.sys.existing, h.sys.hide = true, true
 	r, _ = h.folded()
 	h.pass()
-	if s := h.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepStarting || !strings.Contains(detail(s.Detail), "lists none") {
+	if s := h.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepStarting || !strings.Contains(detail(s.Detail), "lists none") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -522,7 +522,7 @@ func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
 	f.pass()
 	for attempt := 1; attempt <= checkout.DefaultMaxAttempts; attempt++ {
 		s := f.step(r.ID, checkout.KindFold, "checkout")
-		if s.Attempt != int32(attempt) || s.State != checkout.StepLeased {
+		if s.Attempt != int32(attempt) || s.State.String() != checkout.StepLeased {
 			t.Log(detail(s.Detail))
 			t.Fatalf("attempt %d: %+v", attempt, s)
 		}
@@ -535,7 +535,7 @@ func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
 		f.pass()
 	}
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 3 times") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "lost the step 3 times") {
 		t.Log(f.describe())
 		t.Fatalf("%+v", s)
 	}
@@ -551,7 +551,7 @@ func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
 	g.pass()
 	g.sys.hide = true
 	g.pass()
-	if s := g.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepFailed || !strings.Contains(detail(s.Detail), "holds its lease no more") {
+	if s := g.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepFailed || !strings.Contains(detail(s.Detail), "holds its lease no more") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -564,12 +564,12 @@ func TestALeaseThatCannotBeReadIsReadAgain(t *testing.T) {
 	f.pass()
 	f.sys.stepErr = system.Unreachable("getLease")
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.stepErr = nil
 	f.exit(r.ID, checkout.KindFold, "checkout", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -593,12 +593,12 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	if s := f.steps(r.ID); !hasState(s, old.WorktreeID, 1, "fetch", checkout.StepSuperseded) {
 		t.Fatalf("the queued fetch was not superseded:%s", f.describe())
 	}
-	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State != checkout.StepQueued {
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State.String() != checkout.StepQueued {
 		t.Fatalf("the new checkout started beside the old: %+v", s)
 	}
 	f.sys.set(*old.LeaseID, system.Exited, code(0), false)
 	f.pass()
-	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 2 || s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	// Through the move's checks to its dependency step.
@@ -606,7 +606,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 		f.exit(r.ID, checkout.KindSource, name, 0, false)
 	}
 	dep := f.step(r.ID, checkout.KindSource, "fetch")
-	if dep.State != checkout.StepLeased || dep.Generation != 2 {
+	if dep.State.String() != checkout.StepLeased || dep.Generation != 2 {
 		t.Fatalf("%+v", dep)
 	}
 	f.sys.set(*dep.LeaseID, system.Running, nil, false)
@@ -615,7 +615,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	f.repo.Commit("ticket/qits-1", "a.go", "3\n")
 	f.fold(f.request(r.ID), requests.Folded, nil)
 	f.pass()
-	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepEnding {
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != checkout.StepEnding {
 		t.Fatalf("%+v", s)
 	}
 	f.sys.endErr = nil
@@ -623,15 +623,15 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
 		t.Fatalf("the running dependency step's lease was not ended: %v", f.sys.ended)
 	}
-	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State != checkout.StepQueued {
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State.String() != checkout.StepQueued {
 		t.Fatalf("the newer move started before the old lease ended: %+v", s)
 	}
 	f.sys.set(*dep.LeaseID, system.Ended, nil, false)
 	f.pass()
-	if s := stepAt(f.steps(r.ID), dep.ID); s.State != checkout.StepSuperseded {
+	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != checkout.StepSuperseded {
 		t.Fatalf("%+v", s)
 	}
-	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State != checkout.StepLeased {
+	if s := f.step(r.ID, checkout.KindSource, "checkout"); s.Generation != 3 || s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -641,7 +641,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 func (f *fixture) foldCheckedOut(id string) {
 	f.t.Helper()
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-		if s := f.step(id, checkout.KindFold, name); s.LeaseID != nil && s.State == checkout.StepLeased {
+		if s := f.step(id, checkout.KindFold, name); s.LeaseID != nil && s.State.String() == checkout.StepLeased {
 			f.exit(id, checkout.KindFold, name, 0, false)
 		}
 	}
@@ -649,7 +649,7 @@ func (f *fixture) foldCheckedOut(id string) {
 
 func hasState(steps []checkout.StepView, worktree, generation int64, name, state string) bool {
 	for _, s := range steps {
-		if s.WorktreeID == worktree && s.Generation == generation && s.Step == name && s.State == state {
+		if s.WorktreeID == worktree && s.Generation == generation && s.Step == name && s.State.String() == state {
 			return true
 		}
 	}
@@ -685,11 +685,11 @@ func TestASourceThatLeavesEndsItsSteps(t *testing.T) {
 			left = w
 		}
 	}
-	if left.State != checkout.Left || !strings.Contains(detail(left.Detail), "left the request") {
+	if left.State.String() != checkout.Left || !strings.Contains(detail(left.Detail), "left the request") {
 		t.Fatalf("%+v", left)
 	}
 	for _, s := range f.steps(r.ID) {
-		if s.WorktreeID == left.ID && s.State != checkout.StepSuperseded && s.State != checkout.StepEnding {
+		if s.WorktreeID == left.ID && s.State.String() != checkout.StepSuperseded && s.State.String() != checkout.StepEnding {
 			t.Fatalf("%+v", s)
 		}
 	}
@@ -707,7 +707,7 @@ func TestAnUnsafeBranchIsNotCheckedOut(t *testing.T) {
 	}
 	f.pass()
 	w := f.worktree(r.ID, checkout.KindSource)
-	if w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "characters a step does not take") || !strings.HasPrefix(w.Path, "/workspace/src/") {
+	if w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "characters a step does not take") || !strings.HasPrefix(w.Path, "/workspace/src/") {
 		t.Fatalf("%+v", w)
 	}
 	for _, l := range f.sys.leaseList() {
@@ -731,7 +731,7 @@ func TestAGithostThatIsDown(t *testing.T) {
 	f.pass()
 	// qits-4173: the volume is not placed before what release.yml requires
 	// is read, so no worktree is made yet.
-	if v := f.view(r.ID).Volume; v.State != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "once the githost answers") {
+	if v := f.view(r.ID).Volume; v.State.String() != checkout.VolumeCommissioning || !strings.Contains(detail(v.Detail), "once the githost answers") {
 		t.Fatalf("%+v", v)
 	}
 	if len(f.view(r.ID).Worktrees) != 0 || f.view(r.ID).Volume.SyncedSha != nil {
@@ -743,7 +743,7 @@ func TestAGithostThatIsDown(t *testing.T) {
 	if src := f.worktree(r.ID, checkout.KindSource); src.WantedSha == nil || *src.WantedSha != f.repo.Head("ticket/qits-1") {
 		t.Fatalf("%+v", src)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.InCheckout {
 		t.Fatalf("%+v", w)
 	}
 
@@ -755,7 +755,7 @@ func TestAGithostThatIsDown(t *testing.T) {
 	sha := g.repo.Head(r.FoldBranch)
 	g.setState(r.ID, requests.Folded, &sha)
 	g.pass()
-	if w := g.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "release.yml is not in the repository") {
+	if w := g.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "release.yml is not in the repository") {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -780,7 +780,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
 	f.through(r.ID, buildChecks...)
 	f.built(r.ID)
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Ready {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Ready {
 		t.Fatalf("%+v", w)
 	}
 	// No key file changed: the fetch is told so, and checks the worktree
@@ -790,7 +790,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "1" {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State.String() != checkout.StepLeased || f.kept(s) != "1" {
 		t.Fatalf("%+v", s)
 	}
 	f.exit(r.ID, checkout.KindFold, "fetch", 0, false)
@@ -804,7 +804,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	}
 	f.gh.setDown(true)
 	f.exit(r.ID, checkout.KindFold, "check go module origins", 0, false)
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "" {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State.String() != checkout.StepLeased || f.kept(s) != "" {
 		t.Fatalf("%+v", s)
 	}
 	f.gh.setDown(false)
@@ -818,7 +818,7 @@ func TestAGithostDownAroundTheSteps(t *testing.T) {
 	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
 		f.exit(r.ID, checkout.KindFold, name, 0, false)
 	}
-	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State != checkout.StepLeased || f.kept(s) != "" {
+	if s := f.step(r.ID, checkout.KindFold, "fetch"); s.State.String() != checkout.StepLeased || f.kept(s) != "" {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -832,13 +832,13 @@ func TestACheckoutStepsToken(t *testing.T) {
 	f.creds.err = errors.New("qits-idp answered 503")
 	r, _ := f.folded()
 	f.pass()
-	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State != checkout.StepQueued || !strings.Contains(detail(s.Detail), "token from qits-idp") {
+	if s := f.step(r.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepQueued || !strings.Contains(detail(s.Detail), "token from qits-idp") {
 		t.Fatalf("%+v", s)
 	}
 	f.creds.err = nil
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.State != checkout.StepLeased {
+	if s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	// The lease is lost: its token goes, the next attempt gets a new one.
@@ -894,7 +894,7 @@ func TestACheckoutThatFoundTheStoreChangedRunsAgain(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "checkout", 3, false)
 	f.pass()
 	s := f.step(r.ID, checkout.KindFold, "checkout")
-	if s.Attempt != 2 || s.State != checkout.StepLeased {
+	if s.Attempt != 2 || s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 }
@@ -947,7 +947,7 @@ func TestRunPassesWhenKicked(t *testing.T) {
 	go func() { f.s.Run(ctx, time.Hour); close(done) }()
 	kick := checkout.KickingBus{Bus: f.bus, Checkout: f.s}
 	deadline := time.Now().Add(10 * time.Second)
-	for f.view(r.ID).Volume == nil || f.view(r.ID).Volume.State != checkout.VolumeHeld {
+	for f.view(r.ID).Volume == nil || f.view(r.ID).Volume.State.String() != checkout.VolumeHeld {
 		if time.Now().After(deadline) {
 			t.Fatal("never held")
 		}
@@ -1038,7 +1038,7 @@ func TestAnEndingStepWithoutALease(t *testing.T) {
 			f.setState(r.ID, requests.Withdrawn, nil)
 			f.sys.findErr, f.sys.stepErr = errors.New("qits-system is down"), errors.New("qits-system is down")
 			f.pass()
-			if got := stepAt(f.steps(r.ID), s.ID); tc.ownerRef && got.State != checkout.StepEnding {
+			if got := stepAt(f.steps(r.ID), s.ID); tc.ownerRef && got.State.String() != checkout.StepEnding {
 				t.Fatalf("%+v", got)
 			}
 			f.sys.findErr = nil
@@ -1052,7 +1052,7 @@ func TestAnEndingStepWithoutALease(t *testing.T) {
 				f.sys.set(lease, system.Ended, nil, false)
 				f.pass()
 			}
-			if got := stepAt(f.steps(r.ID), s.ID); got.State != checkout.StepSuperseded {
+			if got := stepAt(f.steps(r.ID), s.ID); got.State.String() != checkout.StepSuperseded {
 				t.Fatalf("%+v", got)
 			}
 		})

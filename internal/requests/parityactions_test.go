@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -92,7 +93,7 @@ func ref(op string) requests.ParityEntryRef {
 	return requests.ParityEntryRef{Provider: "qits-ci-service", OperationID: op, MadeBy: "qits-ci-service"}
 }
 
-func entryOf(t *testing.T, s *requests.Service, op string) requests.ParityEntryView {
+func entryOf(t *testing.T, s *requests.Service, op string) apigen.ParityEntryViewDto {
 	t.Helper()
 	v, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil {
@@ -106,7 +107,7 @@ func entryOf(t *testing.T, s *requests.Service, op string) requests.ParityEntryV
 		}
 	}
 	t.Fatalf("no entry %s in %+v", op, v)
-	return requests.ParityEntryView{}
+	return apigen.ParityEntryViewDto{}
 }
 
 // Add and remove each file one ticket per entry, linked to the commit and
@@ -118,7 +119,7 @@ func TestParityTickets(t *testing.T) {
 		t.Fatalf("actions before any: %+v", e.Actions)
 	}
 	a, err := s.FileParityTicket(ctx, "qits", ref("getRun"), requests.ParityAdd, person)
-	if err != nil || !a.Created || a.Ticket == nil || *a.Ticket != "qits-900" || a.State != "done" || a.Actor != parityPerson {
+	if err != nil || !a.Created || a.Ticket == nil || *a.Ticket != "qits-900" || a.State.String() != "done" || a.Actor != parityPerson {
 		t.Fatalf("%+v %v", a, err)
 	}
 	tk := work.tickets[0]
@@ -188,7 +189,7 @@ func TestParityIgnore(t *testing.T) {
 	refusal(t, err, http.StatusBadRequest, "reason")
 
 	a, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "the CLI has no runs view", person)
-	if err != nil || !a.Created || a.State != "done" {
+	if err != nil || !a.Created || a.State.String() != "done" {
 		t.Fatalf("%+v %v", a, err)
 	}
 	const br = "maintenance/automations/parity-ignore/qits-ci-service/getRun"
@@ -215,7 +216,7 @@ func TestParityIgnore(t *testing.T) {
 	if err != nil || again.Created || *again.Commit != *a.Commit {
 		t.Fatalf("again: %+v %v", again, err)
 	}
-	if e := entryOf(t, s, "getRun"); e.Status != parity.Unmatched || e.Actions.Ignore == nil || *e.Actions.Ignore.Request != "plam-rr-1" {
+	if e := entryOf(t, s, "getRun"); e.Status.String() != parity.Unmatched || e.Actions.Ignore == nil || *e.Actions.Ignore.Request != "plam-rr-1" {
 		t.Fatalf("before the release: %+v", e)
 	}
 
@@ -243,7 +244,7 @@ func TestParityIgnore(t *testing.T) {
 			t.Fatalf("%+v", rp)
 		}
 	}
-	if e := entryOf(t, s, "getRun"); e.Status != parity.Ignored || e.Reason != "the CLI has no runs view" {
+	if e := entryOf(t, s, "getRun"); e.Status.String() != parity.Ignored || e.Reason != "the CLI has no runs view" {
 		t.Fatalf("after the release: %+v", e)
 	}
 	// An ignored entry answers its ignore.
@@ -301,11 +302,11 @@ func unmatchedOf(t *testing.T, s *requests.Service, repoID string) []string {
 		}
 		var ops []string
 		for _, e := range rp.Entries {
-			if e.Status == parity.Unmatched {
+			if e.Status.String() == parity.Unmatched {
 				ops = append(ops, e.OperationID)
 			}
 		}
-		if len(ops) != rp.Unmatched || len(rp.Entries) != rp.Unmatched+rp.Ignored {
+		if len(ops) != int(rp.Unmatched) || len(rp.Entries) != int(rp.Unmatched+rp.Ignored) {
 			t.Fatalf("counts %+v", rp)
 		}
 		return ops
@@ -340,7 +341,7 @@ func TestProjectParityMatchesWhatBothNewestReleasesMake(t *testing.T) {
 		t.Fatalf("the CLI's unmatched: %v", got)
 	}
 	// An ignored entry stays as it is.
-	if e := entryOf(t, s, "listRuns"); e.Status != parity.Ignored || e.Reason != "the CLI lists no runs" {
+	if e := entryOf(t, s, "listRuns"); e.Status.String() != parity.Ignored || e.Reason != "the CLI lists no runs" {
 		t.Fatalf("%+v", e)
 	}
 	// A matched entry offers no action.

@@ -58,7 +58,7 @@ func TestCancelAStep(t *testing.T) {
 		!strings.Contains(kept.Text, "compiling\n") || !strings.Contains(kept.Text, "still compiling") || strings.Contains(kept.Text, "qits_tok_secret") {
 		t.Fatalf("a cancelled step's log: %+v %v", kept, err)
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
 		t.Errorf("its worktree %+v", w)
 	}
 	f.pass()

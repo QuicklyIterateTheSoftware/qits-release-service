@@ -49,19 +49,19 @@ func TestAStalePlanIsPlannedAgain(t *testing.T) {
 		t.Fatalf("not planned again: %+v", w)
 	}
 	kept := f.stepOfGen(r.ID, checkout.KindFold, "checkout", 2)
-	if kept.State != checkout.StepSucceeded || !strings.Contains(detail(kept.Detail), "Kept:") {
+	if kept.State.String() != checkout.StepSucceeded || !strings.Contains(detail(kept.Detail), "Kept:") {
 		t.Fatalf("%+v %s", kept, detail(kept.Detail))
 	}
-	if s := f.stepOfGen(r.ID, checkout.KindFold, "check lockfile origins", 2); s.State != checkout.StepSucceeded {
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check lockfile origins", 2); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
-	if s := f.stepOfGen(r.ID, checkout.KindFold, "check migration versions", 2); s.State != checkout.StepSucceeded {
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check migration versions", 2); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
-	if s := f.stepOfGen(r.ID, checkout.KindFold, "check go module origins", 1); s.State != checkout.StepSuperseded {
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "check go module origins", 1); s.State.String() != checkout.StepSuperseded {
 		t.Fatalf("%+v", s)
 	}
-	if w.State == checkout.Failed {
+	if w.State.String() == checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 	// The replan's jobs are the fold's pipeline's (qits-4251).
@@ -86,7 +86,7 @@ func TestAPlanWhoseSourcesChangedStillFails(t *testing.T) {
 		f.pass()
 	}
 	w := f.worktree(r.ID, checkout.KindFold)
-	if w.Generation != 1 || w.State != checkout.Failed || !strings.Contains(detail(w.Detail), "doing what it did when it was planned") {
+	if w.Generation != 1 || w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "doing what it did when it was planned") {
 		t.Fatalf("%+v %s", w, detail(w.Detail))
 	}
 }
@@ -109,10 +109,10 @@ func TestAnOlderVersionsStaleFailureIsPlannedAgain(t *testing.T) {
 	f.pass()
 	f.pass()
 	w := f.worktree(r.ID, checkout.KindFold)
-	if w.Generation != 2 || w.State == checkout.Failed {
+	if w.Generation != 2 || w.State.String() == checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
-	if s := f.stepOfGen(r.ID, checkout.KindFold, "checkout", 2); s.State != checkout.StepSucceeded {
+	if s := f.stepOfGen(r.ID, checkout.KindFold, "checkout", 2); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 	// Planned again once: the next passes leave it.
@@ -156,7 +156,7 @@ func TestAPlanThatStillFetchesTheQitsCLIGoesOn(t *testing.T) {
 			f.pass()
 			f.pass()
 			w := f.worktree(r.ID, checkout.KindFold)
-			if w.Generation != wantGen || w.State == checkout.Failed {
+			if w.Generation != wantGen || w.State.String() == checkout.Failed {
 				t.Fatalf("%+v %s", w, detail(w.Detail))
 			}
 			for _, s := range f.steps(r.ID) {
@@ -165,7 +165,7 @@ func TestAPlanThatStillFetchesTheQitsCLIGoesOn(t *testing.T) {
 				}
 			}
 			if state == checkout.StepLeased {
-				if s := f.stepOfGen(r.ID, checkout.KindFold, old, 1); s.State != checkout.StepSucceeded {
+				if s := f.stepOfGen(r.ID, checkout.KindFold, old, 1); s.State.String() != checkout.StepSucceeded {
 					t.Fatalf("%+v", s)
 				}
 			}

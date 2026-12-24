@@ -93,7 +93,7 @@ type Outcome struct {
 type Failure struct {
 	Step     string `json:"step"`
 	Image    string `json:"image"`
-	ExitCode *int   `json:"exitCode"`
+	ExitCode *int32 `json:"exitCode"`
 	Excerpt  string `json:"excerpt"`
 	// Reason is MEMORY when the kernel killed it for its memory.
 	Reason string `json:"reason,omitempty"`

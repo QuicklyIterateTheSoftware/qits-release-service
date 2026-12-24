@@ -60,8 +60,8 @@ func TestComputeOrdersAsTheSchedulerRuns(t *testing.T) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 	for id, want := range map[int64]struct {
-		group    string
-		position int
+		group    queue.Group
+		position int32
 	}{5: {queue.Running, 0}, 4: {queue.Running, 0}, 3: {queue.Next, 1}, 2: {queue.Next, 2}, 6: {queue.Next, 3}, 1: {queue.Waiting, 0}} {
 		pl := p.Places[id]
 		if pl.Group != want.group {
@@ -87,7 +87,7 @@ func TestComputeOrdersAsTheSchedulerRuns(t *testing.T) {
 func TestGroupOf(t *testing.T) {
 	for _, c := range []struct {
 		s    store.ReleaseStepRun
-		want string
+		want queue.Group
 	}{
 		{store.ReleaseStepRun{State: "RUNNING"}, queue.Running},
 		{store.ReleaseStepRun{State: "ENDING"}, queue.Running},
@@ -202,14 +202,14 @@ func TestParseFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.Groups, []string{queue.Running, queue.Next, queue.Waiting}) || !slices.Equal(f.States, []string{"FAILED"}) ||
+	if !slices.Equal(f.Groups, []queue.Group{queue.Running, queue.Next, queue.Waiting}) || !slices.Equal(f.States, []string{"FAILED"}) ||
 		f.Repository != "repo" || f.Request != "csa-rr-1" || f.Limit != 20 {
 		t.Errorf("filter %+v", f)
 	}
 	if f, _ := queue.ParseFilter("", "", "", ""); f.Limit != queue.DefaultLimit || f.Groups != nil || f.States != nil {
 		t.Errorf("default filter %+v", f)
 	}
-	if f, _ := queue.ParseFilter("stopped", "", "", ""); !slices.Equal(f.Groups, []string{queue.Stopped}) {
+	if f, _ := queue.ParseFilter("stopped", "", "", ""); !slices.Equal(f.Groups, []queue.Group{queue.Stopped}) {
 		t.Errorf("stopped filter %+v", f)
 	}
 	for _, bad := range [][2]string{{"BUSY", ""}, {"", "0"}, {"", "501"}, {"", "many"}} {
@@ -242,7 +242,7 @@ func TestWithStopped(t *testing.T) {
 	if got, want := ids(p), []int64{3, 4, 5, 1, 2, 6}; !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
-	for id, want := range map[int64]string{1: queue.Stopped, 2: queue.Stopped, 3: queue.Running, 4: queue.Waiting, 5: queue.Waiting, 6: queue.Stopped} {
+	for id, want := range map[int64]queue.Group{1: queue.Stopped, 2: queue.Stopped, 3: queue.Running, 4: queue.Waiting, 5: queue.Waiting, 6: queue.Stopped} {
 		if got := p.Places[id].Group; got != want {
 			t.Errorf("step %d: %s, want %s", id, got, want)
 		}

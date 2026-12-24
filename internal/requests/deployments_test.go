@@ -188,7 +188,7 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 	changes := announced()
 	forceDue(t, s, second.ID)
 	pass(t, s)
-	if again := get(t, s, second.ID); again.UpdatedAt != got.UpdatedAt || text(again.Detail) != want ||
+	if again := get(t, s, second.ID); string(again.UpdatedAt) != string(got.UpdatedAt) || text(again.Detail) != want ||
 		announced() != changes {
 		t.Fatalf("a pass that changed nothing churned: %s -> %s", got.UpdatedAt, again.UpdatedAt)
 	}
@@ -207,8 +207,8 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 	if got = get(t, s, second.ID); got.State != requests.Released || got.Detail != nil || got.Version == nil {
 		t.Fatalf("second after holder failed publish: %s %q %+v", got.State, text(got.Detail), got.Release)
 	}
-	if ob := get(t, s, first.ID); ob.State != requests.Obsolete || text(ob.SupersededBy) != second.ID ||
-		text(ob.SupersededByQualifiedID) != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded ||
+	if ob := get(t, s, first.ID); ob.State != requests.Obsolete || ob.SupersededBy != second.ID ||
+		ob.SupersededByQualifiedID != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded ||
 		ob.AttemptFinishedAt == nil {
 		t.Fatalf("first not marked OBSOLETE: %s sup=%v/%v stage=%s fin=%v detail=%q",
 			ob.State, ob.SupersededBy, ob.SupersededByQualifiedID, ob.Release.Stage, ob.AttemptFinishedAt, text(ob.Detail))

@@ -3,32 +3,16 @@ package requests
 import (
 	"context"
 	"encoding/json"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"slices"
-	"time"
 )
 
 // FlakyTest is a test that failed and passed on the same commit, after it
 // had passed before (qits-4741).
-type FlakyTest struct {
-	RepoName *string `json:"repoName"`
-	Name     string  `json:"name"`
-	// Failures is how often it failed so.
-	Failures      int32     `json:"failures"`
-	FirstFailedAt time.Time `json:"firstFailedAt"`
-	LastFailedAt  time.Time `json:"lastFailedAt"`
-	// The newest failure: its commit, request, step and error lines.
-	Sha                string   `json:"sha"`
-	RequestQualifiedID string   `json:"requestQualifiedId"`
-	Step               string   `json:"step"`
-	Lines              []string `json:"lines"`
-	// Ticket is its newest ticket; null until it is filed.
-	Ticket *string `json:"ticket"`
-}
+type FlakyTest = apigen.FlakyTestDto
 
 // FlakyTests are a project's, the newest failure first.
-type FlakyTests struct {
-	Tests []FlakyTest `json:"tests"`
-}
+type FlakyTests = apigen.ProjectFlakyTestsDto
 
 // ProjectFlakyTests lists the flaky tests of project, an id or a slug.
 func (s *Service) ProjectFlakyTests(ctx context.Context, project string) (FlakyTests, error) {

@@ -1,9 +1,11 @@
 package requests_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -37,7 +39,7 @@ func TestTheReleaseTimeStartsAtTheLatestTrigger(t *testing.T) {
 	if v.State != requests.Finalized || v.ReleaseSeconds == nil {
 		t.Fatalf("%s %v", v.State, v.ReleaseSeconds)
 	}
-	merged, err := time.Parse(time.RFC3339Nano, *v.MergedToMainAt)
+	merged, err := time.Parse(time.RFC3339Nano, written(v.MergedToMainAt))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +163,7 @@ func TestHistoricalP95AndLiveTiming(t *testing.T) {
 		t.Fatalf("open-a elapsedSeconds=%v, want 25", gotA.Timing.ElapsedSeconds)
 	}
 	wantActive := openStart.Add(55 * time.Second).Format(time.RFC3339Nano)
-	if gotA.Timing.ActiveStartedAt == nil || *gotA.Timing.ActiveStartedAt != wantActive {
+	if gotA.Timing.ActiveStartedAt == nil || written(gotA.Timing.ActiveStartedAt) != wantActive {
 		t.Fatalf("open-a activeStartedAt=%v, want %s", gotA.Timing.ActiveStartedAt, wantActive)
 	}
 	if len(gotA.Timing.Steps) != 2 {
@@ -170,7 +172,7 @@ func TestHistoricalP95AndLiveTiming(t *testing.T) {
 	if gotA.Timing.Steps[0].DurationSeconds == nil || *gotA.Timing.Steps[0].DurationSeconds != 20 || gotA.Timing.Steps[0].StartedAt != nil {
 		t.Fatalf("step 0=%+v", gotA.Timing.Steps[0])
 	}
-	if gotA.Timing.Steps[1].DurationSeconds != nil || gotA.Timing.Steps[1].StartedAt == nil || *gotA.Timing.Steps[1].StartedAt != wantActive {
+	if gotA.Timing.Steps[1].DurationSeconds != nil || gotA.Timing.Steps[1].StartedAt == nil || written(gotA.Timing.Steps[1].StartedAt) != wantActive {
 		t.Fatalf("step 1=%+v", gotA.Timing.Steps[1])
 	}
 
@@ -196,7 +198,7 @@ func TestHistoricalP95AndLiveTiming(t *testing.T) {
 		t.Fatalf("paused elapsed=%v, want 55 (25s + 30s)", pausedA.Timing.ElapsedSeconds)
 	}
 	if pausedA.Timing.ActiveStartedAt != nil {
-		t.Fatalf("paused activeStartedAt=%v, want nil", *pausedA.Timing.ActiveStartedAt)
+		t.Fatalf("paused activeStartedAt=%v, want nil", pausedA.Timing.ActiveStartedAt)
 	}
 
 	// Faulty historical releases marked timing_valid = false are excluded from
@@ -217,3 +219,6 @@ func TestHistoricalP95AndLiveTiming(t *testing.T) {
 		t.Fatalf("invalid row releaseSeconds=%d, want nil", *invalidRow.ReleaseSeconds)
 	}
 }
+
+// written is an instant of an answer without its quotes.
+func written(at apigen.Instant) string { return strings.Trim(string(at), `"`) }

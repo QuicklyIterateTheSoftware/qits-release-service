@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -28,96 +29,37 @@ const (
 
 // Commits is what the request's fold holds: the Java
 // ReleaseRequestCommitsDto's names.
-type Commits struct {
-	MergedSha   *string      `json:"mergedSha"`
-	Commits     []Commit     `json:"commits"`
-	Detail      *string      `json:"detail"`
-	FoldParents []FoldParent `json:"foldParents"`
-	Sources     []FoldSource `json:"sources"`
-}
+type Commits = apigen.ReleaseRequestCommitsDto
 
 // Commit is one commit, newest first in a list.
-type Commit struct {
-	Hash      string   `json:"hash"`
-	ShortHash string   `json:"shortHash"`
-	Author    *string  `json:"author"`
-	Email     *string  `json:"email"`
-	Date      *string  `json:"date"`
-	Message   string   `json:"message"`
-	Files     []string `json:"files"`
-	Parents   []string `json:"parents"`
-	// Fold marks the request's own fold commit.
-	Fold bool `json:"fold"`
-}
+type Commit = apigen.CommitDto
 
 // FoldParent is one parent of the fold commit and the source it stands
 // for: role SOURCE names the source, UNMATCHED names none.
-type FoldParent struct {
-	SHA    string  `json:"sha"`
-	Role   string  `json:"role"`
-	Source *string `json:"source"`
-	Ref    *string `json:"ref"`
-}
+type FoldParent = apigen.FoldParentDto
 
 // FoldSource is one source of the fold and its commit in it.
-type FoldSource struct {
-	Name   string  `json:"name"`
-	Kind   string  `json:"kind"`
-	Ref    string  `json:"ref"`
-	TipSha *string `json:"tipSha"`
-}
+type FoldSource = apigen.FoldSourceDto
 
 // Changes is the files the fold changed: the Java ReleaseRequestChangesDto,
 // and the githost's total.
-type Changes struct {
-	MergedSha *string      `json:"mergedSha"`
-	Base      *string      `json:"base"`
-	BaseTag   *string      `json:"baseTag"`
-	Files     []FileChange `json:"files"`
-	Truncated bool         `json:"truncated"`
-	// Total counts every changed file, also past the cap.
-	Total  int     `json:"total"`
-	Detail *string `json:"detail"`
-}
+type Changes = apigen.ReleaseRequestChangesDto
 
 // FileChange is one changed path: the Java CommitFileChangeDto. Submodule
 // labels a gitlink.
-type FileChange struct {
-	githost.FileChange
-	Submodule *SubmoduleRef `json:"submodule"`
-}
+type FileChange = apigen.CommitFileChangeDto
 
 // SubmoduleRef is what a gitlink names: the Java SubmoduleRefDto. Detail
 // says why it cannot be expanded; nil when it can.
-type SubmoduleRef struct {
-	Name   *string `json:"name"`
-	OldSha *string `json:"oldSha"`
-	NewSha *string `json:"newSha"`
-	Detail *string `json:"detail"`
-}
+type SubmoduleRef = apigen.SubmoduleRefDto
 
 // FileDiff is one file's patch: the Java CommitFileDiffDto, and the
 // githost's truncated (a patch over 1 MiB answers no text).
-type FileDiff struct {
-	Path       string `json:"path"`
-	ChangeType string `json:"changeType"`
-	Diff       string `json:"diff"`
-	Truncated  bool   `json:"truncated"`
-}
+type FileDiff = apigen.CommitFileDiffDto
 
 // SubmoduleChanges is one gitlink the fold moves, expanded: the Java
 // SubmoduleChangesDto.
-type SubmoduleChanges struct {
-	Path         string       `json:"path"`
-	RepositoryID *string      `json:"repositoryId"`
-	Name         *string      `json:"name"`
-	OldSha       *string      `json:"oldSha"`
-	NewSha       *string      `json:"newSha"`
-	Commits      []Commit     `json:"commits"`
-	Files        []FileChange `json:"files"`
-	Truncated    bool         `json:"truncated"`
-	Detail       *string      `json:"detail"`
-}
+type SubmoduleChanges = apigen.SubmoduleChangesDto
 
 // Base is the commit a fold is read against.
 type Base struct {
@@ -197,7 +139,7 @@ func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, e
 	if err != nil {
 		return Commits{}, err
 	}
-	out := Commits{MergedSha: f.r.MergedSha, Commits: []Commit{}, FoldParents: []FoldParent{}, Sources: []FoldSource{}}
+	out := Commits{MergedSha: f.r.MergedSha, Commits: []Commit{}, FoldParents: []FoldParent{}, Sources: []FoldSource{}, Detail: nil}
 	if !f.folded() {
 		out.Detail = ptr(notFolded)
 		return out, nil
@@ -244,10 +186,10 @@ func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, e
 func parentOf(sha string, heads []head) FoldParent {
 	for _, h := range heads {
 		if h.SHA != nil && *h.SHA == sha {
-			return FoldParent{SHA: sha, Role: "SOURCE", Source: ptr(h.Branch), Ref: ptr("refs/heads/" + h.Branch)}
+			return FoldParent{Sha: sha, Role: "SOURCE", Source: ptr(h.Branch), Ref: ptr("refs/heads/" + h.Branch)}
 		}
 	}
-	return FoldParent{SHA: sha, Role: "UNMATCHED"}
+	return FoldParent{Sha: sha, Role: "UNMATCHED", Source: nil, Ref: nil}
 }
 
 func commitOf(c githost.Commit, fold bool) Commit {
@@ -265,7 +207,7 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 	if err != nil {
 		return Changes{}, err
 	}
-	out := Changes{MergedSha: f.r.MergedSha, Files: []FileChange{}}
+	out := Changes{MergedSha: f.r.MergedSha, Files: []FileChange{}, Base: nil, BaseTag: nil, Truncated: false, Total: 0, Detail: nil}
 	if !f.folded() {
 		out.Detail = ptr(notFolded)
 		return out, nil
@@ -282,7 +224,7 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 	case err != nil:
 		return Changes{}, failed(f.r, err)
 	}
-	out.Base, out.BaseTag, out.Truncated, out.Total = &base.SHA, base.Tag, res.Truncated, res.Total
+	out.Base, out.BaseTag, out.Truncated, out.Total = &base.SHA, base.Tag, res.Truncated, int32(res.Total)
 	if out.Files, err = s.label(ctx, f, res.Files); err != nil {
 		return Changes{}, err
 	}
@@ -302,7 +244,7 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 	var manifest map[string]githost.Gitmodule
 	var repos map[string]bool
 	for _, file := range files {
-		fc := FileChange{FileChange: file}
+		fc := changeOf(file)
 		out = append(out, fc)
 		if !file.Gitlink() {
 			continue
@@ -313,7 +255,7 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 				return nil, err
 			}
 		}
-		ref := &SubmoduleRef{OldSha: file.OldSha, NewSha: file.NewSha}
+		ref := &SubmoduleRef{OldSha: file.OldSha, NewSha: file.NewSha, Name: nil, Detail: nil}
 		entry, declared := manifest[file.Path]
 		name := entry.Name()
 		switch {
@@ -332,6 +274,11 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 		out[len(out)-1].Submodule = ref
 	}
 	return out, nil
+}
+
+func changeOf(f githost.FileChange) FileChange {
+	return FileChange{Path: f.Path, OldPath: f.OldPath, ChangeType: f.ChangeType, OldMode: f.OldMode, NewMode: f.NewMode,
+		OldSha: f.OldSha, NewSha: f.NewSha, Submodule: nil}
 }
 
 // manifestOf reads the fold's .gitmodules by path, and the names of the
@@ -379,7 +326,7 @@ func (s *Service) DiffOf(ctx context.Context, repoID, ref, path string) (FileDif
 	if err != nil {
 		return FileDiff{}, err
 	}
-	empty := FileDiff{Path: path, ChangeType: "MODIFIED"}
+	empty := FileDiff{Path: path, ChangeType: "MODIFIED", Diff: "", Truncated: false}
 	if !f.folded() {
 		return empty, nil
 	}
@@ -409,7 +356,7 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		return SubmoduleChanges{}, err
 	}
 	stopped := func(detail string) (SubmoduleChanges, error) {
-		return SubmoduleChanges{Path: path, Commits: []Commit{}, Files: []FileChange{}, Detail: &detail}, nil
+		return SubmoduleChanges{Path: path, Commits: []Commit{}, Files: []FileChange{}, Detail: &detail, RepositoryID: nil, Name: nil, OldSha: nil, NewSha: nil, Truncated: false}, nil
 	}
 	if !f.folded() {
 		return stopped(notFolded)
@@ -434,7 +381,7 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		out.Commits = append(out.Commits, commitOf(c, false))
 	}
 	for _, file := range sub.Files {
-		out.Files = append(out.Files, FileChange{FileChange: file})
+		out.Files = append(out.Files, changeOf(file))
 	}
 	return out, nil
 }
@@ -453,7 +400,7 @@ func (s *Service) SubmoduleDiffOf(ctx context.Context, repoID, ref, path, file s
 	if err != nil {
 		return FileDiff{}, err
 	}
-	empty := FileDiff{Path: file, ChangeType: "MODIFIED"}
+	empty := FileDiff{Path: file, ChangeType: "MODIFIED", Diff: "", Truncated: false}
 	if !f.folded() {
 		return empty, nil
 	}

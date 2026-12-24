@@ -46,8 +46,8 @@ func TestOpenSupersedesRedPublishFailedRelease(t *testing.T) {
 
 	// The red earlier release is immediately OBSOLETE naming the successor.
 	ob := get(t, s, first.ID)
-	if ob.State != requests.Obsolete || text(ob.SupersededBy) != second.ID ||
-		text(ob.SupersededByQualifiedID) != second.QualifiedID ||
+	if ob.State != requests.Obsolete || ob.SupersededBy != second.ID ||
+		ob.SupersededByQualifiedID != second.QualifiedID ||
 		ob.Release.Stage != requests.StageSuperseded || ob.Queue.Group != queue.Finished ||
 		ob.AttemptFinishedAt == nil || !strings.Contains(text(ob.Detail), second.QualifiedID) {
 		t.Fatalf("first not obsolete: state=%s sup=%v/%v stage=%s group=%s fin=%v detail=%q",
@@ -103,8 +103,8 @@ func TestRedDeployFailedReleaseIsSuperseded(t *testing.T) {
 
 		// Opening a successor immediately marks the deploy-failed release OBSOLETE.
 		second := open(t, s, branch(gh, "ticket/qits-2")).Request
-		if ob := get(t, s, first.ID); ob.State != requests.Obsolete || text(ob.SupersededBy) != second.ID ||
-			text(ob.SupersededByQualifiedID) != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded {
+		if ob := get(t, s, first.ID); ob.State != requests.Obsolete || ob.SupersededBy != second.ID ||
+			ob.SupersededByQualifiedID != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded {
 			t.Fatalf("first not obsolete: %s sup=%v/%v stage=%s", ob.State, ob.SupersededBy, ob.SupersededByQualifiedID, ob.Release.Stage)
 		}
 		verdict(t, s, second, requests.VerdictGreen, "")
@@ -134,7 +134,7 @@ func TestRedDeployFailedReleaseIsSuperseded(t *testing.T) {
 		if got := get(t, s, second.ID); got.State != requests.Released || got.Release.Stage != requests.StageDeploying {
 			t.Fatalf("second did not release past rolled-back first: %s %q %+v", got.State, text(got.Detail), got.Release)
 		}
-		if ob := get(t, s, first.ID); ob.State != requests.Obsolete || text(ob.SupersededBy) != second.ID ||
+		if ob := get(t, s, first.ID); ob.State != requests.Obsolete || ob.SupersededBy != second.ID ||
 			ob.Release.Stage != requests.StageSuperseded {
 			t.Fatalf("first not obsolete: %s sup=%v stage=%s", ob.State, ob.SupersededBy, ob.Release.Stage)
 		}

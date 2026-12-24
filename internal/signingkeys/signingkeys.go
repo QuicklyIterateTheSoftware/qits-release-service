@@ -22,6 +22,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -90,22 +92,11 @@ type Service struct {
 }
 
 // Key is what is shown of a stored key: never the key itself.
-type Key struct {
-	Kind              string    `json:"kind"`
-	CertificateSha256 string    `json:"certificateSha256"`
-	Source            string    `json:"source"`
-	CreatedAt         time.Time `json:"createdAt"`
-	CreatedBy         string    `json:"createdBy"`
-}
+type Key = apigen.SigningKeyDto
 
 // Export is the key handed to an admin: the PKCS#12 keystore (base64), its
 // password, the key's alias and its fingerprint.
-type Export struct {
-	Keystore          string `json:"keystore"`
-	Password          string `json:"password"`
-	Alias             string `json:"alias"`
-	CertificateSha256 string `json:"certificateSha256"`
-}
+type Export = apigen.SigningKeyExportDto
 
 // CheckSealing refuses a sealing key that does not open the stored check
 // value. Without a sealing key, or without a check value (no key was ever
@@ -228,7 +219,7 @@ func (s *Service) Export(ctx context.Context, confirm, by string) (Export, error
 			return Export{}, fmt.Errorf("the export could not be recorded: %w", err)
 		}
 	}
-	return Export{Keystore: base64.StdEncoding.EncodeToString(keystore), Password: password, Alias: Alias,
+	return Export{Keystore: base64.StdEncoding.EncodeToString(keystore), Password: password, Alias: enum.Of(apigen.ParseSigningKeyExportDtoAlias, Alias),
 		CertificateSha256: row.CertificateSha256}, nil
 }
 
@@ -325,19 +316,19 @@ func (s *Service) store(ctx context.Context, ks Keystore, source, by string) (k 
 	if err := tx.Commit(ctx); err != nil {
 		return Key{}, false, err
 	}
-	k = Key{Kind: KindAndroid, CertificateSha256: ks.Fingerprint, Source: source, CreatedAt: at, CreatedBy: by}
+	k = Key{Kind: enum.Of(apigen.ParseSigningKeyDtoKind, KindAndroid), CertificateSha256: ks.Fingerprint, Source: enum.Of(apigen.ParseSigningKeyDtoSource, source), CreatedAt: at, CreatedBy: by}
 	if s.Events != nil {
 		// The key is stored: a failure is logged by the publisher, and the
 		// answer stands.
 		_ = s.Events.Publish(ctx, events.NameSigningKeyCreated, at, events.SigningKeyCreated{
-			Kind: k.Kind, CertificateSha256: k.CertificateSha256, Source: source, CreatedBy: by,
+			Kind: k.Kind.String(), CertificateSha256: k.CertificateSha256, Source: source, CreatedBy: by,
 		})
 	}
 	return k, true, nil
 }
 
 func view(row store.SigningKey) Key {
-	return Key{Kind: row.Kind, CertificateSha256: row.CertificateSha256, Source: row.Source, CreatedAt: row.CreatedAt,
+	return Key{Kind: enum.Of(apigen.ParseSigningKeyDtoKind, row.Kind), CertificateSha256: row.CertificateSha256, Source: enum.Of(apigen.ParseSigningKeyDtoSource, row.Source), CreatedAt: row.CreatedAt,
 		CreatedBy: row.CreatedBy}
 }
 

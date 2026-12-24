@@ -1,20 +1,21 @@
-// Package api is the service's route table: the release APIs of the Java
-// qits-projects-service, under /release/api in place of /projects/api, with
-// the same sub-paths and the same roles. A consumer only swaps the base.
-// Each table below is one Java controller; the roles are its @RolesAllowed
-// (a method's own list replaces the class's). qits:system is admitted
-// everywhere by the guard, as on every platform API (qits-3092).
-//
-// A route with a handler (Handlers) serves it after the role check. Until the
-// task a route names implements it, the route answers 501 after the role
-// check, so 401 and 403 are already the real answers.
+// Package api is the operations of docs/openapi.yml: who may call each, and what
+// it answers. They are the release APIs of the Java qits-projects-service, under
+// /release/api in place of /projects/api, with the same sub-paths and the same
+// roles: a consumer only swaps the base. The operations stand by the Java
+// controllers they come from; the roles are those of its @RolesAllowed (a
+// method's own list replaces the class's). qits:system is admitted everywhere by
+// the guard, as on every platform API (qits-3092).
 package api
 
 import (
-	"fmt"
 	"net/http"
+	"strings"
 
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/app"
+	"qits.wohlben.eu/qits-release-service/internal/calls"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
 // The roles the Java controllers name.
@@ -28,78 +29,23 @@ const (
 	CIRun      = "qits:ci-run"
 )
 
-// Route is one route of the service.
+// Route is an operation and the roles that admit a caller holding one of them.
 type Route struct {
-	// Method is the HTTP method.
-	Method string
-	// Path is the ServeMux path, the Java path with its parameters.
-	Path string
-	// Roles admit a caller holding one of them.
-	Roles []string
-	// Task is the work item that implements the route.
-	Task string
+	Operation    apicall.Operation
+	Method, Path string
+	Roles        []string
 }
 
-// Pattern is the route's ServeMux pattern.
-func (r Route) Pattern() string { return r.Method + " " + r.Path }
+// Pattern is the operation's pattern in docs/openapi.yml: "METHOD path".
+func (r Route) Pattern() string { return r.Operation.Pattern }
 
-// Table is the routes of one Java controller.
-type Table struct {
-	Name   string
-	Routes []Route
+func op(o apicall.Operation, roles ...string) Route {
+	method, path, _ := strings.Cut(o.Pattern, " ")
+	return Route{Operation: o, Method: method, Path: path, Roles: roles}
 }
-
-// Register registers every route of tables on mux, each behind its role
-// check. handlers holds the implemented routes by pattern; every other route
-// answers 501.
-func Register(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, tables ...Table) {
-	for _, t := range tables {
-		for _, r := range t.Routes {
-			h, ok := handlers[r.Pattern()]
-			if !ok {
-				h = notImplemented(r.Task)
-			}
-			mux.Handle(r.Pattern(), guard.Middleware(r.Roles...)(h))
-		}
-	}
-}
-
-// notImplemented answers 501, naming the task that brings the route.
-func notImplemented(task string) http.Handler {
-	body := app.Problem{Message: fmt.Sprintf("Not implemented yet: %s brings this route.", task), Code: "NOT_IMPLEMENTED"}
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		app.JSON(w, http.StatusNotImplemented, body)
-	})
-}
-
-// The features of epic qits-3367 that implement the routes.
-const (
-	taskRequests   = "qits-3375" // open, join, move, withdraw and fold
-	taskCheckout   = "qits-3376" // the standing checkout and its steps
-	taskPipeline   = "qits-3601" // pipelines, jobs and steps
-	taskGates      = "qits-3377" // build, gates and approval
-	taskAutomation = "qits-3378" // automations as steps of the request
-	taskRelease    = "qits-3379" // stamp, tag, publish, deploy and finalize
-	taskThreads    = "qits-3639" // review threads on a request
-	taskBuilds     = "qits-3929" // a request's history by fold
-	taskQueue      = "qits-3953" // the project's steps in execution order
-	taskMoves      = "qits-3964" // a request moves to a node with room
-	taskReports    = "qits-3721" // a fold's reports: pact parity
-	taskPreparers  = "qits-4253" // the targets' release preparers
-	taskFlaky      = "qits-4741" // the project's flaky tests
-)
 
 // Prefix is where the REST API is served.
 const Prefix = "/release/api"
-
-// Tables are every route of the service, one table per Java controller.
-var Tables = []Table{
-	releaseRequestController,
-	projectReleaseRequestsController,
-	branchDeliveriesController,
-	preparersTable,
-	signingKeysTable,
-}
 
 // Role lists the Java controllers name.
 var (
@@ -119,98 +65,164 @@ var (
 	// exclusions agents wrote to get past the old gate are what the parity
 	// view replaces.
 	ignorers = []string{Admin}
+	// The signing key's writes and its export (qits-4180, epic qits-2397): a
+	// person's admin sign-in only. qits:admin-agent, the desk and agents are
+	// refused, as an agent must never hold the key.
+	keyAdmins = []string{Admin}
 )
 
-const request = Prefix + "/repositories/{repoId}/release-requests"
-
-// ReleaseRequestController: /repositories/{repoId}/release-requests.
-var releaseRequestController = Table{"ReleaseRequestController", []Route{
-	{Method: "POST", Path: request, Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: request, Roles: callersAndCI, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}", Roles: callers, Task: taskRequests},
-	{Method: "POST", Path: request + "/{requestId}/sources", Roles: callers, Task: taskRequests},
-	{Method: "POST", Path: request + "/{requestId}/sources/priority", Roles: callers, Task: taskRequests},
-	{Method: "POST", Path: request + "/{requestId}/sources/move", Roles: callers, Task: taskRequests},
-	{Method: "POST", Path: request + "/{requestId}/withdraw", Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/commits", Roles: callersAndCI, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/changes", Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/changes/diff", Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/changes/submodule", Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: request + "/{requestId}/changes/submodule/diff", Roles: callers, Task: taskRequests},
+// Routes are the operations of docs/openapi.yml.
+var Routes = []Route{
+	// ReleaseRequestController: /repositories/{repoId}/release-requests.
+	op(apigen.OpCreateReleaseRequest, callers...),
+	op(apigen.OpListRepositoryReleaseRequests, callersAndCI...),
+	op(apigen.OpGetReleaseRequest, callers...),
+	op(apigen.OpAddReleaseRequestSource, callers...),
+	op(apigen.OpSetReleaseSourcePriority, callers...),
+	op(apigen.OpMoveReleaseRequestSource, callers...),
+	op(apigen.OpWithdrawReleaseRequest, callers...),
+	op(apigen.OpListReleaseRequestCommits, callersAndCI...),
+	op(apigen.OpListReleaseRequestChanges, callers...),
+	op(apigen.OpGetReleaseRequestChangeDiff, callers...),
+	op(apigen.OpGetReleaseRequestSubmoduleChanges, callers...),
+	op(apigen.OpGetReleaseRequestSubmoduleChangeDiff, callers...),
 	// The standing checkout is new: the Java flow has no such reads.
-	{Method: "GET", Path: request + "/{requestId}/checkout", Roles: callers, Task: taskCheckout},
-	{Method: "GET", Path: request + "/{requestId}/steps", Roles: callers, Task: taskCheckout},
-	{Method: "GET", Path: request + "/{requestId}/pipelines", Roles: callers, Task: taskPipeline},
+	op(apigen.OpGetReleaseRequestCheckout, callers...),
+	op(apigen.OpGetReleaseRequestSteps, callers...),
+	op(apigen.OpGetReleaseRequestPipelines, callers...),
 	// Every fold of the request with its release and build attempts (new
 	// with qits-3929): the request's own read shows the current fold only.
-	{Method: "GET", Path: request + "/{requestId}/builds", Roles: callers, Task: taskBuilds},
+	op(apigen.OpGetReleaseRequestBuilds, callers...),
 	// A step run's log, paged (new with qits-3377).
-	{Method: "GET", Path: request + "/{requestId}/steps/{stepRunId}/log", Roles: callers, Task: taskGates},
+	op(apigen.OpGetReleaseRequestStepLog, callers...),
 	// A step's cancel and rerun (new with qits-3953): the rerun's roles.
-	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/cancel", Roles: callers, Task: taskQueue},
-	{Method: "POST", Path: request + "/{requestId}/steps/{stepRunId}/rerun", Roles: callers, Task: taskQueue},
+	op(apigen.OpCancelReleaseRequestStep, callers...),
+	op(apigen.OpRerunReleaseRequestStep, callers...),
 	// A request's move to another node on command (new with qits-3964): the
 	// rerun's roles.
-	{Method: "POST", Path: request + "/{requestId}/relocate", Roles: callers, Task: taskMoves},
+	op(apigen.OpRelocateReleaseRequest, callers...),
 	// The bumps a fold carries are the dependency-bump automation's.
-	{Method: "GET", Path: request + "/{requestId}/dependency-changes", Roles: callers, Task: taskAutomation},
-	{Method: "POST", Path: request + "/{requestId}/approve", Roles: approvers, Task: taskGates},
-	{Method: "POST", Path: request + "/{requestId}/decline", Roles: approvers, Task: taskGates},
-	{Method: "GET", Path: request + "/{requestId}/approval-eligibility", Roles: callers, Task: taskGates},
-	{Method: "GET", Path: request + "/{requestId}/approvals", Roles: callers, Task: taskGates},
-	{Method: "POST", Path: request + "/{requestId}/pipeline/{phase}/rerun", Roles: callers, Task: taskGates},
-	{Method: "POST", Path: request + "/{requestId}/upstream-overrides", Roles: gateKeepers, Task: taskGates},
+	op(apigen.OpListReleaseRequestDependencyChanges, callers...),
+	op(apigen.OpApproveReleaseRequest, approvers...),
+	op(apigen.OpDeclineReleaseRequest, approvers...),
+	op(apigen.OpGetReleaseRequestApprovalEligibility, callers...),
+	op(apigen.OpListReleaseRequestApprovals, callers...),
+	op(apigen.OpRerunReleasePipelinePhase, callers...),
+	op(apigen.OpOverrideReleaseRequestUpstream, gateKeepers...),
 	// The kinds of the request's fold; Java's maintenance read admits the
 	// desk too.
-	{Method: "GET", Path: request + "/{requestId}/automations", Roles: callersAndDesk, Task: taskAutomation},
-	{Method: "POST", Path: request + "/{requestId}/automations/{kind}/runs", Roles: callers, Task: taskAutomation},
-	{Method: "POST", Path: request + "/{requestId}/automations/waivers", Roles: gateKeepers, Task: taskAutomation},
-	{Method: "PUT", Path: request + "/{requestId}/deploy-hold", Roles: holders, Task: taskRelease},
-	{Method: "GET", Path: request + "/{requestId}/artifacts", Roles: callers, Task: taskRelease},
+	op(apigen.OpListReleaseRequestAutomations, callersAndDesk...),
+	op(apigen.OpRerunReleaseRequestAutomation, callers...),
+	op(apigen.OpWaiveReleaseRequestAutomations, gateKeepers...),
+	op(apigen.OpSetReleaseRequestDeployHold, holders...),
+	op(apigen.OpGetReleaseRequestArtifacts, callers...),
 	// The reports the fold submitted (new with qits-3721): the request
 	// reads' roles.
-	{Method: "GET", Path: request + "/{requestId}/reports", Roles: callers, Task: taskReports},
+	op(apigen.OpGetReleaseRequestReports, callers...),
 	// Review threads (qits-3639) have no Java equivalent: no Java
 	// controller serves them, and nothing is ported. They take approve's
 	// roles: people and agents, no machine.
-	{Method: "GET", Path: request + "/{requestId}/threads", Roles: approvers, Task: taskThreads},
-	{Method: "POST", Path: request + "/{requestId}/threads", Roles: approvers, Task: taskThreads},
-	{Method: "POST", Path: request + "/{requestId}/threads/{threadId}/comments", Roles: approvers, Task: taskThreads},
-	{Method: "PATCH", Path: request + "/{requestId}/threads/{threadId}/comments/{commentId}", Roles: approvers, Task: taskThreads},
-	{Method: "PUT", Path: request + "/{requestId}/threads/{threadId}/resolved", Roles: approvers, Task: taskThreads},
-}}
-
-// ProjectReleaseRequestsController: a project's release requests, across
-// its repositories.
-var projectReleaseRequestsController = Table{"ProjectReleaseRequestsController", []Route{
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests", Roles: callers, Task: taskRequests},
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/release-requests/{ref}", Roles: callers, Task: taskRequests},
+	op(apigen.OpListReleaseRequestThreads, approvers...),
+	op(apigen.OpStartReleaseRequestThread, approvers...),
+	op(apigen.OpAddReleaseRequestThreadComment, approvers...),
+	op(apigen.OpEditReleaseRequestThreadComment, approvers...),
+	op(apigen.OpSetReleaseRequestThreadResolved, approvers...),
+	// ProjectReleaseRequestsController: a project's release requests, across its
+	// repositories.
+	op(apigen.OpListProjectReleaseRequests, callers...),
+	op(apigen.OpGetProjectReleaseRequest, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/last-releases", Roles: callers, Task: taskRequests},
+	op(apigen.OpListProjectLastReleases, callers...),
 	// Each repository's pact parity at its newest release (new with
 	// qits-3721): the request reads' roles.
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/parity", Roles: callers, Task: taskReports},
+	op(apigen.OpGetProjectParity, callers...),
 	// The project's flaky tests (new with qits-4741): the request reads' roles.
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/flaky-tests", Roles: callers, Task: taskFlaky},
+	op(apigen.OpListProjectFlakyTests, callers...),
 	// The parity view's actions (new with qits-3721): an add or remove
 	// ticket, which every person and agent may file; and an ignore, which
 	// commits an exclusion and so is a person's alone.
-	{Method: "POST", Path: Prefix + "/projects/{projectId}/parity/tickets", Roles: holders, Task: taskReports},
-	{Method: "POST", Path: Prefix + "/projects/{projectId}/parity/ignores", Roles: ignorers, Task: taskReports},
+	op(apigen.OpFileParityTicket, holders...),
+	op(apigen.OpIgnoreParityEntry, ignorers...),
 	// The project's step runs in execution order, and one of them (new
 	// with qits-3953): the request reads' roles.
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps", Roles: callers, Task: taskQueue},
-	{Method: "GET", Path: Prefix + "/projects/{projectId}/steps/{stepRunId}", Roles: callers, Task: taskQueue},
-}}
-
-// BranchDeliveriesController: where a branch stands in each repository.
-var branchDeliveriesController = Table{"BranchDeliveriesController", []Route{
+	op(apigen.OpListProjectReleaseSteps, callers...),
+	op(apigen.OpGetProjectReleaseStep, callers...),
+	// BranchDeliveriesController: where a branch stands in each repository.
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
-	{Method: "GET", Path: Prefix + "/branch-deliveries", Roles: callers, Task: taskRelease},
-}}
+	op(apigen.OpGetBranchDeliveries, callers...),
+	// The release preparers (qits-4253), of every project: the step reads' roles.
+	op(apigen.OpGetReleasePreparers, callers...),
+	// The signing key (qits-4180).
+	op(apigen.OpGetSigningKey, callers...),
+	op(apigen.OpCreateSigningKey, keyAdmins...),
+	op(apigen.OpImportSigningKey, keyAdmins...),
+	op(apigen.OpExportSigningKey, keyAdmins...),
+}
 
-// The release preparers (qits-4253), of every project: the step reads' roles.
-var preparersTable = Table{"Preparers", []Route{
-	{Method: "GET", Path: Prefix + "/preparers", Roles: callers, Task: taskPreparers},
-}}
+// Roles lets the callers of an operation's roles in, then serves what then makes
+// of the operation. An operation without roles panics when it is registered.
+func Roles(guard app.Guard, then apicall.Gate) apicall.Gate {
+	roles := make(map[apicall.Operation][]string, len(Routes))
+	for _, r := range Routes {
+		roles[r.Operation] = r.Roles
+	}
+	checked := apicall.Roles(guard.Middleware, roles)
+	return func(o apicall.Operation, next http.Handler) http.Handler { return checked(o, then(o, next)) }
+}
+
+// wire is how the service reads calls and writes answers.
+var wire = apicall.Options{TextAfterBody: true}
+
+// Register registers the operations of docs/openapi.yml on mux, each behind its
+// role check.
+func Register(mux app.Mux, guard app.Guard, a API) {
+	gate := Roles(guard, func(_ apicall.Operation, next http.Handler) http.Handler { return a.named(next) })
+	failed := calls.Failed(a.Log)
+	apigen.RegisterReleaseRequestController(mux, a, gate, failed, wire)
+	apigen.RegisterProjectReleaseRequestsController(mux, a, gate, failed, wire)
+	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
+	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
+	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)
+}
+
+// named puts the ids in the place of the names in the path, so that every
+// operation, and every check of who may do what, reads ids only. It also tells,
+// behind the role check, which project is the platform's own, so that its
+// delivery desk is known (qits-5058).
+func (a API) named(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.Requests != nil {
+			r = r.WithContext(a.Requests.WithPlatformProject(r.Context()))
+		}
+		if err := a.name(r); err != nil {
+			calls.Fail(w, r, a.Log, err)
+			return
+		}
+		next.ServeHTTP(w, calls.WithRequest(r))
+	})
+}
+
+func (a API) name(r *http.Request) error {
+	ctx := r.Context()
+	if project := r.PathValue("projectId"); project == requests.AnyProject && r.PathValue("stepRunId") != "" {
+		// A step run's id is unique on the platform (qits-5074).
+		r.SetPathValue("projectId", "")
+	} else if project != "" {
+		id, err := a.Requests.ResolveProject(ctx, project)
+		if err != nil {
+			return err
+		}
+		r.SetPathValue("projectId", id)
+	}
+	if repository := r.PathValue("repoId"); repository != "" {
+		repoID, requestID, err := a.Requests.Resolve(ctx, requests.Named{Project: r.URL.Query().Get("project"), Repository: repository,
+			Request: r.PathValue("requestId"), Step: r.PathValue("stepRunId")})
+		if err != nil {
+			return err
+		}
+		r.SetPathValue("repoId", repoID)
+		r.SetPathValue("requestId", requestID)
+	}
+	return nil
+}

@@ -77,8 +77,8 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 	if len(p.Added) != 1 || p.Added[0].OperationID != "watchRun" {
 		t.Fatalf("added %+v", p.Added)
 	}
-	if len(p.Closed) != 3 || p.Closed[0].OperationID != "listRuns" || p.Closed[0].Now != "matched" ||
-		p.Closed[1].OperationID != "retryRun" || p.Closed[1].Now != "ignored" || p.Closed[2].OperationID != "token" || p.Closed[2].Now != "matched" {
+	if len(p.Closed) != 3 || p.Closed[0].OperationID != "listRuns" || p.Closed[0].Now.String() != "matched" ||
+		p.Closed[1].OperationID != "retryRun" || p.Closed[1].Now.String() != "ignored" || p.Closed[2].OperationID != "token" || p.Closed[2].Now.String() != "matched" {
 		t.Fatalf("closed %+v", p.Closed)
 	}
 

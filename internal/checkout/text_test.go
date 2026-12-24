@@ -25,7 +25,7 @@ func TestAStepLogWithNULIsStored(t *testing.T) {
 	f.exit(r.ID, checkout.KindFold, "checkout", 1, false)
 	s = f.step(r.ID, checkout.KindFold, "checkout")
 	d := detail(s.Detail)
-	if s.State != checkout.StepFailed || !strings.Contains(d, "binary  output \uFFFD here") || !strings.Contains(d, "fatal: no") {
+	if s.State.String() != checkout.StepFailed || !strings.Contains(d, "binary  output \uFFFD here") || !strings.Contains(d, "fatal: no") {
 		t.Fatalf("%+v %q", s, d)
 	}
 	var tail string
@@ -43,7 +43,7 @@ func TestAStepLogWithNULIsStored(t *testing.T) {
 			t.Errorf("%s carries a NUL or bytes that are not UTF-8: %q", what, text)
 		}
 	}
-	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.Failed {
+	if w := f.worktree(r.ID, checkout.KindFold); w.State.String() != checkout.Failed {
 		t.Fatalf("%+v", w)
 	}
 }
@@ -59,7 +59,7 @@ func TestOneItemThatFailsDoesNotStallThePass(t *testing.T) {
 	f.pass()
 	f.pass()
 	sa, sb := f.step(a.ID, checkout.KindFold, "checkout"), f.step(b.ID, checkout.KindFold, "checkout")
-	if sa.State != checkout.StepLeased || sb.State != checkout.StepLeased {
+	if sa.State.String() != checkout.StepLeased || sb.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v %+v", sa, sb)
 	}
 	// The database refuses every write of a's checkout step, as it refused
@@ -82,13 +82,13 @@ func TestOneItemThatFailsDoesNotStallThePass(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// b moved on: its checkout succeeded and its next step is leased.
-	if s := f.step(b.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+	if s := f.step(b.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
-	if s := f.step(b.ID, checkout.KindFold, "check lockfile origins"); s.State == checkout.StepQueued {
+	if s := f.step(b.ID, checkout.KindFold, "check lockfile origins"); s.State.String() == checkout.StepQueued {
 		t.Fatalf("b did not move on: %+v", s)
 	}
-	if s := f.step(a.ID, checkout.KindFold, "checkout"); s.State != checkout.StepLeased {
+	if s := f.step(a.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepLeased {
 		t.Fatalf("%+v", s)
 	}
 	if _, err := f.s.DB.Exec(f.ctx, "drop trigger refuse_step on release_step_run"); err != nil {
@@ -101,7 +101,7 @@ func TestOneItemThatFailsDoesNotStallThePass(t *testing.T) {
 	}
 	f.pass()
 	f.exit(a.ID, checkout.KindFold, "checkout", 0, false)
-	if s := f.step(a.ID, checkout.KindFold, "checkout"); s.State != checkout.StepSucceeded {
+	if s := f.step(a.ID, checkout.KindFold, "checkout"); s.State.String() != checkout.StepSucceeded {
 		t.Fatalf("%+v", s)
 	}
 }
