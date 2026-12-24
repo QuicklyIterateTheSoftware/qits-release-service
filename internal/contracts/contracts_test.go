@@ -392,11 +392,22 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	return gm.Pact(t, "qits-release-service", nil,
 		// A project named by its name (requests.ResolveProject).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: "two projects exist", OperationID: "listProjects", Client: projectsClient,
-			Consumes: []string{"entries[].project.id", "entries[].project.slug", "entries[].project.name"}, AnyLength: []string{"entries"},
+			Consumes: []string{"entries[].project.slug", "entries[].project.name"}, AnyLength: []string{"entries"},
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				all, err := on(base).Projects(ctx)
-				if err == nil && (len(all) == 0 || all[0].ID == "" || all[0].Slug == "" || all[0].Name == "") {
-					err = fmt.Errorf("no project with an id, a slug and a name: %v", all)
+				if err == nil && (len(all) == 0 || all[0].Slug == "" || all[0].Name == "") {
+					err = fmt.Errorf("no project with a slug and a name: %v", all)
+				}
+				return err
+			}},
+		// The one read of a project's id: the claims and the leases name a project by it (qits-4962).
+		contracts.GoldenRow{Trigger: contracts.OnOperation("createReleaseRequest"), State: "two projects exist", OperationID: "listProjects",
+			Variant: "(the UUID for a token and a lease)", Client: projectsClient,
+			Consumes: []string{"entries[].project.id", "entries[].project.slug"}, AnyLength: []string{"entries"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				id, err := on(base).ProjectID(ctx, "qits-00000001")
+				if err == nil && id != op.Params["projectId"] {
+					err = fmt.Errorf("the project's id reads %q", id)
 				}
 				return err
 			}},

@@ -15,10 +15,18 @@ import (
 
 type theProjects struct {
 	list []projects.Project
+	ids  map[string]string // by slug
 	err  error
 }
 
 func (p theProjects) Projects(context.Context) ([]projects.Project, error) { return p.list, p.err }
+
+func (p theProjects) ProjectID(_ context.Context, slug string) (string, error) {
+	if id := p.ids[slug]; id != "" || p.err != nil {
+		return id, p.err
+	}
+	return "", projects.ErrNotFound
+}
 
 const (
 	ciID       = "00000000-0000-4000-8000-0000000000c1"
@@ -26,18 +34,22 @@ const (
 	otherTwin  = "00000000-0000-4000-8000-0000000000c3"
 	qitsID     = "00000000-0000-4000-8000-0000000000a1"
 	otherID    = "00000000-0000-4000-8000-0000000000a2"
-	emptyID    = "00000000-0000-4000-8000-0000000000a3"
+	freshID    = "00000000-0000-4000-8000-0000000000a4"
+	freshRepo  = "00000000-0000-4000-8000-0000000000c4"
 	unknownID  = "00000000-0000-4000-8000-0000000000ff"
 	repoPrefix = "/release/api/repositories/"
 	projPrefix = "/release/api/projects/"
 )
 
 // named is a service with two projects that both have a repository "twin",
-// and one request in each repository.
+// and one request in each repository, and a project "fresh" whose repository
+// has none.
 func named(t *testing.T) (*testkit.Env, map[string]requests.View) {
 	env := testkit.Start(t)
 	env.Deps.Requests.Projects = theProjects{list: []projects.Project{
-		{ID: qitsID, Slug: "qits", Name: "Qits Platform"}, {ID: otherID, Slug: "other", Name: "Same"}, {ID: emptyID, Slug: "empty", Name: "Same"}}}
+		{Slug: "qits", Name: "Qits Platform"}, {Slug: "other", Name: "Same"}, {Slug: "empty", Name: "Same"}, {Slug: "fresh", Name: "Fresh One"}},
+		ids: map[string]string{"qits": qitsID, "other": otherID, "fresh": freshID}}
+	env.Githost.AddRepository(testkit.Repo{ID: freshRepo, ProjectID: freshID, ProjectSlug: "fresh", Name: "fresh-service", ShortSlug: "fr"})
 	out := map[string]requests.View{}
 	for _, r := range []testkit.Repo{
 		{ID: ciID, ProjectID: qitsID, ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"},
@@ -76,6 +88,13 @@ func TestNamesInThePlaceOfIDs(t *testing.T) {
 		{"a name of two projects, with one", repoPrefix + "twin/release-requests/open?project=other", 200, all[otherTwin].ID, ""},
 		{"a request of two projects, with one", repoPrefix + "-/release-requests/tw-rr-1?project=other", 200, all[otherTwin].ID, ""},
 		{"a project and a request", projPrefix + "qits/release-requests/" + ci.QualifiedID, 200, ci.ID, ""},
+
+		{"a project without a request", projPrefix + "fresh/release-requests", 200, "", ""},
+		{"its name", projPrefix + "Fresh%20One/release-requests", 200, "", ""},
+		{"its steps", projPrefix + "Fresh%20One/steps", 200, "", ""},
+		{"its repository", repoPrefix + "fresh-service/release-requests?project=Fresh+One", 200, "", ""},
+		{"its repository's open request", repoPrefix + "fresh-service/release-requests/open?project=fresh", 404, "", "has no open release request"},
+		{"its request of another project", repoPrefix + "-/release-requests/" + ci.QualifiedID + "?project=fresh", 404, "", ci.QualifiedID},
 
 		{"an unknown repository", repoPrefix + "nobody/release-requests/open", 404, "", "No repository has the name or id nobody."},
 		{"a repository of another project", repoPrefix + "qits-ci-service/release-requests/open?project=other", 404, "", "no repository with the name or id qits-ci-service"},
@@ -147,6 +166,47 @@ func TestNamesGiveNoRights(t *testing.T) {
 	// Its own project's name does not open another project's request.
 	if code, got := agent.do("POST", repoPrefix+"-/release-requests/"+ci.QualifiedID+"/withdraw?project=other", `{}`); code != http.StatusNotFound {
 		t.Errorf("%d %v", code, got)
+	}
+}
+
+// The first request of a project, named by its slug or name: the caller's
+// token is held to the project's id, which only qits-projects has.
+func TestTheFirstRequestOfAProject(t *testing.T) {
+	env, _ := named(t)
+	env.Githost.Push(freshRepo, "ticket/fresh-1")
+	agentOf := func(project string) client {
+		return client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "tok-1", "context_kind": "workspace", "project": project,
+			"git_refs": []string{"refs/heads/ticket/fresh-1"}}, "qits:agent")}
+	}
+	const body = `{"branch":"ticket/fresh-1"}`
+	there := repoPrefix + "fresh-service/release-requests?project=fresh"
+	of := env.Deps.Requests.Projects.(theProjects)
+	away := of
+	away.err = errors.New("down")
+	env.Deps.Requests.Projects = away
+	if code, got := agentOf(freshID).do("POST", there, body); code != http.StatusServiceUnavailable || got["code"] != "PROJECTS_UNAVAILABLE" {
+		t.Fatalf("while qits-projects is away: %d %v", code, got)
+	}
+	env.Deps.Requests.Projects = of
+	for _, project := range []string{"fresh", "Fresh%20One"} {
+		if code, got := agentOf(otherID).do("POST", projPrefix+project+"/parity/tickets", `{}`); code != http.StatusForbidden {
+			t.Errorf("the parity of %s for another project's agent: %d %v", project, code, got)
+		}
+	}
+	if code, got := agentOf("fresh").do("POST", there, `{"branch":"main"}`); code != http.StatusForbidden {
+		t.Fatalf("a claim that is no id: %d %v", code, got)
+	}
+	code, got := agentOf(freshID).do("POST", repoPrefix+"fresh-service/release-requests?project=Fresh+One", body)
+	if code != http.StatusOK || field(got, "request", "projectSlug") != "fresh" {
+		t.Fatalf("%d %v", code, got)
+	}
+	var stored string
+	if err := env.Deps.DB.QueryRow(context.Background(), `select project_id from release_request where repo_id = $1`, freshRepo).Scan(&stored); err != nil || stored != freshID {
+		t.Fatalf("stored under %q: %v", stored, err)
+	}
+	env.Deps.Requests.Projects = away
+	if code, got := agentOf(freshID).do("POST", repoPrefix+"-/release-requests/fr-rr-1/withdraw?project=fresh", `{}`); code != http.StatusOK {
+		t.Fatalf("its own request, qits-projects away: %d %v", code, got)
 	}
 }
 
@@ -308,4 +368,9 @@ type countingProjects struct{ n int }
 func (p *countingProjects) Projects(context.Context) ([]projects.Project, error) {
 	p.n++
 	return nil, nil
+}
+
+func (p *countingProjects) ProjectID(context.Context, string) (string, error) {
+	p.n++
+	return "", projects.ErrNotFound
 }

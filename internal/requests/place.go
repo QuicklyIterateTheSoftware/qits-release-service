@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -906,17 +907,15 @@ func (s *Service) projectOf(ctx context.Context, repo githost.Repository) (owned
 	if s.Projects == nil {
 		return ownedRepository{}, projectsUnavailable(repo.ProjectSlug)
 	}
-	all, err := s.Projects.Projects(ctx)
-	if err != nil {
-		s.log().Warn("the projects could not be read", "error", err)
+	id, err = s.Projects.ProjectID(ctx, repo.ProjectSlug)
+	switch {
+	case errors.Is(err, projects.ErrNotFound):
+		return ownedRepository{}, refuse(http.StatusConflict, "Repository %s is in the project %s, which qits-projects does not have.", nameOf(repo), repo.ProjectSlug)
+	case err != nil:
+		s.log().Warn("the project's id could not be read", "project", repo.ProjectSlug, "error", err)
 		return ownedRepository{}, projectsUnavailable(repo.ProjectSlug)
 	}
-	for _, p := range all {
-		if p.Slug == repo.ProjectSlug && p.ID != "" {
-			return ownedRepository{repo, p.ID}, nil
-		}
-	}
-	return ownedRepository{}, refuse(http.StatusConflict, "Repository %s is in the project %s, which qits-projects does not have.", nameOf(repo), repo.ProjectSlug)
+	return ownedRepository{repo, id}, nil
 }
 
 // repositoryOf is the githost row as the request copied it.
