@@ -109,7 +109,7 @@ from (select n.id, n.request_id, n.job_id, n.phase, n.step, n.state, n.detail, n
 join release_job j on j.id = s.job_id
 join release_request r on r.id = s.request_id
 where j.place = 'PREPARER' and s.target_id is not null and s.started_at is not null and s.finished_at is not null
-  and s.state not in ('STARTING', 'LEASED', 'RUNNING', 'ENDING')
+  and s.state not in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.target_id, s.finished_at desc, s.id desc
 `
 
