@@ -151,7 +151,7 @@ qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261223.222229 h1:ZW0
 qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261223.222229/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
 qits.wohlben.eu/qits-system-golden-masters v0.20261223.213716 h1:Gx+I5xUnhftKbO5dhieJwLWuCI3uP7xpCBRWVFSQ4wM=
 qits.wohlben.eu/qits-system-golden-masters v0.20261223.213716/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
-qits.wohlben.eu/qits-system-golib v0.20261223.232542 h1:ftpjrtFXGhm9geMvKsoXR71TApuG138b/e2bsVyV3nc=
-qits.wohlben.eu/qits-system-golib v0.20261223.232542/go.mod h1:i3zoBlrQv5CCjKANs/siyMmbStKa1FSz+kHmP3CBoc0=
+qits.wohlben.eu/qits-system-golib v0.20261224.307 h1:B7yIGzgWEu9pjSzjbCUz9tClsJks+r9YjylVMD6rUF0=
+qits.wohlben.eu/qits-system-golib v0.20261224.307/go.mod h1:hk1nOioYGRBeI0yPejnxcqv9VQR5TKUiICSeWLU5Udo=
 software.sslmate.com/src/go-pkcs12 v0.8.0 h1:uiP5KgZodZfdCs6lsVXnN+BDWWVtq3UNTy2nra47Iro=
 software.sslmate.com/src/go-pkcs12 v0.8.0/go.mod h1:Jp6LxdJrfKTVL7Dz56tB6Dl3L4bdhk84v3bhKnZVZQc=
