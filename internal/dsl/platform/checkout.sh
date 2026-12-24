@@ -207,10 +207,26 @@ elif [ -s "$alternates" ]; then
   refetch=--refetch
 fi
 
+# --- A shallow store (qits-5087). ---
+# The release commit step leaves one where it met an empty store and no mirror to borrow from: the
+# fold and its parents alone. A release needs no more, and of main only its files (check migration
+# versions). Every other worktree gets the whole history here, as from any checkout.
+deepen=
+main_depth=
+if [ -s "$git_dir/shallow" ]; then
+  rm -f -- "$git_dir/shallow.lock" # one step writes the store at a time: a killed fetch left it
+  if [ -n "${QITS_VERSION:-}" ]; then
+    main_depth=--depth=1
+  else
+    echo "qits-release: the object store holds the last commits alone; fetching the history too"
+    deepen=--unshallow
+  fi
+fi
+
 # --- The address mirror first, with no credential. ---
 mirrored=
 start=$(qits_objects)
-if [ -n "$qits_mirror_url" ] && [ -z "$qits_borrow" ]; then
+if [ -n "$qits_mirror_url" ] && [ -z "$qits_borrow" ] && [ -z "$main_depth" ]; then
   qits_mirror_git() {
     qits_mirror_timeout=
     command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
@@ -244,10 +260,11 @@ fi
 after_mirror=$(qits_objects)
 
 # --- The githost, with the token. ---
-# shellcheck disable=SC2086 # --refetch or nothing
-qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch -- "$url" "+refs/heads/$branch:$fetched" || exit 1
+# shellcheck disable=SC2086 # --refetch, --unshallow, --depth=1 or nothing
+qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch $deepen -- "$url" "+refs/heads/$branch:$fetched" || exit 1
 if [ -n "${QITS_VERSION:-}" ]; then
-  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
+  # shellcheck disable=SC2086
+  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $main_depth -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
 fi
 if [ -n "$mirrored" ]; then
   echo "qits-release: fetched $((after_mirror - start)) objects from the node mirror, then $(($(qits_objects) - after_mirror)) from the git host"

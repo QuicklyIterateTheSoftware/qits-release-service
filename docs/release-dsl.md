@@ -280,6 +280,11 @@ the store's packs kept for that call). As a rule that is nothing. Where the mirr
 mounted (a request's own lease), no tip is known, and the commit's whole history is copied:
 correct, but not small.
 
+A shallow store is one the release commit step made with no mirror to borrow from (qits-5087). A
+release's checkout leaves it shallow and fetches main with `--depth=1`, since the migration check
+reads only main's files. The next checkout of any other worktree fetches the whole history
+(`--unshallow`), so a fold's steps never see a cut one.
+
 Automation commits and, on the pipeline runner, the release commit are made in the store and
 pushed from there (below, `publish <kind>` and "The release commit").
 
@@ -755,7 +760,8 @@ only its fold's tree and installed packages (qits-3960):
   kind's memory. It is the repository's code: no token, no credential, like a build step.
 - `publish <kind>`: `qits-release-service automation-publish` in the tools image, 0 MB. Its token
   is commissioned with `git_refs: ["refs/heads/rel/<request>/auto/<kind>"]` and nothing else. It
-  fetches the fold into the request's object store (`refs/qits/auto/<kind>/fold`; qits-3545), then
+  fetches the fold into the request's object store (`refs/qits/auto/<kind>/fold`; qits-3545; its
+  worktree's checkout filled the store, and a fetch cut off runs again as the release commit's does), then
   runs the stage (`automation-stage`) with an empty environment, so the token never reaches it.
   The stage reads the worktree only as files, through `os.Root`, never its git; it writes the
   commit's objects into the store and keeps its copies and index in `/tmp`. It hashes them, compares
@@ -859,7 +865,12 @@ version, at the fold (`/workspace/rel/<version>-commit`), whose one step is `rel
 preparer and is the one step that writes the store at that time. Its token is commissioned with
 `git_refs: ["refs/heads/rel/<request>/fold"]` and nothing else. The step:
 
-1. fetches the fold branch into the store;
+1. fetches the fold branch into the store. An empty store (the request moved to another target, so its
+   volume is new) never gets the repository's whole history (qits-5087): it borrows the node mirror's
+   objects as the checkout does, or, where the mirror does not hold the repository, gets the branch's
+   head and its parents alone (`--depth=2`) and is shallow. A store with history is fetched into as it
+   is. A fetch that was cut off (a 5xx, a reset connection, a pack that ends early) runs again after 3,
+   6 and 12 s, within the step's 10 minutes; a refusal does not;
 2. takes the branch as it is when it already stands at this release's own commit (one parent, the
    fold, this release's message): an earlier run pushed it and its answer was lost;
 3. else makes the plan's edits again from the fold's tree in the store (`release.Bump`), refuses
