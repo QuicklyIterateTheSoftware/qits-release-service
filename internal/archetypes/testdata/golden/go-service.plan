@@ -268,7 +268,6 @@ script:
   cat > "$left_out" <<'QITS_LEFT_OUT'
   qits-gateway-service: serves only health probes; its go.mod may require none of our modules
   qits-network-access-goservice: the old network stays as it is until qits-4989
-  qits-onboarding-goservice: the old network stays as it is until qits-4989
   qits-public-service: the old network stays as it is until qits-4989
   QITS_LEFT_OUT
   openapigen=${QITS_GO_MODULE_PREFIX:-qits.${QITS_DOMAIN:-}}/qits-integrations-golib/openapigen
