@@ -1610,7 +1610,7 @@ components:
           type: string
         repoName:
           type: [string, "null"]
-          description: "The repository's name when the request opened; null when it had none at the githost."
+          description: "The repository's name at the githost, followed when it is renamed or archived; a deleted repository keeps its last one. Null when it had none."
         backingBranch:
           type: string
         sources:

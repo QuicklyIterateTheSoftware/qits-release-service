@@ -169,6 +169,18 @@ func (g *Githost) SetArchived(repo string, archived bool) {
 	}
 }
 
+// Rename gives a repository a new name.
+func (g *Githost) Rename(repo, name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	row, ok := g.repos[repo]
+	if !ok {
+		panic("the fake githost has no repository " + repo)
+	}
+	row.Name = ptr(name)
+	g.repos[repo] = row
+}
+
 // RemoveRepository drops a repository's row, as a delete from its project
 // does: the row answers 404 from then on.
 func (g *Githost) RemoveRepository(repo string) {

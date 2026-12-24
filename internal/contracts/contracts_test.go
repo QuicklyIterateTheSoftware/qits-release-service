@@ -230,6 +230,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				// The review threads (qits-3639).
 				{ConsumerID: requests.UnattendedListenerID, Names: []string{requests.NameThreadUnattended}},
 				{ConsumerID: requests.ReadsGCListenerID, Names: []string{requests.NameAgentRemoved}},
+				{ConsumerID: requests.RenamesListenerID, Names: []string{requests.NameRepositoryRenamed}},
 			},
 		}),
 		githostPact(t),

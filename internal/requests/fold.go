@@ -338,14 +338,18 @@ func (s *Service) FoldOwed(ctx context.Context) {
 }
 
 // Run folds what is owed every interval, and at once when Kick is called,
-// until ctx ends. Every retirePassEvery, and on its first round, it ends the
-// requests of retired repositories (RetirePass).
+// until ctx ends. Every retirePassEvery, and on its first round, it
+// corrects the repositories' names (NamesPass) and ends the requests of
+// retired repositories (RetirePass).
 func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var retiredAt time.Time
 	for {
 		if time.Since(retiredAt) >= retirePassEvery {
+			if err := s.NamesPass(ctx); err != nil && ctx.Err() == nil {
+				s.log().Error("the repositories' names could not be compared with the githost's; a later pass tries again", "error", err)
+			}
 			if err := s.RetirePass(ctx); err != nil && ctx.Err() == nil {
 				s.log().Error("the retired repositories' requests could not be ended; a later pass tries again", "error", err)
 			} else {

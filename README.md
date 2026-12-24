@@ -123,6 +123,16 @@ withdraws every such request, naming the retirement, and supersedes its live rel
 containers, leases and volumes then go as for any ended request. A repository the githost does not
 answer for is asked again later.
 
+A renamed repository's stored name follows (qits-5157) on all its requests, branch deliveries and
+test failures, found by the repository's id. The listener `release-repository-renames` hears
+`RepositoryRenamed`, which the githost also sends for an archive and an unarchive, and stores the
+name the githost has at that moment. Beside the retirements, on the first round and every five
+minutes, the folder compares every stored name with the githost's, one read per project, and
+corrects what differs. A deleted repository keeps its last name. Texts already written and events
+already sent keep the name of their time. A step takes the address with the name of when it starts:
+the githost answers the old name no more, so a step that still has to fetch by it when the rename
+comes fails, and has to be rerun (`qits release-request rerun-step`).
+
 ### Events
 
 `ReleaseRequestStateChanged` (each state move), `ReleaseRequestChanged` (a new fold commit, with
@@ -932,8 +942,9 @@ its id fails. The rules are in `internal/requests/names.go`:
 
 - **`{projectId}`**: the slug, the name or the id. The requests hold ids and slugs; for any other
   name the service reads the projects of qits-projects (503 `PROJECTS_UNAVAILABLE` without it).
-- **`{repoId}`**: the name or the id. The githost says who has a name now, because a request keeps
-  the name its repository had when it opened. `-` is the repository of the request.
+- **`{repoId}`**: the name or the id. The githost says who has a name now, because a request can
+  still have the old one for some minutes, and that of a deleted repository for good. `-` is the
+  repository of the request.
 - **`{requestId}`**: the qualified id (`qits-ci-service-rr-12`) in any case, the id, or the start of
   the id. `open` is the repository's only open request, and `-`, on a step's routes, the request of
   the step.

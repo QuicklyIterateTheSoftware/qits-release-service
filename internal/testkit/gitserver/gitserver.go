@@ -271,6 +271,17 @@ func (r *Repo) Head(branch string) string {
 	return Git(r.t, r.bare, "rev-parse", "refs/heads/"+branch)
 }
 
+// Rename gives the repository another name in its project: the server
+// answers its old address no more, as the githost does.
+func (r *Repo) Rename(name string) {
+	r.t.Helper()
+	bare := filepath.Join(filepath.Dir(r.bare), name)
+	if err := os.Rename(r.bare, bare); err != nil {
+		r.t.Fatal(err)
+	}
+	r.bare, r.URL = bare, r.URL[:strings.LastIndexByte(r.URL, '/')+1]+name
+}
+
 // Bare is the repository's directory on the server.
 func (r *Repo) Bare() string { return r.bare }
 

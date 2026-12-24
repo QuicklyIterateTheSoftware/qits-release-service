@@ -205,7 +205,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		// The host check of each fold's deployments.yml (qits-4001).
 		co.HostClaims = deployments.New(cfg.DeploymentsURL, tokens)
 	}
-	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener()}
+	listeners := []eventstream.Listener{rr.Listener(), rr.DeploymentsListener(), rr.UnattendedListener(), rr.ReadsGCListener(), rr.RenamesListener()}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),

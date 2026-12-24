@@ -326,3 +326,25 @@ limit 6;
 select r.id, r.repo_id, r.project_id from release_step_run s
 join release_request r on r.id = s.request_id
 where s.id = @id::bigint;
+
+-- name: ListRepositoryNames :many
+-- Every name a repository is stored under (qits-5157), with its project.
+select project_id, repo_id, repo_name from release_request
+union
+select project_id, repo_id, repo_name from branch_delivery
+union
+select project_id, repo_id, repo_name from release_test_failure
+order by project_id, repo_id, repo_name;
+
+-- name: RenameRequests :execrows
+-- Ended requests too. updated_at stays: a rename is no change of the request.
+update release_request set repo_name = @name::text
+where repo_id = @repo_id and repo_name is distinct from @name::text;
+
+-- name: RenameBranchDeliveries :execrows
+update branch_delivery set repo_name = @name::text
+where repo_id = @repo_id and repo_name is distinct from @name::text;
+
+-- name: RenameTestFailures :execrows
+update release_test_failure set repo_name = @name::text
+where repo_id = @repo_id and repo_name is distinct from @name::text;

@@ -118,8 +118,8 @@ func projectsUnavailable(ref string) error {
 // ResolveRepository is the id of the repository with this name or id, in the
 // project with this id when it is not "".
 //
-// The githost says who has a name now: a request keeps the name its repository
-// had when it opened.
+// The githost says who has a name now: a request may have the old one until
+// the rename is heard, or has the last one of a deleted repository.
 func (s *Service) ResolveRepository(ctx context.Context, projectID, ref string) (string, error) {
 	if !plainName.MatchString(ref) {
 		return "", refuse(http.StatusNotFound, "No repository has the name or id %s.", ref)

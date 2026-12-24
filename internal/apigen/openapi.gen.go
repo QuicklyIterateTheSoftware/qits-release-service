@@ -1929,7 +1929,8 @@ type ReleaseRequestDto struct {
 	// The slug of the repository's project; null for an old request that does not have it.
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
-	// The repository's name when the request opened; null when it had none at the githost.
+	// The repository's name at the githost, followed when it is renamed or archived; a deleted
+	// repository keeps its last one. Null when it had none.
 	RepoName      *string                   `json:"repoName"`
 	BackingBranch string                    `json:"backingBranch"`
 	Sources       []ReleaseRequestSourceDto `json:"sources"`

@@ -999,6 +999,42 @@ func (q *Queries) ListReposWithStrandedQueue(ctx context.Context, openStates []s
 	return items, nil
 }
 
+const listRepositoryNames = `-- name: ListRepositoryNames :many
+select project_id, repo_id, repo_name from release_request
+union
+select project_id, repo_id, repo_name from branch_delivery
+union
+select project_id, repo_id, repo_name from release_test_failure
+order by project_id, repo_id, repo_name
+`
+
+type ListRepositoryNamesRow struct {
+	ProjectID string
+	RepoID    string
+	RepoName  *string
+}
+
+// Every name a repository is stored under (qits-5157), with its project.
+func (q *Queries) ListRepositoryNames(ctx context.Context) ([]ListRepositoryNamesRow, error) {
+	rows, err := q.db.Query(ctx, listRepositoryNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRepositoryNamesRow
+	for rows.Next() {
+		var i ListRepositoryNamesRow
+		if err := rows.Scan(&i.ProjectID, &i.RepoID, &i.RepoName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepositoryRequests = `-- name: ListRepositoryRequests :many
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy from release_request where repo_id = $1 order by created_at desc, number desc
 `
@@ -1637,6 +1673,61 @@ func (q *Queries) QueuedNextOf(ctx context.Context, ids []string) ([]QueuedNextO
 		return nil, err
 	}
 	return items, nil
+}
+
+const renameBranchDeliveries = `-- name: RenameBranchDeliveries :execrows
+update branch_delivery set repo_name = $1::text
+where repo_id = $2 and repo_name is distinct from $1::text
+`
+
+type RenameBranchDeliveriesParams struct {
+	Name   string
+	RepoID string
+}
+
+func (q *Queries) RenameBranchDeliveries(ctx context.Context, arg RenameBranchDeliveriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameBranchDeliveries, arg.Name, arg.RepoID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameRequests = `-- name: RenameRequests :execrows
+update release_request set repo_name = $1::text
+where repo_id = $2 and repo_name is distinct from $1::text
+`
+
+type RenameRequestsParams struct {
+	Name   string
+	RepoID string
+}
+
+// Ended requests too. updated_at stays: a rename is no change of the request.
+func (q *Queries) RenameRequests(ctx context.Context, arg RenameRequestsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameRequests, arg.Name, arg.RepoID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameTestFailures = `-- name: RenameTestFailures :execrows
+update release_test_failure set repo_name = $1::text
+where repo_id = $2 and repo_name is distinct from $1::text
+`
+
+type RenameTestFailuresParams struct {
+	Name   string
+	RepoID string
+}
+
+func (q *Queries) RenameTestFailures(ctx context.Context, arg RenameTestFailuresParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameTestFailures, arg.Name, arg.RepoID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requestOfFoldBranch = `-- name: RequestOfFoldBranch :one

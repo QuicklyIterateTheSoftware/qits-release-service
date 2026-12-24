@@ -63,34 +63,20 @@ func (b KickingBus) Publish(ctx context.Context, e eventstream.Event) (string, e
 	return id, err
 }
 
-// requestKey is what an event names of its request. None of it ever changes
-// (RepoName is the name the request keeps since it was opened, as its other
-// events say it), so it is read once per request and process.
+// requestKey is what an event names of its request.
 type requestKey struct{ QualifiedID, ProjectID, ProjectSlug, RepoID, RepoName string }
 
-// keysOfRequests are the requests' keys by database and id.
-var keysOfRequests sync.Map
-
-// keyOf is a request's place in keysOfRequests.
-type keyOf struct {
-	db any
-	id string
-}
-
 // requestKeys answers the key of a request; empty when it cannot be read
-// (the event goes out without it).
+// (the event goes out without it). It is read for every event: the
+// repository's name can change (qits-5157), and another replica may be the
+// one that hears it.
 func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey {
-	if k, ok := keysOfRequests.Load(keyOf{s.DB, requestID}); ok {
-		return k.(requestKey)
-	}
 	r, err := s.queries().GetRequest(ctx, requestID)
 	if err != nil {
 		s.log().Warn("a request could not be read; its event names no qualified id and no project", "request", requestID, "error", err)
 		return requestKey{}
 	}
-	k := requestKey{r.QualifiedID, r.ProjectID, text(r.ProjectSlug), r.RepoID, text(r.RepoName)}
-	keysOfRequests.Store(keyOf{s.DB, requestID}, k)
-	return k
+	return requestKey{r.QualifiedID, r.ProjectID, text(r.ProjectSlug), r.RepoID, text(r.RepoName)}
 }
 
 // namesEvery is how often a pass asks TargetNames, which keeps its answer
