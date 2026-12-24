@@ -335,6 +335,9 @@ func stepWait(f Facts, sum Summary, node *string) Wait {
 func kindOf(detail string) string {
 	d := strings.ToLower(detail)
 	switch {
+	case strings.Contains(d, " is in maintenance "):
+		// First: the window's reason, a person's words, follows (qits-5200).
+		return apigen.ReleasePlacementDtoWaitNode.String()
 	case strings.Contains(d, "builder"), strings.Contains(d, "buildkit"), strings.Contains(d, "image build"):
 		return apigen.ReleasePlacementDtoWaitBuilder.String()
 	case strings.Contains(d, "preparer"):
