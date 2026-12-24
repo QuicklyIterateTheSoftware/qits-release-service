@@ -1116,6 +1116,217 @@
       ]
     },
     {
+      "name": "a folded release request with a branch merged into another",
+      "slug": "a-folded-release-request-with-a-branch-merged-into-another",
+      "params": {
+        "mergedSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestCommits",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/commits",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listReleaseRequestCommits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.commits[*].date"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listReleaseRequestChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff",
+          "query": {
+            "path": "src/clock/zone.go"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/getReleaseRequestChangeDiff.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestArtifacts",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/getReleaseRequestArtifacts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "query": {
+            "includeRead": "true"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listReleaseRequestThreads.json",
+          "frozen": {
+            "ids": [
+              "$.threads[*].id",
+              "$.threads[*].comments[*].id"
+            ],
+            "instants": [
+              "$.threads[*].startedAt",
+              "$.threads[*].comments[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestAutomations",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listReleaseRequestAutomations.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.automations[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseRequestDependencyChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/listReleaseRequestDependencyChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestBuilds",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/builds",
+          "status": 200,
+          "file": "a-folded-release-request-with-a-branch-merged-into-another/getReleaseRequestBuilds.json",
+          "frozen": {
+            "ids": [
+              "$.folds[*].pipeline.jobs[*].steps[*].leaseId",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId"
+            ],
+            "instants": [
+              "$.folds[*].foldedAt",
+              "$.folds[*].buildVerdict.updatedAt",
+              "$.folds[*].release.createdAt",
+              "$.folds[*].release.updatedAt",
+              "$.folds[*].phases[*].startedAt",
+              "$.folds[*].phases[*].finishedAt",
+              "$.folds[*].pipeline.createdAt",
+              "$.folds[*].pipeline.jobs[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].createdAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].startedAt",
+              "$.folds[*].pipeline.jobs[*].steps[*].finishedAt",
+              "$.folds[*].pipelines[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].createdAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].startedAt",
+              "$.folds[*].pipelines[*].jobs[*].steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a release request named by its readable ids",
       "slug": "a-release-request-named-by-its-readable-ids",
       "params": {

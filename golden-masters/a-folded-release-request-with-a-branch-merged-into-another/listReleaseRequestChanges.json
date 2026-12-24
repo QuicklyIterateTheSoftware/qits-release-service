@@ -1,0 +1,110 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": null,
+  "files": [
+    {
+      "path": "README.md",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000003",
+      "submodule": null
+    },
+    {
+      "path": "migrations/V0007__bookings.sql",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000004",
+      "submodule": null
+    },
+    {
+      "path": "package.json",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000005",
+      "submodule": null
+    },
+    {
+      "path": "src/bookings/rules.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000006",
+      "submodule": null
+    },
+    {
+      "path": "src/bookings/store.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000007",
+      "submodule": null
+    },
+    {
+      "path": "src/bookings/store_test.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000008",
+      "submodule": null
+    },
+    {
+      "path": "src/bookings/view.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000009",
+      "submodule": null
+    },
+    {
+      "path": "src/clock/zone.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "000000000000000000000000000000000000000a",
+      "submodule": null
+    },
+    {
+      "path": "src/hours/settings.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "000000000000000000000000000000000000000b",
+      "submodule": null
+    },
+    {
+      "path": "src/hours/settings_test.go",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "000000000000000000000000000000000000000c",
+      "submodule": null
+    }
+  ],
+  "truncated": false,
+  "total": 10,
+  "detail": null
+}

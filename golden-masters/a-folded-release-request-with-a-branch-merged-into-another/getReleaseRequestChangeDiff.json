@@ -1,0 +1,6 @@
+{
+  "path": "src/clock/zone.go",
+  "changeType": "ADDED",
+  "diff": "diff --git a/src/clock/zone.go b/src/clock/zone.go\n",
+  "truncated": false
+}

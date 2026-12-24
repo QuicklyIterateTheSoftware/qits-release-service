@@ -236,6 +236,27 @@ func (g *Githost) PushContent(repo, branch, path, content string) string {
 	return s
 }
 
+// PushMessage adds a commit with message on a branch that changes files,
+// making the branch off main when it is not there.
+func (g *Githost) PushMessage(repo, branch, message string, files ...string) string {
+	s := g.PushFiles(repo, branch, files...)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c := g.commits[repo][s]
+	c.message = message
+	g.commits[repo][s] = c
+	return s
+}
+
+// PushAt is PushMessage on a branch that starts at the commit from, as an
+// automation's own branch starts at the fold it ran on.
+func (g *Githost) PushAt(repo, branch, from, message string, files ...string) string {
+	g.mu.Lock()
+	g.branches[repo][branch] = from
+	g.mu.Unlock()
+	return g.PushMessage(repo, branch, message, files...)
+}
+
 // Delete removes a branch.
 func (g *Githost) Delete(repo, branch string) {
 	g.mu.Lock()
