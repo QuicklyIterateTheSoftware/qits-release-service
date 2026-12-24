@@ -118,7 +118,7 @@ func TestARequestThatRequiresKvmWaitsForATargetThatReportsIt(t *testing.T) {
 	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
 	c.add(time.Minute)
 	f.until("the volume is held", func() bool { return f.view(r.ID).Volume.State == checkout.VolumeHeld })
-	if got := f.view(r.ID).Volume.TargetID; got == nil || *got != "target-2" {
+	if got := f.view(r.ID).Volume.TargetName; got == nil || *got != "target-2" {
 		t.Fatalf("held on %v", got)
 	}
 	f.until("a step lease is asked for", func() bool { return len(f.sys.leaseList()) > 0 })
@@ -155,7 +155,7 @@ func TestARequestThatRequiresKvmMovesOnlyToANodeThatReportsIt(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
-	if got := f.view(r.ID).Volume.TargetID; got == nil || *got != "target-1" {
+	if got := f.view(r.ID).Volume.TargetName; got == nil || *got != "target-1" {
 		t.Fatalf("held on %v", got)
 	}
 	for _, force := range []bool{false, true} {
@@ -171,7 +171,7 @@ func TestARequestThatRequiresKvmMovesOnlyToANodeThatReportsIt(t *testing.T) {
 	}
 	f.until("moved", func() bool {
 		v := f.view(r.ID).Volume
-		return v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID == "target-3"
+		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-3"
 	})
 	if !slices.Equal(f.sys.requiresOf(f.view(r.ID).Volume.WorkKey), []string{"kvm"}) {
 		t.Fatal("the move's hold asked no requires")

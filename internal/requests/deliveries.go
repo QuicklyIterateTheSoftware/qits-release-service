@@ -47,7 +47,6 @@ type BranchDeliveriesView struct {
 // BranchDeliveryRow is one repository's row in BranchDeliveriesView. Every
 // field is always present; null values serialize as JSON null.
 type BranchDeliveryRow struct {
-	ProjectID   string  `json:"projectId"`
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
 	Repository  string  `json:"repository"`
@@ -423,7 +422,6 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 			continue
 		}
 		out = append(out, BranchDeliveryRow{
-			ProjectID:   row.ProjectID,
 			ProjectSlug: row.ProjectSlug,
 			RepoID:      row.RepoID,
 			Repository:  row.RepoName,

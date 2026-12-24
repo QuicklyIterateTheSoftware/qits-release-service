@@ -1941,7 +1941,7 @@ func TestAnEndedCommandAnswersItsLogUntilItsStepEndsIt(t *testing.T) {
 	f.until("the fetch runs", f.stepIs(id, "fetch", checkout.StepRunning))
 	specs := tgt.Specs()
 	checkoutRun := f.step(id, checkout.KindFold, "checkout")
-	if checkoutRun.TargetID == nil {
+	if checkoutRun.TargetName == nil {
 		t.Fatalf("%+v", checkoutRun)
 	}
 	p := checkout.Pipeline(f.s)
@@ -1949,7 +1949,7 @@ func TestAnEndedCommandAnswersItsLogUntilItsStepEndsIt(t *testing.T) {
 	script := "sleep 2; echo two seconds in; echo why it failed >&2; exit 2"
 	for _, place := range []string{checkout.PlacePreparer, checkout.PlaceContainer} {
 		ref := "step-99999" + map[string]string{checkout.PlacePreparer: "1", checkout.PlaceContainer: "2"}[place] + "-1"
-		l := system.StepLease{OwnerRef: ref, WorkKey: "rel-qx-rr-1", Place: place, TargetID: *checkoutRun.TargetID,
+		l := system.StepLease{OwnerRef: ref, WorkKey: "rel-qx-rr-1", Place: place, TargetID: *checkoutRun.TargetName,
 			Env: map[string]string{"QITS_RELEASE_STEP": script}, MemoryMB: 1}
 		if place == checkout.PlaceContainer {
 			// The request's container, beside its fetch.

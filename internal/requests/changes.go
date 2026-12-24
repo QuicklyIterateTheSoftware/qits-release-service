@@ -90,11 +90,10 @@ type FileChange struct {
 // SubmoduleRef is what a gitlink names: the Java SubmoduleRefDto. Detail
 // says why it cannot be expanded; nil when it can.
 type SubmoduleRef struct {
-	RepositoryID *string `json:"repositoryId"`
-	Name         *string `json:"name"`
-	OldSha       *string `json:"oldSha"`
-	NewSha       *string `json:"newSha"`
-	Detail       *string `json:"detail"`
+	Name   *string `json:"name"`
+	OldSha *string `json:"oldSha"`
+	NewSha *string `json:"newSha"`
+	Detail *string `json:"detail"`
 }
 
 // FileDiff is one file's patch: the Java CommitFileDiffDto, and the
@@ -301,7 +300,7 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange) ([]FileChange, error) {
 	out := make([]FileChange, 0, len(files))
 	var manifest map[string]githost.Gitmodule
-	var repos map[string]string
+	var repos map[string]bool
 	for _, file := range files {
 		fc := FileChange{FileChange: file}
 		out = append(out, fc)
@@ -324,8 +323,7 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 			ref.Detail = ptr("The fold's manifest gives this submodule no name to resolve")
 		default:
 			ref.Name = &name
-			if id, ok := repos[name]; ok {
-				ref.RepositoryID = &id
+			if repos[name] {
 				ref.Detail = expandability(file)
 			} else {
 				ref.Detail = ptr("This submodule is not a repository of this project")
@@ -336,10 +334,10 @@ func (s *Service) label(ctx context.Context, f fold, files []githost.FileChange)
 	return out, nil
 }
 
-// manifestOf reads the fold's .gitmodules by path, and the project's
-// repositories by name. A .gitmodules that is not there, or cannot be read,
+// manifestOf reads the fold's .gitmodules by path, and the names of the
+// project's repositories. A .gitmodules that is not there, or cannot be read,
 // declares nothing, as in Java.
-func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]githost.Gitmodule, map[string]string, error) {
+func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]githost.Gitmodule, map[string]bool, error) {
 	content, err := s.Githost.File(ctx, f.r.RepoID, f.sha(), ".gitmodules")
 	if err != nil && !errors.Is(err, githost.ErrNotFound) {
 		s.log().Warn("the fold's .gitmodules could not be read", "request", f.r.QualifiedID, "error", err)
@@ -348,10 +346,10 @@ func (s *Service) manifestOf(ctx context.Context, f fold) (map[string]githost.Gi
 	if err != nil {
 		return nil, nil, failed(f.r, err)
 	}
-	repos := map[string]string{}
+	repos := map[string]bool{}
 	for _, row := range rows {
 		if row.Name != nil {
-			repos[*row.Name] = row.ID
+			repos[*row.Name] = true
 		}
 	}
 	return githost.ParseGitmodules(content), repos, nil

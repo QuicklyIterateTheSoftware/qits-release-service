@@ -119,8 +119,7 @@ components:
           properties:
             workKey: {type: string}
             state: {type: string, enum: [COMMISSIONING, HELD, RELEASING, RELEASED]}
-            targetId: {type: [string, "null"]}
-            targetName: {type: [string, "null"], description: "That node's name; null when it is not known."}
+            targetName: {type: [string, "null"], description: "The name of the node that holds it; null before one does, and when the name is not known."}
             syncedSha: {type: [string, "null"]}
             attempts: {type: integer, format: int32}
             detail: {type: [string, "null"]}
@@ -144,10 +143,8 @@ components:
               updatedAt: {type: string, format: date-time}
     ReleaseAutomationsDto:
       type: object
-      required: [requestId, foldSha, automations]
+      required: [requestQualifiedId, foldSha, automations]
       properties:
-        requestId:
-          type: string
         requestQualifiedId: {type: string}
         foldSha:
           type: [string, "null"]
@@ -252,9 +249,8 @@ components:
         force: {type: boolean, description: "Wait for a step that runs to end, instead of refusing; with target, also move there when that node holds as many requests as it builds at once (qits-4022), which only a person's own sign-in may ask (403 otherwise)."}
     ReleaseRequestRelocationDto:
       type: object
-      required: [requestId, qualifiedId, from, to, waitsForStep, detail]
+      required: [qualifiedId, from, to, waitsForStep, detail]
       properties:
-        requestId: {type: string}
         qualifiedId: {type: string}
         from: {type: string, description: "The node that holds the request now"}
         to: {type: string, description: "The node it moves to"}
@@ -346,12 +342,11 @@ components:
     ReleasePreparerCommandDto:
       description: "One step of a release request in a preparer (qits-4253). It never carries the step's environment or command line."
       type: object
-      required: [stepId, requestQualifiedId, projectId, repository, phase, step, state, detail, startedAt, finishedAt, memoryMb]
+      required: [stepId, requestQualifiedId, repository, phase, step, state, detail, startedAt, finishedAt, memoryMb]
       properties:
         stepId: {type: integer, format: int64, description: "The step run's id (getProjectReleaseStep)."}
         requestQualifiedId: {type: string}
-        projectId: {type: string}
-        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
+        projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repository: {type: string}
         phase: {type: string}
         step: {type: string}
@@ -392,7 +387,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseStepRunDto"
     ReleaseStepRunDto:
-      description: "One step run. memoryMb is the release memory its lease asks for (0 for a checkout or dependency step) and targetId the target qits-system placed the lease on; both are null until the step asks for its lease, or is placed."
+      description: "One step run. memoryMb is the release memory its lease asks for (0 for a checkout or dependency step) and targetName the name of the target qits-system placed the lease on; both are null until the step asks for its lease, or is placed, and the name also when it is not known."
       type: object
       required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt, createdAt]
       properties:
@@ -409,8 +404,7 @@ components:
         leaseId: {type: [string, "null"]}
         jobId: {type: [integer, "null"], format: int64, description: "The job the step belongs to (qits-3601); null for a step planned before jobs were."}
         memoryMb: {type: [integer, "null"], format: int32}
-        targetId: {type: [string, "null"]}
-        targetName: {type: [string, "null"], description: "That node's name; null when it is not known."}
+        targetName: {type: [string, "null"]}
         exitCode: {type: [integer, "null"], format: int32}
         oomKilled: {type: [boolean, "null"]}
         detail: {type: [string, "null"]}
@@ -636,9 +630,7 @@ components:
       type: object
       description: The last delivery step one branch reached in one repository.
       properties:
-        projectId:
-          type: string
-        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
+        projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repoId:
           type: string
         repository:
@@ -1078,8 +1070,6 @@ components:
           type: [string, "null"]
         commit:
           type: [string, "null"]
-        requestId:
-          type: [string, "null"]
         request:
           type: [string, "null"]
         reason:
@@ -1133,8 +1123,6 @@ components:
     FlakyTestDto:
       type: object
       properties:
-        repoId:
-          type: string
         repoName:
           type: [string, "null"]
         name:
@@ -1147,8 +1135,6 @@ components:
         lastFailedAt:
           $ref: "#/components/schemas/Instant"
         sha:
-          type: string
-        requestId:
           type: string
         requestQualifiedId:
           type: string
@@ -1444,12 +1430,9 @@ components:
           type: string
         qualifiedId:
           type: string
-        projectId:
-          type: string
-          description: "The id of the repository's project (new; Java's DTO has none)."
         projectSlug:
           type: [string, "null"]
-          description: "That project's slug; null for an old request that does not have it."
+          description: "The slug of the repository's project; null for an old request that does not have it."
         repoId:
           type: string
         repoName:
@@ -1964,8 +1947,6 @@ components:
     SubmoduleRefDto:
       type: object
       properties:
-        repositoryId:
-          type: [string, "null"]
         name:
           type: [string, "null"]
         oldSha:

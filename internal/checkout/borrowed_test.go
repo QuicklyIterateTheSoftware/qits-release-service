@@ -49,7 +49,7 @@ func lackingBorrowed(t *testing.T, path string, lacks func(node string, made int
 	r, _ := f.folded()
 	f.until("it is held on ws-proof", func() bool {
 		v := f.view(r.ID).Volume
-		return v != nil && v.TargetID != nil && *v.TargetID == "target-2"
+		return v != nil && v.TargetName != nil && *v.TargetName == "target-2"
 	})
 	f.sys.bound(map[string]int{"target-1": 0, "target-2": 1, "target-3": 1})
 	return f, r.ID, func(node string) int { return int(made[node[len(node)-1]-'0'].Load()) }
@@ -64,7 +64,7 @@ func TestAContainerThatLacksTheBorrowedObjectsIsMadeAgain(t *testing.T) {
 	if fetch.State != checkout.StepSucceeded || fetch.Attempt != 2 || made("target-2") != 2 || made("target-3") != 0 {
 		t.Fatalf("fetch %+v; containers on ws-proof %d, elsewhere %d", fetch, made("target-2"), made("target-3"))
 	}
-	if v := f.view(id).Volume; *v.TargetID != "target-2" {
+	if v := f.view(id).Volume; *v.TargetName != "target-2" {
 		t.Fatalf("moved: %+v", v)
 	}
 }
@@ -75,7 +75,7 @@ func TestARequestWhoseNewContainerLacksTheBorrowedObjectsTooMoves(t *testing.T) 
 	f, id, made := lackingBorrowed(t, mount, func(node string, _ int) bool { return node == "target-2" })
 	f.until("the request is ready", f.all(id, checkout.Ready))
 	v := f.view(id).Volume
-	if *v.TargetID != "target-3" || made("target-2") != 2 || made("target-3") == 0 {
+	if *v.TargetName != "target-3" || made("target-2") != 2 || made("target-3") == 0 {
 		t.Fatalf("%+v; containers on ws-proof %d, elsewhere %d", v, made("target-2"), made("target-3"))
 	}
 	if fetch := f.step(id, checkout.KindFold, "fetch"); fetch.State != checkout.StepSucceeded {

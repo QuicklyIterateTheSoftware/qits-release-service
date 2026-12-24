@@ -14,7 +14,6 @@
         {
           "stepId": 331,
           "requestQualifiedId": "csa-rr-2",
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "repository": "contract-suite-app",
           "phase": "checkout",
@@ -28,7 +27,6 @@
         {
           "stepId": 341,
           "requestQualifiedId": "csa-rr-3",
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "repository": "contract-suite-app",
           "phase": "checkout",
@@ -43,7 +41,6 @@
       "lastCommand": {
         "stepId": 321,
         "requestQualifiedId": "csa-rr-3",
-        "projectId": "00000000-0000-4000-8000-000000000001",
         "projectSlug": "contract",
         "repository": "contract-suite-app",
         "phase": "checkout",

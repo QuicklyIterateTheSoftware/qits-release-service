@@ -162,10 +162,11 @@ func TestTheAPIs(t *testing.T) {
 		len(field(body, "checkout", "steps").([]any)) != 1 {
 		t.Fatalf("a request with its checkout: %d %v", code, body)
 	}
-	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != nil || step["targetId"] != nil || step["state"] != "QUEUED" {
+	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != nil || step["targetName"] != nil || step["state"] != "QUEUED" {
 		t.Fatalf("a step not placed yet: %v", step)
 	}
 	mb, target := int32(6000), "t-1"
+	env.Deps.Checkout.TargetNames = func(context.Context) map[string]string { return map[string]string{target: "node-1"} }
 	if err := q.SetStepMemory(ctx, store.SetStepMemoryParams{ID: run.ID, MemoryMb: &mb}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests/ci-rr-2", ""); code != http.StatusOK {
 		t.Fatalf("a project's request with its checkout: %d %v", code, body)
 	}
-	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != 6000.0 || step["targetId"] != "t-1" {
+	if step := field(body, "checkout", "steps").([]any)[0].(map[string]any); step["memoryMb"] != 6000.0 || step["targetName"] != "node-1" {
 		t.Fatalf("a placed step: %v", step)
 	}
 	if code, body = sys.do("GET", "/release/api/projects/p1/release-requests/ci-rr-9", ""); code != http.StatusNotFound {

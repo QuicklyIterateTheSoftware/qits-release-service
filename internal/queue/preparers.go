@@ -46,7 +46,6 @@ type PreparerView struct {
 type PreparerCommand struct {
 	StepID             int64   `json:"stepId"`
 	RequestQualifiedID string  `json:"requestQualifiedId"`
-	ProjectID          string  `json:"projectId"`
 	ProjectSlug        *string `json:"projectSlug"`
 	Repository         string  `json:"repository"`
 	Phase              string  `json:"phase"`
@@ -133,7 +132,7 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 	}
 	lasts := map[string]*PreparerCommand{}
 	for _, c := range last {
-		lasts[*c.TargetID] = &PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectID: c.ProjectID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
+		lasts[*c.TargetID] = &PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
 			Phase: c.Phase, Step: c.Step, State: c.State, Detail: c.Detail, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, MemoryMB: c.MemoryMb}
 	}
 	names := r.targetNames(ctx)
@@ -175,7 +174,7 @@ func unnamed(v PreparerView) int {
 // liveCommand is the view of a live step in a preparer, RUNNING as the step
 // reads group it (GroupOf).
 func liveCommand(c store.ListPreparerLiveCommandsRow) PreparerCommand {
-	v := PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectID: c.ProjectID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
+	v := PreparerCommand{StepID: c.ID, RequestQualifiedID: c.QualifiedID, ProjectSlug: c.ProjectSlug, Repository: c.RepoName,
 		Phase: c.Phase, Step: c.Step, State: Waiting, Detail: c.Detail, MemoryMB: c.MemoryMb}
 	if GroupOf(store.ReleaseStepRun{State: c.State, GrantedAt: c.GrantedAt, StartedAt: c.StartedAt}) == Running {
 		v.State, v.StartedAt = Running, c.StartedAt

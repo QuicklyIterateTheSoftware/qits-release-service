@@ -10,7 +10,6 @@ import (
 // FlakyTest is a test that failed and passed on the same commit, after it
 // had passed before (qits-4741).
 type FlakyTest struct {
-	RepoID   string  `json:"repoId"`
 	RepoName *string `json:"repoName"`
 	Name     string  `json:"name"`
 	// Failures is how often it failed so.
@@ -19,7 +18,6 @@ type FlakyTest struct {
 	LastFailedAt  time.Time `json:"lastFailedAt"`
 	// The newest failure: its commit, request, step and error lines.
 	Sha                string   `json:"sha"`
-	RequestID          string   `json:"requestId"`
 	RequestQualifiedID string   `json:"requestQualifiedId"`
 	Step               string   `json:"step"`
 	Lines              []string `json:"lines"`
@@ -40,8 +38,8 @@ func (s *Service) ProjectFlakyTests(ctx context.Context, project string) (FlakyT
 	}
 	out := FlakyTests{Tests: []FlakyTest{}}
 	for _, r := range rows {
-		t := FlakyTest{RepoID: r.RepoID, RepoName: r.RepoName, Name: r.Name, Failures: r.Failures, FirstFailedAt: r.FirstFailedAt.UTC(),
-			LastFailedAt: r.LastFailedAt.UTC(), Sha: r.Sha, RequestID: r.RequestID, RequestQualifiedID: r.QualifiedID, Step: r.Step, Lines: []string{}, Ticket: r.Ticket}
+		t := FlakyTest{RepoName: r.RepoName, Name: r.Name, Failures: r.Failures, FirstFailedAt: r.FirstFailedAt.UTC(),
+			LastFailedAt: r.LastFailedAt.UTC(), Sha: r.Sha, RequestQualifiedID: r.QualifiedID, Step: r.Step, Lines: []string{}, Ticket: r.Ticket}
 		if err := json.Unmarshal(r.Lines, &t.Lines); err != nil {
 			return FlakyTests{}, err
 		}

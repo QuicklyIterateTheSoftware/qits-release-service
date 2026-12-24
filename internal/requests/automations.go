@@ -190,7 +190,6 @@ type AutomationView struct {
 
 // AutomationsView is the request's kinds at its fold.
 type AutomationsView struct {
-	RequestID          string           `json:"requestId"`
 	RequestQualifiedID string           `json:"requestQualifiedId"`
 	FoldSha            *string          `json:"foldSha"`
 	Automations        []AutomationView `json:"automations"`
@@ -203,7 +202,7 @@ func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (Autom
 	if err != nil {
 		return AutomationsView{}, err
 	}
-	out := AutomationsView{RequestID: r.ID, RequestQualifiedID: r.QualifiedID, FoldSha: r.MergedSha, Automations: []AutomationView{}}
+	out := AutomationsView{RequestQualifiedID: r.QualifiedID, FoldSha: r.MergedSha, Automations: []AutomationView{}}
 	if r.MergedSha == nil {
 		return out, nil
 	}

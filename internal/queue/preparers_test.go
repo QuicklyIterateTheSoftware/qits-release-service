@@ -83,7 +83,7 @@ func TestPreparers(t *testing.T) {
 	if ids := commandIDs(busy.Commands); !slices.Equal(ids, []int64{8, 7, 6}) {
 		t.Errorf("the busy preparer's commands %v", ids)
 	}
-	if c := busy.Commands[0]; c.State != "RUNNING" || c.ProjectID != "q" || c.Repository != "app-two" || c.RequestQualifiedID != "x-rr-1" ||
+	if c := busy.Commands[0]; c.State != "RUNNING" || c.ProjectSlug == nil || *c.ProjectSlug != "q-slug" || c.Repository != "app-two" || c.RequestQualifiedID != "x-rr-1" ||
 		c.Phase != "build" || c.Step != "earlier start" || c.StartedAt == nil || !c.StartedAt.Equal(at(200)) || c.FinishedAt != nil || *c.MemoryMB != 320 {
 		t.Errorf("a running command %+v", c)
 	}

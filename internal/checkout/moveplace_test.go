@@ -48,9 +48,9 @@ func (f *fixture) movesTo(c *clock, id, node string) time.Duration {
 	start := c.now()
 	for range 100 {
 		f.pass()
-		if v := f.view(id).Volume; v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID != "target-1" {
-			if *v.TargetID != node {
-				f.t.Fatalf("it moved to %s, not %s", *v.TargetID, node)
+		if v := f.view(id).Volume; v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName != "target-1" {
+			if *v.TargetName != node {
+				f.t.Fatalf("it moved to %s, not %s", *v.TargetName, node)
 			}
 			return c.now().Sub(start)
 		}
@@ -98,7 +98,7 @@ func TestAMoveKeepsItsPlaceWhileTheOldVolumeIsPurged(t *testing.T) {
 		t.Fatalf("the new volume was held %s after the decision", took)
 	}
 	f.until("the request is ready", f.all(id, checkout.Ready))
-	if v := f.view(id).Volume; *v.TargetID != "target-2" {
+	if v := f.view(id).Volume; *v.TargetName != "target-2" {
 		t.Fatalf("%+v", v)
 	}
 	// One of the two took the place it left; the other waits in the queue.
@@ -106,8 +106,8 @@ func TestAMoveKeepsItsPlaceWhileTheOldVolumeIsPurged(t *testing.T) {
 	for _, o := range []string{one.ID, two.ID} {
 		if v := f.view(o).Volume; v.State == checkout.VolumeHeld {
 			held++
-			if *v.TargetID != "target-1" {
-				t.Fatalf("a request opened later is on %s", *v.TargetID)
+			if *v.TargetName != "target-1" {
+				t.Fatalf("a request opened later is on %s", *v.TargetName)
 			}
 		}
 	}
@@ -193,8 +193,8 @@ func (f *fixture) passFor(c *clock, d, step time.Duration) {
 
 // heldOn is the node the request's volume is held on, "" while it is not.
 func (f *fixture) heldOn(id string) string {
-	if v := f.view(id).Volume; v != nil && v.State == checkout.VolumeHeld && v.TargetID != nil {
-		return *v.TargetID
+	if v := f.view(id).Volume; v != nil && v.State == checkout.VolumeHeld && v.TargetName != nil {
+		return *v.TargetName
 	}
 	return ""
 }
@@ -289,7 +289,7 @@ func TestAResumingRequestDoesNotTakeThePlaceOfAMove(t *testing.T) {
 	f.movesTo(c, m, "target-2")
 	f.sys.bound(on(0, 3, 0))
 	f.until("the request that resumed is ready", f.all(p.ID, checkout.Ready))
-	if v := f.view(p.ID).Volume; *v.TargetID != "target-2" {
+	if v := f.view(p.ID).Volume; *v.TargetName != "target-2" {
 		t.Fatalf("%+v", v)
 	}
 }

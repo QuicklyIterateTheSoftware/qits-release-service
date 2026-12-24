@@ -97,7 +97,7 @@ func (q *Queries) GetFlakyTicket(ctx context.Context, arg GetFlakyTicketParams) 
 }
 
 const listFlakyTests = `-- name: ListFlakyTests :many
-select distinct on (f.repo_id, f.name) f.repo_id, f.repo_name, f.name, f.sha, f.request_id, f.qualified_id, f.step, f.lines,
+select distinct on (f.repo_id, f.name) f.repo_name, f.name, f.sha, f.qualified_id, f.step, f.lines,
     f.failed_at as last_failed_at, t.ticket,
     (count(*) over (partition by f.repo_id, f.name))::integer as failures,
     (min(f.failed_at) over (partition by f.repo_id, f.name))::timestamptz as first_failed_at
@@ -108,11 +108,9 @@ order by f.repo_id, f.name, f.failed_at desc, f.id desc
 `
 
 type ListFlakyTestsRow struct {
-	RepoID        string
 	RepoName      *string
 	Name          string
 	Sha           string
-	RequestID     string
 	QualifiedID   string
 	Step          string
 	Lines         []byte
@@ -134,11 +132,9 @@ func (q *Queries) ListFlakyTests(ctx context.Context, project string) ([]ListFla
 	for rows.Next() {
 		var i ListFlakyTestsRow
 		if err := rows.Scan(
-			&i.RepoID,
 			&i.RepoName,
 			&i.Name,
 			&i.Sha,
-			&i.RequestID,
 			&i.QualifiedID,
 			&i.Step,
 			&i.Lines,
