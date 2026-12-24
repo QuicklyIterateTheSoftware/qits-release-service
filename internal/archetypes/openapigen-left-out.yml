@@ -1,7 +1,4 @@
 qits-gateway-service: serves only health probes; its go.mod may require none of our modules
-qits-githost-goservice: not converted yet (qits-4859)
-qits-idp-goservice: not converted yet (qits-4859)
 qits-network-access-goservice: the old network stays as it is until qits-4989
 qits-onboarding-goservice: the old network stays as it is until qits-4989
 qits-public-service: the old network stays as it is until qits-4989
-qits-system-goservice: not converted yet (qits-4859)
