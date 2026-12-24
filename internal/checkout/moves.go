@@ -49,6 +49,18 @@ import (
 //   - it moved no sooner than MoveEvery before, so it never goes back and
 //     forth.
 //
+// A request whose next step waits because its node is in maintenance or
+// quarantined moves by itself too (qits-5200), by the same rules but the
+// first two: it waits for the node, not for its turn there, so passed work
+// is weighed, not kept at any price. What the move costs is MoveWait, the
+// preparation, and the time the passed steps took that it runs again. It
+// moves at once when the window ends later than that. An end nobody knows (a
+// window or a quarantine that a person ends) may come at any moment: then it
+// moves once it waited as long as the move costs. A node that is offline is
+// no such wait: its runner is back within seconds of every deploy of
+// qits-system, and qits-system gives its volumes up after a grace
+// (volumesLost).
+//
 // Who may take a node's free place, in this order (qits-4373). qits-system
 // counts a request on its node only once its volume is held there, or while
 // its container is alive, so this service, which asks for every volume and
@@ -265,23 +277,45 @@ func runningStep(live []store.ReleaseStepRun) *store.ReleaseStepRun {
 }
 
 // roomWait is a request's step that waits for memory or a builder on its
-// node: what it needs there, and on which kind of room.
+// node: what it needs there, and on which kind of room. node: it waits for
+// the node itself (nodeHeld).
 type roomWait struct {
 	run        store.ReleaseStepRun
 	needMB     int
 	imageBuild bool
+	node       bool
+}
+
+// nodeHeld says whether detail, a wait's or a node's, says that the node
+// takes nothing because it is in maintenance or quarantined.
+func nodeHeld(detail string) bool {
+	return strings.Contains(detail, " is in maintenance ") || strings.HasSuffix(detail, " is quarantined")
 }
 
 // waitsForRoom is the step of live that waits for release memory or a
-// builder on the request's node, when no step runs; false otherwise. A step
+// builder on the request's node, else the one that waits for the node
+// itself, when no step runs; false otherwise. A step
 // that waits on its node to start its command (WaitOn) is never one, whatever
 // the words of the failure name (qits-4386).
 func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 	if len(live) == 0 || runningStep(live) != nil {
 		return roomWait{}, false
 	}
+	var held roomWait
 	for _, run := range live {
 		if run.State != StepLeased || run.WaitOn != nil || run.Detail == nil || !strings.HasPrefix(*run.Detail, "Waiting: ") {
+			continue
+		}
+		need := dsl.FixedLimitMB
+		if run.MemoryMb != nil && *run.MemoryMb > 0 {
+			need = int(*run.MemoryMb)
+		}
+		// Before the words for room: a person writes the window's reason. A
+		// preparer that is replaced cannot start on such a node either.
+		if nodeHeld(*run.Detail) || strings.Contains(*run.Detail, errWaitPreparer.Error()) {
+			if !held.node {
+				held = roomWait{run: run, needMB: need, node: true}
+			}
 			continue
 		}
 		d := strings.ToLower(*run.Detail)
@@ -293,13 +327,9 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 			// The node's preparer, not its room, holds it.
 			continue
 		}
-		need := dsl.FixedLimitMB
-		if run.MemoryMb != nil && *run.MemoryMb > 0 {
-			need = int(*run.MemoryMb)
-		}
 		return roomWait{run: run, needMB: need, imageBuild: builder}, true
 	}
-	return roomWait{}, false
+	return held, held.node
 }
 
 // roomsAndPlaces reads each node's room for a command, and how many more
@@ -563,14 +593,14 @@ func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string
 	return best, found
 }
 
-// roomOf is the room target has; 0 when rooms do not name it.
-func roomOf(rooms []system.Room, target string) int {
+// roomOn is target in rooms, with no room when rooms do not name it.
+func roomOn(rooms []system.Room, target string) system.Room {
 	for _, r := range rooms {
 		if r.TargetID == target {
-			return r.FreeMB
+			return r
 		}
 	}
-	return 0
+	return system.Room{}
 }
 
 // takeRoom counts mb off target's room: what a move to it takes.
@@ -589,6 +619,8 @@ type moveCost struct {
 	// is on the volume the move purges, so the move would run it again.
 	// "" when there is none.
 	kept string
+	// lost is how long all of those steps took (qits-5200).
+	lost time.Duration
 	// redo is what the preparation the move runs again took: the checkout
 	// and the platform's checks and fetches, and the checkout and the
 	// dependencies of the done worktree that took longest on this volume.
@@ -608,7 +640,8 @@ type moveCost struct {
 //
 // The platform's steps (the checkout, the platform's checks and fetches)
 // are the move's own cost: they are cheap and run on any node. A step of
-// the repository's is its build: once one passed, the request stays.
+// the repository's is its build: once one passed, the request stays, unless
+// its node is held (nodeHeld) for longer than the build took.
 func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, error) {
 	q := s.queries()
 	worktrees, err := q.ListWorktrees(ctx, requestID)
@@ -646,14 +679,17 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 			// what it left is on this volume, and a move runs it again.
 			passed := run.State == StepSucceeded || keptRun(run)
 			if passed && run.Owner != string(dsl.OwnerPlatform) {
-				out.kept = fmt.Sprintf("%s/%s in %s", run.Phase, run.Step, w.Name)
-				return out, nil
+				out.kept = cmp.Or(out.kept, fmt.Sprintf("%s/%s in %s", run.Phase, run.Step, w.Name))
 			}
 			if run.MemoryMb != nil && (passed || run.Phase == string(dsl.Checkout)) {
 				out.needMB = max(out.needMB, commandMB(int(*run.MemoryMb)))
 			}
 			if passed && run.StartedAt != nil && run.FinishedAt != nil && run.FinishedAt.After(*run.StartedAt) {
-				out.redo += run.FinishedAt.Sub(*run.StartedAt)
+				if took := run.FinishedAt.Sub(*run.StartedAt); run.Owner == string(dsl.OwnerPlatform) {
+					out.redo += took
+				} else {
+					out.lost += took
+				}
 			}
 		}
 	}
@@ -665,7 +701,8 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 // asked on command once none of its steps runs, and one that waited
 // MoveWait for memory or a builder on its node while another node has
 // room for its next step, as qits-system's allocator counts it now, when
-// the move throws no passed work away (qits-3997, moveCost). The room a
+// the move throws no passed work away (qits-3997, moveCost), or one whose
+// node is held for longer than the move costs (qits-5200). The room a
 // move takes is counted off within the pass, so a burst of waiting
 // requests spreads over the nodes with room.
 func (s *Service) volumesMove(ctx context.Context) error {
@@ -736,7 +773,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		}
 		since := s.waited(v.RequestID, wait.run.ID)
 		waited := s.now().Sub(since)
-		if waited < MoveWait || v.MovedAt != nil && s.now().Sub(*v.MovedAt) < MoveEvery {
+		if !wait.node && waited < MoveWait || v.MovedAt != nil && s.now().Sub(*v.MovedAt) < MoveEvery {
 			continue
 		}
 		cost, err := s.moveCost(ctx, v.RequestID)
@@ -746,14 +783,14 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			}
 			continue
 		}
-		if cost.kept != "" {
+		if cost.kept != "" && !wait.node {
 			if s.keeps(v.RequestID) {
 				s.log().Info("a request that waits for room stays on its node: a move would throw away work that passed",
 					"workKey", v.WorkKey, "target", text(v.TargetID), "waits", wait.run.Phase+"/"+wait.run.Step, "passed", cost.kept)
 			}
 			continue
 		}
-		if waited < MoveWait+cost.redo {
+		if !wait.node && waited < MoveWait+cost.redo {
 			// The move runs the platform's steps again: a wait shorter
 			// than they took plus MoveWait is not worth it.
 			continue
@@ -764,7 +801,16 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			s.log().Warn("the nodes' room could not be read; no request moves now", "error", err)
 			break
 		}
-		if roomOf(r, *v.TargetID) >= wait.needMB {
+		own := roomOn(r, *v.TargetID)
+		if wait.node {
+			away := waited
+			if own.MaintenanceUntil != nil {
+				away = own.MaintenanceUntil.Sub(s.now())
+			}
+			if !nodeHeld(own.Detail) || away < MoveWait+cost.redo+cost.lost {
+				continue
+			}
+		} else if own.FreeMB >= wait.needMB {
 			// Its own node has room: it goes there in its turn.
 			continue
 		}
@@ -791,13 +837,17 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			continue
 		}
 		best, ok := mostRoomFor(r, *v.TargetID, need, requires, func(id string) bool {
-			return free[id] > 0 && (!wait.imageBuild || roomOf(checkout, id) >= cost.needMB)
+			return free[id] > 0 && (!wait.imageBuild || roomOn(checkout, id).FreeMB >= cost.needMB)
 		})
 		if !ok {
 			continue
 		}
 		why := fmt.Sprintf("%s/%s waited %s for %d MB on its node; %s has %d MB free and takes %d more requests, and no step of the repository's had passed",
 			wait.run.Phase, wait.run.Step, waited.Round(time.Second), wait.needMB, cmpName(best), best.FreeMB, free[best.TargetID])
+		if wait.node {
+			why = fmt.Sprintf("%s/%s cannot start on its node: %s; %s has %d MB free and takes %d more requests, and the move costs about %s",
+				wait.run.Phase, wait.run.Step, own.Detail, cmpName(best), best.FreeMB, free[best.TargetID], (MoveWait + cost.redo + cost.lost).Round(time.Second))
+		}
 		if err := s.moveTo(ctx, v, best.TargetID, false, why); err != nil {
 			if err := failed.add(ctx, "the move of request "+v.RequestID, err); err != nil {
 				return err

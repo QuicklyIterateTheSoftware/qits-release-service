@@ -96,6 +96,14 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 				f.Row.ContainerID = ptr("c1")
 				f.Container = &system.Use{ID: "c1", State: system.Queued, RequestedMB: 1000, Detail: "target laptop is not connected"}
 			}, kind: queue.WaitNode},
+		{name: "its container waits for a node in maintenance, whatever the reason says", rows: []queue.Row{row(2, "a", 20, 1, "test", "LEASED", 90)},
+			edit: func(f *queue.Facts) {
+				f.Row.ContainerID = ptr("c1")
+				f.Container = &system.Use{ID: "c1", State: system.Queued, RequestedMB: 1000,
+					Detail: "target laptop is in maintenance until 2026-12-25 06:00Z (memory and builder upgrade)"}
+			}, kind: queue.WaitNode},
+		{name: "its step waits for a node in maintenance", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: target laptop is in maintenance until 18:00Z")}, kind: queue.WaitNode},
 		{name: "an image build waits for a builder", rows: []queue.Row{next},
 			edit: func(f *queue.Facts) {
 				f.Builds = []system.Use{{ID: "b1", SlotType: "IMAGE_BUILD", State: system.Queued, Detail: "no builder is free"}}

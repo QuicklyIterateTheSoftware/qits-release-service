@@ -374,6 +374,37 @@ func TestRoomOfATargetThatIsAwayHasNoPlace(t *testing.T) {
 	}
 }
 
+// qits-5200: Room reads when a maintenance window ends from the words
+// qits-system says it in: a time alone is today, UTC. A window with no end,
+// and any other detail, names none.
+func TestRoomSaysWhenMaintenanceEnds(t *testing.T) {
+	day := time.Now().UTC().Format(time.DateOnly)
+	for detail, want := range map[string]string{
+		"target care is in maintenance until 2026-12-25 06:00Z (kernel upgrade)":    "2026-12-25T06:00:00Z",
+		"target care is in maintenance until 18:00Z":                                day + "T18:00:00Z",
+		"target care is in maintenance until cleared (back until 18:00Z)":           "",
+		"target care is in maintenance until 25:99Z":                                "",
+		"target care is quarantined":                                                "",
+		"target care has 0 of 8000 MB of release memory free, not 1 until 2026Z ok": "",
+	} {
+		f := &fake{answer: map[string]func(http.ResponseWriter){
+			"GET /system/api/targets/capacity": reply(200, `{"targets":[{"name":"care","grantable":0,"detail":"`+detail+`"}]}`),
+			"GET /system/api/targets":          reply(200, `[{"id":"t-care","name":"care","connected":true}]`),
+		}}
+		rooms, err := f.serve(t).Room(ctx, false)
+		if err != nil || len(rooms) != 1 {
+			t.Fatalf("%v %+v", err, rooms)
+		}
+		got := ""
+		if u := rooms[0].MaintenanceUntil; u != nil {
+			got = u.Format(time.RFC3339)
+		}
+		if got != want {
+			t.Errorf("%s: %q, not %q", detail, got, want)
+		}
+	}
+}
+
 // An answer that names no target, or one nobody lists, is an error to ask
 // again after, never a target or none (qits-4940).
 func TestATargetWithoutAName(t *testing.T) {

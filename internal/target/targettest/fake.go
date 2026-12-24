@@ -79,6 +79,11 @@ type Fake struct {
 	// container with it, as qits-system refuses the container of a request
 	// that resumes onto a full node (qits-4037, target.ErrTargetFull).
 	Refuse func(s target.Spec) error
+	// Closed, when set, is why a target starts no new request container
+	// now, "" when it does: one asked there is QUEUED with those words, as
+	// qits-system queues it while the target is in maintenance (qits-5200).
+	// It is called with the fake's lock held.
+	Closed func(targetID string) string
 	// PageBytes, when set, pages a command's log by byte offsets, at most
 	// this many bytes a page, as qits-system's runner does (qits-3984).
 	PageBytes int
@@ -185,6 +190,8 @@ type box struct {
 	execs   map[string]*run
 	tmp     string
 	env     map[string]string
+	// closed: it waits for its target to start new ones (Closed).
+	closed bool
 	// killed: ShrinkKills ended it, and its commands' logs went with it.
 	killed bool
 }
@@ -274,6 +281,10 @@ func (f *Fake) Start(_ context.Context, s target.Spec) (target.Container, error)
 	}
 	b.env = s.Env
 	b.limitMB = s.LimitMB
+	if f.Closed != nil && state == target.Running {
+		b.State, b.closed = target.Queued, true
+		f.open()
+	}
 	if f.memory > 0 && state == target.Running {
 		b.State, b.placing = target.Queued, true
 	}
@@ -373,6 +384,7 @@ func (f *Fake) place() {
 // ask first: a younger ask never passes an older one (qits-3950).
 func (f *Fake) grant() {
 	f.place()
+	f.open()
 	var waiting []*box
 	for _, b := range f.containers {
 		if b.State != target.Ended && b.RequestedMB > b.GrantedMB {
@@ -413,6 +425,18 @@ func (f *Fake) grant() {
 		}
 	}
 	f.mostTaken = max(f.mostTaken, f.taken())
+}
+
+// open starts the containers whose target is closed no longer.
+func (f *Fake) open() {
+	for _, b := range f.containers {
+		if !b.closed || b.State != target.Queued {
+			continue
+		}
+		if b.Detail = f.Closed(b.TargetID); b.Detail == "" {
+			b.State, b.closed = target.Running, false
+		}
+	}
 }
 
 // startOf is the order key of b's asks (KeepMB): its request's start; the
