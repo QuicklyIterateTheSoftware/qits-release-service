@@ -1833,7 +1833,7 @@ components:
       type: object
       properties:
         hold:
-          description: "true holds the deploy for a person's approval once the request releases; false (--off) releases the hold, and the request deploys as soon as it releases."
+          description: "true is a manual deployment: once the request releases, its version deploys only when somebody starts it. false (--off) lifts that, and the request deploys as soon as it releases."
           type: boolean
         reason:
           type: string
@@ -4171,15 +4171,16 @@ paths:
             - qits:agent
   /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold:
     put:
-      summary: "Hold this request's deploy for a person's approval, or release the hold"
-      description: "With hold true, the release is tagged and published as ever and its deployment request at qits-deployments waits until somebody approves it there (qits deployments requests approve --request <id>); hold false releases the hold. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
+      summary: "Deploy this request's release by hand (a manual deployment), or by itself again"
+      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
       operationId: setReleaseRequestDeployHold
       x-qits-action:
         version: 1
         command: release-request hold-deploy
-        summary: "Hold a release request's deploy for a person's approval, or release the hold with --off."
+        summary: "Manual deployment: the release is published, but deploys only when somebody starts it. --off lets it deploy by itself again."
         notes:
-          - "A held request is tagged and published as ever when it releases, but its deployment request at qits-deployments waits until somebody approves it there: `qits deployments requests approve --request <deployment request id>`. The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
+          - "Use it to coordinate a deployment with other work. The release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it: `qits deployments requests approve --request <deployment request id>`. It is not a review; that happens on the release request."
+          - "The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
           - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy."
           - "The first line says whether the deploy is now held; the request follows, its `deploy hold` row naming who switched it last, when, and why."
           - "Without --request it takes the repository's one open request."
