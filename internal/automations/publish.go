@@ -123,7 +123,8 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 
 	// 1. The fold, from the githost, into the store.
 	foldRef := "refs/qits/auto/" + rules.Kind + "/fold"
-	if _, err := r.gitWith(withToken, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+refs/heads/"+branch+":"+foldRef); err != nil {
+	// Its worktree's checkout filled the store, so only the fold's news come.
+	if err := r.fetchFold(getenv, withToken, remote, "refs/heads/"+branch, foldRef, stderr); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the fold could not be fetched from the githost: "+redact(err.Error()))
 		return ExitPushRefused
 	}

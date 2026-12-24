@@ -22,7 +22,8 @@ import (
 // image in the checkout phase (the preparer, where the store is, one store
 // writer at a time) with a token whose only git ref is the fold branch:
 //
-//  1. With the token, it fetches the fold branch into the store.
+//  1. With the token, it fetches the fold branch into the store, never the
+//     whole history into an empty one (fetchFold).
 //  2. The branch must stand at the fold, or at a release commit on it (one
 //     parent, the fold, a release( subject). One with this release's
 //     message is this release's own, written by an earlier run whose answer
@@ -104,7 +105,7 @@ func ReleaseCommitMain(getenv func(string) string, stdout, stderr io.Writer) int
 
 	// 1. The fold branch, from the githost, into the store.
 	const foldRef = "refs/qits/release/fold"
-	if _, err := r.gitWith(withToken, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+ref+":"+foldRef); err != nil {
+	if err := r.fetchFold(getenv, withToken, remote, ref, foldRef, stderr); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the fold branch could not be fetched from the githost: "+redact(err.Error()))
 		return ExitPushRefused
 	}
