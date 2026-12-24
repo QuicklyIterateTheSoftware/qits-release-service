@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
 )
@@ -21,6 +22,7 @@ type fake struct {
 	leases    map[string]*leases.Lease
 	execs     map[string][]leases.Exec
 	preparer  *leases.ReleasePreparer
+	targets   []leases.Target
 	puts      int
 	started   []leases.StartExec
 	err       map[string]error
@@ -208,6 +210,60 @@ func (f *fake) PutReleasePreparer(_ context.Context, spec leases.LeaseSpec) (lea
 	f.preparer = &leases.ReleasePreparer{OwnerApp: "qits-release", Spec: &spec, Leases: []leases.Lease{
 		{ID: "prep-1", TargetID: "t-1", State: leases.StateRunning}}}
 	return *f.preparer, nil
+}
+
+func (f *fake) ListTargets(context.Context) ([]leases.Target, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("ListTargets"); err != nil {
+		return nil, err
+	}
+	return f.targets, nil
+}
+
+// A preparer that waits is on the target it is pinned to by name, also after
+// a rename. One whose target qits-system does not name is never read as no
+// preparer: the ask fails and is made again (qits-4940).
+func TestAPreparerThatWaitsIsFoundByItsTargetsName(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	f.targets = []leases.Target{{ID: "t-1", Name: "lab"}, {ID: "t-2", Name: "den"}, {ID: "t-3", Name: "attic"}}
+	runs := leases.Lease{ID: "p1", TargetID: "t-1", State: leases.StateRunning}
+	// The id is not read: it would name another target here.
+	waits := leases.Lease{ID: "p2", PinTargetID: "t-3", PinTargetName: "den", State: leases.StateQueued}
+	tg := New(f, leases.LeaseSpec{})
+	if _, err := tg.Preparer(ctx, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	f.preparer = &leases.ReleasePreparer{OwnerApp: "qits-release", Leases: []leases.Lease{runs, waits}}
+	on := func(targetID, want string) {
+		t.Helper()
+		if c, err := tg.Preparer(ctx, targetID); err != nil || c.ID != want {
+			t.Fatalf("%s: %+v %v", targetID, c, err)
+		}
+	}
+	on("t-1", "p1")
+	on("t-2", "p2")
+	on("t-3", "")
+	f.targets[1].Name, waits.PinTargetName = "cellar", "cellar"
+	f.preparer.Leases = []leases.Lease{runs, waits}
+	on("t-2", "p2")
+
+	waits.PinTargetName = ""
+	f.preparer.Leases = []leases.Lease{waits, runs}
+	on("t-1", "p1")
+	if c, err := tg.Preparer(ctx, "t-2"); !errors.Is(err, system.ErrUnnamed) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	waits.PinTargetName = "cellar"
+	f.preparer.Leases = []leases.Lease{waits}
+	f.err["ListTargets"] = errors.New("down")
+	if c, err := tg.Preparer(ctx, "t-2"); err == nil {
+		t.Fatalf("%+v", c)
+	}
+	if f.puts != 1 {
+		t.Fatalf("%d puts", f.puts)
+	}
 }
 
 // The preparer is put once, then read; a target with none is queued; its

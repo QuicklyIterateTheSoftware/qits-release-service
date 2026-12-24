@@ -73,7 +73,7 @@ func (f *faulty) Merge(ctx context.Context, id string, m githost.Merge) (githost
 // has no logger of its own, so it logs to the default one.
 func withFaults(env *testkit.Env) (*requests.Service, *faulty) {
 	f := &faulty{Githost: env.Deps.Requests.Githost}
-	return &requests.Service{DB: env.Deps.DB, Githost: f, Events: env.Deps.Requests.Events}, f
+	return &requests.Service{DB: env.Deps.DB, Githost: f, Events: env.Deps.Requests.Events, Projects: env.Deps.Requests.Projects}, f
 }
 
 var errDown = errors.New("connection refused")

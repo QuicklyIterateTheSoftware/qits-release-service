@@ -1318,6 +1318,7 @@
             "leases": [
               {
                 "id": "00000000-0000-4000-8000-000000000003",
+                "pinTargetName": "lab",
                 "state": "RUNNING",
                 "targetId": "00000000-0000-4000-8000-000000000001"
               }
@@ -1350,6 +1351,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.leases[*].pinTargetName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -1470,7 +1479,6 @@
               {
                 "detail": null,
                 "grantable": 4000,
-                "id": "00000000-0000-4000-8000-000000000001",
                 "name": "lab"
               }
             ]
@@ -1500,15 +1508,6 @@
               "matchers": [
                 {
                   "match": "number"
-                }
-              ]
-            },
-            "$.targets[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -1613,7 +1612,7 @@
       "response": {
         "body": {
           "content": {
-            "targetId": "00000000-0000-4000-8000-000000000001",
+            "targetName": "lab",
             "volumeName": "qits-system-runner-work-rel-rr-1-00000000",
             "workKey": "rel-rr-1"
           },
@@ -1627,12 +1626,11 @@
         },
         "matchingRules": {
           "body": {
-            "$.targetId": {
+            "$.targetName": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -1745,7 +1743,7 @@
       "response": {
         "body": {
           "content": {
-            "targetId": "00000000-0000-4000-8000-000000000001",
+            "targetName": "lab",
             "volumeName": "qits-system-runner-work-rel-rr-1-00000000",
             "workKey": "rel-rr-1"
           },
@@ -1759,12 +1757,11 @@
         },
         "matchingRules": {
           "body": {
-            "$.targetId": {
+            "$.targetName": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -2447,6 +2444,7 @@
             {
               "connected": true,
               "id": "00000000-0000-4000-8000-000000000001",
+              "name": "lab",
               "quarantined": false,
               "releaseMemory": {
                 "requestsFree": 1
@@ -2487,6 +2485,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -3252,7 +3258,7 @@
             "leases": [
               {
                 "id": "00000000-0000-4000-8000-000000000003",
-                "pinTargetId": "00000000-0000-4000-8000-000000000001",
+                "pinTargetName": "lab",
                 "releaseMemory": 0,
                 "startedAt": "2026-01-01T00:00:00Z",
                 "state": "RUNNING",
@@ -3289,12 +3295,11 @@
                 }
               ]
             },
-            "$.leases[*].pinTargetId": {
+            "$.leases[*].pinTargetName": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },

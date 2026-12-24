@@ -407,7 +407,7 @@ components:
       required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
         memoryLimitMb, startedAt, commands, lastCommand]
       properties:
-        targetId: {type: string, description: "The target it runs on, or is pinned to while it waits."}
+        targetId: {type: string, description: "The target it runs on, or is pinned to while it waits; empty while it waits for a target qits-system does not name (gone, or not known just now)."}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when the target is gone or not known."}
         leaseId: {type: string}
         state: {type: string, description: "The lease's state at qits-system: QUEUED, GRANTED, RUNNING, ENDING, …"}

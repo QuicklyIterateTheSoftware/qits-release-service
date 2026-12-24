@@ -368,7 +368,7 @@ func (s *Service) ignore(ctx context.Context, projectID string, e parity.Entry, 
 		return ignored{}, refuse(http.StatusConflict, "The exclusion cannot be written into %s of %s: %s.", parity.ReleasePath, e.LackedBy, err.Error())
 	}
 	branch := ParityBranchPrefix + e.Provider + "/" + e.OperationID
-	commit, err := s.ignoreCommit(ctx, *repo, main.SHA, branch, written, e, reason, actor)
+	commit, err := s.ignoreCommit(ctx, ownedRepository{*repo, projectID}, main.SHA, branch, written, e, reason, actor)
 	if err != nil {
 		return ignored{}, err
 	}
@@ -382,7 +382,7 @@ func (s *Service) ignore(ctx context.Context, projectID string, e parity.Entry, 
 // ignoreCommit writes the exclusion on branch, a new ref on main's head;
 // a branch an earlier attempt left that already excludes the operation is
 // taken as it is.
-func (s *Service) ignoreCommit(ctx context.Context, repo githost.Repository, mainSHA, branch string, written []byte, e parity.Entry, reason, actor string) (string, error) {
+func (s *Service) ignoreCommit(ctx context.Context, repo ownedRepository, mainSHA, branch string, written []byte, e parity.Entry, reason, actor string) (string, error) {
 	present, err := s.Githost.Branch(ctx, repo.ID, branch)
 	switch {
 	case err == nil:

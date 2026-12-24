@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/projects"
 )
 
 // Githost is a fake githost on the wire: repository rows, branches, text
@@ -27,6 +28,7 @@ type Githost struct {
 
 	mu        sync.Mutex
 	repos     map[string]githost.Repository
+	projects  map[string]string            // repo → its project's id
 	branches  map[string]map[string]string // repo → branch → sha
 	commits   map[string]map[string]commit // repo → sha → commit
 	files     map[string]map[string]string // repo → path → content
@@ -78,7 +80,8 @@ const (
 func NewGithost(t testing.TB) *Githost {
 	t.Helper()
 	g := &Githost{
-		repos: map[string]githost.Repository{}, branches: map[string]map[string]string{},
+		projects: map[string]string{},
+		repos:    map[string]githost.Repository{}, branches: map[string]map[string]string{},
 		commits: map[string]map[string]commit{}, files: map[string]map[string]string{},
 		conflict: map[string]map[string]bool{}, overrides: map[string]override{},
 		tags: map[string]map[string]string{}, committed: map[string]map[string]string{},
@@ -117,23 +120,43 @@ type Repo struct {
 }
 
 // AddRepository adds a repository with main at a first commit. An empty
-// ShortSlug leaves the row without one.
+// ShortSlug leaves the row without one. An empty ProjectSlug is that of the
+// project's other repositories: the githost keeps one slug for a project.
 func (g *Githost) AddRepository(r Repo) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	row := githost.Repository{ID: r.ID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, Name: ptr(r.Name), MainBranch: ptr("main"), Archived: r.Archived}
+	for id, p := range g.projects {
+		if r.ProjectSlug == "" && p == r.ProjectID {
+			r.ProjectSlug = g.repos[id].ProjectSlug
+		}
+	}
+	row := githost.Repository{ID: r.ID, ProjectSlug: r.ProjectSlug, Name: ptr(r.Name), MainBranch: ptr("main"), Archived: r.Archived}
 	if r.ShortSlug != "" {
 		row.ShortSlug = ptr(r.ShortSlug)
 	}
 	if r.Archetype != "" {
 		row.Archetype = ptr(r.Archetype)
 	}
-	g.repos[r.ID] = row
+	g.repos[r.ID], g.projects[r.ID] = row, r.ProjectID
 	root := sha(r.ID, "main", "1")
 	g.branches[r.ID] = map[string]string{"main": root}
 	g.commits[r.ID] = map[string]commit{root: {parents: []string{}, message: "the first commit", files: []string{"README.md"}}}
 	g.files[r.ID] = map[string]string{}
 	g.conflict[r.ID] = map[string]bool{}
+}
+
+// Projects are the projects of the repositories, as qits-projects lists them.
+func (g *Githost) Projects(context.Context) ([]projects.Project, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out, seen := []projects.Project{}, map[string]bool{}
+	for id, row := range g.repos {
+		if p := g.projects[id]; row.ProjectSlug != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, projects.Project{ID: p, Slug: row.ProjectSlug, Name: row.ProjectSlug})
+		}
+	}
+	return out, nil
 }
 
 // SetArchived marks a repository archived or not.
@@ -352,8 +375,8 @@ func (g *Githost) project(w http.ResponseWriter, r *http.Request) {
 	}
 	p := r.PathValue("project")
 	out := []githost.Repository{}
-	for _, row := range g.repos {
-		if row.ProjectID == p || row.ProjectSlug == p {
+	for id, row := range g.repos {
+		if g.projects[id] == p || row.ProjectSlug == p {
 			out = append(out, row)
 		}
 	}

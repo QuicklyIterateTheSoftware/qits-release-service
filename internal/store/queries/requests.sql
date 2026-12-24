@@ -286,6 +286,19 @@ select project_id from (
 order by at desc
 limit 1;
 
+-- name: ProjectIDOfRepository :one
+-- The id of a repository's project, from the repository's newest request or
+-- branch. With a slug, only from one written under it.
+select project_id from (
+  select r.project_id, r.created_at as at from release_request r
+  where r.repo_id = @repo_id and (@slug::text = '' or r.project_slug = @slug::text)
+  union all
+  select d.project_id, d.changed_at as at from branch_delivery d
+  where d.repo_id = @repo_id and (@slug::text = '' or d.project_slug = @slug::text)
+) named
+order by at desc
+limit 1;
+
 -- name: ListProjectIDs :many
 -- The projects that have a request.
 select distinct project_id from release_request order by project_id;

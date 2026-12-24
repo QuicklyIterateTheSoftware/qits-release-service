@@ -248,6 +248,9 @@ type fakeSystem struct {
 	noCgroup string
 
 	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr, listErr error
+	// unnamed is how many answers to a hold name no target (qits-4940): the
+	// volume is held. astray is how many asks after a held one name another.
+	unnamed, astray int
 	// readLog, when set, is what a read of lease id's whole log answers.
 	readLog func(id, log string) (string, error)
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
@@ -533,7 +536,11 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 	if f.held[key] && f.holdErr == nil {
 		// Asked again whether it is held (qits-3962): no new hold.
 		f.checks = append(f.checks, key)
-		return f.heldVolume(key), nil
+		if f.astray > 0 {
+			f.astray--
+			return system.Volume{WorkKey: key, TargetID: "target-3", VolumeName: f.heldVolume(key).VolumeName}, nil
+		}
+		return f.answered(key)
 	}
 	f.holds = append(f.holds, key)
 	if f.holdErr != nil {
@@ -551,6 +558,16 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 		if held := f.places[on] - f.placesLeft(on); held > f.mostOn[on] {
 			f.mostOn[on] = held
 		}
+	}
+	return f.answered(key)
+}
+
+// answered is qits-system's answer for a volume it holds, as the client
+// reads it. Locked by the caller.
+func (f *fakeSystem) answered(key string) (system.Volume, error) {
+	if f.unnamed > 0 {
+		f.unnamed--
+		return system.Volume{}, system.ErrUnnamed
 	}
 	return f.heldVolume(key), nil
 }

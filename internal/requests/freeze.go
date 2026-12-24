@@ -43,8 +43,8 @@ func (f Freeze) freezes(counted int) bool { return f.Threshold > 0 && counted >=
 // feature_freeze, else its project's release_requests.feature_freeze, else
 // DefaultFreeze. A level that cannot be read or does not parse is logged and
 // skipped: the freeze orders work, it guards nothing.
-func (s *Service) freezeOf(ctx context.Context, repo githost.Repository) Freeze {
-	if v, ok := s.readFreeze(ctx, repo, repositorySettings, func(doc map[string]any) any { return doc["feature_freeze"] }); ok {
+func (s *Service) freezeOf(ctx context.Context, repo ownedRepository) Freeze {
+	if v, ok := s.readFreeze(ctx, repo.Repository, repositorySettings, func(doc map[string]any) any { return doc["feature_freeze"] }); ok {
 		return Freeze{v, FromRepository}
 	}
 	wrapper, err := s.wrapperOf(ctx, repo)
@@ -62,8 +62,8 @@ func (s *Service) freezeOf(ctx context.Context, repo githost.Repository) Freeze 
 }
 
 // wrapperOf is the project's wrapper: its repository of archetype PROJECT.
-func (s *Service) wrapperOf(ctx context.Context, repo githost.Repository) (*githost.Repository, error) {
-	rows, err := s.Githost.ProjectRepositories(ctx, repo.ProjectID)
+func (s *Service) wrapperOf(ctx context.Context, repo ownedRepository) (*githost.Repository, error) {
+	rows, err := s.Githost.ProjectRepositories(ctx, repo.project())
 	if err != nil {
 		return nil, err
 	}

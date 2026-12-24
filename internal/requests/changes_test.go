@@ -124,8 +124,9 @@ func TestTruncatedAnswers(t *testing.T) {
 func TestASubmoduleExpanded(t *testing.T) {
 	_, s, gh := setup(t)
 	open(t, s, branch(gh, "ticket/qits-1"))
+	gh.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-sub"})
 	gh.Answer(testkit.ReadSubmodule, http.StatusOK, githost.Submodule{
-		Path: "components/sub", RepositoryID: ptr("r2"), RepositoryName: ptr("qits-sub"), Name: ptr("sub"), OldSha: ptr("o"), NewSha: ptr("n"),
+		Path: "components/sub", RepositoryName: ptr("qits-sub"), Name: ptr("sub"), OldSha: ptr("o"), NewSha: ptr("n"),
 		Commits:   []githost.Commit{{Hash: "n", ShortHash: "n", Author: "a", Message: "feat: two", Parents: []string{"o"}}},
 		Files:     []githost.FileChange{{Path: "README.md", ChangeType: "MODIFIED"}},
 		Truncated: true, Detail: ptr("This submodule release touches 2001 files; the first 2000 are listed"),

@@ -109,7 +109,11 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 	if err != nil {
 		return Asked{}, err
 	}
-	if err := c.admit(ruleOpen, repo.ProjectID, branch, besides(repo.Main(), branch)...); err != nil {
+	of, err := s.projectOf(ctx, repo)
+	if err != nil {
+		return Asked{}, err
+	}
+	if err := c.admit(ruleOpen, of.ProjectID, branch, besides(repo.Main(), branch)...); err != nil {
 		return Asked{}, err
 	}
 	if repo.Archived {
@@ -120,7 +124,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			"Repository %s has no short slug yet, so its requests have no name. Set one in the githost "+
 				"(PUT /githost/api/repository-records/%s/short-slug), then ask again.", nameOf(repo), repo.ID)}
 	}
-	freeze := s.freezeOf(ctx, repo)
+	freeze := s.freezeOf(ctx, of)
 	main := repo.Main()
 	feature := counts(branch, main)
 	liveRed := s.liveRedDeployments(ctx, repo.ID, "")
@@ -158,7 +162,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		}
 		active := activeOf(rows)
 		if active == nil {
-			r, err := s.mint(ctx, q, repo, nil, c.principal(), automatic, &box)
+			r, err := s.mint(ctx, q, of, nil, c.principal(), automatic, &box)
 			if err != nil {
 				return err
 			}
@@ -203,7 +207,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				return s.participate(ctx, q, r.ID, c.principal(), automatic)
 			}
 		}
-		r, err := s.mint(ctx, q, repo, &active.ID, c.principal(), automatic, &box)
+		r, err := s.mint(ctx, q, of, &active.ID, c.principal(), automatic, &box)
 		if err != nil {
 			return err
 		}
@@ -684,7 +688,7 @@ func (s *Service) closed(ctx context.Context, q *store.Queries, r store.ReleaseR
 // mint opens a request with main as its one source. queuedBehind makes it
 // a queued one; else it is pending and owes its first fold. automatic says
 // that by opens it for the platform, with nobody asking.
-func (s *Service) mint(ctx context.Context, q *store.Queries, repo githost.Repository, queuedBehind *string, by *string, automatic bool, box *outbox) (store.ReleaseRequest, error) {
+func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedRepository, queuedBehind *string, by *string, automatic bool, box *outbox) (store.ReleaseRequest, error) {
 	n, err := q.NextNumber(ctx, repo.ID)
 	if err != nil {
 		return store.ReleaseRequest{}, err
@@ -867,9 +871,57 @@ func activeOf(rows []store.ReleaseRequest) *store.ReleaseRequest {
 	return nil
 }
 
+// ownedRepository is a repository with the id of its project, which this
+// service stores and which a caller's token names. The githost's row names
+// the project by its slug.
+type ownedRepository struct {
+	githost.Repository
+	ProjectID string
+}
+
+// project names the repository's project to the githost: by its slug, or by
+// its id when no slug is known.
+func (r ownedRepository) project() string {
+	if r.ProjectSlug != "" {
+		return r.ProjectSlug
+	}
+	return r.ProjectID
+}
+
+// projectOf finds the id of the project of a githost row: what the
+// repository's own requests and branches were written with, else what
+// qits-projects has for the slug. Whoever asks stores the id and decides
+// rights on it, so a project that cannot be found is refused, never guessed.
+func (s *Service) projectOf(ctx context.Context, repo githost.Repository) (ownedRepository, error) {
+	id, err := s.queries().ProjectIDOfRepository(ctx, store.ProjectIDOfRepositoryParams{RepoID: repo.ID, Slug: repo.ProjectSlug})
+	if err == nil {
+		return ownedRepository{repo, id}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ownedRepository{}, err
+	}
+	if repo.ProjectSlug == "" {
+		return ownedRepository{}, refuse(http.StatusConflict, "The githost knows no project slug for repository %s, so its project is not known; ask again once it does.", nameOf(repo))
+	}
+	if s.Projects == nil {
+		return ownedRepository{}, projectsUnavailable(repo.ProjectSlug)
+	}
+	all, err := s.Projects.Projects(ctx)
+	if err != nil {
+		s.log().Warn("the projects could not be read", "error", err)
+		return ownedRepository{}, projectsUnavailable(repo.ProjectSlug)
+	}
+	for _, p := range all {
+		if p.Slug == repo.ProjectSlug && p.ID != "" {
+			return ownedRepository{repo, p.ID}, nil
+		}
+	}
+	return ownedRepository{}, refuse(http.StatusConflict, "Repository %s is in the project %s, which qits-projects does not have.", nameOf(repo), repo.ProjectSlug)
+}
+
 // repositoryOf is the githost row as the request copied it.
-func repositoryOf(r store.ReleaseRequest) githost.Repository {
-	repo := githost.Repository{ID: r.RepoID, ProjectID: r.ProjectID, Name: r.RepoName, MainBranch: &r.MainBranch, ShortSlug: &r.ShortSlug}
+func repositoryOf(r store.ReleaseRequest) ownedRepository {
+	repo := ownedRepository{githost.Repository{ID: r.RepoID, Name: r.RepoName, MainBranch: &r.MainBranch, ShortSlug: &r.ShortSlug}, r.ProjectID}
 	if r.ProjectSlug != nil {
 		repo.ProjectSlug = *r.ProjectSlug
 	}

@@ -444,8 +444,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 	const cmd = leasepact.ReleaseLeaseRunningACommand
 	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		// A request's volume, held when it opens; held again is no error.
-		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new"},
-		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.HoldWorkVolume, Variant: "held"},
+		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new",
+			Reads: []string{"workKey", "targetName", "volumeName"}},
+		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.HoldWorkVolume, Variant: "held",
+			Reads: []string{"workKey", "targetName", "volumeName"}},
 		// Released when the request ends; the answer is not read.
 		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.PurgeWorkVolume, Reads: []string{}},
 		// A step's lease, and the live lease of an owner ref whose create answer was lost.
@@ -491,12 +493,12 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
 		// The preparers' read answers each one's lease: its memory and start,
 		// never its spec (qits-4253). Its limit and what it waits for are read
 		// too, but null in the recorded lease, which the Go kit cannot bind.
 		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"leases[].id", "leases[].targetId", "leases[].pinTargetId", "leases[].state", "leases[].releaseMemory", "leases[].startedAt"}},
+			Reads: []string{"leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state", "leases[].releaseMemory", "leases[].startedAt"}},
 		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},
 		// A request's own container mounts its git store read-only, and a
@@ -511,9 +513,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// A request waiting on a full node moves to one with room (qits-3964),
 		// and a free place (qits-4022).
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.TargetCapacity,
-			Reads: []string{"targets[].id", "targets[].name", "targets[].grantable", "targets[].detail"}},
+			Reads: []string{"targets[].name", "targets[].grantable", "targets[].detail"}},
 		leasepact.Row{Trigger: pass, State: "a target with a release lease", Call: leasepact.ListTargets,
-			Variant: "places", Reads: []string{"$[*].id", "$[*].connected", "$[*].quarantined", "$[*].releaseMemory.requestsFree"}},
+			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].releaseMemory.requestsFree"}},
 		// The request reads say where each request runs (qits-3961): its
 		// node by name, and its container's lease, state and memory, from
 		// one list of this service's leases.
@@ -591,7 +593,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 	return gm.Pact(t, "qits-release-service", nil,
 		contracts.GoldenRow{
 			Trigger: open, State: "a project with repository rows", OperationID: "getRepositoryRecord", Client: client,
-			Consumes: []string{"repository.id", "repository.projectId", "repository.projectSlug", "repository.name",
+			Consumes: []string{"repository.id", "repository.projectSlug", "repository.name",
 				"repository.mainBranch", "repository.archetype", "repository.shortSlug", "repository.archived"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := on(base).Repository(ctx, op.Params["repositoryId"])
@@ -605,7 +607,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			// The fields every recorded row fills: the second row has no name,
 			// which the Go kit cannot bind yet.
 			Trigger: open, State: "a project with repository rows", OperationID: "listProjectRepositoryRecords", Client: client,
-			Consumes: []string{"repositories[].id", "repositories[].projectId", "repositories[].archetype"},
+			Consumes: []string{"repositories[].id", "repositories[].projectSlug", "repositories[].archetype"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				rows, err := on(base).ProjectRepositories(ctx, op.Params["projectId"])
 				if err == nil && len(rows) == 0 {
@@ -765,7 +767,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			Client: client,
 			// An added file has no old side, which the Go kit cannot bind yet:
 			// the files' fields every recorded element fills.
-			Consumes: append([]string{"path", "repositoryId", "name", "oldSha", "newSha", "truncated",
+			Consumes: append([]string{"path", "repositoryName", "name", "oldSha", "newSha", "truncated",
 				"files[].path", "files[].changeType", "files[].newMode", "files[].newSha"}, commit...),
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).Submodule(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["parent"], op.Params["path"])
