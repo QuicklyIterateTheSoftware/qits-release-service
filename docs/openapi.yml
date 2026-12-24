@@ -339,7 +339,7 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectId, projectSlug, repoId,
+      required: [id, requestId, requestQualifiedId, requestState, projectSlug, repoId,
         repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
         step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
         exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt,
@@ -349,8 +349,7 @@ components:
         requestId: {type: string}
         requestQualifiedId: {type: string}
         requestState: {type: string, description: "The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is one that does not move by itself (qits-3973)."}
-        projectId: {type: string}
-        projectSlug: {type: [string, "null"], description: "That project's slug; null when it is not known."}
+        projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repoId: {type: string}
         repository: {type: string, description: "The repository's name as its request has it; empty when it had none at the githost."}
         worktreeId: {type: integer, format: int64}
@@ -2077,12 +2076,10 @@ components:
           type: string
     SubmoduleChangesDto:
       type: object
-      required: [path, repositoryId, repositoryName, name, oldSha, newSha, commits, files, truncated, detail]
+      required: [path, repositoryName, name, oldSha, newSha, commits, files, truncated, detail]
       properties:
         path:
           type: string
-        repositoryId:
-          type: [string, "null"]
         repositoryName:
           type: [string, "null"]
           description: >-

@@ -83,7 +83,7 @@ func TestTheChanges(t *testing.T) {
 		t.Fatalf("%+v", r.diff)
 	}
 	// The githost's chain stops: its sentence is the answer.
-	if r.submodule.Detail == nil || *r.submodule.Detail != "This release does not change this path" || r.submodule.RepositoryID != nil {
+	if r.submodule.Detail == nil || *r.submodule.Detail != "This release does not change this path" {
 		t.Fatalf("%+v", r.submodule)
 	}
 
@@ -134,7 +134,7 @@ func TestASubmoduleExpanded(t *testing.T) {
 	gh.Answer(testkit.ReadSubmoduleDiff, http.StatusOK, githost.FileDiff{Path: "b.txt", ChangeType: "MODIFIED", Diff: "@@ -1 +1 @@\n"})
 	r := readAll(t, s, "ci-rr-1")
 	m := r.submodule
-	if *m.RepositoryID != "r2" || *m.RepositoryName != "qits-sub" || *m.Name != "sub" || *m.OldSha != "o" || *m.NewSha != "n" || !m.Truncated ||
+	if *m.RepositoryName != "qits-sub" || *m.Name != "sub" || *m.OldSha != "o" || *m.NewSha != "n" || !m.Truncated ||
 		len(m.Commits) != 1 || *m.Commits[0].Author != "a" || m.Commits[0].Files == nil || len(m.Files) != 1 || m.Files[0].Submodule != nil {
 		t.Fatalf("%+v", m)
 	}

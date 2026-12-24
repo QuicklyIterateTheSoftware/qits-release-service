@@ -622,8 +622,7 @@ type ReleaseProjectStepRunDto struct {
 	// The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is
 	// one that does not move by itself (qits-3973).
 	RequestState string `json:"requestState"`
-	ProjectID    string `json:"projectId"`
-	// That project's slug; null when it is not known.
+	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
 	// The repository's name as its request has it; empty when it had none at the githost.
@@ -2370,8 +2369,7 @@ type SigningKeyExportDto struct {
 
 // SubmoduleChangesDto is the document's schema.
 type SubmoduleChangesDto struct {
-	Path         string  `json:"path"`
-	RepositoryID *string `json:"repositoryId"`
+	Path string `json:"path"`
 	// The submodule's repository in the request's project, by the name the githost has for it.
 	// Null when the path names no repository of the project; detail then says why.
 	RepositoryName *string `json:"repositoryName"`
