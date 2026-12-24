@@ -1289,7 +1289,12 @@ once every name answered the build's digest, which is stored with the push. So a
 0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
 of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
 runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
-A push that exits 0 with a readable log that names no digest fails, and says so. A failed push
+A push that exits 0 with a readable log that names no digest fails, and says so. A copy
+that fails is tried again (qits-5117), at most five times in all, 5, 10, 20 and 40 seconds apart,
+and no try begins once two thirds of the push's 30 minutes are gone; the log has each try's error
+and its number. Not tried again is what no later try can change: a refusal (401, 403, denied), a
+name, manifest, digest or size the registry does not take, a layout that cannot be read or no
+longer matches its digest, a full disk, a killed skopeo, a push that landed under another digest. A failed push
 fails with the last lines of its log, skopeo's or the registry's error, or, when that log cannot
 be read, with why. The preparer shows every request's directory and holds other requests' secret
 files, so the push reads no layout through a link, and it copies none (qits-4285: qits-4259's push

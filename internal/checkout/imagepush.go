@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -33,6 +34,7 @@ const (
 	pushLayout = "QITS_IMAGE_PUSH_LAYOUT"
 	pushNames  = "QITS_IMAGE_PUSH_NAMES"
 	pushDigest = "QITS_IMAGE_PUSH_DIGEST"
+	pushUntil  = "QITS_IMAGE_PUSH_RETRY_UNTIL"
 )
 
 // imageLayouts is the directory under the volume's root that holds a
@@ -41,6 +43,11 @@ const imageLayouts = ".qits-images"
 
 // imagePushTimeout bounds an image push in the preparer.
 const imagePushTimeout = 1800
+
+// imagePushRetryUntil is how many seconds after its start a push may still
+// begin another try (qits-5117): a third of its time is left for that try,
+// so the push ends with its error, not with its deadline.
+const imagePushRetryUntil = imagePushTimeout * 2 / 3
 
 // ImageLayout is where the own build of the release image ownerRef exports
 // its OCI image layout, relative to the volume's root.
@@ -142,6 +149,7 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 		Env: map[string]string{
 			"QITS_RELEASE_STEP": ImagePushScript, RegistryAuthEnv: string(auth),
 			pushLayout: layout, pushNames: strings.Join(names, ","), pushDigest: digest,
+			pushUntil: strconv.Itoa(imagePushRetryUntil),
 		},
 		// The token reaches it as a file the runner writes (qits-3510), in
 		// the preparer, never in a request's container (qits-4249).
@@ -224,12 +232,33 @@ func (sb *SystemImageBuilds) startPush(ctx context.Context, b ImageBuild, ownerR
 // another request's files. A push that ran out of disk space fails naming
 // the disk error, never "no digest".
 //
+// A copy that fails is tried again, five times in all, 5, 10, 20 and 40
+// seconds apart (qits-5117), as long as a third of the push's time is left.
+// The script does it, not skopeo's --retry-times: skopeo 1.9.3 repeats
+// broken connections and timeouts, but no 5xx answer, and not "can't talk
+// to a V1 container registry", which is what it makes of any failed first
+// question to /v2/ when /v1/_ping answers 200 or 401. Another try is safe:
+// it pushes the same snapshot, the registry keeps the blobs it has and
+// takes the same manifest under the same tag again, and the digest is
+// compared with the build's after it. Everything is tried again but what
+// no later try can change: a refusal (401, 403, denied), a name, manifest,
+// digest or size the registry does not take, a layout that cannot be read
+// or whose content is not its digest's, a full disk, a killed skopeo, and
+// a push that landed under another digest.
+//
 // It fails, naming why, where release-tools has no skopeo: a release image
 // is then never pushed, and never recorded as pushed.
 const ImagePushScript = `set -euo pipefail
 exec 2>&1
 refuse() { echo "qits-release: $1"; exit 2; }
 nospace() { printf '%s\n' "$1" | grep -i -m 1 -E 'no space left on device|disk quota exceeded' || true; }
+lasting() {
+  grep -q -i -E \
+    -e '(unauthorized|denied|name unknown|name invalid|manifest invalid|digest invalid|size invalid|unsupported): ' \
+    -e 'invalid username/password|40[13] \((unauthorized|forbidden)\)|status(code)?: 40[13]([^0-9]|$)' \
+    -e 'initializing source|determining manifest mime type|digest did not match' \
+    -e 'no such file or directory|open .*: permission denied' <<< "$1"
+}
 command -v skopeo >/dev/null 2>&1 ||
   refuse "skopeo is not in this preparer's image (release-tools, from ci-slot), and a release image is pushed with it; nothing was pushed"
 root=${QITS_RELEASE_ROOT:?}
@@ -302,15 +331,32 @@ cd /
 unset QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE
 [ -s "$work/auth.json" ] || refuse "this push was given no registry auth"
 IFS=, read -r -a names <<< "${QITS_IMAGE_PUSH_NAMES:?}"
+pauses=(5 10 20 40)
+tries=$((${#pauses[@]} + 1))
 for name in "${names[@]}"; do
-  rm -f -- "$work/digest"
-  code=0
-  out=$(skopeo --insecure-policy copy --quiet --all --preserve-digests --retry-times 3 \
-    --dest-authfile "$work/auth.json" --digestfile "$work/digest" "oci:$snap/layout" "docker://$name" 2>&1) || code=$?
-  [ -z "$out" ] || printf '%s\n' "$out"
-  full=$(nospace "$out")
-  [ -z "$full" ] || refuse "$name could not be pushed, as a disk ran out of space: $full"
-  if [ "$code" -ne 0 ]; then echo "qits-release: $name could not be pushed: skopeo exited with $code"; exit "$code"; fi
+  for ((try = 1; ; try++)); do
+    rm -f -- "$work/digest"
+    code=0
+    out=$(skopeo --insecure-policy copy --quiet --all --preserve-digests \
+      --dest-authfile "$work/auth.json" --digestfile "$work/digest" "oci:$snap/layout" "docker://$name" 2>&1) || code=$?
+    [ -z "$out" ] || printf '%s\n' "$out"
+    full=$(nospace "$out")
+    [ -z "$full" ] || refuse "$name could not be pushed, as a disk ran out of space: $full"
+    [ "$code" -ne 0 ] || break
+    pause=${pauses[try - 1]:-0}
+    end=''
+    if [ "$code" -gt 128 ]; then end="it was killed"
+    elif lasting "$out"; then end="another try would not change that"
+    elif [ "$try" -ge "$tries" ]; then end="that was the last try"
+    elif [ "$((SECONDS + pause))" -ge "${QITS_IMAGE_PUSH_RETRY_UNTIL:?}" ]; then end="too little of the push's time is left for another"
+    fi
+    if [ -n "$end" ]; then
+      echo "qits-release: $name could not be pushed: skopeo exited with $code on try $try of $tries; $end"
+      exit "$code"
+    fi
+    echo "qits-release: try $try of $tries to push $name failed with the error above; trying again in $pause s"
+    sleep "$pause"
+  done
   got=$(cat -- "$work/digest" 2>/dev/null || true)
   [ "$got" = "$want" ] || refuse "$name was pushed as ${got:-no digest}, and the build made $want"
   echo "qits-release: pushed $name"

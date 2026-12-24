@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,7 +39,8 @@ func newPushVolume(t *testing.T, answers string) pushVolume {
 	}
 	// The request's git store, which the checkout made (qits-3510).
 	write(t, filepath.Join(v.root, "git", "HEAD"), "ref: refs/heads/main\n")
-	write(t, filepath.Join(v.bin, "skopeo"), `#!/bin/bash
+	program(t, filepath.Join(v.bin, "sleep"), "#!/bin/bash\necho \"$1\" >> '"+v.seen+"/pauses'\n")
+	program(t, filepath.Join(v.bin, "skopeo"), `#!/bin/bash
 digestfile='' src=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,12 +56,27 @@ if [ -e "`+v.seen+`/nospace" ]; then
   echo 'time="2026-12-20T14:00:00Z" level=fatal msg="writing blob: write /var/tmp/container_images_storage123: no space left on device"'
   exit 1
 fi
+# The nth call fails with the text of the file fail.<n>, or of fail.
+n=$(wc -l < "`+v.seen+`/pushed")
+for f in "`+v.seen+`/fail.$n" "`+v.seen+`/fail"; do
+  if [ -e "$f" ]; then cat "$f"; exit 1; fi
+done
 printf '%s' '`+answers+`' > "$digestfile"
 `)
-	if err := os.Chmod(filepath.Join(v.bin, "skopeo"), 0o755); err != nil {
+	return v
+}
+
+// program writes a program a test starts at once. No other test forks
+// while it is open for writing: the child would hold it open, and its start
+// would fail with "text file busy".
+func program(t *testing.T, p, body string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	write(t, p, body)
+	if err := os.Chmod(p, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return v
 }
 
 func write(t *testing.T, p, body string) {
@@ -74,6 +92,12 @@ func write(t *testing.T, p, body string) {
 // push runs ImagePushScript on v with path as its PATH.
 func (v pushVolume) push(t *testing.T, path string) (string, int) {
 	t.Helper()
+	return v.pushUntil(t, path, 1200)
+}
+
+// pushUntil is push, with no new try from until seconds after its start.
+func (v pushVolume) pushUntil(t *testing.T, path string, until int) (string, int) {
+	t.Helper()
 	auth := filepath.Join(t.TempDir(), "QITS_IMAGE_BUILD_REGISTRY_AUTH")
 	write(t, auth, `{"auths":{"registry.qits.example.org":{"auth":"dG9rZW46c2VjcmV0"}}}`)
 	cmd := exec.Command("bash", "-c", checkout.ImagePushScript)
@@ -81,6 +105,7 @@ func (v pushVolume) push(t *testing.T, path string) (string, int) {
 		"QITS_IMAGE_PUSH_LAYOUT=" + checkout.ImageLayout(pushLayoutOwner),
 		"QITS_IMAGE_PUSH_NAMES=registry.qits.example.org/qits/x:1.0.0,registry.qits.example.org/qits/x:latest",
 		"QITS_IMAGE_PUSH_DIGEST=" + fakeDigest,
+		"QITS_IMAGE_PUSH_RETRY_UNTIL=" + strconv.Itoa(until),
 		"QITS_IMAGE_BUILD_REGISTRY_AUTH_FILE=" + auth}
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -119,8 +144,102 @@ func TestThePushLandsTheBuildsImageUnderEachName(t *testing.T) {
 func TestAPushUnderAnotherDigestFails(t *testing.T) {
 	v := newPushVolume(t, "sha256:"+strings.Repeat("f", 64))
 	out, code := v.push(t, v.bin+":/usr/bin:/bin")
-	if code != 2 || strings.Contains(out, "QITS_IMAGE_DIGEST=") || !strings.Contains(out, "the build made "+fakeDigest) {
+	if code != 2 || strings.Contains(out, "QITS_IMAGE_DIGEST=") || !strings.Contains(out, "the build made "+fakeDigest) || len(v.pushed()) != 1 {
 		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// pauses are the seconds the push waited before each further try.
+func (v pushVolume) pauses() []string {
+	b, _ := os.ReadFile(filepath.Join(v.seen, "pauses"))
+	return strings.Fields(string(b))
+}
+
+// Errors in the form skopeo 1.9.3 prints them (tried against a registry
+// that answers so).
+const (
+	skopeoV1      = `time="2026-12-24T07:58:33Z" level=fatal msg="trying to reuse blob sha256:da0a at destination: can't talk to a V1 container registry"`
+	skopeoTimeout = `time="2026-12-24T07:58:33Z" level=fatal msg="trying to reuse blob sha256:da0a at destination: pinging container registry registry.qits.example.org: Get \"https://registry.qits.example.org/v2/\": dial tcp 10.0.0.1:443: i/o timeout"`
+	skopeo503     = `time="2026-12-24T07:58:33Z" level=fatal msg="writing blob: initiating layer upload to /v2/qits/x/blobs/uploads/ in registry.qits.example.org: received unexpected HTTP status: 503 Service Unavailable"`
+)
+
+// qits-5117: errors that pass are tried again, for each name anew; the log
+// says each try with its error, and the digest is the build's.
+func TestAPushTriesAPassingErrorAgain(t *testing.T) {
+	v := newPushVolume(t, fakeDigest)
+	for n, text := range map[string]string{"1": skopeoV1, "2": skopeo503, "4": skopeoTimeout} {
+		write(t, filepath.Join(v.seen, "fail."+n), text+"\n")
+	}
+	out, code := v.push(t, v.bin+":/usr/bin:/bin")
+	if code != 0 || strings.Count(out, "QITS_IMAGE_DIGEST="+fakeDigest) != 1 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	version, latest := "registry.qits.example.org/qits/x:1.0.0", "registry.qits.example.org/qits/x:latest"
+	want := strings.Join([]string{
+		skopeoV1, "qits-release: try 1 of 5 to push " + version + " failed with the error above; trying again in 5 s",
+		skopeo503, "qits-release: try 2 of 5 to push " + version + " failed with the error above; trying again in 10 s",
+		"qits-release: pushed " + version,
+		skopeoTimeout, "qits-release: try 1 of 5 to push " + latest + " failed with the error above; trying again in 5 s",
+		"qits-release: pushed " + latest,
+	}, "\n")
+	if !strings.Contains(out, want) {
+		t.Fatalf("the log is\n%s\nwant in it\n%s", out, want)
+	}
+	if got := v.pauses(); !slices.Equal(got, []string{"5", "10", "5"}) || len(v.pushed()) != 5 {
+		t.Fatalf("paused %v, pushed %v", got, v.pushed())
+	}
+}
+
+// qits-5117: an error that stays fails the push after five tries, with the
+// error as skopeo printed it, and pushes no further name.
+func TestAPushGivesUpOnAnErrorThatStays(t *testing.T) {
+	v := newPushVolume(t, fakeDigest)
+	write(t, filepath.Join(v.seen, "fail"), skopeoTimeout+"\n")
+	out, code := v.push(t, v.bin+":/usr/bin:/bin")
+	if code != 1 || strings.Contains(out, "QITS_IMAGE_DIGEST=") || strings.Count(out, skopeoTimeout) != 5 ||
+		!strings.HasSuffix(out, skopeoTimeout+"\nqits-release: registry.qits.example.org/qits/x:1.0.0 could not be pushed: skopeo exited with 1 on try 5 of 5; that was the last try\n") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if got := v.pauses(); !slices.Equal(got, []string{"5", "10", "20", "40"}) || len(v.pushed()) != 5 {
+		t.Fatalf("paused %v, pushed %v", got, v.pushed())
+	}
+}
+
+// qits-5117: no try begins once too little of the push's time is left.
+func TestAPushStartsNoTryItHasNoTimeFor(t *testing.T) {
+	v := newPushVolume(t, fakeDigest)
+	write(t, filepath.Join(v.seen, "fail"), skopeo503+"\n")
+	out, code := v.pushUntil(t, v.bin+":/usr/bin:/bin", 5)
+	if code != 1 || !strings.Contains(out, skopeo503) || !strings.Contains(out, "on try 1 of 5; too little of the push's time is left") || len(v.pauses()) != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// qits-5117: what no later try can change is not tried again.
+func TestAPushTriesNoLastingErrorAgain(t *testing.T) {
+	for name, text := range map[string]string{
+		"no sign-in":       "trying to reuse blob sha256:da0a at destination: checking whether a blob sha256:da0a exists in registry.qits.example.org/qits/x: unauthorized: authentication required",
+		"a refused token":  "trying to reuse blob sha256:da0a at destination: unable to retrieve auth token: invalid username/password: unauthorized: the idp refused these credentials",
+		"denied":           "writing blob: initiating layer upload to /v2/qits/x/blobs/uploads/ in registry.qits.example.org: denied: only a CI run publishes",
+		"a bare 403":       "trying to reuse blob sha256:da0a at destination: failed to read from destination repository qits/x: 403 (Forbidden)",
+		"an unknown name":  "writing blob: initiating layer upload to /v2/qits/x/blobs/uploads/ in registry.qits.example.org: name unknown: no such image repository",
+		"a bad manifest":   "writing manifest: uploading manifest 1.0.0 to registry.qits.example.org/qits/x: manifest invalid: manifest invalid",
+		"no layout":        "initializing source oci:/work/layout:: open /work/layout/index.json: no such file or directory",
+		"no manifest":      "determining manifest MIME type for oci:/work/layout:: open /work/layout/blobs/sha256/45af: no such file or directory",
+		"no layer":         "reading blob sha256:b1dd: open /work/layout/blobs/sha256/b1dd: no such file or directory",
+		"a changed layer":  `writing blob: Patch \"https://registry.qits.example.org/v2/qits/x/blobs/uploads/1\": happened during read: Digest did not match, expected sha256:b1dd, got sha256:475d`,
+		"a closed layer":   "reading blob sha256:b1dd: open /work/layout/blobs/sha256/b1dd: permission denied",
+		"a refused digest": "writing blob: uploading layer to https://registry.qits.example.org/v2/qits/x/blobs/uploads/1: digest invalid: provided digest did not match uploaded content",
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newPushVolume(t, fakeDigest)
+			line := `time="2026-12-24T07:58:33Z" level=fatal msg="` + text + `"`
+			write(t, filepath.Join(v.seen, "fail"), line+"\n")
+			out, code := v.push(t, v.bin+":/usr/bin:/bin")
+			if code != 1 || !strings.Contains(out, line+"\n") || !strings.Contains(out, "on try 1 of 5; another try would not change that") || len(v.pushed()) != 1 || len(v.pauses()) != 0 {
+				t.Fatalf("(%d):\n%s", code, out)
+			}
+		})
 	}
 }
 
