@@ -257,8 +257,21 @@ in the container, the checkout:
   push) goes to the store, and the mount is read-only.
 
 Where the path is not there (a node without the mirror, a lease made before the mirror held the
-repository) and the store borrowed before, the line is taken away and the branch is fetched again
-in full (`git fetch --refetch`), so the store holds what it borrowed.
+repository) and the store borrowed before, the store is made whole without the mirror (qits-5090):
+
+- the checkout looks for every ref and every worktree's `HEAD` whose history is not whole. It writes
+  them to `qits-lost` in the store, a line `<commit> <ref or worktrees/<entry>/HEAD>` each, and takes
+  them out, since git's fetch fails at one that is not whole;
+- it fetches the branch again in full (`git fetch --refetch`), and `main` for a release. Then it
+  fetches each commit in `qits-lost` that is still not whole by its id, and puts its ref or `HEAD`
+  back. This worktree's own ref and the release's `main` are not put back but set anew;
+- a commit the githost no longer has is logged and left out. The next checkout of that worktree says
+  `moved from an unknown commit` and keeps the installed packages;
+- `qits-lost` and then the line are removed last. Where a fetch fails or the step is killed, the next
+  checkout puts back what `qits-lost` names, with the mirror or without it. If the mirror is still
+  not there, it repairs the store again from the start.
+
+The search reads the whole history, so it runs only here and at no ordinary checkout.
 
 A request's container that does not see a path the store borrows (one made while its runner
 updated, qits-4030) would fail every git read, on every rerun. Every step outside the preparer
