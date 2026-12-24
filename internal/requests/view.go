@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -21,6 +22,9 @@ import (
 // keeps to itself.
 type View struct {
 	apigen.ReleaseRequestDto
+	// State is the stored state, which the code compares; the DTO's is the
+	// same one as JSON. render sets both.
+	State string `json:"-"`
 	// ProjectID is for this service only: the answer names the project by its
 	// slug.
 	ProjectID string
@@ -469,6 +473,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			CreatedAt: events.Raw(r.CreatedAt), UpdatedAt: events.Raw(r.UpdatedAt),
 			AttemptStartedAt: events.Raw(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
 		}
+		v.ReleaseRequestDto.State = enum.Raw(r.State)
 		if r.QueuedBehind != nil {
 			if name, ok := qualified[*r.QueuedBehind]; ok {
 				v.QueuedBehindQualifiedID = &name

@@ -27,3 +27,12 @@ func TestAWordTheDocumentLacksIsLogged(t *testing.T) {
 		t.Fatalf("logged %q", out.String())
 	}
 }
+
+// qits-5217: a word of a raw enum is answered as it is stored, known or not.
+func TestARawWordIsHandedOn(t *testing.T) {
+	for word, want := range map[string]string{"SOURCE_MISSING": `"SOURCE_MISSING"`, "NAPPING": `"NAPPING"`, "": `""`} {
+		if got := string(enum.Raw(word)); got != want {
+			t.Errorf("%q: %s, want %s", word, got, want)
+		}
+	}
+}

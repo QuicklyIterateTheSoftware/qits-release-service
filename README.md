@@ -1135,6 +1135,9 @@ from `internal/contracts`:
   document, moved to `/release/api`, and the reads that are new here. Served at
   `/release/q/openapi`. `TestOpenAPI` holds it to the routes, and qits-ci's golden-master coverage
   gate (qits-1940) holds `golden-masters/` to its operations: every one has a golden master.
+  A request's states are its enum `ReleaseRequestState`, which `internal/apispec` holds to
+  `requests.AllStates`. It is `x-qits-raw`, unlike the other enums: after a rollback a state only
+  the newer version has is answered as stored, not as a 500 (qits-5217).
 
 - **The golden masters**, `golden-masters/` (`contracts.golden-masters`, published as the Maven
   `eu.wohlben.qits:qits-release-golden-masters`, the npm `@qits/release-golden-masters` and the Go
@@ -1161,7 +1164,8 @@ from `internal/contracts`:
     person's approval, one with a review thread and one with that thread resolved (opened again),
     one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
     request that still answers its commits and changes (qits-5176), a folded request with a branch
-    merged into another one and an automation's commit as its fold (qits-5178), and an unknown request id (the 404 of every request
+    merged into another one and an automation's commit as its fold (qits-5178), one in state
+    SOURCE_MISSING, a branch of which left the githost before it folded again (qits-5217), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

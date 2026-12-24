@@ -287,7 +287,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 // viewOf is the view of one row at its place.
 func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time) StepView {
 	s := r.Step
-	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: r.RequestState, ProjectSlug: r.ProjectSlug,
+	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: enum.Raw(r.RequestState), ProjectSlug: r.ProjectSlug,
 		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, r.WorktreeKind), Worktree: r.WorktreeName,
 		JobID: s.JobID, Place: enum.Ptr(apigen.ParseReleaseStepPlace, r.JobPlace),
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: enum.Of(apigen.ParseReleaseStepState, s.State),
