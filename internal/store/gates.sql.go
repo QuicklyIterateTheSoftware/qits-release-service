@@ -10,6 +10,46 @@ import (
 	"time"
 )
 
+const deleteRequirements = `-- name: DeleteRequirements :exec
+delete from release_approval_requirement where request_id = $1 and sha = $2
+`
+
+type DeleteRequirementsParams struct {
+	RequestID string
+	Sha       string
+}
+
+func (q *Queries) DeleteRequirements(ctx context.Context, arg DeleteRequirementsParams) error {
+	_, err := q.db.Exec(ctx, deleteRequirements, arg.RequestID, arg.Sha)
+	return err
+}
+
+const forgetNotices = `-- name: ForgetNotices :exec
+delete from release_approval_notice n
+where n.request_id = $1 and n.sha = $2 and n.requirement_id = any($3::text[])
+  and exists (select 1 from release_approval_notice v
+              where v.request_id = n.request_id and v.sha = n.sha and v.requirement_id = n.requirement_id and v.state = any($4::text[]))
+`
+
+type ForgetNoticesParams struct {
+	RequestID      string
+	Sha            string
+	RequirementIds []string
+	States         []string
+}
+
+// Forgets what one fold announced of each of the requirements that was
+// announced in one of the states, so its next state is announced again.
+func (q *Queries) ForgetNotices(ctx context.Context, arg ForgetNoticesParams) error {
+	_, err := q.db.Exec(ctx, forgetNotices,
+		arg.RequestID,
+		arg.Sha,
+		arg.RequirementIds,
+		arg.States,
+	)
+	return err
+}
+
 const getGate = `-- name: GetGate :one
 select request_id, sha, kind, state, detail, updated_at, checks from release_gate where request_id = $1 and sha = $2 and kind = $3
 `
@@ -31,6 +71,27 @@ func (q *Queries) GetGate(ctx context.Context, arg GetGateParams) (ReleaseGate, 
 		&i.Detail,
 		&i.UpdatedAt,
 		&i.Checks,
+	)
+	return i, err
+}
+
+const getRequirementsReading = `-- name: GetRequirementsReading :one
+select request_id, sha, read_at, base from release_approval_reading where request_id = $1 and sha = $2
+`
+
+type GetRequirementsReadingParams struct {
+	RequestID string
+	Sha       string
+}
+
+func (q *Queries) GetRequirementsReading(ctx context.Context, arg GetRequirementsReadingParams) (ReleaseApprovalReading, error) {
+	row := q.db.QueryRow(ctx, getRequirementsReading, arg.RequestID, arg.Sha)
+	var i ReleaseApprovalReading
+	err := row.Scan(
+		&i.RequestID,
+		&i.Sha,
+		&i.ReadAt,
+		&i.Base,
 	)
 	return i, err
 }
@@ -77,8 +138,8 @@ func (q *Queries) GetVerdict(ctx context.Context, arg GetVerdictParams) (Release
 }
 
 const insertApproval = `-- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertApprovalParams struct {
@@ -91,6 +152,7 @@ type InsertApprovalParams struct {
 	Note      *string
 	DecidedAt time.Time
 	Kind      string
+	Given     []byte
 }
 
 func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
@@ -104,6 +166,7 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 		arg.Note,
 		arg.DecidedAt,
 		arg.Kind,
+		arg.Given,
 	)
 	return err
 }
@@ -138,7 +201,7 @@ func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (boo
 }
 
 const insertRequirement = `-- name: InsertRequirement :exec
-insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content)
+insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, items)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict do nothing
 `
@@ -152,7 +215,7 @@ type InsertRequirementParams struct {
 	Admits          []string
 	ExcludesAuthors bool
 	Detail          []string
-	Content         *string
+	Items           []string
 }
 
 func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementParams) error {
@@ -165,13 +228,13 @@ func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementPa
 		arg.Admits,
 		arg.ExcludesAuthors,
 		arg.Detail,
-		arg.Content,
+		arg.Items,
 	)
 	return err
 }
 
 const listApprovals = `-- name: ListApprovals :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind from release_approval where request_id = $1 order by decided_at desc, id desc
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given from release_approval where request_id = $1 order by decided_at desc, id desc
 `
 
 // A request's decisions, newest first.
@@ -194,6 +257,7 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 			&i.Note,
 			&i.DecidedAt,
 			&i.Kind,
+			&i.Given,
 		); err != nil {
 			return nil, err
 		}
@@ -206,12 +270,9 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 }
 
 const listApprovalsStanding = `-- name: ListApprovalsStanding :many
-select a.id, a.request_id, a.merged_sha, a.decision, a.actor, a.roles, a.note, a.decided_at, a.kind, q.content as config_content
-from release_approval a
-left join release_approval_requirement q
-  on q.request_id = a.request_id and q.sha = a.merged_sha and q.requirement_id = 'config-directory'
-where a.request_id = $1 and (a.merged_sha = $2 or a.kind = 'REQUEST')
-order by a.decided_at, a.id
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given from release_approval
+where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+order by decided_at, id
 `
 
 type ListApprovalsStandingParams struct {
@@ -219,37 +280,30 @@ type ListApprovalsStandingParams struct {
 	MergedSha string
 }
 
-type ListApprovalsStandingRow struct {
-	ReleaseApproval ReleaseApproval
-	ConfigContent   *string
-}
-
 // The decisions that may count at one fold, oldest first: every decision
 // on that fold, and every REQUEST decision on any other fold of the
 // request. Whether such a carried decision still holds is the approval
 // carry policy's to say (internal/requests, qits-4032), not this query's.
-// config_content is what the decision's own fold changed under .config/qits/
-// (qits-5125); null when it changed nothing there or that is not known.
-func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ListApprovalsStandingRow, error) {
+func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ReleaseApproval, error) {
 	rows, err := q.db.Query(ctx, listApprovalsStanding, arg.RequestID, arg.MergedSha)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListApprovalsStandingRow
+	var items []ReleaseApproval
 	for rows.Next() {
-		var i ListApprovalsStandingRow
+		var i ReleaseApproval
 		if err := rows.Scan(
-			&i.ReleaseApproval.ID,
-			&i.ReleaseApproval.RequestID,
-			&i.ReleaseApproval.MergedSha,
-			&i.ReleaseApproval.Decision,
-			&i.ReleaseApproval.Actor,
-			&i.ReleaseApproval.Roles,
-			&i.ReleaseApproval.Note,
-			&i.ReleaseApproval.DecidedAt,
-			&i.ReleaseApproval.Kind,
-			&i.ConfigContent,
+			&i.ID,
+			&i.RequestID,
+			&i.MergedSha,
+			&i.Decision,
+			&i.Actor,
+			&i.Roles,
+			&i.Note,
+			&i.DecidedAt,
+			&i.Kind,
+			&i.Given,
 		); err != nil {
 			return nil, err
 		}
@@ -697,7 +751,7 @@ func (q *Queries) ListRequestsToEvaluate(ctx context.Context, states []string) (
 }
 
 const listRequirements = `-- name: ListRequirements :many
-select request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id
+select request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content, items from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id
 `
 
 type ListRequirementsParams struct {
@@ -724,6 +778,7 @@ func (q *Queries) ListRequirements(ctx context.Context, arg ListRequirementsPara
 			&i.ExcludesAuthors,
 			&i.Detail,
 			&i.Content,
+			&i.Items,
 		); err != nil {
 			return nil, err
 		}
@@ -844,34 +899,26 @@ func (q *Queries) ListVerdictsOfRequest(ctx context.Context, requestID string) (
 }
 
 const markRequirementsRead = `-- name: MarkRequirementsRead :exec
-insert into release_approval_reading (request_id, sha, read_at) values ($1, $2, $3) on conflict do nothing
+insert into release_approval_reading (request_id, sha, read_at, base) values ($1, $2, $3, $4)
+on conflict (request_id, sha) do update set read_at = excluded.read_at, base = excluded.base
 `
 
 type MarkRequirementsReadParams struct {
 	RequestID string
 	Sha       string
 	ReadAt    time.Time
+	Base      *string
 }
 
+// Records that a fold's requirements were read against base, again too.
 func (q *Queries) MarkRequirementsRead(ctx context.Context, arg MarkRequirementsReadParams) error {
-	_, err := q.db.Exec(ctx, markRequirementsRead, arg.RequestID, arg.Sha, arg.ReadAt)
+	_, err := q.db.Exec(ctx, markRequirementsRead,
+		arg.RequestID,
+		arg.Sha,
+		arg.ReadAt,
+		arg.Base,
+	)
 	return err
-}
-
-const requirementsRead = `-- name: RequirementsRead :one
-select exists (select 1 from release_approval_reading where request_id = $1 and sha = $2) as read
-`
-
-type RequirementsReadParams struct {
-	RequestID string
-	Sha       string
-}
-
-func (q *Queries) RequirementsRead(ctx context.Context, arg RequirementsReadParams) (bool, error) {
-	row := q.db.QueryRow(ctx, requirementsRead, arg.RequestID, arg.Sha)
-	var read bool
-	err := row.Scan(&read)
-	return read, err
 }
 
 const setRequestState = `-- name: SetRequestState :exec

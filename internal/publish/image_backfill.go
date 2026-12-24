@@ -55,7 +55,7 @@ func (r registry) backfillImageSboms(m Manifest, log io.Writer) {
 	if len(m.EarlierImages) == 0 {
 		return
 	}
-	b := &backfill{r: r, deadline: time.Now().Add(imageBackfillBudget), log: log}
+	b := &backfill{r: r, deadline: r.within(imageBackfillBudget), log: log}
 	var names []string
 	byName := map[string][]EarlierImageSbom{}
 	for _, e := range m.EarlierImages {

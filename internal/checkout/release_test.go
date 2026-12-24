@@ -181,15 +181,23 @@ func TestAReleaseIsPublishedInItsOwnWorktree(t *testing.T) {
 }
 
 // A publish step that fails fails the phase with its log's last lines; a
-// store that is not reachable is such a failure.
+// store that is not reachable is such a failure. The step itself tries for
+// over a minute (qits-5214, internal/publish), so a shim ends as it does then.
 func TestAPublishStepThatFails(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
+	f.sys.shim = t.TempDir()
+	const away = "GET https://registry.qits.example.org/ did not answer: no route to host (try 5 of 5)"
+	shim := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n  echo 'qits-release: %s' >&2\n  exit %d\nfi\nexec %s \"$@\"\n",
+		away, publish.ExitStore, filepath.Join(binDir(t), "qits-release-service"))
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	r := f.open(requests.Pending)
 	rel := f.released(r, goFold(f, r), true)
 	out := f.publishUntil(r, rel)
-	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "publish/publish artifacts failed") {
+	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "publish/publish artifacts failed") || !strings.Contains(out.Detail, away) {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
 	// The PUBLISH rerun moves the worktree again: every step runs anew.

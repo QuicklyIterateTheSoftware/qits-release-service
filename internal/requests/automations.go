@@ -119,7 +119,7 @@ func labelOf(kind string) string {
 // Requirements are an automation:<kind> requirement for each kind whose
 // output the fold changes and that needs an approval (Java
 // AutomationContentSource): an agent or a person, authors not excluded,
-// at most 20 paths named.
+// at most 20 paths named in its detail, all of them in its items.
 func (a StoredAutomations) Requirements(ctx context.Context, r store.ReleaseRequest, sha string, changed []string) ([]Requirement, error) {
 	var reqs []Requirement
 	for i, k := range automations.Kinds {
@@ -150,7 +150,7 @@ func (a StoredAutomations) Requirements(ctx context.Context, r store.ReleaseRequ
 			detail = hit[:20]
 		}
 		reqs = append(reqs, Requirement{ID: "automation:" + k.Name, Reason: reason, Admits: slices.Clone(k.Admits),
-			Detail: detail, Position: 600 + i})
+			Detail: detail, Items: hit, Position: 600 + i})
 	}
 	return reqs, nil
 }

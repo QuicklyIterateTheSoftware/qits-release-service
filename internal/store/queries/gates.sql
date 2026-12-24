@@ -58,22 +58,27 @@ on conflict (request_id, sha, kind) do update
 set state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at, checks = excluded.checks;
 
 -- name: InsertRequirement :exec
-insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content)
+insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, items)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict do nothing;
 
 -- name: ListRequirements :many
 select * from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id;
 
--- name: MarkRequirementsRead :exec
-insert into release_approval_reading (request_id, sha, read_at) values ($1, $2, $3) on conflict do nothing;
+-- name: DeleteRequirements :exec
+delete from release_approval_requirement where request_id = $1 and sha = $2;
 
--- name: RequirementsRead :one
-select exists (select 1 from release_approval_reading where request_id = $1 and sha = $2) as read;
+-- name: MarkRequirementsRead :exec
+-- Records that a fold's requirements were read against base, again too.
+insert into release_approval_reading (request_id, sha, read_at, base) values ($1, $2, $3, $4)
+on conflict (request_id, sha) do update set read_at = excluded.read_at, base = excluded.base;
+
+-- name: GetRequirementsReading :one
+select * from release_approval_reading where request_id = $1 and sha = $2;
 
 -- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
 
 -- name: ListApprovals :many
 -- A request's decisions, newest first.
@@ -84,14 +89,9 @@ select * from release_approval where request_id = $1 order by decided_at desc, i
 -- on that fold, and every REQUEST decision on any other fold of the
 -- request. Whether such a carried decision still holds is the approval
 -- carry policy's to say (internal/requests, qits-4032), not this query's.
--- config_content is what the decision's own fold changed under .config/qits/
--- (qits-5125); null when it changed nothing there or that is not known.
-select sqlc.embed(a), q.content as config_content
-from release_approval a
-left join release_approval_requirement q
-  on q.request_id = a.request_id and q.sha = a.merged_sha and q.requirement_id = 'config-directory'
-where a.request_id = $1 and (a.merged_sha = $2 or a.kind = 'REQUEST')
-order by a.decided_at, a.id;
+select * from release_approval
+where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+order by decided_at, id;
 
 -- name: InsertNotice :one
 -- Records an announcement; answers false when it was made before.
@@ -99,6 +99,14 @@ insert into release_approval_notice (request_id, sha, requirement_id, state, ann
 values ($1, $2, $3, $4, $5)
 on conflict do nothing
 returning true as fresh;
+
+-- name: ForgetNotices :exec
+-- Forgets what one fold announced of each of the requirements that was
+-- announced in one of the states, so its next state is announced again.
+delete from release_approval_notice n
+where n.request_id = @request_id and n.sha = @sha and n.requirement_id = any(@requirement_ids::text[])
+  and exists (select 1 from release_approval_notice v
+              where v.request_id = n.request_id and v.sha = n.sha and v.requirement_id = n.requirement_id and v.state = any(@states::text[]));
 
 -- name: ListNoticesLeftBehind :many
 -- The requirements announced at another fold of the request and not voided.

@@ -3,6 +3,7 @@ package requests
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,8 +21,8 @@ import (
 // A decision names one fold (mergedSha). A SHA decision counts only for it:
 // a new fold reads WAITING again, and nothing is deleted. A REQUEST approval
 // (qits-4032, carry.go) counts at every later fold too, while the
-// ApprovalCarryPolicy keeps it; for config-directory only while the changes
-// under .config/qits/ stay the ones it approved (qits-5125).
+// ApprovalCarryPolicy keeps it. Either answers what it was given on alone: a
+// new requirement, or a new path in one, asks again (qits-5220).
 //
 // Where this differs from Java, it is stricter:
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
@@ -79,8 +80,12 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	if strings.EqualFold(mergedSha, CurrentFold) {
 		mergedSha = *r.MergedSha
 	}
-	reqs, err := s.requirementsOf(ctx, r, *r.MergedSha)
+	// shown is the list the caller could read before it decided.
+	shown, err := readingAt(ctx, q, r.ID, *r.MergedSha)
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.refreshRequirements(ctx, r, *r.MergedSha); err != nil {
 		return View{}, err
 	}
 	var box outbox
@@ -95,6 +100,16 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if cur.MergedSha == nil || *cur.MergedSha != *r.MergedSha {
 			return refuse(http.StatusConflict, "Release request %s moved while its requirements were read; re-read it and %s the fold it is on.", r.QualifiedID, verb)
 		}
+		// The list judged, and copied onto the approval, is the one that stands
+		// under the lock: a pass or another replica may have replaced it.
+		needs, err := readingAt(ctx, q, r.ID, *cur.MergedSha)
+		if err != nil {
+			return err
+		}
+		if needs == nil {
+			return refuse(http.StatusConflict, "The approval requirements of release request %s are not read yet; %s it again shortly.", r.QualifiedID, verb)
+		}
+		reqs := needs.reqs
 		// An unresolved review thread blocks approval (qits-3639), read
 		// under the lock that resolving takes too.
 		if decision == DecisionApproved {
@@ -114,6 +129,10 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 			return refuse(http.StatusConflict, "Release request %s is on %s now, not %s; re-read it and %s the fold you are looking at.",
 				r.QualifiedID, *cur.MergedSha, mergedSha, verb)
 		}
+		if decision == DecisionApproved && shown != nil && needs.asksMoreThan(*shown) {
+			return refuse(http.StatusConflict, "The approval requirements of release request %s were read again, as main moved, and hold more than before; re-read it and %s what it lists now.",
+				r.QualifiedID, verb)
+		}
 		decisions, err := s.decisionsAt(ctx, q, cur, mergedSha)
 		if err != nil {
 			return err
@@ -122,7 +141,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if err != nil {
 			return err
 		}
-		st := standingOf(mergedSha, reqs, decisions, authors)
+		st := standingOf(*needs, decisions, authors)
 		held := a.relative(cur)
 		consider := reqs
 		if decision == DecisionApproved {
@@ -147,15 +166,20 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if len(admitted) == 0 {
 			return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
 		}
-		at := now()
-		if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
-			Actor: a.name, Roles: held, Note: note, DecidedAt: at, Kind: kind}); err != nil {
+		made := decided{ReleaseApproval: store.ReleaseApproval{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
+			Actor: a.name, Roles: held, Note: note, DecidedAt: now(), Kind: kind}}
+		if decision == DecisionApproved {
+			made.given = givenOn(*needs, func(req Requirement) bool { return qualifies(req, held, a.names(), authors) })
+			if made.Given, err = json.Marshal(made.given); err != nil {
+				return err
+			}
+		}
+		if err := q.InsertApproval(ctx, store.InsertApprovalParams(made.ReleaseApproval)); err != nil {
 			return err
 		}
 		// The requirements already announced on this fold move at once
 		// (Java ApprovalNotices.reconcile, gateReached=false).
-		st = standingOf(mergedSha, reqs, append(decisions, decided{ReleaseApproval: store.ReleaseApproval{
-			Actor: a.name, Roles: held, Decision: decision, Note: note, Kind: kind, MergedSha: mergedSha}}), authors)
+		st = standingOf(*needs, append(decisions, made), authors)
 		return s.reconcile(ctx, q, cur, reqs, st, authors, &box)
 	})
 	if err != nil {

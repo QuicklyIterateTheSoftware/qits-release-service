@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,10 +18,10 @@ import (
 // approvalKind is the kind an approver asked for: SHA when it names none.
 // A SHA approval holds for the fold it names and lapses when the request
 // folds again. A REQUEST approval holds across every later fold of the same
-// release request, for as long as the ApprovalCarryPolicy keeps it; the
-// config-directory requirement asks for more (decided.covers). Only the
-// decision carries: the build verdict, the automations and every other gate
-// stay keyed to the fold sha and run again on each fold (qits-4032).
+// release request, for as long as the ApprovalCarryPolicy keeps it. Either
+// answers only what it was given on (decided.covers). Only the decision
+// carries: the build verdict, the automations and every other gate stay keyed
+// to the fold sha and run again on each fold (qits-4032).
 // A decline is always SHA: a decline judges a fold's content and a new fold
 // answers it (docs/openapi.yml, declineReleaseRequest), so it never carries.
 func approvalKind(kind, decision string) (string, error) {
@@ -35,35 +36,119 @@ func approvalKind(kind, decision string) (string, error) {
 	return "", refuse(http.StatusBadRequest, "kind is SHA (this fold only) or REQUEST (every later fold of the request too), not %q.", kind)
 }
 
-// decided is a decision that counts on a fold, and the content of the changes
-// under .config/qits/ of the fold it was made at.
+// reading is what a fold needs an approval for, as read against base; base is
+// "" where the previous binary read it.
+type reading struct {
+	sha, base string
+	reqs      []Requirement
+}
+
+// given is what an approval was given on: a copy of the base and of the
+// requirements its actor could approve, as a fold's reading may be replaced
+// later (qits-5220).
+type given struct {
+	Base         string             `json:"base"`
+	Requirements []givenRequirement `json:"requirements"`
+}
+
+// givenRequirement is one requirement of a given; null items are not known.
+type givenRequirement struct {
+	ID    string   `json:"id"`
+	Items []string `json:"items"`
+}
+
+// givenOn copies those of at's requirements that may keeps.
+func givenOn(at reading, may func(Requirement) bool) *given {
+	g := &given{Base: at.base, Requirements: []givenRequirement{}}
+	for _, req := range at.reqs {
+		if may(req) {
+			g.Requirements = append(g.Requirements, givenRequirement{ID: req.ID, Items: req.Items})
+		}
+	}
+	return g
+}
+
+// decided is a decision that counts on a fold.
 type decided struct {
 	store.ReleaseApproval
-	configContent *string
+	// given is what an approval was given on; nil for a decline, and for an
+	// approval recorded before V0060 or by the previous binary.
+	given *given
+	// past marks a request that was released or ended: its approvals were
+	// judged when it was, and one without a copy still counts.
+	past bool
 }
 
-// covers says whether the decision may answer req on the fold at sha. One
-// made at that fold always does. A carried one answers config-directory only
-// while the changes under .config/qits/ are the ones it approved (qits-5125);
-// where either fold's are not known, it does not, and an approval is asked
-// for again.
-func (d decided) covers(req Requirement, sha string) bool {
-	if d.MergedSha == sha || req.ID != reqConfigDirectory {
-		return true
+// covers says what the decision answers of req on the reading now: all of it,
+// or the items it names. A decline, and an approval whose copy is missing,
+// answer all of their own fold. An approval given on this very reading answers
+// all it was given on; one given on another answers the items that were there
+// (qits-5220). Where either side's items are not known, a cut-off list, it
+// answers none.
+func (d decided) covers(req Requirement, now reading) (all bool, items []string) {
+	if d.given == nil {
+		return d.MergedSha == now.sha || d.past, nil
 	}
-	return d.configContent != nil && req.Content != nil && *d.configContent == *req.Content
+	i := slices.IndexFunc(d.given.Requirements, func(g givenRequirement) bool { return g.ID == req.ID })
+	switch {
+	case i < 0:
+		return false, nil
+	case d.MergedSha == now.sha && d.given.Base == now.base:
+		return true, nil
+	case req.Items == nil:
+		return false, nil
+	case len(req.Items) == 0:
+		return true, nil
+	}
+	return false, d.given.Requirements[i].Items
 }
 
-// configContent is the hash of a fold's changes under .config/qits/: each
-// path with its modes and its blobs before and after. A file changed again,
-// or changed the same way on top of another content, hashes differently; a
-// main that moved elsewhere does not matter. nil when the changes cannot be
-// told whole: a cut-off list, or a side whose blob is not named.
-func configContent(changes githost.Changes) *string {
+// satisfies says which of one actor's approvals, oldest first, satisfies req
+// on the reading now: together they cover all of it, and the newest that covers
+// any of it is the one named.
+func satisfies(approvals []decided, req Requirement, now reading) (store.ReleaseApproval, bool) {
+	open := make(map[string]bool, len(req.Items))
+	for _, item := range req.Items {
+		open[item] = true
+	}
+	var newest *decided
+	for i := len(approvals) - 1; i >= 0; i-- {
+		all, items := approvals[i].covers(req, now)
+		before := len(open)
+		for _, item := range items {
+			delete(open, item)
+		}
+		if newest == nil && (all || len(open) < before) {
+			newest = &approvals[i]
+		}
+		if all || newest != nil && len(open) == 0 {
+			return newest.ReleaseApproval, true
+		}
+	}
+	return store.ReleaseApproval{}, false
+}
+
+// asksMoreThan says whether the reading needs an approval for something that
+// shown, an earlier reading of the same fold, did not hold.
+func (now reading) asksMoreThan(shown reading) bool {
+	seen := decided{ReleaseApproval: store.ReleaseApproval{MergedSha: shown.sha}, given: givenOn(shown, func(Requirement) bool { return true })}
+	return slices.ContainsFunc(now.reqs, func(req Requirement) bool {
+		_, ok := satisfies([]decided{seen}, req, now)
+		return !ok
+	})
+}
+
+// configItems are a fold's changes under .config/qits/: each path with the
+// hash of its change, its modes and its blobs before and after (qits-5125). A
+// file changed again, or changed the same way on top of another content, is
+// another item; a main that moved elsewhere does not matter. nil when the
+// changes cannot be told whole: a cut-off list, or a side whose blob is not
+// named.
+func configItems(changes githost.Changes) []string {
 	if changes.Truncated {
 		return nil
 	}
-	var files []githost.FileChange
+	items := []string{}
 	for _, f := range changes.Files {
 		if !strings.HasPrefix(f.Path, configDir) && (f.OldPath == nil || !strings.HasPrefix(*f.OldPath, configDir)) {
 			continue
@@ -71,15 +156,14 @@ func configContent(changes githost.Changes) *string {
 		if f.OldSha == nil && f.ChangeType != "ADDED" || f.NewSha == nil && f.ChangeType != "DELETED" {
 			return nil
 		}
-		files = append(files, f)
+		raw, err := json.Marshal(f)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(raw)
+		items = append(items, f.Path+" "+hex.EncodeToString(sum[:]))
 	}
-	slices.SortFunc(files, func(a, b githost.FileChange) int { return strings.Compare(a.Path, b.Path) })
-	raw, err := json.Marshal(files)
-	if err != nil {
-		return nil
-	}
-	sum := sha256.Sum256(raw)
-	return ptr(hex.EncodeToString(sum[:]))
+	return items
 }
 
 // ApprovalCarryPolicy is the one place that decides whether a REQUEST
@@ -117,9 +201,9 @@ func (s *Service) decisionsAt(ctx context.Context, q *store.Queries, r store.Rel
 		return nil, err
 	}
 	policy := s.carryPolicy()
+	past := r.State == Released || slices.Contains(EndedStates, r.State)
 	out := make([]decided, 0, len(rows))
-	for _, row := range rows {
-		a := row.ReleaseApproval
+	for _, a := range rows {
 		if a.MergedSha != sha {
 			if a.Kind != apigen.ApprovalKindRequest.String() {
 				continue
@@ -132,7 +216,13 @@ func (s *Service) decisionsAt(ctx context.Context, q *store.Queries, r store.Rel
 				continue
 			}
 		}
-		out = append(out, decided{a, row.ConfigContent})
+		d := decided{ReleaseApproval: a, past: past}
+		if a.Given != nil {
+			if err := json.Unmarshal(a.Given, &d.given); err != nil {
+				return nil, fmt.Errorf("what approval %s was given on: %w", a.ID, err)
+			}
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }

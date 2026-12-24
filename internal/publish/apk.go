@@ -174,6 +174,9 @@ func (r registry) publishApk(a Artifact, m Manifest, files map[string][]byte, ha
 				return p, fmt.Errorf("apk %s@%s already holds other bytes: store has %s, local is %s, and no earlier publish attempt of this release is on record as storing them; never overwritten", a.Name, m.Version, stored, hash)
 			}
 			fmt.Fprintf(log, "qits-release: apk %s@%s: the store holds %s from an earlier attempt of this release (%s); keeping those bytes\n", a.Name, m.Version, stored, why)
+		default:
+			// As a daemon's: on record even when the upload's answer was lost.
+			r.recordStored(Stored{Type: TypeApk, Name: a.Name, Version: m.Version, Digest: hash})
 		}
 		p.Outcome = OutcomePresent
 		fmt.Fprintf(log, "qits-release: apk %s %s is already in the store; not uploaded again\n", a.Name, m.Version)

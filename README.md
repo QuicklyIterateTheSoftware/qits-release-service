@@ -440,13 +440,26 @@ roles.
   fold `mergedSha` names and lapses on a re-fold (a join, a dependency bump, an automation commit);
   `REQUEST` holds at every later fold of the same request too. Whether a carried `REQUEST`
   approval still holds is decided in one place, `ApprovalCarryPolicy` (`internal/requests/carry.go`,
-  default: always), and every reader of the decisions goes through `Service.decisionsAt`. For the
-  requirement `config-directory` a carried approval counts only while the fold's changes under
-  `.config/qits/` are the approved ones (qits-5125): the hash of their paths, modes and blobs is stored
-  with the requirement (`release_approval_requirement.content`), and a hash that differs or is not known (a
-  cut-off list of changes, a fold read before `V0058`) asks for an approval again. Only
+  default: always), and every reader of the decisions goes through `Service.decisionsAt`. Only
   the decision carries: the build verdict, the automations and every other gate stay per fold. A
   decline is always `SHA`.
+- **What an approval covers** (qits-5220). An approval of either kind answers what it was given on. Each
+  requirement stores all its items (`release_approval_requirement.items`): its changed paths, for
+  `config-directory` each with the hash of its change, modes and blobs (qits-5125); `manual-review` and
+  `no-changes` have none. Each approval stores a copy of the requirements its actor could approve, with
+  their items (`release_approval.given`). It satisfies a requirement of the same id whose every item it
+  was given on, so a shorter list never asks again, and a new requirement or a new path in one does,
+  past the 20 paths that `detail` lists too. A path that was approved and changes again asks again under
+  `.config/qits/` alone. An actor's approvals since their last decline count together. The items of a
+  cut-off list of changes are not known: only an approval given on that very reading, the same fold
+  against the same base, answers it. An approval without a copy, from before `V0060`, holds at its own
+  fold only.
+- **When the requirements are read again** (qits-5220). They are read once per fold and base ("The
+  fold's base", below), and again when an evaluation or a decision finds the fold on another base: an
+  earlier release finalized, so main reached a commit the fold holds already and the fold stayed the
+  same. A request that owes a fold keeps what was read. The new reading replaces the old one under the
+  repository's lock. A requirement that is gone goes out as `VOID`; one that needs an approval anew goes
+  out as `OPEN` again. An approval that arrives when the list has just grown is a 409.
 - **One driver at a time, across replicas.** `internal/pglock` keeps Postgres session advisory
   locks (keyed by schema and name, never waited for): the checkout pass (`checkout-pass`), the
   automations pass (`automations-pass`), the release pass (`release-pass`), each release
@@ -929,7 +942,8 @@ Where the served APIs differ from Java:
   commit on it. With no release before it the base is the empty tree: `changes` lists the whole tree
   and `commits` says it cannot tell. `baseTag` is null. One function, `baseOf` in
   `internal/requests/changes.go`, decides it, for the approval requirements and the threads' anchors
-  too.
+  too. So an open request's base may move while its fold stays; its requirements are then read again
+  (qits-5220).
 - `commits`: `sources` are the fold's sources with the commit the fold took for each, not each
   ref's head now. A source another one contains has no `tipSha`: the fold took no commit for it. The
   request's own `sources[].headSha` names the head the last fold found on every source, a contained

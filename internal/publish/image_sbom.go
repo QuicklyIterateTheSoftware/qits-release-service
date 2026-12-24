@@ -311,16 +311,17 @@ func (r registry) imageSbom(img ImageSbom, version string, wt *os.Root, log io.W
 		}
 	}
 	url := r.base + "/artifacts/sboms/docker/" + img.Name + "/-/" + version
-	status, body, err := r.do(http.MethodPut, url, doc, "application/vnd.cyclonedx+json", nil)
+	// Once: it fails nothing, and the next release's backfill heals it.
+	a, err := r.once(r.context(), http.MethodPut, url, doc, "application/vnd.cyclonedx+json", nil)
 	switch {
 	case err != nil:
 		fmt.Fprintf(log, "qits-release: warning: the SBOM of the image %s %s is not submitted: %s\n", img.Name, version, redact(err.Error()))
-	case status == http.StatusCreated:
+	case a.status == http.StatusCreated:
 		fmt.Fprintf(log, "qits-release: submitted the SBOM of the image %s %s (%s)\n", img.Name, version, from)
-	case status == http.StatusOK:
+	case a.status == http.StatusOK:
 		fmt.Fprintf(log, "qits-release: the store already holds an SBOM for the image %s %s; it is kept\n", img.Name, version)
 	default:
-		fmt.Fprintf(log, "qits-release: warning: the SBOM of the image %s %s is not submitted: PUT %s answered %d: %s\n", img.Name, version, url, status, excerpt(body))
+		fmt.Fprintf(log, "qits-release: warning: the SBOM of the image %s %s is not submitted: PUT %s answered %d: %s\n", img.Name, version, url, a.status, excerpt(a.body))
 	}
 }
 

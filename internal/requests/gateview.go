@@ -66,12 +66,8 @@ func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.Relea
 		v.BuildVerdict = &VerdictView{Sha: sha, State: verdict.State, Reason: verdict.Reason, StepRunID: verdict.StepRunID,
 			Detail: verdict.Detail, Failures: failed, UpdatedAt: events.Raw(verdict.UpdatedAt)}
 	}
-	read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: r.ID, Sha: sha})
-	if err != nil || !read {
-		return err
-	}
-	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: r.ID, Sha: sha})
-	if err != nil {
+	needs, err := readingAt(ctx, q, r.ID, sha)
+	if err != nil || needs == nil {
 		return err
 	}
 	decisions, err := s.decisionsAt(ctx, q, r, sha)
@@ -82,13 +78,9 @@ func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.Relea
 	if err != nil {
 		return err
 	}
-	reqs := make([]Requirement, 0, len(rows))
-	for _, row := range rows {
-		reqs = append(reqs, requirementOf(row))
-	}
-	st := standingOf(sha, reqs, decisions, authors)
-	v.ApprovalRequired, v.ApprovalState = len(reqs) > 0, ptr(st.state)
-	for _, req := range reqs {
+	st := standingOf(*needs, decisions, authors)
+	v.ApprovalRequired, v.ApprovalState = len(needs.reqs) > 0, ptr(st.state)
+	for _, req := range needs.reqs {
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail, Satisfied: false, SatisfiedBy: nil}
 		if d, ok := st.satisfied[req.ID]; ok {
 			rv.Satisfied = true

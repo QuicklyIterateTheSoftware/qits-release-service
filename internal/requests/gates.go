@@ -128,7 +128,8 @@ func (s *Service) EvaluateAll(ctx context.Context) error {
 // facts are what a fold's gates read outside the request's lock: the
 // githost, qits-3378's automations and the downstream closures.
 type facts struct {
-	reqs       []Requirement
+	// reqsErr says the githost could not tell what the fold needs an approval
+	// for now; the requirements themselves are read under the lock.
 	reqsErr    error
 	automation Gate
 	upstream   Gate
@@ -212,7 +213,7 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 // factsOf reads what the gates need from outside the database.
 func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha string) (facts, error) {
 	var f facts
-	f.reqs, f.reqsErr = s.requirementsOf(ctx, r, sha)
+	f.reqsErr = s.refreshRequirements(ctx, r, sha)
 	if f.reqsErr != nil && !errors.Is(f.reqsErr, ErrGithost) {
 		return f, f.reqsErr
 	}
@@ -310,7 +311,12 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 		return after, nil
 	case build.State != GatePassed:
 		return wait(build.Detail)
-	case f.reqsErr != nil:
+	}
+	needs, err := readingAt(ctx, q, r.ID, sha)
+	if err != nil {
+		return r, err
+	}
+	if f.reqsErr != nil || needs == nil {
 		gates[KindApproval] = Gate{State: GatePending, Detail: "The approval requirements are read once the githost answers."}
 		return wait("Waiting for the githost to read the approval requirements of " + short(sha) + ".")
 	}
@@ -322,8 +328,8 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 	if err != nil {
 		return r, err
 	}
-	st := standingOf(sha, f.reqs, decisions, authors)
-	if err := s.announceRequirements(ctx, q, r, f.reqs, st, authors, box); err != nil {
+	st := standingOf(*needs, decisions, authors)
+	if err := s.announceRequirements(ctx, q, r, needs.reqs, st, authors, box); err != nil {
 		return r, err
 	}
 	gates[KindApproval] = st.gate()
@@ -417,7 +423,7 @@ func (s *Service) saveState(ctx context.Context, q *store.Queries, before, after
 }
 
 // standing is a fold's approval: each requirement satisfied, open or
-// declined by the newest decision of each actor (Java ApprovalStanding,
+// declined by the decisions of each actor (Java ApprovalStanding,
 // AS:93-175).
 type standing struct {
 	state     string
@@ -427,25 +433,36 @@ type standing struct {
 	reqs      []Requirement
 }
 
-// standingOf judges the requirements of the fold at sha.
-func standingOf(sha string, reqs []Requirement, decisions []decided, authors []string) standing {
+// standingOf judges the requirements of the reading now. An actor's newest
+// decision counts when it is a decline; else the approvals since the actor's
+// last decline count together (qits-5220).
+func standingOf(now reading, decisions []decided, authors []string) standing {
+	reqs := now.reqs
 	st := standing{satisfied: map[string]store.ReleaseApproval{}, declinedR: map[string]bool{}, reqs: reqs}
-	newest := map[string]decided{}
+	counting := map[string][]decided{}
 	var order []string
 	for _, d := range decisions {
-		if _, seen := newest[d.Actor]; !seen {
+		had, seen := counting[d.Actor]
+		if !seen {
 			order = append(order, d.Actor)
 		}
-		newest[d.Actor] = d
+		if d.Decision == DecisionDeclined || seen && had[len(had)-1].Decision == DecisionDeclined {
+			had = nil
+		}
+		counting[d.Actor] = append(had, d)
 	}
 	for _, req := range reqs {
 		for _, actor := range order {
-			d := newest[actor]
-			if !qualifies(req, d.Roles, []string{d.Actor}, authors) || !d.covers(req, sha) {
+			var may []decided
+			for _, d := range counting[actor] {
+				if qualifies(req, d.Roles, []string{d.Actor}, authors) {
+					may = append(may, d)
+				}
+			}
+			if len(may) == 0 {
 				continue
 			}
-			switch d.Decision {
-			case DecisionDeclined:
+			if d := may[0]; d.Decision == DecisionDeclined {
 				st.declinedR[req.ID] = true
 				if st.declined == "" {
 					st.declined = "Declined by " + d.Actor
@@ -453,10 +470,13 @@ func standingOf(sha string, reqs []Requirement, decisions []decided, authors []s
 						st.declined += ": " + *d.Note
 					}
 				}
-			case DecisionApproved:
-				if _, ok := st.satisfied[req.ID]; !ok {
-					st.satisfied[req.ID] = d.ReleaseApproval
-				}
+				continue
+			}
+			if _, ok := st.satisfied[req.ID]; ok {
+				continue
+			}
+			if by, ok := satisfies(may, req, now); ok {
+				st.satisfied[req.ID] = by
 			}
 		}
 	}

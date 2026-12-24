@@ -982,7 +982,7 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 		fmt.Fprintf(log, "qits-release: published contract docs %s %s\n", site, m.Version)
 		return &p, nil
 	case http.StatusConflict:
-		_, _, _, _ = r.doWithHeaders(http.MethodGet, url, nil, "", nil)
+		_, _ = r.once(r.context(), http.MethodGet, url, nil, "", nil)
 		fmt.Fprintf(log, "qits-release: warning: contract docs %s@%s already exists (bytes not verified)\n", site, m.Version)
 		p.Outcome = OutcomePresent
 		return &p, nil

@@ -58,8 +58,8 @@ const (
 
 // The exit codes beside 0, 1 (refused) and 2 (a wrong environment).
 const (
-	// ExitStore: qits-artifacts did not answer or failed; the step may be
-	// run again.
+	// ExitStore: qits-artifacts did not answer or failed, however often the
+	// request was tried (send); the step may be run again.
 	ExitStore = 3
 )
 
@@ -183,6 +183,9 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 
 // PublishMain is the publish step.
 func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
+	// A step that is cancelled is killed, and its repeats with it.
+	ctx, cancel := context.WithTimeout(context.Background(), stepWork)
+	defer cancel()
 	m, manifestVars, err := ReadManifestEnv(getenv)
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release:", err)
@@ -218,7 +221,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: this step was told no record of the release's earlier publish attempts:", err)
 		return 2
 	}
-	r := registry{base: registryBase(domain), token: token, earlier: earlier, record: stdout, bound: tool.Bound(getenv), getenv: getenv}
+	r := registry{base: registryBase(domain), token: token, log: stderr, ctx: ctx, earlier: earlier, record: stdout, bound: tool.Bound(getenv), getenv: getenv}
 	var summary Summary
 	doneGroup := map[string]bool{}
 	for i, a := range m.Artifacts {
@@ -377,6 +380,10 @@ type registry struct {
 	// record gets the StoredPrefix lines, each after bound (the nonce).
 	record io.Writer
 	bound  string
+	// log gets a line for each repeat of a request; ctx is the step's
+	// (context). Either may be nil.
+	log io.Writer
+	ctx context.Context
 	// getenv is the step's environment: the apk versionCode
 	// (apkversion.Env) and what apksigner runs with.
 	getenv func(string) string
@@ -408,46 +415,25 @@ func (r registry) load(work string, c Checked) (map[string][]byte, error) {
 	return out, nil
 }
 
-// do sends one request with the token and answers the status and at most
-// 1 MiB of the body.
+// do is send, for a caller that reads no header.
 func (r registry) do(method, url string, body []byte, ctype string, headers map[string]string) (int, []byte, error) {
-	return r.doContext(context.Background(), method, url, body, ctype, headers)
-}
-
-// doContext is do bounded by ctx as well as by the client's timeout.
-func (r registry) doContext(ctx context.Context, method, url string, body []byte, ctype string, headers map[string]string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.token)
-	req.Header.Set("User-Agent", "qits-release-service")
-	if ctype != "" {
-		req.Header.Set("Content-Type", ctype)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, storeError{fmt.Sprintf("%s %s did not answer: %v", method, url, err)}
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 500 {
-		return resp.StatusCode, b, storeError{fmt.Sprintf("%s %s answered %d", method, url, resp.StatusCode)}
-	}
-	return resp.StatusCode, b, nil
+	a, err := r.send(method, url, body, ctype, headers)
+	return a.status, a.body, err
 }
 
 // put sends body and refuses an answer other than 200 or 201.
 func (r registry) put(url string, body []byte, ctype string, headers map[string]string) error {
-	status, answer, err := r.do(http.MethodPut, url, body, ctype, headers)
+	a, err := r.send(http.MethodPut, url, body, ctype, headers)
 	if err != nil {
 		return err
 	}
-	if status != http.StatusOK && status != http.StatusCreated {
-		return fmt.Errorf("PUT %s answered %d: %s", url, status, excerpt(answer))
+	return taken(url, a)
+}
+
+// taken refuses an answer to the PUT of url other than 200 or 201.
+func taken(url string, a answer) error {
+	if a.status != http.StatusOK && a.status != http.StatusCreated {
+		return fmt.Errorf("PUT %s answered %d: %s", url, a.status, excerpt(a.body))
 	}
 	return nil
 }
@@ -673,7 +659,7 @@ func (r registry) upload(a Artifact, m Manifest, files map[string][]byte, hash s
 			"_attachments": map[string]any{a.Name + "-" + m.Version + ".tgz": map[string]any{
 				"content_type": "application/octet-stream", "data": base64.StdEncoding.EncodeToString(tgz), "length": len(tgz)}}}
 		body, _ := json.Marshal(doc)
-		if err := r.put(r.base+"/artifacts/npm/npm/"+a.Name, body, "application/json", withHash); err != nil {
+		if err := r.uploadNpm(a.Name, m.Version, body, hash); err != nil {
 			return err
 		}
 		if a.NoMainTag {
@@ -683,6 +669,29 @@ func (r registry) upload(a Artifact, m Manifest, files map[string][]byte, hash s
 		return r.put(r.base+"/artifacts/npm/npm/-/package/"+a.Name+"/dist-tags/main", quoted, "application/json", nil)
 	}
 	return fmt.Errorf("the type %q is not published", a.Type)
+}
+
+// uploadNpm sends the publish document of an npm package. The store refuses a
+// version it holds with 403 even when the bytes are the same, so a repeat that
+// is refused asks whether an earlier try was stored: by the content hash, and,
+// as at the start of publish, a version whose hash is not recorded passes (the
+// store records it only after the version, and may have failed in between).
+func (r registry) uploadNpm(name, version string, body []byte, hash string) error {
+	url := r.base + "/artifacts/npm/npm/" + name
+	a, err := r.send(http.MethodPut, url, body, "application/json", map[string]string{"X-Artifacts-Content-Hash": hash})
+	if err != nil {
+		return err
+	}
+	if a.repeated && a.status == http.StatusForbidden {
+		held, err := r.hashOf(TypeNpm, name, version)
+		if err != nil {
+			return err
+		}
+		if held != nil && (held.ContentHash == nil || *held.ContentHash == hash) {
+			return nil
+		}
+	}
+	return taken(url, a)
 }
 
 // sbom submits a's SBOM (the qits CLI's sbom submit). The store keeps the

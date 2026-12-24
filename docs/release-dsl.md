@@ -1008,6 +1008,15 @@ What binds the published bytes to the tag:
   is, a run that exited 0 (even one whose log went unread) and the `qits-release-stored:` lines a
   failed run printed, bound to its nonce, as each upload landed. Other bytes with no such record
   stop the release as before.
+- **A request the store does not answer is tried again** (qits-5214), as is one it answers with a
+  5xx: at most five times in all, 5, 10, 20 and 40 seconds apart, as an image push. No try begins
+  with less than a minute of the step's time left, and the step stops waiting for the store 285
+  seconds after its start, 15 before its limit. The log has each failed try and its pause. A store
+  that stays away ends the step with exit 3 and how often it was tried; a PUBLISH rerun then goes
+  on. A 4xx ends it at once. An upload that was stored and only lost its answer is recognised: a
+  repeated npm upload the store refuses (403) by the content hash the store holds, a daemon's or an
+  APK's (409) by the stored digest; the store takes the other files a second time. The SBOMs of
+  the images and the backfills are sent once: they fail nothing.
 
 What stays trusted is the build itself: a jar's classes, an npm package's built files and an SBOM
 come from the repository's code run by the archetype's step at the release commit, which is the
