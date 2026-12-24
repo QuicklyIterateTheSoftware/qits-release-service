@@ -1658,11 +1658,10 @@ func screenshotLanding(release string) map[string]string {
 
 // qlana-rr-73 (qits-4211): qits-maintenance bumped four golden masters onto
 // the request, golden-recordings-npm re-recorded the pacts, and the
-// screenshot baselines stayed deferred to QA, whose check asks only that
-// every rendered screenshot has a reference. The request shipped main with
+// screenshot baselines stayed deferred to QA. The request shipped main with
 // the old baselines, and every later request showed the pages the golden
-// masters changed as its own change. A bump that moves a golden master owes
-// the baselines a run, in the same request, after the bump's commit.
+// masters changed as its own change. The baselines are owed a run in the same
+// request, after the bump's commit.
 func TestAGoldenMasterBumpOwesTheScreenshotBaselines(t *testing.T) {
 	rel := chg(EcoNpm, "package.json", "@qits/release-golden-masters", "1.0.0", "1.1.0", "")
 	w := bumpWorld(t, screenshotLanding("1.0.0"), rel)
@@ -1688,7 +1687,7 @@ func TestAGoldenMasterBumpOwesTheScreenshotBaselines(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	// A source joins and the fold is made again without the baselines: the
-	// bump still moves the golden masters, so they are rendered again.
+	// fold no longer holds them, so they are rendered again.
 	runs := w.run.runs["screenshot-baselines"]
 	s4 := strings.Repeat("4", 40)
 	w.fold(s4, screenshotLanding("1.1.0"), "src/app.ts", ref)
@@ -1697,31 +1696,20 @@ func TestAGoldenMasterBumpOwesTheScreenshotBaselines(t *testing.T) {
 	}
 }
 
-// A bump that moves no golden master leaves the baselines to QA: deferred,
-// as a request without a bump.
-func TestABumpWithoutGoldenMastersLeavesTheBaselinesDeferred(t *testing.T) {
+// Any bump may change what a page shows, not a golden master's alone
+// (qits-5211): the baselines run after it, though QA checks them.
+func TestABumpWithoutGoldenMastersOwesTheScreenshotBaselines(t *testing.T) {
 	w := bumpWorld(t, screenshotLanding("1.0.0"), chg(EcoNpm, "package.json", "@qits/angular", "1.0.0", "1.1.0", ""))
 	w.run.checked = []string{"screenshot-baselines"}
 	w.pass()
-	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["screenshot-baselines"] != Deferred {
+	if got := w.states(sha1Fold); got["dependency-bump"] != Running || got["screenshot-baselines"] != Waiting {
 		t.Fatalf("%v", got)
 	}
-}
-
-func TestGoldenMasters(t *testing.T) {
-	ask, _ := json.Marshal([]Change{
-		chg(EcoNpm, "package.json", "@qits/system-golden-masters", "1", "2", ""),
-		chg(EcoNpm, "package.json", "@angular/core", "1", "2", ""),
-		chg(EcoMaven, "pom.xml", "eu.wohlben.qits:qits-idp-service-golden-masters", "1", "2", ""),
-		chg(EcoNpm, "a/package.json", "@qits/system-golden-masters", "1", "2", ""),
-		chg(EcoNpm, "package.json", "@qits/golden-masters-tools", "1", "2", ""),
-	})
-	got := goldenMasters(ask)
-	want := []string{"@qits/system-golden-masters", "eu.wohlben.qits:qits-idp-service-golden-masters"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("%v", got)
-	}
-	if goldenMasters(nil) != nil || goldenMasters([]byte(`{"a":1}`)) != nil {
-		t.Fatal("no list is no golden master")
+	paths := []string{"package-lock.json", "package.json"}
+	bumped := strings.Repeat("a", 40)
+	w.commits("dependency-bump", sha1Fold, bumped, paths...)
+	w.foldOutput(sha1Fold, "dependency-bump", bumped, screenshotLanding("1.0.0"), paths...)
+	if a := w.row(bumped, "screenshot-baselines"); a.State != Running || a.Trigger != triggerFold {
+		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 }

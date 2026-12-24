@@ -462,7 +462,7 @@ image's binary lags this service, which freezes what it reads (qits-4158): the `
 step's `QITS_CHECK_MANIFEST` keeps its `<mode> <blob id> <path>` lines and nothing else, because
 an older binary refuses any other line; new check data travels in a new environment variable,
 which an older binary ignores, as the screenshot check's references set does in
-`QITS_CHECK_REFERENCES`. `GET …/release-requests/{id}/pipelines`
+`QITS_CHECK_REFERENCES` and its PNGs' digests do in `QITS_CHECK_DIGESTS`. `GET …/release-requests/{id}/pipelines`
 shows the pipelines, one per fold, newest first, with their jobs and steps; each job names its
 worktree, generation and commit. `GET …/steps` is unchanged; each step now also names its `jobId`.
 

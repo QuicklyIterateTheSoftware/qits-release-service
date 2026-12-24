@@ -182,6 +182,13 @@ func (g *gitGithost) Changes(_ context.Context, _, commit, base string) (githost
 	return c, nil
 }
 
+// ChangesFrom is the rest of the one listing Changes answers.
+func (g *gitGithost) ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error) {
+	c, err := g.Changes(ctx, repoID, commit, base)
+	c.Files = c.Files[min(offset, len(c.Files)):]
+	return c, err
+}
+
 // ProjectRepositories answers the one repository, qits-x, as repo-1.
 func (g *gitGithost) ProjectRepositories(context.Context, string) ([]githost.Repository, error) {
 	if err := g.fail(); err != nil {

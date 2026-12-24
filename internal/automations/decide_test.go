@@ -945,38 +945,67 @@ func (w *world) regenerate(at, kind string) {
 	w.pass()
 }
 
+// qlana-rr-141 (qits-5211): two pages changed and no dependency did, the
+// kind was deferred to QA, and the old references shipped. QA's check defers
+// it no more: a changed page owes it a run, the fold that takes in its commit
+// carries it, and the next change of a page runs it again.
+func TestQlanaRr141APageChangeOwesTheScreenshotBaselines(t *testing.T) {
+	const kind, ref = "screenshot-baselines", ".baselines/src/app/__screenshots__/a.png.ref"
+	w := newWorld(t)
+	w.run.checked = []string{kind}
+	files := map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "x", "src/app/page.ts": "", ref: "x"}
+	w.fold(sha1Fold, files, "src/app/page.ts")
+	if got := w.states(sha1Fold); got["dependency-bump"] != NotApplicable || got[kind] != Running {
+		t.Fatalf("%v", got)
+	}
+	if a := w.row(sha1Fold, kind); a.Trigger != triggerFold || w.run.runs[kind] != 1 {
+		t.Fatalf("%+v, %d runs", a, w.run.runs[kind])
+	}
+	w.commits(kind, sha1Fold, strings.Repeat("b", 40), ref)
+	w.foldOutput(sha1Fold, kind, sha2Fold, files, ref)
+	if got := w.states(sha2Fold)[kind]; got != Fresh || w.run.runs[kind] != 1 {
+		t.Fatalf("%s, %d runs", got, w.run.runs[kind])
+	}
+	s3 := strings.Repeat("3", 40)
+	w.fold(s3, files, "src/app/page.ts")
+	if got := w.states(s3)[kind]; got != Running || w.run.runs[kind] != 2 {
+		t.Fatalf("%s, %d runs", got, w.run.runs[kind])
+	}
+}
+
 // qlana-rr-69 (qits-4155): a regenerate committed the screenshot baselines,
 // a fold took them in, and then a source joined. The fold made again from
 // the sources left the baselines out, the kind was deferred again, nothing
 // ran, and QA rejected the request as stale. The ask holds for the request:
 // the kind carries at the fold of its own commit and runs again at each
-// fold that does not hold its output.
+// fold that does not hold its output. The screenshots are no longer deferred
+// (qits-5211); the CLI tapes, without inputs too, are.
 func TestAnAskedDeferredKindRunsAgainWhenARefoldDropsItsOutput(t *testing.T) {
 	w := newWorld(t)
-	w.run.checked = []string{"screenshot-baselines"}
-	files := map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "x"}
-	png := "src/__screenshots__/a.png"
+	w.run.checked = []string{"cli-tapes"}
+	files := map[string]string{"tapes/prepare.sh": ""}
+	golden := "tapes/golden/a.txt"
 	w.fold(sha1Fold, files)
-	if got := w.states(sha1Fold)["screenshot-baselines"]; got != Deferred {
+	if got := w.states(sha1Fold)["cli-tapes"]; got != Deferred {
 		t.Fatal(got)
 	}
-	w.regenerate(sha1Fold, "screenshot-baselines")
+	w.regenerate(sha1Fold, "cli-tapes")
 	b831 := strings.Repeat("b", 40)
-	w.commits("screenshot-baselines", sha1Fold, b831, png)
-	runs := w.run.runs["screenshot-baselines"]
+	w.commits("cli-tapes", sha1Fold, b831, golden)
+	runs := w.run.runs["cli-tapes"]
 
-	// The fold that took in the baselines holds them: they carry, still asked.
-	w.foldOutput(sha1Fold, "screenshot-baselines", sha2Fold, files, png)
-	a := w.row(sha2Fold, "screenshot-baselines")
-	if a.State != Fresh || a.Trigger != triggerManual || w.run.runs["screenshot-baselines"] != runs {
+	// The fold that took in the tapes holds them: they carry, still asked.
+	w.foldOutput(sha1Fold, "cli-tapes", sha2Fold, files, golden)
+	a := w.row(sha2Fold, "cli-tapes")
+	if a.State != Fresh || a.Trigger != triggerManual || w.run.runs["cli-tapes"] != runs {
 		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 
 	// ticket/qits-3973 joins: the fold is made from the sources alone, its
-	// changes against the last fold undo the baselines.
+	// changes against the last fold undo the tapes.
 	s488 := strings.Repeat("4", 40)
-	w.fold(s488, files, "src/app.ts", png)
-	if a := w.row(s488, "screenshot-baselines"); a.State != Running || a.Trigger != triggerManual || w.run.runs["screenshot-baselines"] != runs+1 {
+	w.fold(s488, files, "src/app.ts", golden)
+	if a := w.row(s488, "cli-tapes"); a.State != Running || a.Trigger != triggerManual || w.run.runs["cli-tapes"] != runs+1 {
 		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 	g, err := w.q.ListAutomationsAt(ctx, store.ListAutomationsAtParams{RequestID: "r", Sha: s488})
@@ -987,13 +1016,13 @@ func TestAnAskedDeferredKindRunsAgainWhenARefoldDropsItsOutput(t *testing.T) {
 	// Its commit is taken in, and a fold that moves no input but drops the
 	// output again (main moved on under a release commit) runs it again too.
 	s5, s6 := strings.Repeat("5", 40), strings.Repeat("6", 40)
-	w.commits("screenshot-baselines", s488, strings.Repeat("c", 40), png)
-	w.foldOutput(s488, "screenshot-baselines", s5, files, png)
-	if got := w.states(s5)["screenshot-baselines"]; got != Fresh {
+	w.commits("cli-tapes", s488, strings.Repeat("c", 40), golden)
+	w.foldOutput(s488, "cli-tapes", s5, files, golden)
+	if got := w.states(s5)["cli-tapes"]; got != Fresh {
 		t.Fatal(got)
 	}
-	w.fold(s6, files, png)
-	if got := w.states(s6)["screenshot-baselines"]; got != Running {
+	w.fold(s6, files, golden)
+	if got := w.states(s6)["cli-tapes"]; got != Running {
 		t.Fatal(got)
 	}
 }
@@ -1002,22 +1031,22 @@ func TestAnAskedDeferredKindRunsAgainWhenARefoldDropsItsOutput(t *testing.T) {
 // that failed ends: the kind is deferred again at the next fold.
 func TestADeferredKindRunsOnlyWhileAsked(t *testing.T) {
 	w := newWorld(t)
-	w.run.checked = []string{"screenshot-baselines"}
-	files := map[string]string{"package.json": browser, "src/testing/browser/renderer.txt": "x"}
+	w.run.checked = []string{"cli-tapes"}
+	files := map[string]string{"tapes/prepare.sh": ""}
 	w.fold(sha1Fold, files)
 	w.fold(sha2Fold, files, "src/app.ts")
-	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Deferred || w.run.runs["screenshot-baselines"] != 0 {
+	if got := w.states(sha2Fold)["cli-tapes"]; got != Deferred || w.run.runs["cli-tapes"] != 0 {
 		t.Fatal(got)
 	}
-	w.regenerate(sha2Fold, "screenshot-baselines")
-	w.run.outcomes["screenshot-baselines"] = Outcome{Done: true, Failure: &Failure{Step: "automation/run screenshot-baselines"}}
+	w.regenerate(sha2Fold, "cli-tapes")
+	w.run.outcomes["cli-tapes"] = Outcome{Done: true, Failure: &Failure{Step: "automation/run cli-tapes"}}
 	w.pass()
-	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Failed {
+	if got := w.states(sha2Fold)["cli-tapes"]; got != Failed {
 		t.Fatal(got)
 	}
 	s3 := strings.Repeat("3", 40)
 	w.fold(s3, files, "src/app.ts")
-	if a := w.row(s3, "screenshot-baselines"); a.State != Deferred || a.Trigger != triggerFold || w.run.runs["screenshot-baselines"] != 1 {
+	if a := w.row(s3, "cli-tapes"); a.State != Deferred || a.Trigger != triggerFold || w.run.runs["cli-tapes"] != 1 {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -1096,8 +1125,9 @@ func TestLargeAutomationCommitCarriesAcrossPages(t *testing.T) {
 }
 
 // A new platform's store holds none of the baselines the release fetches
-// (qits-4843): the kind QA checks is owed a run until a release of the
-// repository was published here, and its publish step asks for every file.
+// (qits-4843): until a release of the repository was published here, the
+// kind's publish step asks for every file. The kind runs either way
+// (qits-5211).
 func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
 	const routes = "archetype: app\ncontracts:\n  routes: { from: src/testing/browser/freezes }\n"
 	files := func(release, ref string) map[string]string {
@@ -1131,11 +1161,11 @@ func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
 	if !all(sha1Fold) {
 		t.Fatal("the publish step is not told")
 	}
-	// A release that fetches no baselines owes nothing.
+	// A release that fetches no baselines asks for the changed files alone.
 	for i, f := range []map[string]string{files("archetype: app\n", ref), files(routes, "x/a")} {
 		sha := strings.Repeat(string(rune('5'+i)), 40)
 		w.fold(sha, f, "src/app.ts")
-		if got := w.states(sha)["screenshot-baselines"]; got != Deferred {
+		if got := w.states(sha)["screenshot-baselines"]; got != Running || all(sha) {
 			t.Fatalf("%d: %s", i, got)
 		}
 	}
@@ -1146,7 +1176,7 @@ func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.fold(sha2Fold, files(routes, ref), "src/app.ts")
-	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Running {
+	if got := w.states(sha2Fold)["screenshot-baselines"]; got != Running || !all(sha2Fold) {
 		t.Fatal(got)
 	}
 	if _, err := w.s.DB.Exec(ctx, "update release_release set publish_state = 'PASSED' where id = $1", rel.ID); err != nil {
@@ -1154,7 +1184,7 @@ func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
 	}
 	sha3 := strings.Repeat("3", 40)
 	w.fold(sha3, files(routes, ref), "src/app.ts")
-	if got := w.states(sha3)["screenshot-baselines"]; got != Deferred || all(sha3) {
+	if got := w.states(sha3)["screenshot-baselines"]; got != Running || all(sha3) {
 		t.Fatal(got)
 	}
 }

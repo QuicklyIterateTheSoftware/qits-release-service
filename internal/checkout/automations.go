@@ -320,9 +320,10 @@ func (s *Service) withOutputs(step dsl.PlanStep, fresh map[string]bool) dsl.Plan
 }
 
 // checkEnv is what a check <kind> step is told: its kind, and what the
-// fold holds under the kind's paths, read from the githost. The references
-// set, when the fold has one, travels in its own variable, never in the
-// manifest, whose grammar the lagging release-tools binary reads (qits-4158).
+// fold holds under the kind's paths, read from every page of the githost's
+// listing. The references set and its PNGs' digests, when the fold has them,
+// travel in variables of their own, never in the manifest, whose grammar the
+// lagging release-tools binary reads (qits-4158).
 func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	if step.Builtin != dsl.BuiltinCheckOutputs {
 		return nil, nil
@@ -331,11 +332,11 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 	if !ok || !k.CheckedByQA {
 		return nil, fmt.Errorf("%q is no output QA checks", step.Kind)
 	}
-	all, err := s.Githost.Changes(ctx, r.RepoID, run.Sha, githost.EmptyTree)
+	all, err := githost.AllChanges(ctx, s.Githost, r.RepoID, run.Sha, githost.EmptyTree)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the fold's files: %v", errUnreachable, err)
 	}
-	var manifest, references string
+	var in automations.CheckInput
 	if all.Truncated {
 		tree, ok := s.Githost.(treeGithost)
 		if !ok {
@@ -345,21 +346,24 @@ func (s *Service) checkEnv(ctx context.Context, r store.ReleaseRequest, run stor
 		if err != nil {
 			return nil, fmt.Errorf("%w: the fold's tree: %v", errUnreachable, err)
 		}
-		manifest, references, err = automations.ManifestFromTree(k, all, paths, func(p string) (automations.TreeFile, error) {
+		in, err = automations.ManifestFromTree(k, all, paths, func(p string) (automations.TreeFile, error) {
 			return foldFile(ctx, tree, r.RepoID, run.Sha, p)
 		})
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		manifest, references, err = automations.Manifest(k, all)
+		in, err = automations.Manifest(k, all)
 		if err != nil {
 			return nil, err
 		}
 	}
-	env := map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: manifest}
-	if references != "" {
-		env[automations.EnvCheckReferences] = references
+	env := map[string]string{automations.EnvCheckKind: k.Name, automations.EnvCheckManifest: in.Manifest}
+	if in.References != "" {
+		env[automations.EnvCheckReferences] = in.References
+	}
+	if in.Digests != "" {
+		env[automations.EnvCheckDigests] = in.Digests
 	}
 	return env, nil
 }

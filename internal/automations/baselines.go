@@ -309,6 +309,24 @@ func orphanFreezes(kind string, tree map[string]entry, handled map[string]bool, 
 }
 
 func copyAndHashBaseline(root *os.Root, p, dst string) (string, int64, error) {
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", 0, err
+	}
+	sum, n, err := hashBaseline(root, p, out)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(dst)
+		return "", 0, err
+	}
+	return sum, n, nil
+}
+
+// hashBaseline is the SHA-256 and size of the rendered file p, which it
+// copies to out: a file of at most maxBaselineBytes, never a link.
+func hashBaseline(root *os.Root, p string, out io.Writer) (string, int64, error) {
 	in, info, err := openFile(root, p)
 	if err != nil {
 		return "", 0, err
@@ -317,22 +335,12 @@ func copyAndHashBaseline(root *os.Root, p, dst string) (string, int64, error) {
 	if info.Size() > maxBaselineBytes {
 		return "", 0, fmt.Errorf("the run left %s at %d bytes; ci-baselines accepts at most %d", p, info.Size(), maxBaselineBytes)
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", 0, err
-	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, maxBaselineBytes+1))
-	cerr := out.Close()
-	if err == nil {
-		err = cerr
-	}
 	if err != nil {
-		_ = os.Remove(dst)
 		return "", 0, err
 	}
 	if n > maxBaselineBytes {
-		_ = os.Remove(dst)
 		return "", 0, fmt.Errorf("the run left %s over %d bytes", p, maxBaselineBytes)
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil

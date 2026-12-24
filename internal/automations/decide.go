@@ -487,18 +487,6 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 			carried = s.carries(ctx, q, r, prev.Sha, sha, kind, changed, union(kind.Stage == StageDerived), facts.paths(kind), facts.bump)
 		}
 		deferred := ok && kind.CheckedByQA && !kind.RunsWhenChecked && slices.Contains(checked, k.Name)
-		if deferred && kind.GoldenMasterBumps {
-			if names := goldenMasters(facts.bump); len(names) > 0 {
-				deferred = false
-				detail = "owed a run at this fold: the request's dependency bump moves golden masters (" + strings.Join(names, ", ") +
-					"), which its output renders, and QA's check does not see a changed rendering"
-			}
-		}
-		if deferred && kind.SeedsStore && facts.unseeded {
-			deferred = false
-			detail = "owed a run at this fold: this platform has published no release of the repository, whose release fetches the baselines; " +
-				"the run uploads those the store lacks"
-		}
 		trigger, asked := triggerFold, false
 		if deferred && prev.Sha != "" {
 			if asked, err = askedAt(ctx, q, r, prev.Sha, k); err != nil {
@@ -569,28 +557,6 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 	return written, ended, nil
 }
 
-// goldenMasterSuffix ends every golden-masters package's name: npm
-// @qits/<app>-golden-masters, maven eu.wohlben.qits:<repository>-golden-masters
-// (publish.contractCoordinate).
-const goldenMasterSuffix = "-golden-masters"
-
-// goldenMasters are the golden-masters packages a bump ask moves, sorted
-// and once each; none when the ask is no change list.
-func goldenMasters(ask []byte) []string {
-	var changes []Change
-	if len(ask) == 0 || json.Unmarshal(ask, &changes) != nil {
-		return nil
-	}
-	var names []string
-	for _, c := range changes {
-		if strings.HasSuffix(c.Name, goldenMasterSuffix) && !slices.Contains(names, c.Name) {
-			names = append(names, c.Name)
-		}
-	}
-	sort.Strings(names)
-	return names
-}
-
 // askedAt says whether kind k, one QA checks, was asked for at the fold
 // prev and the ask did not fail (qits-4155). A fold is made again from the
 // sources alone, so it holds an automation's commit only in the round that
@@ -600,7 +566,7 @@ func goldenMasters(ask []byte) []string {
 // kind is decided as any other kind, carried while the fold holds its output
 // and none of its inputs changed, else run again. A kind nobody asked for
 // stays deferred: QA runs its script at every fold already, and a second
-// run there is the cost deferring avoids (screenshots: 6 GB, 30 minutes).
+// run there is the cost deferring avoids (CLI tapes: 6 GB, an hour).
 // A failed ask ends it: the request waits for a person, who asks again.
 func askedAt(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev string, k Kind) (bool, error) {
 	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})

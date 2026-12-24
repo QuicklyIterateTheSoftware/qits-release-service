@@ -406,7 +406,11 @@ roles.
   `QITS_CHECK_MANIFEST`. A difference fails it as stale, the paths named; QA never commits the
   output. It reads the worktree only as files, never the volume's git. The screenshot check of a
   fold with `.baselines/` is also told the set of rendered paths the fold holds a reference for, in
-  `QITS_CHECK_REFERENCES`, and fails a rendered baseline with none (qits-4053). The manifest's
+  `QITS_CHECK_REFERENCES`, and fails a rendered baseline with none (qits-4053). In
+  `QITS_CHECK_DIGESTS` it is told the first 8 bytes of the git blob id of each PNG's reference, and
+  fails a rendered PNG that is not the one its reference names, the picture named (qits-5211). The
+  frozen pages (`testing/browser/freezes/`) only need a reference: a freeze embeds the whole
+  stylesheet and changes when its picture does not. The manifest's
   grammar is frozen (qits-4158): the step runs the release-tools image's binary, which lags this
   service and refuses any line it does not know, so new check data goes in a new environment
   variable, which an older binary ignores.
@@ -706,16 +710,16 @@ they belong in the dependencies phase (qits-4387). Nothing runs a plan yet
 as steps of the request.
 
 - **Decided per fold.** For each new fold the service decides every kind (`release_automation`):
-  not applicable, deferred (QA checks it), carried over from the last fold (Java's rule: it was
-  fresh or committed there and the fold changed none of its inputs, or only automation output), or
-  owed a run. A kind's own commit, which the fold took in, is no changed input of it (qits-4154).
-  A fold is made from the sources alone, so it holds a kind's commit only in the round that takes
-  it in: a kind whose own output a fold changed otherwise never carries (qits-4155). A deferred
-  kind runs only when asked (`regenerate`). The ask holds for the request until a run fails: at
-  each later fold the kind carries while the fold holds its output, else it runs again. Two
-  exceptions, both `screenshot-baselines`: a dependency bump that moves golden masters owes it a run
-  (qits-4211), and so does a repository whose release fetches baselines (`contracts.routes` with
-  `.baselines/`) until this platform has published a release of it (qits-4843).
+  not applicable, deferred (QA checks it: `cli-tapes`, `entity-diagram`), carried over from the last
+  fold (Java's rule: it was fresh or committed there and the fold changed none of its inputs, or
+  only automation output), or owed a run. A kind's own commit, which the fold took in, is no changed
+  input of it (qits-4154). A fold is made from the sources alone, so it holds a kind's commit only in
+  the round that takes it in: a kind whose own output a fold changed otherwise never carries
+  (qits-4155). A deferred kind runs only when asked (`regenerate`). The ask holds for the request
+  until a run fails: at each later fold the kind carries while the fold holds its output, else it
+  runs again. QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each
+  is owed a run as any other kind, so a changed pact or page is committed in the request
+  (qits-3737, qits-5211).
   The derived kinds wait for the source kinds.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
   same inputs fail the kinds that are still owed a run, once one kind's output was folded more than

@@ -2,6 +2,8 @@ package checkout
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"slices"
@@ -21,13 +23,17 @@ type foldFixture struct {
 }
 
 // treeHost is the githost of a fold larger than its changes cap: the
-// listing against the empty tree answers the first limit files and says it
-// is truncated; the tree, the raw reads and the patches answer every file.
+// listing against the empty tree answers limit files a page and says it is
+// truncated; the tree, the raw reads and the patches answer every file. With
+// stuck, it is one older than qits-4002: every page is the first again, so
+// the listing stays truncated.
 type treeHost struct {
 	Githost
 	t     *testing.T
 	files map[string]foldFixture
 	limit int
+	stuck bool
+	pages int
 	raws  []string
 }
 
@@ -56,11 +62,19 @@ func (h *treeHost) full() githost.Changes {
 	return c
 }
 
-func (h *treeHost) Changes(_ context.Context, repoID, commit, base string) (githost.Changes, error) {
+func (h *treeHost) Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error) {
+	return h.ChangesFrom(ctx, repoID, commit, base, 0)
+}
+
+func (h *treeHost) ChangesFrom(_ context.Context, repoID, commit, base string, offset int) (githost.Changes, error) {
 	if repoID != "repo-1" || commit != "fold" || base != githost.EmptyTree {
 		h.t.Errorf("changes of %s %s against %s", repoID, commit, base)
 	}
+	h.pages++
 	c := h.full()
+	if !h.stuck {
+		c.Files = c.Files[offset:]
+	}
 	if len(c.Files) > h.limit {
 		c.Files, c.Truncated = c.Files[:h.limit], true
 	}
@@ -113,14 +127,14 @@ func (h *treeHost) Diff(_ context.Context, _, commit, base, p string) (githost.F
 
 func blobOf(t *testing.T, content string) string {
 	t.Helper()
-	m, _, err := automations.ManifestFromTree(automations.Kind{Name: "x", Paths: []string{"f"}}, githost.Changes{}, []string{"f"},
+	in, err := automations.ManifestFromTree(automations.Kind{Name: "x", Paths: []string{"f"}}, githost.Changes{}, []string{"f"},
 		func(string) (automations.TreeFile, error) {
 			return automations.TreeFile{Mode: "100644", Content: []byte(content)}, nil
 		})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Fields(m)[1]
+	return strings.Fields(in.Manifest)[1]
 }
 
 // projectsServiceFold is a fold shaped like qits-projects-service's: a
@@ -195,7 +209,7 @@ func TestCheckEnvOnAFoldPastTheListingCap(t *testing.T) {
 		{"pacts-go", 2000},
 	} {
 		t.Run(fmt.Sprintf("%s-%d", c.kind, c.limit), func(t *testing.T) {
-			h := &treeHost{t: t, files: files, limit: c.limit}
+			h := &treeHost{t: t, files: files, limit: c.limit, stuck: true}
 			s := &Service{Githost: h}
 			env, err := s.checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"},
 				dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: c.kind})
@@ -203,13 +217,13 @@ func TestCheckEnvOnAFoldPastTheListingCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			k, _ := automations.KindOf(c.kind)
-			want, _, err := automations.Manifest(k, h.full())
+			want, err := automations.Manifest(k, h.full())
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := env[automations.EnvCheckManifest]
-			if env[automations.EnvCheckKind] != c.kind || got != want {
-				t.Fatalf("the manifest from the tree:\n%s\nwant:\n%s", got, want)
+			if env[automations.EnvCheckKind] != c.kind || got != want.Manifest {
+				t.Fatalf("the manifest from the tree:\n%s\nwant:\n%s", got, want.Manifest)
 			}
 			if got == "" || strings.Count(got, "\n")+1 < 3 {
 				t.Fatalf("a manifest of nothing: %q", got)
@@ -244,7 +258,7 @@ func TestCheckEnvOnAFoldPastTheListingCap(t *testing.T) {
 
 func manifestOf(t *testing.T, files map[string]foldFixture, kind string) string {
 	t.Helper()
-	s := &Service{Githost: &treeHost{t: t, files: files, limit: 2000}}
+	s := &Service{Githost: &treeHost{t: t, files: files, limit: 2000, stuck: true}}
 	env, err := s.checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"},
 		dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: kind})
 	if err != nil {
@@ -253,40 +267,77 @@ func manifestOf(t *testing.T, files map[string]foldFixture, kind string) string 
 	return env[automations.EnvCheckManifest]
 }
 
-// qits-4158: a screenshot-baselines fold with .baselines/ has its references
-// set told in QITS_CHECK_REFERENCES, never in the manifest, whose grammar the
-// lagging release-tools binary reads; on either side of the listing's cap.
-// A fold without .baselines/ is told no references at all.
+// checkEnvOf is what the check of kind is told of h's fold.
+func checkEnvOf(h *treeHost, kind string) (map[string]string, error) {
+	return (&Service{Githost: h}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"},
+		dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: kind})
+}
+
+// qits-4158, qits-5211: a screenshot-baselines fold with .baselines/ has its
+// references set told in QITS_CHECK_REFERENCES and their digests in
+// QITS_CHECK_DIGESTS, never in the manifest, whose grammar the lagging
+// release-tools binary reads. The listing is read page by page, so no file is
+// read; one that stays truncated fails the check when it lacks a PNG's
+// reference. A fold without .baselines/ is told neither.
 func TestCheckEnvCarriesTheReferencesApart(t *testing.T) {
 	files := map[string]foldFixture{
-		".gitignore":           {"100644", "/src/**/__screenshots__/\n"},
-		".baselines/README.md": {"100644", "references\n"},
-		".baselines/src/a/__screenshots__/s/x.png.ref": {"100644", "sha256:" + strings.Repeat("1", 64) + " 3\n"},
-		"src/testing/browser/renderer.txt":             {"100644", "chromium\n"},
+		".gitignore":                       {"100644", "/src/**/__screenshots__/\n"},
+		".baselines/README.md":             {"100644", "references\n"},
+		"src/testing/browser/renderer.txt": {"100644", "chromium\n"},
 	}
-	for _, limit := range []int{100, 1} {
+	var ids []byte
+	for i := range 7 {
+		ref := fmt.Sprintf("sha256:%064d 3\n", i)
+		files[fmt.Sprintf(".baselines/src/a/__screenshots__/s/%d.png.ref", i)] = foldFixture{"100644", ref}
+		id, err := hex.DecodeString(blobOf(t, ref))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id[:8]...)
+	}
+	for limit, pages := range map[int]int{100: 1, 3: 4, 1: 10} {
 		h := &treeHost{t: t, files: files, limit: limit}
-		env, err := (&Service{Githost: h}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"}, store.ReleaseStepRun{Sha: "fold"},
-			dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: "screenshot-baselines"})
+		env, err := checkEnvOf(h, "screenshot-baselines")
 		if err != nil {
 			t.Fatal(err)
 		}
 		k, _ := automations.KindOf("screenshot-baselines")
-		_, want, err := automations.Manifest(k, h.full())
-		if err != nil || want == "" {
-			t.Fatalf("the fold's references: %q %v", want, err)
+		want, err := automations.Manifest(k, h.full())
+		if err != nil || want.References == "" {
+			t.Fatalf("the fold's references: %+v %v", want, err)
 		}
 		manifest := env[automations.EnvCheckManifest]
-		if env[automations.EnvCheckReferences] != want || strings.Contains(manifest, "references") || strings.Contains(manifest, want) ||
-			!strings.Contains(manifest, " src/testing/browser/renderer.txt") {
+		if env[automations.EnvCheckReferences] != want.References || env[automations.EnvCheckDigests] != base64.StdEncoding.EncodeToString(ids) ||
+			strings.Contains(manifest, "references") || strings.Contains(manifest, want.References) || !strings.Contains(manifest, " src/testing/browser/renderer.txt") {
 			t.Fatalf("limit %d: %v", limit, env)
 		}
+		if h.pages != pages || len(h.raws) != 0 {
+			t.Fatalf("limit %d: %d pages, want %d; read %v", limit, h.pages, pages, h.raws)
+		}
 	}
-	delete(files, ".baselines/README.md")
-	delete(files, ".baselines/src/a/__screenshots__/s/x.png.ref")
-	env, err := (&Service{Githost: &treeHost{t: t, files: files, limit: 100}}).checkEnv(context.Background(), store.ReleaseRequest{RepoID: "repo-1"},
-		store.ReleaseStepRun{Sha: "fold"}, dsl.PlanStep{Builtin: dsl.BuiltinCheckOutputs, Kind: "screenshot-baselines"})
-	if _, ok := env[automations.EnvCheckReferences]; err != nil || ok {
+	// The first page holds the README and four of the seven references.
+	h := &treeHost{t: t, files: files, limit: 5, stuck: true}
+	if env, err := checkEnvOf(h, "screenshot-baselines"); err == nil || !strings.Contains(err.Error(), ".baselines/src/a/__screenshots__/s/4.png.ref") {
+		t.Fatalf("a listing that stays truncated: %v %v", env, err)
+	}
+	for _, p := range h.raws {
+		if strings.HasPrefix(p, ".baselines/") {
+			t.Errorf("read %s", p)
+		}
+	}
+	// Every PNG reference listed, the rest from the tree.
+	h = &treeHost{t: t, files: files, limit: 8, stuck: true}
+	if env, err := checkEnvOf(h, "screenshot-baselines"); err != nil || env[automations.EnvCheckDigests] != base64.StdEncoding.EncodeToString(ids) {
+		t.Fatalf("a truncated listing with every reference: %v %v", env, err)
+	}
+	for p := range files {
+		if strings.HasPrefix(p, ".baselines/") {
+			delete(files, p)
+		}
+	}
+	env, err := checkEnvOf(&treeHost{t: t, files: files, limit: 100}, "screenshot-baselines")
+	_, refs := env[automations.EnvCheckReferences]
+	if _, digests := env[automations.EnvCheckDigests]; err != nil || refs || digests {
 		t.Fatalf("a fold without .baselines/: %v %v", env, err)
 	}
 }

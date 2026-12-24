@@ -133,10 +133,11 @@ type Rules struct {
 	Estate []string
 	// SkipBaselines excludes .baselines/ from allowed() during QA output checks
 	// for screenshot-baselines (qits-3382): thousands of .ref lines would
-	// overflow the 96 KiB manifest. The test runner does not hold a rendered
-	// file to its reference in the build's update run, so the manifest carries
-	// the set of referenced paths instead, compactly, and the check requires
-	// every rendered baseline file to have one (qits-4053, check.go).
+	// overflow the 96 KiB manifest. The build's update run holds no rendered
+	// file to its reference, so the check is told the referenced paths and the
+	// PNGs' digests apart, compactly: every rendered baseline file needs a
+	// reference, and a PNG the one of its content (qits-4053, qits-5211,
+	// check.go).
 	SkipBaselines bool
 	// AllBaselines: the store may lack baselines whose reference is unchanged,
 	// so every rendered one is staged and uploaded where it is missing (qits-4843).

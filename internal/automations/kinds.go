@@ -44,26 +44,20 @@ type Kind struct {
 	// change outside every kind's output does (Java's carry-over rule).
 	Inputs []string
 	// CheckedByQA: a build step may check it (check-outputs); then it is
-	// DEFERRED and runs only when asked. An ask holds at the request's later
-	// folds until a run fails (qits-4155).
+	// DEFERRED and runs only when asked, unless RunsWhenChecked. An ask holds
+	// at the request's later folds until a run fails (qits-4155).
 	CheckedByQA bool
 	// RunsWhenChecked: QA's check does not defer it; it still runs at every
 	// fold it is owed, so its output is committed before QA checks it
-	// (pacts-go: a library bump's re-recorded pacts, qits-3737).
+	// (pacts-go: a library bump's re-recorded pacts, qits-3737;
+	// screenshot-baselines: any change of a page, qits-5211. Deferred, two
+	// changed pages shipped with their old references, qlana-rr-141).
 	RunsWhenChecked bool
-	// GoldenMasterBumps: a QA-checked kind that is still owed a run at every
-	// fold of a request whose dependency bump moves a golden-masters package
-	// (qits-4211). The pages render the golden masters, so a bump changes
-	// what they show, and QA's check cannot tell: it requires a reference
-	// for every rendered screenshot, never the same pixels (qits-4053).
-	// Deferred, the bump shipped with the old baselines (qlana-rr-73), and
-	// every later request showed the change as its own.
-	GoldenMasterBumps bool
-	// SeedsStore: a QA-checked kind that is still owed a run at every fold of a
-	// repository whose release fetches its baselines, until this platform
-	// published a release of it (qits-4843): a new platform's store has none of
-	// them, QA's check uploads nothing, and the release ends on the first one
-	// missing.
+	// SeedsStore: while this platform has published no release of a repository
+	// whose release fetches its baselines, the kind's publish step is told to
+	// upload every rendered file the store lacks, not the changed ones alone
+	// (Rules.AllBaselines, qits-4843): a new platform's store has none of them,
+	// and the release ends on the first one missing.
 	SeedsStore bool
 	// Admits are the approval roles its changed output needs; none: no
 	// approval.
@@ -150,7 +144,7 @@ var Kinds = []Kind{
 		Name: "screenshot-baselines", Label: "Screenshot baselines", Stage: StageDerived,
 		Paths: []string{"**/__screenshots__/**", "**/testing/browser/renderer.txt", "**/testing/browser/routes.json",
 			"**/testing/browser/freezes/**"},
-		CheckedByQA: true, GoldenMasterBumps: true, SeedsStore: true, Admits: []string{admitAgent, admitPerson},
+		CheckedByQA: true, RunsWhenChecked: true, SeedsStore: true, Admits: []string{admitAgent, admitPerson},
 		// npm ci and a headless browser rendering every spec.
 		MemoryMB: 6000, TimeoutSeconds: 1800, Script: script("screenshot-baselines"),
 	},

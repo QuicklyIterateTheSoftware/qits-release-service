@@ -3,19 +3,24 @@ package automations
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 )
 
@@ -44,6 +49,9 @@ const (
 	// EnvCheckReferences carries the fold's references set
 	// (encodeReferences' payload), when the check has one: see referencesLine.
 	EnvCheckReferences = "QITS_CHECK_REFERENCES"
+	// EnvCheckDigests carries what those references say of each PNG
+	// (encodeDigests' payload), when the set names one: see digestBytes.
+	EnvCheckDigests = "QITS_CHECK_DIGESTS"
 )
 
 // maxManifest caps the manifest the environment carries.
@@ -52,6 +60,9 @@ const maxManifest = 96 << 10
 // maxReferencesPayload caps the references payload the environment carries,
 // well under Linux's 128 KiB limit on one environment string.
 const maxReferencesPayload = 96 << 10
+
+// maxDigestsPayload caps the digests payload the same way: 9216 PNGs.
+const maxDigestsPayload = 96 << 10
 
 // manifestLine is the manifest's one line: "<mode> <blob id> <path>". Its
 // grammar is frozen, see EnvCheckManifest: never add another kind of line.
@@ -70,15 +81,76 @@ var manifestLine = regexp.MustCompile(`^(100644|100755|120000) ([0-9a-f]{40}) (.
 // that legacy line, so a newer binary run by an older service passes; the
 // variable wins when both are there. An empty set (a .baselines/ directory
 // with no reference in it) is still a payload, never the empty string, so
-// it is told apart from no set at all. The set of paths only, never their digests: rendered
-// bytes differ by host, and the test runner compares the pixels. The check
-// then requires every rendered baseline file to have its reference in the
-// fold. Without it the gitignored rendered files were never compared at
-// all, and the build renders in an update run, which writes a screenshot
-// that has no reference and passes (qlana-rr-63). References the fold holds
-// that nothing rendered are orphans, `qits-angular screenshots --check`'s
-// business, not this check's.
+// it is told apart from no set at all. The check requires every rendered
+// baseline file to have its reference in the fold, and every rendered PNG to
+// be the one its reference names (digestBytes). Without it the gitignored
+// rendered files were never compared at all: the build renders in an update
+// run, which writes a screenshot that has no reference, or another one than
+// its reference, and passes (qlana-rr-63, qlana-rr-141). References the fold
+// holds that nothing rendered are orphans, `qits-angular screenshots
+// --check`'s business, not this check's.
 var referencesLine = regexp.MustCompile(`^references ([A-Za-z0-9+/]*={0,2})$`)
+
+// digestBytes is how much of a reference's git blob id EnvCheckDigests
+// carries (qits-5211). A reference file is only the SHA-256 and size of its
+// PNG, so the blob id the githost lists says which PNG it names, with no
+// reference read. The payload is the first digestBytes of each PNG
+// reference's blob id, concatenated in the sorted order of the PNGs the
+// references set names, in base64. Without the variable (an older service) the
+// check asks only that a reference is there. The frozen pages, and all they
+// load, are never compared: a freeze embeds the whole stylesheet, so it
+// changes when its picture does not.
+const digestBytes = 8
+
+// isPicture says whether a rendered baseline file is held to its
+// reference's digest: a PNG that is no part of a frozen page.
+func isPicture(p string) bool {
+	return baselineMediaType(p) == "image/png" && !dsl.MatchGlob(freezesGlob, p)
+}
+
+// encodeDigests is the digests payload of refs, the blob id of each
+// reference by the rendered path it names; "" when none names a PNG.
+func encodeDigests(refs map[string]string) (string, error) {
+	var raw []byte
+	for _, p := range slices.Sorted(maps.Keys(refs)) {
+		if !isPicture(p) {
+			continue
+		}
+		id, err := hex.DecodeString(refs[p])
+		if err != nil || len(id) != sha1.Size {
+			return "", fmt.Errorf("the githost listed no blob id of %s, so its picture cannot be checked", baselineRefPath(p))
+		}
+		raw = append(raw, id[:digestBytes]...)
+	}
+	return base64.StdEncoding.EncodeToString(raw), nil
+}
+
+// decodeDigests reads encodeDigests' payload back, by the PNGs of the
+// references set refs, refusing anything it would not have written for them.
+func decodeDigests(payload string, refs map[string]bool) (map[string]string, error) {
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, err
+	}
+	if base64.StdEncoding.EncodeToString(raw) != payload {
+		return nil, errors.New("the digests are malformed")
+	}
+	var pictures []string
+	for p := range refs {
+		if isPicture(p) {
+			pictures = append(pictures, p)
+		}
+	}
+	if len(raw) != len(pictures)*digestBytes {
+		return nil, fmt.Errorf("%d bytes are not the digests of the %d PNG references", len(raw), len(pictures))
+	}
+	sort.Strings(pictures)
+	digests := make(map[string]string, len(pictures))
+	for i, p := range pictures {
+		digests[p] = hex.EncodeToString(raw[i*digestBytes : (i+1)*digestBytes])
+	}
+	return digests, nil
+}
 
 // maxReferencesBytes caps the decoded references set the check inflates.
 const maxReferencesBytes = 64 << 20
@@ -155,22 +227,28 @@ func decodeReferences(payload string) (map[string]bool, error) {
 	return set, nil
 }
 
-// referencesPayload is the references set for a fold's paths, as
-// EnvCheckReferences carries it: none ("") when the kind carries its
-// references itself, or the fold has no .baselines/ directory (it keeps its
-// baselines in git, where the kind's paths compare them).
-func referencesPayload(k Kind, rules Rules, opted bool, targets []string) (string, error) {
+// referencesPayload is the references set of a fold and its PNGs' digests, as
+// EnvCheckReferences and EnvCheckDigests carry them: none ("") when the kind
+// carries its references itself, or the fold has no .baselines/ directory (it
+// keeps its baselines in git, where the kind's paths compare them). refs is
+// the blob id of each reference by the rendered path it names.
+func referencesPayload(k Kind, rules Rules, opted bool, refs map[string]string) (references, digests string, err error) {
 	if !rules.SkipBaselines || !opted {
-		return "", nil
+		return "", "", nil
 	}
-	payload, err := encodeReferences(targets)
-	if err != nil {
-		return "", fmt.Errorf("encoding the fold's %s references: %w", k.Name, err)
+	if references, err = encodeReferences(slices.Collect(maps.Keys(refs))); err != nil {
+		return "", "", fmt.Errorf("encoding the fold's %s references: %w", k.Name, err)
 	}
-	if len(payload) > maxReferencesPayload {
-		return "", fmt.Errorf("the fold holds more %s references than the check can carry (%d bytes)", k.Name, len(payload))
+	if len(references) > maxReferencesPayload {
+		return "", "", fmt.Errorf("the fold holds more %s references than the check can carry (%d bytes)", k.Name, len(references))
 	}
-	return payload, nil
+	if digests, err = encodeDigests(refs); err != nil {
+		return "", "", err
+	}
+	if len(digests) > maxDigestsPayload {
+		return "", "", fmt.Errorf("the fold holds more %s PNG digests than the check can carry (%d bytes)", k.Name, len(digests))
+	}
+	return references, digests, nil
 }
 
 // referenceTarget is the rendered path a fold path references, when it is
@@ -187,22 +265,27 @@ func checkRules(k Kind) Rules {
 	return Rules{Kind: k.Name, Paths: k.Paths, SkipBaselines: k.Name == "screenshot-baselines"}
 }
 
-// Manifest is what the fold holds under the kind's paths, as the check
-// step's environment carries it: "<mode> <blob id> <path>" per line,
-// from the githost's listing of the fold against the empty tree. references
-// is the fold's references set for EnvCheckReferences, "" when there is none.
-func Manifest(k Kind, all githost.Changes) (manifest, references string, err error) {
+// CheckInput is what the fold holds, as the check step's environment carries
+// it: the manifest, "<mode> <blob id> <path>" per line, the references set for
+// EnvCheckReferences and its PNGs' digests for EnvCheckDigests, each "" when
+// there is none.
+type CheckInput struct{ Manifest, References, Digests string }
+
+// Manifest is what the fold holds under the kind's paths, from the githost's
+// listing of the fold against the empty tree.
+func Manifest(k Kind, all githost.Changes) (CheckInput, error) {
 	if all.Truncated {
-		return "", "", errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
+		return CheckInput{}, errors.New("the githost listed only part of the fold's files; the outputs cannot be checked")
 	}
 	rules := checkRules(k)
-	var lines, targets []string
+	var lines []string
+	refs := map[string]string{}
 	opted := false
 	for _, f := range all.Files {
 		if f.NewMode != nil && f.NewSha != nil && *f.NewMode != "160000" && strings.HasPrefix(f.Path, baselinesDir+"/") {
 			opted = true
 			if t, ok := referenceTarget(k.Name, f.Path); ok {
-				targets = append(targets, t)
+				refs[t] = *f.NewSha
 			}
 		}
 		// The fold's .gitignore files ride along: the check reads git's
@@ -212,7 +295,7 @@ func Manifest(k Kind, all githost.Changes) (manifest, references string, err err
 		}
 		lines = append(lines, *f.NewMode+" "+*f.NewSha+" "+f.Path)
 	}
-	return checkInput(k, rules, lines, opted, targets)
+	return checkInput(k, rules, lines, opted, refs)
 }
 
 // TreeFile is one fold file as the tree fallback reads it from the
@@ -222,25 +305,28 @@ type TreeFile struct {
 	Content []byte
 }
 
-// checkInput is the manifest of lines and the references payload.
-func checkInput(k Kind, rules Rules, lines []string, opted bool, targets []string) (string, string, error) {
-	references, err := referencesPayload(k, rules, opted, targets)
+// checkInput is the check's input of the manifest's lines and the fold's
+// references.
+func checkInput(k Kind, rules Rules, lines []string, opted bool, refs map[string]string) (CheckInput, error) {
+	references, digests, err := referencesPayload(k, rules, opted, refs)
 	if err != nil {
-		return "", "", err
+		return CheckInput{}, err
 	}
 	manifest, err := formatManifest(k.Name, lines)
 	if err != nil {
-		return "", "", err
+		return CheckInput{}, err
 	}
-	return manifest, references, nil
+	return CheckInput{Manifest: manifest, References: references, Digests: digests}, nil
 }
 
-// ManifestFromTree builds the same check manifest and references when the githost's
+// ManifestFromTree builds the same check input when the githost's
 // listing of the fold against the empty tree is truncated (more files than
 // its changes cap): paths is the fold's whole tree. A file the truncated
 // listing holds keeps the listing's mode and blob id; any other file under
-// the kind's paths, and any .gitignore, is read and hashed here.
-func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (manifest, references string, err error) {
+// the kind's paths, and any .gitignore, is read and hashed here. No reference
+// is read, there are thousands: one of a PNG that the listing does not hold
+// is an error.
+func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(string) (TreeFile, error)) (CheckInput, error) {
 	rules := checkRules(k)
 	known := map[string]githost.FileChange{}
 	for _, f := range listed.Files {
@@ -248,15 +334,18 @@ func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(
 			known[f.Path] = f
 		}
 	}
-	var lines, targets []string
+	var lines []string
+	refs := map[string]string{}
 	opted := false
 	for _, p := range paths {
-		// The references are named by their paths alone, so none is read.
 		if strings.HasPrefix(p, baselinesDir+"/") {
 			if f, ok := known[p]; !ok || *f.NewMode != "160000" {
 				opted = true
-				if t, ok := referenceTarget(k.Name, p); ok {
-					targets = append(targets, t)
+				if t, isRef := referenceTarget(k.Name, p); isRef {
+					refs[t] = ""
+					if ok {
+						refs[t] = *f.NewSha
+					}
 				}
 			}
 		}
@@ -271,18 +360,18 @@ func ManifestFromTree(k Kind, listed githost.Changes, paths []string, read func(
 		}
 		file, err := read(p)
 		if err != nil {
-			return "", "", fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
+			return CheckInput{}, fmt.Errorf("reading %s for %s check: %w", p, k.Name, err)
 		}
 		if file.Mode != "100644" && file.Mode != "100755" && file.Mode != "120000" {
-			return "", "", fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
+			return CheckInput{}, fmt.Errorf("the fold holds %s as mode %q, which the %s check cannot compare", p, file.Mode, k.Name)
 		}
 		sha, err := blobID(bytes.NewReader(file.Content), int64(len(file.Content)))
 		if err != nil {
-			return "", "", fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
+			return CheckInput{}, fmt.Errorf("hashing %s for %s check: %w", p, k.Name, err)
 		}
 		lines = append(lines, file.Mode+" "+sha+" "+p)
 	}
-	return checkInput(k, rules, lines, opted, targets)
+	return checkInput(k, rules, lines, opted, refs)
 }
 
 var addedMode = regexp.MustCompile(`(?m)^new file mode ([0-7]{6})$`)
@@ -390,16 +479,27 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	var digests map[string]string
+	if payload := getenv(EnvCheckDigests); payload != "" {
+		if !rules.SkipBaselines || refs == nil {
+			fmt.Fprintf(stderr, "qits-release: %s carries digests of references the %s check was not told\n", EnvCheckDigests, k.Name)
+			return 2
+		}
+		if digests, err = decodeDigests(payload, refs); err != nil {
+			fmt.Fprintf(stderr, "qits-release: %s holds digests it cannot read: %v\n", EnvCheckDigests, err)
+			return 2
+		}
+	}
 	stale, err := staleOutputs(wt, rules, tree, ignores)
-	var unreferenced []string
+	var unreferenced, different []string
 	if err == nil && refs != nil {
-		unreferenced, err = unreferencedBaselines(wt, k.Name, refs)
+		unreferenced, different, err = renderedBaselines(wt, k.Name, refs, digests)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "qits-release: %s is stale: %v\n", k.Label, err)
 		return 1
 	}
-	if len(stale) == 0 && len(unreferenced) == 0 {
+	if len(stale) == 0 && len(unreferenced) == 0 && len(different) == 0 {
 		fmt.Fprintf(stdout, "qits-release: %s is what the fold holds.\n", k.Label)
 		return 0
 	}
@@ -413,6 +513,12 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			"Record them with `qits release-request regenerate --kind %s`, or let the automation commit them. Missing:\n",
 			k.Label, len(unreferenced), k.Name)
 		listPaths(stderr, unreferenced)
+	}
+	if len(different) > 0 {
+		fmt.Fprintf(stderr, "qits-release: %s is stale: %d picture(s) look different from the reference the fold holds. "+
+			"Record them with `qits release-request regenerate --kind %s`, or let the automation commit them. Different:\n",
+			k.Label, len(different), k.Name)
+		listPaths(stderr, different)
 	}
 	return 1
 }
@@ -428,19 +534,19 @@ func listPaths(w io.Writer, paths []string) {
 	}
 }
 
-// unreferencedBaselines are the .baselines/<path>.ref references missing
-// from the fold for the baseline files the build rendered (qits-4053):
-// every file under the kind's baseline globs, wherever the worktree holds
-// one, that refs (the fold's references, by rendered path) does not name.
-// Presence only: a rendered file's bytes are never held to its reference,
-// since they differ by the host that rendered them.
-func unreferencedBaselines(wt, kind string, refs map[string]bool) ([]string, error) {
+// renderedBaselines holds the baseline files the build rendered (qits-4053),
+// every file under the kind's baseline globs wherever the worktree holds one,
+// to the fold's references. missing are the .baselines/<path>.ref the fold
+// lacks: refs, its references by rendered path, does not name them. different
+// are the PNGs whose reference names another content (qits-5211): the
+// reference the rendered file would get has another blob id than digests, by
+// rendered path, says. Without digests every PNG passes.
+func renderedBaselines(wt, kind string, refs map[string]bool, digests map[string]string) (missing, different []string, err error) {
 	root, err := os.OpenRoot(wt)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer root.Close()
-	var missing []string
 	seen := 0
 	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -458,13 +564,34 @@ func unreferencedBaselines(wt, kind string, refs map[string]bool) ([]string, err
 			}
 			return nil
 		}
-		if matchesBaselinePath(kind, p) && !refs[p] {
+		if !matchesBaselinePath(kind, p) {
+			return nil
+		}
+		if !refs[p] {
 			missing = append(missing, baselineRefPath(p))
+			return nil
+		}
+		want, ok := digests[p]
+		if !ok {
+			return nil
+		}
+		sum, size, err := hashBaseline(root, p, io.Discard)
+		if err != nil {
+			return err
+		}
+		ref := formatBaselineRef(sum, size)
+		id, err := blobID(strings.NewReader(ref), int64(len(ref)))
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(id, want) {
+			different = append(different, p)
 		}
 		return nil
 	})
 	sort.Strings(missing)
-	return missing, err
+	sort.Strings(different)
+	return missing, different, err
 }
 
 // staleOutputs are the paths under the kind's globs where the worktree's
