@@ -209,7 +209,17 @@ once on every request change:
    and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
    move's cost: the step must have waited a minute (what a move itself takes) plus what they took,
    and plus the longest preparation of a done worktree on this volume, which goes with it
-   (qits-4373); and the node must have room for the largest of them too. The wait is timed per step. A request moves by itself at most once in five minutes;
+   (qits-4373); and the node must have room for the largest of them too. The wait is timed per step.
+   A request whose next step cannot start because its node is in maintenance or quarantined moves
+   the same way (qits-5200), and there passed work is weighed: the move costs a minute, the
+   preparation as above, and the time the repository's passed steps took that it runs again. When
+   the window ends later than that, the request moves at once; when it ends sooner, it stays. A
+   build that took ten minutes stays through eight more minutes of maintenance and moves in a
+   window of twelve hours. An end nobody knows (a window until cleared, a quarantine) may come any
+   moment: the request moves once it waited as long as the move costs. A node that is only offline
+   moves nothing: its runner is back within seconds of a deploy of qits-system, and past
+   qits-system's grace the volume is lost and held anew (above).
+   A request moves by itself at most once in five minutes;
    a burst of waiting requests spreads over the nodes with room. A move goes only to a node that
    takes one more request (qits-4022): qits-system's `releaseMemory.requestsFree` (`GET /targets`),
    the check a new request is placed by, less the moves on their way there; a node gets no more

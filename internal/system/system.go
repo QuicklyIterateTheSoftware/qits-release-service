@@ -5,10 +5,12 @@
 package system
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -237,6 +239,10 @@ type Room struct {
 	// RequestsFree is 0 then: qits-system counts the free places of such a
 	// target too, and refuses a hold there (qits-4373).
 	Away string
+	// MaintenanceUntil is when the maintenance window that Detail names ends;
+	// nil when Detail names no end: outside a window, and in one that a
+	// person ends by hand (qits-5200).
+	MaintenanceUntil *time.Time
 	// Provisioned is how many release requests qits-system counts on it
 	// now, and RequestsAtOnce how many it runs at once (qits-4049): when
 	// that bound falls below what it holds, the requests over it that run
@@ -407,6 +413,23 @@ func reported(caps map[string]any) []string {
 // until 18:00Z"): the leases client reads no maintenance of a target.
 const maintenanceDetail = " is in maintenance "
 
+// maintenanceEnd is the window's end in detail: "until 18:00Z" on now's day in
+// UTC, "until 2026-12-25 06:00Z" on another; "until cleared" has none.
+var maintenanceEnd = regexp.MustCompile(maintenanceDetail + `until (?:(\d{4}-\d\d-\d\d) )?(\d\d:\d\d)Z`)
+
+// maintenanceUntil reads the window's end from detail, nil when it names none.
+func maintenanceUntil(detail string, now time.Time) *time.Time {
+	m := maintenanceEnd.FindStringSubmatch(detail)
+	if m == nil {
+		return nil
+	}
+	until, err := time.Parse("2006-01-02 15:04", cmp.Or(m[1], now.UTC().Format(time.DateOnly))+" "+m[2])
+	if err != nil {
+		return nil
+	}
+	return &until
+}
+
 // Room reads what each target would grant now (GET
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
 // is placed, as qits-system's allocator counts it; and how many more
@@ -420,6 +443,9 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	if imageBuild {
 		slot = leases.SlotImageBuild
 	}
+	// Before the call: an end on the day that begins during it then reads as
+	// past, never as a day too late.
+	asked := time.Now()
 	got, err := c.Leases.TargetCapacity(ctx, slot)
 	if err != nil {
 		return nil, err
@@ -459,7 +485,8 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 			m.RequestsFree = 0
 		}
 		out = append(out, Room{TargetID: id, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
-			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.Name], Away: why})
+			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.Name], Away: why,
+			MaintenanceUntil: maintenanceUntil(t.Detail, asked)})
 	}
 	return out, nil
 }
