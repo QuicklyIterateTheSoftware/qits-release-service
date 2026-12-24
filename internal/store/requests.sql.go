@@ -642,6 +642,41 @@ func (q *Queries) ListAutomationKindsOfRequest(ctx context.Context, requestID st
 	return items, nil
 }
 
+const listFoldsMergedBefore = `-- name: ListFoldsMergedBefore :many
+select p.merged_sha::text as merged_sha, (p.state_since > r.created_at)::bool as while_open
+from release_request r join release_request p on p.repo_id = r.repo_id and p.id <> r.id
+where r.id = $1 and p.state = 'FINALIZED' and p.merged_sha is not null and p.state_since < r.state_since
+order by p.state_since desc, p.number desc limit 10
+`
+
+type ListFoldsMergedBeforeRow struct {
+	MergedSha string
+	WhileOpen bool
+}
+
+// The folds main took before the request ended, the newest first (qits-5176):
+// what an old request is read against. A legacy request counts, its fold is
+// in main's history as any other.
+func (q *Queries) ListFoldsMergedBefore(ctx context.Context, id string) ([]ListFoldsMergedBeforeRow, error) {
+	rows, err := q.db.Query(ctx, listFoldsMergedBefore, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFoldsMergedBeforeRow
+	for rows.Next() {
+		var i ListFoldsMergedBeforeRow
+		if err := rows.Scan(&i.MergedSha, &i.WhileOpen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLandedFolds = `-- name: ListLandedFolds :many
 select id, request_id, started_at, finished_at, outcome, sha, parents, heads, conflict, missing_source, detail from release_request_fold
 where request_id = $1 and sha is not null and outcome in ('FOLDED', 'UNCHANGED')

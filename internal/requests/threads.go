@@ -634,9 +634,15 @@ func (s *Service) anchorBranches(ctx context.Context, r store.ReleaseRequest, sh
 // to main or the githost cannot tell.
 func (s *Service) mergeBase(ctx context.Context, repoID, tip, main string) (string, bool) {
 	log, err := s.Githost.Log(ctx, repoID, tip, main)
-	if err != nil || len(log.Commits) == 0 {
+	if err != nil {
 		return "", false
 	}
+	return leftAt(log)
+}
+
+// leftAt is the commit log's range starts from: the parent of its oldest
+// commit that is not in the range. ok is false when there is none.
+func leftAt(log githost.Log) (string, bool) {
 	in := map[string]bool{}
 	for _, c := range log.Commits {
 		in[c.Hash] = true

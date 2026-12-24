@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -61,6 +62,14 @@ const (
 	// A release that worked in its fold's worktree and prepared nothing
 	// again (qits-4251): its builds hold steps kept from the fold (qits-4253).
 	stateKept = "a finalized release request that kept the preparation of its fold"
+	// A request main has taken (qits-5176): it still answers the commits,
+	// sources and changes it merged.
+	stateMerged = "a merged release request"
+	// A branch merged into another one of the request (qits-5178): the fold
+	// names no commit for it, its source keeps its head.
+	stateContained = "a folded release request with a branch merged into another"
+	// containedBumpID is the dependency bump of that request's fold.
+	containedBumpID = "00000000-0000-4000-8000-000000000023"
 	// earlierSHA is stateRefolded's earlier fold.
 	earlierSHA        = "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1"
 	upstreamRepoID    = "00000000-0000-4000-8000-000000000004"
@@ -195,6 +204,10 @@ func (s *states) flows() map[string]func() params {
 			s.kept()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
+		stateContained: s.contained,
+		stateMerged: func() params {
+			return params{"projectId": projectID, "repoId": repoID, "requestId": s.merged()}
+		},
 	}
 }
 
@@ -297,6 +310,98 @@ func (s *states) kept() {
 	}
 }
 
+// merged is a request whose one branch, two commits ahead of main, folded,
+// was released on its fold as 2026.1208.170000 and is in main: the fold is
+// the branch's tip, and main stands on it.
+func (s *states) merged() string {
+	const version = "2026.1208.170000"
+	s.repository(shortSlug)
+	s.env.Githost.SkipContained(true)
+	s.env.Githost.PushFiles(repoID, branchA, threadFile)
+	id, sha := s.open(branchA)
+	if _, err := s.env.Deps.Requests.Githost.Merge(context.Background(), repoID, githost.Merge{Target: "refs/heads/main", Sources: []string{sha}}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.exec(`update release_request set state = $2, version = $3, updated_at = $4, state_since = $4, fold_owed_at = null where id = $1`,
+		id, requests.Finalized, version, instant(600))
+	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, release_sha, tagged_at,
+		publish_state, deploy_state, merged_sha, merged_at, application, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $5, '{}', 1, $2, $6, $7, $7, $2, $8, $9, $10, $8)`,
+		id, sha, requests.ModeReal, requests.StageFinalized, version, instant(400), requests.PhasePassed, instant(600), repoName, instant(390))
+	return id
+}
+
+// contained is a request with three branches: branchA with three commits of
+// its own, branchB with five, and branchC with one, merged into branchB
+// between its fourth and its fifth commit, so main..branchB also holds the
+// merge commit and branchC's. The request folded as the branches joined,
+// again once branchC was merged, and last took in its dependency bump: the
+// fold is the bump's commit, on top of the "Release request ..." merge.
+func (s *states) contained() params {
+	ctx, gh, rs := context.Background(), s.env.Githost, s.env.Deps.Requests
+	s.repository(shortSlug)
+	gh.SkipContained(true)
+	rs.Automations = requests.StoredAutomations{Service: rs}
+	push := func(branch, message string, files ...string) { gh.PushMessage(repoID, branch, message, files...) }
+	push(branchA, "feat(qits-12): read the opening hours from the settings", "src/hours/settings.go")
+	push(branchA, "test(qits-12): cover a day with no opening hours", "src/hours/settings_test.go")
+	push(branchA, "docs(qits-12): say where the opening hours are set", "README.md")
+	push(branchB, "feat(qits-13): add the table of bookings", "migrations/V0007__bookings.sql")
+	push(branchB, "feat(qits-13): store a booking", "src/bookings/store.go")
+	push(branchB, "feat(qits-13): refuse a booking outside the opening hours", "src/bookings/store.go", "src/bookings/rules.go")
+	push(branchB, "test(qits-13): two bookings of one table at one time", "src/bookings/store_test.go")
+	push(branchC, "fix(qits-14): read the time zone of the restaurant", "src/clock/zone.go")
+
+	var request map[string]any
+	for i, b := range []string{branchA, branchB, branchC} {
+		path := requestPath("")
+		if i > 0 {
+			path = requestPath(request["id"].(string)) + "/sources"
+		}
+		request, _ = s.call("POST", path, `{"branch":"`+b+`"}`)["request"].(map[string]any)
+	}
+	id := request["id"].(string)
+	// refolded folds the request again and answers its fold.
+	refolded := func() string {
+		s.exec(`update release_request set fold_owed_at = clock_timestamp() where id = $1`, id)
+		rs.FoldOwed(ctx)
+		r, err := store.New(s.env.Deps.DB).GetRequest(ctx, id)
+		if err != nil || r.State != requests.Folded || r.MergedSha == nil || r.FoldOwedAt != nil {
+			s.t.Fatalf("contracts: the request did not fold again: %v %+v", err, r)
+		}
+		return *r.MergedSha
+	}
+
+	if _, err := rs.Githost.Merge(ctx, repoID, githost.Merge{Target: "refs/heads/" + branchB,
+		Message: "Merge branch '" + branchC + "' into " + branchB, Sources: []string{"refs/heads/" + branchB, "refs/heads/" + branchC}}); err != nil {
+		s.t.Fatal(err)
+	}
+	push(branchB, "feat(qits-13): show a booking in the restaurant's time zone", "src/bookings/view.go")
+	merge := refolded()
+
+	r, err := store.New(s.env.Deps.DB).GetRequest(ctx, id)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	const bump = "dependency-bump"
+	branch := requests.AutomationBranch(r, bump)
+	gh.PushAt(repoID, branch, merge, "bump(qits-12, qits-13, qits-14): 1 dependencies", bumpManifest)
+	s.exec(`insert into release_automation_fold (request_id, sha, automation_only, decided_at) values ($1, $2, false, $3)`, id, merge, at)
+	s.exec(`insert into release_automation (id, request_id, sha, kind, state, trigger, result_sha, paths, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, 'FOLD', $6, $7, $8, $8)`,
+		containedBumpID, id, merge, bump, automations.Committed, gh.Head(repoID, branch), []string{bumpManifest}, at)
+	sha := refolded()
+	if sha != gh.Head(repoID, branch) {
+		s.t.Fatalf("contracts: the fold %s is not the bump's commit", sha)
+	}
+	// The sources' heads are params because params are frozen first, in key
+	// order: so every recording of this state gives a commit the same number,
+	// and a consumer can find a source's head in the list of commits.
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha,
+		"sourceShaMain": gh.Head(repoID, "main"), "sourceShaQits12": gh.Head(repoID, branchA),
+		"sourceShaQits13": gh.Head(repoID, branchB), "sourceShaQits14": gh.Head(repoID, branchC)}
+}
+
 // upstreamHeld is a folded request whose upstream request, csl-rr-1 of
 // upstreamRepoID, is building; its gates are not read yet.
 func (s *states) upstreamHeld() params {
@@ -327,6 +432,8 @@ func requestPath(id string) string {
 // first commit and a file a thread can be anchored to: with shortSlug, or
 // without one ("").
 func (s *states) repository(slug string) {
+	// The githost is every state's: merged and contained turn this on.
+	s.env.Githost.SkipContained(false)
 	s.env.Githost.AddRepository(testkit.Repo{ID: repoID, ProjectID: projectID, ProjectSlug: projectSlug, Name: repoName, ShortSlug: slug})
 	s.env.Githost.SetFile(repoID, threadFile, "package app\n\nfunc Handle() {\n\tserve()\n}\n")
 }

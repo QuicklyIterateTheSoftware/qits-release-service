@@ -226,6 +226,15 @@ select * from release_request_fold
 where request_id = $1 and sha = $2 and outcome in ('FOLDED', 'UNCHANGED')
 order by id desc limit 1;
 
+-- name: ListFoldsMergedBefore :many
+-- The folds main took before the request ended, the newest first (qits-5176):
+-- what an old request is read against. A legacy request counts, its fold is
+-- in main's history as any other.
+select p.merged_sha::text as merged_sha, (p.state_since > r.created_at)::bool as while_open
+from release_request r join release_request p on p.repo_id = r.repo_id and p.id <> r.id
+where r.id = $1 and p.state = 'FINALIZED' and p.merged_sha is not null and p.state_since < r.state_since
+order by p.state_since desc, p.number desc limit 10;
+
 -- name: ListLandedFolds :many
 -- Every fold of the request that landed on a commit, newest first (qits-3929).
 select * from release_request_fold

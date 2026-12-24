@@ -905,13 +905,21 @@ roles 403, and the idp out of reach 503.
 
 Where the served APIs differ from Java:
 
-- **The fold's base.** `commits`, `changes` and the diffs read the fold against a base. Java takes
-  the merge base with the newest earlier release, or the empty tree. This service has no releases
-  yet (qits-3379), so the base is main as the fold took it: main's commit on the fold, or main's
-  head where another source contains main. `baseTag` is null. One function,
-  `baseOf` in `internal/requests/changes.go`, decides it; qits-3379 changes it.
+- **The fold's base.** `commits`, `changes` and the diffs read the fold against a base: main as the
+  fold took it, that is main's commit on the fold. Where another source contains main the fold names
+  none; an open request is then read against main's head now, and one that ended against the head the
+  fold found, kept on the request's main source (`release_request_source.head_sha`): main now may hold
+  the fold itself, and a merged request keeps answering what it merged (qits-5176). A request that
+  kept no such head, a legacy row (`V0049`) or one from before qits-3381, is read as Java read it,
+  against the release before it: the newest fold main took before the request ended, or the release
+  commit on it. With no release before it the base is the empty tree: `changes` lists the whole tree
+  and `commits` says it cannot tell. `baseTag` is null. One function, `baseOf` in
+  `internal/requests/changes.go`, decides it, for the approval requirements and the threads' anchors
+  too.
 - `commits`: `sources` are the fold's sources with the commit the fold took for each, not each
-  ref's head now. A fold parent is `SOURCE` or `UNMATCHED`: every fold is rebuilt from the
+  ref's head now. A source another one contains has no `tipSha`: the fold took no commit for it. The
+  request's own `sources[].headSha` names the head the last fold found on every source, a contained
+  one too (qits-5178). A fold parent is `SOURCE` or `UNMATCHED`: every fold is rebuilt from the
   sources, so there is no `PREVIOUS_FOLD`. Past the githost's cap (1000) `detail` says the list is
   cut.
 - `changes` also carries `total`, and the diffs `truncated`, as the githost answers them.
@@ -1139,7 +1147,9 @@ from `internal/contracts`:
     request (its override) and the same request with its gates read (its upstream gate PENDING,
     the upstream's qualified id its one check), a request waiting for a
     person's approval, one with a review thread and one with that thread resolved (opened again),
-    one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), and an unknown request id (the 404 of every request
+    one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
+    request that still answers its commits and changes (qits-5176), a folded request with a branch
+    merged into another one and an automation's commit as its fold (qits-5178), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

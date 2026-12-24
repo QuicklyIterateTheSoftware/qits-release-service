@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,9 @@ import (
 const (
 	notFolded = "Nothing has been folded yet"
 	foldGone  = "The fold is no longer in the repository's history"
+	// noReleaseBefore is this service's own: an old request whose fold's
+	// main was not kept, and no release to read it against.
+	noReleaseBefore = "No release came before this one, and main's commit was not kept: its own commits cannot be told apart"
 )
 
 // Commits is what the request's fold holds: the Java
@@ -63,31 +67,95 @@ type SubmoduleChanges = apigen.SubmoduleChangesDto
 
 // Base is the commit a fold is read against.
 type Base struct {
-	// SHA is a commit.
+	// SHA is a commit, or githost.EmptyTree.
 	SHA string
-	// Tag is the release SHA stands for; nil while the service has no
-	// releases.
+	// Tag is the release SHA stands for; nil: the base is main's commit.
 	Tag *string
 }
 
 // baseOf is the base of a fold: what its commits and changes are read
-// against. Java reads a fold against its merge base with the newest
-// earlier release, or the empty tree when there is none. This service has
-// no releases yet (feature qits-3379), so the base is main as the fold took
-// it: main's commit on the fold. Where the fold names none for main
-// (another source contains it), it is main's head now. qits-3379 changes
-// this one function to read the newest earlier release.
+// against. It is main as the fold took it: main's commit on the fold. Where
+// the fold names none for main (another source contains it), an open request
+// is read against main's head now, and one that ended against main as the
+// fold found it (baseAtEnd): main now may hold the fold itself (qits-5176).
 func (s *Service) baseOf(ctx context.Context, r store.ReleaseRequest, heads []head) (Base, error) {
 	for _, h := range heads {
 		if h.Branch == r.MainBranch && h.SHA != nil {
 			return Base{SHA: *h.SHA}, nil
 		}
 	}
+	if slices.Contains(EndedStates, r.State) {
+		return s.baseAtEnd(ctx, r)
+	}
 	b, err := s.Githost.Branch(ctx, r.RepoID, r.MainBranch)
 	if errors.Is(err, githost.ErrNotFound) {
 		return Base{}, githost.ErrNoSuchRev
 	}
 	return Base{SHA: b.SHA}, err
+}
+
+// releaseSubject starts the message of a release's own commit.
+const releaseSubject = "release("
+
+// baseAtEnd is the base of an ended request's fold that names no commit for
+// main. The request's main source keeps the head the fold found there
+// (SetSourceHead), and a release is only cut while main still stands on it
+// (bound). A request without one, a legacy row (V0049) or one from before
+// qits-3381, is read as Java read it, against the release before it: the
+// newest fold main took before the request ended, or the release commit on
+// it. A release that already holds this fold is passed over when it went
+// out while the request was open: it shipped the same sources. Otherwise
+// the fold added nothing, and is its own base. With no release before, the
+// base is the empty tree.
+func (s *Service) baseAtEnd(ctx context.Context, r store.ReleaseRequest) (Base, error) {
+	q := s.queries()
+	main, err := q.GetSource(ctx, store.GetSourceParams{RequestID: r.ID, Branch: r.MainBranch})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Base{}, err
+	}
+	if main.HeadSha != nil {
+		return Base{SHA: *main.HeadSha}, nil
+	}
+	earlier, err := q.ListFoldsMergedBefore(ctx, r.ID)
+	if err != nil {
+		return Base{}, err
+	}
+	for _, e := range earlier {
+		log, err := s.Githost.Log(ctx, r.RepoID, *r.MergedSha, e.MergedSha)
+		if err != nil {
+			return Base{}, err
+		}
+		if len(log.Commits) == 0 {
+			if e.WhileOpen && r.State != Finalized {
+				continue
+			}
+			return Base{SHA: *r.MergedSha}, nil
+		}
+		return Base{SHA: releaseOn(log, e.MergedSha)}, nil
+	}
+	return Base{SHA: githost.EmptyTree}, nil
+}
+
+// releaseOn is the commit of a release that log, released..tip, starts from:
+// the release commit on the fold released, or that fold where the release
+// wrote none. Where tip does not descend from released, it is where tip
+// left the history they share, so a tree read against it shows tip's
+// changes alone.
+func releaseOn(log githost.Log, released string) string {
+	descends := log.Truncated
+	for _, c := range log.Commits {
+		if !slices.Contains(c.Parents, released) {
+			continue
+		}
+		if len(c.Parents) == 1 && strings.HasPrefix(c.Message, releaseSubject) {
+			return c.Hash
+		}
+		descends = true
+	}
+	if at, ok := leftAt(log); ok && !descends {
+		return at
+	}
+	return released
 }
 
 // fold is a request and the fold it reads.
@@ -109,12 +177,35 @@ func (s *Service) foldOf(ctx context.Context, repoID, ref string) (fold, error) 
 		return fold{r: r}, err
 	}
 	landed, err := q.LandedFold(ctx, store.LandedFoldParams{RequestID: r.ID, Sha: r.MergedSha})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A legacy request (V0049) has no fold rows: its sources, by name.
+		heads, err := s.sourceHeads(ctx, r)
+		return fold{r: r, heads: heads}, err
+	}
+	if err != nil {
 		return fold{}, err
 	}
 	var heads []head
 	_ = json.Unmarshal(landed.Heads, &heads)
 	return fold{r: r, heads: heads}, nil
+}
+
+// sourceHeads are the request's sources with the commit each last brought,
+// where one is known; main first.
+func (s *Service) sourceHeads(ctx context.Context, r store.ReleaseRequest) ([]head, error) {
+	sources, err := s.queries().ListSources(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	heads := make([]head, 0, len(sources))
+	for _, b := range branchesOf(sources, r.MainBranch) {
+		for _, src := range sources {
+			if src.Branch == b {
+				heads = append(heads, head{Branch: b, SHA: src.HeadSha})
+			}
+		}
+	}
+	return heads, nil
 }
 
 // failed maps a githost read that failed: a missing repository is 404, a
@@ -145,6 +236,12 @@ func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, e
 		return out, nil
 	}
 	base, err := s.baseOf(ctx, f.r, f.heads)
+	if err == nil && base.SHA == githost.EmptyTree {
+		// The githost lists commits against a commit only.
+		out.Sources = sourcesOf(f.heads)
+		out.Detail = ptr(noReleaseBefore)
+		return out, nil
+	}
 	var log githost.Log
 	if err == nil {
 		log, err = s.Githost.Log(ctx, f.r.RepoID, f.sha(), base.SHA)
@@ -162,9 +259,9 @@ func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, e
 		n := strconv.Itoa(len(log.Commits))
 		out.Detail = ptr("The fold brings more than " + n + " commits; the newest " + n + " are listed")
 	}
+	out.Sources = sourcesOf(f.heads)
 	tips := map[string]bool{}
 	for _, h := range f.heads {
-		out.Sources = append(out.Sources, FoldSource{Name: h.Branch, Kind: "BRANCH", Ref: "refs/heads/" + h.Branch, TipSha: h.SHA})
 		if h.SHA != nil {
 			tips[*h.SHA] = true
 		}
@@ -180,6 +277,15 @@ func (s *Service) CommitsOf(ctx context.Context, repoID, ref string) (Commits, e
 		}
 	}
 	return out, nil
+}
+
+// sourcesOf are the fold's sources as the API names them.
+func sourcesOf(heads []head) []FoldSource {
+	out := make([]FoldSource, 0, len(heads))
+	for _, h := range heads {
+		out = append(out, FoldSource{Name: h.Branch, Kind: "BRANCH", Ref: "refs/heads/" + h.Branch, TipSha: h.SHA})
+	}
+	return out
 }
 
 // parentOf names a fold commit's parent after the first source on it.

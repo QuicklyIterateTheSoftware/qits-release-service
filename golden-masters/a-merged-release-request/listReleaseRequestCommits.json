@@ -1,0 +1,51 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "commits": [
+    {
+      "hash": "0000000000000000000000000000000000000001",
+      "shortHash": "a5d6d08",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "a commit on ticket/qits-12",
+      "files": [
+        "ticket-qits-12.txt"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000002"
+      ],
+      "fold": false
+    },
+    {
+      "hash": "0000000000000000000000000000000000000002",
+      "shortHash": "085cc0e",
+      "author": "qits test",
+      "email": "test@qits.test",
+      "date": "2026-01-01T00:00:00Z",
+      "message": "a commit on ticket/qits-12",
+      "files": [
+        "src/app.go"
+      ],
+      "parents": [
+        "0000000000000000000000000000000000000003"
+      ],
+      "fold": false
+    }
+  ],
+  "detail": null,
+  "foldParents": [],
+  "sources": [
+    {
+      "name": "main",
+      "kind": "BRANCH",
+      "ref": "refs/heads/main",
+      "tipSha": null
+    },
+    {
+      "name": "ticket/qits-12",
+      "kind": "BRANCH",
+      "ref": "refs/heads/ticket/qits-12",
+      "tipSha": "0000000000000000000000000000000000000001"
+    }
+  ]
+}

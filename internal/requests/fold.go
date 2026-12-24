@@ -135,13 +135,19 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	// stopping would only leave the fold owed, to be made the same way a
 	// round later; it is retried at once instead, against the head it read
 	// anew, so the expected sha stays an honest claim of what is replaced.
-	// Record main's head before folding: when a feature branch is a fast-forward
-	// of main, the githost skips main in res.Skipped and omits it from res.Parents,
-	// leaving main's head_sha NULL on a request's first fold — which then fails
-	// bound()'s "main moved" check at release time (qits-3381).
-	var mainBefore string
-	if mh, err := s.Githost.Branch(ctx, r.RepoID, r.MainBranch); err == nil {
-		mainBefore = mh.SHA
+	// Each branch's head is read before folding: the githost leaves out a
+	// source another one contains (res.Skipped, and not in res.Parents), so
+	// the fold names no commit for it. That is main under a branch that
+	// starts at its head, whose null head fails bound()'s "main moved" check
+	// at release time (qits-3381), and a branch merged into another one of
+	// the request (qits-5178). Read before, never after: a push meanwhile
+	// owes another fold, and a head this fold did not take would let
+	// deleteConsumedSources delete a commit nobody released.
+	before := make(map[string]string, len(branches))
+	for _, b := range branches {
+		if head, err := s.Githost.Branch(ctx, r.RepoID, b); err == nil {
+			before[b] = head.SHA
+		}
 	}
 	res, mergeErr := s.mergeAt(ctx, r.RepoID, r.FoldBranch, m)
 	finished := now()
@@ -205,23 +211,20 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if stale || retry {
 			return nil
 		}
-		mainRecorded := false
+		landedNow := mergeErr == nil && res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource
 		for _, h := range heads {
-			if h.SHA != nil && slices.Contains(branches, h.Branch) {
-				if h.Branch == r.MainBranch {
-					mainRecorded = true
-				}
-				if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: h.Branch, HeadSha: h.SHA}); err != nil {
-					return err
-				}
+			sha := h.SHA
+			if at, read := before[h.Branch]; sha == nil && landedNow && read {
+				sha = &at
 			}
-		}
-		if !mainRecorded && mainBefore != "" && mergeErr == nil && res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource {
-			if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: r.MainBranch, HeadSha: ptr(mainBefore)}); err != nil {
+			if sha == nil || !slices.Contains(branches, h.Branch) {
+				continue
+			}
+			if err := q.SetSourceHead(ctx, store.SetSourceHeadParams{RequestID: id, Branch: h.Branch, HeadSha: sha}); err != nil {
 				return err
 			}
 		}
-		if res.SHA != "" && res.Outcome != githost.Conflicted && res.Outcome != githost.MissingSource {
+		if landedNow {
 			for _, a := range autos {
 				if err := q.SetAutomationFolded(ctx, store.SetAutomationFoldedParams{ID: a.ID, FoldedSha: ptr(res.SHA), UpdatedAt: finished}); err != nil {
 					return err
