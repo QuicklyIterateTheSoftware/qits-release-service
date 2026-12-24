@@ -184,9 +184,9 @@ func TestRequirements(t *testing.T) {
 	q := store.New(testkit.Database(t))
 	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
 	for _, r := range []store.InsertRequirementParams{
-		{RequestID: "1", Sha: "s1", RequirementID: "b", Position: 0, Reason: "owner", Admits: []string{"person"}, Detail: []string{}},
+		{RequestID: "1", Sha: "s1", RequirementID: "b", Position: 0, Reason: "owner", Admits: []string{"person"}, Detail: []string{}, Items: []string{}},
 		{RequestID: "1", Sha: "s1", RequirementID: "a", Position: 1, Reason: "two", Admits: []string{"person", "agent"},
-			ExcludesAuthors: true, Detail: []string{"d"}},
+			ExcludesAuthors: true, Detail: []string{"d"}, Items: []string{"d", "e"}},
 		{RequestID: "1", Sha: "s1", RequirementID: "b", Position: 5, Reason: "again", Admits: []string{}, Detail: []string{}},
 		{RequestID: "1", Sha: "s2", RequirementID: "c", Position: 0, Reason: "other", Admits: []string{}, Detail: []string{}},
 	} {
@@ -199,18 +199,34 @@ func TestRequirements(t *testing.T) {
 		!rows[1].ExcludesAuthors || !slices.Equal(rows[1].Admits, []string{"person", "agent"}) || !slices.Equal(rows[1].Detail, []string{"d"}) {
 		t.Fatalf("%v %+v", err, rows)
 	}
-	if read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: "1", Sha: "s3"}); err != nil || read {
-		t.Fatalf("%v %v", err, read)
+	// Items are the whole list, empty where there is nothing to list and null
+	// where they are not known.
+	other, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: "1", Sha: "s2"})
+	if err != nil || rows[0].Items == nil || len(rows[0].Items) != 0 || !slices.Equal(rows[1].Items, []string{"d", "e"}) || other[0].Items != nil {
+		t.Fatalf("%v %+v %+v", err, rows, other)
 	}
-	for range 2 {
-		if err := q.MarkRequirementsRead(ctx, store.MarkRequirementsReadParams{RequestID: "1", Sha: "s3", ReadAt: at(1)}); err != nil {
+	if err := q.DeleteRequirements(ctx, store.DeleteRequirementsParams{RequestID: "1", Sha: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: "1", Sha: "s1"})
+	if other, _ = q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: "1", Sha: "s2"}); len(rows) != 0 || len(other) != 1 {
+		t.Fatalf("deleted one fold's: %+v, left %+v", rows, other)
+	}
+	reading := store.GetRequirementsReadingParams{RequestID: "1", Sha: "s3"}
+	if _, err := q.GetRequirementsReading(ctx, reading); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal(err)
+	}
+	// A reading made again keeps the newest base.
+	for i, base := range []*string{nil, ptr("m1"), ptr("m2")} {
+		if err := q.MarkRequirementsRead(ctx, store.MarkRequirementsReadParams{RequestID: "1", Sha: "s3", ReadAt: at(i), Base: base}); err != nil {
 			t.Fatal(err)
 		}
+		got, err := q.GetRequirementsReading(ctx, reading)
+		if err != nil || (got.Base == nil) != (base == nil) || base != nil && *got.Base != *base || !got.ReadAt.Equal(at(i)) {
+			t.Fatalf("%v %+v", err, got)
+		}
 	}
-	if read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: "1", Sha: "s3"}); err != nil || !read {
-		t.Fatalf("%v %v", err, read)
-	}
-	if read, _ := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: "1", Sha: "s1"}); read {
+	if _, err := q.GetRequirementsReading(ctx, store.GetRequirementsReadingParams{RequestID: "1", Sha: "s1"}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("another fold reads as read")
 	}
 }
@@ -226,7 +242,7 @@ func TestApprovals(t *testing.T) {
 		{ID: "a2", RequestID: "1", MergedSha: "s1", Decision: "APPROVED", Actor: "r", Roles: []string{"agent"}, DecidedAt: at(2)},
 		{ID: "b1", RequestID: "1", MergedSha: "s1", Decision: "APPROVED", Actor: "s", Roles: []string{}, DecidedAt: at(2)},
 		{ID: "x", RequestID: "2", MergedSha: "s1", Decision: "APPROVED", Actor: "p", Roles: []string{}, DecidedAt: at(9), Kind: "REQUEST"},
-		{ID: "c1", RequestID: "1", MergedSha: "s0", Decision: "APPROVED", Actor: "t", Roles: []string{}, DecidedAt: at(0), Kind: "REQUEST"},
+		{ID: "c1", RequestID: "1", MergedSha: "s0", Decision: "APPROVED", Actor: "t", Roles: []string{}, DecidedAt: at(0), Kind: "REQUEST", Given: []byte(`{"base": "m"}`)},
 		{ID: "c2", RequestID: "1", MergedSha: "s9", Decision: "APPROVED", Actor: "u", Roles: []string{}, DecidedAt: at(4), Kind: "SHA"},
 	} {
 		if a.Kind == "" {
@@ -254,31 +270,10 @@ func TestApprovals(t *testing.T) {
 	// At s1: its own decisions and the REQUEST decision of another fold
 	// (c1), never another fold's SHA decision (a3, c2) nor another
 	// request's (x).
-	// Each comes with the content of its own fold's config-directory
-	// requirement, if it has one (qits-5125): never another requirement's,
-	// another fold's or another request's.
-	for _, r := range []store.InsertRequirementParams{
-		{RequestID: "1", Sha: "s0", RequirementID: "config-directory", Content: ptr("c-s0")},
-		{RequestID: "1", Sha: "s0", RequirementID: "manual-review", Content: ptr("other")},
-		{RequestID: "1", Sha: "s2", RequirementID: "config-directory", Content: ptr("c-s2")},
-		{RequestID: "2", Sha: "s1", RequirementID: "config-directory", Content: ptr("c-2")},
-	} {
-		r.Admits, r.Detail = []string{}, []string{}
-		if err := q.InsertRequirement(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	standing, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
-	fold := []store.ReleaseApproval{}
-	for i, r := range standing {
-		fold = append(fold, r.ReleaseApproval)
-		if (r.ConfigContent != nil) != (i == 0) || i == 0 && *r.ConfigContent != "c-s0" {
-			t.Fatalf("%s has the content %v", r.ReleaseApproval.ID, r.ConfigContent)
-		}
-	}
+	fold, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
 	if err != nil || !slices.Equal(approvalIDs(fold), []string{"c1", "a1", "a2", "b1"}) || !slices.Equal(fold[2].Roles, []string{"agent"}) ||
-		fold[0].Kind != "REQUEST" || fold[1].Kind != "SHA" {
-		t.Fatalf("%v %v", err, approvalIDs(fold))
+		fold[0].Kind != "REQUEST" || fold[1].Kind != "SHA" || string(fold[0].Given) != `{"base": "m"}` || fold[1].Given != nil {
+		t.Fatalf("%v %+v", err, fold)
 	}
 	// The kind is one of two.
 	if err := q.InsertApproval(ctx, store.InsertApprovalParams{ID: "k", RequestID: "1", MergedSha: "s1", Decision: "APPROVED",
@@ -326,6 +321,16 @@ func TestNotices(t *testing.T) {
 	if at2, err := q.ListNoticesAt(ctx, store.ListNoticesAtParams{RequestID: "1", Sha: "s2"}); err != nil || !slices.Equal(at2, []string{"c"}) {
 		t.Fatalf("%v %v", err, at2)
 	}
+	// Only the named requirements of that fold announced in one of the states
+	// are forgotten, each whole.
+	if err := q.ForgetNotices(ctx, store.ForgetNoticesParams{RequestID: "1", Sha: "s1", RequirementIds: []string{"a", "b"},
+		States: []string{"SATISFIED", "VOID"}}); err != nil {
+		t.Fatal(err)
+	}
+	if at1, err = q.ListNoticesAt(ctx, store.ListNoticesAtParams{RequestID: "1", Sha: "s1"}); err != nil || !slices.Equal(at1, []string{"a", "v"}) {
+		t.Fatalf("%v %v", err, at1)
+	}
+	notice("1", "s1", "b", "OPEN")
 }
 
 // An override is one per pair; writing it again overwrites it.
@@ -427,9 +432,14 @@ func TestGateQueriesWithoutADatabase(t *testing.T) {
 		"MarkRequirementsRead": func() error {
 			return q.MarkRequirementsRead(gone, store.MarkRequirementsReadParams{})
 		},
-		"RequirementsRead": func() error { _, err := q.RequirementsRead(gone, store.RequirementsReadParams{}); return err },
-		"InsertApproval":   func() error { return q.InsertApproval(gone, store.InsertApprovalParams{}) },
-		"ListApprovals":    func() error { _, err := q.ListApprovals(gone, "1"); return err },
+		"DeleteRequirements": func() error { return q.DeleteRequirements(gone, store.DeleteRequirementsParams{}) },
+		"GetRequirementsReading": func() error {
+			_, err := q.GetRequirementsReading(gone, store.GetRequirementsReadingParams{})
+			return err
+		},
+		"ForgetNotices":  func() error { return q.ForgetNotices(gone, store.ForgetNoticesParams{}) },
+		"InsertApproval": func() error { return q.InsertApproval(gone, store.InsertApprovalParams{}) },
+		"ListApprovals":  func() error { _, err := q.ListApprovals(gone, "1"); return err },
 		"ListApprovalsStanding": func() error {
 			_, err := q.ListApprovalsStanding(gone, store.ListApprovalsStandingParams{})
 			return err

@@ -49,17 +49,19 @@ func approveRequest(t *testing.T, s *requests.Service, v requests.View) requests
 	return v
 }
 
-// asksAgain proves v waits for config-directory alone, in the view, the
-// gate and the events the desk is told by, and that a new approval is taken.
-func asksAgain(t *testing.T, env *testkit.Env, s *requests.Service, v requests.View) requests.View {
+// asksAgain proves v waits for config-directory alone, and for the others
+// named, in the view, the gate and the events the desk is told by, and that a
+// new approval is taken.
+func asksAgain(t *testing.T, env *testkit.Env, s *requests.Service, v requests.View, others ...string) requests.View {
 	t.Helper()
+	open := append(others, "config-directory")
 	if v.State != requests.Folded || *v.ApprovalState != requests.ApprovalWaiting ||
 		gateOf(v, requests.KindApproval).State != requests.GatePending || !strings.Contains(text(v.Detail), "config-directory") {
 		t.Fatalf("the earlier approval covers the change: %s %s %q", v.State, *v.ApprovalState, text(v.Detail))
 	}
 	want := []string{}
 	for _, r := range v.ApprovalRequirements {
-		if r.Satisfied != (r.ID != "config-directory") {
+		if r.Satisfied == slices.Contains(open, r.ID) {
 			t.Fatalf("%s satisfied: %v", r.ID, r.Satisfied)
 		}
 		if r.Satisfied {
@@ -165,9 +167,9 @@ func TestTheSameConfigChangesKeepTheRequestApproval(t *testing.T) {
 	}
 }
 
-// Criterion 3: every other requirement carries as before, though what made
-// it changed again.
-func TestOtherRequirementsCarryWhateverChanged(t *testing.T) {
+// Criterion 3: every other requirement carries while it holds the same paths,
+// though what is in them changed again (qits-5220 asks for a new path).
+func TestOtherRequirementsCarryWhileTheirPathsAreApproved(t *testing.T) {
 	env, s, gh, v := requestApproved(t, func(gh *testkit.Githost) {
 		gh.PushContent(repo, configBranch, "golden-masters/index.json", "one")
 	})
@@ -188,7 +190,8 @@ func TestOtherRequirementsCarryWhateverChanged(t *testing.T) {
 }
 
 // A comparison that cannot be made asks again: a list of changes cut off at
-// the approved fold, at the new one, or at both.
+// the approved fold, at the new one, or at both. A cut-off list needs the
+// contract approval too, and it holds no better.
 func TestACutOffListAsksAgain(t *testing.T) {
 	cutOff := func(gh *testkit.Githost, on bool) {
 		if !on {
@@ -208,7 +211,11 @@ func TestACutOffListAsksAgain(t *testing.T) {
 				cutOff(gh, c.approved)
 			})
 			cutOff(gh, c.now)
-			asksAgain(t, env, s, green(t, s, refold(t, s, gh, v, "main")))
+			var others []string
+			if c.now {
+				others = []string{"contract:qits-ci-service"}
+			}
+			asksAgain(t, env, s, green(t, s, refold(t, s, gh, v, "main")), others...)
 		})
 	}
 }
@@ -232,15 +239,36 @@ func TestAnUnreadableFoldWaits(t *testing.T) {
 	asksAgain(t, env, s, evaluate(t, s, got))
 }
 
-// An approval recorded before the content was stored (V0058) holds at its
-// own fold and is asked for again at the next one.
-func TestAnApprovalFromBeforeTheContentWasStored(t *testing.T) {
-	env, s, gh, v := requestApproved(t, func(gh *testkit.Githost) { gh.PushContent(repo, configBranch, releaseYml, "one") })
-	if _, err := s.DB.Exec(ctx, "update release_approval_requirement set content = null"); err != nil {
+// An approval recorded before what it was given on was stored (V0060) holds at
+// its own fold and is asked for again at the next one. A request that is past
+// its approval keeps showing it.
+func TestAnApprovalWithoutACopyOfWhatItWasGivenOn(t *testing.T) {
+	_, s, gh, v := requestApproved(t, func(gh *testkit.Githost) { gh.PushContent(repo, configBranch, releaseYml, "one") })
+	if _, err := s.DB.Exec(ctx, "update release_approval set given = null"); err != nil {
 		t.Fatal(err)
 	}
 	if v = evaluate(t, s, v); v.State != requests.Ready {
 		t.Fatalf("%s %q", v.State, text(v.Detail))
 	}
-	asksAgain(t, env, s, green(t, s, refold(t, s, gh, v, "main")))
+	v = green(t, s, refold(t, s, gh, v, "main"))
+	for _, state := range []string{requests.Released, requests.Finalized} {
+		if _, err := s.DB.Exec(ctx, "update release_request set state = $1", state); err != nil {
+			t.Fatal(err)
+		}
+		if past := get(t, s, v.ID); *past.ApprovalState != requests.ApprovalApproved {
+			t.Fatalf("a %s request reads %s", state, *past.ApprovalState)
+		}
+	}
+	if _, err := s.DB.Exec(ctx, "update release_request set state = $1", v.State); err != nil {
+		t.Fatal(err)
+	}
+	if v.State != requests.Folded || *v.ApprovalState != requests.ApprovalWaiting {
+		t.Fatalf("%s %s", v.State, *v.ApprovalState)
+	}
+	for _, r := range v.ApprovalRequirements {
+		if r.Satisfied {
+			t.Fatalf("%s is satisfied by %+v", r.ID, r.SatisfiedBy)
+		}
+	}
+	approveRequest(t, s, v)
 }

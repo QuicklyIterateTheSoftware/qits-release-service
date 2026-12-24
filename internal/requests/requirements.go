@@ -23,9 +23,11 @@ type Requirement struct {
 	ExcludesAuthors bool     `json:"excludesAuthors"`
 	// Detail names what made it: the paths, as Java's detail list.
 	Detail []string `json:"detail"`
-	// Content is the hash of the changes that made it, for config-directory
-	// alone; nil when they could not be read whole (qits-5125).
-	Content *string `json:"-"`
+	// Items are the whole of what made it, which Detail may cut short: the
+	// paths, for config-directory each with the hash of its change (configItems).
+	// Empty where nothing but the requirement itself is approved, nil where
+	// the list of changes was cut off (qits-5220).
+	Items []string `json:"-"`
 	// Position orders the requirements, as Java's source order.
 	Position int `json:"-"`
 }
@@ -49,31 +51,57 @@ const configDir = ".config/qits/"
 // consumers in other projects build their pacts from it.
 const goldenMastersDir = "golden-masters/"
 
-// requirementsOf answers the approval requirements of r's fold at sha,
-// reading them once per fold. A githost that cannot be read is
-// ErrGithost: the fold waits, and nothing may be decided on it yet.
-func (s *Service) requirementsOf(ctx context.Context, r store.ReleaseRequest, sha string) ([]Requirement, error) {
-	q := s.queries()
-	read, err := q.RequirementsRead(ctx, store.RequirementsReadParams{RequestID: r.ID, Sha: sha})
+// refreshRequirements makes the stored requirements of r's fold at sha the
+// ones it needs now: it reads them when they were never read, and again when
+// the fold's base is another commit than the one they were read against. A
+// fold keeps its commit when main reaches one it holds already, such as an
+// earlier release that finalized (qits-5220). A request that owes a fold keeps
+// what is stored, as its base is about to change with the fold. A githost that
+// cannot be read is ErrGithost: the fold waits, and nothing may be decided on
+// it yet.
+//
+// It answers no requirements: a decision is judged by the ones readingAt finds
+// under the repository's lock, which replaceReading takes too.
+func (s *Service) refreshRequirements(ctx context.Context, r store.ReleaseRequest, sha string) error {
+	stored, err := readingAt(ctx, s.queries(), r.ID, sha)
+	if err != nil || stored != nil && r.FoldOwedAt != nil {
+		return err
+	}
+	heads, err := s.headsOf(ctx, r.ID, sha)
+	if err != nil {
+		return err
+	}
+	base, err := s.baseOf(ctx, r, heads)
+	if err != nil {
+		return fmt.Errorf("%w: the base of %s: %v", ErrGithost, short(sha), err)
+	}
+	if stored != nil && stored.base == base.SHA {
+		return nil
+	}
+	reqs, err := s.readRequirements(ctx, r, sha, base.SHA)
+	if err != nil {
+		return err
+	}
+	return s.replaceReading(ctx, r, stored, reading{sha: sha, base: base.SHA, reqs: reqs})
+}
+
+// readingAt is the stored reading of the request's fold at sha; nil when its
+// requirements are not read yet.
+func readingAt(ctx context.Context, q *store.Queries, id, sha string) (*reading, error) {
+	row, err := q.GetRequirementsReading(ctx, store.GetRequirementsReadingParams{RequestID: id, Sha: sha})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !read {
-		reqs, err := s.readRequirements(ctx, r, sha)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.storeRequirements(ctx, r.ID, sha, reqs); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: r.ID, Sha: sha})
+	rows, err := q.ListRequirements(ctx, store.ListRequirementsParams{RequestID: id, Sha: sha})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Requirement, 0, len(rows))
+	out := &reading{sha: sha, base: text(row.Base), reqs: make([]Requirement, 0, len(rows))}
 	for _, row := range rows {
-		out = append(out, requirementOf(row))
+		out.reqs = append(out.reqs, requirementOf(row))
 	}
 	return out, nil
 }
@@ -81,34 +109,102 @@ func (s *Service) requirementsOf(ctx context.Context, r store.ReleaseRequest, sh
 // requirementOf is a stored requirement.
 func requirementOf(row store.ReleaseApprovalRequirement) Requirement {
 	return Requirement{ID: row.RequirementID, Reason: row.Reason, Admits: row.Admits, ExcludesAuthors: row.ExcludesAuthors,
-		Detail: row.Detail, Content: row.Content, Position: int(row.Position)}
+		Detail: row.Detail, Items: row.Items, Position: int(row.Position)}
 }
 
-func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []Requirement) error {
-	tx, err := s.DB.Begin(ctx)
+// replaceReading stores now in the place of was, the reading it was made
+// after; nil when there was none. It leaves the stored one alone when that is
+// another by now, or the request moved on or owes a fold: the next pass
+// compares again. What the desk was told of the fold is corrected with it.
+func (s *Service) replaceReading(ctx context.Context, r store.ReleaseRequest, was *reading, now reading) error {
+	var box outbox
+	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		stored, err := readingAt(ctx, q, r.ID, now.sha)
+		if err != nil {
+			return err
+		}
+		switch {
+		case text(cur.MergedSha) != now.sha,
+			(stored == nil) != (was == nil),
+			stored != nil && (stored.base != was.base || cur.FoldOwedAt != nil):
+			return nil
+		}
+		if err := storeReading(ctx, q, r.ID, now); err != nil || stored == nil {
+			return err
+		}
+		return s.correctNotices(ctx, q, cur, now, &box)
+	})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	q := store.Open(tx)
-	for _, r := range reqs {
-		if err := q.InsertRequirement(ctx, store.InsertRequirementParams{RequestID: id, Sha: sha, RequirementID: r.ID,
+	box.send(ctx)
+	return nil
+}
+
+// storeReading replaces the rows of a fold's reading.
+func storeReading(ctx context.Context, q *store.Queries, id string, at reading) error {
+	if err := q.DeleteRequirements(ctx, store.DeleteRequirementsParams{RequestID: id, Sha: at.sha}); err != nil {
+		return err
+	}
+	for _, r := range at.reqs {
+		if err := q.InsertRequirement(ctx, store.InsertRequirementParams{RequestID: id, Sha: at.sha, RequirementID: r.ID,
 			Position: int32(r.Position), Reason: r.Reason, Admits: r.Admits, ExcludesAuthors: r.ExcludesAuthors,
-			Detail: nonNil(r.Detail), Content: r.Content}); err != nil {
+			Detail: nonNil(r.Detail), Items: r.Items}); err != nil {
 			return err
 		}
 	}
-	if err := q.MarkRequirementsRead(ctx, store.MarkRequirementsReadParams{RequestID: id, Sha: sha, ReadAt: now()}); err != nil {
+	return q.MarkRequirementsRead(ctx, store.MarkRequirementsReadParams{RequestID: id, Sha: at.sha, ReadAt: now(), Base: &at.base})
+}
+
+// correctNotices makes what was announced of r's fold true of the reading that
+// replaced another there. A requirement that is gone goes out as VOID. One that
+// needs an approval anew, or that is back, forgets its notices, so the next
+// evaluation announces it again.
+func (s *Service) correctNotices(ctx context.Context, q *store.Queries, r store.ReleaseRequest, now reading, box *outbox) error {
+	announced, err := q.ListNoticesAt(ctx, store.ListNoticesAtParams{RequestID: r.ID, Sha: now.sha})
+	if err != nil || len(announced) == 0 {
 		return err
 	}
-	return tx.Commit(ctx)
+	decisions, err := s.decisionsAt(ctx, q, r, now.sha)
+	if err != nil {
+		return err
+	}
+	authors, err := authorsOf(ctx, q, r)
+	if err != nil {
+		return err
+	}
+	var needed, open []string
+	for _, req := range now.reqs {
+		needed = append(needed, req.ID)
+	}
+	for _, req := range standingOf(now, decisions, authors).openReqs() {
+		open = append(open, req.ID)
+	}
+	for _, id := range announced {
+		if slices.Contains(needed, id) {
+			continue
+		}
+		gone := Requirement{ID: id, Reason: "main moved on, and the fold does not need it any more", Admits: []string{}}
+		if err := s.announceRequirement(ctx, q, r, now.sha, gone, noticeVoid, nil, box); err != nil {
+			return err
+		}
+	}
+	if err := q.ForgetNotices(ctx, store.ForgetNoticesParams{RequestID: r.ID, Sha: now.sha, RequirementIds: nonNil(open),
+		States: []string{noticeSatisfied, noticeDeclined}}); err != nil {
+		return err
+	}
+	return q.ForgetNotices(ctx, store.ForgetNoticesParams{RequestID: r.ID, Sha: now.sha, RequirementIds: nonNil(needed), States: []string{noticeVoid}})
 }
 
 // readRequirements reads the requirements of r's fold at sha from the
 // githost: the repository's settings at main, the platform's own wrapper's
 // front_desk.delivery.approves (when delivery is enabled there), and what the fold
-// changes against what it was folded onto.
-func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, sha string) ([]Requirement, error) {
+// changes against base (baseOf).
+func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, sha, base string) ([]Requirement, error) {
 	projectRepos, reposErr := s.Githost.ProjectRepositories(ctx, r.ProjectID)
 	if reposErr != nil {
 		s.log().Warn("the project's repositories could not be read", "project", r.ProjectID, "error", reposErr)
@@ -122,20 +218,12 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 	}
 	if manual {
 		reqs = append(reqs, Requirement{ID: reqManualReview, Reason: "the repository asks a person to review every release (" + repositorySettings + ")",
-			Admits: admitDesk([]string{rolePerson}, deskApproves[reqManualReview]), Position: 100})
-	}
-	heads, err := s.headsOf(ctx, r.ID, sha)
-	if err != nil {
-		return nil, err
-	}
-	base, err := s.baseOf(ctx, r, heads)
-	if err != nil {
-		return nil, fmt.Errorf("%w: the base of %s: %v", ErrGithost, short(sha), err)
+			Admits: admitDesk([]string{rolePerson}, deskApproves[reqManualReview]), Items: []string{}, Position: 100})
 	}
 	// Every page (qits-4002): a fold past the githost's 2000 files is
 	// judged by all of its paths, not by the first page with the rest
 	// read as "cut off".
-	changes, err := githost.AllChanges(ctx, s.Githost, r.RepoID, sha, base.SHA)
+	changes, err := githost.AllChanges(ctx, s.Githost, r.RepoID, sha, base)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the changes of %s: %v", ErrGithost, short(sha), err)
 	}
@@ -162,13 +250,17 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 			touched = append(touched, "(the list of changes is cut off)")
 		}
 		reqs = append(reqs, Requirement{ID: reqConfigDirectory, Reason: "changes " + configDir + ", which decides how the repository releases",
-			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Content: configContent(changes), Position: 200})
+			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Items: configItems(changes), Position: 200})
 	}
 	if len(paths) == 0 && !changes.Truncated {
 		reqs = append(reqs, Requirement{ID: reqNoChanges, Reason: "the fold adds nothing to " + r.MainBranch,
-			Admits: admitDesk([]string{rolePerson}, deskApproves[reqNoChanges]), Position: 400})
+			Admits: admitDesk([]string{rolePerson}, deskApproves[reqNoChanges]), Items: []string{}, Position: 400})
 	}
 	if touched := under(goldenMastersDir); len(touched) > 0 || changes.Truncated {
+		items := touched
+		if changes.Truncated {
+			items = nil
+		}
 		if s.needsContractReview(ctx, r, projectRepos, reposErr, changes.Truncated) {
 			name := r.ShortSlug
 			if r.RepoName != nil {
@@ -176,12 +268,17 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 			}
 			reqs = append(reqs, Requirement{ID: reqContractPrefix + name,
 				Reason: "changes the golden masters other projects' consumers build their pacts from; this service cannot tell which, so a person reviews it",
-				Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves["contract"]), ExcludesAuthors: true, Detail: touched, Position: 500})
+				Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves["contract"]), ExcludesAuthors: true, Detail: touched, Items: items, Position: 500})
 		}
 	}
 	more, err := s.automations().Requirements(ctx, r, sha, paths)
 	if err != nil {
 		return nil, err
+	}
+	if changes.Truncated {
+		for i := range more {
+			more[i].Items = nil
+		}
 	}
 	if deskApproves["automation"] {
 		for i := range more {

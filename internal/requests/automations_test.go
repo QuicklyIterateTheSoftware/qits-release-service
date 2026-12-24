@@ -230,7 +230,7 @@ func TestTheStoredAutomationsRequirements(t *testing.T) {
 	var ids []string
 	for _, q := range reqs {
 		ids = append(ids, q.ID)
-		if q.ID == "automation:entity-diagram" && (len(q.Detail) != 20 || !strings.Contains(q.Reason, "20 of 25")) {
+		if q.ID == "automation:entity-diagram" && (len(q.Detail) != 20 || len(q.Items) != 25 || !strings.Contains(q.Reason, "20 of 25")) {
 			t.Fatalf("%+v", q)
 		}
 	}

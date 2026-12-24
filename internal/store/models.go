@@ -34,6 +34,7 @@ type ReleaseApproval struct {
 	Note      *string
 	DecidedAt time.Time
 	Kind      string
+	Given     []byte
 }
 
 type ReleaseApprovalNotice struct {
@@ -48,6 +49,7 @@ type ReleaseApprovalReading struct {
 	RequestID string
 	Sha       string
 	ReadAt    time.Time
+	Base      *string
 }
 
 type ReleaseApprovalRequirement struct {
@@ -60,6 +62,7 @@ type ReleaseApprovalRequirement struct {
 	ExcludesAuthors bool
 	Detail          []string
 	Content         *string
+	Items           []string
 }
 
 type ReleaseAutomation struct {
