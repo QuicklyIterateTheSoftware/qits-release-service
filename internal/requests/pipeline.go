@@ -298,6 +298,8 @@ func deploymentGate(rel store.ReleaseRelease) QualityGateView {
 	switch text(rel.DeployState) {
 	case PhasePassed:
 		state = GatePassed
+	case PhaseSkipped:
+		state = GateSkipped
 	case PhaseFailed:
 		state = GateFailed
 	}
@@ -314,7 +316,9 @@ func deploymentGate(rel store.ReleaseRelease) QualityGateView {
 
 func (s *Service) deployPhase(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, askDeploy bool) PhaseView {
 	fallback := deployPhaseFromRelease(rel)
-	if !askDeploy || s.Deployments == nil || strings.TrimSpace(rel.Tag) == "" {
+	// A skipped release names no deployment, so qits-deployments has nothing
+	// to add: the verdict stored here is the answer.
+	if !askDeploy || s.Deployments == nil || strings.TrimSpace(rel.Tag) == "" || text(rel.DeployState) == PhaseSkipped {
 		return fallback
 	}
 	reqs, err := s.Deployments.ForRelease(ctx, r.RepoID, rel.Tag)
@@ -385,6 +389,8 @@ func deployPhaseFromRelease(rel store.ReleaseRelease) PhaseView {
 	switch text(rel.DeployState) {
 	case PhasePassed:
 		state = PipelineSuccess
+	case PhaseSkipped:
+		state = PipelineSkipped
 	case PhaseFailed:
 		state = PipelineFailed
 	default:
@@ -393,7 +399,7 @@ func deployPhaseFromRelease(rel store.ReleaseRelease) PhaseView {
 		}
 	}
 	var finished apigen.Instant
-	if state == PipelineSuccess || state == PipelineFailed {
+	if state == PipelineSuccess || state == PipelineSkipped || state == PipelineFailed {
 		finished = events.Raw(rel.UpdatedAt)
 	}
 	return PhaseView{

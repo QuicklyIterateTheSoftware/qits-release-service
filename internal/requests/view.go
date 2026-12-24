@@ -394,8 +394,10 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		return nil, err
 	}
 	byParticipant := map[string][]string{}
+	askedFor := map[string]bool{} // by a participant that is not automatic
 	for _, p := range participants {
 		byParticipant[p.RequestID] = append(byParticipant[p.RequestID], p.Principal)
+		askedFor[p.RequestID] = askedFor[p.RequestID] || !p.Automatic
 	}
 	moves, err := q.ListMovesOf(ctx, reqIDs)
 	if err != nil {
@@ -463,7 +465,8 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		v := View{
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			BackingBranch: r.FoldBranch, MergedSha: r.MergedSha, State: r.State, Detail: r.Detail,
-			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]), SourceMoves: []MoveView{},
+			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]),
+			Automatic: len(byParticipant[r.ID]) > 0 && !askedFor[r.ID], SourceMoves: []MoveView{},
 			CreatedAt: events.Raw(r.CreatedAt), UpdatedAt: events.Raw(r.UpdatedAt),
 			AttemptStartedAt: events.Raw(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
 		}

@@ -10,11 +10,14 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// The deployment verdicts of qits-deployments this service hears, as the
-// Java flow hears them (DeploymentActiveListener, DeploymentFailedListener).
+// The deployment verdicts of qits-deployments this service hears: two as the
+// Java flow hears them (DeploymentActiveListener, DeploymentFailedListener),
+// and DeploymentSkipped, a release that is not deployed on purpose, since its
+// application is retired and nobody asked for it (qits-5142, no Java).
 const (
-	NameDeploymentActive = "DeploymentActive"
-	NameDeploymentFailed = "DeploymentFailed"
+	NameDeploymentActive  = "DeploymentActive"
+	NameDeploymentFailed  = "DeploymentFailed"
+	NameDeploymentSkipped = "DeploymentSkipped"
 )
 
 // DeploymentsListenerID keys the deployment listener's claims and
@@ -22,7 +25,8 @@ const (
 const DeploymentsListenerID = "release-deployments"
 
 // deploymentEvent is what the verdicts carry that is read here: the
-// fields of Java's local records.
+// fields of Java's local records. A skip carries its reason as detail and
+// no status.
 type deploymentEvent struct {
 	ApplicationName string `json:"applicationName"`
 	Version         string `json:"version"`
@@ -33,13 +37,14 @@ type deploymentEvent struct {
 
 // DeploymentsListener hears the deployment verdicts. A verdict counts for
 // the release waiting in DEPLOYING for exactly the application and version
-// (the tag) it names, until one went live, as in Java
+// (the tag) it names, until one settled it, as in Java
 // (qits-projects ReleaseFinalization.java:378-393, 474-481): a failure is
 // recorded while nothing went live, and a live verdict after a failure
-// clears it (qits-1690) and the next release pass merges. After a live
-// verdict nothing counts; one for another version or with no version
-// changes nothing. It is recorded through the service's own pool. A variant's verdict is not read: the main deployment
-// decides (Java also waits for every declared variant; not ported).
+// clears it (qits-1690) and the next release pass merges. A skip counts as a
+// live verdict does: nothing more will come. After either nothing counts;
+// one for another version or with no version changes nothing. It is recorded
+// through the service's own pool. A variant's verdict is not read: the main
+// deployment decides (Java also waits for every declared variant; not ported).
 //
 // The environment is not bound. The release names none: qits-deployments
 // deploys a version to its entry tier, and the estate has one standing
@@ -53,7 +58,7 @@ type deploymentEvent struct {
 func (s *Service) DeploymentsListener() eventstream.Listener {
 	return eventstream.Listener{
 		ConsumerID: DeploymentsListenerID,
-		Names:      []string{NameDeploymentActive, NameDeploymentFailed},
+		Names:      []string{NameDeploymentActive, NameDeploymentFailed, NameDeploymentSkipped},
 		// The tx is the eventstream's, in its own database, which has none
 		// of this service's tables: the verdict is written through the
 		// service's pool, as every other listener here does. It is
@@ -68,9 +73,15 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 				return nil
 			}
 			state, detail := PhasePassed, "Deployed: "+e.ApplicationName+" "+e.Version+" is active."
-			if f.Name == NameDeploymentFailed {
-				first, _, _ := strings.Cut(strings.TrimSpace(e.Detail), "\n")
+			first, _, _ := strings.Cut(strings.TrimSpace(e.Detail), "\n")
+			switch f.Name {
+			case NameDeploymentFailed:
 				state, detail = PhaseFailed, clip(e.Status+": "+first)
+			case NameDeploymentSkipped:
+				if first == "" {
+					first = "qits-deployments skipped " + e.ApplicationName + " " + e.Version + " and gave no reason."
+				}
+				state, detail = PhaseSkipped, clip("Not deployed: "+first)
 			}
 			return s.DeploymentVerdict(ctx, s.queries(), e.ApplicationName, e.Version, state, detail)
 		},
@@ -78,7 +89,7 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 }
 
 // DeploymentVerdict records the verdict, in q, on every release waiting
-// for that application at that version that has not gone live, and asks
+// for that application at that version that is not settled, and asks
 // for a release pass.
 func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, application, version, state, detail string) error {
 	rows, err := q.ListReleasesDeploying(ctx, store.ListReleasesDeployingParams{Tag: version, Application: &application})
@@ -105,6 +116,14 @@ func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, appli
 	}
 	s.Kick()
 	return nil
+}
+
+// deploymentSettled says whether the release's deployment has its last
+// verdict: it went live (PASSED), or it is not deployed on purpose (SKIPPED).
+// Either way the release goes on into main. A FAILED one is not settled: a
+// later deployment may still go live, or a successor supersedes it.
+func deploymentSettled(rel store.ReleaseRelease) bool {
+	return text(rel.DeployState) == PhasePassed || text(rel.DeployState) == PhaseSkipped
 }
 
 // DeploymentRequestView is one deployment request returned by qits-deployments

@@ -187,7 +187,11 @@ order by r.created_at;
 select count(*) from release_request_source where request_id = $1 and feature;
 
 -- name: AddParticipant :exec
-insert into release_request_participant (request_id, principal) values ($1, $2) on conflict do nothing;
+-- Asking for the request wins and stays: a participant is automatic only
+-- while every time it took part was.
+insert into release_request_participant (request_id, principal, automatic) values ($1, $2, $3)
+on conflict (request_id, principal) do update
+set automatic = release_request_participant.automatic and excluded.automatic;
 
 -- name: ListParticipantsOf :many
 select * from release_request_participant where request_id = any(@ids::text[]) order by request_id, principal;

@@ -52,10 +52,14 @@ func (a API) createReleaseRequest(ctx context.Context, call apigen.CreateRelease
 		return none, err
 	}
 	var asked requests.Asked
-	// changes is the dependency bump qits-maintenance asks for.
-	if len(b.Changes) > 0 && string(b.Changes) != "null" {
+	// changes is the dependency bump qits-maintenance asks for; it is always
+	// automatic.
+	switch {
+	case len(b.Changes) > 0 && string(b.Changes) != "null":
 		asked, err = a.Requests.AskBump(ctx, call.RepoID(), b.Branch, b.Priority, b.Changes, requests.CallerFrom(ctx))
-	} else {
+	case b.Automatic != nil && *b.Automatic:
+		asked, err = a.Requests.OpenAutomatic(ctx, call.RepoID(), b.Branch, b.Priority, requests.CallerFrom(ctx))
+	default:
 		asked, err = a.Requests.Open(ctx, call.RepoID(), b.Branch, b.Priority, requests.CallerFrom(ctx))
 	}
 	if err != nil {

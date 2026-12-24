@@ -2,6 +2,7 @@ package requests_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func deployed(t *testing.T, s *requests.Service, name string, payload map[string
 // version and a payload that does not decode change nothing.
 func TestTheDeploymentVerdictFinalizes(t *testing.T) {
 	l := (&requests.Service{}).DeploymentsListener()
-	if l.ConsumerID != "release-deployments" || !slices.Equal(l.Names, []string{"DeploymentActive", "DeploymentFailed"}) {
+	if l.ConsumerID != "release-deployments" || !slices.Equal(l.Names, []string{"DeploymentActive", "DeploymentFailed", "DeploymentSkipped"}) {
 		t.Fatalf("%+v", l)
 	}
 	_, s, gh := releasing(t)
@@ -212,5 +213,138 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 		ob.AttemptFinishedAt == nil {
 		t.Fatalf("first not marked OBSOLETE: %s sup=%v/%v stage=%s fin=%v detail=%q",
 			ob.State, ob.SupersededBy, ob.SupersededByQualifiedID, ob.Release.Stage, ob.AttemptFinishedAt, text(ob.Detail))
+	}
+}
+
+// skipped is DeploymentSkipped as qits-deployments sends it.
+func skipped(version, detail string) map[string]any {
+	return map[string]any{"applicationName": "qits-ci", "version": version, "variant": "", "deploymentId": "d-1",
+		"commitSha": "c0", "environmentId": "e-1", "environmentName": "dev", "projectId": "p1", "runId": "run-1",
+		"finishedAt": "2026-12-24T10:00:00Z", "detail": detail}
+}
+
+// heard hands the listener one verdict and runs no release pass.
+func heard(t *testing.T, s *requests.Service, name string, payload map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(payload)
+	if err := s.DeploymentsListener().Handle(ctx, nil, eventstream.Frame{ID: "d1", Name: name, Payload: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deployment reads what the request says of its deployment: the stored
+// state, the gate, the pipeline's gate and the DEPLOY phase, each with its
+// detail.
+func deployment(t *testing.T, v requests.View) (stored, gate, phase string) {
+	t.Helper()
+	g, p := qualityGateOf(v, requests.KindDeployment), phaseOf(t, v, requests.PhaseDeploy)
+	if g == nil || p == nil || text(g.Detail) != text(v.Release.DeployDetail) || text(p.Detail) != text(v.Release.DeployDetail) {
+		t.Fatalf("gate %+v, phase %+v, release %+v", g, p, v.Release)
+	}
+	return text(v.Release.DeployState), g.State, p.State
+}
+
+// A release that is skipped, since its application is retired and nobody
+// asked for it (qits-5142), takes its tag to main and finalizes as a live
+// one does, but reads as not deployed: in the deploy state, the gate and
+// the DEPLOY phase, whatever qits-deployments answers live. A variant's skip
+// is not read.
+func TestASkippedDeploymentFinalizes(t *testing.T) {
+	for _, c := range []struct{ detail, want string }{
+		{"the application qits-ci is retired, and nobody asked for this release\nmore", "Not deployed: the application qits-ci is retired, and nobody asked for this release"},
+		{" \n", "Not deployed: qits-deployments skipped qits-ci VERSION and gave no reason."},
+	} {
+		_, s, gh := releasing(t)
+		gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+		v := toReady(t, s, gh)
+		version := *get(t, s, v.ID).Version
+		variant := skipped(version, c.detail)
+		variant["variant"] = "blue"
+		deployed(t, s, requests.NameDeploymentSkipped, variant)
+		if got := get(t, s, v.ID); got.State != requests.Released || text(got.Release.DeployState) != requests.PhasePending {
+			t.Fatalf("a variant's skip counted: %s %+v", got.State, got.Release)
+		}
+		deployed(t, s, requests.NameDeploymentSkipped, skipped(version, c.detail))
+		active := "ACTIVE"
+		s.Deployments = &stubDeployments{rows: []requests.DeploymentRequestView{{ID: "dr-1", DeploymentStatus: &active}}}
+		got := get(t, s, v.ID)
+		if got.State != requests.Finalized || got.MergedToMainAt == nil || got.Release.Stage != requests.StageFinalized {
+			t.Fatalf("%s %s %+v", got.State, text(got.Detail), got.Release)
+		}
+		if want := strings.ReplaceAll(c.want, "VERSION", version); text(got.Release.DeployDetail) != want {
+			t.Fatalf("%q, want %q", text(got.Release.DeployDetail), want)
+		}
+		if stored, gate, phase := deployment(t, got); stored != requests.PhaseSkipped || gate != requests.GateSkipped || phase != requests.PipelineSkipped {
+			t.Fatalf("stored %s, gate %s, phase %s", stored, gate, phase)
+		}
+		if p := phaseOf(t, got, requests.PhaseDeploy); p.FinishedAt == nil {
+			t.Fatalf("%+v", p)
+		}
+		merges := gh.Merges()
+		if m := merges[len(merges)-1].Message; m != "Release "+version+" is not deployed; finalizing refs/heads/main" {
+			t.Fatal(m)
+		}
+	}
+}
+
+// An ordinary live verdict reads as it did before there were skips.
+func TestALiveDeploymentReadsAsBefore(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	v := toReady(t, s, gh)
+	version := *get(t, s, v.ID).Version
+	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
+	got := get(t, s, v.ID)
+	if stored, gate, phase := deployment(t, got); got.State != requests.Finalized || stored != requests.PhasePassed ||
+		gate != requests.GatePassed || phase != requests.PipelineSuccess ||
+		text(got.Release.DeployDetail) != "Deployed: qits-ci "+version+" is active." {
+		t.Fatalf("%s: stored %s, gate %s, phase %s, %+v", got.State, stored, gate, phase, got.Release)
+	}
+	merges := gh.Merges()
+	if m := merges[len(merges)-1].Message; m != "Release "+version+" is deployed; finalizing refs/heads/main" {
+		t.Fatal(m)
+	}
+}
+
+// A skip is the last word, as a live verdict is: before the release pass
+// acts on it, nothing overwrites it, a person cannot withdraw the request, a
+// DEPLOY rerun changes nothing, and a successor does not count it as failed,
+// whatever qits-deployments answers live. It also clears an earlier failure.
+func TestASkipSettlesTheDeployment(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	v := toReady(t, s, gh)
+	version := *get(t, s, v.ID).Version
+	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "FAILED", "detail": "crashloop"})
+	if got := get(t, s, v.ID); got.State != requests.Failed {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	heard(t, s, requests.NameDeploymentSkipped, skipped(version, "retired"))
+	heard(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
+	heard(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "FAILED"})
+	person := requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}}
+	_, err := s.Withdraw(ctx, repo, v.ID, "x", person)
+	refusal(t, err, http.StatusConflict, "past its deployment")
+	if _, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, s, v.ID); got.Release.Stage != requests.StageDeploying || text(got.Release.DeployState) != requests.PhaseSkipped ||
+		text(got.Release.DeployDetail) != "Not deployed: retired" {
+		t.Fatalf("%+v", got.Release)
+	}
+	pass(t, s)
+	if got := get(t, s, v.ID); got.State != requests.Finalized || got.Retryable || text(got.Release.DeployState) != requests.PhaseSkipped {
+		t.Fatalf("%s %s %+v", got.State, text(got.Detail), got.Release)
+	}
+
+	next := open(t, s, branch(gh, "ticket/qits-2")).Request
+	verdict(t, s, next, requests.VerdictGreen, "")
+	evaluate(t, s, next)
+	heard(t, s, requests.NameDeploymentSkipped, skipped(*get(t, s, next.ID).Version, "retired"))
+	rolledBack := "ROLLED_BACK"
+	s.Deployments = &stubDeployments{rows: []requests.DeploymentRequestView{{ID: "dr-1", DeploymentStatus: &rolledBack}}}
+	open(t, s, branch(gh, "ticket/qits-3"))
+	if got := get(t, s, next.ID); got.State != requests.Released {
+		t.Fatalf("a skipped release was taken for a failed one: %s %s", got.State, text(got.Detail))
 	}
 }

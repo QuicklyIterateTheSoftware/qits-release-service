@@ -272,3 +272,39 @@ func TestArchivedRepositoryAPI(t *testing.T) {
 	code, body = sys.do("POST", base+"/ci-rr-1/sources/move", `{"branch":"ticket/qits-2","reason":"later"}`)
 	assertArchived(code, body, "qits-ci-service")
 }
+
+// automatic is the platform's word alone (qits-5142): anybody else gets 403,
+// with a dependency bump or without; a bump says it by itself.
+func TestTheAutomaticMarkAPI(t *testing.T) {
+	const changes = `"changes":[{"ecosystem":"go","manifestPath":"go.mod","name":"qits.wohlben.eu/x","from":"v0.20261204.1","to":"v0.20261204.2"}]`
+	env := testkit.Start(t)
+	env.Deps.Requests.GoModulePrefix = "qits.wohlben.eu"
+	for id, slug := range map[string]string{"r1": "ci", "r2": "two", "r3": "three"} {
+		env.Githost.AddRepository(testkit.Repo{ID: id, ProjectID: "p1", ProjectSlug: "qits", Name: "qits-" + slug, ShortSlug: slug})
+	}
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "qits-maintenance"}, "qits:system")}
+	admin := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:admin")}
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1"}, "qits:agent")}
+	for _, c := range []client{admin, agent} {
+		for _, body := range []string{`{"branch":"main","automatic":true}`, `{"branch":"main","automatic":true,` + changes + `}`} {
+			if code, got := c.do("POST", base, body); code != http.StatusForbidden || !strings.Contains(got["message"].(string), "qits:system") {
+				t.Fatalf("%s: %d %v", body, code, got)
+			}
+		}
+	}
+	at := func(id string) string { return "/release/api/repositories/" + id + "/release-requests" }
+	for _, c := range []struct {
+		by       client
+		id, body string
+		want     bool
+	}{
+		{sys, "r1", `{"branch":"main","priority":"LOWEST","automatic":true}`, true},
+		{sys, "r2", `{"branch":"main","automatic":false,` + changes + `}`, true},
+		{sys, "r3", `{"branch":"main"}`, false},
+		{admin, "r1", `{"branch":"main","automatic":false}`, false},
+	} {
+		if code, got := c.by.do("POST", at(c.id), c.body); code != http.StatusOK || field(got, "request", "automatic") != c.want {
+			t.Fatalf("%s %s: %d %v", c.id, c.body, code, field(got, "request", "automatic"))
+		}
+	}
+}
