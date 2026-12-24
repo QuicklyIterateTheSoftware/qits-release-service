@@ -14,13 +14,13 @@ require (
 	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261224.84926
 	qits.wohlben.eu/qits-events-golden-masters v0.20261223.61331
 	qits.wohlben.eu/qits-eventstream-golib v0.20261220.202150
-	qits.wohlben.eu/qits-githost-golden-masters v0.20261224.31924
+	qits.wohlben.eu/qits-githost-golden-masters v0.20261224.103546
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261219.212634
-	qits.wohlben.eu/qits-integrations-golib v0.20261224.92552
+	qits.wohlben.eu/qits-integrations-golib v0.20261224.103006
 	qits.wohlben.eu/qits-maintenance-golden-masters v0.20261224.41105
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261224.94202
-	qits.wohlben.eu/qits-system-golden-masters v0.20261224.2216
-	qits.wohlben.eu/qits-system-golib v0.20261224.95914
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261224.104230
+	qits.wohlben.eu/qits-system-golden-masters v0.20261224.104307
+	qits.wohlben.eu/qits-system-golib v0.20261224.105556
 	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
